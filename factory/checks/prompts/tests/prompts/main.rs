@@ -614,6 +614,18 @@ const TESTS: &[harness::Test] = &[
         client_run::client_tests_need_a_pinned_image_and_a_suite,
     ),
     (
+        "acceptance_failures_before_any_client_ran_are_no_run",
+        client_run::acceptance_failures_before_any_client_ran_are_no_run,
+    ),
+    (
+        "acceptance_that_stops_abnormally_leaves_no_report",
+        client_run::acceptance_that_stops_abnormally_leaves_no_report,
+    ),
+    (
+        "client_tests_name_the_image_by_the_package_digest",
+        client_run::client_tests_name_the_image_by_the_package_digest,
+    ),
+    (
         "acceptance_covers_every_locked_scenario",
         contract::acceptance_covers_every_locked_scenario,
     ),

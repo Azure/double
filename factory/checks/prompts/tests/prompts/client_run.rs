@@ -35,11 +35,16 @@ fn controls() -> Value {
     controls
 }
 
-/// The acceptance report of a run where every client scenario passed.
+/// The acceptance report of a run in which a released client reached the product: it has a run
+/// ID and a scenario a runner reported, and every scenario passed when `accepted`.
 fn report(accepted: bool) -> Value {
     json!({
         "run": "stand-in",
-        "scenarios": [{ "id": "kv-get", "outcome": if accepted { "passed" } else { "failed" } }],
+        "scenarios": [{
+            "id": "kv-get",
+            "outcome": if accepted { "passed" } else { "failed" },
+            "runner": { "name": "client", "image": "client:1", "versions": {} }
+        }],
         "accepted": accepted,
         "reasons": if accepted { json!([]) } else { json!(["required scenario kv-get failed"]) }
     })
@@ -144,6 +149,7 @@ pub(crate) fn client_tests_without_an_engine_fail() {
 pub(crate) fn client_tests_without_the_check_fail() {
     let tree = Tree::new("client-run-no-check");
     script_acceptance(&tree, 0, &report(true));
+    retain(&tree, REPORT, &report(true).to_string(), STARTED);
     let path = tree.root.join("empty");
     fs::create_dir_all(&path).unwrap();
     let ran = run_in(
@@ -169,13 +175,24 @@ pub(crate) fn client_tests_need_a_pinned_image_and_a_suite() {
     installer["package"]["location"] = json!("app-configuration-emulator");
     let mut unsuited = controls();
     unsuited.as_object_mut().unwrap().remove("suite");
+    let mut absolute = controls();
+    absolute["suite"] = json!(tree.work().join(SUITE).to_str().unwrap());
+    let mut outside = controls();
+    outside["suite"] = json!(format!("tests/../../{SUITE}"));
     for (why, package, controls) in [
         ("no digest", &unpinned, &controls()),
         ("not an image", &installer, &controls()),
         ("no suite", &returned("select-package"), &unsuited),
+        ("an absolute suite", &returned("select-package"), &absolute),
+        ("a suite outside", &returned("select-package"), &outside),
     ] {
+        retain(&tree, REPORT, &report(true).to_string(), STARTED);
         let ran = run_in(&tree, package, controls, &[]);
         unavailable(&tree, &ran, why);
+        if ["an absolute suite", "a suite outside"].contains(&why) {
+            let refusal = "the controls' suite isn't a repository path";
+            assert!(ran.stderr.contains(refusal), "{why}: {}", ran.stderr);
+        }
     }
 
     let package = tree.write("package", &returned("select-package"));
@@ -198,4 +215,120 @@ pub(crate) fn client_tests_need_a_pinned_image_and_a_suite() {
         "outside a run: {}",
         ran.stderr
     );
+}
+
+/// Scripts the acceptance stand-in [`script_acceptance`] installed with `script`.
+fn script(tree: &Tree, script: &Value) {
+    let suite = tree.work().join(SUITE);
+    fs::write(
+        suite.with_extension("toml.stand-in.json"),
+        script.to_string(),
+    )
+    .unwrap();
+}
+
+/// Acceptance exits 1 before any client ran when a required scenario doesn't trace, a client
+/// version differs, or a boundary probe fails. A report without a run ID, or with no scenario a
+/// runner reported, or one that isn't JSON, is no client run: the client tests fail with the
+/// report's reasons and leave no report, not even an earlier attempt's.
+pub(crate) fn acceptance_failures_before_any_client_ran_are_no_run() {
+    let tree = Tree::new("client-run-none-ran");
+    script_acceptance(&tree, 0, &report(true));
+    let untraced = json!({
+        "scenarios": [{ "id": "kv-get", "outcome": "missing" }],
+        "accepted": false,
+        "reasons": ["required scenarios don't trace to the specification pack; no client ran"]
+    });
+    let unreached = json!({
+        "run": "stand-in",
+        "scenarios": [{ "id": "kv-get", "outcome": "failed" }],
+        "accepted": false,
+        "reasons": ["the product isn't listening"]
+    });
+    for (why, scripted, reason) in [
+        (
+            "no run ID",
+            json!({ "exit": 1, "report": untraced }),
+            "no client ran",
+        ),
+        (
+            "no runner",
+            json!({ "exit": 1, "report": unreached }),
+            "the product isn't listening",
+        ),
+        (
+            "not JSON",
+            json!({ "exit": 1, "report": {}, "raw": "not a report" }),
+            "the client tests didn't run",
+        ),
+    ] {
+        script(&tree, &scripted);
+        retain(&tree, REPORT, &report(true).to_string(), STARTED);
+        let ran = run_in(&tree, &returned("select-package"), &controls(), &[]);
+        unavailable(&tree, &ran, why);
+        assert!(ran.stderr.contains(reason), "{why}: {}", ran.stderr);
+    }
+}
+
+/// An acceptance check that exits with a status other than 0, 1, or 2, that is stopped, or that
+/// exits 0 without writing a report, ran nothing the client tests can show: they fail and leave
+/// no report, not even an earlier attempt's.
+pub(crate) fn acceptance_that_stops_abnormally_leaves_no_report() {
+    let tree = Tree::new("client-run-abnormal");
+    script_acceptance(&tree, 0, &report(true));
+    for (why, scripted) in [
+        ("exit 3", json!({ "exit": 3, "report": report(true) })),
+        (
+            "aborted",
+            json!({ "exit": 0, "report": report(true), "abort": true }),
+        ),
+        (
+            "no report",
+            json!({ "exit": 0, "report": report(true), "write": false }),
+        ),
+    ] {
+        script(&tree, &scripted);
+        retain(&tree, REPORT, &report(true).to_string(), STARTED);
+        let ran = run_in(&tree, &returned("select-package"), &controls(), &[]);
+        unavailable(&tree, &ran, why);
+    }
+}
+
+/// The image is named by the package selection's digest, whatever the location gives after its
+/// name: a registry port stays, a tag goes, and a digest in the location gives way to
+/// `package.digest`, the pin select-package records.
+pub(crate) fn client_tests_name_the_image_by_the_package_digest() {
+    let tree = Tree::new("client-run-names");
+    script_acceptance(&tree, 0, &report(true));
+    let digest = returned("select-package")["package"]["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let other = format!("sha256:{}", "f".repeat(64));
+    for (location, expected) in [
+        (
+            "localhost:5000/team/emulator:1.0".to_owned(),
+            "localhost:5000/team/emulator",
+        ),
+        (
+            "localhost:5000/team/emulator".to_owned(),
+            "localhost:5000/team/emulator",
+        ),
+        (
+            format!("mcr.microsoft.com/x/y:1.0@{other}"),
+            "mcr.microsoft.com/x/y",
+        ),
+        (
+            format!("mcr.microsoft.com/x/y@{other}"),
+            "mcr.microsoft.com/x/y",
+        ),
+    ] {
+        let mut package = returned("select-package");
+        package["package"]["location"] = json!(location);
+        let ran = run_in(&tree, &package, &controls(), &[]);
+        assert_eq!(ran.code, Some(0), "{location}: {}", ran.stderr);
+        let image = format!("{expected}@{digest}");
+        let args = acceptance_args(&tree);
+        assert!(gives(&args, "--image", &image), "{location}: {args:?}");
+    }
 }
