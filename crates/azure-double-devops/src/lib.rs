@@ -377,7 +377,10 @@ impl Provider for DevOps {
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        if matches!(call.route, git_transport::DISCOVERY | git_transport::UPLOAD) {
+        if matches!(
+            call.route,
+            git_transport::DISCOVERY | git_transport::UPLOAD | git_transport::RECEIVE
+        ) {
             return git_transport::handle(self, call);
         }
         if let Some(response) = self.agents.handle(call) {
