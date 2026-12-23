@@ -88,6 +88,10 @@ const TESTS: &[harness::Test] = &[
         image::xtask_coverage_runs_in_the_build_image,
     ),
     (
+        "standalone_coverage_holds_admission_through_cleanup",
+        image::standalone_coverage_holds_admission_through_cleanup,
+    ),
+    (
         "coverage_uses_the_committed_rust_channel",
         image::coverage_uses_the_committed_rust_channel,
     ),

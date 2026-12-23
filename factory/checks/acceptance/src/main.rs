@@ -41,14 +41,14 @@ mod versions;
 
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
 use args::Args;
 use engine::{Run, podman};
-use factory_build_image::Cargo;
+use factory_build_image::{Cargo, EngineAdmission};
 use session::Product;
 
 const USAGE: &str = "usage: acceptance --image IMAGE --suite FILE --report FILE|- \
@@ -81,10 +81,53 @@ fn check() -> Result<bool, String> {
     {
         return refused_setup(&args, &suite, plan, &refused);
     }
+    let admission = EngineAdmission::acquire()?;
+    let result = check_admitted(&args, &suite, plan.as_ref(), &admission);
+    match result {
+        Err(error) => admission.finish(Err(error)),
+        Ok(mut verdict) => match admission.finish(Ok(())) {
+            Ok(()) => verdict.write(&args),
+            Err(error) => {
+                verdict.reasons.push(error.clone());
+                match verdict.write(&args) {
+                    Ok(_) => Err(error),
+                    Err(write_error) => Err(format!("{error}\n{write_error}")),
+                }
+            }
+        },
+    }
+}
+
+struct Verdict {
+    report: Value,
+    reasons: Vec<String>,
+    summary: String,
+    key: &'static str,
+    log: Option<PathBuf>,
+}
+
+impl Verdict {
+    fn write(self, args: &Args) -> Result<bool, String> {
+        finish(
+            args,
+            self.report,
+            &self.reasons,
+            &self.summary,
+            (self.key, self.log.as_deref()),
+        )
+    }
+}
+
+fn check_admitted(
+    args: &Args,
+    suite: &suite::Suite,
+    plan: Option<&replay::Plan>,
+    admission: &EngineAdmission,
+) -> Result<Verdict, String> {
     // Provisioning starts containers, so in build-image mode a refused address setup stops the
     // check before it; otherwise the check refuses it just before the run starts.
     if args.build_image {
-        addresses(&args, &suite)?;
+        addresses(args, suite)?;
     }
     // What the check created for its build image is removed when the check returns.
     let (cargo, build) = if args.build_image {
@@ -92,21 +135,24 @@ fn check() -> Result<bool, String> {
             .report
             .as_ref()
             .map(|report| report.parent().unwrap_or(Path::new("")));
-        let (cargo, build) = build_image(kept)?;
+        let (cargo, build) = build_image(kept, admission)?;
         (cargo, Some(build))
     } else {
         (Cargo::Host, None)
     };
-    let log = build.as_ref().and_then(factory_build_image::Build::log);
-    if let Some(plan) = &plan {
-        return replayed(&args, &suite, plan, &cargo, log);
+    let log = build
+        .as_ref()
+        .and_then(factory_build_image::Build::log)
+        .map(Path::to_owned);
+    if let Some(plan) = plan {
+        return replayed(args, suite, plan, &cargo, log);
     }
     let pack = args
         .suite
         .parent()
         .unwrap_or(Path::new(""))
         .join(&suite.pack);
-    let (trace, untraced) = trace::trace(&suite, &pack, &cargo)?;
+    let (trace, untraced) = trace::trace(suite, &pack, &cargo)?;
     let clients: Vec<Value> = suite
         .client
         .iter()
@@ -118,15 +164,21 @@ fn check() -> Result<bool, String> {
     if !untraced.is_empty() {
         // No client runs, so every required scenario counts as missing. The trace reasons say
         // why; the per-scenario "has no result" reasons would only repeat that no client ran.
-        let counts = verdict::score(&suite, &[], &mut Vec::new());
+        let counts = verdict::score(suite, &[], &mut Vec::new());
         for (key, value) in counts.as_object().into_iter().flatten() {
             report[key] = value.clone();
         }
         let summary = "required scenarios don't trace to the specification pack; no client ran";
-        return finish(&args, report, &untraced, summary, ("accepted", log));
+        return Ok(Verdict {
+            report,
+            reasons: untraced,
+            summary: summary.to_owned(),
+            key: "accepted",
+            log,
+        });
     }
     if !args.build_image {
-        addresses(&args, &suite)?;
+        addresses(args, suite)?;
     }
     let mut run = Run::start(&cargo)?;
     let _ = writeln!(io::stderr(), "Run ID: {}", run.id);
@@ -140,7 +192,7 @@ fn check() -> Result<bool, String> {
     };
     let exercised = session::exercise(
         &product,
-        &suite,
+        suite,
         &args.timeout,
         &mut run,
         &mut report,
@@ -155,7 +207,7 @@ fn check() -> Result<bool, String> {
     if let Err(error) = run.cleanup() {
         reasons.push(error);
     }
-    let counts = verdict::score(&suite, &cases, &mut reasons);
+    let counts = verdict::score(suite, &cases, &mut reasons);
     for (key, value) in counts.as_object().into_iter().flatten() {
         report[key] = value.clone();
     }
@@ -167,15 +219,24 @@ fn check() -> Result<bool, String> {
     let summary = format!("required {}: {summary}", counts["required"]);
     // A product that fails its own suite already fails; the control would show nothing.
     if reasons.is_empty() && args.control {
-        control::control(&suite, &args.timeout, &cargo, &mut report, &mut reasons);
+        control::control(suite, &args.timeout, &cargo, &mut report, &mut reasons);
     }
-    finish(&args, report, &reasons, &summary, ("accepted", log))
+    Ok(Verdict {
+        report,
+        reasons,
+        summary,
+        key: "accepted",
+        log,
+    })
 }
 
 /// Provisions the build image for the current directory, keeping its log in `kept`, and shows
 /// the pack validator's and run harness's commands on standard error and in the log.
-fn build_image(kept: Option<&Path>) -> Result<(Cargo, factory_build_image::Build), String> {
-    let (cargo, build) = factory_build_image::build_image(Path::new("."), kept)?;
+fn build_image(
+    kept: Option<&Path>,
+    admission: &EngineAdmission,
+) -> Result<(Cargo, factory_build_image::Build), String> {
+    let (cargo, build) = admission.build_image(Path::new("."), kept)?;
     for (role, command) in [
         ("pack validator", cargo.shown(false)),
         ("run harness", cargo.shown(true)),
@@ -226,8 +287,8 @@ fn replayed(
     suite: &suite::Suite,
     plan: &replay::Plan,
     cargo: &Cargo,
-    log: Option<&Path>,
-) -> Result<bool, String> {
+    log: Option<PathBuf>,
+) -> Result<Verdict, String> {
     if !args.build_image {
         addresses(args, suite)?;
     }
@@ -266,7 +327,13 @@ fn replayed(
         plan.demonstrations.len(),
         plan.setup.len()
     );
-    finish(args, report, &reasons, &summary, ("replayed", log))
+    Ok(Verdict {
+        report,
+        reasons,
+        summary,
+        key: "replayed",
+        log,
+    })
 }
 
 /// Writes the report unless it goes to standard output only, prints it, and prints the verdict,

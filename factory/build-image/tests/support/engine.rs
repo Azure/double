@@ -101,6 +101,19 @@ pub(crate) fn stand_in() -> Option<ExitCode> {
     let args: Vec<String> = env::args().skip(1).collect();
     match exe.file_stem().and_then(|stem| stem.to_str()) {
         Some("podman") => Some(podman(&args)),
+        Some("admission") => {
+            record(&[vec!["admission".to_owned()], args.clone()].concat());
+            match args.as_slice() {
+                [verb] if verb == "acquire" => println!("slot-1"),
+                [verb, token] if verb == "release" && token == "slot-1" => {
+                    if env::var_os("FACTORY_TEST_REFUSE_RELEASE").is_some() {
+                        return Some(ExitCode::FAILURE);
+                    }
+                }
+                _ => return Some(ExitCode::FAILURE),
+            }
+            Some(ExitCode::SUCCESS)
+        }
         Some("cargo") => {
             record(&[vec!["host-cargo".to_owned()], args].concat());
             Some(ExitCode::from(1))

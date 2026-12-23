@@ -40,8 +40,11 @@
 //! the cargo containers, the `rustc` probe, the provisioning container, the image, the volume,
 //! and the engine service it started when it returns, containers first.
 
+mod admission;
 #[path = "../../../xtask/src/run/ownership.rs"]
 mod ownership;
+
+pub use admission::EngineAdmission;
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -483,11 +486,9 @@ struct Worktree {
 /// What the machine lacks, or why provisioning or an engine command failed.
 #[expect(
     clippy::disallowed_methods,
-    reason = "tooling reads its configuration from its own command line and environment; a Unix \
-              socket path must stay short, so the engine service's socket lives in the system's \
-              temporary directory, as the CI job's does"
+    reason = "tooling reads operator configuration from the environment and owns its scratch folders"
 )]
-pub fn build_image(dir: &Path, kept: Option<&Path>) -> Result<(Cargo, Build), String> {
+fn build_image(dir: &Path, kept: Option<&Path>) -> Result<(Cargo, Build), String> {
     let cwd = dir
         .canonicalize()
         .map_err(|e| format!("{}: {e}", dir.display()))?;

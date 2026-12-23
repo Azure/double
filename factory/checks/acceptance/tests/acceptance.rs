@@ -79,6 +79,7 @@ fn edited(name: &str, copy: &str, edits: &[(&str, &str)]) -> PathBuf {
 /// engine host's settings give its containers.
 fn command(suite: &Path, report: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_acceptance"));
+    command.env_remove("DOUBLE_FACTORY_ENGINE_ADMISSION");
     command
         .args(["--image", IMAGE, "--suite"])
         .arg(suite)
