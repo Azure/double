@@ -74,8 +74,8 @@ steps:
   # 4. Test what the client sees: run every command against the started implementation, and
   # classify each required scenario from the report step 3 kept, which each scenario cites. A
   # broken integration returns to step 2 for repair, and an output whose only defects are its
-  # own returns to this step. A required limitation of the official
-  # implementation holds the run until `test-decisions` decides it.
+  # own returns to this step. A required limitation of the official implementation holds the
+  # run until `test-decisions` decides it.
   - id: test-client-view
     kind: agent
     agent: Ellis
