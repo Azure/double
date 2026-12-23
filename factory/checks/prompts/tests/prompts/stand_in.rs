@@ -270,8 +270,14 @@ fn retain_evidence(order: &Value, output: &mut Value) {
     move_client_runs(output, &run);
     let step = order["step"].as_str().unwrap_or_default();
     if step == "test-client-view" || step.ends_with("/test-client-view") {
+        // The report the run-client-tests step kept is the runner's, not the agent's to write.
+        let report = format!("{run}client-view/client-tests.json");
         for entry in output["scenarios"].as_array().into_iter().flatten() {
-            let file = state.join(entry["artifact"].as_str().unwrap_or_default());
+            let cited = entry["artifact"].as_str().unwrap_or_default();
+            if cited == report {
+                continue;
+            }
+            let file = state.join(cited);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(file, "{}").unwrap();
         }

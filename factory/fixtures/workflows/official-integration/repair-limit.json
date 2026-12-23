@@ -1,5 +1,5 @@
 {
-  "description": "The client test reports the emulator's missing Entra ID authentication as an integration defect three times. The repair loop stops at expose-controls' attempt limit and blocks for diagnosis. A test decision that leaves the scenario unsupported resumes the run: the passed package and integration are reused, and only the client test runs again, now reporting a limitation.",
+  "description": "The client test reports the emulator's missing Entra ID authentication as an integration defect three times. The repair loop stops at expose-controls' attempt limit and blocks for diagnosis. A test decision that leaves the scenario unsupported resumes the run: the passed package, integration, and client tests are reused, and only the client test runs again, now reporting a limitation.",
   "budget": 100,
   "run": "app-configuration",
   "inputs": {
@@ -37,7 +37,7 @@
     {
       "submit": {
         "step": "expose-controls",
-        "output": "../../prompts/official-integration/returned/expose-controls.json",
+        "output": "files/expose-controls-entra.json",
         "spent": 1,
         "passed": true
       }
@@ -55,13 +55,7 @@
         "step": "test-client-view",
         "output": "files/test-client-view-entra-failed.json",
         "spent": 1,
-        "passed": false,
-        "writes": [
-          "client-view/appconfig-set-get.json",
-          "client-view/appconfig-list.json",
-          "client-view/appconfig-delete.json",
-          "client-view/appconfig-entra-read.json"
-        ]
+        "passed": false
       }
     },
     {
@@ -75,7 +69,7 @@
     {
       "submit": {
         "step": "expose-controls",
-        "output": "../../prompts/official-integration/returned/expose-controls.json",
+        "output": "files/expose-controls-entra.json",
         "spent": 1,
         "passed": true
       }
@@ -93,13 +87,7 @@
         "step": "test-client-view",
         "output": "files/test-client-view-entra-failed.json",
         "spent": 1,
-        "passed": false,
-        "writes": [
-          "client-view/appconfig-set-get.json",
-          "client-view/appconfig-list.json",
-          "client-view/appconfig-delete.json",
-          "client-view/appconfig-entra-read.json"
-        ]
+        "passed": false
       }
     },
     {
@@ -113,7 +101,7 @@
     {
       "submit": {
         "step": "expose-controls",
-        "output": "../../prompts/official-integration/returned/expose-controls.json",
+        "output": "files/expose-controls-entra.json",
         "spent": 1,
         "passed": true
       }
@@ -131,13 +119,7 @@
         "step": "test-client-view",
         "output": "files/test-client-view-entra-failed.json",
         "spent": 1,
-        "passed": false,
-        "writes": [
-          "client-view/appconfig-set-get.json",
-          "client-view/appconfig-list.json",
-          "client-view/appconfig-delete.json",
-          "client-view/appconfig-entra-read.json"
-        ]
+        "passed": false
       }
     },
     {
@@ -169,13 +151,7 @@
         "step": "test-client-view",
         "output": "files/test-client-view-entra-decided.json",
         "spent": 1,
-        "passed": true,
-        "writes": [
-          "client-view/appconfig-set-get.json",
-          "client-view/appconfig-list.json",
-          "client-view/appconfig-delete.json",
-          "client-view/appconfig-entra-read.json"
-        ]
+        "passed": true
       }
     },
     {
@@ -200,14 +176,18 @@
   ],
   "transitions": [
     "select-package -> expose-controls",
-    "expose-controls -> test-client-view",
+    "expose-controls -> run-client-tests",
+    "run-client-tests -> test-client-view",
     "test-client-view -> expose-controls (failed)",
-    "expose-controls -> test-client-view",
+    "expose-controls -> run-client-tests",
+    "run-client-tests -> test-client-view",
     "test-client-view -> expose-controls (failed)",
-    "expose-controls -> test-client-view",
+    "expose-controls -> run-client-tests",
+    "run-client-tests -> test-client-view",
     "test-client-view -> expose-controls (failed)",
     "select-package -> expose-controls (reused)",
-    "expose-controls -> test-client-view (reused)",
+    "expose-controls -> run-client-tests (reused)",
+    "run-client-tests -> test-client-view (reused)",
     "test-client-view -> return-result",
     "return-result -> complete"
   ],

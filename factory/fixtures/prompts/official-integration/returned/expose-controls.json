@@ -2,6 +2,7 @@
   "service": "App Configuration",
   "command_group": "app-configuration",
   "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "suite": "tests/acceptance/app-configuration/suite.toml",
   "commands": [
     {
       "command": "status",
@@ -28,6 +29,7 @@
   "files": [
     "crates/azure-double-appconfig/src/lib.rs",
     "crates/azure-double-appconfig/tests/commands.rs",
-    "docs/services/app-configuration/README.md"
+    "docs/services/app-configuration/README.md",
+    "tests/acceptance/app-configuration/suite.toml"
   ]
 }

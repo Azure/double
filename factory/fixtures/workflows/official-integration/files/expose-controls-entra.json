@@ -1,0 +1,35 @@
+{
+  "service": "App Configuration",
+  "command_group": "app-configuration",
+  "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "suite": "tests/acceptance/app-configuration/entra.toml",
+  "commands": [
+    {
+      "command": "status",
+      "control": "GET http://localhost:8483/health",
+      "summary": "Shows whether the emulator answers its health check."
+    },
+    {
+      "command": "open",
+      "control": "Web UI at http://localhost:8483",
+      "summary": "Opens the emulator's web interface in the default browser."
+    }
+  ],
+  "omitted": [
+    {
+      "control": "docker run -d -p 8483:8483 -e Tenant:AnonymousAuthEnabled=true -e Authentication:Anonymous:AnonymousUserRole=Owner mcr.microsoft.com/azure-app-configuration/app-configuration-emulator:1.2.0",
+      "reason": "`azure-double start` starts the emulator at the pinned digest, so no command of the group starts it again."
+    },
+    {
+      "control": "Bind mount at /app/.aace",
+      "reason": "Each Azure Double instance starts with an empty store, as every other service does."
+    }
+  ],
+  "telemetry_off": null,
+  "files": [
+    "crates/azure-double-appconfig/src/lib.rs",
+    "crates/azure-double-appconfig/tests/commands.rs",
+    "docs/services/app-configuration/README.md",
+    "tests/acceptance/app-configuration/entra.toml"
+  ]
+}

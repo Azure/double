@@ -1,5 +1,5 @@
 {
-  "description": "The client test reports a required scenario the emulator can't serve as a limitation and holds the run for a decision. Supplying a test decision that leaves it unsupported resumes the run without running the package selection or the integration again, and the result reports the gap.",
+  "description": "The client test reports a required scenario the emulator can't serve as a limitation and holds the run for a decision. Supplying a test decision that leaves it unsupported resumes the run without running the package selection, the integration, or the client tests again, and the result reports the gap.",
   "budget": 100,
   "run": "app-configuration",
   "inputs": {
@@ -37,7 +37,7 @@
     {
       "submit": {
         "step": "expose-controls",
-        "output": "../../prompts/official-integration/returned/expose-controls.json",
+        "output": "files/expose-controls-entra.json",
         "spent": 1,
         "passed": true
       }
@@ -55,13 +55,7 @@
         "step": "test-client-view",
         "output": "files/test-client-view-entra-limited.json",
         "spent": 1,
-        "passed": true,
-        "writes": [
-          "client-view/appconfig-set-get.json",
-          "client-view/appconfig-list.json",
-          "client-view/appconfig-delete.json",
-          "client-view/appconfig-entra-read.json"
-        ]
+        "passed": true
       }
     },
     {
@@ -92,13 +86,7 @@
         "step": "test-client-view",
         "output": "files/test-client-view-entra-decided.json",
         "spent": 1,
-        "passed": true,
-        "writes": [
-          "client-view/appconfig-set-get.json",
-          "client-view/appconfig-list.json",
-          "client-view/appconfig-delete.json",
-          "client-view/appconfig-entra-read.json"
-        ]
+        "passed": true
       }
     },
     {
@@ -133,10 +121,12 @@
   ],
   "transitions": [
     "select-package -> expose-controls",
-    "expose-controls -> test-client-view",
+    "expose-controls -> run-client-tests",
+    "run-client-tests -> test-client-view",
     "test-client-view -> blocked",
     "select-package -> expose-controls (reused)",
-    "expose-controls -> test-client-view (reused)",
+    "expose-controls -> run-client-tests (reused)",
+    "run-client-tests -> test-client-view (reused)",
     "test-client-view -> return-result",
     "return-result -> complete"
   ],

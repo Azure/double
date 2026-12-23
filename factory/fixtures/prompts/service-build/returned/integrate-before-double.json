@@ -125,7 +125,7 @@
         },
         "implementation": {
           "result": "passed",
-          "artifact": "runs/resource-groups/client-view/rg-create-or-update.json"
+          "artifact": "runs/resource-groups/client-view/client-tests.json"
         },
         "reference": null,
         "comparison": null,

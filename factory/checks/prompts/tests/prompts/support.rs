@@ -48,6 +48,10 @@ pub(crate) const ROUTING: &str = "22";
 /// The step contract the production workflow passes, as `--contract` takes it.
 pub(crate) const CONTRACT: &str = "38";
 
+/// The contract from which the official integration runs its client tests in the runner-owned
+/// `run-client-tests` step, and its client test classifies the report that step kept.
+pub(crate) const CLIENT_RUN: &str = "31";
+
 /// The step contract from which discovery asks scope about a dependency library in scope that
 /// sends no requests, and scope may drop it.
 pub(crate) const CLIENT_ROUTE: &str = "28";
