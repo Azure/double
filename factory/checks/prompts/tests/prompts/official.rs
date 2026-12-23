@@ -1444,10 +1444,14 @@ pub(crate) fn controls_suite_must_be_a_repository_path_with_a_pack() {
     ));
 }
 
-/// A scope with a Resource Manager client whose one operation select-package marks unsupported,
-/// beside the data-plane client the emulator serves, and that package.
+/// A scope on the `both` outcome with a Resource Manager client whose one operation
+/// select-package marks unsupported, beside the data-plane client the emulator serves, and that
+/// package.
 fn unserved_scope() -> (Value, Value) {
     let mut scope = fixture("select-scope");
+    scope["outcome"] = json!("both");
+    scope["integrate_only"] = json!(false);
+    scope["integrate_then_build"] = json!(true);
     scope["clients"].as_array_mut().unwrap().push(json!({
         "language": "Python",
         "package": "azure-mgmt-appconfiguration",
@@ -1489,6 +1493,7 @@ pub(crate) fn unserved_clients_are_reported_not_failed() {
         ("select-package", &package),
         ("expose-controls", &controls),
     ];
+    check_at(&tree, UNSERVED, "select-package", &package, &given).passes("select-package");
     check_at(&tree, UNSERVED, "expose-controls", &controls, &given).passes("expose-controls");
     let report = fixture("run-client-tests");
     check_tests_kept_at(&tree, UNSERVED, &report, Some(&report), &given).passes("run-client-tests");
@@ -1532,4 +1537,46 @@ pub(crate) fn unserved_clients_are_reported_not_failed() {
         "expose-controls: unserved-invalid: azure-mgmt-other 1.0.0: Absent_Get: isn't an \
          operation of the scope",
     );
+}
+
+/// From the unserved-client contract, a client is exempt only when select-package marks every
+/// scope operation of the client's plane unsupported: a data-plane client listed with a
+/// Resource Manager operation alone is refused, and still needs a scenario it ran.
+pub(crate) fn unserved_client_sends_its_planes_operations() {
+    let tree = tree("unserved-plane");
+    let (mut scope, package) = unserved_scope();
+    let data = json!({
+        "language": "JavaScript",
+        "package": "@azure/app-configuration",
+        "version": "1.8.0"
+    });
+    scope["clients"].as_array_mut().unwrap().push(data.clone());
+    let mut controls = fixture("expose-controls");
+    controls["unserved"] = json!([
+        { "client": scope["clients"][1], "operations": ["ConfigurationStores_Get"] },
+        { "client": data, "operations": ["ConfigurationStores_Get"] }
+    ]);
+    let given = [
+        ("select-scope", &scope),
+        ("select-package", &package),
+        ("expose-controls", &controls),
+    ];
+    check_at(&tree, UNSERVED, "select-package", &package, &given).passes("select-package");
+    let checked = check_at(&tree, UNSERVED, "expose-controls", &controls, &given);
+    checked.names(
+        "expose-controls: unserved-invalid: @azure/app-configuration 1.8.0: \
+         ConfigurationStores_Get: isn't one of the scope's data-plane operations",
+    );
+    checked.names(
+        "expose-controls: unserved-invalid: @azure/app-configuration 1.8.0: PutKeyValue: \
+         select-package marks it supported, so the client needs a scenario it ran",
+    );
+    assert!(
+        !checked.stderr.contains("azure-mgmt-appconfiguration"),
+        "{}",
+        checked.stderr
+    );
+    let report = fixture("run-client-tests");
+    check_tests_kept_at(&tree, UNSERVED, &report, Some(&report), &given)
+        .names("run-client-tests: client-untested: @azure/app-configuration 1.8.0");
 }

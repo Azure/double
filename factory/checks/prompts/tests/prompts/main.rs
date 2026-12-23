@@ -1559,6 +1559,10 @@ const TESTS: &[harness::Test] = &[
         official::unserved_clients_are_reported_not_failed,
     ),
     (
+        "unserved_client_sends_its_planes_operations",
+        official::unserved_client_sends_its_planes_operations,
+    ),
+    (
         "client_outputs_follow_their_schemas",
         official::client_outputs_follow_their_schemas,
     ),
