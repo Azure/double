@@ -36,9 +36,10 @@ The host publishes `window.portalExtensions` as soon as it has the registry, bef
 
 | Member | What it is |
 |---|---|
-| `started` | A promise that resolves once `registry` and `openResource` are set. It doesn't wait for a header action |
+| `started` | A promise that resolves once `registry`, `loadModule`, and `openResource` are set. It doesn't wait for a header action |
 | `ready` | A promise that resolves when every header action has finished mounting or failed |
 | `registry` | The parts that passed the host's checks: the providers, the tabs, the pages, the header actions, the search providers, and the `refused` list |
+| `loadModule(part)` | Imports a declared part's module from the portal's own origin, once, and refuses any other origin. The portal's search box passes it to `runSearch` |
 | `openResource(target)` | Opens the resource panel for `{ id, type, name }` and selects the first tab |
 
 A header action that never finishes mounting leaves its own slot empty and `ready` pending. The other header actions, the resource panel, and `openResource` don't wait for it.
@@ -195,11 +196,11 @@ A provider's one header action sits on the right side of the portal header, afte
 
 ## Search providers
 
-A search provider answers one scope of the portal's search box. The host lists the search declarations on `window.portalExtensions.registry.searchProviders`, and a search box calls the `runSearch` helper in `registry.js` with that registry. The host doesn't call `runSearch` and doesn't draw a search box.
+A search provider answers one scope of the portal's search box. The host lists the search declarations on `window.portalExtensions.registry.searchProviders` and publishes its module loader as `window.portalExtensions.loadModule`. The portal's [search box](../portal.md#search-the-local-cloud) in the page header is the caller: it calls the `runSearch` helper in `registry.js` with that registry and loader, and shows one group for each scope after its own groups of services, resource types, and resources. The host itself doesn't call `runSearch` and doesn't draw a search box.
 
 `runSearch(registry, query, { load, limit, timeoutMs })` asks every provider at once and returns after each has answered, failed, or run out of time. `timeoutMs` is 4000 milliseconds unless the caller sets it, and `limit` is 8 results per scope. A provider that hasn't answered by then is reported in `errors`, and the other providers' results still return. A slow provider therefore delays the whole answer by up to `timeoutMs`, and a caller that shows results waits for that answer.
 
-A result has an `id`, a `title`, an optional `subtitle` and `keywords`, and an `href` that opens it. Results rank by how well they match: an exact title match comes first, then a title prefix, a word prefix, a title substring, a subtitle match, and a keyword match. A provider that fails or isn't installed adds no result and doesn't hide the others.
+A result has an `id`, a `title`, an optional `subtitle` and `keywords`, and an `href` that opens it. Results rank by how well they match: an exact title match comes first, then a title prefix, a word prefix, a title substring, a subtitle match, and a keyword match. A provider that fails or isn't installed adds no result and doesn't hide the others. The box's own groups follow the same rule and the same limit of 8: `azure-double resource search` ranks each kind by its name as the title and its ID as the other field, and the box asks it for 8 of each kind. The box shows its own groups when the management API answers and the providers' groups when `runSearch` returns, and drops either answer when a newer query has replaced it.
 
 ## What the checks cover
 
@@ -217,6 +218,7 @@ The tests drive the built host in a real browser against a small fixture server,
 | Page width | The page doesn't scroll sideways, and the table's region can be reached with the keyboard | 390 pixels wide |
 | Panel width | The page doesn't scroll sideways, and the dialog fits the window | 320 pixels wide, and 390 pixels in the screenshot |
 | Motion | The drawer slides only when motion is allowed | Reduced motion on and off |
+| Search box with a search provider | The provider's scope shows as a group after the box's own groups, with at most 8 results, each opening its `href`. A provider that fails adds no group, and the box's own groups stay | Light, 1280 pixels wide |
 
 The tests also check behavior: a provider that isn't installed adds no tab, no header action, and no request, and it appears once it is installed; the host leaves the portal unchanged when the server has no descriptor route; the header action is reached after the portal's own links and works with Enter and Space; tabs for every resource come first and a tab change removes the previous tab's content; and Escape closes the panel and returns focus. For pages, a provider that isn't installed adds no navigation entry and no request; the portal's own links keep their order; a page replaces the overview, keeps the **Test double** notice, and gives the overview back on the back button; moving to another page removes the first and moves the current marker; a change to a page's parameters reaches the page without mounting it again; a link that stays on the page, such as **Skip to content**, leaves the open page and its form state in place; a page's `set` after the person has left does nothing; a route or page listener that throws stops neither the other listeners nor the resource panel; a module can't listen to or clear the portal's own routes; an address that no listener heard waits for a listener that a module adds later, and that listener hears the address as it is then; a page that can't load, and a page that no provider adds, each explain themselves while the navigation keeps working; and filtering a table changes its rows and remembers the words in the address without a history entry.
 

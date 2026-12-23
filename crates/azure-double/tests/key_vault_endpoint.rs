@@ -532,9 +532,20 @@ fn a_search_finds_services_types_and_resources_by_name_or_id_in_any_case() {
 #[test]
 fn a_search_ranks_exact_names_first_then_prefixes_words_and_ids() {
     let server = Server::start();
-    for name in ["a-vault", "b-myvault", "c-vault", "other", "vault", "vault-z"] {
-        let (status, body) =
-            server.arm("PUT", "sample-group", name, &properties(TENANT, &all_secrets()));
+    for name in [
+        "a-vault",
+        "b-myvault",
+        "c-vault",
+        "other",
+        "vault",
+        "vault-z",
+    ] {
+        let (status, body) = server.arm(
+            "PUT",
+            "sample-group",
+            name,
+            &properties(TENANT, &all_secrets()),
+        );
         assert_eq!(status, 201, "{name}: {body}");
     }
     let names = |found: &Value| -> Vec<String> {
@@ -551,7 +562,14 @@ fn a_search_ranks_exact_names_first_then_prefixes_words_and_ids() {
 
     assert_eq!(
         names(&found),
-        ["vault", "vault-z", "a-vault", "c-vault", "b-myvault", "other"]
+        [
+            "vault",
+            "vault-z",
+            "a-vault",
+            "c-vault",
+            "b-myvault",
+            "other"
+        ]
     );
     assert_eq!(
         server

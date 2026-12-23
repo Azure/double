@@ -1042,7 +1042,7 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 
 ## `azure-double resource search`
 
-Find the services, resource types and resources whose name or ID holds the query, grouped by kind, at most limit of each.
+Find the services, resource types and resources whose name or ID holds the query, grouped by kind, best match first, at most limit of each.
 
 - Request: `GET /api/management/search`
 - Changes state: no
@@ -1050,7 +1050,7 @@ Find the services, resource types and resources whose name or ID holds the query
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
 | `--query <text>` | `query` | query | string | yes | The text to find, 1 to 100 characters, compared without regard to case with each service's, resource type's and resource's name and ID. |
-| `--limit <integer>` | `limit` | query | integer | no | The most matches of each kind to return, 1 to 50. Leave it out for 5. |
+| `--limit <integer>` | `limit` | query | integer | no | The most matches of each kind to return, 1 to 50. Leave it out for 8. |
 
 Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
 

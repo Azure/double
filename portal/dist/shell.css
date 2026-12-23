@@ -807,8 +807,7 @@ header a {
   font-weight: var(--fontWeightSemibold);
   text-decoration: none;
 }
-/* The search box and its results, which open below it over the page, as the Azure portal's global
-   search does. */
+/* The search box in the page header and its results, which open below it over the page. */
 .cloud-search { position: relative; flex: 1 1 18rem; max-inline-size: 36rem; margin-inline-start: auto; }
 .cloud-search-results {
   position: absolute;

@@ -431,7 +431,10 @@ fn a_search_refuses_a_query_or_limit_out_of_range() {
     }
     // The bounds themselves are accepted: a 100-character query and a limit of 50.
     let longest = "a".repeat(100);
-    for query in [format!("query={longest}"), "query=vault&limit=50".to_owned()] {
+    for query in [
+        format!("query={longest}"),
+        "query=vault&limit=50".to_owned(),
+    ] {
         let answer = server.call(
             "GET",
             &format!("/api/management/search?{query}"),

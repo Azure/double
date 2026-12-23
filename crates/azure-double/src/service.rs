@@ -25,9 +25,10 @@ const SEARCH: &str = "resource-search";
 
 /// The longest query `resource search` takes, in characters.
 const QUERY_MAX: usize = 100;
-/// The most matches of each kind `resource search` returns, and how many it returns by default.
+/// The most matches of each kind `resource search` returns, and how many it returns by default:
+/// the eight the portal's search box shows in each group.
 const LIMIT_MAX: usize = 50;
-const LIMIT_DEFAULT: usize = 5;
+const LIMIT_DEFAULT: usize = 8;
 
 const LISTING: &[Field] = &[
     Field {
@@ -131,7 +132,7 @@ const LIMIT: Field = Field {
     name: "limit",
     kind: Kind::Integer,
     required: false,
-    summary: "The most matches of each kind to return, 1 to 50. Leave it out for 5.",
+    summary: "The most matches of each kind to return, 1 to 50. Leave it out for 8.",
 };
 
 const MATCH: &[Field] = &[
@@ -242,8 +243,9 @@ impl Services {
     }
 
     /// The services, resource types and resources whose name or ID holds `query`, without regard
-    /// to case, in that order and in the order `service list` and `resource list` give them, at
-    /// most `limit` of each kind. Only what those listings show can match.
+    /// to case, in that order, at most `limit` of each kind. Each kind comes best match first, as
+    /// [`rank`] orders them, and matches that rank the same keep the order `service list` and
+    /// `resource list` give them. Only what those listings show can match.
     fn search(
         &self,
         query: Option<&str>,
@@ -272,7 +274,6 @@ impl Services {
                 })
         })?;
         let query = query.to_lowercase();
-        let holds = |text: &str| text.to_lowercase().contains(&query);
         let listings = self.list();
         let services: Vec<[&str; 3]> = listings
             .iter()
@@ -309,12 +310,15 @@ impl Services {
             ("resourceType", types),
             ("resource", resources),
         ] {
-            let matches: Vec<[&str; 3]> = candidates
+            let mut matches: Vec<(u8, [&str; 3])> = candidates
                 .into_iter()
-                .filter(|[name, id, _]| holds(name) || holds(id))
+                .filter_map(|candidate| {
+                    Some((rank(&query, candidate[0], candidate[1])?, candidate))
+                })
                 .collect();
+            matches.sort_by_key(|(rank, _)| *rank);
             let total = matches.len();
-            found.extend(matches.into_iter().take(limit).map(|[name, id, detail]| {
+            found.extend(matches.into_iter().take(limit).map(|(_, [name, id, detail])| {
                 record(
                     json!({"kind": kind, "name": name, "id": id, "detail": detail, "total": total}),
                 )
@@ -363,6 +367,38 @@ fn record(fields: Value) -> Record {
     }
 }
 
+/// How well a search match with this `name` and `id` answers `query`, which is already lower case:
+/// lower is better, and `None` is no match. It is the rule the portal's `rankMatch` applies to a
+/// search provider's results, with the name as the title and the ID as the other field: the name
+/// ranks 0 to 3, as [`field_rank`] gives them, and a match only in the ID ranks 10 more.
+fn rank(query: &str, name: &str, id: &str) -> Option<u8> {
+    field_rank(query, name).or_else(|| field_rank(query, id).map(|rank| 10 + rank))
+}
+
+/// 0 when `field` is `query` without regard to case, 1 when it starts with it, 2 when a word in it
+/// does (the query follows a character that is neither a letter nor a digit), 3 when it holds it
+/// anywhere else, and `None` when it doesn't hold it.
+fn field_rank(query: &str, field: &str) -> Option<u8> {
+    let field = field.to_lowercase();
+    if field.is_empty() || !field.contains(query) {
+        return None;
+    }
+    if field == query {
+        return Some(0);
+    }
+    if field.starts_with(query) {
+        return Some(1);
+    }
+    let word = field.char_indices().any(|(at, _)| {
+        field[at..].starts_with(query)
+            && field[..at]
+                .chars()
+                .next_back()
+                .is_none_or(|before| !before.is_alphanumeric())
+    });
+    Some(if word { 2 } else { 3 })
+}
+
 impl Provider for Services {
     fn routes(&self) -> Vec<Route> {
         Vec::new()
@@ -409,7 +445,7 @@ impl Provider for Services {
             },
             Operation {
                 id: SEARCH,
-                summary: "Find the services, resource types and resources whose name or ID holds the query, grouped by kind, at most limit of each.",
+                summary: "Find the services, resource types and resources whose name or ID holds the query, grouped by kind, best match first, at most limit of each.",
                 noun: "resource",
                 verb: "search",
                 method: Method::GET,
@@ -440,5 +476,55 @@ impl Provider for Services {
             fields,
             version: None,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{field_rank, rank};
+
+    #[test]
+    fn a_name_equal_to_the_query_ranks_first() {
+        assert_eq!(rank("vault", "Vault", "/vaults/vault"), Some(0));
+    }
+
+    #[test]
+    fn a_name_that_starts_with_the_query_ranks_second() {
+        assert_eq!(rank("vault", "vault-z", "/x"), Some(1));
+    }
+
+    #[test]
+    fn a_word_in_the_name_that_starts_with_the_query_ranks_third() {
+        assert_eq!(rank("vault", "a-vault", "/x"), Some(2));
+        assert_eq!(rank("key", "Azure Key Vault", "key-vault"), Some(2));
+        assert_eq!(rank("vault", "Microsoft.KeyVault/vaults", "/x"), Some(2));
+    }
+
+    #[test]
+    fn a_name_that_holds_the_query_elsewhere_ranks_fourth() {
+        assert_eq!(rank("vault", "b-myvault", "/x"), Some(3));
+    }
+
+    #[test]
+    fn a_match_only_in_the_id_ranks_after_every_name_match() {
+        assert_eq!(rank("vault", "other", "/vaults/other"), Some(12));
+        assert_eq!(rank("other", "Other", "/x"), Some(0));
+        assert_eq!(
+            rank("sample-group", "other", "/resourceGroups/Sample-Group/x"),
+            Some(12)
+        );
+    }
+
+    #[test]
+    fn no_match_in_the_name_or_the_id_is_no_rank() {
+        assert_eq!(rank("vault", "other", "/storage/other"), None);
+        assert_eq!(field_rank("vault", ""), None);
+    }
+
+    #[test]
+    fn a_letter_or_digit_before_the_query_is_inside_a_word() {
+        assert_eq!(field_rank("vault", "2vault"), Some(3));
+        assert_eq!(field_rank("vault", "évault"), Some(3));
+        assert_eq!(field_rank("vault", "my vault"), Some(2));
     }
 }

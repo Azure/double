@@ -1,13 +1,16 @@
 // The search box at the top of every page. It finds the services, resource types and resources
 // whose name or ID holds what a person types, with `azure-double resource search`, the command the
-// management API answers at `/search`, and shows them in groups, as the Azure portal's global
-// search does. The arrow keys move through the results, Enter opens one, and Escape closes them,
-// then clears the box.
+// management API answers at `/search`, and shows them in groups, in the order the API ranks them.
+// When search providers are installed, it then shows one group for each scope they answer, from
+// the extension registry's `runSearch`, which ranks and limits them the same way. The arrow keys
+// move through the results, Enter opens one, and Escape closes them, then clears the box.
 
+import { runSearch } from "../extensions/registry.js";
 import { PREFIX, count, h, send, uid } from "./api.js";
 import { serviceLink, typeLink } from "./links.js";
 
-const LIMIT = 5;
+// The most results each group shows, for the API's groups and the providers' alike.
+const LIMIT = 8;
 const WAIT_MS = 150;
 const GROUPS = [
   ["service", "Services", (match) => serviceLink(match.id)],
@@ -17,11 +20,13 @@ const GROUPS = [
 
 const input = document.querySelector("#cloud-search");
 const results = document.querySelector("#cloud-search-results");
+const list = document.querySelector("#cloud-search-list");
+const message = document.querySelector("#cloud-search-message");
 const status = document.querySelector("#cloud-search-status");
 let sent = 0;
 let timer;
 
-const options = () => [...results.querySelectorAll("[role=option]")];
+const options = () => [...list.querySelectorAll("[role=option]")];
 const current = () => document.getElementById(input.getAttribute("aria-activedescendant") ?? "");
 
 function close() {
@@ -37,38 +42,63 @@ function activate(option) {
   option.scrollIntoView({ block: "nearest" });
 }
 
-function option(match, href) {
+function option(name, detail, href) {
   return h("div", {
     id: uid("cloud-search-option"), role: "option", "aria-selected": "false", className: "cloud-search-option",
     "data-href": href, onmousedown: (event) => event.preventDefault(), onclick: () => location.assign(href),
-  }, h("span", { className: "cloud-search-name" }, match.name), " ", h("span", { className: "hint" }, match.detail));
+  }, h("span", { className: "cloud-search-name" }, name), " ", h("span", { className: "hint" }, detail));
 }
 
-function show(query, found) {
-  results.replaceChildren();
-  results.dataset.query = query;
-  const groups = GROUPS.map(([kind, name, link]) => {
-    const matches = found.filter((match) => match.kind === kind);
-    if (!matches.length) return null;
-    const total = matches[0].total;
-    const label = h("div", { id: uid("cloud-search-group"), className: "cloud-search-group" },
-      matches.length < total ? `${name} (${matches.length} of ${total})` : name);
-    return h("div", { role: "group", "aria-labelledby": label.id }, label, matches.map((match) => option(match, link(match))));
-  }).filter(Boolean);
-  if (groups.length) {
-    const total = found.filter((match, index) => index === 0 || match.kind !== found[index - 1].kind)
-      .reduce((sum, match) => sum + match.total, 0);
-    results.append(h("div", { role: "listbox", id: "cloud-search-list", "aria-label": "Search results" }, groups));
-    input.setAttribute("aria-expanded", "true");
-    status.textContent = `${count(total, "result")}.`;
-  } else {
-    results.append(h("p", { className: "cloud-search-empty" }, `No results for "${query}". `
-      + "Search matches the names and IDs of services, resource types, and resources."));
-    input.setAttribute("aria-expanded", "false");
-    status.textContent = "No results.";
+// One group of results, headed by its name and, when it holds more than it shows, how many.
+function group(name, shown, total) {
+  const label = h("div", { id: uid("cloud-search-group"), className: "cloud-search-group" },
+    shown.length < total ? `${name} (${shown.length} of ${total})` : name);
+  return h("div", { role: "group", "aria-labelledby": label.id }, label, shown);
+}
+
+// What the box shows for one query, which `show` draws again as each part arrives: the API's
+// matches, or the reason it couldn't search, and the providers' groups. With `keep`, the option a
+// person moved to stays active.
+function show({ query, found, failed, extra }, keep = false) {
+  const groups = [];
+  let total = 0;
+  for (const [kind, name, link] of GROUPS) {
+    const matches = (found ?? []).filter((match) => match.kind === kind);
+    if (!matches.length) continue;
+    total += matches[0].total;
+    groups.push(group(name, matches.map((match) => option(match.name, match.detail, link(match))), matches[0].total));
   }
+  for (const { scope, total: held, results: shown } of extra) {
+    total += held;
+    groups.push(group(scope, shown.map((result) => option(result.title, result.subtitle, result.href)), held));
+  }
+  // The built-in groups come first, so the option a person moved to keeps its place.
+  const at = keep ? options().indexOf(current()) : -1;
+  list.replaceChildren(...groups);
+  list.hidden = !groups.length;
+  results.dataset.query = query;
+  if (failed) message.textContent = `Couldn't search. ${failed.message}`;
+  else message.textContent = groups.length ? "" : `No results for "${query}". `
+    + "Search matches the names and IDs of services, resource types, and resources.";
+  message.hidden = !message.textContent;
+  // Results a person closed stay closed when the providers' groups arrive.
+  if (!keep) results.hidden = false;
+  input.setAttribute("aria-expanded", String(groups.length > 0 && !results.hidden));
   input.removeAttribute("aria-activedescendant");
-  results.hidden = false;
+  if (at >= 0 && options()[at]) activate(options()[at]);
+  status.textContent = failed && !groups.length ? "Couldn't search." : groups.length ? `${count(total, "result")}.` : "No results.";
+}
+
+// The groups the installed search providers answer with, or none when no provider is installed.
+// A provider that fails or is too slow is left out, and the others still answer.
+async function providerGroups(query) {
+  const host = window.portalExtensions;
+  if (!host?.started) return [];
+  await host.started;
+  if (!host.registry || !host.loadModule) return [];
+  const { groups, errors } = await runSearch(host.registry, query, { load: host.loadModule, limit: LIMIT });
+  for (const error of errors) console.warn(`The search provider ${error.provider}/${error.id} gave no results. ${error.message}`);
+  return groups;
 }
 
 async function search() {
@@ -79,21 +109,24 @@ async function search() {
     status.textContent = "";
     return;
   }
-  let found;
+  const state = { query, found: null, failed: null, extra: [] };
+  const extra = providerGroups(query).catch((error) => {
+    console.warn("The search providers gave no results.", error);
+    return [];
+  });
+  results.dataset.providers = "waiting";
   try {
-    found = await send("GET", `${PREFIX}/search?query=${encodeURIComponent(query)}&limit=${LIMIT}`);
+    state.found = await send("GET", `${PREFIX}/search?query=${encodeURIComponent(query)}&limit=${LIMIT}`);
   } catch (error) {
-    if (mine !== sent) return;
-    results.replaceChildren(h("p", { className: "cloud-search-empty" }, `Couldn't search. ${error.message}`));
-    results.dataset.query = query;
-    results.hidden = false;
-    input.setAttribute("aria-expanded", "false");
-    status.textContent = "Couldn't search.";
-    return;
+    state.failed = error;
   }
   // A later keystroke has sent a newer search, whose answer replaces this one.
   if (mine !== sent) return;
-  show(query, found);
+  show(state);
+  state.extra = await extra;
+  if (mine !== sent) return;
+  if (state.extra.length) show(state, true);
+  results.dataset.providers = "done";
 }
 
 function move(step) {
@@ -132,9 +165,9 @@ input.addEventListener("keydown", (event) => {
 });
 
 input.addEventListener("focus", () => {
-  if (input.value.trim() && results.dataset.query === input.value.trim() && results.childElementCount) {
+  if (input.value.trim() && results.dataset.query === input.value.trim() && (!list.hidden || !message.hidden)) {
     results.hidden = false;
-    if (results.querySelector("[role=listbox]")) input.setAttribute("aria-expanded", "true");
+    if (!list.hidden) input.setAttribute("aria-expanded", "true");
   }
 });
 
