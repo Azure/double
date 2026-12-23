@@ -453,6 +453,12 @@ cargo xtask image
 cargo xtask artifact-check
 ```
 
+## cargo xtask hooks
+
+This task turns on the [pre-commit hook](local-checks.md#pre-commit-hook) for the clone that contains the current directory, by setting `core.hooksPath` to `.githooks` in the clone's own configuration. Linked worktrees share that configuration, and Git reads the path from each worktree's root. Run it once for each clone.
+
+The task prints `The pre-commit hook is on for this clone and its worktrees.`, or `The pre-commit hook is already on.` when the setting is already there, and exits with status 0. It also keeps a path, such as an absolute one, that names one checkout's `.githooks` directory, and exits with status 0. Its message then says that every worktree of the clone runs the hook in that directory, not its own copy, and how to change that. It changes nothing and exits with status 1 when any configuration file, including your global one, sets `core.hooksPath` to a directory outside the clone's worktrees' `.githooks`, or when the clone's default hook directory holds a file that Git can run as a hook, because the setting would turn that hook off. Git's samples, hidden files, and on Unix files that aren't executable don't count. Its message gives the line that calls this repository's hook and runs it only in this clone and its worktrees, and names the directory whose `pre-commit` hook takes the line. Append the line to that shell script, or create it as an executable file, and leave the other hooks there. The message also says how to use only this repository's hooks in the clone. The line needs Git 2.31 or later. With an older Git, the message gives only the reason. The line names the clone's Git directory, so after you move the clone, run the task again and replace the line.
+
 ## cargo xtask input-cache
 
 This task fills the input cache that `DOUBLE_INPUT_CACHE` names for [isolated workspace checks](hermetic-runs.md#input-cache). It downloads the locked crates with the account's Cargo settings, the portal's locked npm packages with the account's npm settings, and the system packages from the pinned image's repositories, and stores each file by the digest its lockfile records. It names each package the configured source can't supply and asks no other registry. `--manifest-path <path to Cargo.toml>` reads another workspace. Pass `crates`, `npm`, or `system` after the directory to fill only those kinds of input; without one, the task fills all three.

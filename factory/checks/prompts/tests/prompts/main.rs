@@ -26,6 +26,8 @@ mod docs;
 mod early;
 #[path = "../../../../build-image/tests/support/engine.rs"]
 mod engine;
+#[path = "../../../../../xtask/tests/support/executable.rs"]
+mod executable;
 mod external;
 mod forms;
 #[path = "../../../../runner/tests/shared/harness.rs"]
@@ -993,6 +995,10 @@ const TESTS: &[harness::Test] = &[
     (
         "failed_registration_commit_leaves_the_tree_clean",
         register::failed_registration_commit_leaves_the_tree_clean,
+    ),
+    (
+        "registration_runs_no_commit_hook",
+        register::registration_runs_no_commit_hook,
     ),
     (
         "registration_check_refuses_each_hand_made_registration",

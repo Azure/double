@@ -13,9 +13,23 @@ root=$(git rev-parse --show-toplevel)
 target=$root/target/pre-commit
 staged=$target/staged
 
-rm -rf "$staged"
+# The copy has its own index, so an update writes only the files that differ from
+# the index or were changed in the copy. Cargo rebuilds by modification time, so
+# writing every file would rebuild the whole workspace on each commit. Git doesn't
+# hold a lock for every commit while the hook runs, so two commits at once in one
+# worktree aren't supported. A lock on the copy's index is left over from an
+# interrupted run.
+tree=$(git write-tree)
+gitdir=$(git rev-parse --absolute-git-dir)
 mkdir -p "$staged"
-git checkout-index --all --prefix="$staged/"
+rm -f "$target/staged-index.lock"
+# Runs Git on the copy and its index, never on the working tree.
+copy_git() {
+  GIT_INDEX_FILE=$target/staged-index git -C "$staged" --git-dir="$gitdir" --work-tree="$staged" "$@"
+}
+copy_git read-tree --reset -u "$tree"
+# Removes each file that the copy's index doesn't list.
+copy_git clean -ffdxq
 cd "$staged"
 
 cargo fmt --all -- --check
