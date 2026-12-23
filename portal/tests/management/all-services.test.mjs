@@ -228,22 +228,23 @@ test("a_vault_in_a_removed_subscription_is_neither_counted_nor_listed", async (t
   assert.equal(await page.locator("#page-status").innerText(), `1 resource of type ${VAULTS}.`);
 });
 
+// The rail's All services link, clicked on every page, opens the All services page.
 test("the_navigation_opens_all_services_from_every_page", async (t) => {
   const { portal } = await started(t, ["--service", "mail"]);
   const context = await browserIn(t);
   const page = await context.newPage();
   page.setDefaultTimeout(WAIT);
   const navigation = page.getByRole("navigation", { name: "Portal" });
+  const link = navigation.getByRole("link", { name: "All services", exact: true });
   for (const file of ["index.html", "services.html", "management.html", "directory.html", "faults.html", "flags.html", "devops.html", "about.html"]) {
     await page.goto(new URL(file, portal).href);
-    assert.equal(await navigation.getByRole("link", { name: "All services", exact: true }).getAttribute("href"), "./all-services.html", file);
+    await Promise.all([page.waitForURL(/\/all-services\.html$/), link.click()]);
+    await page.getByRole("heading", { level: 1, name: "All services", exact: true }).waitFor();
+    await settled(page);
+    assert.equal(await link.getAttribute("aria-current"), "page", file);
+    assert.match(await page.locator("main > p").first().innerText(), /category/, file);
+    assert.equal(await page.getByRole("note", { name: "Test double" }).count(), 1, file);
   }
-  await Promise.all([page.waitForURL(/\/all-services\.html$/), navigation.getByRole("link", { name: "All services", exact: true }).click()]);
-  await settled(page);
-  assert.equal(await page.getByRole("heading", { level: 1 }).innerText(), "All services");
-  assert.equal(await navigation.getByRole("link", { name: "All services", exact: true }).getAttribute("aria-current"), "page");
-  assert.match(await page.locator("main > p").first().innerText(), /category/);
-  assert.equal(await page.getByRole("note", { name: "Test double" }).count(), 1);
 });
 
 test("keyboard_and_axe_pass_in_every_theme_and_width", async (t) => {
