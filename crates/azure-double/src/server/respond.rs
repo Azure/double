@@ -5,6 +5,7 @@
 //! answers it before any route does. A managed identity request missing its required header is
 //! refused before routing. Each answered request is recorded in the request log.
 
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Weak};
 
 use azure_double_ambient::{ServiceClock, SystemClock};
@@ -63,6 +64,7 @@ impl Served {
                 resources: services.resources,
                 admission: services.admission,
                 this: Weak::clone(this),
+                stopped: AtomicBool::new(false),
             }),
             requests: services.requests,
             clock: SystemClock::new(),
@@ -73,6 +75,12 @@ impl Served {
 
     pub(super) fn origins(&self) -> &Origins {
         &self.dispatcher.origins
+    }
+
+    /// Stops each dispatch, from a listener's request or from a provider's own thread, from
+    /// reaching an interceptor or a route once the server has stopped serving.
+    pub(super) fn stop(&self) {
+        self.dispatcher.stop();
     }
 
     /// Answers a request that arrived on the listener for `host`, and records it in the request

@@ -81,7 +81,8 @@ pub trait ResourceManager: fmt::Debug + Send + Sync {
     /// route's answer unchanged. The request passes the same interceptors, such as fault rules,
     /// as a request on the Resource Manager listener, and Resource Manager's checks for a route
     /// that declares [`Access`], with the dispatched principal as the caller. It runs on the
-    /// calling thread.
+    /// calling thread, which can be one the provider started after its handler returned. Once the
+    /// server has stopped, it answers `503 ServerStopping` without reaching a route.
     fn dispatch(&self, dispatch: Dispatch<'_>) -> Response;
 }
 
