@@ -427,7 +427,10 @@ fn unserved<'v>(
                 continue;
             };
             valid = false;
-            defects.push(defect("unserved-invalid", format!("{shown}: {name}: {why}")));
+            defects.push(defect(
+                "unserved-invalid",
+                format!("{shown}: {name}: {why}"),
+            ));
         }
         if valid {
             listed.insert(pinned);

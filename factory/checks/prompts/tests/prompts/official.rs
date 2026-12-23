@@ -1491,8 +1491,7 @@ pub(crate) fn unserved_clients_are_reported_not_failed() {
     ];
     check_at(&tree, UNSERVED, "expose-controls", &controls, &given).passes("expose-controls");
     let report = fixture("run-client-tests");
-    check_tests_kept_at(&tree, UNSERVED, &report, Some(&report), &given)
-        .passes("run-client-tests");
+    check_tests_kept_at(&tree, UNSERVED, &report, Some(&report), &given).passes("run-client-tests");
     check_tests_kept_at(&tree, SUITE_CHECKED, &report, Some(&report), &given)
         .names("run-client-tests: client-untested: azure-mgmt-appconfiguration 5.0.0");
 
@@ -1529,7 +1528,8 @@ pub(crate) fn unserved_clients_are_reported_not_failed() {
         "expose-controls: unserved-invalid: azure-mgmt-other 1.0.0: isn't a released client of \
          the scope",
     );
-    check_at(&tree, UNSERVED, "expose-controls", &unknown, &given)
-        .names("expose-controls: unserved-invalid: azure-mgmt-other 1.0.0: Absent_Get: isn't an \
-                operation of the scope");
+    check_at(&tree, UNSERVED, "expose-controls", &unknown, &given).names(
+        "expose-controls: unserved-invalid: azure-mgmt-other 1.0.0: Absent_Get: isn't an \
+         operation of the scope",
+    );
 }
