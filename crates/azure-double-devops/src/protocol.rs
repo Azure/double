@@ -86,7 +86,8 @@ const AUDIENCES: [&str; 2] = [
 
 /// Accepts the fictional marker as a bearer token or as the Basic password, or, when `directory`
 /// is there, a Microsoft Entra access token for Azure DevOps from one of its tenants that the
-/// instance's authority signed and that is current on `clock`.
+/// instance's authority signed and that is current on `clock`. The read-only marker, which trusted
+/// local extensions send as a bearer token, allows only `GET` and `OPTIONS`.
 pub(crate) fn authorize(
     call: &Call<'_>,
     directory: Option<&Directory>,
@@ -113,6 +114,17 @@ pub(crate) fn authorize(
         })
     {
         return Ok(());
+    }
+    if authorization == "Bearer azure-double-local-read" {
+        return if matches!(*call.request.method(), Method::GET | Method::OPTIONS) {
+            Ok(())
+        } else {
+            Err(error(
+                StatusCode::FORBIDDEN,
+                "ReadOnlyLocalMarker",
+                "The fictional read-only extension marker does not allow writes.",
+            ))
+        };
     }
     let message = if directory.is_some() {
         "Send the fictional marker 'azure-double-local' as a bearer token or as the Basic password, or a current Microsoft Entra access token for Azure DevOps from this instance's authority as a bearer token, never real credentials."

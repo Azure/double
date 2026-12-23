@@ -278,10 +278,12 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | `extensionId` | string | The extension ID. |
 | `version` | string | The packaged version. |
 | `displayName` | string | The extension's display name. |
-| `contributionId` | string | The qualified PR tab contribution ID. |
-| `tabName` | string | The PR tab's label. |
+| `contributionId` | string | The first qualified PR tab contribution ID, when present. |
+| `tabName` | string | The first PR tab's label, when present. |
 | `baseUri` | string | The local base URL for the original packaged assets. |
-| `uri` | string | The local tab URL. |
+| `uri` | string | The first local PR tab URL, when present. |
+| `scopes` | array | The scope declared by the extension. |
+| `contributions` | array | The supported local contributions and their asset URLs. |
 
 ## `azure-double devops extension list`
 
@@ -302,10 +304,12 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `extensionId` | string | The extension ID. |
 | `version` | string | The packaged version. |
 | `displayName` | string | The extension's display name. |
-| `contributionId` | string | The qualified PR tab contribution ID. |
-| `tabName` | string | The PR tab's label. |
+| `contributionId` | string | The first qualified PR tab contribution ID, when present. |
+| `tabName` | string | The first PR tab's label, when present. |
 | `baseUri` | string | The local base URL for the original packaged assets. |
-| `uri` | string | The local tab URL. |
+| `uri` | string | The first local PR tab URL, when present. |
+| `scopes` | array | The scope declared by the extension. |
+| `contributions` | array | The supported local contributions and their asset URLs. |
 
 ## `azure-double devops job queue`
 
