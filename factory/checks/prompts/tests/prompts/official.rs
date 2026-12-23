@@ -5,7 +5,8 @@ use crate::{
     late::{BEFORE, DURING, STARTED, retain},
     stand_in,
     support::{
-        CLIENT_ERROR, CLIENT_RUN, Checked, ROUTING, SUITE_CHECKED, Tree, UNSERVED, checked, repo,
+        CLIENT_ERROR, CLIENT_REPAIR, CLIENT_RUN, Checked, ROUTING, SUITE_CHECKED, Tree, UNSERVED,
+        checked, repo,
     },
     walk::build_runner,
 };
@@ -1855,5 +1856,137 @@ pub(crate) fn scenario_failed_before_the_client_error_contract_quotes_nothing() 
             &["HttpResponseError: Status: 400. Message: Syntax error."]
         ),
         ["test-client-view: scenario-failed: appconfig-set-get: failed"]
+    );
+}
+
+/// From the client-repair contract, test-client-view's prompt says `case.client.name` is the
+/// package select-scope pins, at the version the scenario's `runner.versions` reports for it,
+/// never the suite's runner label, and the check refuses the runner label and passes the package.
+pub(crate) fn client_view_names_the_pinned_package() {
+    let tree = tree("client-view-package");
+    stand_in::install_acceptance(&tree);
+    let suite = tree.work().join(SUITE).with_extension("toml.stand-in.json");
+    let passing = json!({ "exit": 0, "report": fixture("run-client-tests") });
+    fs::write(suite, passing.to_string()).unwrap();
+    let mut answers = Map::new();
+    for step in [
+        "select-package",
+        "expose-controls",
+        "test-client-view",
+        "return-result",
+    ] {
+        answers.insert(step.to_owned(), json!([fixture(step)]));
+    }
+    let (_, orders) = run_official(&tree, "app-configuration", answers);
+    let order = orders
+        .iter()
+        .find(|order| order["step"] == "test-client-view")
+        .unwrap_or_else(|| panic!("no test-client-view order in {orders:?}"));
+    let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
+    for rule in [
+        "`case.client.name` is the `package` of the released client",
+        "never the report's `runner.name`, which labels the suite's runner",
+        "`case.client.version` is the version the scenario's `runner.versions` reports for that \
+         package",
+    ] {
+        assert!(prompt.contains(rule), "no `{rule}` in:\n{prompt}");
+    }
+
+    let report = fixture("run-client-tests");
+    let mut labelled = cites_report();
+    for scenario in labelled["scenarios"].as_array_mut().unwrap() {
+        scenario["case"]["client"]["name"] = json!("python");
+    }
+    check_view_kept(&tree, CLIENT_REPAIR, &labelled, Some(&report), &report)
+        .repairs_itself("test-client-view: client-runner-mismatch: appconfig-set-get: python");
+    check_view_kept(
+        &tree,
+        CLIENT_REPAIR,
+        &cites_report(),
+        Some(&report),
+        &report,
+    )
+    .passes("test-client-view");
+}
+
+/// From the client-repair contract, a test-client-view failure whose every finding is about its
+/// own output exits so that its repair returns to test-client-view; one with any other finding,
+/// or a run on the client-error contract, fails as before and its repair goes to
+/// expose-controls.
+pub(crate) fn client_view_output_findings_repair_the_client_view() {
+    let tree = tree("client-view-own");
+    let report = fixture("run-client-tests");
+    let mut uncited = cites_report();
+    uncited["scenarios"][0]["artifact"] = json!("runs/oi/client-view/other.json");
+    check_view_kept(&tree, CLIENT_REPAIR, &uncited, Some(&report), &report)
+        .repairs_itself("test-client-view: client-report-uncited: appconfig-set-get: ");
+    check_view_kept(&tree, CLIENT_ERROR, &uncited, Some(&report), &report)
+        .names("test-client-view: client-report-uncited: appconfig-set-get: ");
+
+    let mut failed = report.clone();
+    failed["scenarios"][0]["outcome"] = json!("failed");
+    failed["scenarios"][0]["detail"] =
+        json!("HttpResponseError: (BadRequest) Status: 400. Code: SC1001. Message: Syntax error.");
+    let mut mixed = uncited.clone();
+    mixed["scenarios"][0]["outcome"] = json!("failed");
+    let checked = check_view_kept(&tree, CLIENT_REPAIR, &mixed, Some(&failed), &failed);
+    checked.names("test-client-view: scenario-failed: appconfig-set-get: ");
+    checked.names("test-client-view: client-report-uncited: appconfig-set-get: ");
+}
+
+/// A test-client-view attempt that fails only on its own output, a scenario citing a file other
+/// than the kept report, is dispatched again with the findings quoted, and expose-controls isn't
+/// dispatched again: the run advances to return-result and completes.
+pub(crate) fn client_view_output_failure_returns_to_the_client_view() {
+    let tree = tree("client-view-repair");
+    stand_in::install_acceptance(&tree);
+    let suite = tree.work().join(SUITE).with_extension("toml.stand-in.json");
+    let passing = json!({ "exit": 0, "report": fixture("run-client-tests") });
+    fs::write(suite, passing.to_string()).unwrap();
+    let mut uncited = fixture("test-client-view");
+    uncited["scenarios"][0]["artifact"] = json!("runs/app-configuration/client-view/other.json");
+    let mut answers = Map::new();
+    for step in ["select-package", "expose-controls", "return-result"] {
+        answers.insert(step.to_owned(), json!([fixture(step)]));
+    }
+    answers.insert(
+        "test-client-view".to_owned(),
+        json!([uncited, fixture("test-client-view")]),
+    );
+    let (run, orders) = run_official(&tree, "app-configuration", answers);
+    let dispatched = |step: &str| -> Vec<&Value> {
+        orders
+            .iter()
+            .filter(|order| order["step"] == step)
+            .collect()
+    };
+    assert_eq!(dispatched("expose-controls").len(), 1, "{orders:?}");
+    let views = dispatched("test-client-view");
+    assert_eq!(views.len(), 2, "{orders:?}");
+    assert_eq!(dispatched("return-result").len(), 1, "{orders:?}");
+    let prompt = fs::read_to_string(views[1]["prompt"].as_str().unwrap()).unwrap();
+    let finding = "test-client-view: client-report-uncited: appconfig-set-get: \
+                   runs/app-configuration/client-view/other.json isn't the report";
+    assert!(prompt.contains(finding), "no `{finding}` in:\n{prompt}");
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+}
+
+/// When the scenario's `runner.versions` reports no version for `case.client.name`,
+/// `client-runner-mismatch` names the packages the runner does report, not another client.
+pub(crate) fn client_runner_mismatch_names_the_reported_packages() {
+    let tree = tree("client-runner-reported");
+    let report = fixture("run-client-tests");
+    let mut view = cites_report();
+    view["scenarios"][0]["case"]["client"]["name"] = json!("python");
+    let checked = check_view_kept(&tree, CLIENT_ERROR, &view, Some(&report), &report);
+    checked.names(
+        "test-client-view: client-runner-mismatch: appconfig-set-get: python 1.7.1, but the \
+         runner that ran it reports azure-appconfiguration 1.7.1, not python, and the scope pins \
+         azure-appconfiguration 1.7.1",
+    );
+    assert!(
+        !checked.stderr.contains("another client"),
+        "{}",
+        checked.stderr
     );
 }

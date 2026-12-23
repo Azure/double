@@ -1575,6 +1575,22 @@ const TESTS: &[harness::Test] = &[
         official::failed_case_needs_its_error,
     ),
     (
+        "client_view_names_the_pinned_package",
+        official::client_view_names_the_pinned_package,
+    ),
+    (
+        "client_view_output_findings_repair_the_client_view",
+        official::client_view_output_findings_repair_the_client_view,
+    ),
+    (
+        "client_view_output_failure_returns_to_the_client_view",
+        official::client_view_output_failure_returns_to_the_client_view,
+    ),
+    (
+        "client_runner_mismatch_names_the_reported_packages",
+        official::client_runner_mismatch_names_the_reported_packages,
+    ),
+    (
         "case_error_redacts_a_scheme_credential",
         official::case_error_redacts_a_scheme_credential,
     ),

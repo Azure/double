@@ -64,6 +64,11 @@ pub(crate) const UNSERVED: &str = "33";
 /// and test-client-view's finding for a failed scenario carries the error the case recorded.
 pub(crate) const CLIENT_ERROR: &str = "34";
 
+/// The contract from which a test-client-view failure whose every finding is about that step's
+/// own output returns to test-client-view, and its prompt names the pinned package as the case's
+/// client.
+pub(crate) const CLIENT_REPAIR: &str = "35";
+
 /// The step contract from which discovery asks scope about a dependency library in scope that
 /// sends no requests, and scope may drop it.
 pub(crate) const CLIENT_ROUTE: &str = "28";
@@ -163,6 +168,22 @@ impl Checked {
     /// Asserts the check failed with a defect line that starts with `prefix`.
     pub(crate) fn names(&self, prefix: &str) {
         assert_eq!(self.code, Some(1), "expected defects: {}", self.stderr);
+        assert!(
+            self.stderr.lines().any(|line| line.starts_with(prefix)),
+            "no defect starting `{prefix}` in:\n{}",
+            self.stderr
+        );
+    }
+
+    /// Asserts the check failed only on its step's own output, with a defect line that starts
+    /// with `prefix`, so its repair returns to the step.
+    pub(crate) fn repairs_itself(&self, prefix: &str) {
+        assert_eq!(
+            self.code,
+            Some(4),
+            "expected own-output defects: {}",
+            self.stderr
+        );
         assert!(
             self.stderr.lines().any(|line| line.starts_with(prefix)),
             "no defect starting `{prefix}` in:\n{}",
