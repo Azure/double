@@ -19,6 +19,7 @@ mod declaration;
 mod evidence;
 mod extensions;
 mod git;
+mod git_transport;
 mod merges;
 mod pipelines;
 mod projects;
@@ -355,7 +356,7 @@ impl Provider for DevOps {
         ]
         .into_iter()
         .chain(extension_asset_routes())
-        .chain(PULL_REQUEST_UPDATES)
+        .chain(PULL_REQUEST_UPDATES.into_iter().chain(git_transport::ROUTES))
         .map(|(id, method, path)| Route {
             id,
             method,
@@ -376,6 +377,9 @@ impl Provider for DevOps {
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
+        if matches!(call.route, git_transport::DISCOVERY | git_transport::UPLOAD) {
+            return git_transport::handle(self, call);
+        }
         if let Some(response) = self.agents.handle(call) {
             return response;
         }

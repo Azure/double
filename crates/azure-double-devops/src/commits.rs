@@ -21,6 +21,7 @@ pub(crate) const ZERO: &str = "0000000000000000000000000000000000000000";
 pub(crate) struct Commit {
     pub(crate) metadata: Value,
     pub(crate) files: Arc<BTreeMap<String, Arc<str>>>,
+    pub(crate) body: Arc<[u8]>,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +98,9 @@ pub(crate) fn push(
             "StaleOldObjectId",
             "The branch changed; read its current object ID before pushing.",
         ));
+    }
+    if previous == ZERO && nests(&repository.refs, &update.name) {
+        return Err(nested_branch());
     }
     let (date, seconds) = service_time(clock)?;
     let mut parent = (previous != ZERO).then(|| previous.to_owned());
@@ -210,7 +214,7 @@ impl Draft<'_> {
                 "A local commit snapshot supports at most 1024 files and 16 MiB of text.",
             ));
         }
-        let tree = tree_id(&files, "/");
+        let tree = visit_tree(&files, "/", &mut |_, _| {});
         let mut body = format!("tree {tree}\n");
         for id in &self.parents {
             writeln!(body, "parent {id}").expect("writing to a String cannot fail");
@@ -234,6 +238,7 @@ impl Draft<'_> {
                 "committer": identity(&self.committer), "changeCounts": self.counts,
             }),
             files: Arc::new(files),
+            body: Arc::from(body.into_bytes()),
         })
     }
 }
@@ -347,7 +352,11 @@ pub(crate) fn hash(kind: &str, bytes: &[u8]) -> String {
     result
 }
 
-fn tree_id(files: &BTreeMap<String, Arc<str>>, prefix: &str) -> String {
+pub(crate) fn visit_tree(
+    files: &BTreeMap<String, Arc<str>>,
+    prefix: &str,
+    visit: &mut impl FnMut(&str, Vec<u8>),
+) -> String {
     let mut entries = BTreeMap::new();
     for (path, content) in files {
         let Some(relative) = path.strip_prefix(prefix) else {
@@ -356,7 +365,7 @@ fn tree_id(files: &BTreeMap<String, Arc<str>>, prefix: &str) -> String {
         if let Some((directory, _rest)) = relative.split_once('/') {
             let key = format!("{directory}/");
             entries.entry(key).or_insert_with(|| {
-                let id = tree_id(files, &format!("{prefix}{directory}/"));
+                let id = visit_tree(files, &format!("{prefix}{directory}/"), visit);
                 ("40000", id)
             });
         } else {
@@ -376,7 +385,28 @@ fn tree_id(files: &BTreeMap<String, Arc<str>>, prefix: &str) -> String {
             );
         }
     }
-    hash("tree", &bytes)
+    let id = hash("tree", &bytes);
+    visit(&id, bytes);
+    id
+}
+
+/// Whether creating the branch `name` would make one branch's name a directory of another's, such
+/// as `refs/heads/a` beside `refs/heads/a/b`. Git stores refs as paths, so a clone of a repository
+/// that lists both fails.
+pub(crate) fn nests(refs: &BTreeMap<String, String>, name: &str) -> bool {
+    let under = |path: &str, directory: &str| {
+        path.strip_prefix(directory)
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    refs.keys()
+        .any(|other| under(other, name) || under(name, other))
+}
+
+/// The refusal of a branch that [`nests`].
+pub(crate) fn nested_branch() -> Response {
+    unsupported(
+        "A branch name that is a directory of another branch's name, or the reverse, is outside this Git scenario.",
+    )
 }
 
 pub(crate) fn branch(name: &str) -> bool {
