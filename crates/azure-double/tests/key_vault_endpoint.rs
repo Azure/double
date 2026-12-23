@@ -510,10 +510,21 @@ fn a_search_finds_services_types_and_resources_by_name_or_id_in_any_case() {
             .run_json(&["resource", "search", "--query", "VAULT"]),
         found
     );
-    // A resource group's name is part of each resource's ID, so it finds the resources in it.
+    // A resource group's name is part of each resource's ID, so it finds the resources in it, and
+    // then the group itself.
     assert_eq!(
         server.management("/api/management/search?query=Pinned-Group"),
-        json!([vault("pinned-group", "other-vault", 1)])
+        json!([
+            vault("pinned-group", "other-vault", 1),
+            {
+                "kind": "resourceGroup",
+                "name": "pinned-group",
+                "id": format!("/subscriptions/{SUBSCRIPTION}/resourceGroups/pinned-group"),
+                "detail": "Synthetic Subscription",
+                "tenant": TENANT,
+                "total": 1,
+            },
+        ])
     );
     assert_eq!(
         server.management("/api/management/search?query=vault&limit=1"),
