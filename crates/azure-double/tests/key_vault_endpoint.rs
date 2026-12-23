@@ -12,6 +12,7 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 
 use instance::Instance;
@@ -37,6 +38,8 @@ struct Server {
     port: u16,
     /// The Resource Manager listener's `host:port`.
     resource_manager: String,
+    /// The sign-in authority's `host:port`.
+    authority: String,
     arm_token: String,
     vault_token: String,
 }
@@ -86,6 +89,7 @@ impl Server {
             resource_manager: address("resourceManager"),
             arm_token: token(&authority, RESOURCE_MANAGER_AUDIENCE),
             vault_token: token(&authority, VAULT_APPLICATION),
+            authority,
             vaults,
         };
         for group in ["sample-group", "pinned-group"] {
@@ -386,6 +390,39 @@ fn assert_misdirected(server: &Server, name: &str) {
         status, 421,
         "no token is asked for a vault that isn't served"
     );
+}
+
+/// A vault's Resource Manager routes accept a token whose audience is Resource Manager's
+/// application ID, which a client gets by asking for the scope `<application ID>/.default`.
+#[test]
+fn a_vault_route_accepts_a_token_for_resource_managers_application_id() {
+    let server = Server::start();
+    let token = token(&server.authority, RESOURCE_MANAGER_APPLICATION);
+    let payload = token.split('.').nth(1).expect("a JWT");
+    let payload = URL_SAFE_NO_PAD.decode(payload).expect("base64url");
+    let claims: Value = serde_json::from_slice(&payload).expect("JSON claims");
+    assert_eq!(claims["aud"], RESOURCE_MANAGER_APPLICATION, "{claims}");
+
+    let path = Server::vault_path("sample-group", "application-vault");
+    let (status, _, body) = exchange(
+        &server.resource_manager,
+        &server.resource_manager,
+        "PUT",
+        &path,
+        &properties(TENANT, &all_secrets()),
+        Some(&token),
+    );
+    assert_eq!(status, 201, "{body}");
+    let (status, _, body) = exchange(
+        &server.resource_manager,
+        &server.resource_manager,
+        "GET",
+        &path,
+        &Value::Null,
+        Some(&token),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["name"], "application-vault", "{body}");
 }
 
 // covers: key-vault Vaults_CreateOrUpdate
