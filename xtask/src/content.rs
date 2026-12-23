@@ -29,7 +29,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::succeeded;
+use crate::{operations, succeeded};
 
 const USAGE: &str = "Usage: cargo xtask lint-content [--staged]";
 
@@ -141,6 +141,7 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
     // check doesn't see whole.
     if scope == Scope::Tree {
         findings.extend(layout(root, scope, &paths)?);
+        findings.extend(generated_pages(root, scope, &paths)?);
         // The registry gives each test file its owner. A repository without one has none to check.
         if paths.iter().any(|path| path == owners::REGISTRY)
             && let Some(registry) = read(root, scope, owners::REGISTRY)?
@@ -165,9 +166,9 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         // rules don't read.
         findings.extend(scripts::check(path, None));
         let newline = final_newline::required(&sections, path) && !exempt.contains(path);
-        let documentation = wording::applies(path);
+        let documentation = wording::applies(path) || operations::applies(path);
         let shebang = scripts::needs_contents(path);
-        let linked = scope == Scope::Tree && links::applies(path);
+        let linked = scope == Scope::Tree && (links::applies(path) || operations::applies(path));
         let pinned = pins::applies(path);
         // The cloud name rule finds a test module's file from the file that
         // declares it, which the staged check may not see.
@@ -218,6 +219,34 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
     }
     findings.extend(links::check(&paths, &pages));
     findings.extend(cloud_names::check(&sources));
+    Ok(findings)
+}
+
+/// A finding for each page that differs from what its YAML file renders, and for each YAML file
+/// that doesn't render.
+fn generated_pages(
+    root: &Path,
+    scope: Scope,
+    paths: &[String],
+) -> Result<Vec<Finding>, Box<dyn Error>> {
+    let mut findings = Vec::new();
+    for source in paths.iter().filter(|path| operations::applies(path)) {
+        let Some(text) = read(root, scope, source)? else {
+            continue;
+        };
+        let target = operations::page_of(source);
+        let current =
+            read(root, scope, &target)?.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        if let Some(finding) =
+            operations::check(source, &String::from_utf8_lossy(&text), current.as_deref())
+        {
+            findings.push(Finding::error(
+                &finding.path,
+                finding.line.unwrap_or(1),
+                finding.message,
+            ));
+        }
+    }
     Ok(findings)
 }
 

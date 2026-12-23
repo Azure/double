@@ -508,7 +508,7 @@ The layout rules keep the workspace quick to build and test as crates and tests 
 
 The cloud name rule keeps the public cloud's hosts out of product code. Each of a cloud's names comes from the cloud profile that Azure Double runs under, which [azure-double-cloud](../crates/azure-double-cloud/src/lib.rs) defines, so a host written into the code would stay the public cloud's under [Azure Double's own cloud](start-azure-double.md#choose-the-addressing). The rule reads every tracked Rust file under a crate's `src` folder, except that crate's files. It reads the file as Rust tokens and reports each literal, such as a string, that holds a public cloud host or a name under one, in any letter case. The hosts come from the public profile: the host of each Resource Manager audience, Microsoft Graph's host, Key Vault's host, the v1.0 issuer host, and the instance discovery host, `management.core.windows.net`, `management.azure.com`, `graph.microsoft.com`, `vault.azure.net`, `sts.windows.net`, and `login.microsoftonline.com`. A name with more labels after the host, such as `management.azure.com.example`, or a longer label before it, such as `my-graph.microsoft.com`, doesn't name it. The rule skips doc comments, each item under `#[cfg(test)]`, and each module file that a `#[cfg(test)] mod <name>;` declaration names, with the files under that module's folder. Test code may name public hosts to check how Azure Double handles them. The rule finds a test module's file from the file that declares it, which the staged check may not see, so only the full check runs this rule. It doesn't check names under `.localhost`. The rule is in [xtask/src/content/cloud_names.rs](../xtask/src/content/cloud_names.rs).
 
-The generated page rule reports each page that [cargo xtask pages](#cargo-xtask-pages) writes when the page differs from what its sources give. Only the full check runs it, because a page's sources lie across the repository.
+The generated page rule reports each page that [cargo xtask pages](#cargo-xtask-pages) writes when the page differs from what its sources give. Only the full check runs it, because a page's sources lie across the repository. For a [service page](#service-pages-from-yaml-files), it reports a YAML file that doesn't render, at the line of the problem.
 
 The test owner rule checks that each file under `crates/azure-double/tests/` has exactly one owner, and only the full check runs it. A service build may change only its service's `paths` in the [service registry](services/services.yaml) and the registry's top-level `shared` list, so a test file that no entry matches fails the build that must change it with `path-not-owned`. The rule reads the registry, and reports each tracked file under that folder that neither a service's `paths` nor `shared` matches, or that more than one of them matches. The finding names the file and, for a file with several owners, each owner, with `shared` for the list. A repository without the registry has no owners to check. The rule is in [xtask/src/content/owners.rs](../xtask/src/content/owners.rs).
 
@@ -647,6 +647,43 @@ The tracked files break the content rules in 1 place.
 $ echo "exit $?"
 exit 1
 ```
+
+### Service pages from YAML files
+
+The task also writes each service page that a YAML file describes. A `.yaml` file directly in a service's folder under [docs/services](services), such as [docs/services/azure-devops/operations.yaml](services/azure-devops/operations.yaml), holds a whole page, and the task writes the Markdown page beside it with the same name, such as `operations.md`. Edit the YAML file, never the page, then run the task and commit both files. [xtask/src/operations.rs](../xtask/src/operations.rs) and its modules render these pages. Unlike a page in `PAGES`, a service page needs no code: the task finds each YAML file and renders every one with the same schema.
+
+The YAML file has these keys, and the task fails, naming the file and line, on any other key:
+
+- `title`: the page's heading.
+- `intro`: a list of Markdown blocks, such as paragraphs, lists, and code blocks, under the heading.
+- `statuses`: a list of status labels, each with a `label` and its `meaning`. The page lists them in a `Status labels` table after the intro, under a sentence that points to the YAML file for each row's details. Keep each meaning short: the rule on [table cells](#cargo-xtask-lint-content) limits a cell to 80 characters.
+- `sections`: a list of sections, each with a `title`, a `content` list of blocks, and nested `sections`, which the page renders as deeper headings.
+
+A block in `intro` or `content` is a string of Markdown or a `table`. A `table` has an `item`, the heading of its first column, an optional `prefix`, which the page names before the table as the start of each path in it, and `rows`. Each row is a mapping whose first key holds the item, such as ``route: '`GET /path`'``, with a one-line `summary` and an optional `status` from the page's labels. A row may have other fields, each a string or a list of strings, such as `behavior`, `errors`, or `evidence`, which only the YAML file holds. The page shows one line per row, with the item, the summary, the status when any row in the table has one, and a `Details` link to the row's first line in the YAML file, such as `operations.yaml#L43`.
+
+The YAML file is plain YAML without anchors, aliases, tags, or several documents, and its comments are for its readers. A link to a heading on the page names the page, such as `operations.md#policy`, so that it works in the YAML file as well as on the page, and the page shows it as a fragment, such as `#policy`. The wording and link rules of [cargo xtask lint-content](#cargo-xtask-lint-content) apply to it as they apply to Markdown under `docs/`.
+
+With `--check`, the task fails on each service page that differs from what its YAML file renders, naming the page, the YAML file and the command that writes it, and on each YAML file that doesn't render, at the line of the problem. In this run, a page was edited by hand:
+
+```console
+$ cargo xtask pages --check
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.35s
+     Running `target/debug/xtask pages --check`
+docs/services/azure-devops/operations.md differs from what docs/services/azure-devops/operations.yaml renders. Make the change in docs/services/azure-devops/operations.yaml and run `cargo xtask pages`.
+$ echo "exit $?"
+exit 1
+$ cargo xtask pages
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.53s
+     Running `target/debug/xtask pages`
+docs/client-endpoints.md is current.
+Wrote docs/services/azure-devops/operations.md.
+$ cargo xtask pages --check
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.39s
+     Running `target/debug/xtask pages --check`
+The generated pages are current.
+```
+
+The Azure DevOps provider's unit tests also read [operations.yaml](services/azure-devops/operations.yaml), and fail when a registered route has no row or a row names a route that the provider doesn't register.
 
 ## cargo xtask portal-assets
 
