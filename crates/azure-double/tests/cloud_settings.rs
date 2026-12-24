@@ -467,7 +467,66 @@ fn text_settings_print_the_shell_line_and_each_client() {
         output.contains("turns off authority validation"),
         "{output}"
     );
+    assert_each_gap_under_its_snippet(&output, &json);
     assert_no_security_switch(&output);
+}
+
+/// In the text, each SDK's section holds its snippet and ends with its gap, the one the JSON
+/// gives. Every gap says that the credential can't validate Azure Double's authority and refuses
+/// to sign in, and only the .NET gap says that Azure Double doesn't support the sign-in
+/// Azure.Identity makes without that validation.
+fn assert_each_gap_under_its_snippet(output: &str, settings: &Value) {
+    let dotnet_only = "Azure Double doesn't support a sign-in made that way";
+    for (key, heading) in [
+        ("dotnet", ".NET (Azure.ResourceManager):"),
+        ("python", "Python (azure-mgmt-resource-subscriptions):"),
+        (
+            "javascript",
+            "JavaScript (@azure/arm-resources-subscriptions):",
+        ),
+    ] {
+        let lines = section(output, heading);
+        let Some((gap, before)) = lines.split_last() else {
+            panic!("expected a section {heading:?}:\n{output}");
+        };
+        assert!(
+            gap.starts_with("Gap: "),
+            "{key}: the gap ends its section:\n{output}"
+        );
+        assert!(
+            !before.iter().any(|line| line.starts_with("Gap: ")),
+            "{key}: one gap in its section:\n{output}"
+        );
+        assert_eq!(
+            gap.contains(dotnet_only),
+            key == "dotnet",
+            "{key}: the .NET warning is under .NET alone: {gap}"
+        );
+        for said in [
+            "can't validate Azure Double's authority",
+            "instance discovery",
+            "refuses to sign in",
+        ] {
+            assert!(gap.contains(said), "{key}: {gap}");
+        }
+        assert_eq!(*gap, settings["clients"][key]["gap"], "{key}");
+        let snippet: Vec<&str> = settings["clients"][key]["snippet"]
+            .as_str()
+            .expect("a snippet")
+            .lines()
+            .collect();
+        assert!(
+            before
+                .windows(snippet.len())
+                .any(|window| window == snippet.as_slice()),
+            "{key}: the snippet comes before its gap:\n{output}"
+        );
+    }
+    assert_eq!(
+        output.matches(dotnet_only).count(),
+        1,
+        "the .NET warning is printed once:\n{output}"
+    );
 }
 
 #[test]
