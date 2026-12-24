@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { AnonymousCredential } from "@azure/storage-blob";
-import { blobService, refusal, uniqueName, withContainer } from "./fixture.mjs";
+import { assertNoCredential, blobService, refusal, uniqueName, withContainer } from "./fixture.mjs";
 
 const CONTENT = "Hello World";
 
@@ -202,7 +202,16 @@ export const tests = {
 
   "blob-wrong-account-name-refused": () => assertContainerRefused({ name: "invalid" }),
 
-  "blob-anonymous-refused": () => assertContainerRefused({ credential: new AnonymousCredential() }),
+  "blob-anonymous-refused": () =>
+    withBlob(async ({ containerClient, blobClient }) => {
+      const service = await blobService({ credential: new AnonymousCredential() });
+      const container = service.getContainerClient(containerClient.containerName);
+      const blob = container.getBlobClient(blobClient.name);
+      await assertNoCredential(() => service.getContainerClient(uniqueName("1container-with-dash")).create());
+      await assertNoCredential(() => container.listBlobsFlat().byPage().next());
+      await assertNoCredential(() => blob.download());
+      await assertNoCredential(() => blob.getProperties());
+    }),
 
   "blob-shared-key-accepted": async () => {
     const service = await blobService();

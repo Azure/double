@@ -158,7 +158,8 @@ impl Accounts {
     }
 
     /// Hands the gate the result of verifying the Shared Key signature of a data-plane `call` to
-    /// `account` on `host`, and returns the refusal when the gate denies it.
+    /// `account` on `host`, and returns the refusal when the gate denies it. A request without an
+    /// `Authorization` header gets the status and error code that Azure gives it.
     pub(super) fn authorize(
         &self,
         call: &Call<'_>,
@@ -170,12 +171,21 @@ impl Accounts {
         let verdict = if self.verifies(call.request, account, query) {
             Verdict::Accepted(Principal::verified(account.to_owned(), None))
         } else {
-            Verdict::Refused(Refusal {
-                response: wire::error(
+            let response = if call.request.headers().contains_key("authorization") {
+                wire::error(
                     StatusCode::FORBIDDEN,
                     "AuthenticationFailed",
                     "Server failed to authenticate the request. Make sure the Authorization header is formed correctly.",
-                ),
+                )
+            } else {
+                wire::error(
+                    StatusCode::UNAUTHORIZED,
+                    "NoAuthenticationInformation",
+                    "Server failed to authenticate the request. Sign it with Shared Key, the only authorization that Azure Double accepts for Storage.",
+                )
+            };
+            Verdict::Refused(Refusal {
+                response,
                 stage: Stage::Authentication,
                 accept_all: None,
             })

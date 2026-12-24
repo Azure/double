@@ -362,8 +362,8 @@
     "id": "blob-anonymous-refused",
     "kind": "negative",
     "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
-    "action": "The released @azure/storage-blob 12.34.0 creates a container with AnonymousCredential.",
-    "expected_result": "The request gets 403.",
+    "action": "The released @azure/storage-blob 12.34.0 creates a container, lists the blobs of a container that exists, and downloads a blob and reads its properties, each with AnonymousCredential.",
+    "expected_result": "Each request gets 401 with the error code NoAuthenticationInformation.",
     "source": {
      "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/authentication.test.ts#L37",
      "license": "MIT",
@@ -677,8 +677,8 @@
     "id": "queue-anonymous-refused",
     "kind": "negative",
     "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
-    "action": "The released @azure/storage-queue 12.32.0 creates a queue with AnonymousCredential.",
-    "expected_result": "The request gets 403.",
+    "action": "The released @azure/storage-queue 12.32.0 creates a queue, and reads the properties of, sends a message to, and peeks at a queue that exists, each with AnonymousCredential.",
+    "expected_result": "Each request gets 401 with the error code NoAuthenticationInformation.",
     "source": {
      "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/queue/queueAuthentication.test.ts#L62",
      "license": "MIT",

@@ -565,6 +565,34 @@ fn element<'a>(xml: &'a str, name: &str) -> &'a str {
 }
 
 #[test]
+fn a_queue_request_without_an_authorization_header_is_refused() {
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    let queue = "/fixtureaccount/work-ready";
+    let metadata = "/fixtureaccount/work-ready?comp=metadata";
+    let messages = "/fixtureaccount/work-ready/messages";
+    assert_eq!(request(&server, &key, "PUT", queue, "").status, 201);
+    for (method, path) in [
+        ("GET", "/fixtureaccount?comp=list"),
+        ("PUT", "/fixtureaccount/other"),
+        ("DELETE", queue),
+        ("GET", metadata),
+        ("PUT", metadata),
+        ("POST", messages),
+        ("GET", messages),
+        ("DELETE", messages),
+    ] {
+        let headers = [("x-ms-date", DATE), ("x-ms-version", VERSION)];
+        let answer = send(server.port("queue"), method, path, &headers, b"");
+        assert_error(&answer, 401, "NoAuthenticationInformation");
+        let text = answer.text();
+        assert_eq!(element(&text, "Code"), "NoAuthenticationInformation");
+    }
+    assert_eq!(request(&server, &key, "GET", metadata, "").status, 200);
+}
+
+#[test]
 fn queue_requests_need_a_created_account_and_its_key() {
     let server = start();
     let wrong = hmac::Key::new(hmac::HMAC_SHA256, &[7; 64]);

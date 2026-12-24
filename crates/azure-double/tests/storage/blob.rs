@@ -315,6 +315,42 @@ fn a_request_signed_with_another_key_is_refused() {
 }
 
 #[test]
+fn a_request_without_an_authorization_header_is_refused() {
+    let (server, key) = start();
+    let container = "/blobfixture/files?restype=container";
+    let blob = "/blobfixture/files/logs/a.txt";
+    let block: &[(&str, &str)] = &[("x-ms-blob-type", "BlockBlob")];
+    let signed =
+        |method, path, headers| request(&server, &key, (method, path), headers, b"").status;
+    assert_eq!(signed("PUT", container, &[]), 201);
+    assert_eq!(signed("PUT", blob, block), 201);
+    for (method, path) in [
+        ("GET", "/blobfixture?comp=list"),
+        ("PUT", "/blobfixture/other?restype=container"),
+        ("DELETE", container),
+        ("GET", "/blobfixture/files?restype=container&comp=list"),
+        ("PUT", blob),
+        ("GET", blob),
+        ("HEAD", blob),
+        ("DELETE", blob),
+    ] {
+        let headers = [
+            ("x-ms-date", DATE),
+            ("x-ms-version", VERSION),
+            ("x-ms-blob-type", "BlockBlob"),
+        ];
+        let answer = send(server.port("blob"), method, path, &headers, b"");
+        assert_error(&answer, 401, "NoAuthenticationInformation");
+        assert_eq!(answer.body.is_empty(), method == "HEAD", "{method} {path}");
+    }
+    assert_eq!(
+        signed("GET", blob, &[]),
+        200,
+        "a refused request changes nothing"
+    );
+}
+
+#[test]
 fn a_page_blob_upload_is_not_emulated() {
     let (server, key) = start();
     assert_eq!(
