@@ -469,6 +469,10 @@ const TESTS: &[harness::Test] = &[
         late::earlier_contract_judges_an_unfinished_evaluation,
     ),
     (
+        "a_run_pinned_to_38_keeps_its_evaluation_verdict",
+        late::a_run_pinned_to_38_keeps_its_evaluation_verdict,
+    ),
+    (
         "acceptance_accepts_the_evaluated_image",
         late::acceptance_accepts_the_evaluated_image,
     ),

@@ -234,6 +234,26 @@ pub(crate) fn earlier_contract_judges_an_unfinished_evaluation() {
     );
 }
 
+/// Main's service-build workflow pins its runs to contract 38, and the JSON reading of
+/// `package.record` starts at contract 43, so a run pinned to 38 keeps the verdict main gave it.
+/// An evaluation whose record is its package command's log, as main's contract 38 prompt asks
+/// for, passes under 38 with no `evaluation-unfinished`, and under 43 the same record shows no
+/// finished run.
+pub(crate) fn a_run_pinned_to_38_keeps_its_evaluation_verdict() {
+    let tree = Tree::new("unfinished-pinned-38");
+    let log = "running 2 tests\ntest result: ok. 2 passed; 0 failed\n";
+    let evaluation = evaluated_with(&tree, DURING, Some(log));
+    let pinned = check_in_run_under("38", &tree, &evaluation, &pending());
+    assert!(
+        !pinned.stderr.contains("evaluation-unfinished"),
+        "{}",
+        pinned.stderr
+    );
+    pinned.passes("check-and-repair");
+    check_in_run_under("43", &tree, &evaluation, &pending())
+        .unfinished("check-and-repair: evaluation-unfinished: ");
+}
+
 /// A run pinned before contract 26 isn't asked for `package.record`, but the files its
 /// evaluation cites are still checked.
 pub(crate) fn earlier_contract_checks_cited_files_without_a_package_record() {
