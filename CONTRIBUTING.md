@@ -120,7 +120,7 @@ A documentation-only contribution needs no build dependencies installed, so it c
 
 The contribution review decides whether a pull request needs a person. A pull request merges when all of these hold:
 
-- The latest contribution review names the current head and base. Either it reports `no problems found`, or every undisputed finding is fixed, and a maintainer other than the author records a decision on each disputed finding and answers each open question on the current head, then approves that head.
+- The latest contribution review names the current head and base. Either it reports `no problems found`, or every undisputed finding is fixed, and a maintainer other than the author records a decision on each disputed finding and answers each open question on the current head, then approves that head. [Post the report](.github/skills/contribution-review/SKILL.md#post-the-report) says which review event each result gets and who can approve.
 - If a maintainer asked to review, that maintainer approved the current head.
 - The CLA check and the CI checks pass, and the branch is up to date with its base.
 
