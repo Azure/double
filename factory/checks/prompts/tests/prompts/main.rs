@@ -1603,6 +1603,22 @@ const TESTS: &[harness::Test] = &[
         official::client_view_run_of_an_unpinned_client_repairs_the_suite,
     ),
     (
+        "client_view_prompt_gives_the_kept_report_path",
+        official::client_view_prompt_gives_the_kept_report_path,
+    ),
+    (
+        "client_view_before_the_report_path_contract_derives_it",
+        official::client_view_before_the_report_path_contract_derives_it,
+    ),
+    (
+        "client_view_citing_the_acceptance_run_is_refused",
+        official::client_view_citing_the_acceptance_run_is_refused,
+    ),
+    (
+        "client_view_citing_another_run_has_no_acceptance_hint",
+        official::client_view_citing_another_run_has_no_acceptance_hint,
+    ),
+    (
         "case_error_redacts_a_scheme_credential",
         official::case_error_redacts_a_scheme_credential,
     ),

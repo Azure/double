@@ -232,7 +232,8 @@
 //!   A scenario whose runner reports no client the scope pins at its version fails
 //!   `client-run-unpinned`, which only another client run corrects. At every contract,
 //!   `client-runner-mismatch` names the packages a scenario's runner reports when none is the
-//!   case's client.
+//!   case's client, and a `client-report-uncited` citation built from the report's own `run`,
+//!   the acceptance run's ID, says so.
 //!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
@@ -433,9 +434,12 @@ pub(crate) const ROUTING: u8 = 22;
 /// client-run rule a scope client that the controls list in `unserved` because the official package
 /// serves none of its operations, contract 34 has a failed client case record its error and brings
 /// that error to the repair, contract 35 returns a client test that fails only on its own output to
-/// the client test, and contract 38 fails a build that reads the process environment or holds a
-/// credential constant.
+/// the client test, contract 36 gives the client test the exact path of the kept client report, and
+/// contract 38 fails a build that reads the process environment or holds a credential constant.
 const CURRENT: u8 = credentials::FROM;
+
+// Every official-integration contract this check knows comes before the newest.
+const _: () = assert!(official::REPORT_PATH < CURRENT);
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
