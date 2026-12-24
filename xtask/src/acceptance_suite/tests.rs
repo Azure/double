@@ -5,10 +5,10 @@ use std::path::Path;
 
 use yaml_rust2::YamlLoader;
 
-use super::azure::{Client, Fixture};
+use super::azure::{Client, Fixture, Program};
 use super::{
-    ROOT, SUITES, TOOLS, Target, copy_tree, exit_status, has_addresses, parse, pin, prepare,
-    sdk_image, suite_directory, tools_tag,
+    DOTNET_SDK, ROOT, SUITES, TOOLS, Target, copy_tree, exit_status, has_addresses, parse, pin,
+    pinned_image, prepare, suite_directory, tools_tag,
 };
 use crate::workspace_root;
 
@@ -181,19 +181,27 @@ fn each_checkout_tags_its_own_tools_image() {
 #[test]
 fn arguments() {
     const QUEUE: Client = Client {
-        program: "QueueAcceptance.dll",
+        program: Program::Dotnet("QueueAcceptance.dll"),
         fixture: Fixture::QueueAccount,
     };
     const BLOB: Client = Client {
-        program: "BlobAcceptance.dll",
+        program: Program::Dotnet("BlobAcceptance.dll"),
         fixture: Fixture::BlobAccount,
+    };
+    const JAVASCRIPT: Client = Client {
+        program: Program::Node("run.mjs"),
+        fixture: Fixture::BlobAndQueue,
     };
     let parse = |args: &[&str]| parse(args.iter().map(OsString::from));
     let options = parse(&["graph/python", "--executable", "bin"]).expect("valid");
     assert_eq!(options.suite.name, "graph/python");
     assert_eq!(options.target, Target::Executable("bin".into()));
     assert_eq!(parse(&["storage"]).expect("valid").target, Target::Build);
-    for (suite, client) in [("storage", &QUEUE), ("storage/blob", &BLOB)] {
+    for (suite, client) in [
+        ("storage", &QUEUE),
+        ("storage/blob", &BLOB),
+        ("storage/javascript", &JAVASCRIPT),
+    ] {
         assert_eq!(
             parse(&[suite, "--azure", "Test"]).expect("valid").target,
             Target::Azure {
@@ -227,10 +235,27 @@ fn the_harness_builds_in_the_sdk_image_of_its_containerfile() {
             .join(suite)
             .join("Client.Containerfile");
         let text = fs::read_to_string(path).expect("the Containerfile");
-        let image = sdk_image(&text).expect("an SDK image");
+        let image = pinned_image(&text, DOTNET_SDK).expect("an SDK image");
         assert!(image.contains("@sha256:"), "{image}");
     }
-    assert_eq!(sdk_image("FROM scratch"), None);
+    assert_eq!(pinned_image("FROM scratch", DOTNET_SDK), None);
+}
+
+#[test]
+fn a_program_for_azure_runs_in_an_image_its_containerfile_pins() {
+    let mut programs = 0;
+    for suite in SUITES {
+        let Some(client) = &suite.azure else { continue };
+        let path = workspace_root()
+            .join(ROOT)
+            .join(suite.name)
+            .join("Client.Containerfile");
+        let text = fs::read_to_string(path).expect("the Containerfile");
+        let image = pinned_image(&text, client.program.repository()).expect(suite.name);
+        assert!(image.contains("@sha256:"), "{}: {image}", suite.name);
+        programs += 1;
+    }
+    assert!(programs > 0, "no suite runs against Azure");
 }
 
 #[test]

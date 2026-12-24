@@ -1,6 +1,9 @@
-// What the ported tests share: the storage account, created through Azure Resource Manager as an
-// application does in Azure, and the released clients that call Azure Double with its key.
+// What the ported tests share: the storage account and the released clients that call it with its
+// key. In a run against Azure Double, the account is created through Azure Resource Manager as an
+// application does in Azure. A run against Azure gets the account that `cargo xtask` created.
 import assert from "node:assert";
+import { subscribe } from "node:diagnostics_channel";
+import { setTimeout } from "node:timers/promises";
 import * as blob from "@azure/storage-blob";
 import * as queue from "@azure/storage-queue";
 
@@ -10,12 +13,22 @@ const CLIENT = "22222222-2222-4222-8222-222222222222";
 const SECRET = "synthetic-client-secret";
 const SUBSCRIPTION = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
-export const BLOB_ENDPOINT = endpoint("BLOB_ENDPOINT", "http://127.0.0.1:7407/azuriteacceptance");
-export const QUEUE_ENDPOINT = endpoint("QUEUE_ENDPOINT", "http://127.0.0.1:7406/azuriteacceptance");
-export const ACCOUNT = new URL(BLOB_ENDPOINT).pathname.slice(1);
+// The key of the temporary Azure account that an Azure run tests, or undefined in a run against
+// Azure Double.
+const AZURE_KEY = process.env.STORAGE_AZURE_KEY;
+export const ON_AZURE = AZURE_KEY !== undefined;
 
-function endpoint(setting, fallback) {
+export const BLOB_ENDPOINT = endpoint("BLOB_ENDPOINT", "http://127.0.0.1:7407/azuriteacceptance", "blob");
+export const QUEUE_ENDPOINT = endpoint("QUEUE_ENDPOINT", "http://127.0.0.1:7406/azuriteacceptance", "queue");
+export const ACCOUNT = ON_AZURE ? new URL(BLOB_ENDPOINT).hostname.split(".")[0] : new URL(BLOB_ENDPOINT).pathname.slice(1);
+
+function endpoint(setting, fallback, service) {
   const url = new URL(process.env[setting] ?? fallback);
+  if (ON_AZURE) {
+    const azure = new RegExp(`^https://[a-z0-9]{3,24}\\.${service}\\.core\\.windows\\.net/$`);
+    assert.match(url.toString(), azure, `Use an Azure Storage URL in ${setting}.`);
+    return url.origin;
+  }
   assert.ok(url.protocol === "http:" && url.hostname === "127.0.0.1", `Use a loopback URL in ${setting}.`);
   return url.toString().replace(/\/$/, "");
 }
@@ -58,7 +71,7 @@ async function createAccountKey() {
 
 let accountKey;
 export function key() {
-  accountKey ??= createAccountKey();
+  accountKey ??= ON_AZURE ? Promise.resolve(AZURE_KEY) : createAccountKey();
   return accountKey;
 }
 
@@ -77,6 +90,36 @@ export async function queueService({ name = ACCOUNT, secret, credential } = {}) 
   const real = await key();
   credential ??= new queue.StorageSharedKeyCredential(name, secret ?? real);
   return new queue.QueueServiceClient(QUEUE_ENDPOINT, queue.newPipeline(credential, OPTIONS));
+}
+
+// The method, status, and error code of each response that the clients got since the last call. Node
+// reports the responses, so the clients run unchanged.
+let responses = [];
+subscribe("http.client.response.finish", ({ request, response }) => {
+  const code = response.headers["x-ms-error-code"];
+  responses.push(`${request.method} ${response.statusCode}${code ? ` ${code}` : ""}`);
+});
+export function takeResponses() {
+  const taken = responses;
+  responses = [];
+  return taken;
+}
+
+// A new Azure account's host names and key take a while to work everywhere. Returns Azure's time of
+// the first answer.
+export async function waitForAccount() {
+  const deadline = Date.now() + 5 * 60_000;
+  for (;;) {
+    try {
+      const { date } = await (await blobService()).getAccountInfo();
+      await (await queueService()).getProperties();
+      return date;
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      console.error(`Waiting for the new account: status ${error.statusCode ?? 0} ${error.code ?? ""}`);
+      await setTimeout(5000);
+    }
+  }
 }
 
 let counter = 0;

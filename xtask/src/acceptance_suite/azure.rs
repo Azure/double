@@ -17,7 +17,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use serde::{Deserialize, Serialize};
 
-use super::{ENGINE, ROOT, Suite, copy_tree, dotnet, mount, sdk_image, stream};
+use super::{DOTNET_SDK, ENGINE, ROOT, Suite, copy_tree, dotnet, mount, pinned_image, stream};
 use crate::version;
 
 const CLI: &str = if cfg!(windows) { "az.cmd" } else { "az" };
@@ -35,12 +35,77 @@ const TIME_LIMIT: &str = "1800";
 /// start with `azure`.
 const TAG: &str = "acceptance-run";
 
-/// A suite's .NET test program that can also run against Azure.
+/// The repository of the image that Node programs run in.
+const NODE: &str = "/azurelinux/base/nodejs:";
+
+/// A suite's test program that can also run against Azure.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Client {
-    /// The program's assembly.
-    pub(super) program: &'static str,
+    pub(super) program: Program,
     pub(super) fixture: Fixture,
+}
+
+/// How a test program is built and started. It runs in the image that the suite's Containerfile
+/// pins for its language.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Program {
+    /// The assembly of a .NET project.
+    Dotnet(&'static str),
+    /// The script of a Node package.
+    Node(&'static str),
+}
+
+impl Program {
+    /// The repository of the image it runs in.
+    pub(super) fn repository(self) -> &'static str {
+        match self {
+            Self::Dotnet(_) => DOTNET_SDK,
+            Self::Node(_) => NODE,
+        }
+    }
+
+    /// Builds the program from `source` into `output`, and returns the image to run it in.
+    fn build(
+        self,
+        source: &Path,
+        output: &Path,
+        containerfile: &str,
+    ) -> Result<String, Box<dyn Error>> {
+        let image = match self {
+            Self::Dotnet(_) => {
+                dotnet(
+                    source,
+                    source,
+                    output,
+                    "dotnet publish --no-restore -c Release -o /output",
+                )?;
+                pinned_image(containerfile, self.repository())
+                    .ok_or("the Containerfile names no .NET SDK image")?
+            }
+            Self::Node(_) => {
+                let image = pinned_image(containerfile, self.repository())
+                    .ok_or("the Containerfile names no Node image")?;
+                copy_tree(source, output)?;
+                stream(
+                    Command::new(ENGINE)
+                        .args(["run", "--rm", "--workdir", "/acceptance", "--volume"])
+                        .arg(mount(output, "/acceptance"))
+                        .args(["--entrypoint", "npm", image, "ci"])
+                        .args(["--ignore-scripts", "--no-audit", "--no-fund"]),
+                )?;
+                image
+            }
+        };
+        Ok(image.to_owned())
+    }
+
+    /// The program that starts it, and its file.
+    fn command(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Dotnet(assembly) => ("dotnet", assembly),
+            Self::Node(script) => ("node", script),
+        }
+    }
 }
 
 /// What a test program needs in the run's resource group.
@@ -50,6 +115,8 @@ pub(super) enum Fixture {
     QueueAccount,
     /// A storage account that exists, with its Blob Storage address and key.
     BlobAccount,
+    /// A storage account that exists, with its Blob and Queue Storage addresses and key.
+    BlobAndQueue,
 }
 
 /// An environment variable of the test program.
@@ -124,14 +191,8 @@ pub(super) fn run(
     let copy = work.join("source");
     copy_tree(&source, &copy)?;
     let built = work.join("program");
-    dotnet(
-        &copy,
-        &copy,
-        &built,
-        "dotnet publish --no-restore -c Release -o /output",
-    )?;
     let containerfile = fs::read_to_string(source.join("Client.Containerfile"))?;
-    let sdk = sdk_image(&containerfile).ok_or("the Containerfile names no .NET SDK image")?;
+    let image = client.program.build(&copy, &built, &containerfile)?;
 
     #[expect(
         clippy::disallowed_methods,
@@ -141,7 +202,7 @@ pub(super) fn run(
     let names = Names::new(name, run);
     let fixture = client.fixture;
     with_group(&mut azure_cli, &names, subscription, fixture, |settings| {
-        let results = test(work, &built, sdk, client.program, settings)?;
+        let results = test(work, &built, &image, client.program, settings)?;
         let text = serde_json::to_string_pretty(&Report {
             suite: suite.name,
             commit: &commit,
@@ -293,6 +354,18 @@ fn with_group<T>(
                 let (blob, key) = create_account(&mut az, names, "primaryEndpoints.blob")?;
                 Ok(vec![("BLOB_ENDPOINT", blob), ("BLOB_AZURE_KEY", key)])
             }
+            Fixture::BlobAndQueue => {
+                let both = "join(' ', [primaryEndpoints.blob, primaryEndpoints.queue])";
+                let (addresses, key) = create_account(&mut az, names, both)?;
+                let (blob, queue) = addresses
+                    .split_once(' ')
+                    .ok_or("The Azure CLI didn't return the account's two addresses.")?;
+                Ok(vec![
+                    ("BLOB_ENDPOINT", blob.to_owned()),
+                    ("QUEUE_ENDPOINT", queue.to_owned()),
+                    ("STORAGE_AZURE_KEY", key),
+                ])
+            }
         })
         .and_then(|settings| work(&settings));
     let removed = remove(&mut az, names, made);
@@ -386,17 +459,17 @@ fn remove(
     })
 }
 
-/// Runs the test program in the SDK image it was built in, and reads the results it writes.
+/// Runs the test program in the image it was built in, and reads the results it writes.
 fn test(
     work: &Path,
     built: &Path,
-    sdk: &str,
-    program: &str,
+    image: &str,
+    program: Program,
     settings: &[Setting],
 ) -> Result<Results, Box<dyn Error>> {
     let output = work.join("results");
     fs::create_dir_all(&output)?;
-    stream(&mut test_command(built, &output, sdk, program, settings))?;
+    stream(&mut test_command(built, &output, image, program, settings))?;
     Ok(serde_json::from_str(&fs::read_to_string(
         output.join("results.json"),
     )?)?)
@@ -408,12 +481,13 @@ fn test(
 fn test_command(
     built: &Path,
     output: &Path,
-    sdk: &str,
-    program: &str,
+    image: &str,
+    program: Program,
     settings: &[Setting],
 ) -> Command {
-    let mut assembly = OsString::from("/acceptance/");
-    assembly.push(program);
+    let (start, name) = program.command();
+    let mut file = OsString::from("/acceptance/");
+    file.push(name);
     let mut command = Command::new(ENGINE);
     command
         .envs(settings.iter().map(|(name, value)| (name, value)))
@@ -423,8 +497,8 @@ fn test_command(
         .arg(mount(built, "/acceptance:ro"))
         .arg("--volume")
         .arg(mount(output, "/results"))
-        .arg(sdk)
-        .args([OsStr::new("dotnet"), &assembly])
+        .arg(image)
+        .args([OsStr::new(start), &file])
         .args(["--results", "/results/results.json"]);
     command
 }

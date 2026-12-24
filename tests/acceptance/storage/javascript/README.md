@@ -4,7 +4,7 @@ This suite ports tests of [Azurite](https://github.com/Azure/Azurite/tree/b84d40
 
 ## Differences from Azurite
 
-- Each test uses a storage account that it creates [through Resource Manager](../../../../docs/services/storage/README.md#storage-accounts), not Azurite's development account.
+- In a run against Azure Double, each test uses a storage account that it creates [through Resource Manager](../../../../docs/services/storage/README.md#storage-accounts). Azurite's tests use its development account.
 - A test that expects a refusal requires a status from the service, so a request that gets no answer fails. Azurite accepts any error. The authentication tests require `403`, and the missing-blob test requires `404`.
 - `blockblob-upload-string` also requires the upload and the download to return `version` `2026-10-06`, the service version that the library sends.
 - The listing tests compare container and blob names exactly. Azurite's `indexOf` checks pass when the name is absent.
@@ -26,6 +26,8 @@ cargo xtask acceptance-suite storage/javascript
 ```
 
 [The task](../../../../docs/xtask.md#cargo-xtask-acceptance-suite) builds the product and client images and runs the suite and its control run with no external network. [The client image](Client.Containerfile) installs the locked packages from the public npm registry while it builds, and adds the product's installation root to the roots that Node trusts for the local HTTPS endpoints. A scenario ID runs one test alone, such as `node /acceptance/run.mjs blob-delete`.
+
+Run the same tests against a temporary Azure storage account with [`cargo xtask acceptance-suite storage/javascript --azure <subscription>`](../../../../docs/xtask.md#run-a-suite-against-azure). The runner uses that account when `STORAGE_AZURE_KEY` holds its key. `BLOB_ENDPOINT` and `QUEUE_ENDPOINT` must then be the account's `https://<account>.blob.core.windows.net/` and `https://<account>.queue.core.windows.net/` URLs. The runner skips the Resource Manager setup and runs every test with the same calls and expected answers.
 
 ## Update the Tests
 

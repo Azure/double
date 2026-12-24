@@ -1,7 +1,9 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use super::{Case, Fixture, Names, cli_command, problems, required, test_command, with_group};
+use super::{
+    Case, Fixture, Names, Program, cli_command, problems, required, test_command, with_group,
+};
 
 const GROUP: &str = "azure-double-acceptance-00000000000000ab";
 
@@ -84,19 +86,25 @@ fn a_run_deletes_the_group_it_created() {
 
 /// The program must not get the Azure CLI's sign-in, which reaches everything its user can reach.
 #[test]
-fn a_test_program_gets_only_the_address_and_key_of_its_account() {
-    for (fixture, service, endpoint, key) in [
+fn a_test_program_gets_only_the_addresses_and_key_of_its_account() {
+    let blob = "https://blob.example/";
+    let queue = "https://queue.example/";
+    for (fixture, expected) in [
         (
             Fixture::QueueAccount,
-            "primaryEndpoints.queue",
-            "QUEUE_ENDPOINT",
-            "QUEUE_AZURE_KEY",
+            vec![("QUEUE_ENDPOINT", queue), ("QUEUE_AZURE_KEY", "key")],
         ),
         (
             Fixture::BlobAccount,
-            "primaryEndpoints.blob",
-            "BLOB_ENDPOINT",
-            "BLOB_AZURE_KEY",
+            vec![("BLOB_ENDPOINT", blob), ("BLOB_AZURE_KEY", "key")],
+        ),
+        (
+            Fixture::BlobAndQueue,
+            vec![
+                ("BLOB_ENDPOINT", blob),
+                ("QUEUE_ENDPOINT", queue),
+                ("STORAGE_AZURE_KEY", "key"),
+            ],
         ),
     ] {
         let mut commands = Vec::new();
@@ -107,10 +115,19 @@ fn a_test_program_gets_only_the_address_and_key_of_its_account() {
                 .copied()
                 .collect();
             let command = command.join(" ");
-            if command == "storage account create" {
-                assert!(args.contains(&service), "{args:?}");
-            }
-            let answer = working(&command).map(str::to_owned).map_err(str::to_owned);
+            let answer = if command == "storage account create" {
+                let query = args.iter().skip_while(|arg| **arg != "--query").nth(1);
+                match query.copied() {
+                    Some("primaryEndpoints.blob") => Ok(blob.to_owned()),
+                    Some("primaryEndpoints.queue") => Ok(queue.to_owned()),
+                    Some("join(' ', [primaryEndpoints.blob, primaryEndpoints.queue])") => {
+                        Ok(format!("{blob} {queue}"))
+                    }
+                    other => panic!("{other:?}"),
+                }
+            } else {
+                working(&command).map(str::to_owned).map_err(str::to_owned)
+            };
             commands.push(command);
             answer
         };
@@ -119,14 +136,31 @@ fn a_test_program_gets_only_the_address_and_key_of_its_account() {
             Ok(settings.to_vec())
         })
         .expect("a run");
-        assert_eq!(
-            settings,
-            [
-                (endpoint, "https://account.example/".to_owned()),
-                (key, "key".to_owned()),
-            ]
-        );
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|(name, value)| (name, value.to_owned()))
+            .collect();
+        assert_eq!(settings, expected);
         assert_eq!(commands, EVERY_COMMAND);
+    }
+}
+
+#[test]
+fn each_program_starts_with_its_own_runtime() {
+    for (program, start) in [
+        (
+            Program::Dotnet("Test.dll"),
+            ["dotnet", "/acceptance/Test.dll"],
+        ),
+        (Program::Node("run.mjs"), ["node", "/acceptance/run.mjs"]),
+    ] {
+        let command = test_command(Path::new("in"), Path::new("out"), "image", program, &[]);
+        let args: Vec<_> = command
+            .get_args()
+            .skip_while(|arg| *arg != "image")
+            .collect();
+        assert_eq!(args[1..3], start);
+        assert_eq!(args[3..], ["--results", "/results/results.json"]);
     }
 }
 
@@ -375,7 +409,7 @@ fn the_test_program_gets_its_settings_outside_its_arguments_and_a_time_limit() {
         Path::new("in"),
         Path::new("out"),
         "sdk",
-        "Test.dll",
+        Program::Dotnet("Test.dll"),
         &settings,
     );
     assert!(

@@ -22,6 +22,8 @@ use crate::{cargo, engine, package, succeeded, workspace_root};
 const USAGE: &str =
     "Usage: cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription>]";
 const ENGINE: &str = "podman";
+/// The repository of the image that .NET programs are built in.
+const DOTNET_SDK: &str = "/dotnet/sdk:";
 /// The directory that holds every suite, relative to the workspace root.
 const ROOT: &str = "tests/acceptance";
 /// The name the suite files give the acceptance check's tools image.
@@ -122,7 +124,7 @@ const SUITES: &[Suite] = &[
         }],
         input: None,
         azure: Some(azure::Client {
-            program: "QueueAcceptance.dll",
+            program: azure::Program::Dotnet("QueueAcceptance.dll"),
             fixture: azure::Fixture::QueueAccount,
         }),
     },
@@ -135,7 +137,10 @@ const SUITES: &[Suite] = &[
             from_product: true,
         }],
         input: None,
-        azure: None,
+        azure: Some(azure::Client {
+            program: azure::Program::Node("run.mjs"),
+            fixture: azure::Fixture::BlobAndQueue,
+        }),
     },
     Suite {
         name: "storage/blob",
@@ -147,7 +152,7 @@ const SUITES: &[Suite] = &[
         }],
         input: None,
         azure: Some(azure::Client {
-            program: "BlobAcceptance.dll",
+            program: azure::Program::Dotnet("BlobAcceptance.dll"),
             fixture: azure::Fixture::BlobAccount,
         }),
     },
@@ -391,7 +396,8 @@ fn make_certificates(context: &Path) -> Result<(), Box<dyn Error>> {
 /// Containerfile in `suite` names. The command writes to `/output`.
 fn dotnet(suite: &Path, source: &Path, output: &Path, command: &str) -> Result<(), Box<dyn Error>> {
     let containerfile = fs::read_to_string(suite.join("Client.Containerfile"))?;
-    let sdk = sdk_image(&containerfile).ok_or("the Containerfile names no .NET SDK image")?;
+    let sdk = pinned_image(&containerfile, DOTNET_SDK)
+        .ok_or("the Containerfile names no .NET SDK image")?;
     fs::create_dir_all(output)?;
     stream(
         Command::new(ENGINE)
@@ -408,12 +414,13 @@ fn dotnet(suite: &Path, source: &Path, output: &Path, command: &str) -> Result<(
     )
 }
 
-fn sdk_image(containerfile: &str) -> Option<&str> {
+/// The first image of `repository`, such as [`DOTNET_SDK`], that a Containerfile builds from.
+fn pinned_image<'a>(containerfile: &'a str, repository: &str) -> Option<&'a str> {
     containerfile
         .lines()
         .filter_map(|line| line.strip_prefix("FROM "))
         .filter_map(|rest| rest.split_whitespace().next())
-        .find(|image| image.contains("/dotnet/sdk:"))
+        .find(|image| image.contains(repository))
 }
 
 fn mount(source: &Path, target: &str) -> OsString {
