@@ -121,12 +121,12 @@ Once the authority finds the application and an exact match for its `redirect_ur
 
 The authority refuses these requests with `unsupported_operation`:
 
-- A `response_type` other than `code`, a `response_mode` other than `query` or `form_post`, a missing or non-S256 PKCE challenge, or a `claims` request other than a client capability declaration: "Use the code flow with S256 and query or form_post. The claims parameter may only declare client capabilities."
+- A `response_type` other than `code`, a missing or non-S256 PKCE challenge, or a `claims` request other than a client capability declaration: "Use the code flow with S256 and query or form_post. The claims parameter may only declare client capabilities."
 - A sign-in whose scopes no imported delegated grant covers: "The delegated grant is not imported. Import consent for this resource."
 
-A refused response mode returns in `query`, the default that [OAuth 2.0 Multiple Response Types](https://openid.net/specs/oauth-v2-multiple-response-types-1_0.html#ResponseModes) gives the `code` response type. [OpenID Connect Core section 3.1.2.6](https://openid.net/specs/openid-connect-core-1_0.html#AuthError) answers an unsupported response mode with HTTP 400 and no error parameters instead.
+The authority checks the response mode before these refusals. A `response_mode` other than `query` or `form_post` receives HTTP 400 JSON with `unsupported_operation` and the first description above, on the authority's own origin and without error parameters at the callback, as [OpenID Connect Core section 3.1.2.6](https://openid.net/specs/openid-connect-core-1_0.html#AuthError) defines, since the response mode decides how those parameters would return. A request refused for its flow or its grant as well receives the same HTTP 400.
 
-An unregistered application, a missing or unregistered `redirect_uri`, and a refused password or guest sign-in answer on the authority's own origin and never redirect.
+An unregistered application, a missing or unregistered `redirect_uri`, an unsupported response mode, and a refused password or guest sign-in answer on the authority's own origin and never redirect.
 
 If the browser shows **Can't continue** before account selection, compare the application's `redirect_uri` with its imported `web.redirectUris`, `spa.redirectUris`, or `publicClient.redirectUris`. Use an exact match and start sign-in again from the application. The local authority never redirects the browser to an unregistered address.
 

@@ -133,9 +133,9 @@ pub(super) fn code_response(
 /// reads `error`, `error_description` and the request's `state`.
 ///
 /// RFC 6749 section 4.1.2.1 informs the client through the redirection URI once that URI and the
-/// client are valid. OAuth 2.0 Multiple Response Types section 2.2 returns errors in the response
-/// mode a success would use, and the authority answers a response mode it doesn't implement in
-/// `query`, the default section 2.1 gives the `code` response type. The "Error response" section
+/// client are valid, and OAuth 2.0 Multiple Response Types section 2.2 returns errors in the
+/// response mode a success would use. The caller has already refused, on the authority's own
+/// origin, a response mode the authority doesn't implement. The "Error response" section
 /// of Microsoft Learn's authorization code flow
 /// (<https://learn.microsoft.com/entra/identity-platform/v2-oauth2-auth-code-flow#error-response>)
 /// sends authorization errors to the `redirect_uri`.
