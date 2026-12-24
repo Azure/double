@@ -86,6 +86,7 @@ impl Assembly {
         let directory = running.handles().get(&DIRECTORY);
         let admission = running.handles().get(&ADMISSION);
         let (started, roster) = running.into_parts();
+        let (service_names, started): (Vec<&'static str>, Vec<_>) = started.into_iter().unzip();
         let providers: Vec<Arc<dyn Provider>> = started
             .into_iter()
             .map(Arc::from)
@@ -103,6 +104,7 @@ impl Assembly {
             authorizer: Arc::new(Standard),
             resources,
             admission,
+            service_names,
         };
         Ok(Self {
             providers,

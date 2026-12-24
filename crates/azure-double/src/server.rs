@@ -87,6 +87,9 @@ pub(crate) struct Services {
     /// Resource Manager's checks, which the Resource Manager service offers, for the routes that
     /// declare access. `None` when that service doesn't run.
     pub(crate) admission: Option<Arc<dyn Admission>>,
+    /// The name of the service each of the first providers belongs to, in the order [`run`]
+    /// receives them. The providers past its end, such as the request log, belong to none.
+    pub(crate) service_names: Vec<&'static str>,
 }
 
 /// One listener the server runs.
@@ -309,7 +312,7 @@ async fn serve(
     let mut stop = Stop::register()?;
     let hosts: Vec<Host> = served.iter().map(|&(host, ..)| host).collect();
     let served = Arc::new(Served::new(
-        Routes::new(providers),
+        Routes::new(providers, &services.service_names),
         catalog,
         origins(served)
             .with_cloud(cloud)

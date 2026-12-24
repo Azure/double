@@ -292,6 +292,41 @@ fn the_request_log_records_a_misdirected_request() {
     assert_eq!(entry["answeredBy"], "misdirected", "{entry}");
 }
 
+/// A listener that refuses a request with 421 hasn't looked up a route: the request was for a
+/// name this listener doesn't serve. So its entry names no service, even for a path that a route
+/// on the listener serves.
+#[test]
+fn a_misdirected_request_names_no_service() {
+    let Some(Shared {
+        server,
+        port,
+        client,
+        _state,
+        ..
+    }) = start_shared("shared-port-misdirected-service")
+    else {
+        return;
+    };
+
+    let vault = "vault.azure-double.localhost";
+    let (status, head, _) = https_request(&client, port, GRAPH, vault, "/example/v1.0/graph/host")
+        .expect("the listener answers");
+    assert_eq!(status, 421, "{head}");
+
+    let portal = plain_port(&server.ready["endpoints"]["portal"]);
+    let (status, head, body) = http_get(portal, "/api/management/requests?status=421&after=0");
+    assert_eq!(status, 200, "{head}");
+    let entries: Value = serde_json::from_slice(&body).expect("the entries are JSON");
+    let entries = entries.as_array().expect("an array");
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    let entry = &entries[0];
+    assert_eq!(entry["host"], "graph", "{entry}");
+    assert_eq!(entry["path"], "/example/v1.0/graph/host", "{entry}");
+    assert_eq!(entry["answeredBy"], "misdirected", "{entry}");
+    assert!(entry.get("sequence").is_some(), "{entry}");
+    assert!(entry.get("service").is_none(), "{entry}");
+}
+
 /// A write that the listener answers with 421 is in the request log, under the service the
 /// handshake named, and is no Activity Log event: nothing changed.
 #[test]

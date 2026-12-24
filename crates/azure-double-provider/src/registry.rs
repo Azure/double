@@ -538,6 +538,8 @@ impl Roster {
 /// The services that started, in build order, with what started and why.
 pub struct Running {
     providers: Vec<Box<dyn Provider>>,
+    /// The name of the service each provider belongs to, in the order of `providers`.
+    services: Vec<&'static str>,
     roster: Roster,
     handles: Handles,
     resource_types: ResourceTypes,
@@ -577,12 +579,19 @@ impl Running {
         &self.providers
     }
 
-    /// Splits into the providers and the roster.
+    /// Splits into the providers, each with the name of the service it belongs to, in build
+    /// order, and the roster.
     #[must_use]
-    pub fn into_parts(self) -> (Vec<Box<dyn Provider>>, Roster) {
-        (self.providers, self.roster)
+    pub fn into_parts(self) -> (Vec<Started>, Roster) {
+        (
+            self.services.into_iter().zip(self.providers).collect(),
+            self.roster,
+        )
     }
 }
+
+/// A provider that started, with the name of the service it belongs to.
+pub type Started = (&'static str, Box<dyn Provider>);
 
 /// Every declared service.
 #[derive(Debug)]
@@ -649,6 +658,7 @@ impl Registry {
             .collect();
         let mut handles = platform;
         let mut providers = Vec::new();
+        let mut services = Vec::new();
         let mut routes: Vec<(&'static str, Vec<Route>)> = Vec::new();
         for &index in &order {
             let declaration = &self.declarations[index];
@@ -681,12 +691,14 @@ impl Registry {
                 }
                 routes.push((declaration.name, served));
                 providers.push(provider);
+                services.push(declaration.name);
             }
         }
         check_routes(&routes)?;
         let resource_types = ResourceTypes::new(&routes)?;
         Ok(Running {
             providers,
+            services,
             roster,
             handles,
             resource_types,
