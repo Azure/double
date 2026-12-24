@@ -118,17 +118,17 @@ A vault keeps only settings whose behavior Azure Double provides. A create or up
 <!-- table:settings-a-vault-accepts:start -->
 | Property | Summary | Details |
 | --- | --- | --- |
-| `tenantId` | The subscription's tenant, in any letter case. | [Details](vaults.yaml#L110) |
-| `sku` | Family `A`, name `standard` or `premium`. | [Details](vaults.yaml#L113) |
-| `accessPolicies` | Required on every create and update. | [Details](vaults.yaml#L116) |
-| `enableRbacAuthorization`, `enablePurgeProtection` | `true` or `false`; purge protection can't be turned off. | [Details](vaults.yaml#L119) |
-| `enableSoftDelete` | `true`. | [Details](vaults.yaml#L122) |
-| `softDeleteRetentionInDays` | `90`. | [Details](vaults.yaml#L125) |
-| `enabledForDeployment`, `enabledForDiskEncryption`, `enabledForTemplateDeployment` | `false`. | [Details](vaults.yaml#L128) |
-| `createMode` | `default`. | [Details](vaults.yaml#L131) |
-| `publicNetworkAccess` | `Enabled`. | [Details](vaults.yaml#L134) |
-| `networkAcls` | `defaultAction` `Allow`, with no IP or virtual network rules. | [Details](vaults.yaml#L137) |
-| `vaultUri`, `provisioningState`, `privateEndpointConnections`, `hsmPoolResourceId` | Any; they're read-only. | [Details](vaults.yaml#L140) |
+| `tenantId` | The subscription's tenant, in any letter case. | [Details](vaults.yaml#L138) |
+| `sku` | Family `A`, name `standard` or `premium`. | [Details](vaults.yaml#L141) |
+| `accessPolicies` | Required on every create and update. | [Details](vaults.yaml#L144) |
+| `enableRbacAuthorization`, `enablePurgeProtection` | `true` or `false`; purge protection can't be turned off. | [Details](vaults.yaml#L147) |
+| `enableSoftDelete` | `true`. | [Details](vaults.yaml#L150) |
+| `softDeleteRetentionInDays` | `90`. | [Details](vaults.yaml#L153) |
+| `enabledForDeployment`, `enabledForDiskEncryption`, `enabledForTemplateDeployment` | `false`. | [Details](vaults.yaml#L156) |
+| `createMode` | `default`. | [Details](vaults.yaml#L159) |
+| `publicNetworkAccess` | `Enabled`. | [Details](vaults.yaml#L162) |
+| `networkAcls` | `defaultAction` `Allow`, with no IP or virtual network rules. | [Details](vaults.yaml#L165) |
+| `vaultUri`, `provisioningState`, `privateEndpointConnections`, `hsmPoolResourceId` | Any; they're read-only. | [Details](vaults.yaml#L168) |
 <!-- table:settings-a-vault-accepts:end -->
 
 Any other property is refused. A `null` value counts as leaving the property out. An update replaces the vault's resource and the access its secrets are served with in one step, so a secret request sees either the old settings or the new ones, never a mix, and concurrent updates apply in the order they land.
@@ -188,11 +188,17 @@ Resource Manager checks a vault request before Key Vault reads it, in this order
 | `GET` a vault that doesn't exist | `404 ResourceNotFound`. | [Details](vaults.yaml#L73) |
 | `DELETE` a vault | `200`: deletes the vault. | [Details](vaults.yaml#L77) |
 | `DELETE` a vault that doesn't exist | `204`, with nothing to delete. | [Details](vaults.yaml#L81) |
-| Any vault request without a valid Resource Manager token | `401 InvalidAuthenticationToken`. | [Details](vaults.yaml#L85) |
-| Any vault request with a missing, repeated or other api-version | `400 UnsupportedApiVersion`. | [Details](vaults.yaml#L89) |
-| Any vault request for a subscription outside the token's tenant | `404 SubscriptionNotFound`: the subscription is outside the token's tenant. | [Details](vaults.yaml#L93) |
-| A secret request to a vault endpoint without a token | `401` with the challenge for a token. | [Details](vaults.yaml#L97) |
-| A request to a name under `vault.azure-double.localhost` that no vault holds | `421 Misdirected Request`: no vault holds the name, under a concrete origin. | [Details](vaults.yaml#L101) |
+| Any vault request with a repeated or unsupported api-version | `400 UnsupportedApiVersion` before the token check. | [Details](vaults.yaml#L85) |
+| Any vault request without an api-version and with a valid token | `400 UnsupportedApiVersion`. | [Details](vaults.yaml#L89) |
+| A request without a token for a known subscription | `401 AuthenticationFailed` with a challenge. | [Details](vaults.yaml#L93) |
+| A request with an expired token for a known subscription | `401 ExpiredAuthenticationToken` with a challenge. | [Details](vaults.yaml#L98) |
+| A token from a tenant other than the subscription's tenant | `401 InvalidAuthenticationTokenTenant` with a challenge. | [Details](vaults.yaml#L103) |
+| A request with a valid token for a subscription no tenant holds | `404 SubscriptionNotFound`. | [Details](vaults.yaml#L108) |
+| A request for a missing resource group after the earlier checks pass | `404 ResourceGroupNotFound`. | [Details](vaults.yaml#L112) |
+| A vault `PUT` or `DELETE` in a `Disabled` subscription | `409 ReadOnlyDisabledSubscription`. | [Details](vaults.yaml#L116) |
+| A vault request Resource Manager refuses without a more specific answer | Azure Double's `501`. | [Details](vaults.yaml#L120) |
+| A secret request to a vault endpoint without a token | `401` with the challenge for a token. | [Details](vaults.yaml#L125) |
+| A request to a name under `vault.azure-double.localhost` that no vault holds | `421 Misdirected Request`: no vault holds the name, under a concrete origin. | [Details](vaults.yaml#L129) |
 <!-- table:answers-and-their-sources:end -->
 
 The [HTTP tests](../../../crates/azure-double/tests/key_vault_endpoint.rs) start Azure Double and check these answers. The [Resource Manager coverage table](../arm/README.md#coverage) shows which released clients reach each of Resource Manager's answers on these routes, and which can't send the request. The [released-client check](../../../tests/acceptance/key-vault-endpoint/README.md) creates, reads and deletes a vault with `Azure.ResourceManager.KeyVault` 1.5.0 and sets and reads a secret at its endpoint with `Azure.Security.KeyVault.Secrets` 4.12.0. Azure.Identity 1.21.0 with default options sent 4 instance-discovery requests to login.microsoftonline.com; in the offline test container they failed and the credential then used the local authority.
