@@ -1,0 +1,598 @@
+use std::fmt::Write as _;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use ring::hmac;
+
+use serde_json::{Value, json};
+
+use super::{BIN, Instance, send};
+use crate::support::authority::{form, random, send as post};
+use crate::support::instance::Answer;
+
+const TENANT: &str = "11111111-1111-4111-8111-111111111111";
+const CLIENT: &str = "33333333-3333-4333-8333-333333333333";
+const ARM_APP: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+const SUBSCRIPTION: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+const GROUP: &str = "queue-group";
+const ARM_VERSION: &str = "2026-09-01";
+
+const ACCOUNT: &str = "fixtureaccount";
+const VERSION: &str = "2026-10-06";
+const DATE: &str = "Thu, 01 Jan 2026 00:00:00 GMT";
+
+/// Starts Queue Storage with the service clock at the time each request's `x-ms-date` gives.
+fn start() -> Instance {
+    let server = Instance::start(BIN, &["--queue-port", "0"]);
+    assert_eq!(
+        server
+            .call(
+                "PUT",
+                "/api/management/time",
+                None,
+                Some(r#"{"instant":"2026-01-01T00:00:00Z"}"#)
+            )
+            .status,
+        200
+    );
+    server
+}
+
+/// The path of the storage account `name` in [`GROUP`].
+fn account_path(group: &str, name: &str) -> String {
+    format!(
+        "/subscriptions/{SUBSCRIPTION}/resourceGroups/{group}/providers/Microsoft.Storage/storageAccounts/{name}"
+    )
+}
+
+/// Resource Manager on an instance, with a tenant that owns [`SUBSCRIPTION`], the resource groups
+/// [`GROUP`] and `other-group`, and a token for it from the instance's sign-in authority.
+struct Arm<'a> {
+    server: &'a Instance,
+    token: String,
+}
+
+impl<'a> Arm<'a> {
+    fn new(server: &'a Instance) -> Self {
+        let secret = random();
+        let tenant = json!({
+            "organization": {"id": TENANT, "displayName": "Contoso",
+                "verifiedDomains": [{"name": "contoso.example"}]},
+            "applications": [{"id": CLIENT, "appId": CLIENT,
+                "passwordCredentials": [{"keyId": "66666666-6666-4666-8666-666666666666",
+                    "secretText": secret, "startDateTime": "2020-01-01T00:00:00Z",
+                    "endDateTime": "2099-01-01T00:00:00Z"}]}],
+            "servicePrincipals": [{"id": "77777777-7777-4777-8777-777777777777", "appId": CLIENT},
+                {"id": "88888888-8888-4888-8888-888888888888", "appId": ARM_APP,
+                    "servicePrincipalNames": [ARM_APP, "https://management.azure.com/",
+                        "https://management.azure.com"]}],
+            "subscriptions": [{"subscriptionId": SUBSCRIPTION, "displayName": "First",
+                "state": "Enabled"}]
+        });
+        let imported = server.call(
+            "POST",
+            "/api/management/tenants",
+            None,
+            Some(&json!({"document": tenant}).to_string()),
+        );
+        assert_eq!(imported.status, 200, "{}", imported.text());
+        let issued = post(
+            server.endpoint("authority"),
+            "POST",
+            &format!("/{TENANT}/oauth2/v2.0/token"),
+            &form(&[
+                ("grant_type", "client_credentials"),
+                ("client_id", CLIENT),
+                ("client_secret", &secret),
+                ("scope", "https://management.azure.com/.default"),
+            ]),
+            &[],
+        );
+        assert_eq!(issued.status, 200, "{}", issued.body);
+        let token = issued.json()["access_token"]
+            .as_str()
+            .expect("an access token")
+            .to_owned();
+        let arm = Self { server, token };
+        for group in [GROUP, "other-group"] {
+            let created = arm.send(
+                "PUT",
+                &format!(
+                    "/subscriptions/{SUBSCRIPTION}/resourcegroups/{group}?api-version=2024-11-01"
+                ),
+                &json!({"location": "westus"}),
+            );
+            assert_eq!(created.0, 201, "{}", created.1);
+        }
+        arm
+    }
+
+    /// Sends a request with the token, and returns its status and JSON body.
+    fn send(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        let bearer = format!("Bearer {}", self.token);
+        let body = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
+        let answer = post(
+            self.server.endpoint("resourceManager"),
+            method,
+            path,
+            &body,
+            &[("Authorization", &bearer), ("Accept", "application/json")],
+        );
+        (
+            answer.status,
+            serde_json::from_str(&answer.body).unwrap_or_default(),
+        )
+    }
+
+    fn put(&self, group: &str, name: &str, body: &Value) -> (u16, Value) {
+        let path = format!("{}?api-version={ARM_VERSION}", account_path(group, name));
+        self.send("PUT", &path, body)
+    }
+
+    fn list_keys(&self, group: &str, name: &str) -> (u16, Value) {
+        let path = format!(
+            "{}/listKeys?api-version={ARM_VERSION}",
+            account_path(group, name)
+        );
+        self.send("POST", &path, &Value::Null)
+    }
+
+    /// Creates the storage account `name`, and returns its two keys.
+    fn create_account(&self, name: &str) -> Vec<Vec<u8>> {
+        let (status, created) = self.put(GROUP, name, &account_body());
+        assert_eq!(status, 200, "{created}");
+        assert_eq!(created["name"], name);
+        assert_eq!(created["properties"]["provisioningState"], "Succeeded");
+        let (status, listed) = self.list_keys(GROUP, name);
+        assert_eq!(status, 200, "{listed}");
+        let keys = listed["keys"].as_array().expect("a list of keys");
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0]["keyName"], "key1");
+        assert_eq!(keys[1]["keyName"], "key2");
+        keys.iter()
+            .map(|key| {
+                let bytes = STANDARD
+                    .decode(key["value"].as_str().expect("a key value"))
+                    .expect("a base64 key");
+                assert_eq!(bytes.len(), 64);
+                bytes
+            })
+            .collect()
+    }
+}
+
+fn account_body() -> Value {
+    json!({"location": "westus", "kind": "StorageV2", "sku": {"name": "Standard_LRS"}})
+}
+
+/// Creates the storage account `name` through Resource Manager, and returns its two keys.
+fn create_account(server: &Instance, name: &str) -> Vec<Vec<u8>> {
+    Arm::new(server).create_account(name)
+}
+
+fn request(server: &Instance, key: &hmac::Key, method: &str, path: &str, body: &str) -> Answer {
+    request_as(server, (ACCOUNT, key), method, path, body)
+}
+
+/// Sends a request signed as `account` with `key`.
+fn request_as(
+    server: &Instance,
+    (account, key): (&str, &hmac::Key),
+    method: &str,
+    path: &str,
+    body: &str,
+) -> Answer {
+    let length = if body.is_empty() {
+        String::new()
+    } else {
+        body.len().to_string()
+    };
+    let (resource, query) = path.split_once('?').unwrap_or((path, ""));
+    let mut fields: Vec<_> = query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .collect();
+    fields.sort_unstable();
+    let mut canonical = format!(
+        "{method}\n\n\n{length}\n\n\n\n\n\n\n\n\nx-ms-date:{DATE}\nx-ms-version:{VERSION}\n/{account}{resource}"
+    );
+    for (name, value) in fields {
+        write!(canonical, "\n{name}:{value}").expect("writing to a String succeeds");
+    }
+    let tag = hmac::sign(key, canonical.as_bytes());
+    let auth = format!("SharedKey {account}:{}", STANDARD.encode(tag.as_ref()));
+    send(
+        server.port("queue"),
+        method,
+        path,
+        &[
+            ("x-ms-date", DATE),
+            ("x-ms-version", VERSION),
+            ("Authorization", &auth),
+        ],
+        body.as_bytes(),
+    )
+}
+
+// covers: storage Queue_Create
+// covers: storage Service_GetQueues
+// covers: storage Queue_SendMessage
+// covers: storage Queue_ReceiveMessages
+// covers: storage Queue_PeekMessages
+// covers: storage Queue_UpdateMessage
+// covers: storage Queue_DeleteMessage
+// covers: storage Queue_GetProperties
+// covers: storage Queue_SetMetadata
+// covers: storage Queue_Clear
+// covers: storage Queue_Delete
+#[test]
+fn queue_operations_at_the_pinned_version() {
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    assert_ne!(keys[0], keys[1]);
+    let signing_key = hmac::Key::new(hmac::HMAC_SHA256, &keys[1]);
+    let call =
+        |method: &str, path: &str, body: &str| request(&server, &signing_key, method, path, body);
+    let queue = "/fixtureaccount/work-ready";
+    let metadata = "/fixtureaccount/work-ready?comp=metadata";
+    let messages = "/fixtureaccount/work-ready/messages";
+    let peek = "/fixtureaccount/work-ready/messages?peekonly=true";
+    assert_eq!(call("PUT", queue, "").status, 201);
+    let list = call("GET", "/fixtureaccount?comp=list&prefix=work", "");
+    assert_eq!(list.status, 200);
+    assert!(list.text().contains("<Name>work-ready</Name>"));
+    assert_eq!(call("PUT", metadata, "").status, 204);
+    let sent = call(
+        "POST",
+        messages,
+        "<QueueMessage><MessageText>work &amp; ready</MessageText></QueueMessage>",
+    );
+    assert_eq!(sent.status, 201, "{}", sent.text());
+    let visible = call("GET", peek, "");
+    assert_eq!(visible.status, 200);
+    assert!(
+        visible
+            .text()
+            .contains("<MessageText>work &amp; ready</MessageText>")
+    );
+    let received = call("GET", messages, "");
+    assert_eq!(received.status, 200);
+    let document = received.text();
+    assert!(document.contains("<DequeueCount>1</DequeueCount>"));
+    let id = element(&document, "MessageId");
+    let receipt = element(&document, "PopReceipt");
+    let message = format!("{messages}/{id}");
+    let incomplete = call("PUT", &format!("{message}?popreceipt={receipt}"), "");
+    assert_eq!(
+        incomplete.status, 400,
+        "an update names a visibility timeout"
+    );
+    let update = call(
+        "PUT",
+        &format!("{message}?popreceipt={receipt}&visibilitytimeout=0"),
+        "",
+    );
+    assert_eq!(update.status, 204);
+    let current = update
+        .header("x-ms-popreceipt")
+        .expect("the updated receipt");
+    assert_ne!(receipt, current);
+    assert_eq!(
+        call("DELETE", &format!("{message}?popreceipt={current}"), "").status,
+        204
+    );
+    let properties = call("GET", metadata, "");
+    assert_eq!(properties.status, 200);
+    assert_eq!(
+        properties.header("x-ms-approximate-messages-count"),
+        Some("0")
+    );
+    assert_eq!(call("DELETE", messages, "").status, 204);
+    assert_eq!(call("DELETE", queue, "").status, 204);
+    assert_eq!(call("GET", metadata, "").status, 404);
+}
+
+/// The message text limit that Azure documents for Put Message and Update Message.
+const MESSAGE_LIMIT: usize = 64 * 1024;
+
+fn message_body(fill: char, length: usize) -> String {
+    format!(
+        "<QueueMessage><MessageText>{}</MessageText></QueueMessage>",
+        fill.to_string().repeat(length)
+    )
+}
+
+#[test]
+fn stale_pop_receipts_are_refused() {
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    let signing_key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    let call =
+        |method: &str, path: &str, body: &str| request(&server, &signing_key, method, path, body);
+    let messages = "/fixtureaccount/work-ready/messages";
+    let receive = "/fixtureaccount/work-ready/messages?visibilitytimeout=1";
+    assert_eq!(call("PUT", "/fixtureaccount/work-ready", "").status, 201);
+    assert_eq!(call("POST", messages, &message_body('a', 1)).status, 201);
+    let document = call("GET", receive, "").text();
+    let message = format!("{messages}/{}", element(&document, "MessageId"));
+    let first = element(&document, "PopReceipt");
+    let refused = |receipt: &str| {
+        let update = format!("{message}?popreceipt={receipt}&visibilitytimeout=30");
+        for reply in [
+            call("PUT", &update, &message_body('b', 1)),
+            call("DELETE", &format!("{message}?popreceipt={receipt}"), ""),
+        ] {
+            assert_eq!(reply.status, 400, "{}", reply.text());
+            assert_eq!(reply.header("x-ms-error-code"), Some("PopReceiptMismatch"));
+        }
+    };
+
+    let update = format!("{message}?popreceipt={first}&visibilitytimeout=0");
+    let updated = call("PUT", &update, "");
+    assert_eq!(updated.status, 204);
+    let second = updated
+        .header("x-ms-popreceipt")
+        .expect("the updated receipt")
+        .to_owned();
+    refused(first);
+
+    let document = call("GET", receive, "").text();
+    assert!(
+        document.contains("<MessageText>a</MessageText>"),
+        "{document}"
+    );
+    let third = element(&document, "PopReceipt");
+    refused(&second);
+
+    assert_eq!(
+        call("DELETE", &format!("{message}?popreceipt={third}"), "").status,
+        204
+    );
+}
+
+#[test]
+fn messages_over_64_kib_are_refused() {
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    let signing_key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    let call =
+        |method: &str, path: &str, body: &str| request(&server, &signing_key, method, path, body);
+    let messages = "/fixtureaccount/work-ready/messages";
+    let peek = "/fixtureaccount/work-ready/messages?peekonly=true";
+    assert_eq!(call("PUT", "/fixtureaccount/work-ready", "").status, 201);
+    let at_limit = message_body('a', MESSAGE_LIMIT);
+    assert_eq!(call("POST", messages, &at_limit).status, 201);
+    let refused = call("POST", messages, &message_body('a', MESSAGE_LIMIT + 1));
+    assert_eq!(refused.status, 400);
+    assert!(
+        refused.text().contains("MessageTooLarge"),
+        "{}",
+        refused.text()
+    );
+
+    let received = call("GET", messages, "");
+    assert_eq!(received.status, 200);
+    let document = received.text();
+    let message = format!("{messages}/{}", element(&document, "MessageId"));
+    let receipt = element(&document, "PopReceipt");
+    let update = format!("{message}?popreceipt={receipt}&visibilitytimeout=0");
+    let refused = call("PUT", &update, &message_body('c', MESSAGE_LIMIT + 1));
+    assert_eq!(refused.status, 400);
+    assert!(
+        refused.text().contains("MessageTooLarge"),
+        "{}",
+        refused.text()
+    );
+    assert_eq!(
+        server
+            .call(
+                "PUT",
+                "/api/management/time",
+                None,
+                Some(r#"{"instant":"2026-01-01T00:01:00Z"}"#)
+            )
+            .status,
+        200
+    );
+    let unchanged = call("GET", peek, "");
+    assert_eq!(
+        element(&unchanged.text(), "MessageText"),
+        "a".repeat(MESSAGE_LIMIT),
+        "a refused update leaves the stored message unchanged"
+    );
+
+    assert_eq!(
+        call("PUT", &update, &message_body('b', MESSAGE_LIMIT)).status,
+        204,
+        "an update at the limit with the unchanged receipt succeeds"
+    );
+    assert_eq!(
+        element(&call("GET", peek, "").text(), "MessageText"),
+        "b".repeat(MESSAGE_LIMIT)
+    );
+}
+fn element<'a>(xml: &'a str, name: &str) -> &'a str {
+    xml.split_once(&format!("<{name}>"))
+        .and_then(|(_, tail)| tail.split_once(&format!("</{name}>")))
+        .expect("an element in the response")
+        .0
+}
+
+#[test]
+fn queue_requests_need_a_created_account_and_its_key() {
+    let server = start();
+    let wrong = hmac::Key::new(hmac::HMAC_SHA256, &[7; 64]);
+    let unknown = request(&server, &wrong, "PUT", "/fixtureaccount/work-ready", "");
+    assert_eq!(unknown.status, 403);
+    assert!(unknown.text().contains("AuthenticationFailed"));
+
+    let arm = Arm::new(&server);
+    let keys = arm.create_account(ACCOUNT);
+    // Created before the clock moves past the lifetime of the Resource Manager token.
+    let second = arm.create_account("secondaccount");
+    let refused = request(&server, &wrong, "PUT", "/fixtureaccount/work-ready", "");
+    assert_eq!(refused.status, 403);
+    assert!(refused.text().contains("AuthenticationFailed"));
+    let first = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    assert_eq!(
+        request(&server, &first, "PUT", "/fixtureaccount/work-ready", "").status,
+        201
+    );
+    assert_eq!(
+        server
+            .call(
+                "PUT",
+                "/api/management/time",
+                None,
+                Some(r#"{"instant":"2026-01-08T00:00:00Z"}"#)
+            )
+            .status,
+        200
+    );
+    assert_eq!(
+        request(
+            &server,
+            &first,
+            "GET",
+            "/fixtureaccount/work-ready?comp=metadata",
+            ""
+        )
+        .status,
+        200,
+        "a request signed before the service clock moved a week still verifies"
+    );
+
+    let second = hmac::Key::new(hmac::HMAC_SHA256, &second[0]);
+    assert_eq!(
+        request_as(
+            &server,
+            ("secondaccount", &second),
+            "GET",
+            "/secondaccount/work-ready?comp=metadata",
+            ""
+        )
+        .status,
+        404,
+        "each account has its own queues"
+    );
+    let unsupported = request(
+        &server,
+        &first,
+        "GET",
+        "/fixtureaccount/work-ready?comp=acl&popreceipt=synthetic-receipt-marker",
+        "",
+    );
+    assert_eq!(unsupported.status, 501);
+    let diagnostic = unsupported.text();
+    assert!(
+        diagnostic.contains("request GET /fixtureaccount/work-ready."),
+        "{diagnostic}"
+    );
+    assert!(
+        !diagnostic.contains("synthetic-receipt-marker"),
+        "the diagnostic leaves out query values: {diagnostic}"
+    );
+}
+
+#[test]
+fn resource_manager_creates_an_account_once_and_keeps_its_keys() {
+    let server = start();
+    let arm = Arm::new(&server);
+    let check = |name: &str| {
+        let path = format!(
+            "/subscriptions/{SUBSCRIPTION}/providers/Microsoft.Storage/checkNameAvailability?api-version={ARM_VERSION}"
+        );
+        let body = json!({"name": name, "type": "Microsoft.Storage/storageAccounts"});
+        let (status, answer) = arm.send("POST", &path, &body);
+        assert_eq!(status, 200, "{answer}");
+        answer
+    };
+    assert_eq!(check(ACCOUNT)["nameAvailable"], true);
+    assert_eq!(check("Not-Valid")["reason"], "AccountNameInvalid");
+
+    let keys = arm.create_account(ACCOUNT);
+    assert_eq!(check(ACCOUNT)["reason"], "AlreadyExists");
+
+    let mut tagged = account_body();
+    tagged["tags"] = json!({"stage": "test"});
+    tagged["properties"] =
+        json!({"encryption": {"keySource": "Microsoft.Storage", "services": {"blob": {}}}});
+    let (status, updated) = arm.put(GROUP, ACCOUNT, &tagged);
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(updated["tags"]["stage"], "test");
+    let endpoint = updated["properties"]["primaryEndpoints"]["queue"]
+        .as_str()
+        .expect("a Queue endpoint");
+    assert_eq!(
+        endpoint,
+        format!("http://localhost:{}/{ACCOUNT}/", server.port("queue"))
+    );
+    assert_eq!(
+        arm.create_account(ACCOUNT),
+        keys,
+        "an update keeps the account's keys"
+    );
+
+    let (status, taken) = arm.put("other-group", ACCOUNT, &account_body());
+    assert_eq!(status, 409, "{taken}");
+    assert_eq!(taken["error"]["code"], "StorageAccountAlreadyTaken");
+    let (status, elsewhere) = arm.list_keys("other-group", ACCOUNT);
+    assert_eq!(status, 404, "{elsewhere}");
+    let mut moved = account_body();
+    moved["location"] = json!("eastus");
+    let (status, moved) = arm.put(GROUP, ACCOUNT, &moved);
+    assert_eq!(status, 409, "{moved}");
+
+    let (status, kept) = arm.send(
+        "DELETE",
+        &format!("/subscriptions/{SUBSCRIPTION}/resourcegroups/{GROUP}?api-version=2024-11-01"),
+        &Value::Null,
+    );
+    assert_eq!(status, 501, "a group that holds an account stays: {kept}");
+}
+
+#[test]
+fn resource_manager_refuses_what_an_account_cant_honor() {
+    let server = start();
+    let arm = Arm::new(&server);
+    let (status, invalid) = arm.put(GROUP, "Not-Valid", &account_body());
+    assert_eq!(status, 400, "{invalid}");
+    for (field, value, expected) in [
+        ("kind", json!("BlobStorage"), 501),
+        ("sku", json!({"name": "Premium_LRS"}), 501),
+        ("identity", json!({"type": "SystemAssigned"}), 501),
+        ("properties", json!({"supportsHttpsTrafficOnly": true}), 501),
+        ("location", json!(7), 400),
+        ("tags", json!("team"), 400),
+        ("tags", json!({"team": {}}), 400),
+    ] {
+        let mut body = account_body();
+        body[field] = value;
+        let (status, refused) = arm.put(GROUP, ACCOUNT, &body);
+        assert_eq!(status, expected, "{field}: {refused}");
+    }
+    let (status, missing) = arm.list_keys(GROUP, ACCOUNT);
+    assert_eq!(status, 404, "a refused create leaves no account: {missing}");
+    let (status, absent) = arm.put("absent-group", ACCOUNT, &account_body());
+    assert_eq!(status, 404, "{absent}");
+    assert_eq!(absent["error"]["code"], "ResourceGroupNotFound");
+    let (status, old) = arm.send(
+        "PUT",
+        &format!("{}?api-version=2023-01-01", account_path(GROUP, ACCOUNT)),
+        &account_body(),
+    );
+    assert_eq!(status, 400, "{old}");
+    assert_eq!(old["error"]["code"], "UnsupportedApiVersion");
+    let anonymous = post(
+        server.endpoint("resourceManager"),
+        "PUT",
+        &format!("{}?api-version={ARM_VERSION}", account_path(GROUP, ACCOUNT)),
+        &account_body().to_string(),
+        &[],
+    );
+    assert_eq!(anonymous.status, 401, "{}", anonymous.body);
+}
