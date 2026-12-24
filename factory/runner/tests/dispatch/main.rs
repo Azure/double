@@ -374,6 +374,14 @@ const TESTS: &[harness::Test] = &[
         shipped::target_base_notes_do_not_repeat_the_crate_step,
     ),
     (
+        "crate_agent_runs_its_draft_check",
+        shipped::crate_agent_runs_its_draft_check,
+    ),
+    (
+        "crate_agent_without_a_shell_or_before_contract_20_gets_no_draft_check",
+        shipped::crate_agent_without_a_shell_or_before_contract_20_gets_no_draft_check,
+    ),
+    (
         "revalidate_keeps_a_passing_step",
         revalidate::revalidate_keeps_a_passing_step,
     ),

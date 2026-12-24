@@ -322,14 +322,33 @@ fn asks_for_the_commit(dispatch: &Value, commit: &str) {
     }
 }
 
-/// A `target-base` input that names the commit on its first line and goes on with notes for the
-/// agents reaches the shipped check through the production crate step's command. The correct
-/// all-HTTP result passes on the first attempt instead of failing `target-base-unresolved` until
-/// the attempts run out.
-pub(crate) fn target_base_notes_do_not_repeat_the_crate_step() {
-    let scratch = Scratch::new("shipped-target-base");
+/// Copies the shipped agent definitions into the scratch working tree, so the runner reads each
+/// step's agent, and whether it may run commands, as production does.
+fn copy_agents(work: &Path) {
+    let agents = "factory/com.github.copilot/agents";
+    fs::create_dir_all(work.join(agents)).unwrap();
+    for entry in fs::read_dir(repo().join(agents)).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), work.join(agents).join(entry.file_name())).unwrap();
+    }
+}
+
+/// Runs the production build-protocol-crates step, with its prompt, inputs and check, the check
+/// pinned to `contract` or else at the production contract, as `agent` under the shipped agent
+/// definitions, in a one-step flow with three attempts, in a tree that ignores `target` as the
+/// repository does. The target base names the base commit on its first line and goes on with
+/// notes, and `answers` gives the stand-in's answers for that commit. Returns the step's contract
+/// and what the runner printed.
+fn run_crates(
+    scratch: &Scratch,
+    run: &str,
+    agent: &str,
+    contract: Option<&str>,
+    answers: impl FnOnce(&str) -> Value,
+) -> (String, String) {
     let work = scratch.work.clone();
     copy_inputs(&work);
+    copy_agents(&work);
     let step = "build-protocol-crates";
     let prompts = work.join("factory/prompts");
     fs::create_dir_all(prompts.join("flow")).unwrap();
@@ -344,6 +363,12 @@ pub(crate) fn target_base_notes_do_not_repeat_the_crate_step() {
         .find(|line| line.contains(&format!("--step, {step},")))
         .unwrap()
         .trim();
+    let shipped = production_contract(validation);
+    let contract = contract.unwrap_or(&shipped).to_owned();
+    let validation = validation.replace(
+        &format!(", --contract, \"{shipped}\","),
+        &format!(", --contract, \"{contract}\","),
+    );
     let inputs = production_inputs(&work, step);
     fs::write(
         work.join("flow.yaml"),
@@ -355,7 +380,7 @@ start: {step}
 steps:
   - id: {step}
     kind: agent
-    agent: Rowan
+    agent: {agent}
     inputs: {inputs}
     output_schema: result.schema.json
     {validation}
@@ -367,6 +392,8 @@ steps:
         ),
     )
     .unwrap();
+    // The repository ignores `target`, where the runner puts the agent's draft.
+    fs::write(work.join(".gitignore"), "/target/\n").unwrap();
     let base = commit_all(&work, "Base");
 
     let fixtures = repo().join("factory/fixtures/prompts/service-build/returned");
@@ -383,9 +410,7 @@ steps:
     ];
     let binary = prompts_binary();
     scratch.use_checks(binary.parent().unwrap());
-    let output = json!({ "base": base, "commit": base, "crates": [] }).to_string();
-    let answer = json!({ "output": output, "spent": 1 });
-    scratch.answers(&json!({ step: [answer, answer, answer] }));
+    scratch.answers(&json!({ step: answers(&base) }));
     let mut args = ["--workflow", "flow.yaml", "--budget", "20"]
         .map(String::from)
         .to_vec();
@@ -393,14 +418,124 @@ steps:
         args.extend(["--input".to_owned(), format!("{name}={}", file.display())]);
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = scratch.launch("shipped-target-base", &args);
+    let out = scratch.launch(run, &args);
     let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
-
-    let status = scratch.status("shipped-target-base");
-    assert_eq!(status["status"], "complete", "{status}\n{shown}");
-    assert_eq!(scratch.dispatched_steps(), [step]);
+    (contract, shown)
 }
 
+/// A `target-base` input that names the commit on its first line and goes on with notes for the
+/// agents reaches the shipped check through the production crate step's command. The correct
+/// all-HTTP result passes on the first attempt instead of failing `target-base-unresolved` until
+/// the attempts run out.
+pub(crate) fn target_base_notes_do_not_repeat_the_crate_step() {
+    let scratch = Scratch::new("shipped-target-base");
+    run_crates(&scratch, "shipped-target-base", "Rowan", None, |base| {
+        let output = json!({ "base": base, "commit": base, "crates": [] }).to_string();
+        let answer = json!({ "output": output, "spent": 1 });
+        json!([answer, answer, answer])
+    });
+
+    let status = scratch.status("shipped-target-base");
+    assert_eq!(status["status"], "complete", "{status}");
+    assert_eq!(scratch.dispatched_steps(), ["build-protocol-crates"]);
+}
+
+/// The production crate agent, whose definition grants `shell`, gets the crate prompt's draft
+/// check section from contract 20, with the step's check rendered for a draft, and runs it. Its
+/// first draft lists a crate for a protocol no discovered operation uses, which the check fails
+/// as `protocol-crate-unneeded` before any check that runs cargo; the corrected draft passes,
+/// and the step passes on its first attempt. The section's last line says the draft leaves out the checks that run cargo.
+pub(crate) fn crate_agent_runs_its_draft_check() {
+    let scratch = Scratch::new("shipped-crates-draft");
+    let work = scratch.work.clone();
+    let (contract, shown) = run_crates(&scratch, "shipped-crates-draft", "Rowan", None, |base| {
+        let unneeded = json!({
+            "protocol": "amqp",
+            "crate": "crates/azure-double-amqp",
+            "origin": "new",
+            "contract": "unknown",
+            "dependencies": []
+        });
+        let first = json!({ "base": base, "commit": base, "crates": [unneeded] }).to_string();
+        let fixed = json!({ "base": base, "commit": base, "crates": [] }).to_string();
+        json!([{ "check": { "first": first, "fixed": fixed, "dir": work }, "spent": 1 }])
+    });
+
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["build-protocol-crates"],
+        "{shown}"
+    );
+    let prompt = scratch.dispatches()[0]["prompt"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let prompt = fs::read_to_string(prompt).unwrap();
+    assert!(prompt.contains(DRAFT_HEADING), "{prompt}");
+    let draft = prompt
+        .lines()
+        .find_map(|line| line.strip_prefix("1. Write your draft of the output to `"))
+        .and_then(|rest| rest.strip_suffix("`."))
+        .unwrap_or_else(|| panic!("{prompt}"));
+    assert!(
+        Path::new(draft).ends_with("target/factory-draft/build-protocol-crates.json"),
+        "{prompt}"
+    );
+    let command = prompt
+        .lines()
+        .map(str::trim)
+        .find(|line| line.ends_with(" --draft"))
+        .unwrap_or_else(|| panic!("{prompt}"));
+    let program = Path::new(command.split(' ').next().unwrap());
+    assert_eq!(program.file_stem().unwrap(), "prompts", "{command}");
+    assert!(program.is_absolute(), "{command}");
+    for wanted in [
+        " --step build-protocol-crates ".to_owned(),
+        format!(" --output {draft} "),
+        format!(" --contract {contract} "),
+    ] {
+        assert!(command.contains(&wanted), "{wanted:?} is not in {command}");
+    }
+    assert!(
+        !prompt.contains("{check}") && !prompt.contains("{draft}"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("leaves out the checks that run cargo on the commit"),
+        "{prompt}"
+    );
+
+    let first = fs::read_to_string(scratch.root.join("script.json.first")).unwrap();
+    assert!(
+        first.contains("build-protocol-crates: protocol-crate-unneeded: amqp: "),
+        "{first}"
+    );
+    let status = scratch.status("shipped-crates-draft");
+    assert_eq!(status["status"], "complete", "{status}");
+    let results = status["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1, "{status}");
+    assert_eq!(results[0]["passed"], true, "{status}");
+}
+
+/// A crate agent whose definition grants no `shell`, and a crate run pinned to a contract before
+/// 20, get none of the crate prompt's draft check section.
+pub(crate) fn crate_agent_without_a_shell_or_before_contract_20_gets_no_draft_check() {
+    for (run, agent, contract) in [
+        ("shipped-crates-no-shell", "Sage", None),
+        ("shipped-crates-older", "Rowan", Some("19")),
+    ] {
+        let scratch = Scratch::new(run);
+        let exit = json!({ "exit": 1 });
+        run_crates(&scratch, run, agent, contract, |_| {
+            json!([exit, exit, exit])
+        });
+        let dispatches = scratch.dispatches();
+        let prompt = fs::read_to_string(dispatches[0]["prompt"].as_str().unwrap()).unwrap();
+        has_no_draft_check(&prompt);
+        assert!(prompt.contains("\n## Output\n"), "{prompt}");
+        assert!(!scratch.work.join("target/factory-draft").exists());
+    }
+}
 /// The scenarios step's production validation and prompt in a one-step flow whose step runs as
 /// `agent` with `attempts` attempts.
 fn scenarios_workflow(work: &Path, agent: &str, attempts: u32) -> String {
@@ -469,12 +604,8 @@ fn scenarios_outputs() -> (String, String) {
 fn run_scenarios(scratch: &Scratch, run: &str, agent: &str, attempts: u32, answers: &Value) {
     let work = scratch.work.clone();
     copy_inputs(&work);
-    let agents = "factory/com.github.copilot/agents";
-    fs::create_dir_all(work.join(agents)).unwrap();
-    for entry in fs::read_dir(repo().join(agents)).unwrap() {
-        let entry = entry.unwrap();
-        fs::copy(entry.path(), work.join(agents).join(entry.file_name())).unwrap();
-    }
+    copy_agents(&work);
+
     let prompts = work.join("factory/prompts");
     fs::create_dir_all(prompts.join("flow")).unwrap();
     fs::copy(
@@ -644,12 +775,8 @@ fn build_prompt(
 ) -> (String, String) {
     let work = scratch.work.clone();
     copy_inputs(&work);
-    let agents = "factory/com.github.copilot/agents";
-    fs::create_dir_all(work.join(agents)).unwrap();
-    for entry in fs::read_dir(repo().join(agents)).unwrap() {
-        let entry = entry.unwrap();
-        fs::copy(entry.path(), work.join(agents).join(entry.file_name())).unwrap();
-    }
+    copy_agents(&work);
+
     production_prompt(&work);
     let flow = workflow(&work);
     let production = production_contract(&flow);
