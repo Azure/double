@@ -396,13 +396,11 @@ fn attribute(tag: &str, name: &str) -> String {
 /// RFC 6749 section 4.1.2.1: once the client and its redirect URI are valid, the authorization
 /// server tells the client of a refusal at that redirect URI, with `error`, `error_description`,
 /// and `state` when the request had one. A `form_post` request gets the same fields as an
-/// auto-submitting form, and a response mode the authority doesn't implement gets the code flow's
-/// default, `query`.
+/// auto-submitting form.
 #[test]
 fn a_request_for_an_unsupported_flow_returns_to_the_registered_callback() {
     let server = Server::start();
-    let cases: [&Changes; 6] = [
-        &[("response_mode", Some("fragment"))],
+    let cases: [&Changes; 5] = [
         &[("response_type", Some("token"))],
         &[("code_challenge", None), ("code_challenge_method", None)],
         &[("code_challenge", None)],
@@ -411,21 +409,63 @@ fn a_request_for_an_unsupported_flow_returns_to_the_registered_callback() {
     ];
     for state in [Some(STATE), None] {
         let expected = refusal("unsupported_operation", UNSUPPORTED_REQUEST, state);
-        for (index, changes) in cases.into_iter().enumerate() {
+        for changes in cases {
             let mut changes = changes.to_vec();
             changes.push(("state", state));
             let case = format!("{changes:?}");
             let refused = send(&server.authority, "GET", &requested(&changes), "", &[]);
             assert_eq!(returned(&refused, &case), expected, "{case}");
             assert_eq!(refused.header("set-cookie"), None, "{case}");
-            if index == 0 {
-                // The request whose response mode is the refusal has no form_post variant.
-                continue;
-            }
             changes.push(("response_mode", Some("form_post")));
             let case = format!("{changes:?}");
             let refused = send(&server.authority, "GET", &requested(&changes), "", &[]);
             assert_eq!(form_posted(&refused, &case), expected, "{case}");
+        }
+    }
+}
+
+/// OIDC Core 1.0 section 3.1.2.6: a response mode the authority doesn't implement gets HTTP 400
+/// without error response parameters, because the response mode decides how they would return.
+/// The authority answers on its own origin and never redirects, even when the request is also
+/// refused for its flow or its grant.
+#[test]
+fn an_unsupported_response_mode_is_refused_on_the_authoritys_own_origin() {
+    let server = Server::start();
+    let fragment = ("response_mode", Some("fragment"));
+    let cases: [&Changes; 5] = [
+        &[fragment],
+        &[
+            fragment,
+            ("code_challenge", None),
+            ("code_challenge_method", None),
+        ],
+        &[fragment, ("response_type", Some("token"))],
+        &[fragment, ("claims", Some(CHALLENGE))],
+        &[fragment, ("scope", Some(UNCONSENTED))],
+    ];
+    for changes in cases {
+        let path = requested(changes);
+        for refused in [
+            send(&server.authority, "GET", &path, "", &[]),
+            send(
+                &server.authority,
+                "GET",
+                &path,
+                "",
+                &[("sec-fetch-dest", "document")],
+            ),
+            password_sign_in(&server, &path),
+        ] {
+            assert_eq!(refused.status, 400, "{changes:?}: {}", refused.body);
+            assert_eq!(refused.header("location"), None, "{changes:?}");
+            assert_eq!(refused.header("set-cookie"), None, "{changes:?}");
+            let body = refused.json();
+            assert_eq!(body["error"], "unsupported_operation", "{changes:?}");
+            assert_eq!(
+                body["error_description"], UNSUPPORTED_REQUEST,
+                "{changes:?}"
+            );
+            no_tokens(&body);
         }
     }
 }

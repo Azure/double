@@ -473,8 +473,17 @@ fn registered(app: &serde_json::Map<String, Value>, uri: &str) -> bool {
     })
 }
 
-/// Refuses an authorization request whose redirect URI `app` doesn't register, on the authority's
-/// own origin, or whose flow the authority doesn't implement, through the registered redirect URI.
+/// The refusal for an authorization request the authority's code flow doesn't implement.
+const UNSUPPORTED_FLOW: &str = "Use the code flow with S256 and query or form_post. The claims \
+    parameter may only declare client capabilities.";
+
+/// Refuses an authorization request whose redirect URI `app` doesn't register or whose response
+/// mode the authority doesn't implement, on the authority's own origin, or whose flow the
+/// authority doesn't otherwise implement, through the registered redirect URI.
+///
+/// OIDC Core 1.0 section 3.1.2.6 answers an unsupported response mode with HTTP 400 and no error
+/// response parameters, since the response mode decides how to return them, so the response mode
+/// is checked before every refusal that redirects.
 fn refused_request(
     call: &Call<'_>,
     tenant: &serde_json::Map<String, Value>,
@@ -495,18 +504,14 @@ fn refused_request(
         }
         return Some(Ok(error("invalid_request", message, now)));
     }
+    if !matches!(value(query, "response_mode"), "" | "query" | "form_post") {
+        return Some(Ok(error("unsupported_operation", UNSUPPORTED_FLOW, now)));
+    }
     (value(query, "response_type") != "code"
-        || !matches!(value(query, "response_mode"), "" | "query" | "form_post")
         || value(query, "code_challenge_method") != "S256"
         || value(query, "code_challenge").is_empty()
         || unsupported_claims(value(query, "claims")))
-    .then(|| {
-        error_response(
-            query,
-            "unsupported_operation",
-            "Use the code flow with S256 and query or form_post. The claims parameter may only declare client capabilities.",
-        )
-    })
+    .then(|| error_response(query, "unsupported_operation", UNSUPPORTED_FLOW))
 }
 
 /// Whether a `claims` parameter asks for something the authority doesn't evaluate.
