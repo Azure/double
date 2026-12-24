@@ -95,16 +95,24 @@ pub(crate) fn is_page(path: &str) -> bool {
         && applies(&source_of(path))
 }
 
+/// The name of the YAML file of a folder's `README.md`, which holds data and isn't a readme. The
+/// file of any other page has the page's name.
+const README_SOURCE: &str = "reference.yaml";
+
 /// The YAML file that holds the tables of the page at `path`.
 pub(crate) fn source_of(path: &str) -> String {
-    format!("{}.yaml", path.trim_end_matches(".md"))
+    match path.strip_suffix("/README.md") {
+        Some(folder) => format!("{folder}/{README_SOURCE}"),
+        None => format!("{}.yaml", path.trim_end_matches(".md")),
+    }
 }
 
 /// A finding for each service page under `root` that has table markers and no YAML file.
 fn orphans(root: &Path) -> Result<Vec<Finding>, String> {
     let mut found = Vec::new();
     for path in files(root, is_page)? {
-        if !root.join(source_of(&path)).is_file() {
+        let source = source_of(&path);
+        if !root.join(&source).is_file() || page_of(&source) != path {
             found.extend(orphaned(&path, &read(root, &path)?));
         }
     }
@@ -175,7 +183,13 @@ pub(crate) fn applies(path: &str) -> bool {
 
 /// The Markdown page whose tables the YAML file at `source` holds.
 pub(crate) fn page_of(source: &str) -> String {
-    format!("{}.md", source.trim_end_matches(".yaml"))
+    match source
+        .strip_suffix(README_SOURCE)
+        .and_then(|folder| folder.strip_suffix('/'))
+    {
+        Some(folder) => format!("{folder}/README.md"),
+        None => format!("{}.md", source.trim_end_matches(".yaml")),
+    }
 }
 
 /// What to do about a problem in a page or its YAML file.
@@ -288,6 +302,20 @@ mod tests {
         assert_eq!(
             page_of("docs/services/graph/routes.yaml"),
             "docs/services/graph/routes.md"
+        );
+    }
+
+    #[test]
+    fn a_readme_takes_its_tables_from_reference_yaml() {
+        let (page, source) = (
+            "docs/services/graph/README.md",
+            "docs/services/graph/reference.yaml",
+        );
+        assert_eq!(source_of(page), source);
+        assert_eq!(page_of(source), page);
+        assert_eq!(
+            page_of("docs/services/graph/api-reference.yaml"),
+            "docs/services/graph/api-reference.md"
         );
     }
 
