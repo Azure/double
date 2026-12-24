@@ -2,9 +2,9 @@
 //! ones Azure gives.
 //!
 //! A person runs this with their own Azure CLI sign-in. Each run creates a resource group with a
-//! random name and a storage account in it, passes the account's address and key to the test
-//! program, and deletes the group when the program ends, whatever its result. The key stays in
-//! this process and the program's environment.
+//! random name, passes the settings that the suite's [`Fixture`] needs to the test program, and
+//! deletes the group when the program ends, whatever its result. An account's key stays in this
+//! process and the program's environment, and the program gets no other credential.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -35,7 +35,27 @@ const TIME_LIMIT: &str = "1800";
 /// start with `azure`.
 const TAG: &str = "acceptance-run";
 
-/// The resources one run creates.
+/// A suite's .NET test program that can also run against Azure.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Client {
+    /// The program's assembly.
+    pub(super) program: &'static str,
+    pub(super) fixture: Fixture,
+}
+
+/// What a test program needs in the run's resource group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fixture {
+    /// A storage account that exists, with its Queue Storage address and key.
+    QueueAccount,
+    /// A storage account that exists, with its Blob Storage address and key.
+    BlobAccount,
+}
+
+/// An environment variable of the test program.
+type Setting = (&'static str, String);
+
+/// The names of one run's resources.
 struct Names {
     group: String,
     account: String,
@@ -56,12 +76,6 @@ impl Names {
     }
 }
 
-/// What the test program needs to reach the account.
-struct Account {
-    endpoint: String,
-    key: String,
-}
-
 /// The file the test program writes.
 #[derive(Deserialize)]
 struct Results {
@@ -79,7 +93,7 @@ struct Case {
     responses: Vec<String>,
 }
 
-/// What a run leaves behind. It holds no subscription, account or key.
+/// What a run leaves behind. It holds no subscription, account, or key.
 #[derive(Serialize)]
 struct Report<'a> {
     suite: &'a str,
@@ -92,14 +106,13 @@ struct Report<'a> {
     cases: &'a [Case],
 }
 
-/// Runs the suite's test program, whose assembly is `program`, against a new account in
-/// `subscription`. Succeeds when every case the suite requires passed or was skipped with a
-/// reason, and the resource group is deleted.
+/// Runs the suite's test program against new resources in `subscription`. Succeeds when every case
+/// the suite requires passed or was skipped with a reason, and the resource group is deleted.
 pub(super) fn run(
     root: &Path,
     work: &Path,
     suite: &Suite,
-    program: &str,
+    client: &Client,
     subscription: &str,
     report: &Path,
 ) -> Result<ExitCode, Box<dyn Error>> {
@@ -126,8 +139,9 @@ pub(super) fn run(
     )]
     let [name, run] = [(); 2].map(|()| RandomState::new().hash_one(std::process::id()));
     let names = Names::new(name, run);
-    with_account(&mut azure_cli, &names, subscription, |account| {
-        let results = test(work, &built, sdk, program, account)?;
+    let fixture = client.fixture;
+    with_group(&mut azure_cli, &names, subscription, fixture, |settings| {
+        let results = test(work, &built, sdk, client.program, settings)?;
         let text = serde_json::to_string_pretty(&Report {
             suite: suite.name,
             commit: &commit,
@@ -183,7 +197,7 @@ fn problems(required: &[String], cases: &[Case]) -> Vec<String> {
     problems
 }
 
-/// Runs the Azure CLI. Its arguments never hold the account's key.
+/// Runs the Azure CLI. Its arguments never hold an account's key.
 fn azure_cli(args: &[&str]) -> Result<String, String> {
     let output = cli_command(args)
         .output()
@@ -206,17 +220,19 @@ fn cli_command(args: &[&str]) -> Command {
     command
 }
 
-/// Creates a resource group and an account in it, passes the account to `work`, and deletes the
-/// group. Returns what `work` returned, or one error that holds what failed and says when the group
-/// is still there. Errors don't hold `subscription`, because people paste them into issues.
+/// Creates a resource group and what `fixture` needs in it, passes the test program's settings to
+/// `work`, and deletes the group. Returns what `work` returned, or one error that holds what failed
+/// and says when the group is still there. Errors don't hold `subscription`, because people paste
+/// them into issues.
 ///
 /// The group must not exist before the run, and the run tags the group it creates, so the group it
 /// deletes is one it created.
-fn with_account<T>(
+fn with_group<T>(
     az: &mut impl FnMut(&[&str]) -> Result<String, String>,
     names: &Names,
     subscription: &str,
-    work: impl FnOnce(&Account) -> Result<T, Box<dyn Error>>,
+    fixture: Fixture,
+    work: impl FnOnce(&[Setting]) -> Result<T, Box<dyn Error>>,
 ) -> Result<T, Box<dyn Error>> {
     let group = names.group.as_str();
     let mut az = |args: &[&str]| {
@@ -268,8 +284,17 @@ fn with_account<T>(
     let made = created.is_ok();
     let result = created
         .map_err(Into::into)
-        .and_then(|_| create_account(&mut az, names))
-        .and_then(|account| work(&account));
+        .and_then(|_| match fixture {
+            Fixture::QueueAccount => {
+                let (queue, key) = create_account(&mut az, names, "primaryEndpoints.queue")?;
+                Ok(vec![("QUEUE_ENDPOINT", queue), ("QUEUE_AZURE_KEY", key)])
+            }
+            Fixture::BlobAccount => {
+                let (blob, key) = create_account(&mut az, names, "primaryEndpoints.blob")?;
+                Ok(vec![("BLOB_ENDPOINT", blob), ("BLOB_AZURE_KEY", key)])
+            }
+        })
+        .and_then(|settings| work(&settings));
     let removed = remove(&mut az, names, made);
     match (result, removed) {
         (result, Ok(())) => result,
@@ -278,12 +303,14 @@ fn with_account<T>(
     }
 }
 
+/// Creates a storage account, and returns the answer to `query` about it and its key.
 fn create_account(
     az: &mut impl FnMut(&[&str]) -> Result<String, String>,
     names: &Names,
-) -> Result<Account, Box<dyn Error>> {
+    query: &str,
+) -> Result<(String, String), Box<dyn Error>> {
     let Names { group, account, .. } = names;
-    let endpoint = az(&[
+    let answer = az(&[
         "storage",
         "account",
         "create",
@@ -300,7 +327,7 @@ fn create_account(
         "--allow-shared-key-access",
         "true",
         "--query",
-        "primaryEndpoints.queue",
+        query,
         "--output",
         "tsv",
     ])?;
@@ -318,7 +345,7 @@ fn create_account(
         "--output",
         "tsv",
     ])?;
-    Ok(Account { endpoint, key })
+    Ok((answer, key))
 }
 
 /// Deletes the group and waits until it is gone. When creating it failed, Azure may still have
@@ -365,17 +392,17 @@ fn test(
     built: &Path,
     sdk: &str,
     program: &str,
-    account: &Account,
+    settings: &[Setting],
 ) -> Result<Results, Box<dyn Error>> {
     let output = work.join("results");
     fs::create_dir_all(&output)?;
-    stream(&mut test_command(built, &output, sdk, program, account))?;
+    stream(&mut test_command(built, &output, sdk, program, settings))?;
     Ok(serde_json::from_str(&fs::read_to_string(
         output.join("results.json"),
     )?)?)
 }
 
-/// The key goes through the environment, because other users of the machine can read arguments.
+/// The settings go through the environment, because other users of the machine can read arguments.
 /// `--init` lets the container exit when the program crashes, because a .NET program that is the
 /// container's first process hangs instead.
 fn test_command(
@@ -383,16 +410,15 @@ fn test_command(
     output: &Path,
     sdk: &str,
     program: &str,
-    account: &Account,
+    settings: &[Setting],
 ) -> Command {
     let mut assembly = OsString::from("/acceptance/");
     assembly.push(program);
     let mut command = Command::new(ENGINE);
     command
-        .env("QUEUE_ENDPOINT", &account.endpoint)
-        .env("QUEUE_AZURE_KEY", &account.key)
+        .envs(settings.iter().map(|(name, value)| (name, value)))
         .args(["run", "--rm", "--init", "--timeout", TIME_LIMIT])
-        .args(["--env", "QUEUE_ENDPOINT", "--env", "QUEUE_AZURE_KEY"])
+        .args(settings.iter().flat_map(|(name, _)| ["--env", *name]))
         .arg("--volume")
         .arg(mount(built, "/acceptance:ro"))
         .arg("--volume")

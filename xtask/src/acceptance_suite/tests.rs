@@ -5,6 +5,7 @@ use std::path::Path;
 
 use yaml_rust2::YamlLoader;
 
+use super::azure::{Client, Fixture};
 use super::{
     ROOT, SUITES, TOOLS, Target, copy_tree, exit_status, has_addresses, parse, pin, prepare,
     sdk_image, suite_directory, tools_tag,
@@ -179,20 +180,28 @@ fn each_checkout_tags_its_own_tools_image() {
 
 #[test]
 fn arguments() {
+    const QUEUE: Client = Client {
+        program: "QueueAcceptance.dll",
+        fixture: Fixture::QueueAccount,
+    };
+    const BLOB: Client = Client {
+        program: "BlobAcceptance.dll",
+        fixture: Fixture::BlobAccount,
+    };
     let parse = |args: &[&str]| parse(args.iter().map(OsString::from));
     let options = parse(&["graph/python", "--executable", "bin"]).expect("valid");
     assert_eq!(options.suite.name, "graph/python");
     assert_eq!(options.target, Target::Executable("bin".into()));
     assert_eq!(parse(&["storage"]).expect("valid").target, Target::Build);
-    assert_eq!(
-        parse(&["storage", "--azure", "Test"])
-            .expect("valid")
-            .target,
-        Target::Azure {
-            subscription: "Test".to_owned(),
-            program: "QueueAcceptance.dll",
-        }
-    );
+    for (suite, client) in [("storage", &QUEUE), ("storage/blob", &BLOB)] {
+        assert_eq!(
+            parse(&[suite, "--azure", "Test"]).expect("valid").target,
+            Target::Azure {
+                subscription: "Test".to_owned(),
+                client,
+            }
+        );
+    }
     for invalid in [
         &[][..],
         &["unknown"],

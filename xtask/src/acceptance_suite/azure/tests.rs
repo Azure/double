@@ -1,12 +1,12 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use super::{Account, Case, Names, cli_command, problems, required, test_command, with_account};
+use super::{Case, Fixture, Names, cli_command, problems, required, test_command, with_group};
 
 const GROUP: &str = "azure-double-acceptance-00000000000000ab";
 
-/// Runs `with_account` with an Azure CLI that `answer` stands in for, and returns the result and
-/// each command that ran, without its options.
+/// Runs `with_group` for a queue account with an Azure CLI that `answer` stands in for, and returns
+/// the result and each command that ran, without its options.
 fn run(
     answer: impl Fn(&str) -> Result<&'static str, &'static str>,
     test: Result<&'static str, &'static str>,
@@ -31,11 +31,23 @@ fn run(
         commands.push(command);
         answer.map(str::to_owned).map_err(str::to_owned)
     };
-    let result = with_account(&mut az, &Names::new(0xab, 0xcd), "Test", |account| {
-        assert_eq!(account.endpoint, "https://account.example/");
-        assert_eq!(account.key, "key");
-        test.map(str::to_owned).map_err(Into::into)
-    })
+    let fixture = Fixture::QueueAccount;
+    let result = with_group(
+        &mut az,
+        &Names::new(0xab, 0xcd),
+        "Test",
+        fixture,
+        |settings| {
+            assert_eq!(
+                settings,
+                [
+                    ("QUEUE_ENDPOINT", "https://account.example/".to_owned()),
+                    ("QUEUE_AZURE_KEY", "key".to_owned()),
+                ]
+            );
+            test.map(str::to_owned).map_err(Into::into)
+        },
+    )
     .map_err(|error| error.to_string());
     (result, commands)
 }
@@ -68,6 +80,54 @@ fn a_run_deletes_the_group_it_created() {
     let (result, commands) = run(working, Ok("results"));
     assert_eq!(result, Ok("results".to_owned()));
     assert_eq!(commands, EVERY_COMMAND);
+}
+
+/// The program must not get the Azure CLI's sign-in, which reaches everything its user can reach.
+#[test]
+fn a_test_program_gets_only_the_address_and_key_of_its_account() {
+    for (fixture, service, endpoint, key) in [
+        (
+            Fixture::QueueAccount,
+            "primaryEndpoints.queue",
+            "QUEUE_ENDPOINT",
+            "QUEUE_AZURE_KEY",
+        ),
+        (
+            Fixture::BlobAccount,
+            "primaryEndpoints.blob",
+            "BLOB_ENDPOINT",
+            "BLOB_AZURE_KEY",
+        ),
+    ] {
+        let mut commands = Vec::new();
+        let mut az = |args: &[&str]| {
+            let command: Vec<_> = args
+                .iter()
+                .take_while(|arg| !arg.starts_with("--"))
+                .copied()
+                .collect();
+            let command = command.join(" ");
+            if command == "storage account create" {
+                assert!(args.contains(&service), "{args:?}");
+            }
+            let answer = working(&command).map(str::to_owned).map_err(str::to_owned);
+            commands.push(command);
+            answer
+        };
+        let names = Names::new(0xab, 0xcd);
+        let settings = with_group(&mut az, &names, "Test", fixture, |settings| {
+            Ok(settings.to_vec())
+        })
+        .expect("a run");
+        assert_eq!(
+            settings,
+            [
+                (endpoint, "https://account.example/".to_owned()),
+                (key, "key".to_owned()),
+            ]
+        );
+        assert_eq!(commands, EVERY_COMMAND);
+    }
 }
 
 #[test]
@@ -309,17 +369,14 @@ fn only_passed_and_skipped_cases_confirm_a_suite() {
 }
 
 #[test]
-fn the_test_program_gets_the_key_outside_its_arguments_and_a_time_limit() {
-    let account = Account {
-        endpoint: "https://account.example/".to_owned(),
-        key: "secret".to_owned(),
-    };
+fn the_test_program_gets_its_settings_outside_its_arguments_and_a_time_limit() {
+    let settings = [("KEY", "secret".to_owned())];
     let command = test_command(
         Path::new("in"),
         Path::new("out"),
         "sdk",
         "Test.dll",
-        &account,
+        &settings,
     );
     assert!(
         command
@@ -327,10 +384,13 @@ fn the_test_program_gets_the_key_outside_its_arguments_and_a_time_limit() {
             .all(|arg| !arg.to_string_lossy().contains("secret"))
     );
     let args: Vec<_> = command.get_args().collect();
-    assert_eq!(args[..5], ["run", "--rm", "--init", "--timeout", "1800"]);
+    assert_eq!(
+        args[..7],
+        ["run", "--rm", "--init", "--timeout", "1800", "--env", "KEY"]
+    );
     assert!(
         command
             .get_envs()
-            .any(|entry| entry == (OsStr::new("QUEUE_AZURE_KEY"), Some(OsStr::new("secret"))))
+            .any(|entry| entry == (OsStr::new("KEY"), Some(OsStr::new("secret"))))
     );
 }

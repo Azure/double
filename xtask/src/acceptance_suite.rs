@@ -56,8 +56,8 @@ struct Suite {
     product: &'static str,
     clients: &'static [Client],
     input: Option<Input>,
-    /// The assembly of the .NET test program that can also run against Azure, if the suite has one.
-    azure: Option<&'static str>,
+    /// The test program that can also run against Azure, if the suite has one.
+    azure: Option<azure::Client>,
 }
 
 const fn client(image: &'static str, containerfile: &'static str) -> Client {
@@ -121,7 +121,10 @@ const SUITES: &[Suite] = &[
             from_product: true,
         }],
         input: None,
-        azure: Some("QueueAcceptance.dll"),
+        azure: Some(azure::Client {
+            program: "QueueAcceptance.dll",
+            fixture: azure::Fixture::QueueAccount,
+        }),
     },
     Suite {
         name: "storage/javascript",
@@ -143,7 +146,10 @@ const SUITES: &[Suite] = &[
             from_product: true,
         }],
         input: None,
-        azure: None,
+        azure: Some(azure::Client {
+            program: "BlobAcceptance.dll",
+            fixture: azure::Fixture::BlobAccount,
+        }),
     },
 ];
 
@@ -157,7 +163,7 @@ enum Target {
     /// Azure itself, in the subscription with this ID or name.
     Azure {
         subscription: String,
-        program: &'static str,
+        client: &'static azure::Client,
     },
 }
 
@@ -190,15 +196,15 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
         None => Target::Build,
         Some(flag) => {
             let value = args.next().ok_or_else(names)?;
-            match (flag.to_str(), suite.azure) {
+            match (flag.to_str(), &suite.azure) {
                 (Some("--executable"), _) => Target::Executable(PathBuf::from(value)),
-                (Some("--azure"), Some(program)) => Target::Azure {
+                (Some("--azure"), Some(client)) => Target::Azure {
                     subscription: value
                         .into_string()
                         .ok()
                         .filter(|value| !value.is_empty() && !value.starts_with('-'))
                         .ok_or_else(names)?,
-                    program,
+                    client,
                 },
                 _ => return Err(names()),
             }
@@ -239,8 +245,8 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, Box<dyn
         Target::Executable(executable) => build_and_check(root, &work, suite, &executable, &report),
         Target::Azure {
             subscription,
-            program,
-        } => azure::run(root, &work, suite, program, &subscription, &report),
+            client,
+        } => azure::run(root, &work, suite, client, &subscription, &report),
     };
     let cleaned = fs::remove_dir_all(&work);
     // The run's own error can name resources that are still in Azure, so it comes first.

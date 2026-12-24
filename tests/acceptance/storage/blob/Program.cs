@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net.Http.Json;
 using System.Reflection;
@@ -18,11 +19,7 @@ using Azure.Storage.Blobs.Models;
 
 if (args is ["--versions", ..])
 {
-    foreach (var name in args.Skip(1))
-    {
-        var version = Assembly.Load(name).GetCustomAttribute<AssemblyInformationalVersionAttribute>()!;
-        Console.WriteLine(version.InformationalVersion.Split('+')[0]);
-    }
+    foreach (var name in args.Skip(1)) Console.WriteLine(Version(name));
     return 0;
 }
 
@@ -51,10 +48,22 @@ var tests = new Dictionary<string, Action>
     ["wrong-key-refused"] = test_wrong_key_refused,
     ["common-shared-key-blob-flow"] = test_common_shared_key_blob_flow,
 };
+// The cases an Azure run skips, each with its reason. Every other case must get the same answer from Azure.
+const string NoResourceManager =
+    "The case calls Resource Manager, and the Azure run gives the driver only the key of a temporary account.";
+var skippedOnAzure = new Dictionary<string, string>
+{
+    ["arm-create-storage-account"] = NoResourceManager,
+    ["arm-list-storage-account-keys"] = NoResourceManager,
+};
 if (args is ["--results", var results])
 {
+    var started = OnAzure() ? WaitForAccount() : (DateTimeOffset?)null;
     var cases = tests.Select(test =>
     {
+        Responses.Seen.Clear();
+        if (started != null && skippedOnAzure.TryGetValue(test.Key, out var reason))
+            return Result(test.Key, "skipped", reason);
         try
         {
             test.Value();
@@ -76,7 +85,16 @@ if (args is ["--results", var results])
             return Result(test.Key, "failed", error.GetType().Name);
         }
     }).ToArray();
-    File.WriteAllText(results, JsonSerializer.Serialize(new { cases }));
+    object report = started == null
+        ? new { cases }
+        : new
+        {
+            started,
+            versions = new[] { "Azure.Storage.Blobs", "Azure.Storage.Common" }
+                .ToDictionary(name => name, Version),
+            cases,
+        };
+    File.WriteAllText(results, JsonSerializer.Serialize(report));
     return 0;
 }
 // An unhandled exception leaves the process running in the driver image, so a failing test reports
@@ -93,23 +111,67 @@ catch (Exception error)
 return 0;
 
 static string TestName(string id) => "test_" + id.Replace('-', '_');
-static object Result(string id, string outcome, string detail) =>
-    new { id, outcome, detail, tests = new[] { $"tests/acceptance/storage/blob/Program.cs::{TestName(id)}" } };
+static object Result(string id, string outcome, string detail)
+{
+    var tests = new[] { $"tests/acceptance/storage/blob/Program.cs::{TestName(id)}" };
+    return OnAzure()
+        ? new { id, outcome, detail, tests, responses = Responses.Seen.ToArray() }
+        : new { id, outcome, detail, tests };
+}
+
+static string Version(string assembly) =>
+    Assembly.Load(assembly).GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
+        .InformationalVersion.Split('+')[0];
 
 static string Setting(string name) =>
     Environment.GetEnvironmentVariable(name) ?? throw new InvalidOperationException($"Set {name}.");
 
-// The path-style Blob Storage address of the account the driver creates through Resource Manager.
+// The key of the temporary Azure account that the suite tests, or null in a run against Azure Double.
+static string? AzureKey() => Environment.GetEnvironmentVariable("BLOB_AZURE_KEY");
+
+static bool OnAzure() => AzureKey() != null;
+
+// A new account's host name and key take a while to work everywhere. Returns Azure's time of the first answer.
+static DateTimeOffset WaitForAccount()
+{
+    var waited = Stopwatch.StartNew();
+    while (true)
+    {
+        try
+        {
+            return Service().GetProperties().GetRawResponse().Headers.Date
+                ?? throw new ScenarioFailure("Azure's response has no Date header.");
+        }
+        catch (RequestFailedException error)
+        {
+            var answer = $"status {error.Status} {error.ErrorCode}";
+            if (waited.Elapsed > TimeSpan.FromMinutes(5))
+                throw new ScenarioFailure($"The new account didn't answer in 5 minutes: {answer}");
+            Console.Error.WriteLine($"Waiting for the new account: {answer}");
+            Thread.Sleep(TimeSpan.FromSeconds(5));
+        }
+    }
+}
+
+// The Blob Storage address of the account. Azure Double's is path-style, and Azure's has the account's
+// name in the host.
 static Uri Endpoint()
 {
     var endpoint = new Uri(Setting("BLOB_ENDPOINT"));
+    if (OnAzure())
+    {
+        Check(endpoint.Scheme == "https" && endpoint.IsDefaultPort && endpoint.AbsolutePath == "/" &&
+            endpoint.Host.EndsWith(AzureSuffix, StringComparison.Ordinal), "Use an Azure Blob Storage endpoint.");
+        return endpoint;
+    }
     Check(endpoint.Scheme == "http" && endpoint.Host == "127.0.0.1", "Use an IPv4 loopback endpoint.");
     Check(Account(endpoint).Length > 0 && !Account(endpoint).Contains('/'),
         "Use a path-style endpoint with the account path.");
     return endpoint;
 }
 
-static string Account(Uri endpoint) => endpoint.AbsolutePath.Trim('/');
+static string Account(Uri endpoint) =>
+    OnAzure() ? endpoint.Host[..^AzureSuffix.Length] : endpoint.AbsolutePath.Trim('/');
 
 static BlobServiceClient Service(string? key = null, Counter? counter = null)
 {
@@ -117,6 +179,7 @@ static BlobServiceClient Service(string? key = null, Counter? counter = null)
     var account = Account(endpoint);
     var options = new BlobClientOptions();
     options.Retry.MaxRetries = 0;
+    options.AddPolicy(new Responses(), HttpPipelinePosition.PerRetry);
     if (counter != null) options.AddPolicy(counter, HttpPipelinePosition.PerRetry);
     return new BlobServiceClient(endpoint,
         new StorageSharedKeyCredential(account, key ?? AccountKey(account)), options);
@@ -176,9 +239,10 @@ static StorageAccountResource CreateAccount(string account)
             new StorageSku(StorageSkuName.StandardLrs), StorageKind.StorageV2, AzureLocation.WestUS)).Value;
 }
 
-// Returns the generated key1 of the account, creating the account once.
+// Returns the generated key1 of the account. In a run against Azure Double, it creates the account once.
 static string AccountKey(string account)
 {
+    if (AzureKey() is { } azureKey) return azureKey;
     if (Keys.ByAccount.TryGetValue(account, out var cached)) return cached;
     var key = CreateAccount(account).GetKeys().FirstOrDefault(item => item.KeyName == "key1")?.Value;
     Check(!string.IsNullOrEmpty(key), "Read the storage account's key1.");
@@ -478,6 +542,7 @@ static void MustFail(Action assertion)
 partial class Program
 {
     const string Subscription = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const string AzureSuffix = ".blob.core.windows.net";
 }
 
 sealed class ScenarioFailure(string message) : Exception(message);
@@ -490,6 +555,18 @@ sealed class Counter : HttpPipelineSynchronousPolicy
     public int Requests => Queries.Count;
 
     public override void OnSendingRequest(HttpMessage message) => Queries.Add(message.Request.Uri.Query);
+}
+
+// Records the status and error code of each response in the running case, and changes nothing.
+sealed class Responses : HttpPipelineSynchronousPolicy
+{
+    public static readonly List<string> Seen = [];
+
+    public override void OnReceivedResponse(HttpMessage message)
+    {
+        var code = message.Response.Headers.TryGetValue("x-ms-error-code", out var value) ? $" {value}" : "";
+        Seen.Add($"{message.Request.Method} {message.Response.Status}{code}");
+    }
 }
 
 // Hands the Resource Manager client the token the setup request returned.
