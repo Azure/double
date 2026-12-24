@@ -8,13 +8,16 @@ use std::sync::{Arc, Weak};
 use azure_double_provider::Access;
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::resources::{self, Admission, Holdings, Resources};
-use azure_double_provider::{Call, Host, Origins, Request, Response, Route, response, secret};
+use azure_double_provider::{
+    Ask, Call, Decision, Host, Origins, Plane, Principal, Refusal, Request, Response, Route, Stage,
+    Verdict, response, secret,
+};
 use azure_double_state::{Precondition, Store, Version};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 
-use super::wire::{Account, Query};
+use super::wire::{self, Account, Query};
 
 pub(super) const NAME_CHECK: &str = "storage-account-check-name";
 pub(super) const CREATE: &str = "storage-account-create";
@@ -152,6 +155,42 @@ impl Accounts {
                     .account
                     .verifies(request, path_account, query)
         })
+    }
+
+    /// Hands the gate the result of verifying the Shared Key signature of a data-plane `call` to
+    /// `account` on `host`, and returns the refusal when the gate denies it.
+    pub(super) fn authorize(
+        &self,
+        call: &Call<'_>,
+        host: Host,
+        action: &str,
+        account: &str,
+        query: &Query,
+    ) -> Option<Response> {
+        let verdict = if self.verifies(call.request, account, query) {
+            Verdict::Accepted(Principal::verified(account.to_owned(), None))
+        } else {
+            Verdict::Refused(Refusal {
+                response: wire::error(
+                    StatusCode::FORBIDDEN,
+                    "AuthenticationFailed",
+                    "Server failed to authenticate the request. Make sure the Authorization header is formed correctly.",
+                ),
+                stage: Stage::Authentication,
+                accept_all: None,
+            })
+        };
+        match call.gate.decide(Ask {
+            plane: Plane::Data,
+            host,
+            request: call.request,
+            action,
+            scope: call.request.uri().path(),
+            verdict,
+        }) {
+            Decision::Deny { response, .. } => Some(response),
+            Decision::Allow { .. } => None,
+        }
     }
 
     /// Answers a request that passed the checks [`access`] declares.

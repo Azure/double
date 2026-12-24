@@ -1,6 +1,6 @@
 //! Runs `azure-double start` and checks the Azure Storage listeners, Blob Storage and Queue
 //! Storage: each runs only when its port or origin option selects it, readiness lists it by its
-//! host name, and unimplemented routes answer `501`.
+//! host name, and a request no route matches answers `501`.
 
 use crate::support::child;
 use crate::support::instance;
@@ -9,6 +9,7 @@ use std::process::Command;
 use child::{Child, HANG_LIMIT};
 use instance::{Instance, send};
 
+mod blob;
 mod queue;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");

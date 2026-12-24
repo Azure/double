@@ -1,0 +1,419 @@
+use std::fmt::Write as _;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use ring::hmac;
+
+use super::queue::create_account;
+use super::{BIN, Instance, send};
+use crate::support::instance::Answer;
+
+const ACCOUNT: &str = "blobfixture";
+const VERSION: &str = "2026-10-06";
+const DATE: &str = "Thu, 01 Jan 2026 00:00:00 GMT";
+
+/// The headers Shared Key signs by name, in the order of its string to sign
+/// (<https://learn.microsoft.com/en-us/rest/api/storageservices/authorize-with-shared-key>).
+const SIGNED: [&str; 11] = [
+    "content-encoding",
+    "content-language",
+    "content-length",
+    "content-md5",
+    "content-type",
+    "date",
+    "if-modified-since",
+    "if-match",
+    "if-none-match",
+    "if-unmodified-since",
+    "range",
+];
+
+/// Starts Blob Storage, creates [`ACCOUNT`] through Resource Manager, and returns the instance
+/// and the account's first key.
+fn start() -> (Instance, hmac::Key) {
+    let server = Instance::start(BIN, &["--blob-port", "0"]);
+    let keys = create_account(&server, ACCOUNT);
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    (server, key)
+}
+
+/// Sends a Blob Storage request with `headers`, signed with Shared Key as [`ACCOUNT`] with `key`.
+fn request(
+    server: &Instance,
+    key: &hmac::Key,
+    (method, path): (&str, &str),
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Answer {
+    let length = body.len().to_string();
+    let mut all: Vec<(String, String)> = headers
+        .iter()
+        .map(|(name, value)| (name.to_ascii_lowercase(), (*value).to_owned()))
+        .collect();
+    all.push(("x-ms-date".to_owned(), DATE.to_owned()));
+    all.push(("x-ms-version".to_owned(), VERSION.to_owned()));
+    all.push(("content-length".to_owned(), length));
+    let value = |name: &str| {
+        all.iter()
+            .find(|(header, _)| header == name)
+            .map_or("", |(_, value)| value.as_str())
+    };
+    let mut canonical = format!("{method}\n");
+    for name in SIGNED {
+        let signed = match (name, value(name)) {
+            ("content-length", "0") => "",
+            (_, value) => value,
+        };
+        writeln!(canonical, "{signed}").expect("writing to a String succeeds");
+    }
+    let mut azure: Vec<_> = all
+        .iter()
+        .filter(|(name, _)| name.starts_with("x-ms-"))
+        .collect();
+    azure.sort();
+    for (name, value) in azure {
+        writeln!(canonical, "{name}:{value}").expect("writing to a String succeeds");
+    }
+    let (resource, query) = path.split_once('?').unwrap_or((path, ""));
+    write!(canonical, "/{ACCOUNT}{resource}").expect("writing to a String succeeds");
+    let mut fields: Vec<_> = query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .collect();
+    fields.sort_unstable();
+    for (name, value) in fields {
+        write!(canonical, "\n{name}:{value}").expect("writing to a String succeeds");
+    }
+    let tag = hmac::sign(key, canonical.as_bytes());
+    let auth = format!("SharedKey {ACCOUNT}:{}", STANDARD.encode(tag.as_ref()));
+    let mut sent: Vec<(&str, &str)> = all
+        .iter()
+        .filter(|(name, _)| name != "content-length")
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    sent.push(("Authorization", &auth));
+    send(server.port("blob"), method, path, &sent, body)
+}
+
+fn assert_error(answer: &Answer, status: u16, code: &str) {
+    assert_eq!(answer.status, status, "{}", answer.text());
+    assert_eq!(
+        answer.header("x-ms-error-code"),
+        Some(code),
+        "{}",
+        answer.head
+    );
+}
+
+// covers: storage Container_Create
+// covers: storage Service_ListContainersSegment
+// covers: storage Container_Delete
+#[test]
+fn container_lifecycle_and_errors() {
+    let (server, key) = start();
+    let call = |method: &str, path: &str, headers: &[(&str, &str)]| {
+        request(&server, &key, (method, path), headers, b"")
+    };
+    let created = call("PUT", "/blobfixture/reports?restype=container", &[]);
+    assert_eq!(created.status, 201, "{}", created.text());
+    assert!(
+        created
+            .header("etag")
+            .is_some_and(|tag| tag.starts_with('"'))
+    );
+    assert!(created.header("last-modified").is_some());
+    assert_eq!(
+        call("PUT", "/blobfixture/archive?restype=container", &[]).status,
+        201
+    );
+    assert_error(
+        &call("PUT", "/blobfixture/reports?restype=container", &[]),
+        409,
+        "ContainerAlreadyExists",
+    );
+    assert_error(
+        &call("PUT", "/blobfixture/Invalid_Name?restype=container", &[]),
+        400,
+        "InvalidResourceName",
+    );
+
+    let listed = call("GET", "/blobfixture?comp=list&prefix=rep", &[]);
+    assert_eq!(listed.status, 200);
+    let text = listed.text();
+    assert!(text.contains("<Name>reports</Name>"), "{text}");
+    assert!(
+        !text.contains("archive") && !text.contains("Invalid_Name"),
+        "{text}"
+    );
+    assert!(
+        text.contains("<Etag>") && text.contains("<Last-Modified>"),
+        "{text}"
+    );
+
+    let first = call("GET", "/blobfixture?comp=list&maxresults=1", &[]).text();
+    assert!(first.contains("<Name>archive</Name>"), "{first}");
+    assert!(
+        first.contains("<NextMarker>reports</NextMarker>"),
+        "{first}"
+    );
+    let second = call("GET", "/blobfixture?comp=list&marker=reports", &[]).text();
+    assert!(second.contains("<Name>reports</Name>") && !second.contains("archive"));
+
+    assert_eq!(
+        call("DELETE", "/blobfixture/reports?restype=container", &[]).status,
+        202
+    );
+    assert!(
+        !call("GET", "/blobfixture?comp=list", &[])
+            .text()
+            .contains("reports")
+    );
+    assert_error(
+        &call("DELETE", "/blobfixture/reports?restype=container", &[]),
+        404,
+        "ContainerNotFound",
+    );
+}
+
+// covers: storage BlockBlob_Upload
+// covers: storage Blob_Download
+// covers: storage Blob_GetProperties
+// covers: storage Blob_Delete
+#[test]
+fn block_blob_round_trip_overwrite_and_delete() {
+    let (server, key) = start();
+    let call = |method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]| {
+        request(&server, &key, (method, path), headers, body)
+    };
+    assert_error(
+        &call(
+            "PUT",
+            "/blobfixture/missing/file.txt",
+            &[("x-ms-blob-type", "BlockBlob")],
+            b"x",
+        ),
+        404,
+        "ContainerNotFound",
+    );
+    assert_eq!(
+        call("PUT", "/blobfixture/files?restype=container", &[], b"").status,
+        201
+    );
+    let blob = "/blobfixture/files/greeting.txt";
+    let first = [
+        ("x-ms-blob-type", "BlockBlob"),
+        ("x-ms-blob-content-type", "text/plain"),
+        ("x-ms-meta-origin", "test"),
+        ("If-None-Match", "*"),
+    ];
+    let uploaded = call("PUT", blob, &first, b"hello, world!");
+    assert_eq!(uploaded.status, 201, "{}", uploaded.text());
+    let etag = uploaded.header("etag").expect("an ETag").to_owned();
+
+    let downloaded = call("GET", blob, &[], b"");
+    assert_eq!(downloaded.status, 200);
+    assert_eq!(downloaded.body, b"hello, world!");
+    for (name, value) in [
+        ("content-type", "text/plain"),
+        ("content-length", "13"),
+        ("etag", etag.as_str()),
+        ("x-ms-blob-type", "BlockBlob"),
+        ("x-ms-meta-origin", "test"),
+    ] {
+        assert_eq!(downloaded.header(name), Some(value), "{}", downloaded.head);
+    }
+    let properties = call("HEAD", blob, &[], b"");
+    assert_eq!(properties.status, 200);
+    assert_eq!(properties.body, b"");
+    assert_eq!(properties.header("content-length"), Some("13"));
+    assert_eq!(properties.header("etag"), Some(etag.as_str()));
+    assert_eq!(properties.header("x-ms-meta-origin"), Some("test"));
+
+    assert_error(
+        &call("PUT", blob, &first, b"another payload"),
+        409,
+        "BlobAlreadyExists",
+    );
+    assert_eq!(call("GET", blob, &[], b"").body, b"hello, world!");
+    let replaced = call(
+        "PUT",
+        blob,
+        &[("x-ms-blob-type", "BlockBlob")],
+        b"twenty bytes of text",
+    );
+    assert_eq!(replaced.status, 201);
+    let new_etag = replaced.header("etag").expect("an ETag");
+    assert_ne!(new_etag, etag);
+    let downloaded = call("GET", blob, &[], b"");
+    assert_eq!(downloaded.body, b"twenty bytes of text");
+    assert_eq!(downloaded.header("etag"), Some(new_etag));
+    assert_eq!(
+        downloaded.header("content-type"),
+        Some("application/octet-stream")
+    );
+
+    assert_eq!(call("DELETE", blob, &[], b"").status, 202);
+    assert_error(&call("GET", blob, &[], b""), 404, "BlobNotFound");
+    let missing = call("HEAD", blob, &[], b"");
+    assert_error(&missing, 404, "BlobNotFound");
+    assert_eq!(missing.body, b"");
+    assert_eq!(missing.header("content-type"), None, "{}", missing.head);
+    assert_error(&call("DELETE", blob, &[], b""), 404, "BlobNotFound");
+}
+
+// covers: storage Container_ListBlobFlatSegment
+#[test]
+fn blob_listing_filters_by_prefix() {
+    let (server, key) = start();
+    let call = |method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]| {
+        request(&server, &key, (method, path), headers, body)
+    };
+    assert_eq!(
+        call("PUT", "/blobfixture/files?restype=container", &[], b"").status,
+        201
+    );
+    for name in ["logs/a.txt", "logs/b.txt", "data/c.txt"] {
+        let path = format!("/blobfixture/files/{name}");
+        assert_eq!(
+            call("PUT", &path, &[("x-ms-blob-type", "BlockBlob")], b"line").status,
+            201
+        );
+    }
+    let listed = call(
+        "GET",
+        "/blobfixture/files?restype=container&comp=list&prefix=logs/",
+        &[],
+        b"",
+    );
+    assert_eq!(listed.status, 200);
+    let text = listed.text();
+    assert!(text.contains("<Name>logs/a.txt</Name>"), "{text}");
+    assert!(text.contains("<Name>logs/b.txt</Name>"), "{text}");
+    assert!(!text.contains("data/c.txt"), "{text}");
+    assert!(
+        text.contains("<Content-Length>4</Content-Length>"),
+        "{text}"
+    );
+    assert!(text.contains("<BlobType>BlockBlob</BlobType>"), "{text}");
+    assert_eq!(
+        call("GET", "/blobfixture/files/logs/a.txt", &[], b"").body,
+        b"line"
+    );
+}
+
+#[test]
+fn a_request_signed_with_another_key_is_refused() {
+    let (server, _) = start();
+    let wrong = hmac::Key::new(hmac::HMAC_SHA256, &[7; 64]);
+    assert_error(
+        &request(&server, &wrong, ("GET", "/blobfixture?comp=list"), &[], b""),
+        403,
+        "AuthenticationFailed",
+    );
+}
+
+#[test]
+fn a_page_blob_upload_is_not_emulated() {
+    let (server, key) = start();
+    assert_eq!(
+        request(
+            &server,
+            &key,
+            ("PUT", "/blobfixture/files?restype=container"),
+            &[],
+            b""
+        )
+        .status,
+        201
+    );
+    let page = request(
+        &server,
+        &key,
+        ("PUT", "/blobfixture/files/page.bin"),
+        &[("x-ms-blob-type", "PageBlob")],
+        b"",
+    );
+    assert_error(&page, 501, "NotImplemented");
+}
+
+#[test]
+fn headers_azure_double_does_not_emulate_are_refused_and_change_nothing() {
+    let (server, key) = start();
+    let call = |method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]| {
+        request(&server, &key, (method, path), headers, body)
+    };
+    let container = "/blobfixture/reports?restype=container";
+    let blob = "/blobfixture/reports/a.txt";
+    let block = [("x-ms-blob-type", "BlockBlob")];
+    assert_eq!(call("PUT", container, &[], b"").status, 201);
+    assert_eq!(call("PUT", blob, &block, b"ten bytes!").status, 201);
+
+    for header in [
+        ("x-ms-copy-source", "http://127.0.0.1/blobfixture/reports/b"),
+        ("content-md5", "AAAAAAAAAAAAAAAAAAAAAA=="),
+        ("content-encoding", "gzip"),
+        ("x-ms-encryption-scope", "scope"),
+    ] {
+        let refused = call("PUT", blob, &[block[0], header], b"");
+        assert_error(&refused, 501, "NotImplemented");
+    }
+    for (method, path, header) in [
+        ("GET", blob, ("x-ms-range", "bytes=2-4")),
+        ("GET", blob, ("range", "bytes=2-4")),
+        ("DELETE", blob, ("x-ms-lease-id", "lease")),
+        ("DELETE", container, ("if-unmodified-since", DATE)),
+    ] {
+        let refused = call(method, path, &[header], b"");
+        assert_error(&refused, 501, "NotImplemented");
+    }
+    let kept = call("GET", blob, &[], b"").text();
+    assert!(kept.ends_with("ten bytes!"), "{kept}");
+
+    // Deleting a container deletes its blobs.
+    assert_eq!(call("DELETE", container, &[], b"").status, 202);
+    assert_eq!(call("PUT", container, &[], b"").status, 201);
+    assert_error(&call("GET", blob, &[], b""), 404, "BlobNotFound");
+}
+
+#[test]
+fn listing_limits_and_names_a_listing_cannot_carry_are_refused() {
+    let (server, key) = start();
+    let call = |method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]| {
+        request(&server, &key, (method, path), headers, body)
+    };
+    let block = [("x-ms-blob-type", "BlockBlob")];
+    let container = "/blobfixture/reports?restype=container";
+    assert_eq!(call("PUT", container, &[], b"").status, 201);
+    let uploaded = call("PUT", "/blobfixture/reports/a.txt", &block, b"line");
+    assert_eq!(
+        uploaded.header("x-ms-request-server-encrypted"),
+        Some("false"),
+        "{}",
+        uploaded.head
+    );
+
+    for list in [
+        "/blobfixture?comp=list",
+        "/blobfixture/reports?restype=container&comp=list",
+    ] {
+        for (limit, code) in [
+            ("0", "OutOfRangeQueryParameterValue"),
+            ("-1", "OutOfRangeQueryParameterValue"),
+            ("many", "InvalidQueryParameterValue"),
+        ] {
+            let path = format!("{list}&maxresults={limit}");
+            assert_error(&call("GET", &path, &[], b""), 400, code);
+        }
+    }
+    for name in ["a%01b", "a%0Db", "a%EF%BF%BF"] {
+        let path = format!("/blobfixture/reports/{name}");
+        assert_error(&call("PUT", &path, &block, b"x"), 501, "NotImplemented");
+    }
+    let listed = call(
+        "GET",
+        "/blobfixture/reports?restype=container&comp=list",
+        &[],
+        b"",
+    );
+    assert_eq!(listed.text().matches("<Blob>").count(), 1);
+}

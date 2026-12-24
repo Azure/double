@@ -2336,6 +2336,310 @@
           }
         }
       ]
+    },
+    "storage": {
+      "schema": 1,
+      "service": "storage",
+      "title": "Azure Storage",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/storage/README.md",
+        "tests/acceptance/storage/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 12,
+        "passedRecorded": 16,
+        "clients": [
+          "Azure.Identity 1.21.0",
+          "Azure.ResourceManager.Storage 1.9.0",
+          "Azure.Storage.Common 12.29.1",
+          "Azure.Storage.Queues 12.28.2"
+        ]
+      },
+      "entries": [
+        {
+          "service": "storage",
+          "id": "arm-create-storage-account",
+          "name": "Arm create storage account",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.ResourceManager.Storage 1.9.0"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "arm-list-storage-account-keys",
+          "name": "Arm list storage account keys",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.ResourceManager.Storage 1.9.0"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "container-create",
+          "name": "Container create",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Storage.Blobs 12.30.2"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "container-list-finds-created",
+          "name": "Container list finds created",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Storage.Blobs 12.30.2"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "container-delete",
+          "name": "Container delete",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Storage.Blobs 12.30.2"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "container-create-already-exists",
+          "name": "Container create already exists",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Storage.Blobs 12.30.2"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "container-create-invalid-name",
+          "name": "Container create invalid name",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Storage.Blobs 12.30.2"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-upload-download-round-trip",
+          "name": "Blob upload download round trip",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Storage.Blobs 12.30.2"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-get-properties",
+          "name": "Blob get properties",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Storage.Blobs 12.30.2"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-upload-without-overwrite-conflicts",
+          "name": "Blob upload without overwrite conflicts",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Storage.Blobs 12.30.2"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-upload-with-overwrite",
+          "name": "Blob upload with overwrite",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Storage.Blobs 12.30.2"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-list-by-prefix",
+          "name": "Blob list by prefix",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Storage.Blobs 12.30.2"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-delete-then-missing",
+          "name": "Blob delete then missing",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Storage.Blobs 12.30.2"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "container-not-found",
+          "name": "Container not found",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Storage.Blobs 12.30.2"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "wrong-key-refused",
+          "name": "Wrong key refused",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Storage.Blobs 12.30.2"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "common-shared-key-blob-flow",
+          "name": "Common shared key blob flow",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Storage.Common 12.29.1"
+            ]
+          }
+        },
+        {
+          "service": "storage",
+          "id": "a-test-uses-shared-access-signatures-block-lists-page-or-app",
+          "name": "A test uses shared access signatures, block lists, page or append blobs, leases, snapshots, versions, soft delete, tags, access tiers, copy, access policies, public access, Entra ID data-plane authorization, hierarchical namespace, Table Storage, or Azure Files.",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The use case names these as later work outside this slice. Leaving them out keeps the double to proven behavior (Support only proven behavior); a request for them gets no emulated behavior.",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-rest-api",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "token",
+          "name": "token",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "resourcegroups-createorupdate",
+          "name": "ResourceGroups_CreateOrUpdate",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
     }
   }
 }

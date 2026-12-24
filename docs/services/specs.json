@@ -496,7 +496,8 @@
       "api_version": "2026-10-06",
       "commit": "a0af72e72c4467678f58e404670c18a3f00ce2e1",
       "files": [
-        "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json"
+        "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+        "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json"
       ],
       "newest_stable": "2026-10-06",
       "operations": [
@@ -618,6 +619,489 @@
           "line": 1455,
           "method": "GET",
           "path": "/messages?peekonly=true"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Service_SetProperties",
+          "line": 37,
+          "method": "PUT",
+          "path": "/?restype=service&comp=properties"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Service_GetProperties",
+          "line": 92,
+          "method": "GET",
+          "path": "/?restype=service&comp=properties"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Service_GetStatistics",
+          "line": 171,
+          "method": "GET",
+          "path": "/?restype=service&comp=stats"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Service_ListContainersSegment",
+          "line": 255,
+          "method": "GET",
+          "path": "/?comp=list"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Service_GetUserDelegationKey",
+          "line": 339,
+          "method": "POST",
+          "path": "/?restype=service&comp=userdelegationkey"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Service_GetAccountInfo",
+          "line": 426,
+          "method": "GET",
+          "path": "/?restype=account&comp=properties"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Service_SubmitBatch",
+          "line": 547,
+          "method": "POST",
+          "path": "/?comp=batch"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Service_FilterBlobs",
+          "line": 625,
+          "method": "GET",
+          "path": "/?comp=blobs"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_Create",
+          "line": 711,
+          "method": "PUT",
+          "path": "/{containerName}?restype=container"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_GetProperties",
+          "line": 789,
+          "method": "GET",
+          "path": "/{containerName}?restype=container"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_Delete",
+          "line": 943,
+          "method": "DELETE",
+          "path": "/{containerName}?restype=container"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_SetMetadata",
+          "line": 1026,
+          "method": "PUT",
+          "path": "/{containerName}?restype=container&comp=metadata"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_GetAccessPolicy",
+          "line": 1128,
+          "method": "GET",
+          "path": "/{containerName}?restype=container&comp=acl"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_SetAccessPolicy",
+          "line": 1213,
+          "method": "PUT",
+          "path": "/{containerName}?restype=container&comp=acl"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_Restore",
+          "line": 1321,
+          "method": "PUT",
+          "path": "/{containerName}?restype=container&comp=undelete"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_Rename",
+          "line": 1411,
+          "method": "PUT",
+          "path": "/{containerName}?restype=container&comp=rename"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_SubmitBatch",
+          "line": 1501,
+          "method": "POST",
+          "path": "/{containerName}?restype=container&comp=batch"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_FilterBlobs",
+          "line": 1592,
+          "method": "GET",
+          "path": "/{containerName}?restype=container&comp=blobs"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_AcquireLease",
+          "line": 1691,
+          "method": "PUT",
+          "path": "/{containerName}?comp=lease&restype=container&acquire"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_ReleaseLease",
+          "line": 1817,
+          "method": "PUT",
+          "path": "/{containerName}?comp=lease&restype=container&release"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_RenewLease",
+          "line": 1935,
+          "method": "PUT",
+          "path": "/{containerName}?comp=lease&restype=container&renew"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_BreakLease",
+          "line": 2058,
+          "method": "PUT",
+          "path": "/{containerName}?comp=lease&restype=container&break"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_ChangeLease",
+          "line": 2181,
+          "method": "PUT",
+          "path": "/{containerName}?comp=lease&restype=container&change"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_ListBlobFlatSegment",
+          "line": 2307,
+          "method": "GET",
+          "path": "/{containerName}?restype=container&comp=list&flat"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_ListBlobHierarchySegment",
+          "line": 2416,
+          "method": "GET",
+          "path": "/{containerName}?restype=container&comp=list&hierarchy"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Container_GetAccountInfo",
+          "line": 2528,
+          "method": "GET",
+          "path": "/{containerName}?restype=account&comp=properties"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_Download",
+          "line": 2652,
+          "method": "GET",
+          "path": "/{containerName}/{blob}"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_GetProperties",
+          "line": 3306,
+          "method": "HEAD",
+          "path": "/{containerName}/{blob}"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_Delete",
+          "line": 3678,
+          "method": "DELETE",
+          "path": "/{containerName}/{blob}"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "PageBlob_Create",
+          "line": 3781,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?PageBlob"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "AppendBlob_Create",
+          "line": 3976,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?AppendBlob"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "BlockBlob_Upload",
+          "line": 4162,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?BlockBlob"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "BlockBlob_PutBlobFromUrl",
+          "line": 4371,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?BlockBlob&fromUrl"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_Undelete",
+          "line": 4605,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=undelete"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_SetExpiry",
+          "line": 4682,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=expiry"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_SetHTTPHeaders",
+          "line": 4774,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=properties&SetHTTPHeaders"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_SetImmutabilityPolicy",
+          "line": 4902,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=immutabilityPolicies"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_DeleteImmutabilityPolicy",
+          "line": 4994,
+          "method": "DELETE",
+          "path": "/{containerName}/{blob}?comp=immutabilityPolicies"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_SetLegalHold",
+          "line": 5077,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=legalhold"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_SetMetadata",
+          "line": 5168,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=metadata"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_AcquireLease",
+          "line": 5307,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=lease&acquire"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_ReleaseLease",
+          "line": 5435,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=lease&release"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_RenewLease",
+          "line": 5555,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=lease&renew"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_ChangeLease",
+          "line": 5680,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=lease&change"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_BreakLease",
+          "line": 5808,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=lease&break"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_CreateSnapshot",
+          "line": 5933,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=snapshot"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_StartCopyFromURL",
+          "line": 6067,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=copy"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_CopyFromURL",
+          "line": 6237,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=copy&sync"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_AbortCopyFromURL",
+          "line": 6435,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=copy&copyid"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_SetTier",
+          "line": 6530,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=tier"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_GetAccountInfo",
+          "line": 6640,
+          "method": "GET",
+          "path": "/{containerName}/{blob}?restype=account&comp=properties&blob"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "BlockBlob_StageBlock",
+          "line": 6767,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=block"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "BlockBlob_StageBlockFromURL",
+          "line": 6913,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=block&fromURL"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "BlockBlob_CommitBlockList",
+          "line": 7084,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=blocklist"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "BlockBlob_GetBlockList",
+          "line": 7261,
+          "method": "GET",
+          "path": "/{containerName}/{blob}?comp=blocklist"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "PageBlob_UploadPages",
+          "line": 7372,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=page&update"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "PageBlob_ClearPages",
+          "line": 7573,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=page&clear"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "PageBlob_UploadPagesFromURL",
+          "line": 7739,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=page&update&fromUrl"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "PageBlob_GetPageRanges",
+          "line": 7963,
+          "method": "GET",
+          "path": "/{containerName}/{blob}?comp=pagelist"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "PageBlob_GetPageRangesDiff",
+          "line": 8091,
+          "method": "GET",
+          "path": "/{containerName}/{blob}?comp=pagelist&diff"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "PageBlob_Resize",
+          "line": 8225,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=properties&Resize"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "PageBlob_UpdateSequenceNumber",
+          "line": 8350,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=properties&UpdateSequenceNumber"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "PageBlob_CopyIncremental",
+          "line": 8466,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=incrementalcopy"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "AppendBlob_AppendBlock",
+          "line": 8593,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=appendblock"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "AppendBlob_AppendBlockFromUrl",
+          "line": 8773,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=appendblock&fromUrl"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "AppendBlob_Seal",
+          "line": 8979,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=seal"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_Query",
+          "line": 9088,
+          "method": "POST",
+          "path": "/{containerName}/{blob}?comp=query"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_GetTags",
+          "line": 9599,
+          "method": "GET",
+          "path": "/{containerName}/{blob}?comp=tags"
+        },
+        {
+          "file": "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json",
+          "id": "Blob_SetTags",
+          "line": 9683,
+          "method": "PUT",
+          "path": "/{containerName}/{blob}?comp=tags"
         }
       ],
       "short": "storage"
