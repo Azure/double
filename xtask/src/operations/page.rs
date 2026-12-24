@@ -41,6 +41,7 @@ struct Table {
     /// The path that each row's path continues, which the page names before the table.
     prefix: Option<String>,
     rows: Vec<Row>,
+    contract: Option<Contract>,
 }
 
 #[derive(Debug)]
@@ -50,12 +51,28 @@ struct Row {
     item: String,
     summary: String,
     status: Option<String>,
+    /// The row's scalar fields, for the contract table's columns.
+    fields: Vec<(String, String)>,
 }
 
-/// The keys a page, a section, and a table may have.
+/// A table that another program reads in its own layout, such as the portal's service catalog.
+#[derive(Debug)]
+struct Contract {
+    /// The line that the collapsed table shows when it's closed.
+    summary: String,
+    /// The name of the `<!-- <marker>:start -->` and `<!-- <marker>:end -->` comments around it.
+    marker: Option<String>,
+    /// Each column's heading and the row field it shows.
+    columns: Vec<(String, String)>,
+}
+
+/// The keys a page, a section, a table, and a contract may have.
 const PAGE_KEYS: &[&str] = &["title", "intro", "statuses", "sections"];
 const SECTION_KEYS: &[&str] = &["title", "content", "sections"];
-const TABLE_KEYS: &[&str] = &["item", "prefix", "rows"];
+const TABLE_KEYS: &[&str] = &["item", "prefix", "rows", "contract"];
+const CONTRACT_KEYS: &[&str] = &["summary", "marker", "columns"];
+/// The row field that holds the item in full, where the item is shortened for the page.
+const IN_FULL: &str = "in_full";
 
 impl Page {
     /// Reads the page from the YAML file's document.
@@ -161,6 +178,56 @@ fn render_table(out: &mut String, table: &Table, source: &str) {
             row.line
         );
     }
+    if let Some(contract) = &table.contract {
+        let _ = write!(
+            out,
+            "\n<details>\n<summary>{}</summary>\n\n",
+            contract.summary
+        );
+        if let Some(marker) = &contract.marker {
+            let _ = writeln!(out, "<!-- {marker}:start -->");
+        }
+        let headings: Vec<String> = contract
+            .columns
+            .iter()
+            .map(|(heading, _)| cell(heading))
+            .collect();
+        let _ = writeln!(
+            out,
+            "| {} |\n|{}",
+            headings.join(" | "),
+            "---|".repeat(headings.len())
+        );
+        for row in &table.rows {
+            let cells: Vec<String> = contract
+                .columns
+                .iter()
+                .map(|(_, field)| cell(row.contract_value(field)))
+                .collect();
+            let _ = writeln!(out, "| {} |", cells.join(" | "));
+        }
+        if let Some(marker) = &contract.marker {
+            let _ = writeln!(out, "<!-- {marker}:end -->");
+        }
+        out.push_str("\n</details>\n");
+    }
+}
+
+impl Row {
+    /// The row's `field` for a contract column. A column that shows the item shows its
+    /// `in_full` text when the row has one.
+    fn contract_value(&self, field: &str) -> &str {
+        let value = |name: &str| {
+            self.fields
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        };
+        let full = (self.fields.first().map(|(key, _)| key.as_str()) == Some(field))
+            .then(|| value(IN_FULL))
+            .flatten();
+        full.or_else(|| value(field)).unwrap_or_default()
+    }
 }
 
 /// The text of a table cell, with each `|` escaped so that it doesn't end the cell.
@@ -214,10 +281,59 @@ fn table(node: &Node, labels: &BTreeSet<&str>) -> Result<Table, Problem> {
         .iter()
         .map(|row| table_row(row, labels))
         .collect::<Result<Vec<_>, Problem>>()?;
+    let contract = optional(&entries, "contract")
+        .map(|contract| {
+            let fields = map(contract, CONTRACT_KEYS)?;
+            let columns = list(required(&fields, "columns", contract)?)?
+                .iter()
+                .map(|column| match &column.value {
+                    Value::Map(entries) => match entries.as_slice() {
+                        [(heading, field)] => {
+                            let field = line_text(field)?;
+                            if !rows
+                                .iter()
+                                .any(|row| row.fields.iter().any(|(key, _)| *key == field))
+                            {
+                                return Err(at(
+                                    column,
+                                    &format!(
+                                        "the contract column `{field}` names no field of the table's rows"
+                                    ),
+                                ));
+                            }
+                            Ok((line_text(heading)?, field))
+                        }
+                        _ => Err(at(column, "a column maps its heading to one row field")),
+                    },
+                    _ => Err(at(column, "a column maps its heading to one row field")),
+                })
+                .collect::<Result<Vec<_>, Problem>>()?;
+            Ok::<_, Problem>(Contract {
+                summary: line_text(required(&fields, "summary", contract)?)?,
+                marker: optional(&fields, "marker").map(line_text).transpose()?,
+                columns,
+            })
+        })
+        .transpose()?;
+    if let Some(contract) = &contract {
+        for (row, row_node) in rows.iter().zip(list(required(&entries, "rows", node)?)?) {
+            for (_, field) in &contract.columns {
+                if row.contract_value(field).contains('\n') {
+                    return Err(at(
+                        row_node,
+                        &format!(
+                            "the row's `{field}` must be one line of text for the contract table"
+                        ),
+                    ));
+                }
+            }
+        }
+    }
     Ok(Table {
         item: line_text(required(&entries, "item", node)?)?,
         prefix: optional(&entries, "prefix").map(line_text).transpose()?,
         rows,
+        contract,
     })
 }
 
@@ -265,6 +381,7 @@ fn table_row(node: &Node, labels: &BTreeSet<&str>) -> Result<Row, Problem> {
         item: line_text(item)?,
         summary,
         status,
+        fields,
     })
 }
 
@@ -429,6 +546,70 @@ $ curl /widgets
     }
 
     #[test]
+    fn a_contract_table_follows_its_summary_collapsed_between_its_markers() {
+        let source = "\
+title: Widgets
+sections:
+  - title: Matrix
+    content:
+      - table:
+          item: Behavior
+          contract:
+            summary: The matrix that the catalog reads
+            marker: coverage-matrix
+            columns:
+              - Behavior: behavior
+              - Reason: reason
+          rows:
+            - behavior: '`list`'
+              summary: Lists.
+              reason: Required.
+            - behavior: '`list` with…'
+              summary: Filters.
+              in_full: '`list` with a filter'
+              reason: Optional.
+";
+        assert_eq!(
+            page(source).unwrap().render("README.yaml"),
+            "\
+# Widgets
+
+<!-- `cargo xtask pages` writes this page from README.yaml. Edit README.yaml and run the task. -->
+
+## Matrix
+
+| Behavior | Summary | Details |
+| --- | --- | --- |
+| `list` | Lists. | [Details](README.yaml#L14) |
+| `list` with… | Filters. | [Details](README.yaml#L17) |
+
+<details>
+<summary>The matrix that the catalog reads</summary>
+
+<!-- coverage-matrix:start -->
+| Behavior | Reason |
+|---|---|
+| `list` | Required. |
+| `list` with a filter | Optional. |
+<!-- coverage-matrix:end -->
+
+</details>
+"
+        );
+    }
+
+    #[test]
+    fn a_contract_heading_with_a_pipe_stays_one_cell() {
+        let source = "title: T\nsections:\n  - title: S\n    content:\n      - table:\n          item: Route\n          contract:\n            summary: All\n            columns:\n              - 'Left | detail': route\n          rows:\n            - route: '`GET /`'\n              summary: Root.\n";
+        assert!(
+            page(source)
+                .unwrap()
+                .render("t.yaml")
+                .contains("| Left \\| detail |\n|---|\n| `GET /` |\n"),
+        );
+    }
+
+    #[test]
     fn a_file_the_page_cannot_render_names_the_line_and_the_problem() {
         let row = "title: T\nsections:\n  - title: S\n    content:\n      - table:\n          item: Route\n          rows:\n            - route: '`GET /`'\n";
         for (source, message) in [
@@ -466,6 +647,18 @@ $ curl /widgets
             (
                 "title: T\nsections:\n  - title: S\n    content:\n      - table:\n          item: Route\n          rows: []\n",
                 "line 6: a table needs at least one row",
+            ),
+            (
+                &format!(
+                    "{row}              summary: Root.\n              note: |\n                Two\n                lines\n          contract:\n            summary: All\n            columns:\n              - Note: note\n"
+                ),
+                "line 8: the row's `note` must be one line of text for the contract table",
+            ),
+            (
+                &format!(
+                    "{row}              summary: Root.\n          contract:\n            summary: All\n            columns:\n              - Note: nott\n"
+                ),
+                "line 13: the contract column `nott` names no field of the table's rows",
             ),
         ] {
             assert_eq!(page(source).unwrap_err(), message, "{source}");

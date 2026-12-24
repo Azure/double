@@ -1,25 +1,27 @@
 # Microsoft Graph routes and queries
 
+<!-- `cargo xtask pages` writes this page from routes.yaml. Edit routes.yaml and run the task. -->
+
 Azure Double serves the directory reads below through [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview) v1.0 routes in the `azure-double` executable. Import synthetic users, groups and membership edges through the [tenant management API](../../management.md#tenants). Each Graph request takes one immutable snapshot of that shared tenant. Management edits appear in the next request.
 
 The request and response contracts come from [Microsoft Learn](https://learn.microsoft.com/en-us/graph/api/overview), the [v1.0 OpenAPI description at a55727ff617f5e834137b249c424af3af5d5595b](https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml), and [Microsoft.Graph 5.99.0 source](https://github.com/microsoftgraph/msgraph-sdk-dotnet/tree/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated). The coverage below uses Microsoft.Graph 5.99.0 and Microsoft.Kiota.Http.HttpClientLibrary 1.17.1.
 
 ## Routes and queries
 
-| Request | Result |
-| --- | --- |
-| `GET /v1.0/users`, `GET /v1.0/groups` | A resource collection |
-| `GET /v1.0/users/{id-or-principal-name}` | A user, including a URL-encoded guest principal name |
-| `GET /v1.0/groups/{id}` | A group |
-| `GET /v1.0/directoryObjects/{id}` | A user or group with its concrete `@odata.type` |
-| `GET /v1.0/servicePrincipals` | A [service principal collection](https://learn.microsoft.com/en-us/graph/api/serviceprincipal-list?view=graph-rest-1.0) |
-| `GET /v1.0/servicePrincipals/{id}`, `GET /v1.0/servicePrincipals(appId='{appId}')` | A [service principal](https://learn.microsoft.com/en-us/graph/api/serviceprincipal-get?view=graph-rest-1.0) by object ID or by its `appId` alternate key |
-| `GET /v1.0/me` | The delegated token's user |
-| `GET /v1.0/me/memberOf`, `POST /v1.0/me/checkMemberGroups`, `POST /v1.0/me/getMemberGroups` | The same memberships and actions for the delegated token's user; [getMemberGroups](https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0#http-request), [checkMemberGroups](https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0#http-request) and [memberOf](https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0#http-request) document these forms |
-| `GET /v1.0/users/{id}/memberOf`, `GET /v1.0/groups/{id}/memberOf` | Direct group memberships |
-| `GET /v1.0/users/{id}/transitiveMemberOf`, `GET /v1.0/groups/{id}/transitiveMemberOf` | Direct and nested group memberships |
-| `POST /v1.0/{users,groups,directoryObjects}/{id}/checkMemberGroups` | The requested IDs that match transitive memberships |
-| `POST /v1.0/{users,groups,directoryObjects}/{id}/getMemberGroups` | Transitive group IDs; `securityEnabledOnly: true` restricts user-target results to security groups |
+| Request | Summary | Details |
+| --- | --- | --- |
+| `GET /v1.0/users`, `GET /v1.0/groups` | A resource collection | [Details](routes.yaml#L34) |
+| `GET /v1.0/users/{id-or-principal-name}` | A user, including a URL-encoded guest principal name | [Details](routes.yaml#L36) |
+| `GET /v1.0/groups/{id}` | A group | [Details](routes.yaml#L38) |
+| `GET /v1.0/directoryObjects/{id}` | A user or group with its concrete `@odata.type` | [Details](routes.yaml#L40) |
+| `GET /v1.0/servicePrincipals` | A service principal collection | [Details](routes.yaml#L42) |
+| `GET /v1.0/servicePrincipals/{id}`, `GET /v1.0/servicePrincipals(appId='{appId}')` | A service principal, by object ID or by `appId` | [Details](routes.yaml#L45) |
+| `GET /v1.0/me` | The delegated token's user | [Details](routes.yaml#L48) |
+| `GET /v1.0/me/memberOf`, `POST …/checkMemberGroups`, `POST …/getMemberGroups` | The delegated token's user's memberships and membership actions | [Details](routes.yaml#L50) |
+| `GET /v1.0/users/{id}/memberOf`, `GET /v1.0/groups/{id}/memberOf` | Direct group memberships | [Details](routes.yaml#L54) |
+| `GET /v1.0/users/{id}/transitiveMemberOf`, `GET …/groups/{id}/transitiveMemberOf` | Direct and nested group memberships | [Details](routes.yaml#L56) |
+| `POST /v1.0/{users,groups,directoryObjects}/{id}/checkMemberGroups` | The requested IDs that match transitive memberships | [Details](routes.yaml#L59) |
+| `POST /v1.0/{users,groups,directoryObjects}/{id}/getMemberGroups` | Transitive group IDs; `securityEnabledOnly: true` keeps users' security groups | [Details](routes.yaml#L61) |
 
 Collection reads accept `$select`, `$top`, `$count` and the selected `$filter` forms. Filters use string equality joined by `or` on `displayName`, `mailNickname`, `mail`, `userPrincipalName` and `onPremisesUserPrincipalName`. Quote a literal with single quotes and escape an embedded quote by doubling it. On `/v1.0/servicePrincipals`, filters use the same string equality joined by `or` on `appId` and on `servicePrincipalNames/any(c:c eq '<name>')`, with any lambda variable name; the [service principal resource](https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal?view=graph-rest-1.0#properties) marks both properties filterable with `eq` and requires `any` on the `servicePrincipalNames` collection. The user, group and membership collections don't accept these two fields. The covered filters use exact-case literals. Send `ConsistencyLevel: eventual` with the advanced user query in the coverage matrix.
 
@@ -59,10 +61,10 @@ The selected scenarios provide sufficient consent explicitly. Route-specific per
 
 The [access-token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference) documents the v1.0 issuer `https://sts.windows.net/{tenant}/`, the v1.0 `appid` claim and the v2.0 `azp` claim. Graph takes the issuer from the matching discovery document and does not require either client claim for these reads. The test issuer serves both discovery versions with its own generated signing keys; it never contacts Microsoft Entra ID.
 
-| Setting | Meaning |
-| --- | --- |
-| `AZURE_DOUBLE_GRAPH_AUTHORITY` | An optional authority origin override; otherwise Graph uses the runtime's authority listener origin |
-| `AZURE_DOUBLE_GRAPH_SEED` | An optional seed for the `request-id` values in Graph's error responses, a whole number from 0 to 18446744073709551615. Send the same requests in the same order with the same seed to reproduce the error IDs. Otherwise Graph draws a seed from the host. Only a `start` that includes Graph validates this setting. An invalid value stops that startup. Other invocations ignore the value. |
+| Setting | Summary | Details |
+| --- | --- | --- |
+| `AZURE_DOUBLE_GRAPH_AUTHORITY` | An optional authority origin override | [Details](routes.yaml#L89) |
+| `AZURE_DOUBLE_GRAPH_SEED` | An optional seed for error `request-id` values | [Details](routes.yaml#L92) |
 
 Use the [HTTPS listener options](../../cli.md#serve-a-listener-over-https) to serve Graph at `localhost` and trust the local certificate in the client. Graph reads the local HTTPS authority's discovery document and signing keys with the same trust as every provider, described in [What Azure Double trusts](../../cli.md#what-azure-double-trusts), and needs no root setting of its own. The audience and issuer claims identify the token; they do not choose network destinations.
 
@@ -74,46 +76,46 @@ The tests also check the authority request paths, continuation origins, action m
 
 Service principal reads are covered by [graph_service_principals.rs](../../../crates/azure-double/tests/graph_service_principals.rs), which sends the requests that released clients send through the HTTP path:
 
-| Client | Request | Source |
+| Client | Summary | Details |
 | --- | --- | --- |
-| Azure CLI 2.94.1 `az keyvault create`, `set-policy` and `delete-policy` signed in as a service principal, `az ad sp show`, and role assignments | `GET /v1.0/servicePrincipals?$filter=servicePrincipalNames%2Fany%28c%3Ac%20eq%20%27<id>%27%29`, the whole filter percent-encoded | [keyvault/custom.py#L634](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/custom.py#L634), [keyvault/custom.py#L779](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/custom.py#L779), [role/util.py#L19](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/util.py#L19), [role/custom.py#L1628](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/custom.py#L1628), [role/custom.py#L1866](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/custom.py#L1866), [_graph_client.py#L184](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L184), [_graph_client.py#L361](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L361) |
-| Azure CLI 2.94.1 `az ad sp show` | `GET /v1.0/servicePrincipals/{id}` | [role/custom.py#L1397](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/custom.py#L1397), [_graph_client.py#L194](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L194) |
-| Microsoft.Graph 5.99.0 `ServicePrincipals` | `GET /v1.0/servicePrincipals` with `$filter` and `$select` | [ServicePrincipalsRequestBuilder.cs#L69](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipals/ServicePrincipalsRequestBuilder.cs#L69) |
-| Microsoft.Graph 5.99.0 `ServicePrincipals[id]` | `GET /v1.0/servicePrincipals/{id}` | [ServicePrincipalItemRequestBuilder.cs#L195](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipals/Item/ServicePrincipalItemRequestBuilder.cs#L195) |
-| Microsoft.Graph 5.99.0 `ServicePrincipalsWithAppId(appId)` | `GET /v1.0/servicePrincipals(appId='{appId}')` | [ServicePrincipalsWithAppIdRequestBuilder.cs#L27](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipalsWithAppId/ServicePrincipalsWithAppIdRequestBuilder.cs#L27) |
+| Azure CLI 2.94.1 Key Vault, `az ad sp show` and role assignment commands | Lists service principals filtered on `servicePrincipalNames`, percent-encoded. | [Details](routes.yaml#L104) |
+| Azure CLI 2.94.1 `az ad sp show` | Reads a service principal by object ID. | [Details](routes.yaml#L109) |
+| Microsoft.Graph 5.99.0 `ServicePrincipals` | Lists service principals with a filter and a projection. | [Details](routes.yaml#L113) |
+| Microsoft.Graph 5.99.0 `ServicePrincipals[id]` | Reads a service principal by object ID. | [Details](routes.yaml#L117) |
+| Microsoft.Graph 5.99.0 `ServicePrincipalsWithAppId(appId)` | Reads a service principal by its `appId` alternate key. | [Details](routes.yaml#L121) |
 
 A service principal's `servicePrincipalNames` hold what its tenant document gives; Azure Double doesn't add the `appId`. Include the `appId` in `servicePrincipalNames` so the Azure CLI's lookup finds the service principal.
 
-| Scenario | Test |
-| --- | --- |
-| Directory collections, individual reads and concrete types | `test_read_directory_resources` |
-| Group names, alias, mail and escaped literals | `test_lookup_groups` |
-| Empty group lookup | `test_lookup_absent_group` |
-| Member and guest principal lookup, projection and count | `test_lookup_member_and_guest_users` |
-| Direct and nested user and group memberships | `test_read_direct_and_transitive_memberships` |
-| Transitive subset, including 20 candidates | `test_check_transitive_group_subset` |
-| No matching membership | `test_check_no_matching_memberships` |
-| All groups and security-only user groups | `test_get_transitive_group_ids` |
-| The signed-in user's `/me` memberships for a member and a non-member, and their application-only refusal | `test_read_own_group_memberships` |
-| User, group and membership continuation | `test_follow_collection_continuations` |
-| Delegated profile over HTTPS with both audiences and discovery/key fetches | `test_read_own_profile_over_trusted_https` |
-| v1.0 delegated profile with all 3 audiences, with and without `appid` | `test_v1_delegated_profile` |
-| v1.0 application-only user read with all 3 audiences, with and without `appid` | `test_v1_application_user_read` |
-| v1.0 token with a v2.0 issuer rejected | `test_v1_wrong_issuer_rejected` |
-| Missing, malformed, tampered, wrong-issuer, wrong-audience, expired and future tokens | `test_reject_invalid_authentication` |
-| Missing user, its documented error and deserialized error details | `test_read_missing_user_error` |
-| `memberOf` on a missing user and its documented error | `test_read_missing_membership_target` |
-| Default user properties without `$select` in list, get and `/me` | `test_read_default_user_properties` |
-| `$select=aboutMe` refused with 501 on List users and returned on Get user | `test_reject_single_user_properties_on_user_list` |
-| Application-only profile rejection | `test_reject_app_only_own_profile` |
-| Application-only profile rejection's exact status, code and message | `test_app_only_own_profile_exact_error` |
-| Injected 429 envelope and recovery | `test_injected_throttling_envelope` |
-| SDK retries and recovery | `test_retry_throttling_and_recover` |
-| SDK retry exhaustion and subsequent recovery | `test_exhaust_throttling_retries` |
-| Shared tenant edits and membership removal | `test_reflect_shared_tenant_edits` |
-| Seeded `request-id` values: header matches body, consecutive errors differ, and two fresh products with the same seed return the same identifiers | `test_reproduce_request_ids_from_seed` |
+| Scenario | Summary | Details |
+| --- | --- | --- |
+| Directory collections, individual reads and concrete types | Lists and reads users, groups and directory objects. | [Details](routes.yaml#L129) |
+| Group names, alias, mail and escaped literals | Looks groups up by name, alias and mail. | [Details](routes.yaml#L132) |
+| Empty group lookup | A group lookup that matches nothing. | [Details](routes.yaml#L135) |
+| Member and guest principal lookup, projection and count | Looks up member and guest users. | [Details](routes.yaml#L138) |
+| Direct and nested user and group memberships | Reads direct and nested memberships. | [Details](routes.yaml#L141) |
+| Transitive subset, including 20 candidates | Checks up to 20 candidate groups. | [Details](routes.yaml#L144) |
+| No matching membership | A membership check that matches nothing. | [Details](routes.yaml#L147) |
+| All groups and security-only user groups | Gets all or only security group IDs. | [Details](routes.yaml#L150) |
+| `/me` memberships for a member and a non-member, and the app-only refusal | Reads `/me` memberships, and refuses them to an application. | [Details](routes.yaml#L153) |
+| User, group and membership continuation | Follows continuation links. | [Details](routes.yaml#L157) |
+| Delegated profile over HTTPS with both audiences and discovery/key fetches | Reads the delegated profile over HTTPS. | [Details](routes.yaml#L160) |
+| v1.0 delegated profile with all 3 audiences, with and without `appid` | Reads the profile with a v1.0 delegated token. | [Details](routes.yaml#L163) |
+| v1.0 application-only user read with all 3 audiences, with and without `appid` | Reads a user with a v1.0 application token. | [Details](routes.yaml#L166) |
+| v1.0 token with a v2.0 issuer rejected | Refuses a v1.0 token with a v2.0 issuer. | [Details](routes.yaml#L169) |
+| Tokens: missing, malformed, tampered, wrong issuer or audience, expired, future | Refuses invalid tokens. | [Details](routes.yaml#L172) |
+| Missing user, its documented error and deserialized error details | Reads the error for a missing user. | [Details](routes.yaml#L176) |
+| `memberOf` on a missing user and its documented error | Reads the error for `memberOf` on a missing user. | [Details](routes.yaml#L179) |
+| Default user properties without `$select` in list, get and `/me` | Returns default user properties without `$select`. | [Details](routes.yaml#L182) |
+| `$select=aboutMe` refused with 501 on List users and returned on Get user | Refuses `aboutMe` on List users only. | [Details](routes.yaml#L185) |
+| Application-only profile rejection | Refuses `/me` to an application. | [Details](routes.yaml#L188) |
+| Application-only profile rejection's exact status, code and message | Matches the exact `/me` refusal. | [Details](routes.yaml#L191) |
+| Injected 429 envelope and recovery | Returns an injected 429, then recovers. | [Details](routes.yaml#L194) |
+| SDK retries and recovery | Lets the SDK retry and recover. | [Details](routes.yaml#L197) |
+| SDK retry exhaustion and subsequent recovery | Lets the SDK exhaust its retries, then recovers. | [Details](routes.yaml#L200) |
+| Shared tenant edits and membership removal | Reflects shared tenant edits. | [Details](routes.yaml#L203) |
+| Seeded `request-id` values match the body, differ per error and repeat per seed | Derives `request-id` values from a seed. | [Details](routes.yaml#L206) |
 
-Build the executable with `cargo build -j 6 --locked`. Set `AZURE_DOUBLE_BINARY` to that executable, then run `dotnet run --project tests/acceptance/graph/Graph.Acceptance.csproj`. The test program exits nonzero if any test fails. Pass a test name after `--` to run one case. Set `GRAPH_CONTROL_CLOSE=1` to direct SDK connections to a control listener that closes every connection; every named test must fail against that control.
+Build the executable with `cargo build -j 6 --locked`. Set `AZURE_DOUBLE_BINARY` to that executable, then run `dotnet run --project tests/acceptance/graph/Graph.Acceptance.csproj`. The test program exits nonzero if any test fails. Pass a test name, from a scenario's `test` field in [routes.yaml](routes.yaml), after `--` to run one case. Set `GRAPH_CONTROL_CLOSE=1` to direct SDK connections to a control listener that closes every connection; every named test must fail against that control.
 
 The [acceptance suite](../../../tests/acceptance/graph/suite.toml) includes every locked case from its [specification pack](../../../tests/acceptance/graph/pack.json). `test_reproduce_request_ids_from_seed` starts a second product, so it runs only when the test program starts the product itself; under the acceptance check, which starts one product for the suite, it reports skipped, and the suite excludes it. Set `GRAPH_SEED` to a 16-digit hexadecimal value to reproduce fixture identifiers and test order. Set `GRAPH_RESULTS` and `GRAPH_GENERATED` to output file paths to retain scenario results and generated values. An independent HTTP client checks resource creation, updates, deletion, tenant and principal isolation, and unchanged tenant state after rejected authentication or conditional imports.
 

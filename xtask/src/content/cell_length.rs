@@ -28,6 +28,8 @@ const INSTRUCTIONS: &str =
     "The tables give agents and factory contributors each rule in full inside its cell.";
 const GUIDE: &str = "The guide's tables hold explanations that need sections of their own.";
 const PATH: &str = "A route's method and path, which its cell shows whole, are over the limit.";
+const CATALOG: &str =
+    "The portal catalog reads the full text of the page's collapsed coverage table.";
 
 /// Each page that may have cells over the limit, how many at most, and why it keeps them.
 const LONG: &[(&str, usize, &str)] = &[
@@ -104,8 +106,7 @@ const LONG: &[(&str, usize, &str)] = &[
     ("docs/services/azure-devops/extensions.md", 1, SERVICE),
     ("docs/services/azure-devops/git.md", 15, SERVICE),
     ("docs/services/azure-devops/operations.md", 1, PATH),
-    ("docs/services/graph/README.md", 27, SERVICE),
-    ("docs/services/graph/routes.md", 12, SERVICE),
+    ("docs/services/graph/README.md", 12, CATALOG),
     ("docs/services/key-vault/README.md", 141, SERVICE),
     ("docs/services/key-vault/configure.md", 5, SERVICE),
     ("docs/services/key-vault/vaults.md", 16, SERVICE),

@@ -1,12 +1,59 @@
 # Microsoft Graph
 
+<!-- `cargo xtask pages` writes this page from README.yaml. Edit README.yaml and run the task. -->
+
 The Microsoft Graph emulator in Azure Double answers the directory reads that a .NET application makes through the [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview) v1.0 API: users, groups, service principals, their direct and nested memberships, and the membership check actions. Each request reads the tenant that its access token's `tid` claim names. A test loads that tenant through the [management API](../../management.md#tenants), so the test controls every user, group, and membership the application sees. [Microsoft Graph in the `azure-double` executable](routes.md) describes the routes, query options, and local token validation in detail.
+
+## Status labels
+
+Each row's details in [README.yaml](README.yaml) say more about its status.
+
+| Status | Meaning |
+| --- | --- |
+| Graph listener | The Microsoft Graph listener serves the operation. |
+| Entra listener | The Microsoft Entra authority listener serves the operation. |
+| Supported | Azure Double supports the behavior. The row's details give its evidence. |
+| Not implemented | Azure Double doesn't implement the behavior. The row's details say why. |
+| Unsupported | Azure Double doesn't support the behavior. The row's details say why. |
+| Open | No live Azure tenant has confirmed the behavior. |
+| Partly unresolved | Part of the behavior is unresolved against Azure. |
 
 ## What it emulates
 
 The emulator serves Microsoft Graph API version `v1.0` on the listener that `azure-double start` reports as `graph`. The last six operations in the table are sign-in authority requests that the application makes before it calls Microsoft Graph. The emulator doesn't serve them.
 
 For the signed-in user's memberships, see [Routes and queries](routes.md#routes-and-queries) for `GET /v1.0/me/memberOf`, `POST /v1.0/me/checkMemberGroups`, and `POST /v1.0/me/getMemberGroups`. Like `GET /v1.0/me`, all three require a delegated token.
+
+| Operation | Summary | Status | Details |
+| --- | --- | --- | --- |
+| `users.user.ListUser` | Lists users. | Graph listener | [Details](README.yaml#L64) |
+| `users.user.GetUser` | Reads a user. | Graph listener | [Details](README.yaml#L70) |
+| `groups.group.ListGroup` | Lists groups. | Graph listener | [Details](README.yaml#L76) |
+| `groups.group.GetGroup` | Reads a group. | Graph listener | [Details](README.yaml#L82) |
+| `me.user.GetUser` | Reads the signed-in user. | Graph listener | [Details](README.yaml#L88) |
+| `directoryObjects.directoryObject.GetDirectoryObject` | Reads a user or group by object ID. | Graph listener | [Details](README.yaml#L94) |
+| `servicePrincipals.servicePrincipal.ListServicePrincipal` | Lists service principals. | Graph listener | [Details](README.yaml#L100) |
+| `servicePrincipals.servicePrincipal.GetServicePrincipal` | Reads a service principal by object ID. | Graph listener | [Details](README.yaml#L106) |
+| `servicePrincipals.servicePrincipal.GetServicePrincipalByAppId` | Reads a service principal by `appId`. | Graph listener | [Details](README.yaml#L112) |
+| `users.ListMemberOf` | Lists a user's direct memberships. | Graph listener | [Details](README.yaml#L118) |
+| `users.ListTransitiveMemberOf` | Lists a user's direct and nested memberships. | Graph listener | [Details](README.yaml#L124) |
+| `groups.ListMemberOf` | Lists a group's direct memberships. | Graph listener | [Details](README.yaml#L130) |
+| `groups.ListTransitiveMemberOf` | Lists a group's direct and nested memberships. | Graph listener | [Details](README.yaml#L136) |
+| `users.user.checkMemberGroups` | Checks a user's transitive memberships. | Graph listener | [Details](README.yaml#L142) |
+| `directoryObjects.directoryObject.checkMemberGroups` | Checks a directory object's transitive memberships. | Graph listener | [Details](README.yaml#L148) |
+| `groups.group.checkMemberGroups` | Checks a group's transitive memberships. | Graph listener | [Details](README.yaml#L154) |
+| `users.user.getMemberGroups` | Gets a user's transitive group IDs. | Graph listener | [Details](README.yaml#L160) |
+| `directoryObjects.directoryObject.getMemberGroups` | Gets a directory object's transitive group IDs. | Graph listener | [Details](README.yaml#L166) |
+| `groups.group.getMemberGroups` | Gets a group's transitive group IDs. | Graph listener | [Details](README.yaml#L172) |
+| `OpenID Connect discovery` | Serves the tenant's OpenID configuration. | Entra listener | [Details](README.yaml#L178) |
+| `Fetch signing keys from the discovery document's jwks_uri` | Serves the tenant's signing keys. | Entra listener | [Details](README.yaml#L184) |
+| `OAuth authorization request` | Starts a browser sign-in. | Entra listener | [Details](README.yaml#L190) |
+| `OAuth token request: client_credentials and authorization_code` | Issues tokens for client credentials and authorization codes. | Entra listener | [Details](README.yaml#L196) |
+| `OpenID Connect sign-out` | Signs the user out. | Entra listener | [Details](README.yaml#L202) |
+| `MSAL instance discovery` | Answers MSAL's instance discovery. | Entra listener | [Details](README.yaml#L208) |
+
+<details>
+<summary>The operations table that the portal catalog reads</summary>
 
 | Operation | Request | In Azure Double | Microsoft documentation |
 |---|---|---|---|
@@ -36,6 +83,8 @@ For the signed-in user's memberships, see [Routes and queries](routes.md#routes-
 | `OpenID Connect sign-out` | `GET /{tenant}/oauth2/v2.0/logout` | Served by the Microsoft Entra authority listener | [Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) |
 | `MSAL instance discovery` | `GET /common/discovery/instance` | Served by the Microsoft Entra authority listener | [Microsoft documentation](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Instance/Discovery/NetworkMetadataProvider.cs) |
 
+</details>
+
 ## Point a client at the emulator
 
 Use Azure Double's [Microsoft Entra ID authority listener](../entra/README.md) for normal local sign-in and token issuance. Send the resulting Graph access token as a bearer token to the separate Graph listener. Graph uses the local authority by default; no separate issuer is required. The [group-membership walkthrough](../../building.md#try-it-check-a-group-membership) in Build from source gets a token from the local authority with `client_credentials` and calls `/v1.0/users/{user-id}/checkMemberGroups` on Graph. That application token isn't for `/me`.
@@ -47,19 +96,19 @@ To point the released Microsoft.Graph 5.99.0 client at the local HTTPS listener:
 3. Configure the test client's `HttpClient` to trust the installation root from `azure-double certificate export` without changing system trust or disabling certificate validation.
 4. Pass the configured `HttpClient`, authentication provider, and `baseUrl` to the `GraphServiceClient` constructor. Each request carries a bearer token that the emulator validates, as [Local authentication](routes.md#local-authentication) describes.
 
-| Package | Version | Setting that reaches the emulator |
-|---|---|---|
-| Microsoft.Graph | 5.99.0 | The `GraphServiceClient` constructor takes the configured `HttpClient` and an explicit localhost HTTPS `baseUrl`. |
-| Microsoft.Kiota.Abstractions | 1.17.1 | None of its own. It builds the requests that Microsoft.Graph sends. |
-| Microsoft.Kiota.Http.HttpClientLibrary | 1.17.1 | None of its own. It sends Microsoft.Graph's requests over the same `HttpClient` and retries throttled requests. |
-| Microsoft.Identity.Client | 4.90.0 | None. It requests tokens from a sign-in authority, which the Microsoft Entra authority listener serves rather than the Graph listener. |
-| Microsoft.Identity.Client | 4.90.1 | None, for the same reason. |
-| Azure.Identity | 1.17.2 | None, for the same reason. |
-| Azure.Identity | 1.21.0 | None, for the same reason. |
-| Microsoft.Identity.Web | 4.16.1 | None, for the same reason. |
-| Microsoft.Identity.Web.TokenCache | 4.16.1 | None. It caches tokens that a sign-in authority issued. |
-| msgraph-sdk | 1.68.0 | The `GraphRequestAdapter` takes an `httpx.AsyncClient` with the local `base_url` and root, and an authentication provider that supplies the access token. |
-| Microsoft.AspNetCore.Authentication.OpenIdConnect | 10.0.0 | None. It signs users in through a sign-in authority. |
+| Package | Summary | Details |
+| --- | --- | --- |
+| Microsoft.Graph | 5.99.0: the client takes the configured `HttpClient` and local base URL. | [Details](README.yaml#L226) |
+| Microsoft.Kiota.Abstractions | 1.17.1: none of its own; it builds Microsoft.Graph's requests. | [Details](README.yaml#L230) |
+| Microsoft.Kiota.Http.HttpClientLibrary | 1.17.1: none of its own; it sends over the same `HttpClient`. | [Details](README.yaml#L234) |
+| Microsoft.Identity.Client | 4.90.0: none; tokens come from the Microsoft Entra authority. | [Details](README.yaml#L238) |
+| Microsoft.Identity.Client | 4.90.1: none, for the same reason. | [Details](README.yaml#L242) |
+| Azure.Identity | 1.17.2: none, for the same reason. | [Details](README.yaml#L246) |
+| Azure.Identity | 1.21.0: none, for the same reason. | [Details](README.yaml#L250) |
+| Microsoft.Identity.Web | 4.16.1: none, for the same reason. | [Details](README.yaml#L254) |
+| Microsoft.Identity.Web.TokenCache | 4.16.1: none; it caches issued tokens. | [Details](README.yaml#L258) |
+| msgraph-sdk | 1.68.0: the adapter takes an `httpx.AsyncClient` with the local base URL. | [Details](README.yaml#L262) |
+| Microsoft.AspNetCore.Authentication.OpenIdConnect | 10.0.0: none; it signs users in through an authority. | [Details](README.yaml#L266) |
 
 ### Use the Python SDK
 
@@ -85,7 +134,55 @@ Use a separate fixture issuer when the test needs to control token claims and si
 
 The matrix describes the supplied Graph test cases. [Differences from Azure](#differences-from-azure) explains how tenant import differs from the Graph API surface.
 
-The [required list](../../../tests/acceptance/graph/suite.toml) and [locked expectations](../../../tests/acceptance/graph/pack.json) define the Microsoft.Graph 5.99.0 scenarios. No acceptance run is recorded for them, so each Supported row says `Acceptance: not run`.
+The [required list](../../../tests/acceptance/graph/suite.toml) and [locked expectations](../../../tests/acceptance/graph/pack.json) define the Microsoft.Graph 5.99.0 scenarios. No acceptance run is recorded for them, so each Supported row of the coverage matrix that the portal catalog reads says `Acceptance: not run`.
+
+| Behavior | Summary | Status | Details |
+| --- | --- | --- | --- |
+| `read-directory-resources` | Reads users, groups and directory objects with their concrete types. | Supported | [Details](README.yaml#L300) |
+| `lookup-groups` | Looks groups up by name, alias, mail and escaped literals. | Supported | [Details](README.yaml#L304) |
+| `lookup-absent-group` | Answers an empty result for a group lookup that matches nothing. | Supported | [Details](README.yaml#L308) |
+| `lookup-member-and-guest-users` | Looks up member and guest users with projection and count. | Supported | [Details](README.yaml#L312) |
+| `read-direct-and-transitive-memberships` | Reads direct and nested memberships of users and groups. | Supported | [Details](README.yaml#L316) |
+| `check-transitive-group-subset` | Returns the requested group IDs that match transitive memberships. | Supported | [Details](README.yaml#L320) |
+| `check-no-matching-memberships` | Returns no IDs when no membership matches. | Supported | [Details](README.yaml#L324) |
+| `get-transitive-group-ids` | Returns all transitive group IDs, or only security groups. | Supported | [Details](README.yaml#L328) |
+| `read-own-group-memberships` | Reads the signed-in user's memberships through `/me`. | Supported | [Details](README.yaml#L332) |
+| `follow-collection-continuations` | Follows continuation links for users, groups and memberships. | Supported | [Details](README.yaml#L336) |
+| `read-own-profile-over-trusted-https` | Reads the delegated user's profile over trusted HTTPS. | Supported | [Details](README.yaml#L340) |
+| `reject-invalid-authentication` | Refuses missing, malformed, tampered, expired and misdirected tokens. | Supported | [Details](README.yaml#L344) |
+| `read-missing-user-error` | Answers a missing user with its documented error. | Supported | [Details](README.yaml#L348) |
+| `reproduce-request-ids-from-seed` | Derives error `request-id` values from a seed. | Supported | [Details](README.yaml#L352) |
+| `read-missing-membership-target` | Missing-user `memberOf` answers the error from msgraph-sdk-dotnet issue 1435. | Supported | [Details](README.yaml#L356) |
+| `read-default-user-properties` | Returns the default user properties without `$select`. | Supported | [Details](README.yaml#L360) |
+| `reject-single-user-properties-on-user-list` | Refuses single-user properties on List users. | Supported | [Details](README.yaml#L364) |
+| `reject-app-only-own-profile` | Refuses `/me` for an application-only token. | Supported | [Details](README.yaml#L368) |
+| `app-only-own-profile-exact-error` | Matches the application-only `/me` error's status, code and message. | Supported | [Details](README.yaml#L372) |
+| `injected-throttling-envelope` | Returns an injected 429 envelope, then recovers. | Supported | [Details](README.yaml#L376) |
+| `retry-throttling-and-recover` | Lets the SDK retry throttled requests and recover. | Supported | [Details](README.yaml#L380) |
+| `exhaust-throttling-retries` | Lets the SDK exhaust its retries, then recovers. | Supported | [Details](README.yaml#L384) |
+| `reflect-shared-tenant-edits` | Reflects shared tenant edits and membership removal. | Supported | [Details](README.yaml#L388) |
+| `lookup-service-principal-by-name` | Looks a service principal up by one of its names. | Supported | [Details](README.yaml#L392) |
+| `filter-service-principals-by-app-id` | Filters service principals by `appId`, joined with `or`. | Supported | [Details](README.yaml#L396) |
+| `follow-service-principal-continuations` | Follows service principal pages with a filtered total. | Supported | [Details](README.yaml#L400) |
+| `project-service-principal-certificates` | Projects service principal certificates by default and on selection. | Supported | [Details](README.yaml#L404) |
+| `read-service-principal-by-id` | Reads a service principal by ID. | Supported | [Details](README.yaml#L408) |
+| `read-service-principal-by-app-id` | Reads a service principal by `appId`. | Supported | [Details](README.yaml#L412) |
+| `reject-roleless-other-service-principal` | Denies a role-less application's read of another service principal. | Supported | [Details](README.yaml#L416) |
+| `read-missing-service-principal-app-id` | Answers a missing service principal `appId` with an error. | Supported | [Details](README.yaml#L420) |
+| `check-more-than-twenty-groups` | The result for more than 20 group IDs isn't documented. | Not implemented | [Details](README.yaml#L424) |
+| `get-member-groups-over-result-limit` | The result-limit error code is documented inconsistently. | Not implemented | [Details](README.yaml#L428) |
+| `continue-membership-post-results` | Continuation of membership POST results isn't defined. | Not implemented | [Details](README.yaml#L432) |
+| `membership-target-missing-exact-error` | The exact error for a missing membership target isn't documented. | Not implemented | [Details](README.yaml#L436) |
+| `check-duplicate-and-invalid-group-ids` | The result for duplicate and invalid group IDs isn't documented. | Not implemented | [Details](README.yaml#L440) |
+| `principal-filter-collation-and-malformation` | Filter collation and malformed filters aren't determined. | Not implemented | [Details](README.yaml#L444) |
+| `supplied-seed-route-permissions` | The supplied seed lacks permissions some routes need. | Not implemented | [Details](README.yaml#L448) |
+| `conditional-access-challenge-selection` | When to answer a 401 or 403 claims challenge isn't determined. | Not implemented | [Details](README.yaml#L452) |
+| Service principal `customSecurityAttributes` | Reads omit `customSecurityAttributes` and selecting it answers 501. | Unsupported | [Details](README.yaml#L456) |
+| Scenarios need directory roles, wids or two other fields. | The shared tenant store doesn't model these fields. | Unsupported | [Details](README.yaml#L460) |
+| The application signs in, obtains tokens, reads signing keys and signs out. | The Microsoft Entra authority serves sign-in, not Microsoft Graph. | Unsupported | [Details](README.yaml#L465) |
+
+<details>
+<summary>The coverage matrix that the portal catalog reads</summary>
 
 <!-- coverage-matrix:start -->
 | Behavior | Status | Evidence or reason |
@@ -134,62 +231,56 @@ The [required list](../../../tests/acceptance/graph/suite.toml) and [locked expe
 | The application signs in, obtains tokens, reads signing keys and signs out. | Unsupported | [Fake only what tests need](../../design/principles.md#p8-fake-only-what-tests-need): retain these dependencies in discovery without implementing another identity provider in Graph. Azure Monitor tokens and workload federation also belong to the identity build. Sources: [OIDC protocols](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc), retrieved 2026-12-12; [instance discovery](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Instance/Discovery/NetworkMetadataProvider.cs), api-version=1.1 |
 <!-- coverage-matrix:end -->
 
+</details>
+
 ### Coverage details
 
-Each row here gives the contract a matrix row follows, the tests that assert it, and whether a live Azure tenant confirms it. Links to `Program.cs` identify released-client assertions; links marked HTTP identify direct requests to Azure Double, not released-client runs. These citations identify tests, not run results or comparisons against a live Azure tenant.
+Each row's details in [README.yaml](README.yaml) give the contract a matrix row follows and the tests that assert it, and the Status column says whether a live Azure tenant confirms it. In the details, links to `Program.cs` identify released-client assertions; links marked HTTP identify direct requests to Azure Double, not released-client runs. These citations identify tests, not run results or comparisons against a live Azure tenant.
 
-| Behavior | Contract | Assertion | Azure validation |
-|---|---|---|---|
-| `read-directory-resources` | [OpenAPI description](https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L66-L86), [v1 token](../../../tests/acceptance/graph/Program.cs#L325-L335) | Open |
-| `lookup-groups` | [GroupsRequestBuilder.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Groups/GroupsRequestBuilder.cs) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L88-L109) | Open |
-| `lookup-absent-group` | [OpenAPI description](https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L111-L121) | Open |
-| `lookup-member-and-guest-users` | [UsersRequestBuilder.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Users/UsersRequestBuilder.cs) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L123-L153) | Open |
-| `read-direct-and-transitive-memberships` | [OpenAPI description](https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L155-L167) | Open |
-| `check-transitive-group-subset` | [CheckMemberGroupsPostResponse.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Users/Item/CheckMemberGroups/CheckMemberGroupsPostResponse.cs) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L169-L185) | Open |
-| `check-no-matching-memberships` | [OpenAPI description](https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L187-L195) | Open |
-| `get-transitive-group-ids` | [OpenAPI description](https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L197-L211) | Open |
-| `read-own-group-memberships` | [Pinned getMemberGroups operation](https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/27cf2238ad4c0775d467133fb79bc5f6068a9814/api-reference/v1.0/api/directoryobject-getmembergroups.md#http-request) for the delegated call; [Graph 5.99.0 MeRequestBuilder][me-builder] and [GET /me report](https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1681) for the application-only error that the emulator extends to membership forms | [Program.cs: delegated](../../../tests/acceptance/graph/Program.cs#L213-L225), [Program.cs: app-only](../../../tests/acceptance/graph/Program.cs#L226-L239), [HTTP: application token without roles](../../../crates/azure-double/tests/graph_service_principals.rs#L540-L605) | Open |
-| `follow-collection-continuations` | [BaseCollectionPaginationCountResponse.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Models/BaseCollectionPaginationCountResponse.cs) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L241-L292) | Open |
-| `read-own-profile-over-trusted-https` | [MeRequestBuilder.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Me/MeRequestBuilder.cs) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L294-L309), [v1 token](../../../tests/acceptance/graph/Program.cs#L311-L323) | Open |
-| `reject-invalid-authentication` | [OpenAPI description](https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L353-L365), [v1 token](../../../tests/acceptance/graph/Program.cs#L337-L351) | Open |
-| `read-missing-user-error` | [Learn troubleshooting article](https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/users-groups-entra-apis/microsoft-graph-api-query-can-not-get-business-to-business-user) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L367-L385) | Open |
-| `reproduce-request-ids-from-seed`: header and body `request-id` match, consecutive errors differ, and two fresh starts with the same seed return the same identifiers | [`AZURE_DOUBLE_GRAPH_SEED`](routes.md#local-authentication) and [InnerError.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Models/ODataErrors/InnerError.cs) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L650-L681), [unit: identifiers follow the seed](../../../crates/azure-double/src/graph.rs). Excluded from the acceptance check, which starts one product for the suite; it runs when the suite starts the product itself. | Open |
-| `read-missing-membership-target` | [msgraph-sdk-dotnet#1435](https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1435) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L403-L408) | Open |
-| `read-default-user-properties` | [List users, optional query parameters](https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0#optional-query-parameters) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L410-L427) | Open |
-| `reject-single-user-properties-on-user-list` | [List users, response](https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0#response) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L429-L440) | Open |
-| `reject-app-only-own-profile` | [MeRequestBuilder.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Me/MeRequestBuilder.cs) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L442-L448) | Open |
-| `app-only-own-profile-exact-error` | [msgraph-sdk-php#1163](https://github.com/microsoftgraph/msgraph-sdk-php/issues/1163) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L450-L461) | Open |
-| `injected-throttling-envelope` | [RetryHandler.cs](https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/Middleware/RetryHandler.cs) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L463-L481) | Open |
-| `retry-throttling-and-recover` | [RetryHandler.cs](https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/Middleware/RetryHandler.cs) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L483-L492) | Open |
-| `exhaust-throttling-retries` | [RetryHandler.cs](https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/Middleware/RetryHandler.cs) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L494-L505) | Open |
-| `reflect-shared-tenant-edits` | [OpenAPI description](https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L507-L524) | Open |
-| `lookup-service-principal-by-name` | [Pinned service principal properties][sp-resource], [Azure CLI 2.94.1 filter][cli-filter] and [Graph 5.99.0 list builder][sp-builder] | [Program.cs](../../../tests/acceptance/graph/Program.cs#L553-L564), [HTTP: `any`, encoding and no match](../../../crates/azure-double/tests/graph_service_principals.rs#L257-L287) | Open |
-| `filter-service-principals-by-app-id`: the service principal list's `appId eq` filter joined with `or`, a subset of its documented filters; unsupported filters and options answer `501 NotImplemented` | [Pinned service principal properties][sp-resource] and [list query parameters][sp-list] | [HTTP: alternate-key filter and `or`](../../../crates/azure-double/tests/graph_service_principals.rs#L290-L305), [HTTP: unsupported query options](../../../crates/azure-double/tests/graph_service_principals.rs#L518-L535) | Open |
-| `follow-service-principal-continuations`: page size, filtered total and continuation | [Pinned list query parameters][sp-list] and [Graph 5.99.0 list builder][sp-builder] | [Program.cs](../../../tests/acceptance/graph/Program.cs#L574-L612), [HTTP: count header required](../../../crates/azure-double/tests/graph_service_principals.rs#L308-L332) | Open |
-| `project-service-principal-certificates`: service principal default and selected certificate projection; the HTTP tests check Azure Double's behavior, not Microsoft's | [Pinned list contract][sp-list], [Get servicePrincipal](https://learn.microsoft.com/en-us/graph/api/serviceprincipal-get?view=graph-rest-1.0#optional-query-parameters) and [pinned keyCredential properties][key-resource] | [HTTP: default null keys and selected keys on single and list reads](../../../crates/azure-double/tests/graph_service_principals.rs#L407-L474) | Selected list keys unresolved: the list contract documents them, but the keyCredential resource limits them to single-object reads. |
-| Service principal `customSecurityAttributes` | [Pinned resource contract: selection and authorization][sp-resource] | [HTTP: default omission and explicit selection rejected](../../../crates/azure-double/tests/graph_service_principals.rs#L335-L360) | Open |
-| `read-service-principal-by-id` | [ServicePrincipalItemRequestBuilder.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipals/Item/ServicePrincipalItemRequestBuilder.cs) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L566-L572) | Open |
-| `read-service-principal-by-app-id` | [ServicePrincipalsWithAppIdRequestBuilder.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipalsWithAppId/ServicePrincipalsWithAppIdRequestBuilder.cs) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L614-L619), [HTTP: both single routes](../../../crates/azure-double/tests/graph_service_principals.rs#L363-L401) | Open |
-| `reject-roleless-other-service-principal`: list checks the full filtered result; denying an empty filtered result is an emulator choice | [Pinned list permissions][sp-permissions] and [JSON batching error example](https://learn.microsoft.com/en-us/graph/json-batching#example-json-batch-response) | [Program.cs: allow own single read and deny other](../../../tests/acceptance/graph/Program.cs#L621-L634), [HTTP: own, other, empty and mixed result with `$top=1`](../../../crates/azure-double/tests/graph_service_principals.rs#L540-L605) | Open |
-| `read-missing-service-principal-app-id` | [ApplicationService.ts](https://github.com/microsoft/SharePoint-Embedded-VS-Code-Extension/blob/b93365a6f4cf265bae2c7697689f41d33f9b332e/src/services/Graph/ApplicationService.ts#L806-L813) | [Program.cs](../../../tests/acceptance/graph/Program.cs#L636-L648) | Open |
-
-[sp-resource]: https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/00334ab9285742532d79551798d86e1739121b93/api-reference/v1.0/resources/serviceprincipal.md#properties
-[sp-list]: https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/27cf2238ad4c0775d467133fb79bc5f6068a9814/api-reference/v1.0/api/serviceprincipal-list.md#optional-query-parameters
-[sp-permissions]: https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/27cf2238ad4c0775d467133fb79bc5f6068a9814/api-reference/v1.0/api/serviceprincipal-list.md#permissions-for-specific-scenarios
-[key-resource]: https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/3f81c806141321522239d3961620df39b98efb25/api-reference/v1.0/resources/keycredential.md#properties
-[cli-filter]: https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/util.py#L19
-[sp-builder]: https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipals/ServicePrincipalsRequestBuilder.cs
-[me-builder]: https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Me/MeRequestBuilder.cs
+| Behavior | Summary | Status | Details |
+| --- | --- | --- | --- |
+| `read-directory-resources` | OpenAPI description; Program.cs, including a v1 token test. | Open | [Details](README.yaml#L476) |
+| `lookup-groups` | Graph SDK `GroupsRequestBuilder`; Program.cs. | Open | [Details](README.yaml#L481) |
+| `lookup-absent-group` | OpenAPI description; Program.cs. | Open | [Details](README.yaml#L486) |
+| `lookup-member-and-guest-users` | Graph SDK `UsersRequestBuilder`; Program.cs. | Open | [Details](README.yaml#L491) |
+| `read-direct-and-transitive-memberships` | OpenAPI description; Program.cs. | Open | [Details](README.yaml#L496) |
+| `check-transitive-group-subset` | Graph SDK `CheckMemberGroupsPostResponse`; Program.cs. | Open | [Details](README.yaml#L501) |
+| `check-no-matching-memberships` | OpenAPI description; Program.cs. | Open | [Details](README.yaml#L506) |
+| `get-transitive-group-ids` | OpenAPI description; Program.cs. | Open | [Details](README.yaml#L511) |
+| `read-own-group-memberships` | Pinned getMemberGroups operation; Program.cs and an HTTP test. | Open | [Details](README.yaml#L516) |
+| `follow-collection-continuations` | Graph SDK pagination response; Program.cs. | Open | [Details](README.yaml#L521) |
+| `read-own-profile-over-trusted-https` | Graph SDK `MeRequestBuilder`; Program.cs, including a v1 token test. | Open | [Details](README.yaml#L526) |
+| `reject-invalid-authentication` | OpenAPI description; Program.cs, including a v1 token test. | Open | [Details](README.yaml#L531) |
+| `read-missing-user-error` | Learn troubleshooting article; Program.cs. | Open | [Details](README.yaml#L536) |
+| `reproduce-request-ids-from-seed` | `AZURE_DOUBLE_GRAPH_SEED` and Graph SDK `InnerError`; Program.cs and a unit test. | Open | [Details](README.yaml#L541) |
+| `read-missing-membership-target` | msgraph-sdk-dotnet issue 1435; Program.cs. | Open | [Details](README.yaml#L547) |
+| `read-default-user-properties` | List users query parameters; Program.cs. | Open | [Details](README.yaml#L552) |
+| `reject-single-user-properties-on-user-list` | List users response; Program.cs. | Open | [Details](README.yaml#L557) |
+| `reject-app-only-own-profile` | Graph SDK `MeRequestBuilder`; Program.cs. | Open | [Details](README.yaml#L562) |
+| `app-only-own-profile-exact-error` | msgraph-sdk-php issue 1163; Program.cs. | Open | [Details](README.yaml#L567) |
+| `injected-throttling-envelope` | Kiota `RetryHandler`; Program.cs. | Open | [Details](README.yaml#L572) |
+| `retry-throttling-and-recover` | Kiota `RetryHandler`; Program.cs. | Open | [Details](README.yaml#L577) |
+| `exhaust-throttling-retries` | Kiota `RetryHandler`; Program.cs. | Open | [Details](README.yaml#L582) |
+| `reflect-shared-tenant-edits` | OpenAPI description; Program.cs. | Open | [Details](README.yaml#L587) |
+| `lookup-service-principal-by-name` | Pinned properties and the Azure CLI filter; Program.cs and HTTP tests. | Open | [Details](README.yaml#L592) |
+| `filter-service-principals-by-app-id` | Pinned properties and list query parameters; HTTP tests. | Open | [Details](README.yaml#L597) |
+| `follow-service-principal-continuations` | Pinned list query parameters; Program.cs and an HTTP test. | Open | [Details](README.yaml#L603) |
+| `project-service-principal-certificates` | Pinned list and keyCredential contracts; HTTP tests. | Partly unresolved | [Details](README.yaml#L609) |
+| Service principal `customSecurityAttributes` | Pinned resource contract; HTTP tests. | Open | [Details](README.yaml#L616) |
+| `read-service-principal-by-id` | Graph SDK `ServicePrincipalItemRequestBuilder`; Program.cs. | Open | [Details](README.yaml#L621) |
+| `read-service-principal-by-app-id` | Graph SDK `ServicePrincipalsWithAppIdRequestBuilder`; Program.cs and an HTTP test. | Open | [Details](README.yaml#L626) |
+| `reject-roleless-other-service-principal` | Pinned list permissions; Program.cs and HTTP tests. | Open | [Details](README.yaml#L631) |
+| `read-missing-service-principal-app-id` | SharePoint Embedded `ApplicationService.ts`; Program.cs. | Open | [Details](README.yaml#L637) |
 
 ### Python Client
 
 The [Python suite](../../../tests/acceptance/graph/python/suite.toml) runs msgraph-sdk 1.68.0 with an application token from a test issuer, over HTTPS with certificate validation. It covers these three scenarios and no sign-in. The [Python expectations](../../../tests/acceptance/graph/python/pack.json) give each scenario's contract. No acceptance run is recorded here, and none of the scenarios is compared with a live Azure tenant.
 
-| Scenario | Assertion |
-|---|---|
-| `python-list-groups` | [run.py](../../../tests/acceptance/graph/python/run.py): the 3 seeded groups |
-| `python-follow-group-continuation` | [run.py](../../../tests/acceptance/graph/python/run.py): 1 continuation link on the Graph origin |
-| `python-read-missing-user-error` | [run.py](../../../tests/acceptance/graph/python/run.py): the 404 `ODataError` with its code, message and inner error |
+| Scenario | Summary | Details |
+| --- | --- | --- |
+| `python-list-groups` | Lists the 3 seeded groups. | [Details](README.yaml#L648) |
+| `python-follow-group-continuation` | Follows 1 continuation link on the group list. | [Details](README.yaml#L651) |
+| `python-read-missing-user-error` | Reads the 404 `ODataError` for a missing user. | [Details](README.yaml#L654) |
 
 ## Seed and inspect data
 
