@@ -70,11 +70,27 @@ const DOTNET_GAP: &str = "Gap: Azure.ResourceManager takes the Resource Manager 
      Azure Double doesn't support a sign-in made that way. See docs/services/entra/README.md, \
      Differences from Azure.";
 
-/// One SDK's snippet: its key in the JSON, its heading, its code, and the gap its credential has.
+/// The Python snippet's note. Python Requests 2.34.2, which the client and its credential send
+/// their requests with, takes the bundle `REQUESTS_CA_BUNDLE` names in place of its own, as its
+/// [`merge_environment_settings`] shows. Otherwise it trusts the bundle it ships with, as its
+/// [`cert_verify`] shows, and reads neither variable the root trust line sets.
+///
+/// [`merge_environment_settings`]: https://github.com/psf/requests/blob/v2.34.2/src/requests/sessions.py#L853-L860
+/// [`cert_verify`]: https://github.com/psf/requests/blob/v2.34.2/src/requests/adapters.py#L321-L342
+const PYTHON_NOTE: &str = "REQUESTS_CA_BUNDLE names the installation root, which the root trust \
+     command publishes. Python Requests, which the Azure SDK for Python sends its requests with, \
+     reads neither variable the root trust line sets, and REQUESTS_CA_BUNDLE replaces the bundle \
+     it trusts, so in this environment the client trusts only Azure Double.";
+
+/// One SDK's snippet: its key in the JSON, its heading, the variables it needs beyond the
+/// environment for every client, its code, a note on those variables, and the gap its credential
+/// has.
 struct Snippet {
     key: &'static str,
     heading: &'static str,
+    environment: Vec<(&'static str, String)>,
     code: String,
+    note: Option<&'static str>,
     gap: &'static str,
 }
 
@@ -166,6 +182,16 @@ impl Settings<'_> {
         azure_cli_environment(self.root_bundle.clone())
     }
 
+    /// `REQUESTS_CA_BUNDLE` naming the installation root, when Azure Double has a state
+    /// directory, so the Python SDK trusts it.
+    fn python_environment(&self) -> Vec<(&'static str, String)> {
+        self.root_bundle
+            .clone()
+            .map(|bundle| ("REQUESTS_CA_BUNDLE", bundle))
+            .into_iter()
+            .collect()
+    }
+
     fn azure_cli_commands(&self) -> Vec<Vec<String>> {
         let mut register = vec!["az".to_owned()];
         register.extend(self.registration.azure_cli_arguments());
@@ -196,32 +222,38 @@ impl Settings<'_> {
             Snippet {
                 key: "dotnet",
                 heading: ".NET (Azure.ResourceManager)",
+                environment: Vec::new(),
                 code: format!(
                     "var environment = new ArmEnvironment(new Uri(\"{resource_manager}\"), \
                      \"{audience}\");\n\
                      var client = new ArmClient(new DefaultAzureCredential(), default, \
                      new ArmClientOptions {{ Environment = environment }});"
                 ),
+                note: None,
                 gap: DOTNET_GAP,
             },
             Snippet {
                 key: "python",
                 heading: "Python (azure-mgmt-resource-subscriptions)",
+                environment: self.python_environment(),
                 code: format!(
                     "client = SubscriptionClient(\n    DefaultAzureCredential(),\n    \
                      base_url=\"{resource_manager}\",\n    \
                      credential_scopes=[\"{scope}\"],\n)"
                 ),
+                note: Some(PYTHON_NOTE),
                 gap: SDK_GAP,
             },
             Snippet {
                 key: "javascript",
                 heading: "JavaScript (@azure/arm-resources-subscriptions)",
+                environment: Vec::new(),
                 code: format!(
                     "const client = new SubscriptionClient(new DefaultAzureCredential(), {{\n  \
                      endpoint: \"{resource_manager}\",\n  \
                      credentialScopes: [\"{scope}\"],\n}});"
                 ),
+                note: None,
                 gap: SDK_GAP,
             },
         ]
@@ -252,10 +284,15 @@ impl Settings<'_> {
             }),
         );
         for snippet in self.snippets() {
-            clients.insert(
-                snippet.key.to_owned(),
-                json!({ "snippet": snippet.code, "gap": snippet.gap }),
-            );
+            let mut entry = json!({
+                "environment": variables(snippet.environment),
+                "snippet": snippet.code,
+                "gap": snippet.gap,
+            });
+            if let Some(note) = snippet.note {
+                entry["note"] = note.into();
+            }
+            clients.insert(snippet.key.to_owned(), entry);
         }
         json!({
             "portal": self.portal,
@@ -324,10 +361,11 @@ impl Settings<'_> {
         azure_powershell.push(AZURE_POWERSHELL_NOTE.to_owned());
         section("Azure PowerShell:", &azure_powershell);
         for snippet in self.snippets() {
-            section(
-                &format!("{}:", snippet.heading),
-                &[snippet.code, snippet.gap.to_owned()],
-            );
+            let mut lines = assignments(self.platform, snippet.environment);
+            lines.push(snippet.code);
+            lines.extend(snippet.note.map(str::to_owned));
+            lines.push(snippet.gap.to_owned());
+            section(&format!("{}:", snippet.heading), &lines);
         }
         text
     }
@@ -444,6 +482,22 @@ mod tests {
             "  export REQUESTS_CA_BUNDLE='C:\\state\\azure-double\\root.pem'\n",
         ] {
             assert!(linux.contains(line), "{line:?} in {linux}");
+        }
+        let python = "Python (azure-mgmt-resource-subscriptions):\n";
+        for (text, line) in [
+            (
+                &windows,
+                "  $env:REQUESTS_CA_BUNDLE = 'C:\\state\\azure-double\\root.pem'\n",
+            ),
+            (
+                &linux,
+                "  export REQUESTS_CA_BUNDLE='C:\\state\\azure-double\\root.pem'\n",
+            ),
+        ] {
+            assert!(
+                text.contains(&format!("{python}{line}")),
+                "the Python section sets REQUESTS_CA_BUNDLE first: {text}"
+            );
         }
         assert!(
             linux.contains("  eval \"$(azure-double certificate env)\"\n"),
