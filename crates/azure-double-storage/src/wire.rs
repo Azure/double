@@ -1,0 +1,211 @@
+//! Queue Storage's XML wire format and Shared Key request verification.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use azure_double_provider::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use azure_double_provider::{Bytes, Request, Response, resources};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use ring::hmac;
+
+pub(super) type Query = BTreeMap<String, String>;
+pub(super) type Metadata = BTreeMap<String, HeaderValue>;
+
+pub(super) struct Account {
+    name: String,
+    signing_keys: [hmac::Key; 2],
+}
+
+impl Account {
+    pub(super) fn new(name: &str, keys: [&[u8]; 2]) -> Self {
+        Self {
+            name: name.to_owned(),
+            signing_keys: keys.map(|key| hmac::Key::new(hmac::HMAC_SHA256, key)),
+        }
+    }
+    pub(super) fn verifies(&self, request: &Request, path_account: &str, query: &Query) -> bool {
+        let Some((name, signature)) = header(request.headers(), "authorization")
+            .strip_prefix("SharedKey ")
+            .and_then(|value| value.split_once(':'))
+        else {
+            return false;
+        };
+        if name != self.name || path_account != self.name {
+            return false;
+        }
+        // Azure refuses a request dated more than 15 minutes from its own time. Clients sign with
+        // the host's time while tests move the service clock, so only the date's form is checked.
+        if httpdate::parse_http_date(header(request.headers(), "x-ms-date")).is_err() {
+            return false;
+        }
+        let canonical = canonical(request, name, query);
+        STANDARD.decode(signature).is_ok_and(|signature| {
+            self.signing_keys
+                .iter()
+                .any(|key| hmac::verify(key, canonical.as_bytes(), &signature).is_ok())
+        })
+    }
+}
+
+// https://learn.microsoft.com/en-us/rest/api/storageservices/authorize-with-shared-key
+fn canonical(request: &Request, account: &str, query: &Query) -> String {
+    let headers = request.headers();
+    let mut text = format!("{}\n", request.method());
+    for name in [
+        "content-encoding",
+        "content-language",
+        "content-length",
+        "content-md5",
+        "content-type",
+        "date",
+        "if-modified-since",
+        "if-match",
+        "if-none-match",
+        "if-unmodified-since",
+        "range",
+    ] {
+        let value = match name {
+            "date" => "",
+            "content-length" if header(headers, name) == "0" => "",
+            _ => header(headers, name),
+        };
+        let _ = writeln!(text, "{value}");
+    }
+    let azure: BTreeMap<_, _> = headers
+        .keys()
+        .filter(|name| name.as_str().starts_with("x-ms-"))
+        .map(|name| {
+            let value = headers
+                .get_all(name)
+                .iter()
+                .filter_map(|value| value.to_str().ok())
+                .map(str::trim)
+                .collect::<Vec<_>>()
+                .join(",");
+            (name.as_str(), value)
+        })
+        .collect();
+    for (name, value) in azure {
+        let _ = writeln!(text, "{name}:{value}");
+    }
+    let _ = write!(text, "/{account}{}", request.uri().path());
+    for (name, value) in query {
+        let _ = write!(text, "\n{name}:{value}");
+    }
+    text
+}
+
+pub(super) fn query(request: &Request) -> Option<Query> {
+    let mut fields = Query::new();
+    for part in request
+        .uri()
+        .query()
+        .unwrap_or("")
+        .split('&')
+        .filter(|part| !part.is_empty())
+    {
+        let (name, value) = part.split_once('=')?;
+        if fields
+            .insert(
+                resources::decode(name).to_ascii_lowercase(),
+                resources::decode(value),
+            )
+            .is_some()
+        {
+            return None;
+        }
+    }
+    Some(fields)
+}
+
+pub(super) fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+}
+
+pub(super) fn metadata(headers: &HeaderMap) -> Option<Metadata> {
+    headers
+        .keys()
+        .filter_map(|name| {
+            let suffix = name.as_str().strip_prefix("x-ms-meta-")?;
+            let mut bytes = suffix.bytes();
+            let valid = bytes
+                .next()
+                .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+                && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+            Some(valid.then(|| (suffix.to_owned(), headers[name].clone())))
+        })
+        .collect()
+}
+
+pub(super) fn message_text(body: &[u8]) -> Option<String> {
+    let xml = roxmltree::Document::parse(std::str::from_utf8(body).ok()?).ok()?;
+    let root = xml.root_element();
+    if !root.has_tag_name("QueueMessage") {
+        return None;
+    }
+    let text = root
+        .children()
+        .find(|node| node.has_tag_name("MessageText"))?;
+    if text.children().any(|node| node.is_element()) {
+        return None;
+    }
+    Some(
+        text.children()
+            .filter(roxmltree::Node::is_text)
+            .filter_map(|node| node.text())
+            .collect(),
+    )
+}
+
+pub(super) fn element(xml: &mut String, name: &str, value: &str) {
+    let _ = write!(xml, "<{name}>");
+    for ch in value.chars() {
+        match ch {
+            '&' => xml.push_str("&amp;"),
+            '<' => xml.push_str("&lt;"),
+            '>' => xml.push_str("&gt;"),
+            '"' => xml.push_str("&quot;"),
+            '\'' => xml.push_str("&apos;"),
+            _ => xml.push(ch),
+        }
+    }
+    let _ = write!(xml, "</{name}>");
+}
+
+pub(super) fn empty(status: StatusCode) -> Response {
+    let mut response = Response::new(Bytes::new());
+    *response.status_mut() = status;
+    response
+}
+
+pub(super) fn xml(status: StatusCode, xml: String) -> Response {
+    let mut response = empty(status);
+    *response.body_mut() = Bytes::from(xml);
+    response
+        .headers_mut()
+        .insert("content-type", HeaderValue::from_static("application/xml"));
+    response
+}
+
+pub(super) fn error(status: StatusCode, code: &'static str, message: &str) -> Response {
+    let mut body = "<Error>".to_owned();
+    element(&mut body, "Code", code);
+    element(&mut body, "Message", message);
+    body.push_str("</Error>");
+    let mut response = xml(status, body);
+    response
+        .headers_mut()
+        .insert("x-ms-error-code", HeaderValue::from_static(code));
+    response
+}
+
+pub(super) fn set_header(response: &mut Response, name: &'static str, value: &str) {
+    response.headers_mut().insert(
+        HeaderName::from_static(name),
+        HeaderValue::from_str(value).expect("a Queue Storage response header"),
+    );
+}
