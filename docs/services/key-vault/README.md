@@ -1,6 +1,21 @@
 # Azure Key Vault
 
+<!-- `cargo xtask pages` writes this page from README.yaml. Edit README.yaml and run the task. -->
+
 The Azure Key Vault provider emulates the secrets data plane of [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) for development and testing. It runs inside the `azure-double` executable on the Key Vault listener, which listens on port 7404 by default and takes an HTTPS origin through `--key-vault-origin`. One local vault holds secrets, their versions and deleted secrets in memory. Each request carries a bearer token that a configured local authority signs, and the vault's grants decide which secret operations each caller may run. [Configure the vault](configure.md) and point a client at its local listener. See [Secret state and client checks](secrets.md) for versioning, backup, and the acceptance scenarios.
+
+## Status labels
+
+Each row's details in [README.yaml](README.yaml) say more about its status.
+
+| Status | Meaning |
+| --- | --- |
+| Implemented | Azure Double serves the operation. |
+| Not implemented | Azure Double doesn't implement the operation or behavior. |
+| Supported | A required scenario or test covers the behavior. |
+| Unsupported | Outside this provider: Azure Double doesn't support the behavior. |
+| Entra ID | Provided by [Microsoft Entra ID](../entra/README.md), not by this service's build. |
+| Resource Manager | Provided by [Azure Resource Manager](../arm/README.md), not by this service's build. |
 
 ## What it emulates
 
@@ -81,6 +96,33 @@ Azure Double implements 15 of 60 operations of Key Vault secrets and vaults, fro
 
 The operations matrix lists each operation that the pinned REST specification, the released SDK source and the service documentation name, with its plane, its sources, its status and the evidence for that status. The Source column names every published specification that defines an operation. The supported Resource Manager api-version of the vault operations is `2026-05-15` only; a request at another version, such as `2023-07-01`, answers `400 UnsupportedApiVersion`.
 
+| Operation | Summary | Status | Details |
+| --- | --- | --- | --- |
+| `PUT /secrets/{secret-name}` (`SetSecret`) | Stores a new version of a secret. | Implemented | [Details](README.yaml#L68) |
+| `GET /secrets/{secret-name}/{secret-version}` (`GetSecret`) | Reads a secret version. | Implemented | [Details](README.yaml#L74) |
+| `GET /secrets` (`GetSecrets`) | Lists the secrets, a page at a time. | Implemented | [Details](README.yaml#L80) |
+| `GET /secrets/{secret-name}/versions` (`GetSecretVersions`) | Lists a secret's versions. | Implemented | [Details](README.yaml#L86) |
+| `PATCH /secrets/{secret-name}/{secret-version}` (`UpdateSecret`) | Changes a secret version's attributes. | Implemented | [Details](README.yaml#L92) |
+| `DELETE /secrets/{secret-name}` (`DeleteSecret`) | Soft-deletes a secret. | Implemented | [Details](README.yaml#L98) |
+| `GET /deletedsecrets` (`GetDeletedSecrets`) | Lists the deleted secrets. | Implemented | [Details](README.yaml#L104) |
+| `GET /deletedsecrets/{secret-name}` (`GetDeletedSecret`) | Reads a deleted secret. | Implemented | [Details](README.yaml#L110) |
+| `POST /deletedsecrets/{secret-name}/recover` (`RecoverDeletedSecret`) | Recovers a deleted secret. | Implemented | [Details](README.yaml#L116) |
+| `DELETE /deletedsecrets/{secret-name}` (`PurgeDeletedSecret`) | Purges a deleted secret. | Implemented | [Details](README.yaml#L122) |
+| `POST /secrets/{secret-name}/backup` (`BackupSecret`) | Backs up a secret with its versions. | Implemented | [Details](README.yaml#L128) |
+| `POST /secrets/restore` (`RestoreSecret`) | Restores a secret from a backup. | Implemented | [Details](README.yaml#L134) |
+| `PUT …/vaults/{vaultName}` (`Vaults_CreateOrUpdate`) | Creates or updates a vault. | Implemented | [Details](README.yaml#L140) |
+| `GET …/vaults/{vaultName}` (`Vaults_Get`) | Reads a vault. | Implemented | [Details](README.yaml#L147) |
+| `GET …/resourceGroups/{resourceGroupName}/…/vaults` (`Vaults_ListByResourceGroup`) | Lists a resource group's vaults; answers `501`. | Not implemented | [Details](README.yaml#L154) |
+| `GET /subscriptions/{subscriptionId}/…/vaults` (`Vaults_ListBySubscription`) | Lists a subscription's vaults; answers `501`. | Not implemented | [Details](README.yaml#L161) |
+| `DELETE …/vaults/{vaultName}` (`Vaults_Delete`) | Deletes a vault. | Implemented | [Details](README.yaml#L168) |
+| `GET …/deletedVaults/{vaultName}` (`Vaults_GetDeleted`) | Reads a deleted vault; answers `501`. | Not implemented | [Details](README.yaml#L175) |
+| `POST …/deletedVaults/{vaultName}/purge` (`Vaults_PurgeDeleted`) | Purges a deleted vault; answers `501`. | Not implemented | [Details](README.yaml#L182) |
+| `PUT …/accessPolicies/{operationKind}` (`Vaults_UpdateAccessPolicy`) | Updates a vault's access policies; answers `501`. | Not implemented | [Details](README.yaml#L189) |
+| `POST {discovered-token-endpoint}` | A token request to a discovered endpoint; answers `501`. | Not implemented | [Details](README.yaml#L196) |
+
+<details>
+<summary>The operations matrix that the portal catalog reads</summary>
+
 <!-- operations-matrix:start -->
 | Operation | Plane | Source | Status | Evidence |
 |---|---|---|---|---|
@@ -107,71 +149,73 @@ The operations matrix lists each operation that the pinned REST specification, t
 | `POST {discovered-token-endpoint}` | Data | Azure SDK Azure.Identity 1.21.0: sdk/identity/Azure.Identity/src/TypeForwarders.cs#L27; https://github.com/Azure/azure-sdk-for-net/blob/254a1b693af968afee40958e77d0762b44a1b13c/sdk/core/Azure.Core/src/Identity/MsalConfidentialClient.cs, Azure SDK azure-identity 1.27.1: sdk/identity/azure-identity/azure/identity/_internal/client_credential_base.py | Not implemented | `501`, test [an_unrouted_path_on_a_service_listener_answers_501_naming_the_request](../../../crates/azure-double/tests/start.rs) |
 <!-- operations-matrix:end -->
 
-Each operation this provider serves, with Microsoft's documentation for it:
+</details>
 
-| Operation | Documentation |
-|---|---|
-| SetSecret | [Set Secret](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/set-secret/set-secret?view=rest-keyvault-secrets-2025-07-01) |
-| GetSecret | [Get Secret](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/get-secret/get-secret?view=rest-keyvault-secrets-2025-07-01) |
-| GetSecrets | [Get Secrets](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/get-secrets/get-secrets?view=rest-keyvault-secrets-2025-07-01) |
-| GetSecretVersions | [Get Secret Versions](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/get-secret-versions/get-secret-versions?view=rest-keyvault-secrets-2025-07-01) |
-| UpdateSecret | [Update Secret](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/update-secret/update-secret?view=rest-keyvault-secrets-2025-07-01) |
-| DeleteSecret | [Delete Secret](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/delete-secret/delete-secret?view=rest-keyvault-secrets-2025-07-01) |
-| GetDeletedSecrets | [Get Deleted Secrets](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/get-deleted-secrets/get-deleted-secrets?view=rest-keyvault-secrets-2025-07-01) |
-| GetDeletedSecret | [Get Deleted Secret](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/get-deleted-secret/get-deleted-secret?view=rest-keyvault-secrets-2025-07-01) |
-| RecoverDeletedSecret | [Recover Deleted Secret](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/recover-deleted-secret/recover-deleted-secret?view=rest-keyvault-secrets-2025-07-01) |
-| PurgeDeletedSecret | [Purge Deleted Secret](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/purge-deleted-secret/purge-deleted-secret?view=rest-keyvault-secrets-2025-07-01) |
-| BackupSecret | [Backup Secret](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/backup-secret/backup-secret?view=rest-keyvault-secrets-2025-07-01) |
-| RestoreSecret | [Restore Secret](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/restore-secret/restore-secret?view=rest-keyvault-secrets-2025-07-01) |
+The table below lists each operation this provider serves, and each row's details link Microsoft's documentation for it:
+
+| Operation | Summary | Details |
+| --- | --- | --- |
+| SetSecret | Stores a new version of a secret. | [Details](README.yaml#L206) |
+| GetSecret | Reads a secret version. | [Details](README.yaml#L209) |
+| GetSecrets | Lists the secrets. | [Details](README.yaml#L212) |
+| GetSecretVersions | Lists a secret's versions. | [Details](README.yaml#L215) |
+| UpdateSecret | Changes a secret version's attributes. | [Details](README.yaml#L218) |
+| DeleteSecret | Soft-deletes a secret. | [Details](README.yaml#L221) |
+| GetDeletedSecrets | Lists the deleted secrets. | [Details](README.yaml#L224) |
+| GetDeletedSecret | Reads a deleted secret. | [Details](README.yaml#L227) |
+| RecoverDeletedSecret | Recovers a deleted secret. | [Details](README.yaml#L230) |
+| PurgeDeletedSecret | Purges a deleted secret. | [Details](README.yaml#L233) |
+| BackupSecret | Backs up a secret with its versions. | [Details](README.yaml#L236) |
+| RestoreSecret | Restores a secret from a backup. | [Details](README.yaml#L239) |
 
 On the Resource Manager listener, at api-version `2026-05-15`, the provider serves the [vault operations](vaults.md) below:
 
-| Operation | Documentation |
-|---|---|
-| Vaults_CreateOrUpdate | [Vaults - Create Or Update](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/create-or-update) |
-| Vaults_Get | [Vaults - Get](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/get) |
-| Vaults_Delete | [Vaults - Delete](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/delete) |
+| Operation | Summary | Details |
+| --- | --- | --- |
+| Vaults_CreateOrUpdate | Creates or updates a vault. | [Details](README.yaml#L246) |
+| Vaults_Get | Reads a vault. | [Details](README.yaml#L249) |
+| Vaults_Delete | Deletes a vault. | [Details](README.yaml#L252) |
 
 The operations below are not served by this provider. See [Coverage](#coverage) for which listener answers each request and which operations return `501`.
 
-| Operation | Documentation |
-|---|---|
-| Vaults_ListByResourceGroup | [Vaults - List By Resource Group](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/list-by-resource-group) |
-| Vaults_ListBySubscription | [Vaults - List By Subscription](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/list-by-subscription) |
-| Vaults_GetDeleted | [Vaults - Get Deleted](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/get-deleted) |
-| Vaults_PurgeDeleted | [Vaults - Purge Deleted](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/purge-deleted) |
-| Vaults_UpdateAccessPolicy | [Vaults - Update Access Policy](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/update-access-policy) |
-| Vaults_List | [Vaults - List](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/list) |
-| `POST /{tenant}/oauth2/v2.0/token` | [Client credentials access token request](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow#first-case-access-token-request-with-a-shared-secret) |
-| `GET /{tenant}/v2.0/.well-known/openid-configuration` | [Fetch the OpenID configuration document](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc#fetch-the-openid-configuration-document) |
-| `GET /{tenant}/.well-known/openid-configuration` | [Validate tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens#validate-tokens) |
-| `GET /metadata/endpoints` | [Azure CLI clouds](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli) |
-| ResourceGroups_CreateOrUpdate | [Resource Groups - Create Or Update](https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/create-or-update) |
-| ResourceGroups_Get | [Resource Groups - Get](https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/get) |
-| Subscriptions_List | [Subscriptions - List](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/list?view=rest-resources-2022-12-01) |
-| Tenants_List | [Tenants - List](https://learn.microsoft.com/en-us/rest/api/resources/tenants/list?view=rest-resources-2022-12-01) |
-| Resources_List | [Resources - List](https://learn.microsoft.com/en-us/rest/api/resources/resources/list) |
+| Operation | Summary | Details |
+| --- | --- | --- |
+| Vaults_ListByResourceGroup | Lists a resource group's vaults. | [Details](README.yaml#L259) |
+| Vaults_ListBySubscription | Lists a subscription's vaults. | [Details](README.yaml#L262) |
+| Vaults_GetDeleted | Reads a deleted vault. | [Details](README.yaml#L265) |
+| Vaults_PurgeDeleted | Purges a deleted vault. | [Details](README.yaml#L268) |
+| Vaults_UpdateAccessPolicy | Updates a vault's access policies. | [Details](README.yaml#L271) |
+| Vaults_List | Lists the subscription's vault resources. | [Details](README.yaml#L274) |
+| `POST /{tenant}/oauth2/v2.0/token` | Requests an access token with client credentials. | [Details](README.yaml#L277) |
+| `GET /{tenant}/v2.0/.well-known/openid-configuration` | Reads the tenant's OpenID configuration. | [Details](README.yaml#L280) |
+| `GET /{tenant}/.well-known/openid-configuration` | Reads the tenant's v1.0 OpenID configuration. | [Details](README.yaml#L283) |
+| `GET /metadata/endpoints` | Reads the cloud's endpoints for the Azure CLI. | [Details](README.yaml#L286) |
+| ResourceGroups_CreateOrUpdate | Creates or updates a resource group. | [Details](README.yaml#L289) |
+| ResourceGroups_Get | Reads a resource group. | [Details](README.yaml#L292) |
+| Subscriptions_List | Lists the subscriptions. | [Details](README.yaml#L295) |
+| Tenants_List | Lists the tenants. | [Details](README.yaml#L298) |
+| Resources_List | Lists a subscription's resources. | [Details](README.yaml#L301) |
 
 ## Point a client at the emulator
 
 A released client reaches the emulator through its vault URL, the Key Vault listener's origin, such as `https://vault.azure-double.localhost:7404/`. The released .NET and Python clients refuse bearer authentication over plain HTTP, so start the listener with an HTTPS origin and keep certificate validation enabled. Use the [client settings](configure.md#client-settings) to keep default challenge-resource verification enabled. The client packages are unmodified. The acceptance tests give each client a socket transport that connects that name to the loopback address. A [vault created through Resource Manager](vaults.md) has its own address under `vault.azure-double.localhost`, which resolves to the loopback address without a custom transport where the resolver follows RFC 6761.
 
-| Client | Setting that reaches the emulator |
-|---|---|
-| Azure.Security.KeyVault.Secrets 4.12.0 | The `vaultUri` argument of the [`SecretClient` constructor](https://learn.microsoft.com/en-us/dotnet/api/azure.security.keyvault.secrets.secretclient.-ctor). With a `vault.azure-double.localhost` vault URL, the default challenge-resource verification accepts the vault's challenge. With a bare `localhost` or `127.0.0.1` vault URL, it refuses it. See [Client settings](configure.md#client-settings). |
-| Azure.Identity 1.21.0 | The credential's [`AuthorityHost` option](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.tokencredentialoptions.authorityhost) sends token requests to the local authority. |
-| Azure.Core 1.64.0 | No endpoint setting of its own; it carries the requests of the clients built on it, through their [client options](https://learn.microsoft.com/en-us/dotnet/api/azure.core.clientoptions). |
-| Azure.ResourceManager 1.14.0 | An [`ArmEnvironment`](https://learn.microsoft.com/en-us/dotnet/api/azure.resourcemanager.armenvironment) with the local Resource Manager origin and audience `797f4846-ba00-4fd7-ba43-dac1f8f63013`, passed in `ArmClientOptions.Environment`, reaches the [vault routes](vaults.md). |
-| Azure.ResourceManager.KeyVault 1.5.0 | Through the `ArmClient` above, creates, reads and deletes [vaults](vaults.md) at api-version `2026-05-15`. See [Azure.ResourceManager.KeyVault](https://learn.microsoft.com/en-us/dotnet/api/overview/azure/resourcemanager.keyvault-readme). |
-| azure-keyvault-secrets 4.12.0 | The `vault_url` argument of [`SecretClient`](https://learn.microsoft.com/en-us/python/api/azure-keyvault-secrets/azure.keyvault.secrets.secretclient). With a `vault.azure-double.localhost` vault URL, the default `verify_challenge_resource=True` accepts the vault's challenge. With a bare `localhost` or `127.0.0.1` vault URL, it refuses it. See [Client settings](configure.md#client-settings). |
-| azure-identity 1.27.1 | The credential's `authority` keyword, as [`ClientSecretCredential`](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.clientsecretcredential) documents it, sends token requests to the local authority. |
-| azure-core 1.41.0 | No endpoint setting of its own; it carries the requests of the clients built on it. See [azure-core](https://learn.microsoft.com/en-us/python/api/azure-core/). |
-| azure-core 1.39.0 | No endpoint setting of its own; it carries the requests of the clients built on it. See [azure-core](https://learn.microsoft.com/en-us/python/api/azure-core/). |
-| azure-cli 2.94.1 | No documented setting is verified against this provider's [vault routes](vaults.md), its only Azure Resource Manager routes. See [Azure CLI clouds](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli). |
-| azure-mgmt-keyvault 14.1.0 | No documented setting is verified against this provider's [vault routes](vaults.md), which accept api-version `2026-05-15` only. See [azure-mgmt-keyvault](https://learn.microsoft.com/en-us/python/api/azure-mgmt-keyvault/). |
-| azure-mgmt-resource 24.0.0 | No documented setting is verified against this provider's [vault routes](vaults.md), its only Azure Resource Manager routes. See [azure-mgmt-resource](https://learn.microsoft.com/en-us/python/api/azure-mgmt-resource/). |
-| azure-mgmt-core 1.6.0 | No documented setting is verified against this provider's [vault routes](vaults.md), its only Azure Resource Manager routes. See [azure-mgmt-core](https://learn.microsoft.com/en-us/python/api/azure-mgmt-core/). |
-| msal 1.39.0 | No endpoint setting reaches this provider; it requests tokens from an authority. See [MSAL for Python](https://learn.microsoft.com/en-us/entra/msal/python/). |
+| Client | Summary | Details |
+| --- | --- | --- |
+| Azure.Security.KeyVault.Secrets 4.12.0 | The `SecretClient` constructor's `vaultUri` argument. | [Details](README.yaml#L310) |
+| Azure.Identity 1.21.0 | The credential's `AuthorityHost` option. | [Details](README.yaml#L313) |
+| Azure.Core 1.64.0 | No endpoint setting of its own; it carries the requests of clients built on it. | [Details](README.yaml#L316) |
+| Azure.ResourceManager 1.14.0 | An `ArmEnvironment` with the local Resource Manager origin. | [Details](README.yaml#L319) |
+| Azure.ResourceManager.KeyVault 1.5.0 | Through the `ArmClient`, creates, reads and deletes vaults. | [Details](README.yaml#L322) |
+| azure-keyvault-secrets 4.12.0 | The `SecretClient` argument `vault_url`. | [Details](README.yaml#L325) |
+| azure-identity 1.27.1 | The credential's `authority` keyword. | [Details](README.yaml#L328) |
+| azure-core 1.41.0 | No endpoint setting of its own; it carries the requests of clients built on it. | [Details](README.yaml#L331) |
+| azure-core 1.39.0 | No endpoint setting of its own; it carries the requests of clients built on it. | [Details](README.yaml#L334) |
+| azure-cli 2.94.1 | No documented setting is verified against the vault routes. | [Details](README.yaml#L337) |
+| azure-mgmt-keyvault 14.1.0 | No documented setting is verified against the vault routes. | [Details](README.yaml#L340) |
+| azure-mgmt-resource 24.0.0 | No documented setting is verified against the vault routes. | [Details](README.yaml#L343) |
+| azure-mgmt-core 1.6.0 | No documented setting is verified against the vault routes. | [Details](README.yaml#L346) |
+| msal 1.39.0 | No endpoint setting; it requests tokens from an authority. | [Details](README.yaml#L349) |
 
 ## Coverage
 
@@ -184,6 +228,65 @@ The certificate cases use the [local vault name and loopback transport](configur
 The [HTTP regression tests](../../../crates/azure-double/tests/key_vault_backup.rs) start Azure Double and check that `GET` and `PATCH` with a trailing slash address only the latest secret version. They also check that purging a deleted secret removes it and makes its name reusable, and that a write at an unsupported API version, or without one, is rejected and stores nothing, and that only the configured vault name reaches the vault.
 
 The vault keeps each secret name's versions and its active or deleted state in one record. Set creates a record only if the name is absent. To replace an existing record, Set, Update, Delete, and Recover check that it has not changed since they read it. If another write changes the record first, the operation reads it again and retries, so a stale write never drops a version that another write acknowledged. Purge is the one write that removes versions: it removes the deleted record and every version in it, and only a deleted record. The [interleaving tests](../../../crates/azure-double-keyvault/src/store/tests.rs) run a competing write at each point where the state store lets two writes interleave. They check that every acknowledged version remains, that a Delete whose record is recovered and given a newer version before it lands deletes that newer record, and that a Recover racing a Purge finds nothing.
+
+| Behavior | Summary | Status | Details |
+| --- | --- | --- | --- |
+| `secret-version-lifecycle` | Creates, reads, lists and updates secret versions. | Supported | [Details](README.yaml#L369) |
+| `python-latest-property-update` | The Python client updates the latest version's properties. | Supported | [Details](README.yaml#L374) |
+| `enumerate-secret-pages` | Lists secrets, versions and deleted secrets across pages. | Supported | [Details](README.yaml#L379) |
+| `python-enumerate-secret-pages` | The Python client lists secrets across pages. | Supported | [Details](README.yaml#L384) |
+| `delete-recover-purge` | Deletes, recovers and purges secrets. | Supported | [Details](README.yaml#L389) |
+| `backup-restore-versions` | Backs up and restores a secret with its versions. | Supported | [Details](README.yaml#L394) |
+| `disabled-secret-transition` | Disables a secret and refuses reads of it. | Supported | [Details](README.yaml#L399) |
+| `read-outside-validity-window` | Refuses reads outside a secret's validity window. | Supported | [Details](README.yaml#L404) |
+| `permission-isolation` | Refuses callers without a grant for the operation. | Supported | [Details](README.yaml#L409) |
+| `https-bearer-challenge` | Answers an unauthenticated request with a bearer challenge. | Supported | [Details](README.yaml#L414) |
+| `v1-v2-token-validation` | Accepts v1 and v2 tokens from the configured authority. | Supported | [Details](README.yaml#L419) |
+| `key-vault-audience-alias` | Accepts the Key Vault audience aliases. | Supported | [Details](README.yaml#L424) |
+| `missing-secret-error-and-request-id` | Answers a missing secret with its error and a request ID. | Supported | [Details](README.yaml#L429) |
+| `malformed-backup-error` | Refuses a malformed backup. | Supported | [Details](README.yaml#L434) |
+| `retry-read-without-mutation` | Retries a read without changing state. | Supported | [Details](README.yaml#L439) |
+| `python-retry-read-without-mutation` | The Python client retries a read without changing state. | Supported | [Details](README.yaml#L444) |
+| `dotnet-refuses-http-authentication` | The .NET client refuses to authenticate over plain HTTP. | Supported | [Details](README.yaml#L449) |
+| `python-https-and-http-authentication` | The Python client authenticates over HTTPS and refuses plain HTTP. | Supported | [Details](README.yaml#L454) |
+| `purge-protection-preserves-recovery` | Purge protection keeps a deleted secret recoverable. | Supported | [Details](README.yaml#L459) |
+| `https-authority-metadata` | Reads the authority's metadata over HTTPS. | Supported | [Details](README.yaml#L464) |
+| `certificate-client-credentials` | Signs in with a registered certificate, then sets and reads a secret. | Supported | [Details](README.yaml#L469) |
+| `unregistered-certificate-refused` | Refuses a certificate the application doesn't register. | Supported | [Details](README.yaml#L474) |
+| `python-certificate-needs-instance-discovery` | The Python certificate credential stops at instance discovery. | Supported | [Details](README.yaml#L479) |
+| `advanced-authorization-evidence` | Nested groups, overage and inherited access control have no testable contract. | Not implemented | [Details](README.yaml#L484) |
+| `api-version-rejection-details` | No pinned client can omit `api-version`; the vault answers its own `400`. | Not implemented | [Details](README.yaml#L489) |
+| `unsupported-api-version-error` | The .NET client at service version `7.1` gets a `400`. | Supported | [Details](README.yaml#L494) |
+| `python-unsupported-api-version-error` | The Python client at `api_version` `7.1` gets a `400`. | Supported | [Details](README.yaml#L499) |
+| `python-wildcard-vault-name` | The Python client reaches a vault under a wildcard origin. | Supported | [Details](README.yaml#L504) |
+| `python-unconfigured-vault-name` | The Python client at an unconfigured vault name gets a `421`. | Supported | [Details](README.yaml#L509) |
+| `authority-key-selection-and-audience-alias` | Key Vault's own v1 metadata selection isn't documented. | Not implemented | [Details](README.yaml#L514) |
+| Vaults_CreateOrUpdate | Checked at api-version `2026-05-15`. | Supported | [Details](README.yaml#L519) |
+| Vaults_Get | Checked at api-version `2026-05-15`. | Supported | [Details](README.yaml#L524) |
+| Vaults_ListByResourceGroup | The Resource Manager listener answers `501`. | Unsupported | [Details](README.yaml#L529) |
+| Vaults_ListBySubscription | The Resource Manager listener answers `501`. | Unsupported | [Details](README.yaml#L534) |
+| Vaults_Delete | Checked at api-version `2026-05-15`. | Supported | [Details](README.yaml#L539) |
+| Vaults_GetDeleted | The Resource Manager listener answers `501`. | Unsupported | [Details](README.yaml#L544) |
+| Vaults_PurgeDeleted | The Resource Manager listener answers `501`. | Unsupported | [Details](README.yaml#L549) |
+| Vaults_UpdateAccessPolicy | The Resource Manager listener answers `501`. | Unsupported | [Details](README.yaml#L554) |
+| List vaults; inspect or purge deleted vaults; update access policies. | The Resource Manager listener answers `501` to these operations. | Unsupported | [Details](README.yaml#L559) |
+| Register a cloud, sign in, and manage groups, vaults and secrets with az. | The Azure CLI isn't a supported client of this provider. | Unsupported | [Details](README.yaml#L564) |
+| Sign in through the identity emulator and read group membership from Graph. | The vault doesn't call Microsoft Graph or issue tokens. | Unsupported | [Details](README.yaml#L570) |
+| Inspect the same vault and secret state through the portal, CLI and API. | Secrets are visible only through the data-plane API. | Unsupported | [Details](README.yaml#L576) |
+| Manage cryptographic keys or certificates. | The provider serves no keys or certificates routes. | Unsupported | [Details](README.yaml#L581) |
+| `Vaults_List` | The Resource Manager listener answers `501`. | Unsupported | [Details](README.yaml#L586) |
+| `Resources_List` | The Resource Manager listener answers `501`. | Unsupported | [Details](README.yaml#L591) |
+| `POST /{tenant}/oauth2/v2.0/token` | Microsoft Entra ID serves this operation. | Entra ID | [Details](README.yaml#L596) |
+| `GET /{tenant}/v2.0/.well-known/openid-configuration` | Microsoft Entra ID serves this operation. | Entra ID | [Details](README.yaml#L601) |
+| `GET /{tenant}/.well-known/openid-configuration` | Microsoft Entra ID serves this operation. | Entra ID | [Details](README.yaml#L606) |
+| `GET /metadata/endpoints` | Azure Resource Manager serves this operation. | Resource Manager | [Details](README.yaml#L611) |
+| `ResourceGroups_CreateOrUpdate` | Azure Resource Manager serves this operation. | Resource Manager | [Details](README.yaml#L616) |
+| `ResourceGroups_Get` | Azure Resource Manager serves this operation. | Resource Manager | [Details](README.yaml#L621) |
+| `Subscriptions_List` | Azure Resource Manager serves this operation. | Resource Manager | [Details](README.yaml#L626) |
+| `Tenants_List` | Azure Resource Manager serves this operation. | Resource Manager | [Details](README.yaml#L631) |
+
+<details>
+<summary>The coverage matrix that the portal catalog reads</summary>
 
 <!-- coverage-matrix:start -->
 | Behavior | Status | Evidence or reason |
@@ -243,29 +346,31 @@ The vault keeps each secret name's versions and its active or deleted state in o
 | `Tenants_List` | Provided by [Azure Resource Manager](../arm/README.md) | Azure Resource Manager serves this operation; this service's build doesn't implement it. [Details](#coverage-details) |
 <!-- coverage-matrix:end -->
 
+</details>
+
 ### Coverage details
 
 Each row here adds what the matrix row that links it leaves out.
 
-| Behavior | Detail |
-|---|---|
-| `dotnet-refuses-http-authentication` | The .NET client sends no authenticated request to the portal's plain-HTTP listener; this test does not reach the Key Vault data plane. |
-| `api-version-rejection-details` | Excluded from the required set: no pinned released client can omit `api-version`. The HTTP regression test `omitted_api_version_is_rejected_and_changes_nothing` checks the `400` response and that the write stores nothing. Azure's own answer is unknown. See [Unknown behavior](#unknown-behavior). |
-| `unsupported-api-version-error` | The .NET client set to service version `7.1` gets Azure Double's own `400` `BadParameter` error, and the write stores nothing. |
-| `python-unsupported-api-version-error` | The Python client sets `api_version` to `7.1`. It gets Azure Double's own `400` `BadParameter` error, and the write stores nothing. |
-| `python-wildcard-vault-name` | Covers the [Python challenge policy's resource check in `azure-keyvault-secrets` 4.12.0](https://github.com/Azure/azure-sdk-for-python/blob/9030ffbf15e91548d736952546a2d881a77f2e36/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_shared/challenge_auth_policy.py#L155-L172), which accepts a challenge only when the vault's host is under the challenge resource's host. Under the wildcard origin `https://*.vault.azure-double.localhost:<port>` with `vaultName` `contoso`, the Python client keeps its default challenge-resource verification and sets and reads a secret at `contoso.vault.azure-double.localhost`, because the challenge names the shared resource `https://vault.azure-double.localhost:<port>`. The client at `fabrikam.vault.azure-double.localhost` gets Azure Double's own `421` answer naming that host and `contoso.vault.azure-double.localhost`, and the write stores nothing. |
-| `python-unconfigured-vault-name` | The Python client at a vault name that the listener's certificate covers and its origin doesn't name gets Azure Double's own `421` answer naming that host and the origin's host, and the write stores nothing. The client at the origin's name is served. |
-| `certificate-client-credentials` | The .NET `ClientCertificateCredential` signs in at Azure Double's own HTTPS authority with a registered test certificate, then sets and reads a secret. MSAL.NET's instance discovery request gets no response, so the result doesn't establish cloud authority validation. |
-| `unregistered-certificate-refused` | The .NET client holding a certificate the application doesn't register gets HTTP 401 with `invalid_client` and code `700027`, and sends no authenticated request to the vault. |
-| `python-certificate-needs-instance-discovery` | The Python `CertificateCredential` stops during discovery, before it requests a token: its instance discovery request gets no response, and under a `/dstsv2` path the authority answers its discovery request with `501`. It sends no authenticated request to the vault. |
-| `POST /{tenant}/oauth2/v2.0/token` | The authority listener serves this operation. The Key Vault listener doesn't. |
-| `GET /{tenant}/v2.0/.well-known/openid-configuration` | The authority listener serves this operation. The Key Vault listener doesn't. |
-| `GET /{tenant}/.well-known/openid-configuration` | The authority listener serves this operation. The Key Vault listener doesn't. |
-| `GET /metadata/endpoints` | The Resource Manager listener serves this operation and returns `200` with the cloud metadata for `api-version=2022-09-01`. The Key Vault listener doesn't. See [What the CLI discovers](../arm/README.md#what-the-cli-discovers). |
-| `ResourceGroups_CreateOrUpdate` | The Resource Manager listener serves this operation for `api-version=2024-11-01`. The Key Vault listener doesn't. See [Create and read resource groups](../arm/README.md#create-and-read-resource-groups). |
-| `ResourceGroups_Get` | The Resource Manager listener serves this operation for `api-version=2024-11-01`. The Key Vault listener doesn't. See [Create and read resource groups](../arm/README.md#create-and-read-resource-groups). |
-| `Subscriptions_List` | The Resource Manager listener serves this operation for `api-version=2022-12-01`, `2021-01-01` and `2016-06-01`. The Key Vault listener doesn't. See [List subscriptions](../arm/README.md#list-subscriptions). |
-| `Tenants_List` | The Resource Manager listener serves this operation for `api-version=2022-12-01`, `2021-01-01` and `2016-06-01`. The Key Vault listener doesn't. See [List tenants](../arm/README.md#list-tenants). |
+| Behavior | Summary | Details |
+| --- | --- | --- |
+| `dotnet-refuses-http-authentication` | Sends no authenticated request to the portal's plain-HTTP listener. | [Details](README.yaml#L643) |
+| `api-version-rejection-details` | An HTTP regression test checks the `400`; Azure's answer is unknown. | [Details](README.yaml#L646) |
+| `unsupported-api-version-error` | Azure Double's own `400` `BadParameter`; the write stores nothing. | [Details](README.yaml#L649) |
+| `python-unsupported-api-version-error` | Azure Double's own `400` `BadParameter`; the write stores nothing. | [Details](README.yaml#L652) |
+| `python-wildcard-vault-name` | Covers the Python challenge policy's resource check. | [Details](README.yaml#L655) |
+| `python-unconfigured-vault-name` | Azure Double's own `421` naming both hosts; the write stores nothing. | [Details](README.yaml#L658) |
+| `certificate-client-credentials` | Signs in at Azure Double's own HTTPS authority; cloud validation is unproven. | [Details](README.yaml#L661) |
+| `unregistered-certificate-refused` | HTTP 401 with `invalid_client` and code `700027`. | [Details](README.yaml#L664) |
+| `python-certificate-needs-instance-discovery` | Stops during discovery, before it requests a token. | [Details](README.yaml#L667) |
+| `POST /{tenant}/oauth2/v2.0/token` | The authority listener serves it; the Key Vault listener doesn't. | [Details](README.yaml#L670) |
+| `GET /{tenant}/v2.0/.well-known/openid-configuration` | The authority listener serves it; the Key Vault listener doesn't. | [Details](README.yaml#L673) |
+| `GET /{tenant}/.well-known/openid-configuration` | The authority listener serves it; the Key Vault listener doesn't. | [Details](README.yaml#L676) |
+| `GET /metadata/endpoints` | The Resource Manager listener serves it at `api-version=2022-09-01`. | [Details](README.yaml#L679) |
+| `ResourceGroups_CreateOrUpdate` | The Resource Manager listener serves it at `api-version=2024-11-01`. | [Details](README.yaml#L682) |
+| `ResourceGroups_Get` | The Resource Manager listener serves it at `api-version=2024-11-01`. | [Details](README.yaml#L685) |
+| `Subscriptions_List` | The Resource Manager listener serves it at three api-versions. | [Details](README.yaml#L688) |
+| `Tenants_List` | The Resource Manager listener serves it at three api-versions. | [Details](README.yaml#L691) |
 
 ## Seed and inspect data
 

@@ -32,6 +32,8 @@ enum Block {
     /// Markdown that the page holds as written: a paragraph, a list, or a code block.
     Text(String),
     Table(Table),
+    /// The operations table that `cargo xtask coverage` writes between its markers.
+    SpecCoverage,
 }
 
 #[derive(Debug)]
@@ -102,13 +104,14 @@ impl Page {
         })
     }
 
-    /// The Markdown page. `source` is the YAML file's name, which each row links to.
-    pub(super) fn render(&self, source: &str) -> String {
+    /// The Markdown page. `source` is the YAML file's name, which each row links to, and
+    /// `coverage` the text between the coverage markers on the current page.
+    pub(super) fn render(&self, source: &str, coverage: Option<&str>) -> String {
         let mut out = format!(
             "# {}\n\n<!-- `cargo xtask pages` writes this page from {source}. Edit {source} and run the task. -->\n",
             self.title
         );
-        render_blocks(&mut out, &self.intro, source);
+        render_blocks(&mut out, &self.intro, source, coverage);
         if !self.statuses.is_empty() {
             let _ = write!(
                 out,
@@ -119,24 +122,43 @@ impl Page {
             }
         }
         for section in &self.sections {
-            render_section(&mut out, section, 2, source);
+            render_section(&mut out, section, 2, source, coverage);
         }
         // The YAML file links a heading of the page through the page's name, so that the link
         // resolves from the YAML file too; on the page itself it becomes a fragment.
         let page = format!("]({}#", super::page_of(source));
         out.replace(&page, "](#")
     }
-}
 
-fn render_section(out: &mut String, section: &Section, level: usize, source: &str) {
-    let _ = write!(out, "\n{} {}\n", "#".repeat(level), section.title);
-    render_blocks(out, &section.content, source);
-    for child in &section.sections {
-        render_section(out, child, level + 1, source);
+    /// Whether the page holds the operations table of `cargo xtask coverage`.
+    pub(super) fn has_spec_coverage(&self) -> bool {
+        fn any(blocks: &[Block], sections: &[Section]) -> bool {
+            blocks
+                .iter()
+                .any(|block| matches!(block, Block::SpecCoverage))
+                || sections
+                    .iter()
+                    .any(|section| any(&section.content, &section.sections))
+        }
+        any(&self.intro, &self.sections)
     }
 }
 
-fn render_blocks(out: &mut String, blocks: &[Block], source: &str) {
+fn render_section(
+    out: &mut String,
+    section: &Section,
+    level: usize,
+    source: &str,
+    coverage: Option<&str>,
+) {
+    let _ = write!(out, "\n{} {}\n", "#".repeat(level), section.title);
+    render_blocks(out, &section.content, source, coverage);
+    for child in &section.sections {
+        render_section(out, child, level + 1, source, coverage);
+    }
+}
+
+fn render_blocks(out: &mut String, blocks: &[Block], source: &str, coverage: Option<&str>) {
     for block in blocks {
         out.push('\n');
         match block {
@@ -145,6 +167,15 @@ fn render_blocks(out: &mut String, blocks: &[Block], source: &str) {
                 out.push('\n');
             }
             Block::Table(table) => render_table(out, table, source),
+            Block::SpecCoverage => {
+                let _ = write!(
+                    out,
+                    "{}\n{}{}\n",
+                    super::COVERAGE_START,
+                    coverage.unwrap_or_default(),
+                    super::COVERAGE_END
+                );
+            }
         }
     }
 }
@@ -264,9 +295,21 @@ fn blocks(node: Option<&Node>, labels: &BTreeSet<&str>) -> Result<Vec<Block>, Pr
                 [(key, value)] if key.text() == Some("table") => {
                     Ok(Block::Table(table(value, labels)?))
                 }
-                _ => Err(at(block, "a block is Markdown text or a `table`")),
+                [(key, value)] if key.text() == Some("spec_coverage") => {
+                    value
+                        .text()
+                        .ok_or_else(|| at(value, "spec_coverage takes a line of text"))?;
+                    Ok(Block::SpecCoverage)
+                }
+                _ => Err(at(
+                    block,
+                    "a block is Markdown text, a `table`, or `spec_coverage`",
+                )),
             },
-            Value::List(_) => Err(at(block, "a block is Markdown text or a `table`")),
+            Value::List(_) => Err(at(
+                block,
+                "a block is Markdown text, a `table`, or `spec_coverage`",
+            )),
         })
         .collect()
 }
@@ -491,7 +534,7 @@ sections:
     #[test]
     fn the_page_has_its_prose_a_legend_and_a_summary_table_that_links_each_row() {
         assert_eq!(
-            page(SOURCE).unwrap().render("widgets.yaml"),
+            page(SOURCE).unwrap().render("widgets.yaml", None),
             "\
 # Widgets
 
@@ -531,7 +574,7 @@ $ curl /widgets
     fn a_table_with_a_prefix_names_it_before_the_rows() {
         let source = "title: T\nsections:\n  - title: S\n    content:\n      - table:\n          item: Route\n          prefix: /api\n          rows:\n            - route: '`GET /widgets`'\n              summary: Lists the widgets.\n";
         assert_eq!(
-            page(source).unwrap().render("t.yaml"),
+            page(source).unwrap().render("t.yaml", None),
             "# T\n\n<!-- `cargo xtask pages` writes this page from t.yaml. Edit t.yaml and run the task. -->\n\n## S\n\nPaths are relative to `/api`.\n\n| Route | Summary | Details |\n| --- | --- | --- |\n| `GET /widgets` | Lists the widgets. | [Details](t.yaml#L9) |\n"
         );
     }
@@ -540,7 +583,7 @@ $ curl /widgets
     fn a_link_to_a_heading_of_the_page_becomes_a_fragment_on_the_page() {
         let source = "title: T\nintro:\n  - See [Reads](t.md#reads), [the guide](guide.md#reads) and [Details](t.yaml#L1).\n";
         assert_eq!(
-            page(source).unwrap().render("t.yaml"),
+            page(source).unwrap().render("t.yaml", None),
             "# T\n\n<!-- `cargo xtask pages` writes this page from t.yaml. Edit t.yaml and run the task. -->\n\nSee [Reads](#reads), [the guide](guide.md#reads) and [Details](t.yaml#L1).\n"
         );
     }
@@ -570,7 +613,7 @@ sections:
               reason: Optional.
 ";
         assert_eq!(
-            page(source).unwrap().render("README.yaml"),
+            page(source).unwrap().render("README.yaml", None),
             "\
 # Widgets
 
@@ -604,8 +647,22 @@ sections:
         assert!(
             page(source)
                 .unwrap()
-                .render("t.yaml")
+                .render("t.yaml", None)
                 .contains("| Left \\| detail |\n|---|\n| `GET /` |\n"),
+        );
+    }
+
+    #[test]
+    fn the_coverage_block_keeps_the_text_between_its_markers() {
+        let source = "title: Vault\nintro:\n  - spec_coverage: The table that cargo xtask coverage writes\n  - After.\n";
+        let read = page(source).unwrap();
+        assert!(read.has_spec_coverage());
+        assert_eq!(
+            read.render(
+                "README.yaml",
+                Some("Azure Double implements 1 of 2 operations.\n")
+            ),
+            "# Vault\n\n<!-- `cargo xtask pages` writes this page from README.yaml. Edit README.yaml and run the task. -->\n\n<!-- operations:start -->\nAzure Double implements 1 of 2 operations.\n<!-- operations:end -->\n\nAfter.\n"
         );
     }
 
@@ -642,7 +699,7 @@ sections:
             ),
             (
                 "title: T\nintro:\n  - [a, b]\n",
-                "line 3: a block is Markdown text or a `table`",
+                "line 3: a block is Markdown text, a `table`, or `spec_coverage`",
             ),
             (
                 "title: T\nsections:\n  - title: S\n    content:\n      - table:\n          item: Route\n          rows: []\n",

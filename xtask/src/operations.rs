@@ -20,6 +20,9 @@ use self::page::Page;
 
 /// The folder that holds a folder for each service's pages.
 const PAGES: &str = "docs/services";
+/// The comments around the table that `cargo xtask coverage` writes, which a page keeps as it is.
+const COVERAGE_START: &str = "<!-- operations:start -->";
+const COVERAGE_END: &str = "<!-- operations:end -->";
 
 /// Writes each service page under `root` whose text differs from what its YAML file renders, and
 /// prints one line for each page, `Wrote <page>.` or `<page> is current.`
@@ -34,7 +37,7 @@ pub(crate) fn write(root: &Path, out: &mut impl Write) -> Result<(), Box<dyn Err
     for source in sources(root)? {
         let target = page_of(&source);
         let current = current(root, &target)?;
-        match rendered(&source, &read(root, &source)?) {
+        match rendered(&source, &read(root, &source)?, current.as_deref()) {
             Err(problem) => problems.push(invalid(&source, &problem).to_string()),
             Ok(text) => pages.push((target, current.as_deref() == Some(text.as_str()), text)),
         }
@@ -94,7 +97,7 @@ impl fmt::Display for Finding {
 /// What's wrong with the YAML file at `source` with `text` and the `current` page beside it, or
 /// `None` when the page is what the file renders.
 pub(crate) fn check(source: &str, text: &str, current: Option<&str>) -> Option<Finding> {
-    match rendered(source, text) {
+    match rendered(source, text, current) {
         Err(problem) => Some(invalid(source, &problem)),
         Ok(page) if current != Some(page.as_str()) => Some(Finding {
             path: page_of(source),
@@ -154,11 +157,17 @@ impl fmt::Display for Problem {
     }
 }
 
-/// The page that the YAML file at `source` with `text` renders, or the problem that stops it.
-fn rendered(source: &str, text: &str) -> Result<String, Problem> {
+/// The page that the YAML file at `source` with `text` renders, given the `current` page, or the
+/// problem that stops it.
+fn rendered(source: &str, text: &str, current: Option<&str>) -> Result<String, Problem> {
     let page = yaml::load(text).and_then(|document| Page::read(&document))?;
     let name = source.rsplit('/').next().unwrap_or(source);
-    Ok(page.render(name))
+    let coverage = if page.has_spec_coverage() {
+        current.and_then(coverage_block)
+    } else {
+        None
+    };
+    Ok(page.render(name, coverage))
 }
 
 /// What to do about a page that differs from what its YAML file at `source` renders.
@@ -167,6 +176,14 @@ fn stale_message(source: &str) -> String {
         "{} differs from what {source} renders. Make the change in {source} and run `cargo xtask pages`.",
         page_of(source)
     )
+}
+
+/// The text between the coverage markers of `page`, which `cargo xtask coverage` owns.
+fn coverage_block(page: &str) -> Option<&str> {
+    let marker = page.find(COVERAGE_START)? + COVERAGE_START.len();
+    let start = marker + page.get(marker..)?.find('\n')? + 1;
+    let end = start + page.get(start..)?.find(COVERAGE_END)?;
+    page.get(start..end)
 }
 
 /// The YAML file of each page under `root`, relative to it, in path order. A workspace without
@@ -231,11 +248,24 @@ mod tests {
     #[test]
     fn a_problem_in_the_yaml_file_names_the_line() {
         assert_eq!(
-            rendered("docs/services/graph/routes.yaml", "intro: []\n"),
+            rendered("docs/services/graph/routes.yaml", "intro: []\n", None),
             Err(Problem {
                 line: 1,
                 message: "`title` is missing".to_owned()
             })
+        );
+    }
+
+    #[test]
+    fn the_page_keeps_the_table_that_the_coverage_task_wrote() {
+        let source =
+            "title: Vault\nintro:\n  - spec_coverage: The table that cargo xtask coverage writes\n";
+        let current =
+            "# Old\n\n<!-- operations:start -->\n| Operation |\n<!-- operations:end -->\n";
+        let page = rendered("docs/services/vault/README.yaml", source, Some(current)).unwrap();
+        assert!(
+            page.ends_with("<!-- operations:start -->\n| Operation |\n<!-- operations:end -->\n"),
+            "{page}"
         );
     }
 

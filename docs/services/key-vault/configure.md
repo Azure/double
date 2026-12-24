@@ -1,14 +1,16 @@
 # Configure the Key Vault listener
 
+<!-- `cargo xtask pages` writes this page from configure.yaml. Edit configure.yaml and run the task. -->
+
 Import a synthetic tenant through [the shared tenant management API](../../management.md). Then configure the vault with `azure-double key vault configure --document vault.json --portal http://localhost:7400/ --output json`. The document has these fields:
 
-| Field | Value |
-| --- | --- |
-| `tenant` | The imported tenant's synthetic ID. |
-| `authority` | The test issuer's HTTP or HTTPS origin at `localhost` or `127.0.0.1`, with a trailing slash. Discovery and signing-key requests use IPv4 loopback. IPv6 origins such as `http://[::1]:7402/` are rejected at configuration time. |
-| `grants` | An object mapping user, service-principal object or direct-member group IDs, in any letter case, to arrays of `set`, `get`, `list`, `delete`, `recover`, `purge`, `backup` or `restore` permissions. |
-| `purgeProtection` | An optional Boolean that prevents purging deleted secrets while it is `true`. |
-| `vaultName` | The one vault name the instance serves. Under a wildcard Key Vault origin such as `https://*.vault.azure-double.localhost:7404`, it's required and takes the place of the `*`, so `contoso` serves `contoso.vault.azure-double.localhost`. It follows [Azure's vault naming rules](https://learn.microsoft.com/azure/azure-resource-manager/management/resource-name-rules#microsoftkeyvault): 3 to 24 letters, digits and hyphens that start with a letter, end with a letter or digit, and have no consecutive hyphens, in any case. Under a concrete origin the origin's host names the vault, so `vaultName` is optional and, when given, equals the host's first label, such as `localhost` for `https://localhost:7404`. A name whose host a [vault created through the Resource Manager](vaults.md) serves is refused with `400 InvalidInput`, and that vault keeps its endpoint. |
+| Field | Summary | Details |
+| --- | --- | --- |
+| `tenant` | The imported tenant's synthetic ID. | [Details](configure.yaml#L26) |
+| `authority` | The test issuer's local HTTP or HTTPS origin. | [Details](configure.yaml#L29) |
+| `grants` | Maps user, service principal or group IDs to secret permissions. | [Details](configure.yaml#L32) |
+| `purgeProtection` | Optional; prevents purging deleted secrets while `true`. | [Details](configure.yaml#L35) |
+| `vaultName` | The one vault name the instance serves; required under a wildcard origin. | [Details](configure.yaml#L38) |
 
 Key Vault has no per-vault time override: service time and token validation always follow the shared service clock, the same clock every other provider uses. Set the shared service clock to a Key Vault token's and a Graph token's expiration time (`exp`) or later with one `azure-double time set` command to make both Key Vault and [Microsoft Graph](https://learn.microsoft.com/graph/overview) reject them. The [service time test](../../../crates/azure-double/tests/key_vault_service_time.rs) checks it.
 
@@ -22,11 +24,11 @@ The provider reads the token's version from its `ver` claim and obtains discover
 
 `Azure.Security.KeyVault.Secrets` 4.12.0 and `azure-keyvault-secrets` 4.12.0 keep their default challenge-resource verification against a `vault.azure-double.localhost` origin. Against a vault named under a wildcard origin, `azure-keyvault-secrets` 4.12.0 keeps it too; that case isn't tested with the .NET client. Both clients accept a challenge only when the vault's host ends with a dot followed by the challenge resource's host:
 
-| Vault origin | Challenge resource | Default verification |
+| Vault origin | Summary | Details |
 | --- | --- | --- |
-| `https://vault.azure-double.localhost:7404` | `https://azure-double.localhost:7404` | Accepts the challenge |
-| `https://*.vault.azure-double.localhost:7404` with `vaultName` `contoso`, at `https://contoso.vault.azure-double.localhost:7404` | `https://vault.azure-double.localhost:7404`, the wildcard's host without its `*.` label | Accepts the challenge; tested with the Python client only |
-| `https://localhost:7404` or `https://127.0.0.1:7404` | `https://localhost` or `https://127.0.0.1` | Refuses the challenge |
+| `https://vault.azure-double.localhost:7404` | Challenge resource `https://azure-double.localhost:7404`; accepted. | [Details](configure.yaml#L52) |
+| `https://*.vault.azure-double.localhost:7404`, `vaultName` `contoso` | Challenge resource is the wildcard's host without `*.`; tested in Python only. | [Details](configure.yaml#L56) |
+| `https://localhost:7404` or `https://127.0.0.1:7404` | Challenge resource `https://localhost` or `https://127.0.0.1`; refused. | [Details](configure.yaml#L61) |
 
 To use the accepted form, start the listener with `--key-vault-origin https://vault.azure-double.localhost:7404` and a `--host-certificate` whose certificate covers `vault.azure-double.localhost`, and trust that certificate in the client. The client must connect that name to the loopback address. The acceptance tests supply a socket transport for this, as the [provider guide](README.md#point-a-client-at-the-emulator) describes. Whether a client's default transport resolves the name is platform-dependent and isn't tested. Under the default wildcard origin `https://*.vault.azure-double.localhost` with no `--host-certificate` for it, the listener presents a leaf from the installation root, so [trust the installation root](../../cli.md#manage-the-installation-root) and use the vault name in place of the `*`; the Python test `test_python_wildcard_vault_names` checks it with default verification. Any other wildcard, such as `https://*.keys.localhost`, and any wildcard you give a `--host-certificate`, presents that certificate instead, so trust its issuer, as [the host certificate instructions](../../start-azure-double.md#serve-a-listener-over-https) describe.
 

@@ -1,5 +1,7 @@
 # Vaults created through Resource Manager
 
+<!-- `cargo xtask pages` writes this page from vaults.yaml. Edit vaults.yaml and run the task. -->
+
 You can create a vault through Azure Double's local Resource Manager, the same way you'd create one in Azure. Each vault you create gets its own local endpoint in `properties.vaultUri`, such as `https://sample-vault.vault.azure-double.localhost:7404/`. Hand that address to a released `SecretClient` and it works with the vault's secrets on your machine. When you delete the vault, its endpoint stops serving it.
 
 Every vault endpoint is a name under `vault.azure-double.localhost`, on the Key Vault listener's scheme and port. Under [Azure Double's own cloud](../../start-azure-double.md#choose-the-addressing), it's a name under `vault.<suffix>` instead, such as `https://sample-vault.vault.team.localhost:7404/` with `--name-suffix team.localhost`. [RFC 6761, section 6.3](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) reserves names under `localhost` for the loopback address, so a client never reaches a real Azure host and you don't edit a hosts file. Your resolver has to apply that rule, though. On Linux, glibc's `myhostname` module does it when `/etc/nsswitch.conf` lists it, as in `hosts: files myhostname`. A minimal container image may not have that file at all. Windows and macOS have no such setting, so on them add a hosts-file line for each vault, such as `127.0.0.1 sample-vault.vault.azure-double.localhost`, in `%SystemRoot%\System32\drivers\etc\hosts` on Windows or `/etc/hosts` on macOS. If a client reports that it can't resolve the vault's name, check this setting first: [`azure-double status`](../../cli.md#check-readiness) reads this setting and the hosts file, without looking a name up, and when the vault names don't resolve to loopback, names the setting on Linux or the hosts-file line on Windows and macOS.
@@ -104,19 +106,19 @@ The vault's access policies decide which secret operations each caller may run, 
 
 A vault keeps only settings whose behavior Azure Double provides. A create or update that asks for anything else answers `400 BadRequest` with a message that names the property, and leaves the vault, its access policies and its secrets as they were.
 
-| Property | Accepted values |
-|---|---|
-| `tenantId` | The tenant that owns the subscription, in any letter case. The vault stores and reports the directory's spelling of the tenant ID. |
-| `sku` | Family `A` and name `standard` or `premium`. |
-| `accessPolicies` | Required on every create and update, as the published `VaultProperties` requires outside recovery: an array of at most 1,024 policies, the limit `VaultProperties` publishes, and `[]` for no policies. An omitted or `null` value, or a longer array, is refused. Policies without an `applicationId`. A policy with one grants a user only through that application (a compound identity), and a secret request here is checked by its caller's object ID alone, so it's refused. Every policy's `tenantId` must be the vault's tenant, and each `objectId` may appear in only one policy, as the published `AccessPolicyEntry` requires. A policy that breaks either rule is refused, even while `enableRbacAuthorization` is `true`. Object IDs are GUIDs, so two spellings that differ only in letter case name the same object, and a policy grants its object whichever case the directory uses. `permissions.secrets` may name `all`, `get`, `list`, `set`, `delete`, `backup`, `restore`, `recover` and `purge`, in any letter case, the values of the published `SecretPermissions` enum. A vault here serves only secrets, so `permissions.keys`, `permissions.certificates` and `permissions.storage` must be left out, `null` or an empty array. Any other entry is refused rather than stored, so the policy a `GET` returns grants exactly what the vault applies. Secret permissions apply while `enableRbacAuthorization` is `false`. |
-| `enableRbacAuthorization`, `enablePurgeProtection` | `true` or `false`, with purge protection as described below. |
-| `enableSoftDelete` | `true`. Every vault keeps deleted secrets. |
-| `softDeleteRetentionInDays` | `90`, the retention every vault uses. |
-| `enabledForDeployment`, `enabledForDiskEncryption`, `enabledForTemplateDeployment` | `false`. No other service reads a vault here. |
-| `createMode` | `default`. Azure Double keeps no deleted vaults to recover. |
-| `publicNetworkAccess` | `Enabled`. |
-| `networkAcls` | `defaultAction` `Allow`, with `ipRules` and `virtualNetworkRules` each left out, `null` or an empty array. Any `bypass` is accepted, because no rule applies. |
-| `vaultUri`, `provisioningState`, `privateEndpointConnections`, `hsmPoolResourceId` | Any. They're read-only: the vault reports its own `vaultUri` and `provisioningState` and leaves the others out. |
+| Property | Summary | Details |
+| --- | --- | --- |
+| `tenantId` | The subscription's tenant, in any letter case. | [Details](vaults.yaml#L123) |
+| `sku` | Family `A`, name `standard` or `premium`. | [Details](vaults.yaml#L126) |
+| `accessPolicies` | Required on every create and update. | [Details](vaults.yaml#L129) |
+| `enableRbacAuthorization`, `enablePurgeProtection` | `true` or `false`; purge protection can't be turned off. | [Details](vaults.yaml#L132) |
+| `enableSoftDelete` | `true`. | [Details](vaults.yaml#L135) |
+| `softDeleteRetentionInDays` | `90`. | [Details](vaults.yaml#L138) |
+| `enabledForDeployment`, `enabledForDiskEncryption`, `enabledForTemplateDeployment` | `false`. | [Details](vaults.yaml#L141) |
+| `createMode` | `default`. | [Details](vaults.yaml#L144) |
+| `publicNetworkAccess` | `Enabled`. | [Details](vaults.yaml#L147) |
+| `networkAcls` | `defaultAction` `Allow`, with no IP or virtual network rules. | [Details](vaults.yaml#L150) |
+| `vaultUri`, `provisioningState`, `privateEndpointConnections`, `hsmPoolResourceId` | Any; they're read-only. | [Details](vaults.yaml#L153) |
 
 Any other property is refused. A `null` value counts as leaving the property out. An update replaces the vault's resource and the access its secrets are served with in one step, so a secret request sees either the old settings or the new ones, never a mix, and concurrent updates apply in the order they land.
 
@@ -143,29 +145,29 @@ Requests to the listener's own origin, such as `https://localhost:7404/`, still 
 
 ## Answers and their sources
 
-Each answer below comes from a local test run. The Source column links the Microsoft page that describes it, or says Azure Double defines it where Microsoft documents no answer for that case.
+Each answer below comes from a local test run. Each row's details link the Microsoft page that describes the answer, or say Azure Double defines it where Microsoft documents no answer for that case.
 
-| Request | Answer | Source |
-|---|---|---|
-| `PUT` a new vault | `201` with the vault | [Vaults - Create Or Update](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/create-or-update), [specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json) |
-| `PUT` an existing vault | `200` with the vault | [Vaults - Create Or Update](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/create-or-update) |
-| `PUT` the vault in its final state | `201` or `200` at once, with no `Location` or `Azure-AsyncOperation` header | Defined by Azure Double. The specification marks the operation as long-running; Azure Double finishes it before answering. |
-| `PUT` a name another resource group or subscription holds | `409 VaultAlreadyExists` | Vault names are [globally unique](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftkeyvault); the code `VaultAlreadyExists` is from [Azure Key Vault error codes](https://learn.microsoft.com/en-us/azure/key-vault/general/common-error-codes). The status and message are defined by Azure Double. |
-| `PUT` a name whose endpoint would be the Key Vault listener's own host, or the configured vault's host | `409 VaultAlreadyExists`, no vault is created, and the configured vault keeps its endpoint | The code is from [Azure Key Vault error codes](https://learn.microsoft.com/en-us/azure/key-vault/general/common-error-codes). The case is defined by Azure Double: Azure has no listener host or configured vault. |
-| `PUT` a vault whose endpoint the Key Vault listener can't serve: the listener shares its port with another host under concrete names, or its wildcard origin isn't for `vault.azure-double.localhost` | `400 BadRequest` naming the endpoint, and no vault is created | Defined by Azure Double. Azure has no such listener. |
-| `PUT` a name that breaks the naming rules | `400 BadRequest` | [Resource name rules](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftkeyvault). The message is defined by Azure Double. |
-| `PUT` without `location`, `properties.tenantId` or `properties.sku`, or with a tenant other than the subscription's | `400 BadRequest` | Required properties from the [specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json). The tenant check and messages are defined by Azure Double. |
-| `PUT` with `enablePurgeProtection` set to `false` for a vault that has it on | `400 BadRequest`, and the vault is unchanged | The [specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json) and [Key Vault recovery management](https://learn.microsoft.com/en-us/azure/key-vault/general/key-vault-recovery) say the setting can't be turned off. The code and message are defined by Azure Double. |
-| `PUT` with a setting from [Settings a vault accepts](#settings-a-vault-accepts) at a value it doesn't accept, or any other property | `400 BadRequest` naming the property, and the vault is unchanged | Defined by Azure Double. Azure honors these settings; Azure Double refuses them rather than report a setting it ignores. |
-| `GET` a vault | `200` with the vault | [Vaults - Get](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/get) |
-| `GET` a vault that doesn't exist | `404 ResourceNotFound` | [Resolve resource not found errors](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/error-not-found) |
-| `DELETE` a vault | `200`, empty body | [Vaults - Delete](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/delete) |
-| `DELETE` a vault that doesn't exist | `204`, empty body | [Vaults - Delete](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/delete) |
-| Any vault request without a valid Resource Manager token | `401 InvalidAuthenticationToken` | Defined by Azure Double. Azure Double sends no `WWW-Authenticate` header here. |
-| Any vault request with a missing, repeated or other api-version | `400 UnsupportedApiVersion` | Defined by Azure Double, as for the [metadata route](../arm/README.md#what-the-cli-discovers). |
-| Any vault request for a subscription outside the token's tenant | `404 SubscriptionNotFound` | [Common deployment errors](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/common-deployment-errors) |
-| A secret request to a vault endpoint without a token | `401` with the challenge shown above | [Key Vault authentication](https://learn.microsoft.com/en-us/azure/key-vault/general/authentication-requests-and-responses) |
-| A request to a name under `vault.azure-double.localhost` that no vault holds, under a concrete listener origin | `421 Misdirected Request`, plain text naming the host | [RFC 9110, section 15.5.20](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20). The body is defined by Azure Double. |
+| Request | Summary | Details |
+| --- | --- | --- |
+| `PUT` a new vault | `201` with the vault. | [Details](vaults.yaml#L178) |
+| `PUT` an existing vault | `200` with the vault. | [Details](vaults.yaml#L182) |
+| `PUT` the vault in its final state | `201` or `200` at once, with no long-running operation. | [Details](vaults.yaml#L186) |
+| `PUT` a name another resource group or subscription holds | `409 VaultAlreadyExists`: the name is taken. | [Details](vaults.yaml#L190) |
+| `PUT` a name whose endpoint is a listener's own or configured vault host | `409 VaultAlreadyExists`: the endpoint would take a listener's host. | [Details](vaults.yaml#L194) |
+| `PUT` a vault whose endpoint the Key Vault listener can't serve | `400 BadRequest`: the listener can't serve the endpoint. | [Details](vaults.yaml#L199) |
+| `PUT` a name that breaks the naming rules | `400 BadRequest`: the name breaks the naming rules. | [Details](vaults.yaml#L204) |
+| `PUT` without a required property, or with another tenant | `400 BadRequest`: a required property is missing, or the tenant is wrong. | [Details](vaults.yaml#L208) |
+| `PUT` with `enablePurgeProtection` set to `false` for a vault that has it on | `400 BadRequest`: purge protection can't be turned off. | [Details](vaults.yaml#L213) |
+| `PUT` with a setting at a value it doesn't accept, or any other property | `400 BadRequest`, naming the property. | [Details](vaults.yaml#L217) |
+| `GET` a vault | `200` with the vault. | [Details](vaults.yaml#L222) |
+| `GET` a vault that doesn't exist | `404 ResourceNotFound`. | [Details](vaults.yaml#L226) |
+| `DELETE` a vault | `200`: deletes the vault. | [Details](vaults.yaml#L230) |
+| `DELETE` a vault that doesn't exist | `204`, with nothing to delete. | [Details](vaults.yaml#L234) |
+| Any vault request without a valid Resource Manager token | `401 InvalidAuthenticationToken`. | [Details](vaults.yaml#L238) |
+| Any vault request with a missing, repeated or other api-version | `400 UnsupportedApiVersion`. | [Details](vaults.yaml#L242) |
+| Any vault request for a subscription outside the token's tenant | `404 SubscriptionNotFound`: the subscription is outside the token's tenant. | [Details](vaults.yaml#L246) |
+| A secret request to a vault endpoint without a token | `401` with the challenge for a token. | [Details](vaults.yaml#L250) |
+| A request to a name under `vault.azure-double.localhost` that no vault holds | `421 Misdirected Request`: no vault holds the name, under a concrete origin. | [Details](vaults.yaml#L254) |
 
 The [HTTP tests](../../../crates/azure-double/tests/key_vault_endpoint.rs) start Azure Double and check these answers. The [released-client check](../../../tests/acceptance/key-vault-endpoint/README.md) creates, reads and deletes a vault with `Azure.ResourceManager.KeyVault` 1.5.0 and sets and reads a secret at its endpoint with `Azure.Security.KeyVault.Secrets` 4.12.0. Azure.Identity 1.21.0 with default options sent 4 instance-discovery requests to login.microsoftonline.com; in the offline test container they failed and the credential then used the local authority.
 
