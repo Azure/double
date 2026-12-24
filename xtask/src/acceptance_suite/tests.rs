@@ -50,8 +50,8 @@ const NOT_IN_CI: &[(&str, &str)] = &[(
 
 #[test]
 fn continuous_integration_runs_every_suite_that_is_not_waiting() {
-    let text = fs::read_to_string(workspace_root().join(".github/workflows/ci.yml"))
-        .expect("the CI workflow");
+    let text = fs::read_to_string(workspace_root().join(".github/workflows/ci-acceptance.yml"))
+        .expect("the acceptance workflow");
     let workflow = YamlLoader::load_from_str(&text).expect("valid YAML");
     let run: BTreeSet<String> =
         workflow[0]["jobs"]["acceptance-suites"]["strategy"]["matrix"]["entry"]
