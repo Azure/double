@@ -32,7 +32,8 @@ const STATE: &str = "reserved + &=?/%";
 const CHALLENGE: &str = r#"{"access_token":{"acrs":{"essential":true,"value":"c25"}}}"#;
 /// The authority's refusal of an authorization request for a flow it doesn't implement.
 const UNSUPPORTED_REQUEST: &str = "Use the code flow with S256 and query or form_post. The claims \
-    parameter may only declare client capabilities.";
+    parameter may only declare client capabilities and request ID token claims as null, {} or \
+    {\"essential\":false}.";
 /// The authority's refusal of a sign-in whose scopes no imported delegated grant covers.
 const NO_GRANT: &str = "The delegated grant is not imported. Import consent for this resource.";
 /// An application whose only registered redirect URI would run script instead of reaching it.
@@ -1344,6 +1345,168 @@ fn client_capability_declarations_are_accepted_and_claims_challenges_refused() {
     let challenged_sign_in = signed_in(challenged);
     assert_eq!(
         returned(&challenged_sign_in, "claims challenge"),
+        refusal("unsupported_operation", UNSUPPORTED_REQUEST, Some(STATE))
+    );
+}
+
+/// `@azure/msal-common` 16.18.1, the library under MSAL for Node.js, adds an `id_token` member to
+/// each `claims` parameter it sends. The member requests `signin_state`, `login_hint` and
+/// `tenant_region_sub_scope` with `{"essential":false}`, next to the capabilities Azure Identity
+/// declares for continuous access evaluation. [OpenID Connect Core section 5.5.1][voluntary] calls
+/// a claim requested that way voluntary, and the authority may leave it out, so the authority
+/// accepts the object. A claim requested as essential still returns an explicit refusal.
+///
+/// [voluntary]: https://openid.net/specs/openid-connect-core-1_0.html#IndividualClaimsRequests
+#[test]
+fn voluntary_identity_token_claims_are_accepted_and_essential_ones_refused() {
+    let server = Server::start();
+    let voluntary = concat!(
+        r#"{"id_token":{"signin_state":{"essential":false},"login_hint":{"essential":false},"#,
+        r#""tenant_region_sub_scope":{"essential":false}},"#,
+        r#""access_token":{"xms_cc":{"values":["cp1"]}}}"#
+    );
+    let essential =
+        r#"{"id_token":{"acr":{"essential":true}},"access_token":{"xms_cc":{"values":["cp1"]}}}"#;
+    let application = |claims: &str| {
+        server.token(
+            TENANT,
+            &[
+                ("grant_type", "client_credentials"),
+                ("client_id", CLIENT),
+                ("client_secret", &server.secret),
+                ("scope", "api://synthetic/.default"),
+                ("claims", claims),
+            ],
+        )
+    };
+    let issued = application(voluntary);
+    assert_eq!(issued.status, 200, "{}", issued.body);
+    let claims = server.signed(
+        issued.json()["access_token"].as_str().expect("access"),
+        &server.discovery(&format!("/{TENANT}/v2.0/.well-known/openid-configuration")),
+    );
+    assert_eq!(claims["azp"], CLIENT);
+    let refused = application(essential);
+    assert_eq!(refused.status, 400, "{}", refused.body);
+    assert_eq!(refused.json()["error"], "unsupported_operation");
+    no_tokens(&refused.json());
+
+    let signed_in = |claims: &str| {
+        let path = format!(
+            "{}&{}",
+            Server::authorize(TENANT, &format!("openid {SCOPE}"), CALLBACK),
+            form(&[("claims", claims)])
+        );
+        let page = send(&server.authority, "GET", &path, "", &[]);
+        if page.status != 200 {
+            return page;
+        }
+        let body = form(&[
+            ("username", &format!("member@{TENANT}.example")),
+            ("password", &server.password),
+        ]);
+        send(&server.authority, "POST", &path, &body, &[])
+    };
+    let callback = signed_in(voluntary);
+    assert_eq!(callback.status, 302, "{}", callback.body);
+    let code = parameter(callback.header("location").expect("callback"), "code");
+    let redeemed = server.token(
+        TENANT,
+        &[
+            ("grant_type", "authorization_code"),
+            ("client_id", CLIENT),
+            ("client_secret", &server.secret),
+            ("redirect_uri", CALLBACK),
+            ("code", &code),
+            ("code_verifier", VERIFIER),
+            ("claims", voluntary),
+        ],
+    );
+    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
+    let identity = server.verify(
+        redeemed.json()["id_token"].as_str().expect("identity"),
+        TENANT,
+        CLIENT,
+        Some("request-specific-nonce"),
+    );
+    for claim in ["signin_state", "login_hint", "tenant_region_sub_scope"] {
+        assert_eq!(identity.get(claim), None, "{identity}");
+    }
+    let essential_sign_in = signed_in(essential);
+    assert_eq!(
+        returned(&essential_sign_in, "essential ID token claim"),
+        refusal("unsupported_operation", UNSUPPORTED_REQUEST, Some(STATE))
+    );
+}
+
+/// [OpenID Connect Core section 5.5.1][voluntary] lets a request name an ID token claim as `null`,
+/// as `{}`, or as `{"essential":false}`. Each is a voluntary claim with no value constraint, which
+/// the authority may leave out of the token, so the authority accepts each. It refuses an essential
+/// claim, a claim that asks for a `value` or `values`, and a request that mixes a voluntary claim
+/// with an essential one, and the refusal names the forms it accepts.
+///
+/// [voluntary]: https://openid.net/specs/openid-connect-core-1_0.html#IndividualClaimsRequests
+#[test]
+fn identity_token_claims_are_accepted_in_each_voluntary_form_and_refused_otherwise() {
+    const ACCEPTED: &str = "The claims parameter may only declare client capabilities and request \
+                            ID token claims as null, {} or {\"essential\":false}.";
+    let server = Server::start();
+    let token = |id_token: &str| {
+        let claims = format!(
+            r#"{{"id_token":{id_token},"access_token":{{"xms_cc":{{"values":["cp1"]}}}}}}"#
+        );
+        server.token(
+            TENANT,
+            &[
+                ("grant_type", "client_credentials"),
+                ("client_id", CLIENT),
+                ("client_secret", &server.secret),
+                ("scope", "api://synthetic/.default"),
+                ("claims", &claims),
+            ],
+        )
+    };
+    let refused: Vec<String> = [
+        r#"{"auth_time":null}"#,
+        r#"{"auth_time":{}}"#,
+        r#"{"auth_time":{"essential":false}}"#,
+    ]
+    .into_iter()
+    .filter_map(|id_token| {
+        let response = token(id_token);
+        (response.status != 200)
+            .then(|| format!("{id_token}: {} {}", response.status, response.body))
+    })
+    .collect();
+    assert_eq!(
+        refused,
+        Vec::<String>::new(),
+        "each voluntary form is accepted"
+    );
+
+    for id_token in [
+        r#"{"acr":{"essential":true}}"#,
+        r#"{"sub":{"value":"248289761001"}}"#,
+        r#"{"acr":{"values":["urn:mace:incommon:iap:silver"]}}"#,
+        r#"{"sub":{"essential":false,"value":"248289761001"}}"#,
+        r#"{"auth_time":null,"acr":{"essential":true}}"#,
+    ] {
+        let response = token(id_token);
+        assert_eq!(response.status, 400, "{id_token}: {}", response.body);
+        let body = response.json();
+        assert_eq!(body["error"], "unsupported_operation", "{id_token}");
+        assert_eq!(body["error_description"], ACCEPTED, "{id_token}");
+        no_tokens(&body);
+    }
+
+    let path = format!(
+        "{}&{}",
+        Server::authorize(TENANT, &format!("openid {SCOPE}"), CALLBACK),
+        form(&[("claims", r#"{"id_token":{"acr":{"essential":true}}}"#)])
+    );
+    let page = send(&server.authority, "GET", &path, "", &[]);
+    assert_eq!(
+        returned(&page, "essential ID token claim"),
         refusal("unsupported_operation", UNSUPPORTED_REQUEST, Some(STATE))
     );
 }
