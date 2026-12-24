@@ -349,3 +349,25 @@ fn pages_refuses_a_second_yaml_file_for_a_readme() {
         text(&output)
     );
 }
+
+#[test]
+fn pages_needs_a_behavior_for_each_azure_devops_route() {
+    let scratch = Scratch::new("behavior");
+    let entry = "operations:\n  reads:\n    heading: Route\n    items:\n      - method: GET\n        path: /w\n        summary: Lists.\n";
+    let page = "# Page\n\n<!-- table:reads:start -->\n<!-- table:reads:end -->\n";
+    for service in ["azure-devops", "widgets"] {
+        let folder = scratch.dir.join("docs/services").join(service);
+        fs::create_dir_all(&folder).expect("the service folder is created");
+        fs::write(folder.join("routes.yaml"), entry).expect("the YAML is written");
+        fs::write(folder.join("routes.md"), page).expect("the page is written");
+    }
+
+    let output = scratch.pages(&[]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    let out = text(&output);
+    assert!(
+        out.contains("docs/services/azure-devops/routes.yaml:5: an Azure DevOps operation needs a `behavior`."),
+        "{out}"
+    );
+    assert!(!out.contains("docs/services/widgets/"), "{out}");
+}

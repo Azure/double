@@ -297,6 +297,39 @@ impl fmt::Display for Problem {
     }
 }
 
+/// The folder whose pages say how each operation behaves. Another service's table may give that in
+/// the columns of its `contract` instead.
+const BEHAVIOR_REQUIRED: &str = "docs/services/azure-devops/";
+
+/// Refuses an entry of `document`'s operations tables that has no `behavior`.
+fn behaviors(document: &yaml::Node) -> Result<(), Problem> {
+    fn value<'a>(node: &'a yaml::Node, name: &str) -> Option<&'a yaml::Node> {
+        let yaml::Value::Map(entries) = &node.value else {
+            return None;
+        };
+        entries
+            .iter()
+            .find(|(key, _)| key.text() == Some(name))
+            .map(|(_, value)| value)
+    }
+    let Some(yaml::Value::Map(tables)) = value(document, "operations").map(|node| &node.value)
+    else {
+        return Ok(());
+    };
+    for (_, table) in tables {
+        let Some(yaml::Value::List(items)) = value(table, "items").map(|node| &node.value) else {
+            continue;
+        };
+        if let Some(item) = items.iter().find(|item| value(item, "behavior").is_none()) {
+            return Err(Problem {
+                line: item.line,
+                message: "an Azure DevOps operation needs a `behavior`".to_owned(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// The `current` page with the tables of the YAML file at `source` with `text`, or what stops the
 /// task from writing them.
 fn rendered(source: &str, text: &str, current: Option<&str>) -> Result<String, Finding> {
@@ -312,7 +345,12 @@ fn rendered(source: &str, text: &str, current: Option<&str>) -> Result<String, F
         });
     }
     let tables = yaml::load(text)
-        .and_then(|document| Tables::read(&document))
+        .and_then(|document| {
+            if source.starts_with(BEHAVIOR_REQUIRED) {
+                behaviors(&document)?;
+            }
+            Tables::read(&document)
+        })
         .map_err(|problem| invalid(source, &problem))?;
     let target = page_of(source);
     let Some(current) = current else {
