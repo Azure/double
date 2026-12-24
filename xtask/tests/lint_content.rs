@@ -1749,3 +1749,52 @@ fn the_cloud_name_rule_reads_a_module_that_a_root_outside_src_loads() {
         assert!(output.contains(&cloud_finding(&file)), "{file}: {output}");
     }
 }
+
+/// Production modules can leave `src` and come back. The library loads `helpers.rs` outside
+/// `src`, which loads `src/support.rs`, and the build script loads `src/mid.rs`, which loads
+/// `tools/far.rs`, which loads `src/deep.rs`. A test-only declaration of each file in `src` doesn't
+/// hide a host in it, because production compiles it too.
+#[test]
+fn the_cloud_name_rule_follows_production_modules_across_src() {
+    let scratch = Scratch::new("cloud-across-src");
+    let package = |name: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+    };
+    scratch.stage("crates/a/Cargo.toml", &package("a"));
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[path = \"../helpers.rs\"]\nmod helpers;\n",
+    );
+    scratch.stage(
+        "crates/a/helpers.rs",
+        "#[path = \"src/support.rs\"]\nmod support;\n",
+    );
+    scratch.stage(
+        "crates/a/build.rs",
+        "#[cfg(test)]\n#[path = \"src/support.rs\"]\nmod support;\n\nfn main() {}\n",
+    );
+    scratch.stage("crates/a/src/support.rs", PUBLIC_HOST);
+    scratch.stage("crates/b/Cargo.toml", &package("b"));
+    scratch.stage(
+        "crates/b/build.rs",
+        "#[path = \"src/mid.rs\"]\nmod mid;\n\nfn main() {}\n",
+    );
+    scratch.stage(
+        "crates/b/src/mid.rs",
+        "#[path = \"../tools/far.rs\"]\nmod far;\n",
+    );
+    scratch.stage(
+        "crates/b/tools/far.rs",
+        "#[path = \"../src/deep.rs\"]\nmod deep;\n",
+    );
+    scratch.stage("crates/b/src/lib.rs", "#[cfg(test)]\nmod deep;\n");
+    scratch.stage("crates/b/src/deep.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for file in ["crates/a/src/support.rs", "crates/b/src/deep.rs"] {
+        assert!(output.contains(&cloud_finding(file)), "{file}: {output}");
+    }
+}
