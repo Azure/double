@@ -119,7 +119,7 @@
         },
         "implementation": {
           "result": "passed",
-          "artifact": "runs/app-configuration/client-view/appconfig-set-get.json"
+          "artifact": "runs/app-configuration/client-view/client-tests.json"
         },
         "reference": null,
         "comparison": null,
@@ -154,7 +154,7 @@
         },
         "implementation": {
           "result": "passed",
-          "artifact": "runs/app-configuration/client-view/appconfig-list.json"
+          "artifact": "runs/app-configuration/client-view/client-tests.json"
         },
         "reference": null,
         "comparison": null,
@@ -189,7 +189,7 @@
         },
         "implementation": {
           "result": "passed",
-          "artifact": "runs/app-configuration/client-view/appconfig-delete.json"
+          "artifact": "runs/app-configuration/client-view/client-tests.json"
         },
         "reference": null,
         "comparison": null,

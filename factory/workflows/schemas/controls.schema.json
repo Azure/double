@@ -3,7 +3,8 @@
   "title": "The command group that calls an official implementation's controls",
   "type": "object",
   "additionalProperties": false,
-  "required": ["service", "command_group", "digest", "commands", "omitted", "telemetry_off", "files"],
+  "required": ["service", "command_group", "digest", "suite", "commands", "omitted", "telemetry_off", "files"],
+  "x-required-from-contract": { "31": ["suite"] },
   "properties": {
     "service": { "$ref": "common.schema.json#/$defs/text" },
     "command_group": {
@@ -15,7 +16,7 @@
       "$ref": "package.schema.json#/$defs/digest"
     },
     "suite": {
-      "description": "The acceptance suite, a path relative to the repository with no `..` part, whose released clients and required scenarios `prompts --run-client-tests` runs against the pinned image.",
+      "description": "The acceptance suite, a path relative to the repository with no `..` part, whose released clients and required scenarios the run-client-tests step runs against the pinned image with `prompts --run-client-tests`. Required from contract 31.",
       "$ref": "common.schema.json#/$defs/text"
     },
     "commands": {

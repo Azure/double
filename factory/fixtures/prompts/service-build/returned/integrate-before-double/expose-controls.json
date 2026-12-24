@@ -2,6 +2,7 @@
   "service": "Azure Resource Manager resource groups",
   "command_group": "resource-groups",
   "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "suite": "tests/acceptance/resource-groups/official.toml",
   "commands": [
     {
       "command": "status",
@@ -19,6 +20,7 @@
   "files": [
     "crates/azure-double-resources/src/emulator.rs",
     "crates/azure-double-resources/tests/emulator.rs",
-    "docs/services/resource-groups/README.md"
+    "docs/services/resource-groups/README.md",
+    "tests/acceptance/resource-groups/official.toml"
   ]
 }

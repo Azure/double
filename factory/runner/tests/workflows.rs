@@ -458,11 +458,17 @@ const DOUBLE_BUILD: [&str; 10] = [
 ];
 
 /// Each step of the official integration that call step `call` runs, by its path, and then
-/// the call step, in the order the run passes them.
+/// the call step, in the order the run passes them: the `run-client-tests` command runs between
+/// expose-controls and the client test.
 fn official_visits(call: &str) -> Vec<String> {
     official_steps(call)
         .into_iter()
-        .map(|(path, _)| path)
+        .flat_map(|(path, _)| {
+            let command = path
+                .ends_with("/expose-controls")
+                .then(|| format!("{call}/run-client-tests"));
+            [Some(path), command].into_iter().flatten()
+        })
         .chain([call.to_owned()])
         .collect()
 }
@@ -539,6 +545,7 @@ fn called_repair_loop_stops_at_its_attempt_limit() {
             .count()
     };
     assert_eq!(tried("integrate-before-double/expose-controls"), 3);
+    assert_eq!(tried("integrate-before-double/run-client-tests"), 3);
     assert_eq!(tried("integrate-before-double/test-client-view"), 3);
     assert_eq!(tried("integrate-before-double"), 0);
     assert_eq!(tried("discover-behavior"), 0);

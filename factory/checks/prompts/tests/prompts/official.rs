@@ -3,7 +3,8 @@
 //! 1.7.1.
 use crate::{
     late::{BEFORE, DURING, STARTED, retain},
-    support::{Checked, ROUTING, Tree, checked, repo},
+    stand_in,
+    support::{CLIENT_RUN, Checked, ROUTING, Tree, checked, repo},
     walk::build_runner,
 };
 use serde_json::{Map, Value, json};
@@ -48,11 +49,13 @@ fn fixture(name: &str) -> Value {
 fn inputs_of(step: &str) -> &'static [&'static str] {
     match step {
         "select-package" => &["select-scope", "package-decisions"],
-        "expose-controls" => &["select-package"],
+        "expose-controls" => &["select-scope", "select-package"],
+        "run-client-tests" => &["select-scope", "select-package", "expose-controls"],
         "test-client-view" => &[
             "select-scope",
             "select-package",
             "expose-controls",
+            "run-client-tests",
             "test-decisions",
         ],
         "return-result" => &[
@@ -84,7 +87,7 @@ fn check_at(
 }
 
 /// Checks the output at `output` as `step`'s output under `contract`, with `inputs` replacing
-/// the step's fixture inputs.
+/// the step's fixture inputs. An input given as `null` is left out.
 fn check_file(
     tree: &Tree,
     contract: &str,
@@ -103,6 +106,9 @@ fn check_file(
             .iter()
             .find(|(given, _)| given == name)
             .map_or_else(|| fixture(name), |(_, value)| (*value).clone());
+        if value.is_null() {
+            continue;
+        }
         let path = tree.write(&format!("input-{name}"), &value);
         args.extend(["--input".to_owned(), (*name).to_owned()]);
         args.push(path.display().to_string());
@@ -162,12 +168,14 @@ pub(crate) fn official_integration_workflow_is_valid() {
     assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
     assert_eq!(
         out.stdout,
-        "workflow `official-integration` is valid: 4 steps\n"
+        "workflow `official-integration` is valid: 5 steps\n"
     );
 }
 
 /// The runner runs the workflow to completion with the stand-in dispatch program answering
-/// each step with its passing fixture. Each work order carries the step's rendered prompt,
+/// each agent step with its passing fixture, and the `run-client-tests` command running the
+/// stand-in `acceptance`, which reports the client test fixture's scenarios. The command step
+/// takes no work order. Each work order carries the step's rendered prompt,
 /// which names the retained file of every input the order lists and leaves no `{input:`
 /// placeholder, so a missing template or an unresolved input fails here.
 pub(crate) fn runner_dispatches_each_step_with_its_prompt() {
@@ -178,6 +186,11 @@ pub(crate) fn runner_dispatches_each_step_with_its_prompt() {
         "return-result",
     ];
     let tree = tree("official-run");
+    stand_in::install_acceptance(&tree);
+    let suite = tree.work().join(SUITE).with_extension("toml.stand-in.json");
+    fs::create_dir_all(suite.parent().unwrap()).unwrap();
+    let script = json!({ "exit": 0, "report": fixture("run-client-tests") });
+    fs::write(suite, script.to_string()).unwrap();
     let prompts = "factory/prompts/official-integration";
     fs::create_dir_all(tree.work().join(prompts)).unwrap();
     for entry in fs::read_dir(repo().join(prompts)).unwrap() {
@@ -930,6 +943,9 @@ pub(crate) fn official_limitation_rules_keep_their_contract() {
 /// The run that retains the client test, which the service build's call step runs inside it.
 const RUN: &str = "runs/oi";
 
+/// The suite the controls fixture names, relative to the service worktree.
+const SUITE: &str = "tests/acceptance/app-configuration/suite.toml";
+
 /// Where run `oi` keeps the client test's output and the prompt of the attempt that wrote it.
 const VIEW_OUTPUT: &str = "runs/oi/steps/integrate-before-double/test-client-view/1";
 const VIEW_PROMPT: &str = "runs/oi/dispatch/integrate-before-double/test-client-view/1/prompt.md";
@@ -979,7 +995,7 @@ pub(crate) fn client_view_citing_no_run_is_named() {
     let tree = tree("client-hollow");
     check_view_in_run(&tree, &fixture("test-client-view"), &view_pending()).names(
         "test-client-view: client-file-missing: appconfig-set-get: \
-         runs/app-configuration/client-view/appconfig-set-get.json",
+         runs/app-configuration/client-view/client-tests.json",
     );
 
     // A file another run wrote is not this run's client output.
@@ -1097,4 +1113,258 @@ pub(crate) fn image_is_a_registry_reference() {
             checked.passes("expose-controls");
         }
     }
+}
+
+/// Where run `oi` keeps the report its `run-client-tests` step kept, which a client test cites.
+const KEPT: &str = "runs/oi/client-view/client-tests.json";
+
+/// Where run `oi` keeps the output of its `run-client-tests` step.
+const TESTS_OUTPUT: &str = "runs/oi/steps/integrate-before-double/run-client-tests/1";
+
+/// The client test fixture with each scenario citing the report run `oi` kept.
+fn cites_report() -> Value {
+    let mut view = fixture("test-client-view");
+    for scenario in view["scenarios"].as_array_mut().unwrap() {
+        scenario["artifact"] = json!(KEPT);
+    }
+    view
+}
+
+/// Checks `view` as the runner does in run `oi` under `contract`, the client tests having kept
+/// `kept` before the attempt began, when given, and returned `report`.
+fn check_view_kept(
+    tree: &Tree,
+    contract: &str,
+    view: &Value,
+    kept: Option<&Value>,
+    report: &Value,
+) -> Checked {
+    retain(
+        tree,
+        "runs/oi/record/1.json",
+        &view_pending().to_string(),
+        STARTED,
+    );
+    retain(tree, VIEW_PROMPT, "Test what the client sees", STARTED);
+    let path = tree.root.join("state").join(KEPT);
+    match kept {
+        Some(kept) => retain(tree, KEPT, &kept.to_string(), BEFORE),
+        None if path.exists() => fs::remove_file(path).unwrap(),
+        None => {}
+    }
+    retain(tree, VIEW_OUTPUT, &view.to_string(), DURING);
+    let output = tree.root.join("state").join(VIEW_OUTPUT);
+    let given = [("run-client-tests", report)];
+    check_file(tree, contract, "test-client-view", &output, &given)
+}
+
+/// Checks `report` as run `oi`'s `run-client-tests` output under the client-run contract, with
+/// `kept` the report the command kept, when given, and `inputs` replacing the fixture inputs.
+fn check_tests_kept(
+    tree: &Tree,
+    report: &Value,
+    kept: Option<&Value>,
+    inputs: &[(&str, &Value)],
+) -> Checked {
+    retain(tree, "runs/oi/record/1.json", r#"{"results":[]}"#, STARTED);
+    let path = tree.root.join("state").join(KEPT);
+    match kept {
+        Some(kept) => retain(tree, KEPT, &kept.to_string(), DURING),
+        None if path.exists() => fs::remove_file(path).unwrap(),
+        None => {}
+    }
+    retain(tree, TESTS_OUTPUT, &report.to_string(), DURING);
+    let output = tree.root.join("state").join(TESTS_OUTPUT);
+    check_file(tree, CLIENT_RUN, "run-client-tests", &output, inputs)
+}
+
+/// The report the client tests returned passes `run-client-tests`' check when it names the
+/// pinned image by digest, a client runner reported a scenario in a run with an ID, the suite's
+/// clients include the scope's released client at its version, and the run keeps the same report.
+pub(crate) fn client_tests_report_passes_its_step() {
+    let tree = tree("client-tests-step");
+    let report = fixture("run-client-tests");
+    check_at(&tree, CLIENT_RUN, "run-client-tests", &report, &[]).passes("run-client-tests");
+    check_tests_kept(&tree, &report, Some(&report), &[]).passes("run-client-tests");
+
+    let mut moved = report.clone();
+    moved["product"] = json!(format!(
+        "mcr.microsoft.com/azure-app-configuration/app-configuration-emulator@sha256:{}",
+        "f".repeat(64)
+    ));
+    check_tests_kept(&tree, &moved, Some(&moved), &[])
+        .names("run-client-tests: product-mismatch: ");
+    let mut no_runner = report.clone();
+    for scenario in no_runner["scenarios"].as_array_mut().unwrap() {
+        scenario.as_object_mut().unwrap().remove("runner");
+    }
+    check_tests_kept(&tree, &no_runner, Some(&no_runner), &[])
+        .names("run-client-tests: client-run-missing: ");
+    let mut other = report.clone();
+    for scenario in other["scenarios"].as_array_mut().unwrap() {
+        scenario["runner"]["versions"]["azure-appconfiguration"] = json!("1.6.0");
+    }
+    check_tests_kept(&tree, &other, Some(&other), &[])
+        .names("run-client-tests: client-untested: azure-appconfiguration 1.7.1");
+    check_tests_kept(&tree, &report, None, &[])
+        .names(&format!("run-client-tests: client-report-missing: {KEPT}"));
+    check_tests_kept(&tree, &report, Some(&other), &[])
+        .names(&format!("run-client-tests: client-report-changed: {KEPT}"));
+}
+
+/// From the client-run contract a client test classifies the report run-client-tests kept: each
+/// scenario cites it and has the report's outcome, whether the attempt is pending or the run
+/// keeps its result, and the kept report is the one the step returned. A report written before
+/// the client test began is its input, not stale evidence.
+pub(crate) fn client_view_classifies_the_kept_report() {
+    let tree = tree("client-view-kept");
+    let report = fixture("run-client-tests");
+    let view = cites_report();
+    check_view_kept(&tree, CLIENT_RUN, &view, Some(&report), &report).passes("test-client-view");
+    retain(
+        &tree,
+        "runs/oi/record/1.json",
+        &view_recorded().to_string(),
+        STARTED,
+    );
+    let output = tree.root.join("state").join(VIEW_OUTPUT);
+    let given = [("run-client-tests", &report)];
+    check_file(&tree, CLIENT_RUN, "test-client-view", &output, &given).passes("test-client-view");
+
+    check_view_kept(&tree, CLIENT_RUN, &view, None, &report)
+        .names(&format!("test-client-view: client-report-missing: {KEPT}"));
+    let mut changed = report.clone();
+    changed["scenarios"][0]["outcome"] = json!("failed");
+    check_view_kept(&tree, CLIENT_RUN, &view, Some(&changed), &report)
+        .names(&format!("test-client-view: client-report-changed: {KEPT}"));
+    check_view_kept(&tree, CLIENT_RUN, &view, Some(&report), &Value::Null)
+        .names("test-client-view: input-missing: run-client-tests");
+}
+
+/// A client test's outcome is the report's: a scenario it reports differently, one the report
+/// lacks, and one the report marks missing all fail.
+pub(crate) fn client_view_outcomes_follow_the_report() {
+    let tree = tree("client-view-outcomes");
+    let view = cites_report();
+    let mut failed = fixture("run-client-tests");
+    failed["scenarios"][1]["outcome"] = json!("failed");
+    check_view_kept(&tree, CLIENT_RUN, &view, Some(&failed), &failed).names(
+        "test-client-view: client-outcome-mismatch: appconfig-list: passed, but the client \
+         tests report failed",
+    );
+    let mut lacking = fixture("run-client-tests");
+    lacking["scenarios"].as_array_mut().unwrap().remove(2);
+    check_view_kept(&tree, CLIENT_RUN, &view, Some(&lacking), &lacking)
+        .names("test-client-view: client-scenario-unreported: appconfig-delete");
+    let mut missing = fixture("run-client-tests");
+    missing["scenarios"][2]["outcome"] = json!("missing");
+    check_view_kept(&tree, CLIENT_RUN, &view, Some(&missing), &missing)
+        .names("test-client-view: client-scenario-unreported: appconfig-delete");
+}
+
+/// Under the client-run contract each output the per-file rule refused still fails: client
+/// files the agent wrote in the attempt, files written before it, files no run wrote, and
+/// runner-written files are none of them the report the step kept. An image with no command
+/// still fails.
+pub(crate) fn client_run_contract_keeps_the_file_rejections() {
+    let tree = tree("client-run-rejections");
+    let report = fixture("run-client-tests");
+    let uncited = |id: &str, cited: &str| {
+        format!(
+            "test-client-view: client-report-uncited: {id}: {cited} isn't the report \
+             run-client-tests kept, {KEPT}"
+        )
+    };
+    let fresh = client_ran(&tree, DURING);
+    check_view_kept(&tree, CLIENT_RUN, &fresh, Some(&report), &report).names(&uncited(
+        "appconfig-set-get",
+        &format!("{RUN}/client-view/appconfig-set-get.json"),
+    ));
+    let stale = client_ran(&tree, BEFORE);
+    check_view_kept(&tree, CLIENT_RUN, &stale, Some(&report), &report).names(&uncited(
+        "appconfig-delete",
+        &format!("{RUN}/client-view/appconfig-delete.json"),
+    ));
+    let elsewhere = fixture("test-client-view");
+    check_view_kept(&tree, CLIENT_RUN, &elsewhere, Some(&report), &report).names(&uncited(
+        "appconfig-list",
+        "runs/app-configuration/client-view/client-tests.json",
+    ));
+    for cited in [VIEW_PROMPT, "runs/oi/record/1.json", TESTS_OUTPUT] {
+        let mut view = cites_report();
+        view["scenarios"][1]["artifact"] = json!(cited);
+        check_view_kept(&tree, CLIENT_RUN, &view, Some(&report), &report)
+            .names(&uncited("appconfig-list", cited));
+    }
+
+    let mut controls = fixture("expose-controls");
+    let commands = controls["commands"].take();
+    for command in commands.as_array().unwrap() {
+        let omitted = controls["omitted"].as_array_mut().unwrap();
+        omitted.push(json!({ "control": command["control"], "reason": "No command calls it." }));
+    }
+    controls["commands"] = json!([]);
+    check_at(&tree, CLIENT_RUN, "expose-controls", &controls, &[])
+        .names("expose-controls: commands-empty: ");
+    let mut view = cites_report();
+    view["commands"] = json!([]);
+    let given = [("expose-controls", &controls)];
+    check_at(&tree, CLIENT_RUN, "test-client-view", &view, &given)
+        .names("test-client-view: commands-empty: ");
+}
+
+/// A run on a contract before the client-run contract keeps its verdicts: the controls need no
+/// suite, client files the attempt wrote pass, and the kept report, written before the attempt
+/// began, is stale evidence there.
+pub(crate) fn client_view_before_the_client_run_contract_keeps_its_verdicts() {
+    let tree = tree("client-run-earlier");
+    let before = "30";
+    let mut unnamed = fixture("expose-controls");
+    unnamed.as_object_mut().unwrap().remove("suite");
+    check_at(&tree, before, "expose-controls", &unnamed, &[]).passes("expose-controls");
+    check_at(&tree, CLIENT_RUN, "expose-controls", &unnamed, &[])
+        .names("expose-controls: evidence-missing: ");
+    let report = fixture("run-client-tests");
+    let fresh = client_ran(&tree, DURING);
+    check_view_kept(&tree, before, &fresh, Some(&report), &report).passes("test-client-view");
+    check_view_kept(&tree, before, &cites_report(), Some(&report), &report).names(&format!(
+        "test-client-view: client-file-stale: appconfig-set-get: {KEPT}"
+    ));
+}
+
+/// A released client counts as tested only when it ran a scenario. A report whose suite declares
+/// the scope's client but runs every scenario with another client fails `run-client-tests`, and
+/// a client test that names the scope's client for a scenario another client ran fails, as does
+/// one that names a client the scope doesn't pin, whatever ran it.
+pub(crate) fn client_runs_count_only_the_clients_that_ran() {
+    let tree = tree("client-runs-observed");
+    let mut elsewhere = fixture("run-client-tests");
+    for scenario in elsewhere["scenarios"].as_array_mut().unwrap() {
+        scenario["runner"] = json!({
+            "name": "node",
+            "image": format!("sha256:{}", "e".repeat(64)),
+            "versions": { "@azure/app-configuration": "1.8.0" }
+        });
+    }
+    let declared = &elsewhere["clients"][0]["versions"]["azure-appconfiguration"];
+    assert_eq!(declared, "1.7.1", "the suite declares the scope's client");
+    check_tests_kept(&tree, &elsewhere, Some(&elsewhere), &[])
+        .names("run-client-tests: client-untested: azure-appconfiguration 1.7.1");
+    check_view_kept(
+        &tree,
+        CLIENT_RUN,
+        &cites_report(),
+        Some(&elsewhere),
+        &elsewhere,
+    )
+    .names("test-client-view: client-runner-mismatch: appconfig-set-get");
+
+    let mut older = fixture("run-client-tests");
+    for scenario in older["scenarios"].as_array_mut().unwrap() {
+        scenario["runner"]["versions"]["azure-appconfiguration"] = json!("1.6.0");
+    }
+    let mut unpinned = cites_report();
+    unpinned["scenarios"][0]["case"]["client"]["version"] = json!("1.6.0");
+    check_view_kept(&tree, CLIENT_RUN, &unpinned, Some(&older), &older)
+        .names("test-client-view: client-runner-mismatch: appconfig-set-get");
 }

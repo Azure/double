@@ -1523,6 +1523,30 @@ const TESTS: &[harness::Test] = &[
         official::client_view_citing_runner_files_is_named,
     ),
     (
+        "client_tests_report_passes_its_step",
+        official::client_tests_report_passes_its_step,
+    ),
+    (
+        "client_view_classifies_the_kept_report",
+        official::client_view_classifies_the_kept_report,
+    ),
+    (
+        "client_view_outcomes_follow_the_report",
+        official::client_view_outcomes_follow_the_report,
+    ),
+    (
+        "client_run_contract_keeps_the_file_rejections",
+        official::client_run_contract_keeps_the_file_rejections,
+    ),
+    (
+        "client_view_before_the_client_run_contract_keeps_its_verdicts",
+        official::client_view_before_the_client_run_contract_keeps_its_verdicts,
+    ),
+    (
+        "client_runs_count_only_the_clients_that_ran",
+        official::client_runs_count_only_the_clients_that_ran,
+    ),
+    (
         "client_outputs_follow_their_schemas",
         official::client_outputs_follow_their_schemas,
     ),

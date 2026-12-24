@@ -22,7 +22,7 @@ const CASES: [&str; 9] = [
 ];
 
 /// The official-integration cases, by file name.
-const OFFICIAL_CASES: [&str; 7] = [
+const OFFICIAL_CASES: [&str; 8] = [
     "azure-gap",
     "both-limitation",
     "limitation",
@@ -30,6 +30,7 @@ const OFFICIAL_CASES: [&str; 7] = [
     "repair",
     "repair-limit",
     "success",
+    "unavailable",
 ];
 
 fn root() -> PathBuf {
@@ -455,8 +456,10 @@ fn with_refuses_links_that_leave_the_current_directory() {
 }
 
 /// Plays the official-integration workflow from the repository with the real `prompts` check on
-/// `PATH`, as its validations call it. `--with` copies the workflow, its schemas, the shared
-/// schemas, and its prompts into each case's working directory.
+/// `PATH`, as its validations and its `run-client-tests` command call it, and the `acceptance`
+/// example in place of the acceptance check, so the client tests run without a container engine.
+/// `--with` copies the workflow, its schemas, the shared schemas, and its prompts into each
+/// case's working directory.
 #[test]
 #[expect(
     clippy::disallowed_methods,
@@ -464,7 +467,15 @@ fn with_refuses_links_that_leave_the_current_directory() {
 )]
 fn official_integration_cases_pass() {
     let prompts = build(&["-p", "factory-prompts-check", "--bin", "prompts"]);
-    let mut path = vec![prompts.parent().unwrap().to_path_buf()];
+    let acceptance = build(&["-p", "factory-workflows-check", "--example", "acceptance"]);
+    let stand_in = env::temp_dir().join(format!("workflows-acceptance-{}", process::id()));
+    fs::create_dir_all(&stand_in).unwrap();
+    fs::copy(
+        &acceptance,
+        stand_in.join(format!("acceptance{}", env::consts::EXE_SUFFIX)),
+    )
+    .unwrap();
+    let mut path = vec![stand_in.clone(), prompts.parent().unwrap().to_path_buf()];
     path.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
     let out = Command::new(env!("CARGO_BIN_EXE_workflows"))
         .current_dir(root())
@@ -485,6 +496,7 @@ fn official_integration_cases_pass() {
         .env_remove("FACTORY_RUNNER_MINUTE")
         .output()
         .unwrap();
+    fs::remove_dir_all(&stand_in).unwrap();
     let report: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stderr}\n{report:#}");
@@ -493,19 +505,28 @@ fn official_integration_cases_pass() {
     }
     assert_eq!(
         (report["passed"].as_u64(), report["failed"].as_u64()),
-        (Some(7), Some(0))
+        (Some(8), Some(0))
     );
 
     // Clearing a block reuses each passed step whose inputs didn't change.
     let resumed = json!([
         { "step": "select-package", "attempt": 1, "spent": 1 },
-        { "step": "expose-controls", "attempt": 1, "spent": 1 }
+        { "step": "expose-controls", "attempt": 1, "spent": 1 },
+        { "step": "run-client-tests", "attempt": 1, "spent": 0 }
     ]);
     assert_eq!(case(&report, "limitation")["reused"], resumed);
     let exhausted = &case(&report, "repair-limit")["reused"];
     assert_eq!(exhausted[0], resumed[0], "{exhausted:#}");
     assert_eq!(exhausted[1]["step"], "expose-controls", "{exhausted:#}");
     assert_eq!(exhausted[1]["attempt"], 3, "{exhausted:#}");
+    assert_eq!(exhausted[2]["step"], "run-client-tests", "{exhausted:#}");
+
+    // Client tests that can't run fail their step with no report, and the integration repairs.
+    let unavailable = case(&report, "unavailable");
+    assert_eq!(
+        unavailable["transitions"][2], "run-client-tests -> expose-controls (failed)",
+        "{unavailable:#}"
+    );
 
     // A package decision is an input of package selection, so that step runs again.
     let gap = case(&report, "azure-gap");
