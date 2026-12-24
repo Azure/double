@@ -220,7 +220,7 @@ impl<'a> Task<'a> {
         let image = match place {
             Place::Host => None,
             Place::Image => Some(
-                factory_build_image::build_image(root, None)
+                factory_build_image::build_image(root, None, false)
                     .map_err(|error| format!("cannot provision the build image: {error}"))?,
             ),
         };

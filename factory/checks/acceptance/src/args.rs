@@ -5,6 +5,8 @@
 //! `package.image` and `package.suite` and turns on the control run. `--replay` names a file of
 //! demonstrations to replay on the image instead of running the suite's clients. `--build-image`
 //! runs the check's own cargo commands in the pinned build image instead of with the host's cargo.
+//! With it, `--disable-selinux-labels` runs the run harness's containers without `SELinux`
+//! labelling.
 //!
 //! `ACCEPTANCE_TOOLS_IMAGE` names, by digest, the tools image the operator approves for a suite
 //! with addresses, whose setup container runs that image with `NET_ADMIN`.
@@ -36,6 +38,8 @@ pub struct Args {
     pub tools: Option<String>,
     /// Whether the check's cargo commands run in the pinned build image.
     pub build_image: bool,
+    /// Whether the run harness's containers run without `SELinux` labelling.
+    pub disable_selinux_labels: bool,
 }
 
 /// Reads the arguments after the program name.
@@ -48,6 +52,7 @@ pub fn parse() -> Result<Args, String> {
     let mut found = BTreeMap::new();
     let mut control = false;
     let mut build_image = false;
+    let mut disable_selinux_labels = false;
     let mut args = env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--control" {
@@ -58,10 +63,17 @@ pub fn parse() -> Result<Args, String> {
             build_image = true;
             continue;
         }
+        if flag == "--disable-selinux-labels" {
+            disable_selinux_labels = true;
+            continue;
+        }
         let value = args.next().ok_or_else(|| format!("{flag} needs a value"))?;
         if found.insert(flag.clone(), value).is_some() {
             return Err(format!("{flag} is given twice"));
         }
+    }
+    if disable_selinux_labels && !build_image {
+        return Err("--disable-selinux-labels needs --build-image".into());
     }
     let evaluated = found.remove("--evaluation");
     let replay = found.remove("--replay").map(PathBuf::from);
@@ -85,6 +97,7 @@ pub fn parse() -> Result<Args, String> {
         }
         let mut args = evaluation(Path::new(&path), report, timeout, tools)?;
         args.build_image = build_image;
+        args.disable_selinux_labels = disable_selinux_labels;
         return Ok(args);
     }
     let mut take = |flag: &str| found.remove(flag).ok_or_else(|| format!("missing {flag}"));
@@ -108,6 +121,7 @@ pub fn parse() -> Result<Args, String> {
         replay,
         tools,
         build_image,
+        disable_selinux_labels,
     })
 }
 
@@ -145,5 +159,6 @@ fn evaluation(
         replay: None,
         tools,
         build_image: false,
+        disable_selinux_labels: false,
     })
 }

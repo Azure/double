@@ -102,7 +102,9 @@
 //!   `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out: the acceptance and replay modes pass the
 //!   `acceptance` check `--build-image`. A run on an earlier contract keeps the host's cargo
 //!   unless `DOUBLE_ACCEPTANCE_BUILD_IMAGE=1` opts it in, which changes only where cargo runs.
-//!   Setting both variables exits 2.
+//!   Setting both variables exits 2. `DOUBLE_ACCEPTANCE_DISABLE_SELINUX_LABELS=1` makes both
+//!   modes also pass `--disable-selinux-labels`, for a host whose `SELinux` denies the run
+//!   harness the engine socket.
 //!
 //!   From contract 14, `cargo xtask coverage --check`, which the build-the-fake check runs for a
 //!   service with a `spec` pin and the write-service-docs check runs for a page with an operations
