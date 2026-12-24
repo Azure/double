@@ -100,6 +100,9 @@ fn pages_replaces_a_stale_page_without_writing_into_its_old_file() {
     let stale = "# Widgets\n\n<!-- table:reads:start -->\n<!-- table:reads:end -->\n";
     let page = widgets.join("widgets.md");
     fs::write(&page, stale).expect("the page is written");
+    #[cfg(unix)]
+    fs::set_permissions(&page, std::os::unix::fs::PermissionsExt::from_mode(0o640))
+        .expect("a mode");
     // A second name for the page, outside the folders the task writes in.
     let outside = scratch.dir.join("outside.md");
     fs::hard_link(&page, &outside).expect("a second name");
@@ -114,6 +117,13 @@ fn pages_replaces_a_stale_page_without_writing_into_its_old_file() {
     let written = fs::read_to_string(&page).expect("the page is readable");
     assert!(written.contains("/widgets"), "{written}");
     assert_eq!(fs::read_to_string(&outside).expect("readable"), stale);
+    #[cfg(unix)]
+    assert_eq!(
+        std::os::unix::fs::MetadataExt::mode(&fs::metadata(&page).expect("metadata")) & 0o777,
+        0o640,
+        "the permissions are kept"
+    );
+    assert_eq!(fs::read_dir(&widgets).expect("listed").count(), 2);
 }
 
 #[test]

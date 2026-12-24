@@ -712,9 +712,9 @@ Every item needs a one-line `summary`, and what the first column shows must be o
 
 The YAML file is plain YAML without anchors, aliases, tags, or several documents, and its comments are for its readers. A link to a heading on the page names the page, such as `operations.md#policy`, so that it works in the YAML file, and a table on the page shows it as a fragment, such as `#policy`. The wording and link rules of [cargo xtask lint-content](#cargo-xtask-lint-content) apply to the YAML file as they apply to Markdown under `docs/`.
 
-The task refuses a page or a YAML file that is a link or isn't a regular file, or that sits under a linked folder, including a page with no YAML file. It opens each one without following links, holding the folders on the way on Windows, and replaces a changed page with a new file rather than writing into the old one.
+The task refuses a page or a YAML file that is a link or isn't a regular file, or that sits under a linked folder, including a page with no YAML file. It replaces a changed page with a new file rather than writing into the old one.
 
-The task assumes a trusted checkout in a workspace that only your own account can change. Its link checks aren't a security boundary for a workspace that others can write to. That matters most on Windows, where the task reads and replaces each page by its path.
+The task assumes a trusted checkout in a workspace that only your own account can change. Its link checks aren't a security boundary for a workspace that others can write to.
 
 Each table in the file needs its markers on the page, and each pair of markers needs its table. A page with markers and no YAML file fails too, so deleting or renaming the file can't leave old tables behind. With `--check`, the task fails on each page whose tables differ from what its YAML file gives, naming the page, the YAML file and the command that writes it, and at the line of a marker or a YAML entry that stops a table from being written. In this run, a table was edited by hand:
 

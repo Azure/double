@@ -10,7 +10,6 @@
 //! whose tables differ from what its YAML file gives, and `cargo xtask lint-content` runs the same
 //! check.
 
-mod confined;
 mod page;
 mod schema;
 mod yaml;
@@ -55,7 +54,7 @@ pub(crate) fn write(root: &Path, out: &mut impl Write) -> Result<(), Box<dyn Err
         if *is_current {
             writeln!(out, "{target} is current.")?;
         } else {
-            confined::replace(root, target, text)
+            replace(&root.join(target), text)
                 .map_err(|error| format!("Couldn't write {target}: {error}."))?;
             writeln!(out, "Wrote {target}.")?;
         }
@@ -85,9 +84,8 @@ pub(crate) fn stale(root: &Path) -> Result<Vec<String>, Box<dyn Error>> {
     Ok(stale)
 }
 
-/// A finding when `path`, relative to `root`, goes through a link, or names something other than
-/// a regular file, so that the task never reads or writes outside the workspace. A missing path
-/// is fine.
+/// A finding when `path`, relative to `root`, is or goes through a link, or isn't a regular file,
+/// at the time of this check. A missing path is fine.
 fn irregular(root: &Path, path: &str) -> Result<Option<Finding>, String> {
     let mut walked = String::new();
     let mut parts = path.split('/').peekable();
@@ -250,9 +248,28 @@ fn invalid(path: &str, problem: &Problem) -> Finding {
     }
 }
 
+/// Puts a new file with `text` in the place of the page at `page`, with the same permissions. A
+/// write that fails leaves the page as it was, and another name for the old file keeps its text.
+fn replace(page: &Path, text: &str) -> io::Result<()> {
+    let permissions = fs::metadata(page)?.permissions();
+    let mut next = page.as_os_str().to_owned();
+    next.push(format!(".{}.tmp", std::process::id()));
+    // Fails on a file that is already there, which the task leaves alone.
+    let mut file = fs::File::create_new(&next)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| fs::set_permissions(&next, permissions))
+        .and_then(|()| fs::rename(&next, page));
+    if written.is_err() {
+        // The write's own error says more than a failure to remove the new file.
+        let _ = fs::remove_file(&next);
+    }
+    written
+}
+
 /// The page at `target` under `root`, or `None` when it doesn't exist.
 fn current(root: &Path, target: &str) -> Result<Option<String>, String> {
-    match confined::read(root, target) {
+    match fs::read_to_string(root.join(target)) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!("Couldn't read {target}: {error}.")),
@@ -423,7 +440,7 @@ fn files(root: &Path, wanted: fn(&str) -> bool) -> Result<Vec<String>, String> {
 }
 
 fn read(root: &Path, file: &str) -> Result<String, String> {
-    confined::read(root, file).map_err(|error| format!("Couldn't read {file}: {error}."))
+    fs::read_to_string(root.join(file)).map_err(|error| format!("Couldn't read {file}: {error}."))
 }
 
 #[cfg(test)]
