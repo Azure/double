@@ -93,6 +93,30 @@ fn pages_writes_each_page_from_its_sources_and_then_finds_it_current() {
 }
 
 #[test]
+fn pages_replaces_a_stale_page_without_writing_into_its_old_file() {
+    let scratch = Scratch::new("replace");
+    let widgets = scratch.dir.join("docs/services/widgets");
+    fs::create_dir_all(&widgets).expect("the service folder is created");
+    let stale = "# Widgets\n\n<!-- table:reads:start -->\n<!-- table:reads:end -->\n";
+    let page = widgets.join("widgets.md");
+    fs::write(&page, stale).expect("the page is written");
+    // A second name for the page, outside the folders the task writes in.
+    let outside = scratch.dir.join("outside.md");
+    fs::hard_link(&page, &outside).expect("a second name");
+    fs::write(
+        widgets.join("widgets.yaml"),
+        "operations:\n  reads:\n    heading: Route\n    items:\n      - method: GET\n        path: /widgets\n        summary: Lists the widgets.\n        behavior: Returns them.\n",
+    )
+    .expect("the YAML is written");
+
+    let output = scratch.pages(&[]);
+    assert!(output.status.success(), "{}", text(&output));
+    let written = fs::read_to_string(&page).expect("the page is readable");
+    assert!(written.contains("/widgets"), "{written}");
+    assert_eq!(fs::read_to_string(&outside).expect("readable"), stale);
+}
+
+#[test]
 fn pages_check_fails_naming_each_stale_page_and_writes_nothing() {
     let scratch = Scratch::new("check");
     for page in PAGES {
@@ -143,4 +167,146 @@ fn pages_rejects_another_option_or_a_second_root() {
             "a rejected run writes nothing"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn pages_refuses_a_linked_page_and_leaves_its_target_unchanged() {
+    let scratch = Scratch::new("linked");
+    let folder = scratch.dir.join("docs/services/widgets");
+    fs::create_dir_all(&folder).expect("the service folder is created");
+    fs::write(folder.join("widgets.yaml"), "operations: {}\n").expect("the YAML is written");
+    let outside = scratch.dir.join("outside.md");
+    fs::write(&outside, "# Outside\n").expect("the target is written");
+    std::os::unix::fs::symlink(&outside, folder.join("widgets.md")).expect("a link");
+
+    for args in [&[][..], &["--check"][..]] {
+        let output = scratch.pages(args);
+        assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+        assert!(
+            text(&output).contains(
+                "docs/services/widgets/widgets.md: This is a link or isn't a regular file."
+            ),
+            "{}",
+            text(&output)
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(&outside).expect("the target is readable"),
+        "# Outside\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn pages_refuses_a_page_behind_a_linked_folder_and_a_folder_in_its_place() {
+    let scratch = Scratch::new("linked-folder");
+    let services = scratch.dir.join("docs/services");
+    let outside = scratch.dir.join("outside");
+    fs::create_dir_all(&services).expect("the services folder is created");
+    fs::create_dir_all(&outside).expect("the outside folder is created");
+    fs::write(outside.join("widgets.yaml"), "operations: {}\n").expect("the YAML is written");
+    fs::write(outside.join("widgets.md"), "# Outside\n").expect("the page is written");
+    std::os::unix::fs::symlink(&outside, services.join("widgets")).expect("a link");
+    let gadgets = services.join("gadgets");
+    fs::create_dir_all(gadgets.join("gadgets.md")).expect("a folder in the page's place");
+    fs::write(gadgets.join("gadgets.yaml"), "operations: {}\n").expect("the YAML is written");
+
+    let output = scratch.pages(&["--check"]);
+    let out = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    for path in ["widgets", "gadgets/gadgets.md"] {
+        let finding = format!("docs/services/{path}: This is a link or isn't a regular file.");
+        assert!(out.contains(&finding), "{out}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn pages_refuses_a_page_behind_a_junction_and_leaves_it_unchanged() {
+    let scratch = Scratch::new("junction");
+    // Joined a part at a time, because `cmd` reads a forward slash as the start of a switch.
+    let services = scratch.dir.join("docs").join("services");
+    let outside = scratch.dir.join("outside");
+    fs::create_dir_all(&services).expect("the services folder is created");
+    fs::create_dir_all(&outside).expect("the outside folder is created");
+    let page = "# Widgets\n\n<!-- table:reads:start -->\n<!-- table:reads:end -->\n";
+    fs::write(outside.join("widgets.md"), page).expect("the page is written");
+    fs::write(
+        outside.join("widgets.yaml"),
+        "operations:\n  reads:\n    heading: Route\n    items:\n      - method: GET\n        path: /widgets\n        summary: Lists the widgets.\n        behavior: Returns them.\n",
+    )
+    .expect("the YAML is written");
+    let linked = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .args([services.join("widgets"), outside.clone()])
+        .status()
+        .expect("cmd starts");
+    assert!(linked.success(), "a junction");
+
+    for args in [&[][..], &["--check"][..]] {
+        let output = scratch.pages(args);
+        assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+        assert!(
+            text(&output)
+                .contains("docs/services/widgets: This is a link or isn't a regular file."),
+            "{}",
+            text(&output)
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(outside.join("widgets.md")).expect("the page is readable"),
+        page
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn pages_refuses_a_yaml_file_that_is_a_dangling_link_or_a_folder() {
+    let scratch = Scratch::new("odd-yaml");
+    let services = scratch.dir.join("docs/services");
+    let widgets = services.join("widgets");
+    fs::create_dir_all(&widgets).expect("the service folder is created");
+    std::os::unix::fs::symlink("missing.yaml", widgets.join("widgets.yaml")).expect("a link");
+    let gadgets = services.join("gadgets");
+    fs::create_dir_all(gadgets.join("gadgets.yaml")).expect("a folder in the YAML file's place");
+
+    let output = scratch.pages(&["--check"]);
+    let out = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    for path in ["widgets/widgets.yaml", "gadgets/gadgets.yaml"] {
+        let finding = format!("docs/services/{path}: This is a link or isn't a regular file.");
+        assert!(out.contains(&finding), "{out}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn pages_neither_writes_through_a_linked_page_nor_reads_one_without_a_yaml_file() {
+    let scratch = Scratch::new("linked-stale");
+    let services = scratch.dir.join("docs/services");
+    let widgets = services.join("widgets");
+    let gadgets = services.join("gadgets");
+    fs::create_dir_all(&widgets).expect("the service folder is created");
+    fs::create_dir_all(&gadgets).expect("the service folder is created");
+    // Markers with no table between them, which the task would fill if it followed the link.
+    let page = "# Outside\n\n<!-- table:reads:start -->\n<!-- table:reads:end -->\n";
+    let outside = scratch.dir.join("outside.md");
+    fs::write(&outside, page).expect("the target is written");
+    std::os::unix::fs::symlink(&outside, widgets.join("widgets.md")).expect("a link");
+    std::os::unix::fs::symlink(&outside, gadgets.join("gadgets.md")).expect("a link");
+    fs::write(
+        widgets.join("widgets.yaml"),
+        "operations:\n  reads:\n    heading: Route\n    items:\n      - method: GET\n        path: /widgets\n        summary: Lists the widgets.\n        behavior: Returns them.\n",
+    )
+    .expect("the YAML is written");
+
+    let output = scratch.pages(&[]);
+    let out = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    for path in ["widgets/widgets", "gadgets/gadgets"] {
+        let finding = format!("docs/services/{path}.md: This is a link or isn't a regular file.");
+        assert!(out.contains(&finding), "{out}");
+    }
+    assert_eq!(fs::read_to_string(&outside).expect("readable"), page);
 }

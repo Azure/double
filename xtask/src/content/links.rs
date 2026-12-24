@@ -13,6 +13,7 @@ use std::path::Path;
 use azure_double_markdown::{self as markdown, decoded, definition};
 
 use super::Finding;
+use crate::operations;
 
 /// Whether the rule reads the file: Markdown, except fixtures, which hold test
 /// data.
@@ -34,12 +35,27 @@ pub(super) fn check(paths: &[String], pages: &BTreeMap<String, String>) -> Vec<F
     let mut anchors: HashMap<&str, HashSet<String>> = HashMap::new();
     let mut findings = Vec::new();
     for (path, text) in pages {
-        let mut comment = false;
-        for (number, line) in markdown::outside_code(text) {
-            let prose = without_comments(&markdown::without_code(line), &mut comment);
-            for target in targets(&prose) {
-                let problem = problem(path, &target, &files, &folders, pages, &mut anchors);
-                findings.extend(problem.map(|message| Finding::error(path, number, message)));
+        // A YAML file's links are in its values, which hold Markdown once decoded.
+        let parts = if operations::applies(path) {
+            operations::texts(text)
+        } else {
+            vec![operations::Text {
+                line: 1,
+                literal: true,
+                markdown: text.clone(),
+            }]
+        };
+        for part in &parts {
+            let mut comment = false;
+            for (number, line) in markdown::outside_code(&part.markdown) {
+                let prose = without_comments(&markdown::without_code(line), &mut comment);
+                for target in targets(&prose) {
+                    let problem = problem(path, &target, &files, &folders, pages, &mut anchors);
+                    findings.extend(problem.map(|message| {
+                        let after = if part.literal { number - 1 } else { 0 };
+                        Finding::error(path, part.line + after, message)
+                    }));
+                }
             }
         }
     }
