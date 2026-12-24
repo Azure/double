@@ -939,10 +939,13 @@ mod tests {
             {
                 let prefix = table["prefix"].as_str().unwrap_or_default();
                 for operation in table["items"].as_vec().expect("a table has items") {
-                    let method = operation["method"].as_str().expect("a method");
-                    let path = operation["path"].as_str().expect("a path");
-                    let path = path.split_once('?').map_or(path, |(path, _query)| path);
-                    routes.push((method.to_owned(), format!("{prefix}{path}")));
+                    let also = operation["also"].as_vec().into_iter().flatten();
+                    for route in std::iter::once(operation).chain(also) {
+                        let method = route["method"].as_str().expect("a method");
+                        let path = route["path"].as_str().expect("a path");
+                        let path = path.split_once('?').map_or(path, |(path, _query)| path);
+                        routes.push((method.to_owned(), format!("{prefix}{path}")));
+                    }
                 }
             }
         }

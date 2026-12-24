@@ -251,7 +251,9 @@ fn generated_pages(
         }
     }
     for page in paths.iter().filter(|path| operations::is_page(path)) {
-        if read(root, scope, &operations::source_of(page))?.is_some() {
+        let source = operations::source_of(page);
+        // A file such as `reference.md` has a YAML file that holds another page's tables.
+        if operations::page_of(&source) == *page && read(root, scope, &source)?.is_some() {
             continue;
         }
         let Some(text) = read(root, scope, page)? else {

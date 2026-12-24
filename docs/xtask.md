@@ -683,7 +683,7 @@ exit 1
 
 ### Tables from YAML files
 
-A service page can keep its reference tables in YAML while its prose stays in Markdown. A `.yaml` file directly in a service's folder under [docs/services](services), such as [docs/services/azure-devops/operations.yaml](services/azure-devops/operations.yaml), holds the tables of the page with the same name beside it, such as `operations.md`. Write the page by hand, and mark where each table goes:
+A service page can keep its reference tables in YAML while its prose stays in Markdown. A `.yaml` file directly in a service's folder under [docs/services](services), such as [docs/services/azure-devops/operations.yaml](services/azure-devops/operations.yaml), holds the tables of the page with the same name beside it, such as `operations.md`, except that `reference.yaml` holds the tables of `README.md`. Write the page by hand, and mark where each table goes:
 
 ```markdown
 <!-- table:reads:start -->
@@ -695,15 +695,16 @@ The task writes the table between its markers and changes nothing else on the pa
 The YAML file holds status labels and entries grouped by their kind, and the task fails, naming the file and line, on any other key:
 
 - `statuses`: a list of status labels, each with a `label` and its `meaning`. The table that lists them goes between the markers named `statuses`. Keep each meaning short: the rule on [table cells](#cargo-xtask-lint-content) limits a cell to 80 characters.
-- `operations`: a mapping from each table's name to the operations it shows.
+- `operations` and `scenarios`: each a mapping from each table's name to the entries of that kind that it shows.
 
 Each table has a `heading` for its first column, an optional `prefix`, which the page names before the table as the start of each path in it, and `items`. Each kind of item has a schema, a type in [xtask/src/operations/schema.rs](../xtask/src/operations/schema.rs), which refuses a field that it doesn't declare and an item without a field that it requires:
 
 | Kind | Required fields | Optional fields |
 |---|---|---|
-| `operations` | `method`, `path`, `summary`, `behavior` | `status`, `status_notes`, `evidence` |
+| `operations` | `method`, `path`, `summary`, `behavior` | `status`, `status_notes`, `evidence`, `anchor`, `also` |
+| `scenarios` | `scenario`, `summary` | `status`, `in_full`, `local_check`, `open_validation` |
 
-A field is a string or a list of strings, and `summary` is one line. The page shows one line per item, with its name, the summary, the status when any item in the table has one, and a `Details` link to the item's first line in the YAML file, such as `operations.yaml#L43`.
+A field is a string or a list of strings, and `summary` is one line. A `method` can list several methods, and `also` adds further methods and paths to an operation. The page shows one line per item, with its name, the summary, the status when any item in the table has one, and a `Details` link to the item's first line in the YAML file, such as `operations.yaml#L43`.
 
 The YAML file is plain YAML without anchors, aliases, tags, or several documents, and its comments are for its readers. A link to a heading on the page names the page, such as `operations.md#policy`, so that it works in the YAML file, and a table on the page shows it as a fragment, such as `#policy`. The wording and link rules of [cargo xtask lint-content](#cargo-xtask-lint-content) apply to the YAML file as they apply to Markdown under `docs/`.
 
