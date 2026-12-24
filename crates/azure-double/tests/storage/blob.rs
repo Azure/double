@@ -97,7 +97,7 @@ fn request(
     send(server.port("blob"), method, path, &sent, body)
 }
 
-fn assert_error(answer: &Answer, status: u16, code: &str) {
+pub(super) fn assert_error(answer: &Answer, status: u16, code: &str) {
     assert_eq!(answer.status, status, "{}", answer.text());
     assert_eq!(
         answer.header("x-ms-error-code"),
@@ -536,4 +536,90 @@ fn a_name_that_starts_like_an_encoded_marker_is_listed_and_paged_unchanged() {
     let marker = marker.replace('%', "%25").replace(':', "%3A");
     let second = call("GET", &format!("{list}&marker={marker}"), &[], b"").text();
     assert!(second.contains("<Name>encoded:%41</Name>"), "{second}");
+}
+
+#[test]
+fn responses_carry_request_ids_and_the_content_md5() {
+    let (server, key) = start();
+    let call = |method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]| {
+        request(&server, &key, (method, path), headers, body)
+    };
+    let container = "/blobfixture/reports?restype=container&timeout=90";
+    let traced = [("x-ms-client-request-id", "trace-1")];
+    let created = call("PUT", container, &traced, b"");
+    assert_eq!(created.status, 201, "{}", created.text());
+    assert_eq!(created.header("x-ms-client-request-id"), Some("trace-1"));
+    let again = call("PUT", container, &[], b"");
+    assert_error(&again, 409, "ContainerAlreadyExists");
+    assert_eq!(again.header("x-ms-client-request-id"), None);
+    let first = created.header("x-ms-request-id").expect("a request id");
+    assert!(
+        again
+            .header("x-ms-request-id")
+            .is_some_and(|id| id != first)
+    );
+    let longest = "a".repeat(1024);
+    let longer = "a".repeat(1025);
+    for (id, returned) in [
+        (longest.as_str(), Some(longest.as_str())),
+        (longer.as_str(), None),
+        ("two words", None),
+    ] {
+        let answer = call("PUT", container, &[("x-ms-client-request-id", id)], b"");
+        assert_eq!(answer.header("x-ms-client-request-id"), returned);
+    }
+
+    let blob = "/blobfixture/reports/a.txt?timeout=30";
+    let md5 = Some("ffdNAsEtcPKwmh9woxYUXg==");
+    let block = [("x-ms-blob-type", "BlockBlob")];
+    let uploaded = call("PUT", blob, &block, b"ten bytes!");
+    assert_eq!(uploaded.status, 201, "{}", uploaded.text());
+    assert_eq!(uploaded.header("content-md5"), md5);
+    for method in ["GET", "HEAD"] {
+        assert_eq!(call(method, blob, &[], b"").header("content-md5"), md5);
+    }
+    let list = "/blobfixture/reports?restype=container&comp=list";
+    let listed = call("GET", list, &[], b"");
+    assert!(
+        listed
+            .text()
+            .contains("<Content-MD5>ffdNAsEtcPKwmh9woxYUXg==</Content-MD5>"),
+        "{}",
+        listed.text()
+    );
+}
+
+#[test]
+fn a_timeout_that_is_not_a_positive_integer_is_not_implemented() {
+    let (server, key) = start();
+    let call = |method: &str, path: &str| request(&server, &key, (method, path), &[], b"");
+    for timeout in ["0", "-1", "soon"] {
+        let path = format!("/blobfixture/reports?restype=container&timeout={timeout}");
+        assert_error(&call("PUT", &path), 501, "NotImplemented");
+    }
+    let read = "/blobfixture/reports/a.txt?timeout=0";
+    assert_error(&call("GET", read), 501, "NotImplemented");
+}
+
+#[test]
+fn shared_access_signatures_and_post_requests_are_not_implemented() {
+    let (server, _) = start();
+    for (method, path) in [
+        (
+            "GET",
+            "/blobfixture/reports/a.txt?sv=2026-10-06&sig=fixture",
+        ),
+        ("POST", "/blobfixture?comp=batch"),
+        (
+            "POST",
+            "/blobfixture/?restype=service&comp=userdelegationkey",
+        ),
+        ("POST", "/blobfixture/reports?restype=container&comp=batch"),
+        ("POST", "/blobfixture/reports/a.txt?comp=query"),
+        ("POST", "/blobfixture/reports/a/b.txt"),
+    ] {
+        let answer = send(server.port("blob"), method, path, &[], b"");
+        assert_error(&answer, 501, "NotImplemented");
+        assert!(answer.header("x-ms-request-id").is_some());
+    }
 }

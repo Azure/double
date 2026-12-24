@@ -6,6 +6,7 @@ use ring::hmac;
 
 use serde_json::{Value, json};
 
+use super::blob::assert_error;
 use super::{BIN, Instance, send};
 use crate::support::authority::{form, random, send as post};
 use crate::support::instance::Answer;
@@ -702,4 +703,66 @@ fn resource_manager_refuses_what_an_account_cant_honor() {
         &[],
     );
     assert_eq!(anonymous.status, 401, "{}", anonymous.body);
+}
+
+#[test]
+fn query_parameters_are_checked_and_unsupported_requests_are_not_implemented() {
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    let signing_key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    let call =
+        |method: &str, path: &str, body: &str| request(&server, &signing_key, method, path, body);
+    let messages = "/fixtureaccount/work-ready/messages";
+    let text = "<QueueMessage><MessageText>ready</MessageText></QueueMessage>";
+    let created = call("PUT", "/fixtureaccount/work-ready?timeout=30", "");
+    assert_eq!(created.status, 201, "{}", created.text());
+    assert!(created.header("x-ms-request-id").is_some());
+
+    for (method, query, code) in [
+        ("GET", "numofmessages=0", "OutOfRangeQueryParameterValue"),
+        ("POST", "messagettl=soon", "InvalidQueryParameterValue"),
+        ("GET", "numofmessages=33", "OutOfRangeQueryParameterValue"),
+        ("GET", "numofmessages=many", "InvalidQueryParameterValue"),
+        (
+            "GET",
+            "visibilitytimeout=691200",
+            "OutOfRangeQueryParameterValue",
+        ),
+        (
+            "POST",
+            "visibilitytimeout=-1",
+            "OutOfRangeQueryParameterValue",
+        ),
+        ("POST", "messagettl=0", "OutOfRangeQueryParameterValue"),
+    ] {
+        let body = if method == "POST" { text } else { "" };
+        let refused = call(method, &format!("{messages}?{query}"), body);
+        assert_error(&refused, 400, code);
+    }
+    let sent = call("POST", messages, text);
+    assert_eq!(sent.status, 201, "{}", sent.text());
+    let document = sent.text();
+    let id = element(&document, "MessageId");
+    let receipt = element(&document, "PopReceipt");
+    let update = format!("{messages}/{id}?popreceipt={receipt}&visibilitytimeout=691200");
+    let update = call("PUT", &update, "");
+    assert_error(&update, 400, "OutOfRangeQueryParameterValue");
+    for timeout in ["0", "soon"] {
+        let refused = call("GET", &format!("{messages}?timeout={timeout}"), "");
+        assert_error(&refused, 501, "NotImplemented");
+    }
+    for (method, path) in [
+        (
+            "GET",
+            "/fixtureaccount/work-ready/messages?sv=x&sig=fixture",
+        ),
+        (
+            "POST",
+            "/fixtureaccount?restype=service&comp=userdelegationkey",
+        ),
+        ("POST", "/fixtureaccount/?comp=batch"),
+    ] {
+        let answer = send(server.port("queue"), method, path, &[], b"");
+        assert_error(&answer, 501, "NotImplemented");
+    }
 }

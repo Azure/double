@@ -21,7 +21,7 @@ const MESSAGE_LIMIT: usize = 64 * 1024;
 
 pub(super) fn routes() -> Vec<Route> {
     // The router matches paths and methods; the handler selects the query-based overload.
-    vec![
+    let mut routes = vec![
         Route {
             id: "list",
             host: Host::Queue,
@@ -106,7 +106,22 @@ pub(super) fn routes() -> Vec<Route> {
             path: "/{account}/{queue}/messages/{message}",
             operation: Some("Queue_DeleteMessage"),
         },
-    ]
+    ];
+    // No operation here uses POST. These routes make one, such as a user delegation key request,
+    // answer as not emulated instead of as a method not allowed.
+    for (id, path) in [
+        ("list-post", "/{account}"),
+        ("list-post-slash", "/{account}/"),
+    ] {
+        routes.push(Route {
+            id,
+            host: Host::Queue,
+            method: Method::POST,
+            path,
+            operation: None,
+        });
+    }
+    routes
 }
 
 pub(super) struct Queues {
@@ -180,6 +195,9 @@ impl Queues {
             ) => action,
             _ => return not_modeled(call.request),
         };
+        if wire::shared_access_signature(call.request, &query) {
+            return not_modeled(call.request);
+        }
         let account = parameter(call, "account");
         let clock = self.clock.progress();
         if let Some(refused) = self
@@ -208,7 +226,8 @@ impl Queues {
         }
         if query
             .keys()
-            .any(|name| !parameters.contains(&name.as_str()))
+            .any(|name| name != "timeout" && !parameters.contains(&name.as_str()))
+            || !wire::modeled_timeout(&query)
         {
             return not_modeled(call.request);
         }
@@ -562,13 +581,9 @@ fn number(
     default: u64,
     range: std::ops::RangeInclusive<u64>,
 ) -> Result<u64, Response> {
-    query.get(name).map_or(Ok(default), |value| {
-        value
-            .parse()
-            .ok()
-            .filter(|value| range.contains(value))
-            .ok_or_else(invalid_input)
-    })
+    query
+        .get(name)
+        .map_or(Ok(default), |value| wire::integer(name, value, range))
 }
 
 fn receipt() -> Result<String, Response> {

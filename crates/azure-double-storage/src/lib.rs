@@ -10,6 +10,11 @@ use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::resources::RESOURCES;
 use azure_double_provider::{Call, Host, Provider, Response, Route};
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use azure_double_ambient::Randomness;
+use azure_double_provider::http::HeaderValue;
+
 mod accounts;
 mod blob;
 mod queue;
@@ -30,6 +35,8 @@ pub fn declaration() -> Declaration {
                 blobs: blob::Blobs::new(clock.clone(), accounts.clone()),
                 queues: queue::Queues::new(clock, accounts.clone()),
                 accounts,
+                request_seed: Randomness::new().seed(),
+                requests: AtomicU64::new(0),
             })))
         },
     )
@@ -42,6 +49,8 @@ struct Storage {
     accounts: accounts::Accounts,
     blobs: blob::Blobs,
     queues: queue::Queues,
+    request_seed: u64,
+    requests: AtomicU64,
 }
 
 impl Provider for Storage {
@@ -58,11 +67,35 @@ impl Provider for Storage {
 
     fn handle(&self, call: &Call<'_>) -> Response {
         if accounts::access(call.route).is_some() {
-            self.accounts.handle(call)
-        } else if call.route.starts_with("blob") || call.route.starts_with("container") {
+            return self.accounts.handle(call);
+        }
+        let mut response = if call.route.starts_with("blob") || call.route.starts_with("container")
+        {
             self.blobs.handle(call)
         } else {
             self.queues.handle(call)
+        };
+        self.identify(call, &mut response);
+        response
+    }
+}
+
+impl Storage {
+    /// Gives a data plane response its own `x-ms-request-id`, and returns the caller's
+    /// `x-ms-client-request-id` if it has at most 1,024 visible ASCII characters, as
+    /// [Put Blob](https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob#response)
+    /// documents.
+    fn identify(&self, call: &Call<'_>, response: &mut Response) {
+        let position = self.requests.fetch_add(1, Ordering::Relaxed);
+        let id = Randomness::guid_at(self.request_seed, position).to_string();
+        wire::set_header(response, "x-ms-request-id", &id);
+        if let Some(value) = call.request.headers().get("x-ms-client-request-id") {
+            let bytes = value.as_bytes();
+            if bytes.len() <= 1024 && bytes.iter().all(u8::is_ascii_graphic) {
+                response
+                    .headers_mut()
+                    .insert("x-ms-client-request-id", HeaderValue::clone(value));
+            }
         }
     }
 }

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::ops::RangeInclusive;
 
 use azure_double_provider::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use azure_double_provider::{Bytes, Call, Request, Response, resources};
@@ -117,6 +118,50 @@ pub(super) fn query(request: &Request) -> Option<Query> {
         }
     }
     Some(fields)
+}
+
+/// Whether `request` carries a shared access signature instead of an `Authorization` header.
+/// Azure Double doesn't emulate shared access signatures, so such a request is refused as not
+/// emulated rather than as failing to authenticate.
+pub(super) fn shared_access_signature(request: &Request, query: &Query) -> bool {
+    query.contains_key("sig") && !request.headers().contains_key("authorization")
+}
+
+/// Whether `query` has no `timeout`, or a positive integer one. Azure Double answers at once, so
+/// such a server timeout, for
+/// [Blob Storage](https://learn.microsoft.com/en-us/rest/api/storageservices/setting-timeouts-for-blob-service-operations)
+/// or [Queue Storage](https://learn.microsoft.com/en-us/rest/api/storageservices/setting-timeouts-for-queue-service-operations),
+/// never elapses and changes nothing. Neither page says how another value is answered.
+pub(super) fn modeled_timeout(query: &Query) -> bool {
+    query
+        .get("timeout")
+        .is_none_or(|value| value.parse::<u64>().is_ok_and(|seconds| seconds > 0))
+}
+
+/// The integer value of the query parameter `name`, or its refusal: one outside `range`, or one
+/// that isn't an integer, as the
+/// [common error codes](https://learn.microsoft.com/en-us/rest/api/storageservices/common-rest-api-error-codes)
+/// name them.
+pub(super) fn integer(
+    name: &str,
+    value: &str,
+    range: RangeInclusive<u64>,
+) -> Result<u64, Response> {
+    let (code, message) = match value.parse::<i128>() {
+        Ok(number) => match u64::try_from(number) {
+            Ok(number) if range.contains(&number) => return Ok(number),
+            _ => (
+                "OutOfRangeQueryParameterValue",
+                "is outside the permissible range",
+            ),
+        },
+        Err(_) => ("InvalidQueryParameterValue", "must be an integer"),
+    };
+    Err(error(
+        StatusCode::BAD_REQUEST,
+        code,
+        &format!("The {name} query parameter {message}."),
+    ))
 }
 
 pub(super) fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
