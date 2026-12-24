@@ -346,6 +346,8 @@ mod tests {
             entry.replace("a/Cargo.toml", "../a/Cargo.toml"),
             entry.replace("a/Cargo.toml", "/a/Cargo.toml"),
             entry.replace("a/Cargo.toml", "a/Other.toml"),
+            entry.replace("a/Cargo.toml", "a\\n/Cargo.toml"),
+            entry.replace("a/Cargo.toml", "a\\r/Cargo.toml"),
             entry.replace("package", "name"),
             format!("{entry}extra = 1\n"),
             format!("other = 1\n{entry}"),

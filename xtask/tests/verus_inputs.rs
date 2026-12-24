@@ -216,3 +216,30 @@ fn a_cfg_attr_whose_condition_is_unsettled_names_the_declaration() {
         ),
     );
 }
+
+/// Preparation reads the listed manifests one per line, so the pins can't give a manifest path a
+/// line break. The listing and the check both refuse one and name its proof.
+fn rejects_a_manifest_path_with_a_line_break(name: &str, args: &[&str]) {
+    let pilot = Scratch::pilot(name);
+    let pins = pilot.read(PINS);
+    let entry = SAMPLE_LIST.replace("proof-sample/verus", "proof-sample\\nverus");
+    pilot.write(PINS, &format!("{pins}{entry}"));
+    let output = pilot.command().args(args).output().expect("xtask starts");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("proof-sample-proof")
+            && stderr.contains("manifest paths can't contain line breaks"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn the_manifest_listing_rejects_a_manifest_path_with_a_line_break() {
+    rejects_a_manifest_path_with_a_line_break("listing-line-break", &["--list-manifests"]);
+}
+
+#[test]
+fn the_check_rejects_a_manifest_path_with_a_line_break() {
+    rejects_a_manifest_path_with_a_line_break("check-line-break", &[]);
+}

@@ -392,6 +392,26 @@ fn verus_tools_stop_on_a_proof_list_the_checker_rejects() {
     assert_eq!(fetches, Vec::<String>::new());
 }
 
+/// A manifest path with a line break would read as two paths here, so the checker's listing
+/// refuses it and preparation stops before fetching any proof's crates.
+#[test]
+fn verus_tools_stop_on_a_manifest_path_with_a_line_break() {
+    let (output, fetches) = verus_tools_with(
+        "verus-manifest-line-break",
+        "\n[[proofs]]\nmanifest = \"crates/proof-other\\nverus/Cargo.toml\"\n\
+         package = \"proof-other-proof\"\nproduction = \"proof-other\"\n\
+         source = \"crates/proof-other/src/lib.rs\"\nfunctions = [\"proof_other::larger\"]\n",
+    );
+    let stderr = text(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("proof-other-proof")
+            && stderr.contains("manifest paths can't contain line breaks"),
+        "{stderr}"
+    );
+    assert_eq!(fetches, Vec::<String>::new());
+}
+
 #[test]
 fn a_bad_verus_archive_fails_before_extraction() {
     let scratch = Scratch::new("prepare-script", "verus-checksum");

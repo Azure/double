@@ -1450,3 +1450,56 @@ fn a_long_cell_on_a_generated_azure_devops_page_fails_both_checks() {
         }
     }
 }
+
+/// A Rust literal that names a public cloud host, and what the full check reports for it.
+const PUBLIC_HOST: &str = "const HOST: &str = \"management.azure.com\";\n";
+
+fn cloud_finding(path: &str) -> String {
+    format!("error: {path}:1: This literal names the public cloud host management.azure.com.")
+}
+
+/// The cloud name rule finds each declaration's file as the compiler does. The test-only
+/// declaration's `path` attribute loads `fixtures.rs`, so it says nothing about `shared.rs`, which
+/// the production declaration's `path` attribute compiles.
+#[test]
+fn the_cloud_name_rule_reads_a_file_that_a_production_path_attribute_names() {
+    let scratch = Scratch::new("cloud-path");
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[cfg_attr(not(test), cfg(test))]\n#[path = \"fixtures.rs\"]\nmod shared;\n\
+         #[path = \"shared.rs\"]\nmod product;\n",
+    );
+    scratch.stage("crates/a/src/shared.rs", PUBLIC_HOST);
+    scratch.stage("crates/a/src/fixtures.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&cloud_finding("crates/a/src/shared.rs")),
+        "{output}"
+    );
+    assert!(!output.contains("crates/a/src/fixtures.rs"), "{output}");
+}
+
+/// A `path` that only some builds apply leaves the declaration's file unsettled, so the rule reads
+/// each file the declaration may load, even one that a test-only declaration also names.
+#[test]
+fn the_cloud_name_rule_reads_each_file_an_unsettled_path_may_name() {
+    let scratch = Scratch::new("cloud-unsettled-path");
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[cfg(test)]\nmod shared;\n#[cfg_attr(feature = \"live\", path = \"shared.rs\")]\nmod product;\n",
+    );
+    scratch.stage("crates/a/src/shared.rs", PUBLIC_HOST);
+    scratch.stage("crates/a/src/product.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for file in ["crates/a/src/shared.rs", "crates/a/src/product.rs"] {
+        assert!(output.contains(&cloud_finding(file)), "{file}: {output}");
+    }
+}
