@@ -18,6 +18,8 @@ pub(super) const KINDS: &[&str] = &[
     "scenarios",
     "clients",
     "settings",
+    "dependencies",
+    "contributions",
 ];
 
 /// A field's text, or its list of text where it has more than one paragraph.
@@ -85,6 +87,8 @@ struct Scenario {
     status: Option<String>,
     /// The scenario in full, where the page shows it shortened.
     in_full: Option<String>,
+    behavior: Option<Text>,
+    source: Option<Text>,
     local_check: Option<Text>,
     open_validation: Option<Text>,
     test: Option<Text>,
@@ -153,6 +157,32 @@ struct Setting {
     default_verification: Option<Text>,
 }
 
+/// A package that the service's provider, portal or client tests use.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "the schema checks fields that no table shows")]
+struct Dependency {
+    #[serde(rename = "dependency")]
+    name: String,
+    summary: String,
+    #[serde(rename = "use")]
+    purpose: Text,
+}
+
+/// A contribution of an extension that a page's local host accepts.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "the schema checks fields that no table shows")]
+struct Contribution {
+    #[serde(rename = "contribution")]
+    name: String,
+    summary: String,
+    /// The target that it contributes to.
+    target: Text,
+    /// What the host gives it.
+    context: Text,
+}
+
 /// What a table's first column shows for the entry `node` of `kind`, or what the schema refuses.
 pub(super) fn item(kind: &str, node: &Node) -> Result<String, String> {
     let json = json("entry", node)?;
@@ -165,6 +195,10 @@ pub(super) fn item(kind: &str, node: &Node) -> Result<String, String> {
         "scenarios" => shown(Scenario::deserialize(json).map(|scenario| scenario.name)),
         "clients" => shown(Client::deserialize(json).map(|client| client.name)),
         "settings" => shown(Setting::deserialize(json).map(|setting| setting.name)),
+        "dependencies" => shown(Dependency::deserialize(json).map(|dependency| dependency.name)),
+        "contributions" => {
+            shown(Contribution::deserialize(json).map(|contribution| contribution.name))
+        }
         _ => return Err(format!("`{kind}` has no schema")),
     }?;
     // A second line would split the table row.

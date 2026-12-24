@@ -80,16 +80,18 @@ Give Git the installation root through `http.sslCAInfo` and keep certificate ver
 
 The [acceptance driver](../../../tests/acceptance/azure-devops/git_smart_http.rs) targets Git 2.98.0. The scenarios below were also checked by hand with Git 2.56.1 on Windows.
 
-| Scenario | Local behavior | Source |
-|---|---|---|
-| Clone by project and repository name | Git reads the default branch and other branch tips from the same state as REST. | [Azure Repos clone URL](https://learn.microsoft.com/en-us/azure/devops/repos/git/clone?view=azure-devops) and [Git wire v2](https://github.com/git/git/blob/v2.98.0/Documentation/gitprotocol-v2.adoc) |
-| Clone or fetch with a large request | Git compresses a request body larger than 1024 bytes with gzip, as it does for a repository with many branches or a fetch with many local commits. The listener decompresses a `Content-Encoding: gzip` body up to the 16 MiB request limit, answers `413` above it, and answers `415` for any other encoding. Before a request larger than its buffer, which it sends chunked, Git posts a lone flush packet as a probe, and the listener answers it with an empty result. | [Git's remote-curl request encoding](https://github.com/git/git/blob/v2.98.0/remote-curl.c) |
-| Clone with `--no-checkout --no-tags --filter=blob:none` | The server does not advertise filtering. Git receives a complete pack and can read the blobs without another request. | [Git's filter negotiation](https://github.com/git/git/blob/v2.98.0/fetch-pack.c) |
-| Fetch by branch or by commit ID | After a REST update, a branch fetch sees the new tip. An exact-ID fetch can read a non-tip commit reachable from a branch. The pack leaves out the commits reachable from the commits Git reports with `have`, and the trees and blobs in the snapshot of every one of those commits, so a fetch after new commits carries only the new objects, even when a commit restores an older file. | [Azure Repos fetch](https://learn.microsoft.com/en-us/azure/devops/repos/git/pulling?view=azure-devops#download-changes-with-fetch) and [Git wire v2 fetch](https://github.com/git/git/blob/v2.98.0/Documentation/gitprotocol-v2.adoc#fetch) |
-| Fetch a completed pull request's merge commit | After a pull request completes with a merge commit, a fetch reads the merge commit and both parents' histories, and the client's `git fsck --strict` passes. Reachability and the commits left out of a pack follow every parent. | [Git wire v2 fetch](https://github.com/git/git/blob/v2.98.0/Documentation/gitprotocol-v2.adoc#fetch) |
-| Missing or incorrect marker | The local listener returns `401` with a Basic challenge. Git can retry with the fictional password. | [Git HTTP authentication](https://github.com/git/git/blob/v2.98.0/Documentation/gitprotocol-http.adoc#authentication) |
-| Git wire protocol version 0 or 1 | Upload-pack discovery or an upload-pack request without `Git-Protocol: version=2` returns `501` with `AzureDoubleUnsupported`. [Push](#push-over-https) uses version 0 for every client. | [Git wire v2](https://github.com/git/git/blob/v2.98.0/Documentation/gitprotocol-v2.adoc#http-transport) |
-| Missing project or repository | The local listener returns `404`. The response does not model an Azure-specific error body. | [Git HTTP request processing](https://github.com/git/git/blob/v2.98.0/Documentation/gitprotocol-http.adoc#general-request-processing) |
+<!-- table:clone-and-fetch:start -->
+| Scenario | Summary | Details |
+| --- | --- | --- |
+| Clone by project and repository name | Reads branch tips from the same state as REST. | [Details](git.yaml#L16) |
+| Clone or fetch with a large request | Accepts gzip bodies up to 16 MiB and answers the flush probe. | [Details](git.yaml#L20) |
+| Clone with `--no-checkout --no-tags --filter=blob:none` | Sends a complete pack without filtering. | [Details](git.yaml#L24) |
+| Fetch by branch or by commit ID | Skips objects reachable from the commits Git reports with `have`. | [Details](git.yaml#L28) |
+| Fetch a completed pull request's merge commit | Reads the merge commit and both parents' histories. | [Details](git.yaml#L32) |
+| Missing or incorrect marker | `401` with a Basic challenge. | [Details](git.yaml#L36) |
+| Git wire protocol version 0 or 1 | `501` with `AzureDoubleUnsupported`. | [Details](git.yaml#L40) |
+| Missing project or repository | `404` without an Azure-specific body. | [Details](git.yaml#L44) |
+<!-- table:clone-and-fetch:end -->
 
 The [acceptance driver](../../../tests/acceptance/azure-devops/git_smart_http.rs) compares stock Git's checkout, objects, and refs with REST readback. The scope excludes ID-based clone URLs, non-HTTPS Git transports, shallow clones, and Git LFS. The local `404` does not establish the response Azure Repos sends for a missing project or repository.
 
@@ -97,15 +99,17 @@ The [acceptance driver](../../../tests/acceptance/azure-devops/git_smart_http.rs
 
 Push to the same clone URL with the same certificate and marker settings. Git's receive-pack has no wire protocol version 2, so the listener advertises branches in the version 0 form even when Git asks for version 2. It advertises `report-status`, `delete-refs`, `side-band-64k`, `quiet`, `atomic` and `ofs-delta`. A push stores its commits in the repository state that REST pushes use, so REST refs, commits, items and pushes, and later clones and fetches, read them. Each push that updates at least one branch records one push, numbered after the REST pushes, with `pushedBy` set to the fictional local identity that REST uses. Unlike a REST push, each commit keeps the author, committer, dates and message that Git wrote, and its ID is the ID Git computed.
 
-| Scenario | Local behavior | Source |
-|---|---|---|
-| New branch with several commits | Git sends a thin pack whose deltas can name objects the repository already has. The listener resolves each delta once its base is ready, checks the pack checksum, computes each object's ID from its content, and rebuilds each commit's tree from the stored snapshot and compares its ID with the pushed tree's ID before it reports `ok` for the branch. | [Git pack format](https://github.com/git/git/blob/v2.98.0/Documentation/gitformat-pack.adoc) and [receive-pack](https://github.com/git/git/blob/v2.98.0/Documentation/gitprotocol-pack.adoc#pushing-data-to-a-server) |
-| Merge commit | The listener stores a commit with every parent Git wrote, so a `git merge --no-ff` result reads back through REST with both parents and a fresh clone passes `git fsck --strict`. Its change counts compare it with its first parent, as a pull request merge commit's do. | [Git merge](https://github.com/git/git/blob/v2.98.0/Documentation/git-merge.adoc) |
-| Fast-forward and forced push | The listener applies a fast-forward and, after `git push --force`, a non-fast-forward update. Without `--force`, Git rejects a non-fast-forward update itself and sends no request. | [Git push](https://github.com/git/git/blob/v2.98.0/Documentation/git-push.adoc) |
-| Branch moved since Git read it | When the branch no longer has the old object ID that Git sends, for example after a REST push, the listener reports `ng` with `the branch moved; fetch and push again` and changes nothing. With `atomic`, every other branch in the push reports `atomic push failure`. | [report-status](https://github.com/git/git/blob/v2.98.0/Documentation/gitprotocol-pack.adoc#report-status) |
-| Large push | Git sends a body larger than `http.postBuffer` in chunks, after a probe request that holds only a flush packet. The listener answers the probe with an empty result. Git doesn't compress push bodies, but the listener accepts a `Content-Encoding: gzip` body. A body or decompressed body over the 16 MiB request limit returns `413`, and a pack whose objects expand beyond 16 MiB reports an unpack error. | [Git's remote-curl request encoding](https://github.com/git/git/blob/v2.98.0/remote-curl.c) |
-| Branch deletion | `git push --delete` removes the branch when it still has the old object ID that Git sends, under the rules of a REST ref update: the listener reports `ng` and keeps the repository's default branch and a branch that an active pull request names as its source or target. A deletion records no push, as a REST ref update records none; whether the service records a push for either is unresolved. | [Azure DevOps Refs - Update Refs](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/refs/update-refs?view=azure-devops-rest-7.1) and [report-status](https://github.com/git/git/blob/v2.98.0/Documentation/gitprotocol-pack.adoc#report-status) |
-| Pull request source branch | A push that moves the source branch of an active pull request gives the pull request an [iteration](operations.md#git-and-review) at the new head, as a REST push does. | [GitPullRequestIteration](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-iterations/list?view=azure-devops-rest-7.1#gitpullrequestiteration) |
-| Content the store can't hold | The listener reports `ng` with a reason for that branch and stores nothing for it: tags, refs outside `refs/heads`, a branch whose name is a directory of another branch's name or the reverse, annotated tags, executable files, symbolic links, submodules, empty directories, a tree that names an entry twice or out of Git's order, paths or file content that aren't UTF-8, and snapshots beyond the REST limits on files, sizes and paths. The listener stops reading a tree as soon as it passes those limits. | [report-status](https://github.com/git/git/blob/v2.98.0/Documentation/gitprotocol-pack.adoc#report-status) |
+<!-- table:push:start -->
+| Scenario | Summary | Details |
+| --- | --- | --- |
+| New branch with several commits | Resolves the thin pack and checks every object before `ok`. | [Details](git.yaml#L51) |
+| Merge commit | Stores every parent of a merge commit. | [Details](git.yaml#L55) |
+| Fast-forward and forced push | Applies a fast-forward, or a non-fast-forward update with `git push --force`. | [Details](git.yaml#L59) |
+| Branch moved since Git read it | Rejects the moved branch; rejects the whole push only with `--atomic`. | [Details](git.yaml#L63) |
+| Large push | Accepts chunked and gzip bodies up to 16 MiB. | [Details](git.yaml#L67) |
+| Branch deletion | Deletes the branch under the REST ref update rules. | [Details](git.yaml#L71) |
+| Pull request source branch | Gives an active pull request a new iteration. | [Details](git.yaml#L75) |
+| Content the store can't hold | Reports `ng` and stores nothing for tags, symbolic links, submodules and the like. | [Details](git.yaml#L79) |
+<!-- table:push:end -->
 
 The [acceptance driver](../../../tests/acceptance/azure-devops/git_smart_http.rs) pushes with stock Git and reads the result back through REST and a fresh clone checked with `git fsck --strict`. Its `pre-push` hook moves a branch through REST between Git's discovery and its push, so an atomic push meets a moved branch. Azure Repos requires the Force push permission for a forced push and for a branch deletion. The listener checks no permissions. Push options, signed pushes, and Git LFS are outside the scope.

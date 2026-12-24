@@ -682,7 +682,7 @@ After.
         for (source, message) in [
             (
                 "title: T\n",
-                "line 1: `title` isn't one of the keys statuses, operations, cases, behaviors, scenarios, clients, settings",
+                "line 1: `title` isn't one of the keys statuses, operations, cases, behaviors, scenarios, clients, settings, dependencies, contributions",
             ),
             (
                 "operations: []\n",
@@ -845,7 +845,15 @@ After.
         let entry = |kind: &str, fields: &str| {
             format!("{kind}:\n  reads:\n    heading: H\n    items:\n      - summary: S.\n{fields}")
         };
-        for kind in ["cases", "behaviors", "scenarios", "clients", "settings"] {
+        for kind in [
+            "cases",
+            "behaviors",
+            "scenarios",
+            "clients",
+            "settings",
+            "dependencies",
+            "contributions",
+        ] {
             let error = tables(&entry(kind, "")).unwrap_err();
             assert!(
                 error.starts_with("line 5: missing field"),
@@ -875,6 +883,43 @@ After.
             tables(source).unwrap_err(),
             "line 6: a contract needs at least one column"
         );
+    }
+
+    #[test]
+    fn a_new_field_is_accepted_and_each_required_one_is_needed() {
+        let filled_rows = |kind: &str, fields: &[&str]| {
+            let mut source = format!("{kind}:\n  reads:\n    heading: H\n    items:\n");
+            for (index, field) in fields.iter().enumerate() {
+                let start = if index == 0 { "      - " } else { "        " };
+                let _ = writeln!(source, "{start}{field}");
+            }
+            tables(&source).map(drop)
+        };
+        for (kind, fields) in [
+            (
+                "dependencies",
+                &["dependency: N", "summary: S.", "use: U."][..],
+            ),
+            (
+                "contributions",
+                &["contribution: N", "summary: S.", "target: T", "context: C."][..],
+            ),
+        ] {
+            assert_eq!(filled_rows(kind, fields), Ok(()), "{kind}");
+            // Each field after the item and its summary is required too.
+            for missing in 2..fields.len() {
+                let mut without = fields.to_vec();
+                let field = without.remove(missing);
+                let name = field.split(':').next().expect("a field name");
+                let error = filled_rows(kind, &without).unwrap_err();
+                assert!(
+                    error.contains(&format!("missing field `{name}`")),
+                    "{kind}: {error}"
+                );
+            }
+        }
+        let scenario = ["scenario: N", "summary: S.", "behavior: B.", "source: D."];
+        assert_eq!(filled_rows("scenarios", &scenario), Ok(()));
     }
 
     #[test]
