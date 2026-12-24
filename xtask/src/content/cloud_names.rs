@@ -12,10 +12,11 @@
 //! Test code sets up names of its own, so the rule skips each item behind a `cfg` condition that
 //! is false outside tests, such as `#[cfg(test)]`, and each module file that only test code
 //! loads, as [`crate::rust_modules`] reads the declarations. Each declaration counts for the file it
-//! loads, which a `path` attribute can name. A file that any other declaration may load may be
-//! compiled in production, so the rule reads it, and a declaration whose file can't be told keeps
-//! every file it may load read. A module file is found from the file that declares it, so only the
-//! full check runs the rule.
+//! loads, which a `path` attribute, on it or on an inline module around it, can name. A file that
+//! another declaration the rule reads may load is read, and so is a Cargo target's root, which
+//! production compiles whatever loads it. A declaration whose file can't be told keeps every file it
+//! may load read. A module file is found from the file that declares it, so only the full check
+//! runs the rule.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -43,8 +44,21 @@ pub(super) fn applies(path: &str) -> bool {
             .is_some_and(|extension| extension == "rs")
 }
 
+/// Whether `path` is a crate's manifest, which tells the rule the crate's target roots.
+pub(super) fn is_manifest(path: &str) -> bool {
+    !path.starts_with(PROFILES)
+        && path
+            .strip_prefix("crates/")
+            .and_then(|path| path.split_once('/'))
+            .is_some_and(|(_, file)| file == "Cargo.toml")
+}
+
 /// Checks the product code in `sources`, which maps each file the rule reads to its text.
-pub(super) fn check(sources: &BTreeMap<String, String>) -> Vec<Finding> {
+/// `manifests` maps each crate's `Cargo.toml` to its text.
+pub(super) fn check(
+    sources: &BTreeMap<String, String>,
+    manifests: &BTreeMap<String, String>,
+) -> Vec<Finding> {
     let hosts = public_hosts();
     let mut findings = Vec::new();
     let mut declarations = Vec::new();
@@ -65,7 +79,7 @@ pub(super) fn check(sources: &BTreeMap<String, String>) -> Vec<Finding> {
             Item::Module(module) => declarations.push((path.as_str(), module)),
         });
     }
-    let test = test_files(sources, &declarations);
+    let test = test_files(sources, manifests, &declarations);
     findings.retain(|finding| !test.contains(&finding.path));
     findings
 }
@@ -83,18 +97,21 @@ struct Loads {
 }
 
 /// The source files that only test code compiles. A file is test code when a test-only declaration
-/// loads it or the module whose folder holds it, and every declaration that may load it is test
-/// code. A declaration in a test file is test code. A declaration whose file can't be told keeps
-/// each file in its crate, so the rule reads them.
+/// loads it or the module whose folder holds it, every declaration that may load it is test code,
+/// and it isn't a Cargo target's root. A declaration in a test file is test code. A declaration
+/// whose file can't be told, or a crate whose targets can't be told, keeps each file in its crate,
+/// so the rule reads them.
 fn test_files(
     sources: &BTreeMap<String, String>,
+    manifests: &BTreeMap<String, String>,
     declarations: &[(&str, Module)],
 ) -> BTreeSet<String> {
+    let (roots, untold) = targets(sources, manifests);
     // A file that a `path` attribute may load can hold module declarations relative to its own
     // folder or to the folder named for it, so the rule considers both.
     let path_loaded: BTreeSet<String> = declarations
         .iter()
-        .filter_map(|(from, module)| loads(from, module, false))
+        .filter_map(|(from, module)| loads(from, module, roots.contains(*from), false))
         .flat_map(|found| found.paths)
         .collect();
     let loads: Vec<(&str, &Module, Option<Loads>)> = declarations
@@ -103,7 +120,12 @@ fn test_files(
             (
                 *from,
                 module,
-                loads(from, module, path_loaded.contains(*from)),
+                loads(
+                    from,
+                    module,
+                    roots.contains(*from),
+                    path_loaded.contains(*from),
+                ),
             )
         })
         .collect();
@@ -111,14 +133,15 @@ fn test_files(
     loop {
         let test_code =
             |from: &str, module: &Module| module.build == Build::Test || test.contains(from);
-        let unknown: BTreeSet<&str> = loads
+        let mut unknown: BTreeSet<&str> = loads
             .iter()
             .filter(|(from, module, found)| found.is_none() && !test_code(from, module))
             .map(|(from, _, _)| crate_of(from))
             .collect();
+        unknown.extend(&untold);
         let next: BTreeSet<String> = sources
             .keys()
-            .filter(|file| !unknown.contains(crate_of(file)))
+            .filter(|file| !unknown.contains(crate_of(file)) && !roots.contains(*file))
             .filter(|file| {
                 let mut covered = false;
                 for (from, module, found) in &loads {
@@ -155,24 +178,54 @@ fn crate_of(file: &str) -> &str {
 }
 
 /// The files that `module`, declared in `from`, may load, or `None` when a `path` value can't be
-/// read or leaves the repository. When `path_loaded`, `from` itself was loaded by a `path`
-/// attribute, so its declared modules may be in either of two folders.
-fn loads(from: &str, module: &Module, path_loaded: bool) -> Option<Loads> {
+/// read or leaves the repository. When `root`, `from` is a Cargo target's root. When `path_loaded`,
+/// `from` itself was loaded by a `path` attribute, so its declared modules may be in either of two
+/// folders.
+fn loads(from: &str, module: &Module, root: bool, path_loaded: bool) -> Option<Loads> {
     let file = Path::new(from);
-    let root = file
-        .file_name()
-        .is_some_and(|name| name == "lib.rs" || name == "main.rs");
+    let parent = file.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut folders = vec![module_folder(file, root)];
     if path_loaded {
         folders.push(module_folder(file, true));
         folders.dedup();
     }
-    let slash = |path: &Path| path.to_string_lossy().replace('\\', "/");
-    let (inline, _) = module.path.split_at(module.path.len() - 1);
-    let named: Vec<String> = folders
+    let (name, inline) = module.path.split_last()?;
+    // The folders of the inline modules around the declaration, as the compiler finds them. An
+    // inline module's own modules are in the folder named for it, or the folder its `path`
+    // attribute names: relative to the declaring file's folder for the outermost inline module,
+    // even in a file that isn't a root or `mod.rs`, and to the folder of the inline module around
+    // it for any other.
+    let mut dirs = folders;
+    let mut unsettled = false;
+    for (depth, (inline_name, named)) in inline.iter().zip(&module.inline).enumerate() {
+        let start = if depth == 0 {
+            vec![parent.clone()]
+        } else {
+            dirs.clone()
+        };
+        let by_name = dirs.iter().map(|dir| dir.join(inline_name));
+        let by_path = |paths: &[String]| -> Vec<PathBuf> {
+            start
+                .iter()
+                .flat_map(|dir| paths.iter().map(move |path| dir.join(path)))
+                .collect()
+        };
+        dirs = match named {
+            File::Named => by_name.collect(),
+            File::Path(path) => by_path(std::slice::from_ref(path)),
+            File::Unsettled(paths) => {
+                unsettled = true;
+                by_name.chain(by_path(paths.as_deref()?)).collect()
+            }
+        };
+        dirs.sort();
+        dirs.dedup();
+    }
+    let settled = dirs.len() == 1 && !unsettled;
+    let named: Vec<String> = dirs
         .iter()
-        .map(|folder| slash(&folder.join(module.path.join("/"))))
-        .collect();
+        .map(|dir| normal(&dir.join(name)))
+        .collect::<Option<_>>()?;
     let by_name = || {
         named
             .iter()
@@ -181,13 +234,10 @@ fn loads(from: &str, module: &Module, path_loaded: bool) -> Option<Loads> {
     };
     // A `path` outside inline modules is relative to the declaring file's folder, and inside them,
     // to the folder of the inline module.
-    let bases: Vec<PathBuf> = if inline.is_empty() {
-        vec![file.parent().map(Path::to_path_buf).unwrap_or_default()]
+    let bases = if inline.is_empty() {
+        std::slice::from_ref(&parent)
     } else {
-        folders
-            .iter()
-            .map(|folder| folder.join(inline.join("/")))
-            .collect()
+        dirs.as_slice()
     };
     let resolve = |paths: &[String]| -> Option<Vec<String>> {
         bases
@@ -195,7 +245,6 @@ fn loads(from: &str, module: &Module, path_loaded: bool) -> Option<Loads> {
             .flat_map(|base| paths.iter().map(move |path| normal(&base.join(path))))
             .collect()
     };
-    let settled = folders.len() == 1;
     Some(match &module.file {
         File::Named => Loads {
             files: by_name(),
@@ -209,7 +258,7 @@ fn loads(from: &str, module: &Module, path_loaded: bool) -> Option<Loads> {
                 files: paths.clone(),
                 paths,
                 folder: None,
-                settled: bases.len() == 1,
+                settled: bases.len() == 1 && !unsettled,
             }
         }
         File::Unsettled(paths) => {
@@ -224,6 +273,85 @@ fn loads(from: &str, module: &Module, path_loaded: bool) -> Option<Loads> {
             }
         }
     })
+}
+
+/// The roots of each crate's Cargo targets among `sources`, which production builds compile
+/// whatever loads them, and the crates whose targets can't be told. A crate's roots are
+/// `src/lib.rs`, `src/main.rs`, each file in `src/bin` and each `main.rs` one folder below it,
+/// which Cargo finds itself, and each library, binary or build script root that its manifest in
+/// `manifests` names. A manifest that doesn't parse, names a root that can't be read, or turns off
+/// Cargo's own search for targets leaves its crate's targets untold.
+fn targets<'s>(
+    sources: &'s BTreeMap<String, String>,
+    manifests: &BTreeMap<String, String>,
+) -> (BTreeSet<String>, BTreeSet<&'s str>) {
+    let mut roots: BTreeSet<String> = sources
+        .keys()
+        .filter(|path| {
+            let source = path
+                .strip_prefix(crate_of(path))
+                .and_then(|rest| rest.strip_prefix("/src/"));
+            match source.map(|source| (source, source.strip_prefix("bin/"))) {
+                Some((_, Some(bin))) => bin
+                    .split_once('/')
+                    .is_none_or(|(_, rest)| rest == "main.rs"),
+                Some((source, None)) => source == "lib.rs" || source == "main.rs",
+                None => false,
+            }
+        })
+        .cloned()
+        .collect();
+    let mut untold = BTreeSet::new();
+    let crates: BTreeSet<&str> = sources.keys().map(|path| crate_of(path)).collect();
+    for krate in crates {
+        let Some(text) = manifests.get(&format!("{krate}/Cargo.toml")) else {
+            continue;
+        };
+        match named_roots(krate, text) {
+            Some(named) => roots.extend(named),
+            None => {
+                untold.insert(krate);
+            }
+        }
+    }
+    (roots, untold)
+}
+
+/// The target roots that the manifest `text` of the crate in `krate` names, or `None` when they
+/// can't be told.
+fn named_roots(krate: &str, text: &str) -> Option<Vec<String>> {
+    let manifest: toml::Table = toml::from_str(text).ok()?;
+    let package = manifest.get("package").and_then(toml::Value::as_table);
+    let searches = ["autolib", "autobins"].iter().all(|key| {
+        package
+            .and_then(|package| package.get(*key))
+            .is_none_or(|value| value.as_bool() != Some(false))
+    });
+    if !searches {
+        return None;
+    }
+    let mut paths = Vec::new();
+    let mut add = |value: Option<&toml::Value>| -> Option<()> {
+        match value {
+            None => Some(()),
+            Some(value) => {
+                paths.push(normal(&Path::new(krate).join(value.as_str()?))?);
+                Some(())
+            }
+        }
+    };
+    add(manifest.get("lib").and_then(|lib| lib.get("path")))?;
+    if let Some(build) = package.and_then(|package| package.get("build"))
+        && !build.is_bool()
+    {
+        add(Some(build))?;
+    }
+    if let Some(bins) = manifest.get("bin") {
+        for bin in bins.as_array()? {
+            add(bin.get("path"))?;
+        }
+    }
+    Some(paths)
 }
 
 /// `path` with `.` and `..` resolved, written with `/`, or `None` when it leaves the repository.
@@ -301,7 +429,10 @@ mod tests {
             .iter()
             .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
             .collect();
-        check(&sources).iter().map(ToString::to_string).collect()
+        check(&sources, &BTreeMap::new())
+            .iter()
+            .map(ToString::to_string)
+            .collect()
     }
 
     fn message(path: &str, line: usize, host: &str) -> String {
@@ -415,6 +546,12 @@ mod tests {
 
     /// The files in `files` that hold a finding, each with the same public host literal.
     fn reported(files: &[(&str, &str)]) -> Vec<String> {
+        reported_with(files, &[])
+    }
+
+    /// The files in `files` that hold a finding, each with the same public host literal, when each
+    /// crate's manifest in `manifests` names its targets.
+    fn reported_with(files: &[(&str, &str)], manifests: &[(&str, &str)]) -> Vec<String> {
         let product = "const HOST: &str = \"management.azure.com\";\n";
         let sources: BTreeMap<String, String> = files
             .iter()
@@ -423,7 +560,11 @@ mod tests {
                 ((*path).to_owned(), text.to_owned())
             })
             .collect();
-        check(&sources)
+        let manifests: BTreeMap<String, String> = manifests
+            .iter()
+            .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
+            .collect();
+        check(&sources, &manifests)
             .into_iter()
             .map(|finding| finding.path)
             .collect()
@@ -447,6 +588,34 @@ mod tests {
                 ("crates/a/src/inner/cases.rs", ""),
             ]),
             ["crates/a/src/product.rs", "crates/a/src/shared.rs"]
+        );
+    }
+
+    #[test]
+    fn a_crate_whose_targets_cant_be_told_keeps_each_file_read() {
+        // A manifest that doesn't parse, turns off Cargo's own search for targets, or names a root
+        // outside the repository leaves the crate's roots untold, so no file in it is test code.
+        let files = [
+            ("crates/a/src/lib.rs", "#[cfg(test)]\nmod tests;\n"),
+            ("crates/a/src/tests.rs", ""),
+        ];
+        let package = "[package]\nname = \"a\"\n";
+        for manifest in [
+            "[package\n".to_owned(),
+            format!("{package}autobins = false\n"),
+            format!("{package}autolib = false\n"),
+            format!("{package}\n[lib]\npath = \"../../../lib.rs\"\n"),
+            format!("{package}\n[[bin]]\nname = \"b\"\npath = 1\n"),
+        ] {
+            assert_eq!(
+                reported_with(&files, &[("crates/a/Cargo.toml", &manifest)]),
+                ["crates/a/src/tests.rs"],
+                "{manifest}"
+            );
+        }
+        assert_eq!(
+            reported_with(&files, &[("crates/a/Cargo.toml", package)]),
+            Vec::<String>::new()
         );
     }
 

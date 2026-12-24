@@ -217,7 +217,16 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         findings.extend(versions.stale());
     }
     findings.extend(links::check(&paths, &pages));
-    findings.extend(cloud_names::check(&sources));
+    // The cloud name rule tells each crate's target roots from its manifest.
+    let mut manifests = BTreeMap::new();
+    if scope == Scope::Tree {
+        for path in paths.iter().filter(|path| cloud_names::is_manifest(path)) {
+            if let Some(bytes) = read(root, scope, path)? {
+                manifests.insert(path.clone(), String::from_utf8_lossy(&bytes).into_owned());
+            }
+        }
+    }
+    findings.extend(cloud_names::check(&sources, &manifests));
     Ok(findings)
 }
 

@@ -102,6 +102,10 @@ pub(crate) struct Module {
     pub(crate) path_attribute: bool,
     /// Which file the declaration loads.
     pub(crate) file: File,
+    /// What each inline module around the declaration, outermost first, says about the folder of
+    /// the modules inside it: [`File::Named`] for the folder named for it, and a `path` attribute's
+    /// value for the folder that attribute names.
+    pub(crate) inline: Vec<File>,
 }
 
 /// An item that [`walk`] reports.
@@ -139,7 +143,12 @@ pub(crate) fn walk(tokens: TokenStream, visit: &mut impl FnMut(Item<'_>)) {
     items(tokens, &[], &Build::Production, visit);
 }
 
-fn items(tokens: TokenStream, inline: &[String], outer: &Build, visit: &mut impl FnMut(Item<'_>)) {
+fn items(
+    tokens: TokenStream,
+    inline: &[(String, File)],
+    outer: &Build,
+    visit: &mut impl FnMut(Item<'_>),
+) {
     let mut tokens = tokens.into_iter().peekable();
     let mut outer = outer.clone();
     let mut after_mod = false;
@@ -176,10 +185,11 @@ fn items(tokens: TokenStream, inline: &[String], outer: &Build, visit: &mut impl
             }
             TokenTree::Group(group) => {
                 let brace = group.delimiter() == Delimiter::Brace;
-                // An inline module's own modules are in the folder named for it.
+                // An inline module's own modules are in the folder named for it, or the folder
+                // that its `path` attribute names.
                 let mut path = inline.to_vec();
                 if let Some((name, _)) = module.take().filter(|_| brace) {
-                    path.push(name);
+                    path.push((name, file.clone()));
                 }
                 after_mod = false;
                 items(group.stream(), &path, &outer.and(&item), visit);
@@ -196,7 +206,8 @@ fn items(tokens: TokenStream, inline: &[String], outer: &Build, visit: &mut impl
             TokenTree::Punct(punct) => {
                 if punct.as_char() == ';' {
                     if let Some((name, line)) = module.take() {
-                        let mut path = inline.to_vec();
+                        let mut path: Vec<String> =
+                            inline.iter().map(|(name, _)| name.clone()).collect();
                         path.push(name);
                         visit(Item::Module(Module {
                             path,
@@ -204,6 +215,7 @@ fn items(tokens: TokenStream, inline: &[String], outer: &Build, visit: &mut impl
                             build: outer.and(&item),
                             path_attribute: path_item,
                             file: file.clone(),
+                            inline: inline.iter().map(|(_, file)| file.clone()).collect(),
                         }));
                     }
                     (item, path_item, file) = (Build::Production, false, File::Named);
