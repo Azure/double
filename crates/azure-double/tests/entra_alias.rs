@@ -120,6 +120,56 @@ fn the_aliases_refuse_a_single_tenant_application() {
     assert_eq!(page.status, 200, "{}", page.body);
 }
 
+/// The aliases validate the client and its redirect URI before they refuse a flow they don't
+/// implement, so the refusal returns to the registered callback in the requested response mode.
+/// AADSTS50194 refuses a single-tenant application before its redirect URI is validated, so it
+/// stays a JSON error.
+#[test]
+fn the_aliases_return_refusals_to_the_registered_callback() {
+    let server = Server::start();
+    let challenge = r#"{"access_token":{"acrs":{"essential":true,"value":"c25"}}}"#;
+    for alias in ["organizations", "common"] {
+        let path = Server::authorize(alias, CLIENT, &[("claims", challenge)]);
+        let refused = send(&server.authority, "GET", &path, "", &[]);
+        assert_eq!(refused.status, 302, "{alias}: {}", refused.body);
+        let location = refused.header("location").expect("callback");
+        assert!(location.starts_with(&format!("{CALLBACK}&")), "{location}");
+        assert_eq!(parameter(location, "error"), "unsupported_operation");
+        assert_eq!(parameter(location, "state"), "synthetic-state");
+        assert!(!location.contains("code="), "{location}");
+
+        let path = Server::authorize(
+            alias,
+            CLIENT,
+            &[("claims", challenge), ("response_mode", "form_post")],
+        );
+        let page = send(&server.authority, "GET", &path, "", &[]);
+        assert_eq!(page.status, 200, "{alias}: {}", page.body);
+        assert_eq!(page.header("location"), None);
+        assert!(
+            page.body
+                .contains(&format!(r#"<form method="post" action="{CALLBACK}">"#)),
+            "{}",
+            page.body
+        );
+        assert_eq!(
+            posted(&page.body, "error").as_deref(),
+            Some("unsupported_operation")
+        );
+        assert_eq!(
+            posted(&page.body, "state").as_deref(),
+            Some("synthetic-state")
+        );
+        assert_eq!(posted(&page.body, "code"), None);
+
+        let path = Server::authorize(alias, SINGLE, &[("claims", challenge)]);
+        let single = send(&server.authority, "GET", &path, "", &[]);
+        assert_eq!(single.status, 400, "{alias}: {}", single.body);
+        assert_eq!(single.header("location"), None);
+        assert_eq!(single.json()["error_codes"], json!([50194]));
+    }
+}
+
 #[test]
 fn consumers_signs_nobody_in() {
     let server = Server::start();
