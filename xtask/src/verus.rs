@@ -22,10 +22,21 @@ type Inputs = BTreeMap<String, String>;
 const PINS: &str = "xtask/ci/verus.toml";
 
 pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> Result<()> {
-    if args.next().is_some() {
-        return Err("Usage: cargo xtask verus".into());
-    }
+    let list = match args.next() {
+        None => false,
+        Some(arg) if arg == "--list-manifests" && args.next().is_none() => true,
+        Some(_) => return Err("Usage: cargo xtask verus [--list-manifests]".into()),
+    };
     let root = content::repository()?.canonicalize()?;
+    if list {
+        // Preparation fetches each proof's locked crates from this list, so it reads the pins
+        // exactly as the check does.
+        let mut out = io::stdout().lock();
+        for manifest in list::manifests(&root)? {
+            writeln!(out, "{manifest}")?;
+        }
+        return Ok(());
+    }
     let (mut before, proofs) = list::read(&root)?;
     let mut targets = Vec::new();
     for proof in &proofs {

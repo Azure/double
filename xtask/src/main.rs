@@ -173,8 +173,11 @@ Tasks:
                  sample, and the Samples workflow runs each one
   version        Print the version that a build of this checkout reports and
                  that names its release files; docs/releases.md has the rule
-  verus          Verify the listed Rust functions offline.
-                 See docs/local-checks.md for the pinned tools and setup";
+  verus [--list-manifests]
+                 Verify the listed Rust functions offline.
+                 See docs/local-checks.md for the pinned tools and setup.
+                 --list-manifests prints each listed proof's manifest,
+                 read as the check reads the list, and verifies nothing";
 
 #[expect(
     clippy::disallowed_methods,

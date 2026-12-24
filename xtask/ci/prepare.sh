@@ -150,33 +150,36 @@ verus_tools() {
     echo "The pinned Verus release requires x86-64 Linux." >&2
     return 1
   fi
-  # TOML allows whitespace before a key, as the checker reads the pins file. Each [[proofs]] table
-  # must yield its manifest here, so a manifest written another way stops preparation instead of
-  # leaving that proof's locked crates out of the offline check.
-  local line version= checksum= manifest manifests=() tables=0
+  local line version= checksum= manifest manifests=() listed
   while IFS= read -r line; do
     if [[ $line =~ ^[[:blank:]]*version[[:blank:]]*=[[:blank:]]*\"([[:alnum:].-]+)\" ]]; then
       version=${BASH_REMATCH[1]}
     elif [[ $line =~ ^[[:blank:]]*x86-linux-sha256[[:blank:]]*=[[:blank:]]*\"([[:xdigit:]]{64})\" ]]; then
       checksum=${BASH_REMATCH[1]}
-    elif [[ $line =~ ^[[:blank:]]*\[\[[[:blank:]]*proofs[[:blank:]]*\]\] ]]; then
-      tables=$((tables + 1))
-    elif [[ $line =~ ^[[:blank:]]*manifest[[:blank:]]*=[[:blank:]]*\"([[:alnum:]_./-]+)\" ]]; then
-      manifests+=("${BASH_REMATCH[1]}")
     fi
   done < xtask/ci/verus.toml
-  if [[ -z $version || -z $checksum || ${#manifests[@]} -eq 0 ]]; then
-    echo "Set version, x86-linux-sha256 and each proof manifest in xtask/ci/verus.toml." >&2
-    return 1
-  fi
-  if [[ ${#manifests[@]} -ne $tables ]]; then
-    echo "Write each [[proofs]] manifest in xtask/ci/verus.toml as manifest = \"<path>\"." >&2
+  if [[ -z $version || -z $checksum ]]; then
+    echo "Set version and x86-linux-sha256 in xtask/ci/verus.toml." >&2
     return 1
   fi
   local archive=verus-$version-x86-linux.zip
   download "https://github.com/verus-lang/verus/releases/download/release/$version/$archive" "$HOME/$archive" "$checksum"
   unzip -q "$HOME/$archive" -d "$HOME"
   rm "$HOME/$archive"
+  # The checker lists the proofs' manifests, reading the pins as the offline check does, so every
+  # proof that the check verifies gets its locked crates. The tools step has fetched the
+  # workspace's crates by now, so xtask builds here.
+  if ! listed=$(cargo xtask verus --list-manifests); then
+    echo "cargo xtask verus --list-manifests failed, so preparation can't fetch the proofs' crates." >&2
+    return 1
+  fi
+  while IFS= read -r manifest; do
+    if [[ -n $manifest ]]; then manifests+=("$manifest"); fi
+  done <<< "$listed"
+  if [[ ${#manifests[@]} -eq 0 ]]; then
+    echo "cargo xtask verus --list-manifests listed no proof." >&2
+    return 1
+  fi
   for manifest in "${manifests[@]}"; do
     retry cargo fetch --locked --manifest-path "$manifest"
   done

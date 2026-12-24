@@ -10,8 +10,9 @@
 //! keeps no list.
 //!
 //! Test code sets up names of its own, so the rule skips each item behind a `cfg` condition that
-//! is false outside tests, such as `#[cfg(test)]`, and each module file that such a `mod`
-//! declaration names, as [`crate::rust_modules`] reads them. A module file is found from the file
+//! is false outside tests, such as `#[cfg(test)]`, and each module file that only such `mod`
+//! declarations name, as [`crate::rust_modules`] reads them. A file that any other declaration
+//! names may be compiled in production, so the rule reads it. A module file is found from the file
 //! that declares it, so only the full check runs the rule.
 
 use std::collections::BTreeMap;
@@ -44,7 +45,8 @@ pub(super) fn applies(path: &str) -> bool {
 pub(super) fn check(sources: &BTreeMap<String, String>) -> Vec<Finding> {
     let hosts = public_hosts();
     let mut findings = Vec::new();
-    let mut test_modules = Vec::new();
+    // Each declared module file, and whether every declaration that names it is test code.
+    let mut modules = BTreeMap::new();
     for (path, text) in sources {
         let tokens = match TokenStream::from_str(text) {
             Ok(tokens) => tokens,
@@ -64,14 +66,22 @@ pub(super) fn check(sources: &BTreeMap<String, String>) -> Vec<Finding> {
         let folder = module_folder(file, root);
         walk(tokens, &mut |item| match item {
             Item::Literal(literal) => findings.extend(finding(path, &hosts, literal)),
-            Item::Module(module) if module.build == Build::Test => test_modules.push(format!(
-                "{}/{}",
-                folder.to_string_lossy(),
-                module.path.join("/")
-            )),
-            Item::Module(_) => {}
+            Item::Module(module) => {
+                let test = modules
+                    .entry(format!(
+                        "{}/{}",
+                        folder.to_string_lossy(),
+                        module.path.join("/")
+                    ))
+                    .or_insert(true);
+                *test &= module.build == Build::Test;
+            }
         });
     }
+    let test_modules: Vec<&String> = modules
+        .iter()
+        .filter_map(|(module, test)| test.then_some(module))
+        .collect();
     findings.retain(|finding| {
         !test_modules.iter().any(|module| {
             finding

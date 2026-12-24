@@ -89,6 +89,14 @@ pub(super) fn read(root: &Path) -> Result<(Inputs, Vec<Proof>)> {
     Ok((inputs, proofs))
 }
 
+/// The manifest of each proof that the pins file lists, read as [`read`] reads the list.
+pub(super) fn manifests(root: &Path) -> Result<Vec<String>> {
+    Ok(parse(&read_file(root, PINS)?)?
+        .into_iter()
+        .map(|proof| proof.manifest)
+        .collect())
+}
+
 fn read_file(root: &Path, path: &str) -> Result<String> {
     fs::read_to_string(root.join(path))
         .map_err(|error| format!("cannot read {path}: {error}").into())

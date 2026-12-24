@@ -7,7 +7,9 @@
 //! `not` combine their conditions. Code behind a condition that is false there, such as `test` or
 //! `all(test)`, is test code: the item after an outer attribute, and the rest of the module after
 //! an inner one. A module declared inside test code is test code too. Any other condition, such as
-//! a feature or a target, depends on how the crate is built, so its code is unsettled.
+//! a feature or a target, depends on how the crate is built, so its code is unsettled. A
+//! `cfg_attr` is read the same way: its attributes apply when its condition holds, and when the
+//! condition is unsettled, a `cfg`, `cfg_attr` or `path` among them leaves the item unsettled.
 
 use std::path::{Path, PathBuf};
 
@@ -100,25 +102,20 @@ fn items(tokens: TokenStream, inline: &[String], outer: &Build, visit: &mut impl
                 let Some(TokenTree::Group(attribute)) = tokens.next() else {
                     continue;
                 };
-                match attribute_name(&attribute.stream()).as_deref() {
-                    Some("doc") => {}
-                    Some("cfg") => {
-                        let build = condition(&attribute.stream());
-                        if inner {
-                            outer = outer.and(&build);
-                        } else {
-                            item = item.and(&build);
-                        }
-                        // The cloud name rule reads the literals in a condition that production
-                        // code may hold.
-                        if build != Build::Test {
-                            items(attribute.stream(), inline, &outer.and(&item), visit);
-                        }
-                    }
-                    name => {
-                        path_item |= !inner && name == Some("path");
-                        items(attribute.stream(), inline, &outer.and(&item), visit);
-                    }
+                if attribute_name(&attribute.stream()).as_deref() == Some("doc") {
+                    continue;
+                }
+                let (build, path) = effect(&attribute.stream());
+                if inner {
+                    outer = outer.and(&build);
+                } else {
+                    item = item.and(&build);
+                    path_item |= path;
+                }
+                // The cloud name rule reads the literals in an attribute that production code
+                // may hold.
+                if build != Build::Test {
+                    items(attribute.stream(), inline, &outer.and(&item), visit);
                 }
             }
             TokenTree::Ident(ident) => {
@@ -177,14 +174,61 @@ fn attribute_name(tokens: &TokenStream) -> Option<String> {
     }
 }
 
-/// What the `cfg` attribute whose tokens inside the brackets are `tokens` says about its item.
-fn condition(tokens: &TokenStream) -> Build {
-    let condition = match tokens.clone().into_iter().nth(1) {
+/// What the attribute whose tokens inside the brackets are `tokens` says about its item: whether a
+/// production build compiles the item, and whether a `path` attribute names the item's file.
+///
+/// A `cfg_attr` applies its attributes when its condition holds in a production build, and none
+/// when it is false. When the condition isn't settled, an attribute in the list that can change
+/// whether or where the module is compiled, `cfg`, `cfg_attr` or `path`, leaves the item
+/// unsettled. So does an applied `path`, since the scanner doesn't follow a `path` attribute that
+/// only some configurations set.
+fn effect(tokens: &TokenStream) -> (Build, bool) {
+    match attribute_name(tokens).as_deref() {
+        Some("cfg") => (condition(tokens), false),
+        Some("path") => (Build::Production, true),
+        Some("cfg_attr") => {
+            let list = parenthesized(tokens);
+            let mut arguments = arguments(list.clone()).into_iter();
+            let condition = arguments.next().map(production);
+            let unsettled = || Build::Unsettled(format!("cfg_attr({})", text(list.clone())));
+            match condition {
+                Some(Some(false)) => (Build::Production, false),
+                Some(Some(true)) => arguments.fold(
+                    (Build::Production, false),
+                    |build, attribute| match effect(&attribute) {
+                        (_, true) => (unsettled(), false),
+                        (applied, false) => (build.0.and(&applied), build.1),
+                    },
+                ),
+                _ if arguments.any(|attribute| {
+                    matches!(
+                        attribute_name(&attribute).as_deref(),
+                        Some("cfg" | "cfg_attr" | "path")
+                    )
+                }) =>
+                {
+                    (unsettled(), false)
+                }
+                _ => (Build::Production, false),
+            }
+        }
+        _ => (Build::Production, false),
+    }
+}
+
+/// The tokens inside the parentheses after the attribute name in `tokens`.
+fn parenthesized(tokens: &TokenStream) -> TokenStream {
+    match tokens.clone().into_iter().nth(1) {
         Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Parenthesis => {
             group.stream()
         }
         _ => TokenStream::new(),
-    };
+    }
+}
+
+/// What the `cfg` attribute whose tokens inside the brackets are `tokens` says about its item.
+fn condition(tokens: &TokenStream) -> Build {
+    let condition = parenthesized(tokens);
     match production(condition.clone()) {
         Some(true) => Build::Production,
         Some(false) => Build::Test,
@@ -338,6 +382,37 @@ mod tests {
                 module("b::c", &unsettled("cfg(unix)"), false),
             ]
         );
+    }
+
+    #[test]
+    fn a_cfg_attr_applies_its_attributes_when_its_condition_holds() {
+        let unsettled = |condition: &str| Build::Unsettled(condition.to_owned());
+        for (attribute, build) in [
+            ("cfg_attr(not(test), cfg(test))", TEST),
+            ("cfg_attr(not(test), cfg_attr(all(), cfg(test)))", TEST),
+            (
+                "cfg_attr(not(test), cfg(not(test)), allow(dead_code))",
+                PRODUCTION,
+            ),
+            ("cfg_attr(test, cfg(test))", PRODUCTION),
+            ("cfg_attr(feature = \"x\", allow(dead_code))", PRODUCTION),
+            (
+                "cfg_attr(feature = \"x\", cfg(test))",
+                unsettled("cfg_attr(feature = \"x\", cfg(test))"),
+            ),
+            (
+                "cfg_attr(unix, allow(dead_code), path = \"x.rs\")",
+                unsettled("cfg_attr(unix, allow(dead_code), path = \"x.rs\")"),
+            ),
+            (
+                "cfg_attr(not(test), path = \"x.rs\")",
+                unsettled("cfg_attr(not(test), path = \"x.rs\")"),
+            ),
+            ("cfg_attr(not(test), cfg(unix))", unsettled("cfg(unix)")),
+        ] {
+            let text = format!("#[{attribute}]\nmod a;\n");
+            assert_eq!(read(&text), [module("a", &build, false)], "{attribute}");
+        }
     }
 
     #[test]
