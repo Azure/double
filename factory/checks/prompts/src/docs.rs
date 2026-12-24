@@ -765,12 +765,17 @@ fn differences(page: &str, generated: &str, recorded: &[String]) -> Vec<Defect> 
 }
 
 /// The commit and file of a link to the REST specifications pinned to a commit, without the
-/// line fragment or query.
+/// line fragment, the query, or a note after a space.
 fn specification(target: &str) -> Option<(&str, &str)> {
     target
         .strip_prefix("https://github.com/Azure/azure-rest-api-specs/blob/")
         .and_then(|rest| rest.split_once('/'))
-        .map(|(commit, path)| (commit, path.split(['#', '?']).next().unwrap_or_default()))
+        .map(|(commit, path)| {
+            (
+                commit,
+                path.split(['#', '?', ' ']).next().unwrap_or_default(),
+            )
+        })
         .filter(|(commit, path)| {
             commit.len() == 40
                 && commit
