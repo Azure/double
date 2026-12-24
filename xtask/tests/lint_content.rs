@@ -1798,3 +1798,81 @@ fn the_cloud_name_rule_follows_production_modules_across_src() {
         assert!(output.contains(&cloud_finding(file)), "{file}: {output}");
     }
 }
+
+/// Test-only status carries through files outside `src`. Only a test module loads `src/tests.rs`,
+/// which loads `helpers.rs` outside `src`, which loads `src/fixture.rs`, so production never
+/// compiles the fixture and the rule skips the host in it. It still reports the host in a
+/// production module of the same library.
+#[test]
+fn the_cloud_name_rule_skips_a_test_only_module_chain_that_leaves_src() {
+    let scratch = Scratch::new("cloud-test-chain");
+    scratch.stage(
+        "crates/a/Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "mod product;\n\n#[cfg(test)]\nmod tests;\n\n#[cfg(test)]\nmod fixture;\n",
+    );
+    scratch.stage("crates/a/src/product.rs", PUBLIC_HOST);
+    scratch.stage(
+        "crates/a/src/tests.rs",
+        "#[path = \"../helpers.rs\"]\nmod helpers;\n",
+    );
+    scratch.stage(
+        "crates/a/helpers.rs",
+        "#[path = \"src/fixture.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage("crates/a/src/fixture.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&cloud_finding("crates/a/src/product.rs")),
+        "{output}"
+    );
+    assert!(
+        !output.contains("crates/a/src/fixture.rs"),
+        "the test-only fixture is reported: {output}"
+    );
+}
+
+/// Production wins. A test-only chain through `helpers.rs` loads `src/fixture.rs`, and the
+/// library also loads it through `shared.rs` outside `src`, so production compiles it and the rule
+/// reports the host in it.
+#[test]
+fn the_cloud_name_rule_reads_a_file_both_a_test_chain_and_production_load() {
+    let scratch = Scratch::new("cloud-both-chains");
+    scratch.stage(
+        "crates/c/Cargo.toml",
+        "[package]\nname = \"c\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    scratch.stage(
+        "crates/c/src/lib.rs",
+        "#[path = \"../shared.rs\"]\nmod shared;\n\n#[cfg(test)]\nmod tests;\n\n#[cfg(test)]\nmod fixture;\n",
+    );
+    scratch.stage(
+        "crates/c/src/tests.rs",
+        "#[path = \"../helpers.rs\"]\nmod helpers;\n",
+    );
+    scratch.stage(
+        "crates/c/helpers.rs",
+        "#[path = \"src/fixture.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage(
+        "crates/c/shared.rs",
+        "#[path = \"src/fixture.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage("crates/c/src/fixture.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&cloud_finding("crates/c/src/fixture.rs")),
+        "{output}"
+    );
+}
