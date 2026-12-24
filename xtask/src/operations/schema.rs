@@ -120,6 +120,9 @@ struct Behavior {
     azure_validation: Option<Text>,
     coverage: Option<Text>,
     detail: Option<Text>,
+    implementation: Option<Text>,
+    source: Option<Text>,
+    released_client: Option<Text>,
 }
 
 /// A client, or a package of one, that reaches the service.
