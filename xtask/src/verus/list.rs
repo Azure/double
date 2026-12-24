@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::{Inputs, PINS, Result, output};
 use crate::cargo;
+use crate::rust_modules::{self, module_folder};
 
 const KEYS: [&str; 5] = ["version", "x86-linux-sha256", "rust", "z3", "proofs"];
 const FIELDS: [&str; 5] = ["manifest", "package", "production", "source", "functions"];
@@ -251,8 +252,8 @@ fn library(root: &Path, manifest: &str, name: &str) -> Result<(String, PathBuf, 
 }
 
 /// Follows `mod name;` declarations from the library root to `target`. Returns the module path
-/// and the files on the way, or `None` when no declaration reaches it. A module behind
-/// `cfg(test)` or a `path` attribute doesn't count.
+/// and the files on the way, or `None` when no declaration reaches it. A module that only a test
+/// build compiles, or whose file a `path` attribute names, doesn't count.
 fn modules(root: &Path, from: &Path, target: &Path) -> Option<Result<(Vec<String>, Inputs)>> {
     let mut file = from.to_path_buf();
     let mut path = Vec::new();
@@ -266,17 +267,24 @@ fn modules(root: &Path, from: &Path, target: &Path) -> Option<Result<(Vec<String
                 ));
             }
         };
-        let relative = file.strip_prefix(root).ok()?;
-        let parent = file.parent()?;
-        let folder = if path.is_empty() || file.file_name()? == "mod.rs" {
-            parent.to_path_buf()
-        } else {
-            file.with_extension("")
+        let declared = match declared(&text) {
+            Ok(declared) => declared,
+            Err(error) => {
+                return Some(Err(format!(
+                    "cannot read {} as Rust tokens: {error}",
+                    file.display()
+                )
+                .into()));
+            }
         };
-        links.insert(slash(relative), text.clone());
-        let (name, next) = declared(&text).into_iter().find_map(|name| {
-            let inner = folder.join(&name);
-            let flat = folder.join(format!("{name}.rs"));
+        let relative = file.strip_prefix(root).ok()?;
+        let folder = module_folder(&file, path.is_empty());
+        links.insert(slash(relative), text);
+        let (names, next) = declared.into_iter().find_map(|names| {
+            let inner = names
+                .iter()
+                .fold(folder.clone(), |folder, name| folder.join(name));
+            let flat = inner.with_extension("rs");
             if !target.starts_with(&inner) && target != flat {
                 return None;
             }
@@ -285,44 +293,22 @@ fn modules(root: &Path, from: &Path, target: &Path) -> Option<Result<(Vec<String
             } else {
                 inner.join("mod.rs")
             };
-            Some((name, next))
+            Some((names, next))
         })?;
-        path.push(name);
+        path.extend(names);
         file = next;
     }
     Some(Ok((path, links)))
 }
 
-/// The names in `mod name;` declarations outside tests and without a `path` attribute.
-fn declared(text: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut attributes = String::new();
-    for line in text.lines().map(str::trim) {
-        if line.starts_with("#[") {
-            attributes.push_str(line);
-            continue;
-        }
-        let excluded = attributes.contains("cfg(test)") || attributes.contains("path");
-        attributes.clear();
-        let mut rest = line;
-        if let Some(after) = rest.strip_prefix("pub") {
-            rest = after.trim_start();
-            if rest.starts_with('(') {
-                rest = rest
-                    .split_once(')')
-                    .map_or("", |(_, after)| after.trim_start());
-            }
-        }
-        let name = rest
-            .strip_prefix("mod ")
-            .and_then(|rest| rest.trim().strip_suffix(';'))
-            .map(str::trim)
-            .filter(|name| name.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()));
-        if let Some(name) = name.filter(|_| !excluded) {
-            names.push(name.to_owned());
-        }
-    }
-    names
+/// The module path of each `mod name;` declaration in `text` that a production build compiles
+/// from the module's usual file.
+fn declared(text: &str) -> std::result::Result<Vec<Vec<String>>, proc_macro2::LexError> {
+    Ok(rust_modules::modules(text)?
+        .into_iter()
+        .filter(|module| !module.test_only && !module.path_attribute)
+        .map(|module| module.path)
+        .collect())
 }
 
 #[cfg(test)]
@@ -332,8 +318,12 @@ mod tests {
     #[test]
     fn finds_module_declarations_outside_tests() {
         let text = "mod a;\npub mod b;\npub(crate) mod c;\n#[cfg(test)]\nmod tests;\n\
-                    #[path = \"x.rs\"]\nmod d;\nmod e {\n}\n// mod f;\n";
-        assert_eq!(declared(text), ["a", "b", "c"]);
+                    #[cfg(test)]\n/// Only tests compile this.\nmod documented;\n\
+                    #[path = \"x.rs\"]\nmod d;\nmod e {\n    mod f;\n}\n// mod g;\n";
+        assert_eq!(
+            declared(text).unwrap(),
+            [vec!["a"], vec!["b"], vec!["c"], vec!["e", "f"]]
+        );
     }
 
     #[test]

@@ -39,6 +39,7 @@ mod portal_assets;
 mod release;
 mod run;
 mod rust_files;
+mod rust_modules;
 mod sample;
 mod sample_infra;
 mod version;

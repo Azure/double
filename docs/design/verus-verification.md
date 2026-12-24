@@ -4,7 +4,7 @@ This proposal describes when a [Verus](https://github.com/verus-lang/verus) proo
 
 ## What the state store proof covers
 
-[`cargo xtask verus`](../xtask.md#cargo-xtask-verus) checks one **target**, the executable [`azure_double_state::Precondition::check`](../../crates/azure-double-state/src/lib.rs). For example, when a write requires a specific version and the observed version differs, the [proof](state-store.md#precondition-proof) establishes that the decision refuses the write and reports the observed version.
+[`cargo xtask verus`](../xtask.md#cargo-xtask-verus) checks each **target** that the [tool pins](../../xtask/ci/verus.toml) list. The state store's target is the executable [`azure_double_state::Precondition::check`](../../crates/azure-double-state/src/lib.rs). For example, when a write requires a specific version and the observed version differs, the [proof](state-store.md#precondition-proof) establishes that the decision refuses the write and reports the observed version.
 
 The proof does not check how the store reads that version or what it writes. The [stale write test](../../crates/azure-double/tests/flag.rs#L130-L169) sends two changes with the same `ETag` (a version identifier). It checks that the server refuses the second change, the command reports the error, and the flag keeps its value and version. The [store tests](state-store.md#tests) also check which changes other callers can observe.
 
@@ -20,29 +20,28 @@ Released clients still exercise the built product. Integration tests, [reference
 
 Accepting this design does not approve more targets. Maintainers decide separately whether to expand the pilot. They compare the added guarantee with the measured cost of the [hosted proof job](../continuous-integration.md#state-store-proof) and of maintaining the proof. The comparison separates total job time from time spent compiling dependencies, verifying code and testing the checker. It also accounts for time spent writing and reviewing contracts, repairing proofs after code changes and updating the pinned tools. Without evidence that the benefit justifies those costs, the state store remains the only target.
 
-## Proposed check for multiple targets
+## Check for multiple targets
 
-The [checker](../../xtask/src/verus.rs) uses a [proof package](../../crates/azure-double-state/verus/Cargo.toml) that builds the state store's production library. This package is the **root** that Verus checks, distinct from dependencies such as the Verus standard library (`vstd`). The proof relies on Verus, its solver and the library's specifications of Rust operations.
+The [checker](../../xtask/src/verus.rs) verifies each [proof package](../../crates/azure-double-state/verus/Cargo.toml) that builds a production source. Each package is a **root** that Verus checks, distinct from dependencies such as the Verus standard library (`vstd`). A proof relies on Verus, its solver and the library's specifications of Rust operations.
 
-The proposal extends `cargo xtask verus`. The [local check](../local-checks.md#verify-the-state-store-precondition) and the [continuous integration job](../../.github/workflows/ci-xtask.yml) still run offline after preparation. Ordinary builds and tests still need neither Verus nor `vstd`.
+The [local check](../local-checks.md#verify-the-state-store-precondition) and the [continuous integration job](../../.github/workflows/ci-xtask.yml) run offline after preparation, which fetches each listed proof's locked crates. Ordinary builds and tests need neither Verus nor `vstd`.
 
-One list associates each proof package with its production source and the full paths of its executable targets, including the state store decision. The checker compares the list with the packages that opt in through `package.metadata.verus.verify`. An empty list, a missing or unexpected opt-in, a different library source or a failed [dependency check](../dependency-policy.md) stops the run.
+The `[[proofs]]` list in the [tool pins](../../xtask/ci/verus.toml) associates each proof package with its production package and source and the full paths of its executable targets. [list.rs](../../xtask/src/verus/list.rs) compares the list with the packages that opt in through `package.metadata.verus.verify`, and follows the production package's `mod` declarations, read as Rust tokens, to the listed source. An empty list, a missing or unexpected opt-in, a different library source, a source that only a test build compiles or a failed [dependency check](../dependency-policy.md) stops the run.
 
-The checker uses the [pinned tools](../../xtask/ci/verus.toml) and locked dependencies in a fresh build directory. It passes `--no-cheating` to each root. Roots with identical dependency inputs can share compilation of those dependencies within the run. They never share a proof result or reuse one from an earlier run.
+The checker uses the [pinned tools](../../xtask/ci/verus.toml) and each proof's locked dependencies in one fresh build directory, and passes `--no-cheating` to each root. The first root compiles `vstd` and the others reuse that build. No root shares a proof result or reuses one from an earlier run.
 
 Each root must produce one fresh, complete report from the pinned verifier with at least one verified function and no errors. Each listed target must appear exactly once in its own root's report with a successful result in executable (`exec`) mode. For example, if one root covers parsing and formatting, a result for parsing alone fails. A dependency, a generated method or a proof helper cannot stand in for either function.
 
-The command reports success only after all targets pass and the checked inputs still match the ones read at the start. The proposal extends the [single-target JSON summary](../xtask.md#cargo-xtask-verus) to list each target and its result. On failure, the command identifies the affected package or target, explains why the check failed and exits with a nonzero status.
+The command reports success only after all targets pass and the checked inputs, including the module files that link each source to its production package, still match the ones read at the start. Its [JSON summary](../xtask.md#cargo-xtask-verus) lists each root, its targets and their results. A failed root's message names the root and the cause; a changed input stops the command with a message that names no root. Either failure exits with a nonzero status.
 
-The [input tests](../../xtask/tests/verus_inputs.rs) and [fault tests](../../xtask/tests/verus.rs) exercise the checker in disposable checkouts. The proposed tests keep a valid run as a control, then change one decision, insert `admit()` to skip a proof obligation or remove one target's result while another passes. They also check that a duplicate result or a result from the wrong root fails. Each fault must stop the command for the expected reason.
-
+The [input tests](../../xtask/tests/verus_inputs.rs) and [fault tests](../../xtask/tests/verus.rs) exercise the checker in disposable checkouts with two roots. They keep a valid pair as a control, then make one root's postcondition false, or remove, repeat or move one target's result while the other root passes. They also edit a source or the module file that declares it during verification. Each fault stops the command for the expected reason.
 ## High-value verification candidates
 
 The table describes the expected benefit of one change to the checker and six possible proofs. The contracts below each address a risk that a few passing examples can miss. The linked client and integration tests check the surrounding behavior independently.
 
 | Candidate | Scenario | Why this is high-value |
 |---|---|---|
-| [Checking multiple targets](#proposed-check-for-multiple-targets) | A contributor checks a parser and a formatter together. | A positive count can hide an unchecked formatter. Requiring a fresh result for each function catches the omission even when the parser passes. |
+| [Checking multiple targets](#check-for-multiple-targets) | A contributor checks a parser and a formatter together. | A positive count can hide an unchecked formatter. Requiring a fresh result for each function catches the omission even when the parser passes. |
 | [Collection page ranges](#microsoft-graph-page-ranges) | A [Microsoft Graph](https://learn.microsoft.com/en-us/graph/paging) client follows pages of group memberships. | A skipped membership can change an access decision. The contract rules out skips, repeats and loops for every offset and positive page size on stable results. |
 | [GUID parsing](#guid-parsing) | An [Azure DevOps](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/get-pull-requests-by-project?view=azure-devops-rest-7.1) client filters pull requests by a repository's globally unique identifier (GUID). | A malformed filter can look like a search with no matches. The contract covers every spelling, including a single bad digit or misplaced hyphen. |
 | [GUID formatting](#guid-formatting) | A client reads an [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/secrets/about-secrets) request identifier. | A lost digit can make a request hard to trace. The round trips cover every 128-bit value and every accepted spelling, including leading zeros. |

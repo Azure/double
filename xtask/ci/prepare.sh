@@ -150,23 +150,27 @@ verus_tools() {
     echo "The pinned Verus release requires x86-64 Linux." >&2
     return 1
   fi
-  local line version= checksum=
+  local line version= checksum= manifest manifests=()
   while IFS= read -r line; do
     if [[ $line =~ ^version[[:blank:]]*=[[:blank:]]*\"([[:alnum:].-]+)\" ]]; then
       version=${BASH_REMATCH[1]}
     elif [[ $line =~ ^x86-linux-sha256[[:blank:]]*=[[:blank:]]*\"([[:xdigit:]]{64})\" ]]; then
       checksum=${BASH_REMATCH[1]}
+    elif [[ $line =~ ^manifest[[:blank:]]*=[[:blank:]]*\"([[:alnum:]_./-]+)\" ]]; then
+      manifests+=("${BASH_REMATCH[1]}")
     fi
   done < xtask/ci/verus.toml
-  if [[ -z $version || -z $checksum ]]; then
-    echo "Set version and x86-linux-sha256 in xtask/ci/verus.toml." >&2
+  if [[ -z $version || -z $checksum || ${#manifests[@]} -eq 0 ]]; then
+    echo "Set version, x86-linux-sha256 and each proof manifest in xtask/ci/verus.toml." >&2
     return 1
   fi
   local archive=verus-$version-x86-linux.zip
   download "https://github.com/verus-lang/verus/releases/download/release/$version/$archive" "$HOME/$archive" "$checksum"
   unzip -q "$HOME/$archive" -d "$HOME"
   rm "$HOME/$archive"
-  retry cargo fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml
+  for manifest in "${manifests[@]}"; do
+    retry cargo fetch --locked --manifest-path "$manifest"
+  done
 }
 
 portal_packages() {

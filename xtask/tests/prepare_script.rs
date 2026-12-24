@@ -334,13 +334,16 @@ fn verus_tools_fetch_the_locked_crates_of_each_listed_proof() {
         .into_iter()
         .filter(|call| call.starts_with("fetch --locked --manifest-path "))
         .collect();
-    assert_eq!(
-        fetches,
-        [
-            "fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml",
-            "fetch --locked --manifest-path crates/proof-sample/verus/Cargo.toml",
-        ]
-    );
+    let listed: toml::Table = pins.parse().unwrap();
+    let expected: Vec<String> = listed["proofs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|proof| proof["manifest"].as_str().unwrap())
+        .chain(["crates/proof-sample/verus/Cargo.toml"])
+        .map(|manifest| format!("fetch --locked --manifest-path {manifest}"))
+        .collect();
+    assert_eq!(fetches, expected);
 }
 
 #[test]

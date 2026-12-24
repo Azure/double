@@ -10,17 +10,19 @@
 //! keeps no list.
 //!
 //! Test code sets up names of its own, so the rule skips each item under `#[cfg(test)]` and each
-//! module file that a `#[cfg(test)] mod` declaration names. A module file is found from the file
-//! that declares it, so only the full check runs the rule.
+//! module file that a `#[cfg(test)] mod` declaration names, as [`crate::rust_modules`] reads
+//! them. A module file is found from the file that declares it, so only the full check runs the
+//! rule.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::str::FromStr;
 
 use azure_double_cloud::{CloudProfile, MSAL_DISCOVERY_HOST};
-use proc_macro2::{Delimiter, Literal, TokenStream, TokenTree};
+use proc_macro2::{Literal, TokenStream};
 
 use super::Finding;
+use crate::rust_modules::{Item, module_folder, walk};
 
 /// The cloud profile crate, which writes the public cloud's names down.
 const PROFILES: &str = "crates/azure-double-cloud/";
@@ -44,22 +46,31 @@ pub(super) fn check(sources: &BTreeMap<String, String>) -> Vec<Finding> {
     let mut findings = Vec::new();
     let mut test_modules = Vec::new();
     for (path, text) in sources {
-        let mut scan = Scan {
-            path,
-            hosts: &hosts,
-            findings: Vec::new(),
-            test_modules: Vec::new(),
+        let tokens = match TokenStream::from_str(text) {
+            Ok(tokens) => tokens,
+            Err(error) => {
+                findings.push(Finding::error(
+                    path,
+                    error.span().start().line,
+                    "The cloud name rule can't read this file as Rust tokens.",
+                ));
+                continue;
+            }
         };
-        match TokenStream::from_str(text) {
-            Ok(tokens) => scan.items(tokens, &module_folder(path)),
-            Err(error) => scan.findings.push(Finding::error(
-                path,
-                error.span().start().line,
-                "The cloud name rule can't read this file as Rust tokens.",
+        let file = Path::new(path);
+        let root = file
+            .file_name()
+            .is_some_and(|name| name == "lib.rs" || name == "main.rs");
+        let folder = module_folder(file, root);
+        walk(tokens, &mut |item| match item {
+            Item::Literal(literal) => findings.extend(finding(path, &hosts, literal)),
+            Item::Module(module) if module.test_only => test_modules.push(format!(
+                "{}/{}",
+                folder.to_string_lossy(),
+                module.path.join("/")
             )),
-        }
-        findings.extend(scan.findings);
-        test_modules.extend(scan.test_modules);
+            Item::Module(_) => {}
+        });
     }
     findings.retain(|finding| {
         !test_modules.iter().any(|module| {
@@ -71,7 +82,6 @@ pub(super) fn check(sources: &BTreeMap<String, String>) -> Vec<Finding> {
     });
     findings
 }
-
 /// The public cloud's hosts, as the public profile names them.
 fn public_hosts() -> Vec<String> {
     let public = CloudProfile::public();
@@ -93,140 +103,18 @@ fn public_hosts() -> Vec<String> {
     hosts
 }
 
-/// The folder that holds the files of the modules `path` declares: a crate root's or `mod.rs`'s
-/// own folder, and for any other file, the folder named for it.
-fn module_folder(path: &str) -> String {
-    let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
-    match file {
-        "lib.rs" | "main.rs" | "mod.rs" => folder.to_owned(),
-        _ => format!("{folder}/{}", file.trim_end_matches(".rs")),
-    }
+/// A finding when `literal`, in the file at `path`, names a public cloud host.
+fn finding(path: &str, hosts: &[String], literal: &Literal) -> Option<Finding> {
+    let text = literal.to_string().to_ascii_lowercase();
+    let host = hosts.iter().find(|host| names(&text, host))?;
+    Some(Finding::error(
+        path,
+        literal.span().start().line,
+        format!(
+            "This literal names the public cloud host {host}. Read the name from the cloud profile Azure Double runs under."
+        ),
+    ))
 }
-
-/// What the rule finds in one file.
-struct Scan<'s> {
-    path: &'s str,
-    hosts: &'s [String],
-    findings: Vec<Finding>,
-    /// Each module that a `#[cfg(test)] mod <name>;` declaration names, as its folder and name
-    /// without an extension.
-    test_modules: Vec<String>,
-}
-
-impl Scan<'_> {
-    /// Reads the items in `tokens`, whose module files are in `folder`.
-    fn items(&mut self, tokens: TokenStream, folder: &str) {
-        let mut tokens = tokens.into_iter().peekable();
-        let mut after_mod = false;
-        let mut module = None;
-        while let Some(token) = tokens.next() {
-            match token {
-                TokenTree::Punct(punct) if punct.as_char() == '#' => {
-                    let inner = tokens.next_if(|token| is_punct(token, '!')).is_some();
-                    let Some(TokenTree::Group(attribute)) = tokens.next() else {
-                        continue;
-                    };
-                    match attribute_name(&attribute.stream()).as_deref() {
-                        Some("doc") => {}
-                        Some("cfg") if test_only(&attribute.stream()) => {
-                            if inner {
-                                return;
-                            }
-                            self.skip_item(&mut tokens, folder);
-                        }
-                        _ => self.items(attribute.stream(), folder),
-                    }
-                }
-                TokenTree::Ident(ident) => {
-                    module = after_mod.then(|| ident.to_string());
-                    after_mod = ident == "mod";
-                }
-                TokenTree::Group(group) => {
-                    // An inline module's own modules are in the folder named for it.
-                    let inner = match module.take() {
-                        Some(name) if group.delimiter() == Delimiter::Brace => {
-                            format!("{folder}/{name}")
-                        }
-                        _ => folder.to_owned(),
-                    };
-                    after_mod = false;
-                    self.items(group.stream(), &inner);
-                }
-                TokenTree::Literal(literal) => {
-                    (after_mod, module) = (false, None);
-                    self.literal(&literal);
-                }
-                TokenTree::Punct(_) => (after_mod, module) = (false, None),
-            }
-        }
-    }
-
-    /// Skips the item after a `#[cfg(test)]` attribute, through its body or its final `;`, and
-    /// records the module file a `mod <name>;` declaration names.
-    fn skip_item(&mut self, tokens: &mut impl Iterator<Item = TokenTree>, folder: &str) {
-        let mut after_mod = false;
-        let mut name = None;
-        for token in tokens {
-            match token {
-                TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => return,
-                TokenTree::Punct(punct) if punct.as_char() == ';' => {
-                    if let Some(name) = name {
-                        self.test_modules.push(format!("{folder}/{name}"));
-                    }
-                    return;
-                }
-                TokenTree::Ident(ident) => {
-                    if after_mod {
-                        name = Some(ident.to_string());
-                    }
-                    after_mod = ident == "mod";
-                }
-                _ => after_mod = false,
-            }
-        }
-    }
-
-    /// Adds a finding when `literal` names a public cloud host.
-    fn literal(&mut self, literal: &Literal) {
-        let text = literal.to_string().to_ascii_lowercase();
-        if let Some(host) = self.hosts.iter().find(|host| names(&text, host)) {
-            self.findings.push(Finding::error(
-                self.path,
-                literal.span().start().line,
-                format!(
-                    "This literal names the public cloud host {host}. Read the name from the cloud profile Azure Double runs under."
-                ),
-            ));
-        }
-    }
-}
-
-/// Whether `token` is the punctuation `character`.
-fn is_punct(token: &TokenTree, character: char) -> bool {
-    matches!(token, TokenTree::Punct(punct) if punct.as_char() == character)
-}
-
-/// The name of the attribute whose tokens inside the brackets are `tokens`.
-fn attribute_name(tokens: &TokenStream) -> Option<String> {
-    match tokens.clone().into_iter().next() {
-        Some(TokenTree::Ident(ident)) => Some(ident.to_string()),
-        _ => None,
-    }
-}
-
-/// Whether the attribute is `cfg(test)`, which leaves its item out of every build but a test's.
-fn test_only(tokens: &TokenStream) -> bool {
-    let Some(TokenTree::Group(condition)) = tokens.clone().into_iter().nth(1) else {
-        return false;
-    };
-    let condition: Vec<String> = condition
-        .stream()
-        .into_iter()
-        .map(|token| token.to_string())
-        .collect();
-    condition == ["test"]
-}
-
 /// Whether lowercase `text` names `host`, or a name under it, as a whole name: not as part of a
 /// longer label, and not with more labels after it, though an absolute name's final `.` counts.
 fn names(text: &str, host: &str) -> bool {
