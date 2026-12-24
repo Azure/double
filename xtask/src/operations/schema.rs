@@ -11,7 +11,14 @@ use super::page::is_blank;
 use super::yaml::{Node, Value};
 
 /// The keys of a YAML file that hold entries, one for each kind.
-pub(super) const KINDS: &[&str] = &["operations", "scenarios"];
+pub(super) const KINDS: &[&str] = &[
+    "operations",
+    "cases",
+    "behaviors",
+    "scenarios",
+    "clients",
+    "settings",
+];
 
 /// A field's text, or its list of text where it has more than one paragraph.
 #[derive(Debug, Deserialize)]
@@ -25,22 +32,27 @@ enum Text {
     Many(Vec<String>),
 }
 
-/// An operation of a service: a request that it answers.
+/// An operation of a service: a request that it answers. It has a `method` and `path`, a `name`,
+/// or both.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[expect(dead_code, reason = "the schema checks fields that no table shows")]
 struct Operation {
-    method: Methods,
-    path: String,
+    method: Option<Methods>,
+    path: Option<String>,
+    name: Option<String>,
+    /// An example of the request.
+    request: Option<String>,
     /// The `id` of an anchor before the operation, for links to it.
     anchor: Option<String>,
     /// Other methods and paths that the same entry covers.
     also: Option<Vec<Route>>,
     summary: String,
     status: Option<String>,
-    behavior: Text,
+    behavior: Option<Text>,
     status_notes: Option<Text>,
     evidence: Option<Text>,
+    documentation: Option<Text>,
 }
 
 /// An operation's method, or each of the methods that reach it.
@@ -72,47 +84,116 @@ struct Scenario {
     in_full: Option<String>,
     local_check: Option<Text>,
     open_validation: Option<Text>,
+    test: Option<Text>,
+    assertion: Option<Text>,
+}
+
+/// A request and what answers it, such as an example of a query.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "the schema checks fields that no table shows")]
+struct Case {
+    request: String,
+    summary: String,
+    in_full: Option<String>,
+    answer: Option<Text>,
+}
+
+/// A behavior that a coverage table reports.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "the schema checks fields that no table shows")]
+struct Behavior {
+    #[serde(rename = "behavior")]
+    name: String,
+    summary: String,
+    status: Option<String>,
+    in_full: Option<String>,
+    evidence: Option<Text>,
+    contract: Option<Text>,
+    assertion: Option<Text>,
+    scope: Option<Text>,
+    azure_validation: Option<Text>,
+}
+
+/// A client, or a package of one, that reaches the service.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "the schema checks fields that no table shows")]
+struct Client {
+    name: String,
+    summary: String,
+    in_full: Option<String>,
+    version: Option<Text>,
+    setting: Option<Text>,
+    request: Option<Text>,
+    source: Option<Text>,
+}
+
+/// A setting, such as an environment variable or a property of a resource.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "the schema checks fields that no table shows")]
+struct Setting {
+    name: String,
+    summary: String,
+    meaning: Option<Text>,
 }
 
 /// What a table's first column shows for the entry `node` of `kind`, or what the schema refuses.
 pub(super) fn item(kind: &str, node: &Node) -> Result<String, String> {
     let json = json("entry", node)?;
     let item = match kind {
-        "operations" => Operation::deserialize(json).map(Operation::item),
+        "operations" => {
+            return Operation::deserialize(json)
+                .map_err(|error| error.to_string())?
+                .item();
+        }
+        "cases" => Case::deserialize(json).map(|case| case.request),
+        "behaviors" => Behavior::deserialize(json).map(|behavior| behavior.name),
         "scenarios" => Scenario::deserialize(json).map(|scenario| scenario.name),
+        "clients" => Client::deserialize(json).map(|client| client.name),
+        "settings" => Setting::deserialize(json).map(|setting| setting.name),
         _ => return Err(format!("`{kind}` has no schema")),
     };
     item.map_err(|error| error.to_string())
 }
 
 impl Operation {
-    fn item(self) -> String {
-        let methods = match self.method {
-            Methods::One(method) => format!("`{method}`"),
-            Methods::Many(methods) => {
-                let spans: Vec<String> = methods.iter().map(|one| format!("`{one}`")).collect();
-                spans.join(" and ")
+    /// The method and path, followed by the name when the operation has one, or the name as
+    /// written when it has neither.
+    fn item(self) -> Result<String, String> {
+        let (methods, path) = match (self.method, self.path, &self.name) {
+            (Some(methods), Some(path), _) => (methods, path),
+            (None, None, Some(name)) if self.anchor.is_none() && self.also.is_none() => {
+                return Ok(name.clone());
+            }
+            _ => {
+                return Err("an operation needs a `method` and `path`, or only a `name`".to_owned());
             }
         };
-        let anchor = self
+        let mut methods = match methods {
+            Methods::One(method) => vec![method],
+            Methods::Many(methods) => methods,
+        };
+        // The last method shares a code span with the path.
+        let last = methods.pop().ok_or("`method` lists no method")?;
+        let mut item = self
             .anchor
             .map(|id| format!("<a id=\"{id}\"></a>"))
             .unwrap_or_default();
-        // One method shares a code span with its path; a list of them leads into the last one.
-        let mut item = match methods.rsplit_once(' ') {
-            Some((earlier, last)) => {
-                format!(
-                    "{anchor}{earlier} `{} {}`",
-                    last.trim_matches('`'),
-                    self.path
-                )
-            }
-            None => format!("{anchor}`{} {}`", methods.trim_matches('`'), self.path),
-        };
+        if !methods.is_empty() {
+            let spans: Vec<String> = methods.iter().map(|one| format!("`{one}`")).collect();
+            let _ = write!(item, "{} and ", spans.join(", "));
+        }
+        let _ = write!(item, "`{last} {path}`");
         for route in self.also.unwrap_or_default() {
             let _ = write!(item, ", `{} {}`", route.method, route.path);
         }
-        item
+        if let Some(name) = self.name {
+            let _ = write!(item, " (`{name}`)");
+        }
+        Ok(item)
     }
 }
 
