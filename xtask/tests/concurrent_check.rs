@@ -10,12 +10,16 @@ use scratch::Scratch;
 mod concurrent;
 
 use std::fs;
+use std::io::{Read as _, Write as _};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::Duration;
 
+use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
 #[test]
@@ -672,23 +676,6 @@ fn the_host_digest_tells_a_hard_link_from_a_copy() {
     );
 }
 
-/// The heartbeat count in `file`, which a test process rewrites every 100 milliseconds.
-fn beats(file: &Path) -> String {
-    fs::read_to_string(file).unwrap_or_default()
-}
-
-/// Whether the heartbeat in `file` changes within a second.
-fn beating(file: &Path) -> bool {
-    let before = beats(file);
-    for _ in 0..20 {
-        thread::sleep(Duration::from_millis(50));
-        if beats(file) != before {
-            return true;
-        }
-    }
-    false
-}
-
 #[test]
 fn a_group_member_counts_until_it_is_a_zombie() {
     let line = |state: &str, pgrp: u32| format!("41 (a (b) c) {state} 1 {pgrp} 41 0 -1");
@@ -702,37 +689,60 @@ fn a_group_member_counts_until_it_is_a_zombie() {
 
 #[test]
 fn stopping_the_group_kills_a_descendant_that_ignored_term() {
-    let scratch = Scratch::new("xtask-concurrent", "group");
-    let beat = scratch.0.join("beat");
-    // The leader exits on `TERM`. Its descendant ignores `TERM`, outlives `timeout`, and counts
-    // in `beat` for as long as it runs, which is 30 seconds at most, also when the test fails.
-    // The path is an argument, not shell source, so any temporary directory works.
-    let script = r#"sh -c 'trap "" TERM; i=0; while [ $i -lt 300 ]; do i=$((i+1)); echo $i > "$1"; sleep 0.1; done' heartbeat "$1" & wait"#;
-    let mut child = concurrent::limited("1s", "30s", "sh")
-        .args(["-c", script, "group"])
-        .arg(&beat)
-        .stdout(Stdio::null())
+    let (mut probe, descendant) = UnixStream::pair().unwrap();
+    probe
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    probe
+        .set_write_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    // The explicit stdin redirect keeps the socket open in the background shell. It announces
+    // readiness after installing its trap and exits on EOF even if the test panics.
+    let script = r#"exec 3<&0; sh -c 'trap "" TERM; printf r; while IFS= read -r request; do printf a; done' <&3 & wait"#;
+    let child = concurrent::limited("30s", "30s", "sh")
+        .args(["-c", script])
+        .stdin(OwnedFd::from(descendant.try_clone().unwrap()))
+        .stdout(OwnedFd::from(descendant))
         .spawn()
         .unwrap();
+    let mut running = Running(Some(child));
+    let child = running.0.as_mut().unwrap();
+    let mut byte = [0];
+    probe
+        .read_exact(&mut byte)
+        .expect("the descendant is ready");
+    assert_eq!(byte, *b"r");
+    // Signal `timeout` only after the trap is installed. It relays TERM to its group.
+    kill_process(Pid::from_child(child), Signal::TERM).expect("signal the timeout monitor");
     // Waits for the leader without reaping it, so the group's ID stays reserved.
     for _ in 0..600 {
-        if concurrent::exited(&child).unwrap() {
+        if concurrent::exited(child).unwrap() {
             break;
         }
         thread::sleep(Duration::from_millis(50));
     }
     assert!(
-        concurrent::exited(&child).unwrap(),
+        concurrent::exited(child).unwrap(),
         "the leader ended on TERM"
     );
-    assert!(beating(&beat), "the descendant outlived timeout");
+    probe
+        .write_all(b"\n")
+        .expect("probe the descendant after TERM");
+    probe
+        .read_exact(&mut byte)
+        .expect("the descendant answers after the timeout monitor exits");
+    assert_eq!(byte, *b"a");
     assert_eq!(
-        concurrent::stop(&mut child),
+        concurrent::stop(child),
         Ok(false),
         "timeout reports the TERM"
     );
-    // `stop` returns only once the group is empty, so nothing beats from then on.
-    assert!(!beating(&beat), "the descendant is gone");
+    probe.set_nonblocking(true).unwrap();
+    assert_eq!(
+        probe.read(&mut byte).expect("stop closed the socket"),
+        0,
+        "stop closed the descendant's socket"
+    );
 }
 
 #[test]
