@@ -169,3 +169,50 @@ fn links_a_listed_source_only_through_a_declaration_production_compiles() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
 }
+
+/// A pair whose pins list a copy of the sample's source, with the sample's library text.
+fn listing_a_copy(name: &str) -> (Scratch, String) {
+    let pair = Scratch::pair(name);
+    pair.write("crates/proof-sample/src/copy.rs", &pair.read(SAMPLE));
+    pair.write(
+        PINS,
+        &pair
+            .read(PINS)
+            .replace("proof-sample/src/lib.rs", "proof-sample/src/copy.rs"),
+    );
+    let library = pair.read(SAMPLE);
+    (pair, library)
+}
+
+#[test]
+fn a_cfg_attr_that_adds_a_false_condition_keeps_a_declaration_out_of_production() {
+    let (pair, library) = listing_a_copy("pair-cfg-attr-test");
+    pair.write(
+        SAMPLE,
+        &format!("{library}\n#[cfg_attr(not(test), cfg(test))]\nmod copy;\n"),
+    );
+    pair.rejects(
+        SAMPLE_PROOF,
+        "../src/lib.rs",
+        "../src/copy.rs",
+        "crates/proof-sample/src/copy.rs is not a module of proof-sample",
+    );
+}
+
+#[test]
+fn a_cfg_attr_whose_condition_is_unsettled_names_the_declaration() {
+    let (pair, library) = listing_a_copy("pair-cfg-attr-unsettled");
+    pair.write(
+        SAMPLE,
+        &format!("{library}\n#[cfg_attr(feature = \"copy\", cfg(test))]\nmod copy;\n"),
+    );
+    let line = library.lines().count() + 3;
+    pair.rejects(
+        SAMPLE_PROOF,
+        "../src/lib.rs",
+        "../src/copy.rs",
+        &format!(
+            "crates/proof-sample/src/lib.rs:{line}: mod copy; is behind cfg_attr(feature = \"copy\", cfg(test))"
+        ),
+    );
+}

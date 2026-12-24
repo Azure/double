@@ -238,4 +238,18 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn a_file_that_a_production_declaration_compiles_is_product_code() {
+        let root = "#[cfg(all(test))]\nmod shared;\n#[cfg(not(test))]\nmod shared;\n";
+        let product = "const HOST: &str = \"management.azure.com\";\n";
+
+        assert_eq!(
+            messages(&[
+                ("crates/a/src/lib.rs", root),
+                ("crates/a/src/shared.rs", product),
+            ]),
+            [message("crates/a/src/shared.rs", 1, "management.azure.com")]
+        );
+    }
 }
