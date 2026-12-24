@@ -629,7 +629,9 @@ fn a_registered_redirect_uri_that_is_unsafe_is_never_a_redirect_target() {
                 let body = refused.json();
                 assert_eq!(body["error"], "invalid_request", "{changes:?}");
                 assert_eq!(
-                    body["error_description"], "The redirect URI is not registered.",
+                    body["error_description"],
+                    "The redirect URI has a fragment or a javascript, data, vbscript, or file \
+                     scheme, so it can't be a redirect target.",
                     "{changes:?}"
                 );
                 no_tokens(&body);
@@ -644,6 +646,14 @@ fn a_registered_redirect_uri_that_is_unsafe_is_never_a_redirect_target() {
             assert_eq!(navigated.status, 400, "{changes:?}: {}", navigated.body);
             assert_eq!(navigated.header("location"), None, "{changes:?}");
             assert!(!navigated.body.contains(callback), "{changes:?}");
+            assert!(
+                navigated.body.contains(
+                    "<p role=\"alert\">The redirect URI has a fragment or a javascript, data, \
+                     vbscript, or file scheme, so it can&#39;t be a redirect target.</p>"
+                ),
+                "{changes:?}: {}",
+                navigated.body
+            );
         }
     }
 }
@@ -689,7 +699,8 @@ fn sign_out_never_returns_to_an_unsafe_registered_redirect_uri() {
         assert_eq!(refused.header("location"), None, "{callback}");
         assert_eq!(
             refused.json()["error_description"],
-            "The sign-out callback is not registered.",
+            "The sign-out callback has a fragment or a javascript, data, vbscript, or file \
+             scheme, so it can't be a redirect target.",
             "{callback}"
         );
     }
