@@ -28,7 +28,7 @@ cargo xtask acceptance-suite storage/javascript
 
 [The task](../../../../docs/xtask.md#cargo-xtask-acceptance-suite) builds the product and client images and runs the suite and its control run with no external network. [The client image](Client.Containerfile) installs the locked packages from the public npm registry while it builds, and adds the product's installation root to the roots that Node trusts for the local HTTPS endpoints. A scenario ID runs one test alone, such as `node /acceptance/run.mjs blob-delete`.
 
-Run the same tests against a temporary Azure storage account with [`cargo xtask acceptance-suite storage/javascript --azure <subscription>`](../../../../docs/xtask.md#run-a-suite-against-azure). The runner uses that account when `STORAGE_AZURE_KEY` holds its key. `BLOB_ENDPOINT` and `QUEUE_ENDPOINT` must then be the account's `https://<account>.blob.core.windows.net/` and `https://<account>.queue.core.windows.net/` URLs. The runner skips the Resource Manager setup and runs every test with the same calls and expected answers.
+Run the same tests against a temporary Azure storage account with [`cargo xtask acceptance-suite storage/javascript --azure <subscription>`](../../../../docs/run-suites-against-azure.md). The runner uses that account when `STORAGE_AZURE_KEY` holds its key. `BLOB_ENDPOINT` and `QUEUE_ENDPOINT` must then be the account's `https://<account>.blob.core.windows.net/` and `https://<account>.queue.core.windows.net/` URLs. The runner skips the Resource Manager setup and runs every test with the same calls and expected answers.
 
 ## Update the Tests
 
