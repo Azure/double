@@ -503,28 +503,63 @@ fn refused_request(
     .then(|| {
         error(
             "unsupported_operation",
-            "Use the code flow with S256 and query or form_post. The claims parameter may only declare client capabilities.",
+            &format!("Use the code flow with S256 and query or form_post. {CLAIMS_ACCEPTED}"),
             now,
         )
     })
 }
 
+/// The sentence that ends the refusal of a `claims` parameter: the forms the authority accepts.
+const CLAIMS_ACCEPTED: &str = "The claims parameter may only declare client capabilities and request ID token claims as null, {} or {\"essential\":false}.";
+
 /// Whether a `claims` parameter asks for something the authority doesn't evaluate.
 ///
 /// The claims challenge guide says a client declares its capabilities as
 /// `{"access_token":{"xms_cc":{"values":[...]}}}` on authorize and token requests, and MSAL sends
-/// exactly that object when an application sets client capabilities. The authority accepts that
-/// declaration. A claims challenge, such as `acrs`, joins the same object, and is unsupported.
+/// that object when an application sets client capabilities. MSAL for Node.js adds an `id_token`
+/// member that requests claims with `{"essential":false}`. [OpenID Connect Core section
+/// 5.5.1][voluntary] calls a claim requested as `null`, `{}`, or `{"essential":false}` voluntary,
+/// with no value constraint: the authority may leave it out of the token. The authority accepts
+/// those two members. A claims challenge, such as `acrs`, joins the `access_token` member, and is
+/// unsupported, as is an ID token claim that is essential or asks for a `value` or `values`.
+///
+/// [voluntary]: https://openid.net/specs/openid-connect-core-1_0.html#IndividualClaimsRequests
 fn unsupported_claims(claims: &str) -> bool {
     if claims.is_empty() {
         return false;
     }
     let request = serde_json::from_str::<Value>(claims).unwrap_or_default();
-    !sole(&request, "access_token")
-        .and_then(|token| sole(token, "xms_cc"))
+    !request
+        .as_object()
+        .filter(|members| !members.is_empty())
+        .is_some_and(|members| {
+            members.iter().all(|(name, member)| match name.as_str() {
+                "access_token" => declares_capabilities(member),
+                "id_token" => requests_voluntary_claims(member),
+                _ => false,
+            })
+        })
+}
+
+/// Whether an `access_token` member is exactly `{"xms_cc":{"values":[...]}}` with string values.
+fn declares_capabilities(member: &Value) -> bool {
+    sole(member, "xms_cc")
         .and_then(|capabilities| sole(capabilities, "values"))
         .and_then(Value::as_array)
         .is_some_and(|values| values.iter().all(Value::is_string))
+}
+
+/// Whether each claim an `id_token` member requests is `null`, `{}`, or `{"essential":false}`.
+fn requests_voluntary_claims(member: &Value) -> bool {
+    member.as_object().is_some_and(|claims| {
+        claims.values().all(|claim| match claim {
+            Value::Null => true,
+            Value::Object(request) => request
+                .iter()
+                .all(|(key, value)| key == "essential" && value.as_bool() == Some(false)),
+            _ => false,
+        })
+    })
 }
 
 /// The value of `key` when it is an object's only member.
