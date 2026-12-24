@@ -528,7 +528,7 @@ fn the_default_gives_the_key_vault_dns_suffix_its_vaults_are_served_under() {
 }
 
 #[test]
-fn blob_storage_and_app_configuration_are_listed_at_their_localhost_addresses_without_a_client() {
+fn storage_and_app_configuration_are_listed_at_their_localhost_addresses_without_a_client() {
     let state = directory("cloud-settings-listeners");
     let instance = Instance::start_with(
         BIN,
@@ -547,6 +547,8 @@ fn blob_storage_and_app_configuration_are_listed_at_their_localhost_addresses_wi
             "https://*.vault.azure-double.localhost:0",
             "--blob-port",
             "0",
+            "--queue-port",
+            "0",
             "--app-configuration-port",
             "0",
         ],
@@ -555,7 +557,7 @@ fn blob_storage_and_app_configuration_are_listed_at_their_localhost_addresses_wi
     let settings = settings_json(&instance, &state);
     assert_eq!(settings["addressing"], "named", "{settings}");
     let output = text(&printed(&instance, &state, false).stdout);
-    for service in ["blob", "appConfiguration"] {
+    for service in ["blob", "queue", "appConfiguration"] {
         let origin = instance.endpoint(service);
         assert!(
             origin
@@ -584,7 +586,7 @@ fn blob_storage_and_app_configuration_are_listed_at_their_localhost_addresses_wi
             "javascript",
             "python"
         ],
-        "Blob Storage and App Configuration answer 501, so no client snippet names them: \
+        "Blob Storage, Queue Storage, and App Configuration answer 501, so no client snippet names them: \
          {settings}"
     );
 }

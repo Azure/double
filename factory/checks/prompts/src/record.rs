@@ -23,7 +23,24 @@ pub(crate) struct Attempt {
     pub(crate) began: Option<SystemTime>,
 }
 
-/// The attempt of `step` that returned `output`. `None` when no run retains `output`.
+impl Attempt {
+    /// Whether the attempt wrote `cited`, a file named relative to the state directory: `None`
+    /// when it isn't a file under the run's folder, and `Some(false)` when it was last written
+    /// before the attempt began.
+    pub(crate) fn wrote(&self, cited: &str) -> Option<bool> {
+        let inside = cited.starts_with(&self.run) && !cited.split('/').any(|part| part == "..");
+        let file = fs::metadata(self.state.join(cited))
+            .ok()
+            .filter(|file| inside && file.is_file())?;
+        let earlier = self
+            .began
+            .is_some_and(|began| file.modified().is_ok_and(|at| at < began));
+        Some(!earlier)
+    }
+}
+
+/// The attempt of `step` that returned `output`. `None` when no run retains `output`. A step a
+/// call step runs is pending under its call step's name, as `<call>/<step>`.
 pub(crate) fn attempt(output: &Path, step: &str) -> Option<Attempt> {
     let (state, run, record) = newest(output)?;
     let output = std::path::absolute(output).ok()?;
@@ -35,7 +52,11 @@ pub(crate) fn attempt(output: &Path, step: &str) -> Option<Attempt> {
                 .is_some_and(|cited| state.join(cited) == output)
         })
     });
-    let entry = recorded.or_else(|| Some(&record["pending"]).filter(|p| p["step"] == step));
+    let pending = record["pending"]["step"].as_str().unwrap_or_default();
+    let called = pending
+        .rsplit_once('/')
+        .is_some_and(|(_, last)| last == step);
+    let entry = recorded.or_else(|| (pending == step || called).then_some(&record["pending"]));
     let began = entry
         .and_then(|entry| entry["prompt"].as_str())
         .and_then(|prompt| fs::metadata(state.join(prompt)).ok()?.modified().ok());

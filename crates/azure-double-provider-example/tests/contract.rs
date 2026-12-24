@@ -102,6 +102,58 @@ fn provider_routes_answer_over_http() {
     assert_eq!(status, 200, "the portal still serves its pages: {head}");
 }
 
+/// A route whose provider declares a 32 MiB body limit receives a body over 16 MiB and refuses
+/// one over 32 MiB, and a route that declares none keeps the 16 MiB limit.
+#[test]
+fn only_the_route_that_declares_a_larger_body_limit_receives_a_larger_body() {
+    let server = Server::start();
+    let port = server.port();
+
+    let body = vec![b'x'; BODY_LIMIT + 1];
+    let (status, head, _) = request(port, "POST", "/example/v1.0/echo", &body);
+    assert_eq!(status, 413, "{head}");
+    let (status, head, echoed) = request(port, "POST", "/example/v1.0/large-echo", &body);
+    assert_eq!(status, 200, "{head}");
+    assert_eq!(echoed.len(), body.len());
+
+    let body = vec![b'x'; 2 * BODY_LIMIT + 1];
+    let (status, head, _) = request(port, "POST", "/example/v1.0/large-echo", &body);
+    assert_eq!(status, 413, "{head}");
+}
+
+/// A route that declares a larger body limit asks for an announced body up to that limit with
+/// `100 Continue`, and answers 413 to a larger one before the client sends it.
+#[test]
+fn a_larger_body_limit_applies_to_a_client_that_waits_for_100_continue() {
+    let server = Server::start();
+    let port = server.port();
+
+    for (length, expected) in [
+        (BODY_LIMIT + 1, "HTTP/1.1 100"),
+        (2 * BODY_LIMIT, "HTTP/1.1 100"),
+        (2 * BODY_LIMIT + 1, "HTTP/1.1 413"),
+    ] {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the server accepts");
+        stream
+            .set_read_timeout(Some(HANG_LIMIT))
+            .expect("the timeout is valid");
+        let head = format!(
+            "POST /example/v1.0/large-echo HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+             Content-Length: {length}\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(head.as_bytes()).expect("the head is sent");
+        let mut status_line = [0; 12];
+        stream
+            .read_exact(&mut status_line)
+            .expect("the server answers before the body");
+        assert_eq!(
+            String::from_utf8_lossy(&status_line),
+            expected,
+            "{length} bytes"
+        );
+    }
+}
+
 /// Azure Resource Manager documents a limit of 4 MB for a template and another 4 MB for its
 /// parameter file (<https://learn.microsoft.com/azure/azure-resource-manager/templates/best-practices#template-limits>),
 /// and the Azure CLI sends both in the body of one deployment request. A body that size reaches

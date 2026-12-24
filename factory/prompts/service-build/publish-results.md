@@ -45,12 +45,12 @@ You are Sage. This step records the build's checked results for the caller. It r
 The operator runs these commands after the run ends. The operator records each action taken after the run ended, appends the summary to the pull request description, and checks the description with the [evidence check](../../checks/evidence/README.md):
 
 ```console
-runner act --state <dir> --run <id> --by <who> --action <what> --reason <why> --commit <sha>
+runner act --state <dir> --run <id> --by <who> --action <what> --reason <why> --commit <sha> [--supersedes <sha>]...
 runner summary --state <dir> --run <id>
-cargo run --locked -p factory-evidence-check -- --body <file> --state <dir> --run <id> --base <revision> --head <revision>
+cargo run --locked -p factory-evidence-check -- --body <file> --state <dir> --run <id> --base <revision> --head <revision> [--stack-head <revision> --trunk <revision>] [--other-head <revision> [--other-base <revision>]]
 ```
 
-The evidence check exits 0 only when the description shows, under the run's heading, each runner command in the order it ran, the run's terminal state, and each action taken after the run ended, with a commit the pull request adds.
+The evidence check exits 0 only when the description shows, under the run's heading, each runner command in the order it ran, the run's terminal state, and each action taken after the run ended with a commit that the check accepts. When a recorded commit gets a new ID, the operator records the new commit and names the old one with `--supersedes`. For a layer of a stack, the operator gives `--stack-head`, the head of the top layer, and `--trunk`, the branch the bottom layer targets. When part of the run is in a pull request outside the stack, the operator gives that pull request's head as `--other-head`, and gives this pull request's head to that pull request's check in turn. Once that pull request has landed, the operator also gives `--other-base`, the commit that pull request's base pointed to when it merged.
 
 ## Credentials
 

@@ -1,0 +1,31 @@
+name = "graph-python"
+version = "1.0.0"
+pack = "pack.json"
+tools = "sha256:503e8f9502fd5d4c68c28e1eb02138c876501b84af1ccb779c8dad10e7acb007"
+hosts = ["localhost"]
+ready_seconds = 60
+required = [
+    "python-list-groups",
+    "python-follow-group-continuation",
+    "python-read-missing-user-error",
+]
+
+# The product starts as in the Graph suite, and trusts the test issuer each test serves.
+[product]
+ready = 8443
+args = ["start", "--portal-port", "8080", "--resource-manager-port", "0", "--authority-port", "0", "--graph-origin", "https://localhost:8443", "--key-vault-port", "0", "--trust-root", "/fixture/root.pem", "--output", "json"]
+
+[[client]]
+name = "graph-python-client"
+image = "localhost/graph-python-client"
+results = "/tmp/results.json"
+args = ["--results", "/tmp/results.json"]
+env = { GRAPH_SEED = "0842ae668364e9da" }
+versions = { "msgraph-sdk" = "1.68.0" }
+version_command = ["/locked/bin/python", "-c", '''
+from importlib.metadata import version
+import sys
+
+for name in sys.argv[1:]:
+    print(version(name))
+''']

@@ -26,6 +26,7 @@ mod tree;
 use super::{
     clock,
     machine::{Recovered, Run, Stop},
+    quote,
     record::Block,
     report::{Report, reported},
 };
@@ -38,9 +39,6 @@ use std::{
     thread,
     time::Duration,
 };
-
-/// The longest part of a dispatch program's error output kept in a repair task, in bytes.
-const DETAIL: usize = 4096;
 
 /// How often the runner checks whether the dispatch program has finished.
 const POLL: Duration = Duration::from_millis(200);
@@ -393,17 +391,11 @@ fn lookup_hint(program: &[String], error: &std::io::Error) -> String {
     )
 }
 
-/// The end of the program's error output, bounded for a repair task.
+/// The end of the program's error output, bounded for a repair task, on its own lines.
 fn tail(stderr: &Path) -> String {
-    let text = fs::read_to_string(stderr).unwrap_or_default();
-    let text = text.trim();
-    if text.is_empty() {
-        return String::new();
-    }
-    let start = (text.len().saturating_sub(DETAIL)..=text.len())
-        .find(|&start| text.is_char_boundary(start))
-        .unwrap_or(text.len());
-    format!("\n{}", &text[start..])
+    let text = fs::read(stderr).unwrap_or_default();
+    quote::ending("standard error", &String::from_utf8_lossy(&text))
+        .map_or_else(String::new, |quote| format!("\n{quote}"))
 }
 
 fn say(log: &mut impl Write, line: &str) {

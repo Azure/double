@@ -97,6 +97,70 @@ pub(crate) fn credential_bearing_scenario_names_its_form() {
         .names("write-and-validate-scenarios: credential-form-client: rg-delete: bearer-token");
 }
 
+/// A raw-protocol tool the scope selects, such as curl, is a pinned client like any other: when
+/// discovery records a form for its release, a locked or required case through that tool names
+/// the form and covers it. A curl case that names none is refused, and so is one that names a
+/// form another client sends, which doesn't count toward that client's coverage.
+pub(crate) fn raw_protocol_case_covers_its_own_form() {
+    let tree = Tree::new("forms-raw-protocol");
+    let curl = json!({ "language": "HTTP", "package": "curl", "version": "8.11.1" });
+    let mut scope = fixture("select-scope");
+    scope["clients"].as_array_mut().unwrap().push(curl.clone());
+    let mut discovery = fixture("discover-behavior");
+    let mut analyzed = discovery["clients"][0].clone();
+    analyzed["client"] = curl.clone();
+    discovery["clients"].as_array_mut().unwrap().push(analyzed);
+    let mut header = form(&mut discovery, "bearer-token").clone();
+    header["id"] = json!("curl-8.11.1-bearer-header");
+    header["client"] = curl;
+    header["operations"] = json!(["ResourceGroups_List"]);
+    header["form"] =
+        json!("An Authorization header of `Bearer <access token>` that the case writes with `-H`.");
+    discovery["credential_forms"]
+        .as_array_mut()
+        .unwrap()
+        .push(header);
+    let inputs = [("select-scope", &scope), ("discover-behavior", &discovery)];
+
+    let mut named = fixture("write-and-validate-scenarios");
+    let mut raw = scenario(&mut named, "rg-list-follows-next-link").clone();
+    raw["case"]["id"] = json!("rg-list-curl");
+    raw["case"]["client"] = json!({ "name": "curl", "version": "8.11.1" });
+    raw["covers"] = json!(["ResourceGroups_List"]);
+    raw["credential_form"] = json!("curl-8.11.1-bearer-header");
+    named["scenarios"].as_array_mut().unwrap().push(raw);
+    tree.check_with("write-and-validate-scenarios", &named, &inputs)
+        .passes("write-and-validate-scenarios");
+
+    let mut unnamed = named.clone();
+    scenario(&mut unnamed, "rg-list-curl")
+        .as_object_mut()
+        .unwrap()
+        .remove("credential_form");
+    let checked = tree.check_with("write-and-validate-scenarios", &unnamed, &inputs);
+    checked.names("write-and-validate-scenarios: credential-form-unnamed: rg-list-curl");
+    checked.names(
+        "write-and-validate-scenarios: credential-form-uncovered: curl-8.11.1-bearer-header: \
+         ResourceGroups_List",
+    );
+
+    // With the SDK's own list case gone, a curl case that names the SDK's form leaves it
+    // uncovered on the operation.
+    let mut borrowed = named.clone();
+    borrowed["scenarios"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| entry["case"]["id"] != "rg-list-follows-next-link");
+    scenario(&mut borrowed, "rg-list-curl")["credential_form"] = json!("bearer-token");
+    let checked = tree.check_with("write-and-validate-scenarios", &borrowed, &inputs);
+    checked
+        .names("write-and-validate-scenarios: credential-form-client: rg-list-curl: bearer-token");
+    checked.names(
+        "write-and-validate-scenarios: credential-form-uncovered: bearer-token: \
+         ResourceGroups_List",
+    );
+}
+
 /// Discovery records each form against the operations this service answers, for a client it
 /// analyzed, citing that client's source.
 pub(crate) fn credential_form_cites_its_client_source() {

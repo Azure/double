@@ -9,7 +9,9 @@
 //! checks that compare a fragment with a page's anchors find the same anchors and read a
 //! fragment the same way.
 //! [`outside_code`], [`lines`], and [`without_code`] say which text of a page is prose rather
-//! than code, and [`definition`] reads the target of a link reference definition.
+//! than code, [`fenced`] reads the fenced code blocks, and [`definition`] reads the target of a
+//! link reference definition. [`tables`] finds a page's tables and counts the cells of each row
+//! as written.
 //!
 //! The crate's tests establish which anchors a page has in these cases, and the crate claims
 //! nothing beyond them; GitHub's own renderer can read unusual Markdown differently:
@@ -85,10 +87,12 @@ mod footnotes;
 mod html;
 mod lines;
 mod percent;
+mod tables;
 
 pub use anchors::{anchors, definition};
-pub use lines::{lines, outside_code, without_code};
+pub use lines::{fenced, lines, outside_code, without_code};
 pub use percent::{decoded, names};
+pub use tables::{Table, tables};
 
 /// Returns the events of `text` read as `CommonMark` with GitHub's tables and
 /// footnotes, as the evidence check reads a description.

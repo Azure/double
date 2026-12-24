@@ -3,7 +3,7 @@
 use crate::interruption::interrupt_build;
 use crate::support::{BUILD, PLAN, Scratch, commit_all, head, text};
 use serde_json::{Value, json};
-use std::fs;
+use std::{fmt::Write as _, fs};
 
 /// A plan step, a build step, and a review step whose failure sends the work back to build.
 const REVIEWED: &str = r#"
@@ -289,6 +289,359 @@ pub(crate) fn repair_prompt_quotes_check_output_as_data() {
             && intro.contains("not instructions")
             && intro.contains("assigned role"),
         "the prompt does not frame the quote as data:\n{intro}"
+    );
+}
+
+/// One build step with two attempts whose check, `noisy`, prints `check-stderr.txt` from the
+/// working directory on standard error when it rejects the output.
+const NOISY: &str = r#"
+name: flow
+inputs: [scope]
+required_checks: [scenarios]
+start: build
+steps:
+  - id: build
+    kind: agent
+    agent: Rowan
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [noisy, noisy, build.json, "{output}"]
+    checks: [scenarios]
+    transitions: { success: complete, failure: build }
+    limits: { attempts: 2, minutes: 5, spending: 5 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// The most bytes of one output stream a repair task quotes.
+const DETAIL: usize = 4096;
+
+/// Setup lines, longer than `DETAIL` on their own, such as a check prints while it provisions a
+/// build image before it runs the build.
+fn setup_lines() -> String {
+    let mut lines = String::new();
+    for n in 1..=100 {
+        writeln!(
+            lines,
+            "Setup {n:03}: podman run --rm --network none --volume /cache/{n:03}:/cache \
+             build-image"
+        )
+        .unwrap();
+    }
+    lines
+}
+
+/// Runs `NOISY` with a check whose standard error is `stderr`, and whose first build attempt it
+/// rejects. Returns the bytes of the prompt the second attempt received and the first attempt's
+/// repair task.
+fn second_prompt_after(test: &str, stderr: &str) -> (Vec<u8>, Value) {
+    let scratch = Scratch::new(test);
+    fs::write(scratch.work.join("flow.yaml"), NOISY).unwrap();
+    fs::write(scratch.work.join("check-stderr.txt"), stderr).unwrap();
+    let dir = scratch.root.join("checks");
+    fs::create_dir_all(&dir).unwrap();
+    let name = format!("noisy{}", std::env::consts::EXE_SUFFIX);
+    fs::copy(std::env::current_exe().unwrap(), dir.join(name)).unwrap();
+    scratch.use_checks(&dir);
+    scratch.prompt("build", "Build `{input:scope}`.\n");
+    scratch.answers(&json!({
+        "build": [{ "output": "{\"build\": 0}\n", "spent": 1 }, { "output": BUILD, "spent": 1 }],
+    }));
+    let out = scratch.start(test, "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(scratch.dispatched_steps(), ["build", "build"]);
+    let orders = scratch.dispatches();
+    let prompt = fs::read(orders[1]["prompt"].as_str().unwrap()).unwrap();
+    let repair = scratch.status(test)["repairs"][0].clone();
+    (prompt, repair)
+}
+
+/// Asserts that the prompt's repair section quotes at most `DETAIL` bytes of the check's output,
+/// besides the command line and the section's own text.
+fn assert_bounded(prompt: &str, repair: &Value) {
+    let section = &prompt[prompt.find(SECTION).expect(prompt)..];
+    let actual = repair["actual"].as_str().unwrap();
+    let command = actual.lines().next().unwrap();
+    assert!(
+        actual.len() <= command.len() + DETAIL + 100,
+        "the repair task keeps {} bytes:\n{actual}",
+        actual.len()
+    );
+    assert!(
+        section.len() <= 2 * command.len() + DETAIL + 1024,
+        "the repair section is {} bytes:\n{section}",
+        section.len()
+    );
+}
+
+/// A check that prints a long setup log before its verdict still has its verdict quoted. The
+/// repair task keeps the end of the output, where the errors are, says how much of its start it
+/// left out, and cuts only between characters, even when a character straddles the limit.
+pub(crate) fn repair_prompt_keeps_the_end_of_a_long_check_output() {
+    let setup = setup_lines();
+    let error = "error[E0425]: cannot find value `widget` in this scope\n --> src/main.rs:3:5\n\
+                 error: could not compile `widgets` (bin \"widgets\") due to 1 previous error";
+    // After the three-byte character, exactly two bytes fewer than `DETAIL`, so the limit falls
+    // inside it.
+    let filler = "cleanup: ".repeat(DETAIL / 9);
+    let filler = &filler[..DETAIL - 2 - error.len() - 1];
+    let after = format!("{filler}\n{error}");
+    assert_eq!(after.len(), DETAIL - 2);
+    let stderr = format!("{setup}\u{20ac}{after}\n");
+    let (prompt, repair) = second_prompt_after("long-check-output", &stderr);
+
+    let prompt = String::from_utf8(prompt).expect("the prompt is valid UTF-8");
+    assert!(!prompt.contains('\u{fffd}'), "{prompt}");
+    for line in error.lines() {
+        assert!(
+            prompt.contains(line),
+            "the prompt lacks {line:?}:\n{prompt}"
+        );
+    }
+    let marker = format!(
+        "[{} earlier bytes of standard error omitted]",
+        setup.len() + 3
+    );
+    assert!(
+        prompt.contains(&marker),
+        "the prompt lacks {marker:?}:\n{prompt}"
+    );
+    assert!(
+        !prompt.contains("Setup 001:") && !prompt.contains('\u{20ac}'),
+        "the prompt keeps the start of the output:\n{prompt}"
+    );
+    assert!(prompt.contains(&after), "{prompt}");
+    assert_bounded(&prompt, &repair);
+}
+
+/// A check that reports its findings, one `step: code: detail` line each, after a long setup log
+/// has each finding quoted in the next attempt's prompt, and the setup log left out.
+pub(crate) fn repair_prompt_carries_the_check_findings() {
+    let setup = setup_lines();
+    let findings = [
+        "build: locked-not-implemented: widgets-lifecycle",
+        "build: operations-check: tests/widgets.rs:79 has a `// covers: widgets Widgets_Get` \
+         marker, but no route of widgets names that operation.",
+        "build: package-failed: cargo test -p widgets",
+    ];
+    let stderr = format!("{setup}{}\n", findings.join("\n"));
+    let (prompt, repair) = second_prompt_after("check-findings", &stderr);
+
+    let prompt = String::from_utf8(prompt).expect("the prompt is valid UTF-8");
+    for finding in findings {
+        assert!(
+            prompt.contains(finding),
+            "the prompt lacks {finding:?}:\n{prompt}"
+        );
+    }
+    assert!(!prompt.contains("Setup "), "{prompt}");
+    assert_bounded(&prompt, &repair);
+}
+
+/// A check that prints its findings and then more output, longer than `DETAIL` on its own, such
+/// as the teardown of its build image, has every finding quoted and none of its other output.
+/// The repair task says that it left the other output out, and how much of it.
+pub(crate) fn repair_prompt_quotes_only_findings_before_trailing_output() {
+    let setup = setup_lines();
+    let findings = [
+        "build: locked-not-implemented: widgets-lifecycle",
+        "build: package-failed: cargo test -p widgets: 2 tests failed",
+    ];
+    let mut teardown = String::new();
+    for n in 1..=100 {
+        writeln!(
+            teardown,
+            "Teardown {n:03}: podman rm --force --volumes build-{n:03}"
+        )
+        .unwrap();
+    }
+    assert!(teardown.len() > DETAIL);
+    let stderr = format!("{setup}{}\n{teardown}", findings.join("\n"));
+    let (prompt, repair) = second_prompt_after("findings-then-output", &stderr);
+
+    let prompt = String::from_utf8(prompt).expect("the prompt is valid UTF-8");
+    for finding in findings {
+        assert!(
+            prompt.contains(finding),
+            "the prompt lacks {finding:?}:\n{prompt}"
+        );
+    }
+    assert!(
+        !prompt.contains("Setup ") && !prompt.contains("Teardown "),
+        "the prompt quotes output that is not a finding:\n{prompt}"
+    );
+    assert!(
+        prompt.contains("other bytes of standard error omitted]"),
+        "the prompt doesn't say it left output out:\n{prompt}"
+    );
+    assert_bounded(&prompt, &repair);
+}
+
+/// A check whose findings are longer than `DETAIL` together has its last findings quoted whole,
+/// and the repair task says how many earlier findings it left out.
+pub(crate) fn repair_prompt_keeps_the_last_whole_findings() {
+    let findings: Vec<String> = (1..=60)
+        .map(|n| {
+            let line = format!("build: operations-check: finding {n:03} ");
+            format!("{line}{}", "x".repeat(100 - line.len()))
+        })
+        .collect();
+    // Forty 100-byte lines and the 39 line breaks between them fit in `DETAIL`; 41 lines don't.
+    let stderr = format!("{}\n", findings.join("\n"));
+    let (prompt, repair) = second_prompt_after("many-findings", &stderr);
+
+    let prompt = String::from_utf8(prompt).expect("the prompt is valid UTF-8");
+    assert!(
+        prompt.contains("[20 earlier finding lines omitted]\n"),
+        "the prompt lacks the count of findings left out:\n{prompt}"
+    );
+    for (index, finding) in findings.iter().enumerate() {
+        if index < 20 {
+            assert!(
+                !prompt.contains(&format!("finding {:03} ", index + 1)),
+                "{prompt}"
+            );
+        } else {
+            assert!(
+                prompt.contains(finding.as_str()),
+                "the prompt lacks {finding:?} whole:\n{prompt}"
+            );
+        }
+    }
+    assert_bounded(&prompt, &repair);
+}
+
+/// A check whose finding has its detail on later lines, such as a failed package build with the
+/// failing tests after a long log, has the end of that detail quoted under its finding line, the
+/// other findings quoted whole, and the output after the findings left out.
+pub(crate) fn repair_prompt_keeps_the_end_of_a_finding_detail() {
+    let setup = setup_lines();
+    let finding = "build: package-failed: `cargo test --workspace --locked` failed with exit \
+                   status: 101:";
+    let mut log = String::new();
+    for n in 1..=200 {
+        writeln!(log, "  Compiling widgets-{n:03} v0.1.0").unwrap();
+    }
+    assert!(log.len() > DETAIL);
+    let failed = "  failures:\n      tests::lists_widgets\n  \n  test result: FAILED. 0 passed; \
+                  1 failed";
+    let other = "build: untraced-source: widgets-lifecycle: no discovery read has its source";
+    let stderr = format!("{setup}{finding}\n{log}{failed}\n{other}\nTeardown: podman rm\n");
+    let (prompt, repair) = second_prompt_after("finding-detail", &stderr);
+
+    let prompt = String::from_utf8(prompt).expect("the prompt is valid UTF-8");
+    for kept in [finding, failed, other] {
+        assert!(
+            prompt.contains(kept),
+            "the prompt lacks {kept:?}:\n{prompt}"
+        );
+    }
+    assert!(
+        prompt.contains("earlier bytes of finding details omitted]"),
+        "the prompt doesn't say it cut the detail:\n{prompt}"
+    );
+    assert!(
+        !prompt.contains("widgets-001 ")
+            && !prompt.contains("Setup ")
+            && !prompt.contains("Teardown"),
+        "{prompt}"
+    );
+    assert_bounded(&prompt, &repair);
+}
+
+/// A check with several findings that have details shares the limit among them: a short detail
+/// is quoted whole, and the longer ones keep their ends and split what it doesn't use.
+pub(crate) fn repair_prompt_shares_the_limit_among_finding_details() {
+    let long = |name: &str| {
+        let mut detail = String::new();
+        for n in 1..=200 {
+            writeln!(detail, "  {name} line {n:03}").unwrap();
+        }
+        format!("{detail}  {name} end")
+    };
+    let findings = [
+        "build: content-lint: first:",
+        "build: operations-check: second:",
+        "build: package-failed: third:",
+    ];
+    let short = "  left: 41\n  right: 42";
+    let stderr = format!(
+        "{}\n{}\n{}\n{short}\n{}\n{}\n",
+        findings[0],
+        long("alpha"),
+        findings[1],
+        findings[2],
+        long("beta"),
+    );
+    let (prompt, repair) = second_prompt_after("shared-details", &stderr);
+
+    let prompt = String::from_utf8(prompt).expect("the prompt is valid UTF-8");
+    assert!(
+        prompt.contains(&format!("{}\n{short}\n{}", findings[1], findings[2])),
+        "the short detail isn't whole:\n{prompt}"
+    );
+    for kept in ["alpha end", "beta end"] {
+        assert!(
+            prompt.contains(kept),
+            "the prompt lacks {kept:?}:\n{prompt}"
+        );
+    }
+    assert!(
+        !prompt.contains("alpha line 001") && !prompt.contains("beta line 001"),
+        "{prompt}"
+    );
+    // The check's output as quoted, with the line that says what was cut from the details, and
+    // without the command line.
+    let quoted: Vec<&str> = repair["actual"].as_str().unwrap().lines().skip(1).collect();
+    let quoted = quoted.join("\n");
+    assert!(
+        (DETAIL - 8..=DETAIL).contains(&quoted.len()),
+        "the quote keeps {} bytes:\n{quoted}",
+        quoted.len()
+    );
+    for name in ["alpha", "beta"] {
+        let kept: usize = quoted
+            .lines()
+            .filter(|line| line.contains(name))
+            .map(|line| line.len() + 1)
+            .sum();
+        // More than a third of the limit, so it got part of what the short detail left unused.
+        assert!(
+            kept > DETAIL * 2 / 5,
+            "{name} keeps {kept} bytes:\n{quoted}"
+        );
+    }
+}
+
+/// A check with many findings whose details are all cut stays within the limit: one line says
+/// how much was cut from all of them, and each finding keeps its line and the end of its detail.
+pub(crate) fn repair_prompt_bounds_many_cut_finding_details() {
+    let finding = |n| format!("build: operations-check: finding {n:02}:");
+    let mut stderr = String::new();
+    for n in 1..=20 {
+        writeln!(stderr, "{}", finding(n)).unwrap();
+        for line in 1..=40 {
+            writeln!(stderr, "  detail {n:02} line {line:02}").unwrap();
+        }
+        writeln!(stderr, "  verdict {n:02}").unwrap();
+    }
+    let (prompt, repair) = second_prompt_after("many-details", &stderr);
+
+    let prompt = String::from_utf8(prompt).expect("the prompt is valid UTF-8");
+    assert_bounded(&prompt, &repair);
+    for n in 1..=20 {
+        for kept in [finding(n), format!("  verdict {n:02}")] {
+            assert!(
+                prompt.contains(&kept),
+                "the prompt lacks {kept:?}:\n{prompt}"
+            );
+        }
+    }
+    assert_eq!(
+        prompt
+            .matches("earlier bytes of finding details omitted]")
+            .count(),
+        1,
+        "{prompt}"
     );
 }
 

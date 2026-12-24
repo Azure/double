@@ -5,6 +5,7 @@
 //! `<this binary> heartbeat <file>` is a grandchild process the stand-in can start.
 //! `<this binary> judge <expected> <actual>` is a check program that a test can replace.
 //! `<this binary> listed <expected> <actual>` is a check program that exits 3 for an empty list.
+//! `<this binary> noisy <expected> <actual>` is a check program that prints a long log on failure.
 //! A plain test harness lets one binary play both parts.
 #![expect(
     clippy::unwrap_used,
@@ -44,6 +45,14 @@ const TESTS: &[harness::Test] = &[
     (
         "dispatch_renders_the_step_check",
         run::dispatch_renders_the_step_check,
+    ),
+    (
+        "agent_without_a_definition_gets_the_draft_check",
+        run::agent_without_a_definition_gets_the_draft_check,
+    ),
+    (
+        "rejected_agent_definition_fails_the_dispatch",
+        run::rejected_agent_definition_fails_the_dispatch,
     ),
     #[cfg(unix)]
     (
@@ -117,6 +126,10 @@ const TESTS: &[harness::Test] = &[
         interruption::failure_before_starting_uses_no_attempt,
     ),
     (
+        "long_dispatch_error_keeps_its_end",
+        interruption::long_dispatch_error_keeps_its_end,
+    ),
+    (
         "missing_dispatch_program_names_path",
         interruption::missing_dispatch_program_names_path,
     ),
@@ -175,6 +188,14 @@ const TESTS: &[harness::Test] = &[
     (
         "action_needs_a_commit_from_the_workdir",
         evidence::action_needs_a_commit_from_the_workdir,
+    ),
+    (
+        "action_supersedes_recorded_commits",
+        evidence::action_supersedes_recorded_commits,
+    ),
+    (
+        "action_supersedes_chains_and_pruned_commits",
+        evidence::action_supersedes_chains_and_pruned_commits,
     ),
     (
         "supply_and_authorize_are_recorded",
@@ -253,6 +274,34 @@ const TESTS: &[harness::Test] = &[
         repair::repair_prompt_quotes_check_output_as_data,
     ),
     (
+        "repair_prompt_keeps_the_end_of_a_long_check_output",
+        repair::repair_prompt_keeps_the_end_of_a_long_check_output,
+    ),
+    (
+        "repair_prompt_carries_the_check_findings",
+        repair::repair_prompt_carries_the_check_findings,
+    ),
+    (
+        "repair_prompt_quotes_only_findings_before_trailing_output",
+        repair::repair_prompt_quotes_only_findings_before_trailing_output,
+    ),
+    (
+        "repair_prompt_bounds_many_cut_finding_details",
+        repair::repair_prompt_bounds_many_cut_finding_details,
+    ),
+    (
+        "repair_prompt_shares_the_limit_among_finding_details",
+        repair::repair_prompt_shares_the_limit_among_finding_details,
+    ),
+    (
+        "repair_prompt_keeps_the_end_of_a_finding_detail",
+        repair::repair_prompt_keeps_the_end_of_a_finding_detail,
+    ),
+    (
+        "repair_prompt_keeps_the_last_whole_findings",
+        repair::repair_prompt_keeps_the_last_whole_findings,
+    ),
+    (
         "committed_work_without_its_list_is_asked_again",
         repair::committed_work_without_its_list_is_asked_again,
     ),
@@ -299,6 +348,18 @@ const TESTS: &[harness::Test] = &[
     (
         "agent_runs_the_step_check_on_its_draft",
         shipped::agent_runs_the_step_check_on_its_draft,
+    ),
+    (
+        "agent_with_a_shell_gets_the_draft_check",
+        shipped::agent_with_a_shell_gets_the_draft_check,
+    ),
+    (
+        "agent_without_a_shell_gets_no_draft_check",
+        shipped::agent_without_a_shell_gets_no_draft_check,
+    ),
+    (
+        "reply_without_a_draft_check_still_fails_the_step_check",
+        shipped::reply_without_a_draft_check_still_fails_the_step_check,
     ),
     (
         "target_base_notes_do_not_repeat_the_crate_step",
@@ -430,6 +491,11 @@ fn main() -> ExitCode {
         && mode == "listed"
     {
         return stand_in::listed(expected, actual);
+    }
+    if let [mode, expected, actual] = args.as_slice()
+        && mode == "noisy"
+    {
+        return stand_in::noisy(expected, actual);
     }
     if let [mode, file] = args.as_slice()
         && mode == "heartbeat"

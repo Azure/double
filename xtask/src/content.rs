@@ -5,7 +5,8 @@
 //! tree, each one that a rule covers. The staged check lists only the files
 //! staged for the next commit and reads them from the index, so unstaged edits
 //! don't change its result. Both read the repository that contains the current
-//! directory, and neither uses the network.
+//! directory, and neither uses the network. The full check also fails on a
+//! generated page that differs from what its sources give.
 
 mod cloud_names;
 mod final_newline;
@@ -13,7 +14,10 @@ mod layout;
 mod links;
 mod owners;
 mod pins;
+mod registries;
 mod scripts;
+mod tables;
+mod versions;
 mod wording;
 
 use std::collections::{BTreeMap, HashSet};
@@ -139,11 +143,20 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         {
             findings.extend(owners::check(&paths, &String::from_utf8_lossy(&registry)));
         }
+        // A generated page's sources lie across the workspace, which the staged check doesn't see
+        // whole. A repository without the page has none to compare.
+        let generated = crate::pages::PAGES
+            .iter()
+            .filter(|page| paths.iter().any(|path| path == page.path));
+        for (path, message) in crate::pages::stale(root, generated)? {
+            findings.push(Finding::error(path, 1, message));
+        }
     }
     // A link names another file, which the staged check may not see, so only
     // the full check reads the links, after it has every page.
     let mut pages = BTreeMap::new();
     let mut sources = BTreeMap::new();
+    let mut versions = versions::Rule::new();
     for path in &paths {
         // A name alone makes a script, even a symbolic link that the other
         // rules don't read.
@@ -156,7 +169,11 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         // The cloud name rule finds a test module's file from the file that
         // declares it, which the staged check may not see.
         let product = scope == Scope::Tree && cloud_names::applies(path);
-        if !newline && !documentation && !shebang && !linked && !pinned && !product {
+        let registry = registries::applies(path);
+        let tabled = tables::applies(path);
+        let version = versions::applies(path);
+        let textual = documentation || linked || pinned || product || registry || tabled || version;
+        if !newline && !shebang && !textual {
             continue;
         }
         let Some(bytes) = read(root, scope, path)? else {
@@ -168,15 +185,22 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         if newline {
             findings.extend(final_newline::check(path, &bytes));
         }
-        if !documentation && !linked && !pinned && !product {
+        if !textual {
             continue;
         }
         let text = String::from_utf8_lossy(&bytes);
+        findings.extend(registries::check(path, &text));
+        if version {
+            findings.extend(versions.check(path, &text));
+        }
         if documentation {
             findings.extend(wording::check(path, &text));
         }
         if pinned {
             findings.extend(pins::check(path, &text));
+        }
+        if tabled {
+            findings.extend(tables::check(path, &text));
         }
         if product {
             sources.insert(path.clone(), text.to_string());
@@ -184,6 +208,10 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         if linked {
             pages.insert(path.clone(), text.into_owned());
         }
+    }
+    // Only the full check reads every file that may need an entry.
+    if scope == Scope::Tree && paths.iter().any(|path| path == versions::LIST) {
+        findings.extend(versions.stale());
     }
     findings.extend(links::check(&paths, &pages));
     findings.extend(cloud_names::check(&sources));

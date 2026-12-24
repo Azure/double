@@ -13,6 +13,7 @@ name = "agent-routing"
 path = "src/main.rs"
 
 [dependencies]
+factory-runner = { path = "../../runner" }
 serde_json = { workspace = true }
 
 [features]

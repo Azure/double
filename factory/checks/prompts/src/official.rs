@@ -2,7 +2,9 @@
 //! against the scope, the pinned package, the command group, the client test, and the decisions
 //! the person running the factory recorded.
 use crate::{
-    Defect, defect, schema,
+    Defect, defect,
+    record::Attempt,
+    schema,
     scope::{items, text},
 };
 use serde_json::Value;
@@ -26,13 +28,15 @@ pub(crate) const STEPS: &[&str] = &[
 const LEARN: &str = "https://learn.microsoft.com/";
 
 /// The defects in `step`'s output. `input` finds a step input by name; a missing input skips
-/// the rules that compare with it.
+/// the rules that compare with it. `attempt` is the attempt that returned an output a run
+/// retains.
 pub(crate) fn check<'v>(
     step: &str,
     output: &Value,
     workflow: &Path,
     contract: u8,
     input: &dyn Fn(&str) -> Option<&'v Value>,
+    attempt: Option<&Attempt>,
 ) -> Result<Vec<Defect>, String> {
     let none = Value::Null;
     let scope = input("select-scope").unwrap_or(&none);
@@ -53,6 +57,9 @@ pub(crate) fn check<'v>(
             defects.extend(client_view(
                 output, scope, package, controls, decisions, routing,
             ));
+            if let Some(attempt) = attempt {
+                defects.extend(client_runs(output, attempt));
+            }
             defects
         }
         "return-result" | "official-integration" | "integrate-before-double" => returned(
@@ -230,8 +237,53 @@ fn select(output: &Value, scope: &Value, decisions: &Value) -> Vec<Defect> {
     defects
 }
 
-/// expose-controls calls only documented controls, accounts for each one, and turns telemetry
-/// off with the documented switch.
+/// Whether select-package pinned a container image: its `package.location` is an image
+/// reference, such as `mcr.microsoft.com/azure-storage/azurite:3.38.0`, and no URL. The part
+/// before the first `/` names a registry host, as in the reference grammar that container
+/// engines share: `localhost`, a domain whose labels are letters, digits, and inner hyphens
+/// joined by at least one `.`, or a single such label with a port, each optionally followed by
+/// `:<port>`. So a relative path such as `./x/y` or `../x`, a drive such as `C:/x`, a package
+/// URL such as `pkg:npm/x`, and a Git remote such as `git@host:org/repo` aren't images.
+fn image(package: &Value) -> bool {
+    let location = text(&package["package"], "location");
+    let Some((host, _)) = location.split_once('/') else {
+        return false;
+    };
+    let (name, port) = match host.split_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (host, None),
+    };
+    let label = |label: &str| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    let port_valid =
+        port.is_none_or(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()));
+    !location.contains("://")
+        && port_valid
+        && name.split('.').all(label)
+        && (name == "localhost" || name.contains('.') || port.is_some())
+}
+
+/// An image runs only when something starts it, so an integration of one has at least one
+/// command that calls its controls, and the client test runs at least one.
+fn image_commands(output: &Value, package: &Value, defects: &mut Vec<Defect>) {
+    if image(package) && items(output, "commands").is_empty() {
+        defects.push(defect(
+            "commands-empty",
+            format!(
+                "select-package pins the image {}, so commands needs at least one command that \
+                 calls its controls",
+                text(&package["package"], "location")
+            ),
+        ));
+    }
+}
+
+/// expose-controls calls only documented controls, accounts for each one, turns telemetry off
+/// with the documented switch, and gives a pinned image at least one command.
 fn expose(output: &Value, package: &Value) -> Vec<Defect> {
     let mut defects = Vec::new();
     let mut commands = BTreeSet::new();
@@ -244,6 +296,7 @@ fn expose(output: &Value, package: &Value) -> Vec<Defect> {
         return defects;
     }
     same_digest(output, package, &mut defects);
+    image_commands(output, package, &mut defects);
     let documented = names(package, "controls", "control");
     let called = names(output, "commands", "control");
     let omitted = names(output, "omitted", "control");
@@ -339,6 +392,7 @@ fn client_view(
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
     same_digest(output, package, &mut defects);
+    image_commands(output, package, &mut defects);
     let limited = names(output, "limitations", "item");
     let tested = names(output, "commands", "command");
     if !controls.is_null() {
@@ -419,6 +473,29 @@ fn client_view(
         .filter(|item| !leave.contains(item) && !unsupported.contains(item))
         .collect();
     held(output, &holding, Some("test-decisions"), &mut defects);
+    defects
+}
+
+/// Each scenario's `artifact` is a client run output the client test's attempt wrote in the
+/// run's `client-view` folder, where its prompt has it write them: a file that is missing or
+/// outside that folder, such as a file the runner wrote, fails `client-file-missing`, and one
+/// last written before the attempt began fails `client-file-stale`.
+fn client_runs(output: &Value, attempt: &Attempt) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    let folder = format!("{}client-view/", attempt.run);
+    for scenario in items(output, "scenarios") {
+        let path = text(scenario, "artifact");
+        let detail = format!("{}: {path}", text(&scenario["case"], "id"));
+        let wrote = path
+            .starts_with(&folder)
+            .then(|| attempt.wrote(path))
+            .flatten();
+        match wrote {
+            None => defects.push(defect("client-file-missing", detail)),
+            Some(false) => defects.push(defect("client-file-stale", detail)),
+            Some(true) => {}
+        }
+    }
     defects
 }
 

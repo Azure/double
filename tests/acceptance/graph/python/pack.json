@@ -1,0 +1,68 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "python-list-groups",
+        "kind": "positive",
+        "initial_state": "The tenant contains 3 synthetic groups.",
+        "action": "Call groups.get() and select id and displayName.",
+        "expected_result": "The response is 200 with the 3 seeded groups and no continuation link.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-python/blob/v1.68.0/msgraph/generated/groups/groups_request_builder.py",
+          "license": "MIT",
+          "version": "1.68.0"
+        },
+        "comparison_rules": "Compare IDs and display names exactly. Ignore order.",
+        "api_version": "v1.0",
+        "conditions": "Use an application token from the test issuer the product trusts, with User.Read.All and GroupMember.Read.All, trusted HTTPS, the service clock stopped, no faults and stable tenant data. No sign-in.",
+        "client": {
+          "name": "msgraph-sdk",
+          "version": "1.68.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-follow-group-continuation",
+        "kind": "state-transition",
+        "initial_state": "The tenant contains 3 synthetic groups.",
+        "action": "Call groups.get() with top=2, then call with_url on the returned odata_next_link.",
+        "expected_result": "The first page has 2 groups and a continuation link on the Graph origin. The second has the third group and no link.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-python/blob/v1.68.0/msgraph/generated/models/base_collection_pagination_count_response.py",
+          "license": "MIT",
+          "version": "1.68.0"
+        },
+        "comparison_rules": "Each seeded group appears once. Treat the continuation token as opaque.",
+        "api_version": "v1.0",
+        "conditions": "Use an application token from the test issuer the product trusts, with User.Read.All and GroupMember.Read.All, trusted HTTPS, the service clock stopped, no faults and stable tenant data. No sign-in.",
+        "client": {
+          "name": "msgraph-sdk",
+          "version": "1.68.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-read-missing-user-error",
+        "kind": "negative",
+        "initial_state": "A synthetic tenant exists. The requested synthetic user GUID is absent. Authentication and permissions are otherwise valid.",
+        "action": "Call users.by_user_id(absent_id).get() with a synthetic client-request-id header and inspect the ODataError.",
+        "expected_result": "The response is 404. The SDK throws a deserialized ODataError carrying response_status_code 404 and the response headers. The error has code Request_ResourceNotFound and message \"Resource '{id}' does not exist or one of its queried reference-property objects are not present.\" with the absent ID in place of {id}; innerError deserializes using request-id, date and client-request-id.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/users-groups-entra-apis/microsoft-graph-api-query-can-not-get-business-to-business-user",
+          "license": "Microsoft Learn terms of use; short quotation for reference",
+          "retrieved_on": "2026-12-12",
+          "content": "Microsoft Learn shows the response to GET https://graph.microsoft.com/v1.0/users/{upn} for a user that the query can't find: {\"error\": {\"code\": \"Request_ResourceNotFound\", \"message\": \"Resource '<UPN>' does not exist or one of its queried reference-property objects are not present.\", \"innerError\": {\"request-id\": ..., \"date\": ...}}}. https://learn.microsoft.com/en-us/graph/errors defines 404 Not Found as: The requested resource doesn't exist. The released model https://github.com/microsoftgraph/msgraph-sdk-python/blob/v1.68.0/msgraph/generated/models/o_data_errors/inner_error.py (MIT, 1.68.0) reads request-id, date and client-request-id."
+        },
+        "comparison_rules": "Compare status, code and message exactly, with the absent ID as the path gives it. Compare client-request-id with the sent value it returns. Treat generated request-id as opaque; parse date as a datetime and compare it with the stopped service time. Reject camelCase requestId as a substitute for request-id.",
+        "api_version": "v1.0",
+        "conditions": "Use an application token from the test issuer the product trusts, with User.Read.All and GroupMember.Read.All, trusted HTTPS, the service clock stopped, no faults and stable tenant data. No sign-in.",
+        "client": {
+          "name": "msgraph-sdk",
+          "version": "1.68.0"
+        }
+      }
+    }
+  ]
+}

@@ -73,6 +73,10 @@ const BY: FlagSpec = FlagSpec::required("--by", "<who>");
 const ACTION: FlagSpec = FlagSpec::required("--action", "<what>");
 const REASON: FlagSpec = FlagSpec::required("--reason", "<why>");
 const COMMIT: FlagSpec = FlagSpec::required("--commit", "<commit>");
+const SUPERSEDES: FlagSpec = FlagSpec {
+    arity: Arity::Repeated,
+    ..FlagSpec::required("--supersedes", "<commit>")
+};
 const SOURCE: FlagSpec = FlagSpec::required("--source", "<repository>");
 const BASE: FlagSpec = FlagSpec::required("--base", "<commit>");
 const BRANCH: FlagSpec = FlagSpec::required("--branch", "<name>");
@@ -169,7 +173,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "act",
-        options: &[STATE, RUN, BY, ACTION, REASON, COMMIT],
+        options: &[STATE, RUN, BY, ACTION, REASON, COMMIT, SUPERSEDES],
         execute: Execute::Record(act),
     },
     Command {
@@ -459,7 +463,9 @@ fn status(flags: &Flags<'_>) -> Result<String, String> {
 fn act(flags: &Flags<'_>) -> Result<String, String> {
     let (by, action) = (flags.one(BY), flags.one(ACTION));
     let (reason, commit) = (flags.one(REASON), flags.one(COMMIT));
-    let action = open(flags)?.act(by, action, reason, commit, flags.line.to_vec())?;
+    let supersedes: Vec<&str> = flags.all(SUPERSEDES).collect();
+    let line = flags.line.to_vec();
+    let action = open(flags)?.act(by, action, reason, commit, &supersedes, line)?;
     Ok(serde_json::json!({ "action": action }).to_string())
 }
 

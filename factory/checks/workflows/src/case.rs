@@ -10,6 +10,8 @@ pub(crate) struct Case {
     pub(crate) description: String,
     /// The spending the run starts with.
     pub(crate) budget: u64,
+    /// The run ID, `fixture` when the case names none.
+    pub(crate) run: Option<String>,
     /// The workflow inputs the run starts with, by name.
     pub(crate) inputs: BTreeMap<String, String>,
     pub(crate) actions: Vec<Action>,
@@ -32,12 +34,16 @@ pub(crate) enum Action {
     },
     /// Asks the runner for the next step.
     Next(Next),
-    /// Submits an agent step's output and the spending the agent reports.
+    /// Submits an agent step's output and the spending the agent reports. Before it submits,
+    /// the check writes an empty file at each of `writes`, given relative to the run's folder,
+    /// as the agent writes the files its output cites during its attempt.
     Submit {
         step: String,
         output: String,
         spent: u64,
         passed: bool,
+        #[serde(default)]
+        writes: Vec<String>,
     },
     /// Stops the runner while it runs the named command step, after the command's effect.
     Interrupt(String),

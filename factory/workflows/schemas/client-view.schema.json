@@ -48,7 +48,7 @@
           },
           "outcome": { "$ref": "common.schema.json#/$defs/outcome" },
           "artifact": {
-            "description": "The retained output of the released client's run.",
+            "description": "The output the released client's run wrote, a file in the run's client-view folder, runs/<run>/client-view/, that the client test's attempt wrote.",
             "$ref": "common.schema.json#/$defs/artifact"
           }
         }

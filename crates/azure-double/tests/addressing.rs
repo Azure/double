@@ -92,6 +92,14 @@ fn each_addressing_serves_its_names_over_https_with_its_profile() {
             format!("vault.{suffix}:7404"),
             "{metadata}"
         );
+        let listed = published(get_at(
+            &trusts_root,
+            &management,
+            7401,
+            "/metadata/endpoints?api-version=2019-05-01",
+        ));
+        assert_eq!(listed[0], metadata, "{listed}");
+        assert_eq!(listed[1]["name"], "AzureStack", "{listed}");
         for (name, port) in [
             (format!("login.{suffix}"), 7402),
             (format!("graph.{suffix}"), 7403),

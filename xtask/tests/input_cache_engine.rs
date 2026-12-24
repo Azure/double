@@ -80,6 +80,17 @@ impl Drop for Container {
     }
 }
 
+/// An image this test committed, removed when dropped.
+struct Image(String);
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        let _ = Command::new("podman")
+            .args(["image", "rm", "--no-prune", &self.0])
+            .output();
+    }
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"
@@ -278,4 +289,57 @@ fn provisioning_installs_cached_system_and_npm_packages_with_no_network() {
         "{stderr}"
     );
     assert!(stdout.contains("node is not installed"), "{stdout}");
+}
+
+/// An empty folder mounted at `/input-cache` is an input cache, which lacks every package. The
+/// image committed from that container keeps the folder, with nothing mounted, and provisioning
+/// inside it has no cache.
+#[test]
+fn an_image_committed_with_an_input_cache_has_none() {
+    let scratch = Scratch::new("input-cache-engine", "committed");
+    let cache = scratch.path("empty");
+    fs::create_dir_all(&cache).expect("the empty cache");
+    let probe = script("has_cache && echo cache || echo no cache");
+
+    let name = format!("double-input-cache-{}-committed", process::id());
+    let mounted = Container(name.clone());
+    let volume = format!("{}:/input-cache:ro", cache.display());
+    let ran = Command::new("podman")
+        .args([
+            "run",
+            "--name",
+            &name,
+            "--network",
+            "none",
+            "--user",
+            "root",
+        ])
+        .args(["--volume", &volume, "--volume"])
+        .arg(format!("{}:/ci:ro", root().join("xtask/ci").display()))
+        .args(["--security-opt", "label=disable", &image()])
+        .args(["bash", "-c", &probe])
+        .output()
+        .expect("podman runs");
+    assert_eq!(checked(&ran), "cache\n");
+
+    let saved = Image(format!("localhost/{name}"));
+    checked(
+        &Command::new("podman")
+            .args(["commit", &mounted.0, &saved.0])
+            .output()
+            .expect("podman runs"),
+    );
+    let inside = Command::new("podman")
+        .args(["run", "--rm", "--network", "none", "--user", "root"])
+        .arg("--volume")
+        .arg(format!("{}:/ci:ro", root().join("xtask/ci").display()))
+        .args(["--security-opt", "label=disable", &saved.0])
+        .args([
+            "bash",
+            "-c",
+            &script("test -d /input-cache\nhas_cache && echo cache || echo no cache"),
+        ])
+        .output()
+        .expect("podman runs");
+    assert_eq!(checked(&inside), "no cache\n");
 }

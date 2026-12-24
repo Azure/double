@@ -237,6 +237,26 @@
     },
     "gaps": { "$ref": "common.schema.json#/$defs/texts" },
     "evidence_answers": { "$ref": "common.schema.json#/$defs/evidence_answers" },
+    "needs_evidence": {
+      "description": "Questions for an earlier step, by that step, from contract 28. A non-empty list routes the run back to that step, and discovery runs again with its answers. A run on an earlier contract fails a result that has this field.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "select-scope": {
+          "description": "Each dependency library in scope that sends no requests to the service, with no call shapes and no transports, and that another analyzed client lists in its `dependencies`, with the question for scope. The token validator and a credential-building package stay clients. Discovery leaves such a client out of `clients`, and scope drops it or answers with the requests it sends.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["question", "client"],
+            "properties": {
+              "question": { "$ref": "common.schema.json#/$defs/text" },
+              "client": { "$ref": "common.schema.json#/$defs/client" }
+            }
+          }
+        }
+      }
+    },
     "credential_forms": {
       "description": "Every form of a credential, token, assertion, or other client-generated input that the pinned released clients send to an in-scope operation, one entry per form and client release. A form differs from another when a service could accept one and reject the other: a client secret against a certificate assertion, a different signing algorithm or key-identifier header, a claim encoded another way, or a request resent after a challenge. Empty when no in-scope operation receives one.",
       "type": "array",

@@ -81,8 +81,11 @@ impl Run {
     /// `{contract:N}` stays only for contract `N` or later, and one that cites `{contract:<N}`
     /// only for a contract before `N`, so a run pinned to an older contract gets that contract's
     /// instructions; each `{contract}` becomes the step's contract, and a line that cites it is
-    /// left out of a step without one. A step without a template is dispatched without a
-    /// prompt; its work order still lists the repair tasks.
+    /// left out of a step without one. A step without a `validation` gets no `{check}`: its
+    /// prompt leaves out each line that cites `{check}` or `{draft}`. A step whose agent can't
+    /// run a command gets no `{check}` either: its prompt leaves out each section that cites
+    /// one, and the runner still checks its reply. A step without a template is dispatched
+    /// without a prompt; its work order still lists the repair tasks.
     pub(super) fn prompt(
         &self,
         id: &str,
@@ -129,15 +132,16 @@ impl Run {
                 && conditions(line).all(|(_, condition)| condition.admits(contract))
         };
         let cites_check = |line: &str| line.contains("{check}") || line.contains("{draft}");
-        let check = match &step.validation {
-            Some(argv)
-                if text
-                    .split_inclusive('\n')
-                    .any(|line| kept(line) && cites_check(line)) =>
-            {
-                Some(self.draft_check(workflow, step, argv, inputs, &draft)?)
-            }
-            _ => None,
+        let cites = text
+            .split_inclusive('\n')
+            .any(|line| kept(line) && cites_check(line));
+        let (check, text) = match &step.validation {
+            Some(argv) if cites && self.runs_commands(step)? => (
+                Some(self.draft_check(workflow, step, argv, inputs, &draft)?),
+                text,
+            ),
+            Some(_) if cites => (None, without_check_sections(&text, cites_check)),
+            _ => (None, text),
         };
         let text: String = text
             .split_inclusive('\n')
@@ -171,6 +175,47 @@ impl Run {
         expanded.push_str(&self.repair_section(id, inputs));
         let relative = format!("{}/prompt.md", self.dispatch(id));
         self.store.retain(&relative, expanded.as_bytes()).map(Some)
+    }
+
+    /// Whether step `step`'s agent can run a command: its definition
+    /// `factory/com.github.copilot/agents/AGENT.agent.md` under the working directory, read as
+    /// the `agent-routing` check reads it, grants `shell`. An agent without a definition there
+    /// can. A definition that reader rejects is an error naming the file, since
+    /// `agent-routing` rejects it too.
+    fn runs_commands(&self, step: &Step) -> Result<bool, String> {
+        let Some(agent) = &step.agent else {
+            return Ok(true);
+        };
+        let file = self
+            .record
+            .workdir
+            .join("factory")
+            .join("com.github.copilot")
+            .join("agents")
+            .join(format!("{}.agent.md", agent.to_lowercase()));
+        match fs::read_to_string(&file) {
+            Ok(text) => {
+                let name = file.display().to_string();
+                let definition = crate::agent::read(&name, &text);
+                if definition.problems.is_empty() {
+                    return Ok(definition.runs_commands());
+                }
+                let problems: Vec<String> = definition
+                    .problems
+                    .into_iter()
+                    .map(|problem| problem.message)
+                    .collect();
+                Err(format!(
+                    "the agent definition `{name}` is invalid: {}",
+                    problems.join("; ")
+                ))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+            Err(error) => Err(format!(
+                "cannot read the agent definition `{}`: {error}",
+                file.display()
+            )),
+        }
     }
 
     /// Where step `id`'s agent writes a draft of its output to run `{check}` on: a file in the
@@ -353,6 +398,52 @@ fn shell_word(arg: &str) -> String {
         arg.replace('\'', r"'\''")
     };
     format!("'{escaped}'")
+}
+
+/// `text` without each Markdown section that has a line that `cites_check`, from the nearest
+/// heading before that line to the next heading of the same or a higher level: the
+/// instructions to run a draft check that a step without one can't follow. A heading may
+/// follow its line's contract conditions, and a line in a fenced code block is never a heading.
+fn without_check_sections(text: &str, cites_check: impl Fn(&str) -> bool) -> String {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut fenced = false;
+    let levels: Vec<Option<usize>> = lines
+        .iter()
+        .map(|line| {
+            let bare = conditions(line).fold((*line).to_owned(), |line, (tag, _)| {
+                line.replacen(tag, "", 1)
+            });
+            if bare.trim_start().starts_with("```") {
+                fenced = !fenced;
+                return None;
+            }
+            let level = bare.chars().take_while(|c| *c == '#').count();
+            let titled = bare[level..].starts_with([' ', '\t', '\n', '\r']);
+            (!fenced && (1..=6).contains(&level) && titled).then_some(level)
+        })
+        .collect();
+    let mut dropped = vec![false; lines.len()];
+    for (at, line) in lines.iter().enumerate() {
+        if !cites_check(line) {
+            continue;
+        }
+        let Some((start, level)) = (0..=at)
+            .rev()
+            .find_map(|start| levels[start].map(|level| (start, level)))
+        else {
+            continue;
+        };
+        let end = (start + 1..lines.len())
+            .find(|next| levels[*next].is_some_and(|next| next <= level))
+            .unwrap_or(lines.len());
+        dropped[start..end].fill(true);
+    }
+    lines
+        .iter()
+        .zip(dropped)
+        .filter(|(_, dropped)| !dropped)
+        .map(|(line, _)| *line)
+        .collect()
 }
 
 /// The input names that `line` cites as `{input:NAME}`.

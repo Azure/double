@@ -56,7 +56,10 @@ impl Scratch {
     }
 
     fn write(&self, path: &str, contents: &str) {
-        fs::write(self.dir.join(path), contents).expect("the file is written");
+        let file = self.dir.join(path);
+        let folder = file.parent().expect("the file is in a folder");
+        fs::create_dir_all(folder).expect("the folder is made");
+        fs::write(file, contents).expect("the file is written");
     }
 
     fn stage(&self, path: &str, contents: &str) {
@@ -481,6 +484,45 @@ fn the_full_check_reports_a_listed_script_that_git_does_not_track() {
 }
 
 #[test]
+fn the_full_check_reports_a_generated_page_that_differs_from_its_sources() {
+    let scratch = Scratch::new("generated-page");
+    let cases = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/acceptance/client-endpoints/cases.json"),
+    )
+    .expect("cases.json is readable");
+    scratch.stage("tests/acceptance/client-endpoints/cases.json", &cases);
+    scratch.stage("docs/client-endpoints.md", "# Client endpoint probes\n");
+    let output = scratch.xtask(&["lint-content"]);
+    let out = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(
+        out.contains("error: docs/client-endpoints.md:1: The page differs from what its sources give. Run `cargo xtask pages` and commit the result."),
+        "{out}"
+    );
+    // The staged check doesn't see every source, so it leaves the page out.
+    let staged = scratch.xtask(&["lint-content", "--staged"]);
+    assert!(staged.status.success(), "{}", text(&staged));
+
+    // A page whose sources are gone can't be generated, which the check reports with the reason.
+    scratch.git([
+        "rm",
+        "-f",
+        "--quiet",
+        "tests/acceptance/client-endpoints/cases.json",
+    ]);
+    let output = scratch.xtask(&["lint-content"]);
+    let out = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(
+        out.contains(
+            "error: docs/client-endpoints.md:1: The page can't be generated from its sources: "
+        ),
+        "{out}"
+    );
+}
+
+#[test]
 fn documentation_fails_on_an_avoided_word_or_an_em_dash() {
     let scratch = Scratch::new("avoided");
     scratch.stage(
@@ -570,6 +612,125 @@ fn a_pinned_source_label_that_differs_from_its_link_fails() {
     let fixed = scratch.xtask(&["lint", "--staged"]);
 
     assert_eq!(fixed.status.code(), Some(0), "{}", text(&fixed));
+}
+
+#[test]
+fn an_unpinned_image_fails_in_both_checks_and_an_unneeded_entry_in_the_full_one() {
+    let scratch = Scratch::new("versions");
+    let page = |image: &str| format!("# Run\n\n```shell\npodman run {image} sleep\n```\n");
+    scratch.stage("docs/run.md", &page("mcr.microsoft.com/azure-cli:2.94.1"));
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&staged);
+    assert_eq!(staged.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(
+            "error: docs/run.md:4: The image mcr.microsoft.com/azure-cli:2.94.1 has no digest."
+        ),
+        "{output}"
+    );
+
+    let digest = "0".repeat(64);
+    scratch.stage(
+        "docs/run.md",
+        &page(&format!(
+            "mcr.microsoft.com/azure-cli:2.94.1@sha256:{digest}"
+        )),
+    );
+
+    let fixed = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(fixed.status.code(), Some(0), "{}", text(&fixed));
+
+    // A repository that holds the rule's list is checked for entries it doesn't need.
+    scratch.stage("xtask/src/content/versions.rs", "\n");
+
+    let stale = scratch.xtask(&["lint-content"]);
+
+    let output = text(&stale);
+    assert_eq!(stale.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("error: xtask/src/content/versions.rs:1: Nothing needs the listed entry for actions/checkout"),
+        "{output}"
+    );
+}
+
+#[test]
+fn a_whole_digest_passes_and_a_truncated_one_fails() {
+    let scratch = Scratch::new("digests");
+    let stage = |digest: &str| {
+        scratch.stage(
+            "Containerfile",
+            &format!("FROM debian:12@sha256:{digest}\n"),
+        );
+        scratch.stage(
+            "docs/run.md",
+            &format!("# Run\n\n```shell\npodman pull ghcr.io/owner/tool:1@sha256:{digest}\n```\n"),
+        );
+    };
+    stage(&"0".repeat(64));
+
+    let full = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(full.status.code(), Some(0), "{}", text(&full));
+
+    stage(&"0".repeat(63));
+
+    let truncated = scratch.xtask(&["lint-content"]);
+
+    let output = text(&truncated);
+    assert_eq!(truncated.status.code(), Some(1), "{output}");
+    for place in [
+        "error: Containerfile:1: The image debian:12@sha256:",
+        "error: docs/run.md:4: The image ghcr.io/owner/tool:1 has no digest.",
+    ] {
+        assert!(output.contains(place), "{output}");
+    }
+}
+
+#[test]
+fn text_that_follows_a_digest_fails_unless_it_ends_the_reference() {
+    let scratch = Scratch::new("digest-ends");
+    let digest = format!("@sha256:{}", "0".repeat(64));
+    let stage = |ends: &[&str]| {
+        let commands: Vec<String> = ends
+            .iter()
+            .map(|end| format!("podman run \"ghcr.io/owner/tool:1{digest}{end}"))
+            .collect();
+        scratch.stage(
+            "docs/run.md",
+            &format!("# Run\n\n```shell\n{}\n```\n", commands.join("\n")),
+        );
+        let bases: Vec<String> = ends
+            .iter()
+            .filter(|end| !end.starts_with([' ', '"']))
+            .map(|end| format!("FROM debian:12{digest}{end}"))
+            .collect();
+        scratch.stage("Containerfile", &format!("{}\n", bases.join("\n")));
+    };
+    stage(&[
+        "\"", "'", "`", ")", "]", ",a", ".", ";", "|cat", "}", " \\", "\".",
+    ]);
+
+    let ended = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(ended.status.code(), Some(0), "{}", text(&ended));
+
+    for end in ["-x", ".x", "@sha256:abc"] {
+        stage(&[end]);
+
+        let followed = scratch.xtask(&["lint-content"]);
+
+        let output = text(&followed);
+        assert_eq!(followed.status.code(), Some(1), "{end}: {output}");
+        for place in [
+            "error: Containerfile:1: The image debian:12@sha256:",
+            "error: docs/run.md:4: The image ghcr.io/owner/tool:1 has no digest.",
+        ] {
+            assert!(output.contains(place), "{end}: {output}");
+        }
+    }
 }
 
 #[test]
@@ -711,5 +872,320 @@ fn a_test_file_that_two_owners_match_is_reported_with_both() {
             "error: {file}:1: 3 owners match this test file: graph, key-vault, shared."
         )),
         "{out}"
+    );
+}
+
+/// The places the package registry rule reports after `files` are staged.
+fn registry_findings(name: &str, files: &[(&str, &str)]) -> Vec<String> {
+    let scratch = Scratch::new(name);
+    for (path, contents) in files {
+        scratch.stage(path, contents);
+    }
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&staged);
+    assert_eq!(staged.status.code(), Some(1), "{output}");
+    let mut found: Vec<String> = output
+        .lines()
+        .filter_map(|line| line.strip_prefix("error: ")?.split_once(": The "))
+        .map(|(place, _)| place.to_owned())
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+#[test]
+fn an_npm_source_other_than_the_public_registry_fails() {
+    let found = registry_findings(
+        "registries-npm",
+        &[
+            (
+                "app/package-lock.json",
+                r#"{
+  "name": "app",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": { "name": "app", "dependencies": { "resolved": "^1.0.0" } },
+    "node_modules/a": {
+      "version": "1.0.0",
+      "resolved": "https://registry.npmjs.org/a/-/a-1.0.0.tgz",
+      "funding": { "url": "https://example.test/fund" }
+    },
+    "node_modules/b": { "resolved": "packages/b", "link": true },
+    "node_modules/c": {
+      "version": "1.0.0",
+      "resolved": "https://feed.example/npm/c/-/c-1.0.0.tgz"
+    },
+    "node_modules/d": {
+      "resolved": "git+ssh://git@example.test/d.git#0123456"
+    }
+  }
+}
+"#,
+            ),
+            // Lockfile version 1 nests its records.
+            (
+                "old/npm-shrinkwrap.json",
+                r#"{
+  "name": "old",
+  "lockfileVersion": 1,
+  "dependencies": {
+    "a": {
+      "version": "1.0.0",
+      "resolved": "https://registry.npmjs.org.example/a/-/a-1.0.0.tgz",
+      "dependencies": {
+        "b": {
+          "version": "1.0.0",
+          "resolved": "https://registry.npmjs.org@feed.example/b.tgz"
+        }
+      }
+    }
+  }
+}
+"#,
+            ),
+            (
+                ".npmrc",
+                "registry=https://registry.npmjs.org/\n\
+                 //registry.npmjs.org/:_authToken=token\n\
+                 @org:registry=https://feed.example/npm/\n\
+                 //feed.example/npm/:_authToken=token\n",
+            ),
+            (
+                "look/.npmrc",
+                "# registry=https://feed.example/\n; @org:registry=https://feed.example/\n",
+            ),
+        ],
+    );
+
+    assert_eq!(
+        found,
+        [
+            ".npmrc:3",
+            ".npmrc:4",
+            "app/package-lock.json:15",
+            "app/package-lock.json:18",
+            "old/npm-shrinkwrap.json:11",
+            "old/npm-shrinkwrap.json:7",
+        ]
+    );
+}
+
+#[test]
+fn a_crate_source_other_than_crates_io_fails() {
+    let found = registry_findings(
+        "registries-cargo",
+        &[
+            (
+                "Cargo.lock",
+                r#"version = 4
+
+[[package]]
+name = "a"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "b"
+version = "1.0.0"
+source = "sparse+https://example.invalid/index/"
+
+[[package]]
+name = "c"
+version = "1.0.0"
+source = "git+https://example.invalid/c.git#0123456"
+
+[[package]]
+name = "local"
+version = "0.1.0"
+"#,
+            ),
+            (
+                "app/.cargo/config.toml",
+                r#"[alias]
+xtask = "run --package xtask --"
+
+[source.crates-io]
+replace-with = "mirror"
+
+[source.mirror]
+registry = "sparse+https://example.invalid/index/"
+
+[registries.crates-io]
+protocol = "sparse"
+
+[registries.other]
+index = "sparse+https://example.invalid/index/"
+"#,
+            ),
+            // The `deny` command's fixtures name other sources on purpose.
+            (
+                "tests/deny-fixtures/git/Cargo.lock",
+                "[[package]]\nsource = \"git+https://example.invalid/a.git\"\n",
+            ),
+        ],
+    );
+
+    assert_eq!(
+        found,
+        [
+            "Cargo.lock:11",
+            "Cargo.lock:16",
+            "app/.cargo/config.toml:13",
+            "app/.cargo/config.toml:5",
+            "app/.cargo/config.toml:7",
+        ]
+    );
+}
+
+#[test]
+fn a_nuget_or_python_source_other_than_the_public_one_fails() {
+    let found = registry_findings(
+        "registries-nuget-python",
+        &[
+            (
+                "app/NuGet.Config",
+                r#"<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <config>
+    <add key="http_proxy" value="http://proxy.example:8080" />
+  </config>
+  <packageSources>
+    <clear />
+    <!-- <add key="old" value="https://feed.example/old/index.json" /> -->
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3" />
+    <add key="folder" value="../packages" />
+    <add key="other" value="https://feed.example/v3/index.json" />
+    <add key="look" value="https://api.nuget.org.example/v3/index.json" />
+  </packageSources>
+</configuration>
+"#,
+            ),
+            (
+                "tools/requirements-lock.txt",
+                "# See https://example.test/notes\n\
+                 --index-url https://pypi.org/simple\n\
+                 a==1.0  # https://example.test/a\n\
+                 --extra-index-url=https://feed.example/simple\n\
+                 b @ https://files.pythonhosted.org/packages/b.whl\n\
+                 c @ git+https://example.test/c.git\n",
+            ),
+            (
+                "look/constraints.txt",
+                "--index-url https://pypi.org.example/simple\n",
+            ),
+            (
+                "look/pip.conf",
+                "; https://example.test/notes\n[global]\nindex-url = https://feed.example/simple\n",
+            ),
+        ],
+    );
+
+    assert_eq!(
+        found,
+        [
+            "app/NuGet.Config:11",
+            "app/NuGet.Config:12",
+            "look/constraints.txt:1",
+            "look/pip.conf:3",
+            "tools/requirements-lock.txt:4",
+            "tools/requirements-lock.txt:6",
+        ]
+    );
+}
+
+#[test]
+fn equivalent_formatting_gives_the_same_package_source_findings() {
+    let found = registry_findings(
+        "registries-format",
+        &[
+            (
+                "compact/package-lock.json",
+                r#"{"lockfileVersion":3,"packages":{"node_modules/a":{"resolved":"https:\/\/registry.npmjs.org\/a.tgz"},"node_modules/c":{"resolved" : "https:\/\/feed.example\/c.tgz"}}}"#,
+            ),
+            (
+                "bom/package-lock.json",
+                "\u{feff}{\"packages\": {\"node_modules/c\": {\"resolved\"\n:\n\"https://feed.example/c.tgz\"}}}\n",
+            ),
+            (
+                "spaced/.cargo/config.toml",
+                "[ source.crates-io ]\nreplace-with=\"mirror\"\n",
+            ),
+            (
+                "inline/.cargo/config.toml",
+                "source = { crates-io = { replace-with = \"mirror\" } }\n",
+            ),
+            (
+                "dotted/.cargo/config",
+                "source.crates-io.replace-with = \"mirror\"\n",
+            ),
+            (
+                "public/.cargo/config.toml",
+                "registries = { crates-io = { protocol = \"sparse\" } }\n[ source.crates-io ]\n",
+            ),
+            (
+                "index/.cargo/config.toml",
+                "[registries.crates-io]\nindex = \"sparse+https://example.invalid/index/\"\n",
+            ),
+            (
+                "spaced/Cargo.lock",
+                "[[ package ]]\n  source='git+https://example.invalid/a.git'\n",
+            ),
+            (
+                "spaced/nuget.config",
+                "\u{feff}<configuration><packageSources>\n<add\n  key='other'\n  value = 'https://feed.example/v3/index.json'></add>\n</packageSources></configuration>\n",
+            ),
+            (
+                "spaced/requirements.txt",
+                "-ihttps://pypi.org/simple\n\
+                 -fhttps://files.pythonhosted.org/packages/\n\
+                 a==1.0\t# https://example.test/a\n\
+                 -ihttps://feed.example/simple\n",
+            ),
+        ],
+    );
+
+    assert_eq!(
+        found,
+        [
+            "bom/package-lock.json:3",
+            "compact/package-lock.json:1",
+            "dotted/.cargo/config:1",
+            "index/.cargo/config.toml:2",
+            "inline/.cargo/config.toml:1",
+            "spaced/.cargo/config.toml:2",
+            "spaced/Cargo.lock:2",
+            "spaced/nuget.config:4",
+            "spaced/requirements.txt:4",
+        ]
+    );
+}
+
+#[test]
+fn a_package_file_that_does_not_parse_is_reported() {
+    let found = registry_findings(
+        "registries-syntax",
+        &[
+            ("package-lock.json", "{\n  \"packages\": {,\n}\n"),
+            ("Cargo.lock", "version = 4\n[[package]\n"),
+            (".cargo/config.toml", "[source.crates-io\n"),
+            ("nuget.config", "<configuration>\n<packageSources>\n"),
+        ],
+    );
+
+    let files: Vec<&str> = found
+        .iter()
+        .filter_map(|place| Some(place.rsplit_once(':')?.0))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ".cargo/config.toml",
+            "Cargo.lock",
+            "nuget.config",
+            "package-lock.json",
+        ]
     );
 }

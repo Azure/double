@@ -56,11 +56,15 @@ rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
 aws-lc-rs = { workspace = true }
+# Reads the tables of generated Markdown the way GitHub does, for the reference tests.
+azure-double-markdown = { version = "0.1.0", path = "../azure-double-markdown" }
 # Builds the installation root and certificates that differ from it, for the tests of
 # trust --browser-profile --certificate. The workspace already builds rcgen.
 rcgen = { workspace = true }
 ring = { workspace = true }
 rustls = { workspace = true }
+# Builds the pipeline task packages the Azure DevOps agent tests install.
+zip = { workspace = true }
 
 [features]
 # Enables the test targets that need tools outside the Rust toolchain.
@@ -74,6 +78,11 @@ path = "tests/main.rs"
 
 [[test]]
 name = "devops_node"
+required-features = ["engine"]
+
+[[example]]
+name = "devops_git_smart_http"
+path = "../../tests/acceptance/azure-devops/git_smart_http.rs"
 required-features = ["engine"]
 
 [[test]]

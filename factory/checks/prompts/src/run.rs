@@ -31,6 +31,8 @@ const BUILD_IMAGE: u8 = 13;
 /// pinned build image, unless `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out and keeps the host's cargo.
 /// `DOUBLE_ACCEPTANCE_BUILD_IMAGE=1` opts a run on an earlier contract in; it changes only where
 /// cargo runs, not what is checked. Setting both is an error.
+/// `DOUBLE_ACCEPTANCE_DISABLE_SELINUX_LABELS=1` passes `--disable-selinux-labels`, which the
+/// check accepts only in the build image.
 #[expect(
     clippy::disallowed_methods,
     reason = "tooling reads its configuration from its own command line and environment"
@@ -47,6 +49,9 @@ fn acceptance_check(contract: u8) -> Result<Command, String> {
     let mut command = on_path("acceptance");
     if image || (contract >= BUILD_IMAGE && !host) {
         command.arg("--build-image");
+    }
+    if set("DOUBLE_ACCEPTANCE_DISABLE_SELINUX_LABELS") {
+        command.arg("--disable-selinux-labels");
     }
     Ok(command)
 }

@@ -24,6 +24,9 @@ mod executable;
 #[path = "support/instance.rs"]
 #[expect(dead_code, reason = "this test needs only the process and its portal")]
 mod instance;
+#[expect(dead_code, reason = "these tests use only part of the shell helper")]
+#[path = "support/shell.rs"]
+mod shell;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
@@ -271,14 +274,7 @@ fn directory(name: &str) -> PathBuf {
 
 /// The value `certificate env` exports as `name`.
 fn exported(environment: &str, name: &str) -> String {
-    let prefix = format!("export {name}=");
-    let value = environment
-        .lines()
-        .find_map(|line| line.strip_prefix(prefix.as_str()));
-    let Some(value) = value else {
-        panic!("an {name} line:\n{environment}");
-    };
-    value.trim_matches('\'').to_owned()
+    shell::evaluated(environment, &[name]).remove(0)
 }
 
 /// Selects a cloud other than each client's default, so that unregister has to select it again

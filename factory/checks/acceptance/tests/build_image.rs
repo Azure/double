@@ -56,6 +56,8 @@ fn main() -> ExitCode {
     let mut tests: Vec<Test> = tests![
         cargo_commands_run_in_the_provisioned_image,
         every_container_meets_the_capability_rule,
+        only_the_opt_in_turns_off_the_harness_labelling,
+        disabling_the_labelling_needs_the_build_image,
         a_local_engine_without_a_socket_gets_a_service,
         a_service_that_cannot_start_fails_the_check,
         provisioning_reads_the_configured_package_source,
@@ -583,6 +585,56 @@ fn runs_like_ci(stand_ins: &StandIns, args: &[String], volume: &str) {
         (engine, socket),
         (harness, harness),
         "only the harness reaches the engine: {args:?}"
+    );
+}
+
+/// Every container keeps the engine's `SELinux` labelling by default. With
+/// `--disable-selinux-labels` the harness's containers, and no other, run without it.
+fn only_the_opt_in_turns_off_the_harness_labelling(stand_ins: &StandIns) {
+    let settings = stand_ins.settings();
+    let vars = [
+        (TOOLCHAIN, OsStr::new(STAND_IN_IMAGE)),
+        ("DOUBLE_CARGO_CONFIG", settings.as_os_str()),
+    ];
+    for opted_in in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_acceptance"));
+        command.env(ENGINE, "remote").env(SERVICE, "");
+        if opted_in {
+            command.arg("--disable-selinux-labels");
+        }
+        let checked = stand_ins.run(command, &vars);
+        checked.reached_the_harness();
+        let mut harnesses = 0;
+        for args in checked.starting(&["run"]) {
+            let harness = args.contains(&"xtask".to_owned());
+            harnesses += usize::from(harness);
+            let expected: &[&str] = if harness && opted_in {
+                &["label=disable"]
+            } else {
+                &[]
+            };
+            assert_eq!(options(args, "--security-opt"), expected, "{args:?}");
+        }
+        assert_eq!(harnesses, 1, "{:?}", checked.commands);
+    }
+}
+
+/// `--disable-selinux-labels` without `--build-image` names no container, so the check refuses it.
+fn disabling_the_labelling_needs_the_build_image(_: &StandIns) {
+    let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
+        .args([
+            "--disable-selinux-labels",
+            "--image",
+            "localhost/sample-product",
+        ])
+        .args(["--suite", "absent.toml", "--report", "-"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("--disable-selinux-labels needs --build-image"),
+        "{stderr}"
     );
 }
 

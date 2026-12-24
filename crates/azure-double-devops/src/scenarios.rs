@@ -1,20 +1,28 @@
 //! Local PR state, explicit fixture imports and reviewer/thread operations.
 
+use std::collections::BTreeSet;
+
 use azure_double_ambient::ServiceClock;
+use azure_double_guid::Guid;
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
     Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Record, Reply, Response,
 };
-use azure_double_state::{Precondition, PutRefused, Store};
-use serde::Deserialize;
+use azure_double_state::{Precondition, PutRefused, Store, Version, Versioned};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 
-use crate::git::Repository as GitRepository;
+use crate::commits::Stamp;
+use crate::evidence::{self, Evidence, Identity};
+use crate::git::{Git, Repository as GitRepository, repository_url};
+use crate::policies::Policies;
 use crate::projects::Projects;
 use crate::protocol::{
-    error, identifier, json_response, organization_url, service_time, unsupported,
+    date, decoded_query, error, identifier, json_response, organization_url, paging, refuse_links,
+    resource_areas, service_time, unsupported,
 };
-use crate::pull_requests::{self, reviewer_index};
+use crate::pull_requests::{self, CompletionOptions, MergeCommit, reviewer_index};
 
 const ORGANIZATION: Field = Field {
     name: "organization",
@@ -40,6 +48,9 @@ const PULL_REQUEST: Field = Field {
     required: true,
     summary: "The imported pull request's number.",
 };
+
+/// The code of the error for a changed fixture imported at the IDs of an existing one.
+const EXISTS: &str = "FixtureAlreadyExists";
 
 pub(crate) fn operation() -> Operation {
     Operation {
@@ -95,14 +106,48 @@ pub(crate) struct Scenarios {
     clock: ServiceClock,
 }
 
+/// The other stores a pull request write reads or changes: the repositories created through the
+/// API, which a completion merges, and the policy configurations that apply to the pull request.
+#[derive(Clone, Copy)]
+pub(crate) struct Services<'a> {
+    pub(crate) git: &'a Git,
+    pub(crate) policies: &'a Policies,
+}
+
 #[derive(Clone, Debug)]
 struct Scenario {
     organization: String,
     project: Value,
     actor: Value,
     pull_request: Value,
+    /// The imported fixture's evidence, or, for a pull request created through the API, the
+    /// statuses posted to it, if any.
+    evidence: Option<Evidence>,
+    /// The iterations of a pull request created through the API, one for its creation and one for
+    /// each later source head. An imported fixture's iterations are in its evidence.
+    iterations: Vec<Value>,
+    /// How many of the repository's [`moves`](GitRepository::moves) the iterations account for.
+    seen: usize,
+    /// The IDs of the statuses posted without an `iterationId` since the latest iteration, which
+    /// a Status policy that resets on source updates still counts.
+    unbound_statuses: Vec<u64>,
+    /// Whether a fixture created the pull request, rather than the API.
+    imported: bool,
     threads: Vec<Value>,
     notifications: Vec<Value>,
+    /// A completion owns the pull request while it changes the branches, and other writes are
+    /// refused until it stores its outcome.
+    completing: bool,
+}
+
+/// A completion that an update asks for.
+struct Completion {
+    /// The update's `lastMergeSourceCommit`.
+    commit: Option<String>,
+    now: Stamp,
+    /// For an auto-completion, the pull request with the write applied but still active, which is
+    /// stored if the merge conflicts.
+    automatic: Option<Box<Scenario>>,
 }
 
 #[derive(Deserialize)]
@@ -111,14 +156,12 @@ struct Input {
     actor: Identity,
     repository: Repository,
     pull_request: PullRequest,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Identity {
-    id: String,
-    display_name: String,
-    unique_name: Option<String>,
+    #[serde(default)]
+    iterations: Vec<evidence::Iteration>,
+    #[serde(default)]
+    statuses: Vec<evidence::Status>,
+    #[serde(default)]
+    policy_evaluations: Vec<evidence::Evaluation>,
 }
 
 #[derive(Deserialize)]
@@ -138,7 +181,39 @@ struct PullRequest {
     source_ref_name: String,
     target_ref_name: String,
     reviewers: Vec<Reviewer>,
+    #[serde(default)]
+    is_draft: bool,
+    #[serde(default)]
+    labels: Vec<Label>,
+    last_merge_source_commit: Option<MergeCommit>,
+    last_merge_target_commit: Option<MergeCommit>,
+    auto_complete_set_by: Option<Identity>,
+    completion_options: Option<CompletionOptions>,
 }
+
+/// `WebApiTagDefinition` in the published Git specification, with the fields a fixture names.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Label {
+    name: String,
+    #[serde(default = "active")]
+    active: bool,
+}
+
+const fn active() -> bool {
+    true
+}
+
+/// The optional pull request fields a fixture seeds, in the fixture's own spelling, which is
+/// also the spelling the reads return.
+const DETAILS: &[&str] = &[
+    "isDraft",
+    "labels",
+    "lastMergeSourceCommit",
+    "lastMergeTargetCommit",
+    "autoCompleteSetBy",
+    "completionOptions",
+];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -151,9 +226,20 @@ struct Reviewer {
     is_flagged: bool,
     #[serde(default)]
     is_container: bool,
+    #[serde(default)]
+    is_required: bool,
 }
 
 impl Scenarios {
+    /// Calls `yield_point` wherever two writes to pull requests can interleave, for tests.
+    #[cfg(test)]
+    pub(crate) fn with_yield_point(clock: ServiceClock, yield_point: fn()) -> Self {
+        Self {
+            store: Store::with_yield_point(yield_point),
+            clock,
+        }
+    }
+
     pub(crate) fn new(clock: ServiceClock) -> Self {
         Self {
             store: Store::new(),
@@ -164,6 +250,7 @@ impl Scenarios {
     pub(crate) fn import(
         &self,
         projects: &Projects,
+        git: &Git,
         call: &Manage<'_>,
     ) -> Result<Reply, ManagementError> {
         if call.if_match.is_some() {
@@ -193,6 +280,12 @@ impl Scenarios {
                 ManagementError::invalid_input(format!("Invalid local PR fixture: {why}"))
             })?;
         check_input(&input)?;
+        let evidence = Evidence::new(
+            &input.iterations,
+            &input.statuses,
+            &input.policy_evaluations,
+            (project_id, input.pull_request.id),
+        )?;
         let repository_id = &input.repository.id;
         let pr = &input.pull_request;
         let key = key(organization, project_id, repository_id, &pr.id.to_string());
@@ -200,53 +293,105 @@ impl Scenarios {
             "id": input.actor.id, "displayName": input.actor.display_name,
             "uniqueName": input.actor.unique_name,
         });
-        let reviewers: Vec<_> = pr
-            .reviewers
-            .iter()
-            .map(|reviewer| {
-                let mut value = json!({
-                    "id": reviewer.id, "displayName": reviewer.display_name, "vote": reviewer.vote,
-                    "isFlagged": reviewer.is_flagged, "isContainer": reviewer.is_container,
-                });
-                if let Some(unique_name) = &reviewer.unique_name {
-                    value["uniqueName"] = json!(unique_name);
-                }
-                value
-            })
-            .collect();
+        let pull_request = pull_request_value(&input, &project, &actor);
         let scenario = Scenario {
             organization: organization.to_owned(),
             project: project.clone(),
             actor: actor.clone(),
-            pull_request: json!({
-                "repository": { "id": repository_id, "name": input.repository.name, "project": project },
-                "pullRequestId": pr.id, "title": pr.title, "status": pr.status,
-                "sourceRefName": pr.source_ref_name, "targetRefName": pr.target_ref_name,
-                "createdBy": actor, "reviewers": reviewers,
-            }),
+            pull_request,
+            evidence: Some(evidence),
+            iterations: Vec::new(),
+            seen: 0,
+            unbound_statuses: Vec::new(),
+            imported: true,
             threads: Vec::new(),
             notifications: Vec::new(),
+            completing: false,
         };
-        let unchanged = self.store.get(&key).filter(|item| {
-            item.value.actor == scenario.actor && item.value.pull_request == scenario.pull_request
-        });
-        let version = unchanged
-            .map_or_else(
-                || self.store.put(&key, scenario, Precondition::Absent),
-                |item| Ok(item.version),
-            )
-            .map_err(|_failed| {
-                ManagementError::stale(
-                    "The local PR fixture",
-                    None,
-                    self.store.get(&key).map(|item| item.version.get()),
-                )
-            })?;
+        let version = match self.unchanged(&key, &scenario) {
+            Some(version) => version,
+            None => self.add(git, &key, scenario)?,
+        };
         Ok(Reply::Item(Record {
             fields: json!({ "projectId": project_id, "repositoryId": repository_id, "pullRequestId": pr.id })
                 .as_object().expect("a record is an object").clone(),
             version: Some(version.get()),
         }))
+    }
+
+    /// The version of the fixture at `key` when it holds the same actor, pull request, and
+    /// evidence as `scenario`, so importing `scenario` again changes nothing.
+    fn unchanged(&self, key: &str, scenario: &Scenario) -> Option<Version> {
+        self.store
+            .get(key)
+            .filter(|item| {
+                item.value.actor == scenario.actor
+                    && item.value.pull_request == scenario.pull_request
+                    && item.value.evidence == scenario.evidence
+            })
+            .map(|item| item.version)
+    }
+
+    /// Stores a new fixture, unless another repository of its organization holds its pull request
+    /// ID, or its repository's name or ID names another repository of its project, compared
+    /// without ASCII case, as Azure DevOps keeps one repository per name. When an identical
+    /// fixture is stored at `key` first, as by a concurrent import, it returns that one's version.
+    fn add(&self, git: &Git, key: &str, scenario: Scenario) -> Result<Version, ManagementError> {
+        let imported = scenario.clone();
+        let organization = scenario.organization.clone();
+        let id = scenario.pull_request["pullRequestId"].clone();
+        let repository = scenario.pull_request["repository"].clone();
+        let (repository_id, name) = (
+            repository["id"].as_str().expect("repository ID"),
+            repository["name"].as_str().expect("repository name"),
+        );
+        let project = scenario.project["id"]
+            .as_str()
+            .expect("project ID")
+            .to_owned();
+        let renamed = |other: &Value| {
+            (other["id"] == repository["id"])
+                != other["name"]
+                    .as_str()
+                    .is_some_and(|other| other.eq_ignore_ascii_case(name))
+        };
+        if git.conflicts((&organization, &project), repository_id, name) {
+            return Err(renamed_error());
+        }
+        self.store
+            .put_checked(key, scenario, Precondition::Absent, |current| {
+                let held = || {
+                    current
+                        .iter()
+                        .filter(|(_key, item)| item.value.organization == organization)
+                };
+                if held().any(|(_key, item)| {
+                    item.value.project["id"] == project.as_str()
+                        && renamed(&item.value.pull_request["repository"])
+                }) {
+                    Err(Refusal::Repository)
+                } else if held().any(|(_key, item)| {
+                    item.value.pull_request["repository"]["id"] != repository["id"]
+                        && item.value.pull_request["pullRequestId"] == id
+                }) {
+                    Err(Refusal::PullRequestId)
+                } else {
+                    Ok(())
+                }
+            })
+            .or_else(|refused| match refused {
+                PutRefused::Check(Refusal::PullRequestId) => Err(ManagementError::invalid_input(format!(
+                    "Another repository of this organization holds pull request ID {id}. Use an ID that no other repository holds."
+                ))),
+                PutRefused::Check(Refusal::Repository) => Err(renamed_error()),
+                PutRefused::Precondition(_failed) => self.unchanged(key, &imported).ok_or_else(|| ManagementError::new(
+                    StatusCode::CONFLICT,
+                    EXISTS,
+                    format!(
+                        "Repository {repository_id} already holds a different local PR fixture with pull request ID {id}, so the import changed nothing. Scenario import only creates fixtures: import the changed fixture with a new repository or pull request ID."
+                    ),
+                )),
+            })
     }
 
     pub(crate) fn show(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
@@ -260,16 +405,33 @@ impl Scenarios {
             ManagementError::not_found("No local PR fixture exists at these IDs.")
         })?;
         let pr = &current.value.pull_request;
+        let mut scenario = json!({
+            "actor": current.value.actor,
+            "repository": { "id": pr["repository"]["id"], "name": pr["repository"]["name"] },
+            "pullRequest": {
+                "pullRequestId": pr["pullRequestId"], "title": pr["title"], "status": pr["status"],
+                "sourceRefName": pr["sourceRefName"], "targetRefName": pr["targetRefName"],
+                "reviewers": pr["reviewers"],
+            },
+        });
+        for field in DETAILS {
+            if let Some(value) = pr.get(field) {
+                scenario["pullRequest"][field] = value.clone();
+            }
+        }
+        if let Some(Value::Object(evidence)) =
+            current.value.evidence.as_ref().and_then(Evidence::export)
+        {
+            scenario
+                .as_object_mut()
+                .expect("a fixture is an object")
+                .extend(evidence);
+        }
         Ok(Reply::Item(Record {
-            fields: json!({ "scenario": {
-                "actor": current.value.actor,
-                "repository": { "id": pr["repository"]["id"], "name": pr["repository"]["name"] },
-                "pullRequest": {
-                    "pullRequestId": pr["pullRequestId"], "title": pr["title"], "status": pr["status"],
-                    "sourceRefName": pr["sourceRefName"], "targetRefName": pr["targetRefName"],
-                    "reviewers": pr["reviewers"],
-                },
-            } }).as_object().expect("a record is an object").clone(),
+            fields: json!({ "scenario": scenario })
+                .as_object()
+                .expect("a record is an object")
+                .clone(),
             version: Some(current.version.get()),
         }))
     }
@@ -281,6 +443,7 @@ impl Scenarios {
             "pullRequest": current.value.pull_request, "threads": current.value.threads,
             "notifications": current.value.notifications,
             "organization": call.param("organization"), "baseUrl": organization_url(call),
+            "resourceAreas": resource_areas(call),
         }))
     }
 
@@ -289,6 +452,9 @@ impl Scenarios {
             Ok(value) => value,
             Err(response) => return response,
         };
+        let created = value["creationDate"].as_str().expect("a creation date");
+        let first = pull_requests::iteration(repository, &value, 1, created)
+            .expect("a new pull request's source branch exists");
         loop {
             let snapshot = self.store.snapshot();
             let maximum = snapshot
@@ -314,8 +480,14 @@ impl Scenarios {
                 project: repository.metadata["project"].clone(),
                 actor: pull_request["createdBy"].clone(),
                 pull_request: pull_request.clone(),
+                evidence: None,
+                iterations: vec![first.clone()],
+                seen: repository.moves.len(),
+                unbound_statuses: Vec::new(),
+                imported: false,
                 threads: Vec::new(),
                 notifications: Vec::new(),
+                completing: false,
             };
             let key = key(
                 &scenario.organization,
@@ -351,23 +523,51 @@ impl Scenarios {
         }
     }
 
+    /// Lists the pull requests of the call's repository, or of its project when the route names no
+    /// repository, that match the search criteria, newest first, then pages them with `$skip` and
+    /// `$top`, so filtering never leaves a page short.
     pub(crate) fn list(&self, call: &Call<'_>) -> Response {
-        match crate::protocol::decoded_query(call, "searchCriteria") {
-            Ok(None) => {}
-            Ok(Some(_criteria)) => {
-                return unsupported(
-                    "Pull request search criteria are outside this scenario. Omit searchCriteria.",
-                );
-            }
-            Err(response) => return response,
-        }
-        let snapshot = self.store.snapshot();
-        let values: Vec<_> = snapshot
-            .iter()
-            .filter(|(_key, item)| {
-                in_scope(&item.value, call) && item.value.pull_request["status"] == "active"
+        let fixture_repository = |id: &str| {
+            self.store.snapshot().iter().any(|(_key, item)| {
+                let held = item.value.pull_request["repository"]["id"].as_str();
+                item.value.imported
+                    && in_project(&item.value, call)
+                    && held.is_some_and(|held| held.eq_ignore_ascii_case(id))
             })
+        };
+        let search = match Search::new(call, fixture_repository) {
+            Ok(search) => search,
+            Err(response) => return response,
+        };
+        let scoped = |scenario: &Scenario| {
+            if call.param("repositoryId").is_some() {
+                in_scope(scenario, call)
+            } else {
+                in_project(scenario, call)
+            }
+        };
+        let snapshot = self.store.snapshot();
+        let mut values: Vec<_> = snapshot
+            .iter()
+            .filter(|(_key, item)| scoped(&item.value) && search.matches(&item.value))
             .map(|(_key, item)| item.value.pull_request.clone())
+            .collect();
+        // Both references' samples list pull requests newest first: 22, 21, then 1.
+        values.sort_by(|left, right| {
+            right["pullRequestId"]
+                .as_u64()
+                .cmp(&left["pullRequestId"].as_u64())
+                .then_with(|| {
+                    left["repository"]["id"]
+                        .as_str()
+                        .cmp(&right["repository"]["id"].as_str())
+                })
+        });
+        let values: Vec<_> = values
+            .into_iter()
+            .skip(search.skip)
+            .take(search.top)
+            .map(listed)
             .collect();
         json_response(
             StatusCode::OK,
@@ -375,42 +575,229 @@ impl Scenarios {
         )
     }
 
-    pub(crate) fn handle(&self, call: &Call<'_>) -> Response {
+    /// Whether an imported fixture holds the call's repository, which then exists without a Git
+    /// repository created through the API.
+    pub(crate) fn holds_repository(&self, call: &Call<'_>) -> bool {
+        self.store
+            .snapshot()
+            .iter()
+            .any(|(_key, item)| in_scope(&item.value, call))
+    }
+
+    /// Whether an imported fixture names the call's project, which then exists without a project
+    /// created through the API.
+    pub(crate) fn holds_project(&self, call: &Call<'_>) -> bool {
+        self.store
+            .snapshot()
+            .iter()
+            .any(|(_key, item)| in_project(&item.value, call))
+    }
+
+    /// The repositories that imported fixtures name in the call's project, once each.
+    pub(crate) fn repositories(&self, call: &Call<'_>) -> Vec<Value> {
+        let mut repositories: Vec<Value> = Vec::new();
+        for (_key, item) in self.store.snapshot().iter() {
+            let repository = &item.value.pull_request["repository"];
+            if item.value.imported
+                && in_project(&item.value, call)
+                && !repositories
+                    .iter()
+                    .any(|listed| listed["id"] == repository["id"])
+            {
+                let mut repository = repository.clone();
+                let id = repository["id"].as_str().expect("repository ID").to_owned();
+                repository["url"] = json!(repository_url(call, &id));
+                repositories.push(repository);
+            }
+        }
+        repositories
+    }
+
+    /// Gives each active pull request created through the API in the repository at
+    /// `[organization, project ID, repository ID]` a new iteration when its source branch has moved
+    /// since its last one, one for each head that a write gave the branch. Git writes call it after
+    /// they store the repository, and pull request creation after it stores the pull request, so
+    /// neither misses the other. The repository keeps every head, so a write that lands before
+    /// an earlier write's call here still leaves both iterations, in order.
+    pub(crate) fn follow(&self, git: &Git, scope: [Option<&str>; 3]) {
+        let Ok((date, _seconds)) = service_time(&self.clock) else {
+            return;
+        };
+        for (key, item) in self.store.snapshot().iter() {
+            if !in_repository(&item.value, scope) {
+                continue;
+            }
+            while let Some(current) = self.store.get(key) {
+                // A claimed pull request records its own iteration when its completion ends.
+                if current.value.pull_request["status"] != "active" || current.value.completing {
+                    break;
+                }
+                let Some(next) = git
+                    .at(scope)
+                    .and_then(|repository| followed(&current.value, &repository, &date))
+                else {
+                    break;
+                };
+                if self
+                    .store
+                    .put(key, next, Precondition::Matches(current.version))
+                    .is_ok()
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// The branches that active pull requests of the call's repository, other than the one stored
+    /// at `except`, name as their source or target.
+    pub(crate) fn active_branches(
+        &self,
+        call: &Call<'_>,
+        except: Option<&str>,
+    ) -> BTreeSet<String> {
+        self.active_branches_in(scope(call), except)
+    }
+
+    /// The branches that active pull requests of the repository at `[organization, project ID,
+    /// repository ID]`, other than the one stored at `except`, name as their source or target.
+    pub(crate) fn active_branches_in(
+        &self,
+        scope: [Option<&str>; 3],
+        except: Option<&str>,
+    ) -> BTreeSet<String> {
+        let mut branches = BTreeSet::new();
+        for (key, item) in self.store.snapshot().iter() {
+            let scenario = &item.value;
+            let pull_request = &scenario.pull_request;
+            if in_repository(scenario, scope)
+                && pull_request["status"] == "active"
+                && except != Some(key)
+            {
+                for field in ["sourceRefName", "targetRefName"] {
+                    if let Some(name) = pull_request[field].as_str() {
+                        branches.insert(name.to_owned());
+                    }
+                }
+            }
+        }
+        branches
+    }
+
+    /// The ID of the imported repository named `name` in the call's project, compared without
+    /// ASCII case.
+    pub(crate) fn repository_id_by_name(&self, call: &Call<'_>, name: &str) -> Option<String> {
+        self.store.snapshot().iter().find_map(|(_key, item)| {
+            let repository = &item.value.pull_request["repository"];
+            (in_project(&item.value, call)
+                && repository["name"]
+                    .as_str()
+                    .is_some_and(|stored| stored.eq_ignore_ascii_case(name)))
+            .then(|| repository["id"].as_str().expect("repository ID").to_owned())
+        })
+    }
+
+    /// Reads a pull request by ID within the project, without its repository.
+    pub(crate) fn by_id(&self, call: &Call<'_>) -> Response {
+        let id = call
+            .param("pullRequestId")
+            .expect("the route captures pull request")
+            .parse::<u64>()
+            .ok();
+        let snapshot = self.store.snapshot();
+        let mut matches = snapshot.iter().filter(|(_key, item)| {
+            in_project(&item.value, call) && item.value.pull_request["pullRequestId"].as_u64() == id
+        });
+        match (matches.next(), matches.next()) {
+            (Some((_key, item)), None) => json_response(StatusCode::OK, &item.value.pull_request),
+            (None, _) => error(
+                StatusCode::NOT_FOUND,
+                "PullRequestNotFound",
+                "No local pull request has this ID in the project.",
+            ),
+            (Some(_), Some(_)) => unsupported(
+                "More than one local pull request has this ID in the project, because pull requests created through the API are numbered within their repository. Read this one through its repository.",
+            ),
+        }
+    }
+
+    /// Lists the policy evaluations on one pull request artifact in the project: the seeded ones
+    /// of an imported pull request, or, for one created through the API, the ones the project's
+    /// policy configurations give it.
+    pub(crate) fn evaluations(&self, policies: &Policies, call: &Call<'_>) -> Response {
+        let artifact = match decoded_query(call, "artifactId") {
+            Ok(Some(artifact)) => artifact,
+            Ok(None) => {
+                return unsupported("Policy evaluations are listed only for an artifactId.");
+            }
+            Err(response) => return response,
+        };
+        let include_not_applicable = match decoded_query(call, "includeNotApplicable") {
+            Ok(None) => false,
+            Ok(Some(text)) if text == "false" => false,
+            Ok(Some(text)) if text == "true" => true,
+            Ok(Some(_)) => return unsupported("includeNotApplicable must be true or false."),
+            Err(response) => return response,
+        };
+        let project = call.param("projectId").expect("the route captures project");
+        let snapshot = self.store.snapshot();
+        let mut matches = snapshot.iter().filter(|(_key, item)| {
+            let number = &item.value.pull_request["pullRequestId"];
+            in_project(&item.value, call)
+                && artifact == format!("vstfs:///CodeReview/CodeReviewId/{project}/{number}")
+        });
+        let values: Vec<Value> = match (matches.next(), matches.next()) {
+            (Some((_key, item)), None) if item.value.imported => item
+                .value
+                .evidence
+                .iter()
+                .flat_map(|evidence| evidence.evaluations(&artifact, include_not_applicable))
+                .cloned()
+                .collect(),
+            (Some((_key, item)), None) => evaluate(policies, &item.value, call)
+                .into_iter()
+                .filter(|evaluation| {
+                    include_not_applicable || evaluation["status"] != "notApplicable"
+                })
+                .collect(),
+            (None, _) => Vec::new(),
+            (Some(_), Some(_)) => {
+                return unsupported(
+                    "More than one local pull request in the project has this artifact's ID, because pull requests created through the API are numbered within their repository.",
+                );
+            }
+        };
+        json_response(
+            StatusCode::OK,
+            &json!({ "count": values.len(), "value": values }),
+        )
+    }
+
+    /// Serves the routes of one stored pull request. `git` holds the repositories created through
+    /// the API, which a completion merges and whose source branch it may delete. The branches and
+    /// the pull request are stored separately, so a completion first claims the pull request,
+    /// which fails when another write got there first, and only then changes the branches. Until
+    /// it stores the completed pull request, other writes return 409.
+    pub(crate) fn handle(&self, services: Services<'_>, call: &Call<'_>) -> Response {
         loop {
             let key = call_key(call);
             let Some(current) = self.store.get(&key) else {
-                return error(
-                    StatusCode::NOT_FOUND,
-                    "PullRequestNotFound",
-                    "No imported pull request exists at this organization, project, repository and PR ID.",
-                );
+                return not_found();
             };
-            if call.route == "devops.pullRequest.get" {
-                return json_response(StatusCode::OK, &current.value.pull_request);
+            if let Some(response) = read(&current.value, call) {
+                return response;
             }
-            if call.route == "devops.threads.get" {
-                return json_response(
-                    StatusCode::OK,
-                    &json!({ "count": current.value.threads.len(), "value": current.value.threads }),
+            if current.value.completing {
+                return error(
+                    StatusCode::CONFLICT,
+                    "PullRequestBeingCompleted",
+                    "This local PR is being completed. Retry the request.",
                 );
             }
-            let reviewers = current.value.pull_request["reviewers"]
-                .as_array()
-                .expect("stored reviewers");
-            if call.route == "devops.reviewers.list" {
-                return json_response(
-                    StatusCode::OK,
-                    &json!({ "count": reviewers.len(), "value": reviewers }),
-                );
-            }
-            if call.route == "devops.reviewer.get" {
-                return match reviewer_index(reviewers, call.param("reviewerId").expect("reviewer"))
-                {
-                    Ok(index) => json_response(StatusCode::OK, &reviewers[index]),
-                    Err(response) => response,
-                };
-            }
-            if current.value.pull_request["status"] != "active" {
+            if current.value.pull_request["status"] != "active"
+                && !reactivates(&current.value, call)
+                && !LABEL_WRITES.contains(&call.route)
+            {
                 return error(
                     StatusCode::CONFLICT,
                     "PullRequestNotActive",
@@ -418,33 +805,144 @@ impl Scenarios {
                 );
             }
             let mut next = (*current.value).clone();
-            let result = match self.change(&mut next, call) {
+            let mut completion = None;
+            let result = match self.change(&mut next, (services, &mut completion), call) {
                 Ok(result) => result,
                 Err(response) => return response,
             };
+            // A source branch that moved while the pull request was abandoned adds no iteration.
+            if current.value.pull_request["status"] != "active"
+                && let Ok(repository) = services.git.repository(call)
+            {
+                next.seen = repository.moves.len();
+            }
+            if completion.is_none() {
+                completion = match self.auto_complete(&mut next, services, call) {
+                    Ok(completion) => completion,
+                    Err(response) => return response,
+                };
+            }
+            if let Some(completion) = completion {
+                let write = (next, result);
+                match self.complete(services.git, call, &current, write, completion) {
+                    Some(response) => return response,
+                    None => continue,
+                }
+            }
             if self
                 .store
                 .put(&key, next, Precondition::Matches(current.version))
                 .is_ok()
             {
-                if matches!(
-                    call.route,
-                    "devops.reviewers.reset" | "devops.reviewer.delete"
-                ) {
-                    return Response::new(azure_double_provider::Bytes::new());
-                }
-                return json_response(StatusCode::OK, &result);
+                return respond(call, &result);
             }
         }
     }
 
-    fn change(&self, scenario: &mut Scenario, call: &Call<'_>) -> Result<Value, Response> {
+    /// Claims the pull request read as `current`, completes it in its Git repository and stores
+    /// `next`, the completed pull request, answering with `result`, or with the stored pull
+    /// request for a pull request update. A refused completion releases the claim, which leaves
+    /// the pull request and the branches as they were, except that an auto-completion whose merge
+    /// conflicts stores the write with `mergeStatus` `conflicts`. Returns none, having changed
+    /// nothing, when another write reached the pull request before the claim.
+    fn complete(
+        &self,
+        git: &Git,
+        call: &Call<'_>,
+        current: &Versioned<Scenario>,
+        (mut next, result): (Scenario, Value),
+        completion: Completion,
+    ) -> Option<Response> {
+        let key = call_key(call);
+        let mut claimed = (*current.value).clone();
+        claimed.completing = true;
+        let claim = self
+            .store
+            .put(&key, claimed, Precondition::Matches(current.version))
+            .ok()?;
+        let others = self.active_branches(call, Some(&key));
+        let fields = match pull_requests::complete(
+            git,
+            call,
+            &next.pull_request,
+            completion.commit,
+            &others,
+            &completion.now,
+        ) {
+            Ok(fields) => fields,
+            Err(response) => {
+                if let Some(mut active) = completion.automatic
+                    && conflicts(&response)
+                {
+                    active.pull_request["mergeStatus"] = json!("conflicts");
+                    return Some(self.publish(git, call, claim, *active, result));
+                }
+                // Only a reset removes a claimed pull request, and then nothing is left to release.
+                let _released =
+                    self.store
+                        .put(&key, (*current.value).clone(), Precondition::Matches(claim));
+                // Writes to the source branch during the claim passed this pull request by.
+                self.follow(git, scope(call));
+                return Some(response);
+            }
+        };
+        // A rebase moves the source branch, which gives the pull request an iteration.
+        if let Ok(repository) = git.repository(call)
+            && let Some(followed) = followed(&next, &repository, &completion.now.date)
+        {
+            next = followed;
+        }
+        for (field, value) in fields.as_object().expect("completion returns fields") {
+            next.pull_request[field] = value.clone();
+        }
+        Some(self.publish(git, call, claim, next, result))
+    }
+
+    /// Stores the outcome of a completion over its claim and answers with `result`, or with the
+    /// stored pull request for a pull request update.
+    fn publish(
+        &self,
+        git: &Git,
+        call: &Call<'_>,
+        claim: Version,
+        next: Scenario,
+        mut result: Value,
+    ) -> Response {
+        if call.route == "devops.pullRequest.update" {
+            result = next.pull_request.clone();
+        }
+        let key = call_key(call);
+        if self
+            .store
+            .put(&key, next, Precondition::Matches(claim))
+            .is_err()
+        {
+            return not_found();
+        }
+        // Writes to the source branch during the claim passed this pull request by.
+        self.follow(git, scope(call));
+        respond(call, &result)
+    }
+
+    fn change(
+        &self,
+        scenario: &mut Scenario,
+        (services, completion): (Services<'_>, &mut Option<Completion>),
+        call: &Call<'_>,
+    ) -> Result<Value, Response> {
         if call.route == "devops.reviewer.delete" {
             let reviewers = scenario.pull_request["reviewers"]
                 .as_array_mut()
                 .expect("stored reviewers");
             let index = reviewer_index(reviewers, call.param("reviewerId").expect("reviewer"))?;
             reviewers.remove(index);
+            return Ok(Value::Null);
+        }
+        if call.route == "devops.label.delete" {
+            let name = call
+                .param("labelIdOrName")
+                .expect("the route captures a label");
+            pull_requests::remove_label(&mut scenario.pull_request, name)?;
             return Ok(Value::Null);
         }
         let input: Value = serde_json::from_slice(call.request.body()).map_err(|_invalid| {
@@ -454,8 +952,26 @@ impl Scenarios {
                 "The request body must be JSON.",
             )
         })?;
-        if call.route == "devops.threads.create" {
-            return self.thread(scenario, &input);
+        match call.route {
+            "devops.labels.create" => {
+                return pull_requests::add_label(&mut scenario.pull_request, &input);
+            }
+            "devops.pullRequest.update" => {
+                return self.update(scenario, (services, completion), call, &input);
+            }
+            "devops.statuses.create" | "devops.statuses.update" => {
+                return self.statuses(scenario, call, input);
+            }
+            _ => {}
+        }
+        if matches!(
+            call.route,
+            "devops.threads.create"
+                | "devops.thread.update"
+                | "devops.comments.create"
+                | "devops.comment.update"
+        ) {
+            return self.threads(scenario, call, &input);
         }
         let reviewers = scenario.pull_request["reviewers"]
             .as_array_mut()
@@ -506,66 +1022,678 @@ impl Scenarios {
         Ok(reviewers[index].clone())
     }
 
-    fn thread(&self, scenario: &mut Scenario, input: &Value) -> Result<Value, Response> {
-        let comment = &input["comments"][0];
-        if input.as_object().is_none_or(|fields| fields.len() != 2)
-            || input["status"] != "closed"
-            || input["comments"]
-                .as_array()
-                .is_none_or(|comments| comments.len() != 1)
-            || comment.as_object().is_none_or(|fields| fields.len() != 3)
-            || comment["parentCommentId"] != 0
-            || comment["commentType"] != "text"
-            || comment["content"]
-                .as_str()
-                .is_none_or(|text| text.is_empty() || text.len() > 16_384)
-        {
+    /// Updates the pull request. When the update completes it, `completion` takes what the
+    /// completion needs, for the caller to run once it has claimed the pull request.
+    fn update(
+        &self,
+        scenario: &mut Scenario,
+        (services, completion): (Services<'_>, &mut Option<Completion>),
+        call: &Call<'_>,
+        input: &Value,
+    ) -> Result<Value, Response> {
+        if scenario.imported && input.get("autoCompleteSetBy").is_some() {
             return Err(unsupported(
-                "Thread creation supports one text comment with parentCommentId 0 in a closed thread.",
+                "Auto-complete needs the pull request's Git repository, and this one was imported without one.",
             ));
         }
-        let (now, _seconds) = service_time(&self.clock)?;
-        let thread = json!({
-            "id": scenario.threads.len() + 1, "status": "closed", "isDeleted": false,
-            "publishedDate": now, "lastUpdatedDate": now,
-            "comments": [{
-                "id": 1, "parentCommentId": 0, "commentType": "text", "content": comment["content"],
-                "author": scenario.actor, "publishedDate": now, "lastUpdatedDate": now,
-            }],
-        });
-        let content = comment["content"].as_str().expect("content was checked");
-        let mut recipients = Vec::new();
-        for mention in content.split("@<").skip(1) {
-            let Some((id, _)) = mention.split_once('>') else {
-                return Err(unsupported("A mention must have the form @<identity-id>."));
-            };
-            if recipients.contains(&id) {
-                continue;
+        let (date, seconds) = service_time(&self.clock)?;
+        let commit = pull_requests::update(&mut scenario.pull_request, input, &date)?;
+        if scenario.pull_request["status"] == "completed" {
+            if !scenario.imported && !policies_pass(services.policies, scenario, call, false) {
+                return Err(error(
+                    StatusCode::CONFLICT,
+                    "PullRequestPoliciesNotMet",
+                    "A blocking branch policy of this pull request isn't approved, so it can't be completed.",
+                ));
             }
-            let recipient = scenario.pull_request["reviewers"]
-                .as_array()
-                .expect("reviewers are an array")
-                .iter()
-                .chain(std::iter::once(&scenario.actor))
-                .find(|identity| identity["id"] == id)
-                .ok_or_else(|| {
-                    unsupported("Mentions must identify an imported actor or reviewer.")
-                })?;
-            recipients.push(id);
-            scenario.notifications.push(json!({
-                "recipient": { "id": recipient["id"], "displayName": recipient["displayName"] },
-                "threadId": thread["id"], "commentId": 1, "createdDate": now,
-            }));
+            let now = Stamp { date, seconds };
+            *completion = Some(Completion {
+                commit,
+                now,
+                automatic: None,
+            });
         }
-        scenario.threads.push(thread.clone());
-        Ok(thread)
+        Ok(scenario.pull_request.clone())
+    }
+
+    /// The completion of an active pull request created through the API that has auto-complete set
+    /// once every policy evaluation, blocking or optional, passes, merging the source branch's head
+    /// as an explicit completion would, or none when it isn't due. `scenario` then takes the
+    /// completed status. The service completes it in the background; the double does it in the
+    /// write that made the policies pass. A merge conflict leaves the pull request active, with
+    /// auto-complete set and `mergeStatus` `conflicts`.
+    fn auto_complete(
+        &self,
+        scenario: &mut Scenario,
+        services: Services<'_>,
+        call: &Call<'_>,
+    ) -> Result<Option<Completion>, Response> {
+        if scenario.pull_request["status"] != "active"
+            || scenario.imported
+            || scenario.pull_request["autoCompleteSetBy"].is_null()
+            || !policies_pass(services.policies, scenario, call, true)
+        {
+            return Ok(None);
+        }
+        let source = scenario.pull_request["sourceRefName"]
+            .as_str()
+            .expect("a pull request names its source branch");
+        let commit = services.git.repository(call)?.refs.get(source).cloned();
+        let active = Box::new(scenario.clone());
+        let (date, seconds) = service_time(&self.clock)?;
+        pull_requests::update(
+            &mut scenario.pull_request,
+            &json!({ "status": "completed" }),
+            &date,
+        )?;
+        Ok(Some(Completion {
+            commit,
+            now: Stamp { date, seconds },
+            automatic: Some(active),
+        }))
+    }
+
+    /// Posts a status to, or removes statuses from, the pull request's evidence.
+    fn statuses(
+        &self,
+        scenario: &mut Scenario,
+        call: &Call<'_>,
+        input: Value,
+    ) -> Result<Value, Response> {
+        let iterations = scenario.iterations().to_vec();
+        let evidence = scenario.evidence.get_or_insert_with(Evidence::default);
+        if call.route == "devops.statuses.update" {
+            evidence.remove_statuses(&input)?;
+            let remaining = &evidence.statuses;
+            scenario
+                .unbound_statuses
+                .retain(|id| remaining.iter().any(|status| status["id"] == *id));
+            return Ok(Value::Null);
+        }
+        let (now, _seconds) = service_time(&self.clock)?;
+        let actor = &scenario.actor;
+        let created_by = Identity {
+            id: actor["id"].as_str().unwrap_or_default().to_owned(),
+            display_name: actor["displayName"].as_str().unwrap_or_default().to_owned(),
+            unique_name: actor["uniqueName"].as_str().map(str::to_owned),
+        };
+        let status = evidence.add_status(input, created_by, &iterations, &now)?;
+        if status["iterationId"].is_null() {
+            scenario
+                .unbound_statuses
+                .push(status["id"].as_u64().expect("a posted status has an ID"));
+        }
+        Ok(status)
+    }
+
+    /// Creates or updates a thread, or adds or edits one of its comments.
+    fn threads(
+        &self,
+        scenario: &mut Scenario,
+        call: &Call<'_>,
+        input: &Value,
+    ) -> Result<Value, Response> {
+        let (now, _seconds) = service_time(&self.clock)?;
+        if call.route == "devops.threads.create" {
+            return create_thread(scenario, input, &now);
+        }
+        let index = thread_index(&scenario.threads, call)?;
+        if call.route == "devops.thread.update" {
+            if input.as_object().is_none_or(|fields| fields.len() != 1)
+                || !THREAD_STATUSES.contains(&input["status"].as_str().unwrap_or_default())
+            {
+                return Err(unsupported(
+                    "The thread update accepts only {status}, where status is active or closed.",
+                ));
+            }
+            let thread = &mut scenario.threads[index];
+            thread["status"] = input["status"].clone();
+            thread["lastUpdatedDate"] = json!(now);
+            return Ok(thread.clone());
+        }
+        if call.route == "devops.comments.create" {
+            if !text_comment(input) {
+                return Err(unsupported(
+                    "A new comment must be one text comment with parentCommentId 0.",
+                ));
+            }
+            let thread_id = scenario.threads[index]["id"].clone();
+            let comments = scenario.threads[index]["comments"]
+                .as_array()
+                .expect("stored comments");
+            if comments.len() >= MAX_THREAD_COMMENTS {
+                return Err(unsupported("A thread holds at most 500 comments."));
+            }
+            let comment = new_comment(comments.len() + 1, &input["content"], &scenario.actor, &now);
+            notify(scenario, &comment, &thread_id)?;
+            scenario.threads[index]["comments"]
+                .as_array_mut()
+                .expect("stored comments")
+                .push(comment.clone());
+            return Ok(comment);
+        }
+        if input.as_object().is_none_or(|fields| fields.len() != 1) || !valid_content(input) {
+            return Err(unsupported(
+                "The comment update accepts only {content}, with 1 to 16384 characters.",
+            ));
+        }
+        let comments = scenario.threads[index]["comments"]
+            .as_array_mut()
+            .expect("stored comments");
+        let comment = index_by_id(
+            comments,
+            call.param("commentId")
+                .expect("the route captures a comment"),
+            "CommentNotFound",
+            "No comment in this thread has this ID.",
+        )?;
+        comments[comment]["content"] = input["content"].clone();
+        comments[comment]["lastUpdatedDate"] = json!(now);
+        comments[comment]["lastContentUpdatedDate"] = json!(now);
+        Ok(comments[comment].clone())
     }
 }
 
+impl Scenario {
+    /// The fixture's seeded iterations, or those of a pull request created through the API.
+    fn iterations(&self) -> &[Value] {
+        match (self.imported, &self.evidence) {
+            (true, Some(evidence)) => &evidence.iterations,
+            _ => &self.iterations,
+        }
+    }
+}
+
+/// The pull request with an iteration for each new head that the writes it hasn't seen gave its
+/// source branch, or none when they add no iteration: an imported pull request, a source branch
+/// that didn't move, or one that no longer exists. Each iteration makes the pull request's last
+/// merge commits its source and target commits.
+fn followed(scenario: &Scenario, repository: &GitRepository, date: &str) -> Option<Scenario> {
+    let source = scenario.pull_request["sourceRefName"].as_str()?;
+    let target = scenario.pull_request["targetRefName"].as_str()?;
+    if !repository.refs.contains_key(source) {
+        return None;
+    }
+    let mut next = scenario.clone();
+    for (index, moved) in repository.moves.iter().enumerate().skip(scenario.seen) {
+        let Some(head) = moved.get(source) else {
+            continue;
+        };
+        let last = next.iterations.last()?;
+        if last["sourceRefCommit"]["commitId"] == head.as_str() {
+            continue;
+        }
+        let id = last["id"].as_u64()?.checked_add(1)?;
+        // The target's head as that write left it.
+        let target = repository.moves[..=index]
+            .iter()
+            .rev()
+            .find_map(|heads| heads.get(target));
+        let iteration = pull_requests::iteration_of(repository, id, date, head, target);
+        let pull_request = &mut next.pull_request;
+        pull_request["lastMergeSourceCommit"] = iteration["sourceRefCommit"].clone();
+        if let Some(target) = iteration.get("targetRefCommit") {
+            pull_request["lastMergeTargetCommit"] = target.clone();
+        }
+        next.iterations.push(iteration);
+        // No status is unbound since the latest iteration.
+        next.unbound_statuses.clear();
+    }
+    next.seen = repository.moves.len();
+    (next.iterations.len() > scenario.iterations.len()).then_some(next)
+}
+
+/// The response to a write that stored its change and whose JSON answer is `result`.
+fn respond(call: &Call<'_>, result: &Value) -> Response {
+    match call.route {
+        "devops.reviewers.reset" | "devops.reviewer.delete" | "devops.label.delete" => {
+            Response::new(azure_double_provider::Bytes::new())
+        }
+        "devops.statuses.update" => {
+            let mut response = Response::new(azure_double_provider::Bytes::new());
+            *response.status_mut() = StatusCode::NO_CONTENT;
+            response
+        }
+        _ => json_response(StatusCode::OK, result),
+    }
+}
+
+/// The response to a read of the pull request, or none when the call changes it.
+fn read(scenario: &Scenario, call: &Call<'_>) -> Option<Response> {
+    let reviewers = scenario.pull_request["reviewers"]
+        .as_array()
+        .expect("stored reviewers");
+    Some(match call.route {
+        "devops.pullRequest.get" => json_response(StatusCode::OK, &scenario.pull_request),
+        "devops.statuses.list" => {
+            let statuses = scenario.evidence.as_ref();
+            collection(statuses.map_or(&[], |evidence| &evidence.statuses))
+        }
+        "devops.labels.list" => collection(pull_requests::labels(&scenario.pull_request)),
+        "devops.iterations.list" => {
+            let iterations = scenario.iterations();
+            match decoded_query(call, "includeCommits") {
+                Ok(None) => collection(iterations),
+                Ok(Some(include)) if include == "false" => collection(iterations),
+                Ok(Some(_)) => unsupported(
+                    "Iteration commits are outside this scenario. Send includeCommits=false.",
+                ),
+                Err(response) => response,
+            }
+        }
+        "devops.iteration.get" => {
+            let iterations = scenario.iterations();
+            match index_by_id(
+                iterations,
+                call.param("iterationId")
+                    .expect("the route captures an iteration"),
+                "IterationNotFound",
+                "This pull request has no iteration with this ID.",
+            ) {
+                Ok(index) => json_response(StatusCode::OK, &iterations[index]),
+                Err(response) => response,
+            }
+        }
+        "devops.thread.get" => match thread_index(&scenario.threads, call) {
+            Ok(index) => json_response(StatusCode::OK, &scenario.threads[index]),
+            Err(response) => response,
+        },
+        "devops.threads.get" => collection(&scenario.threads),
+        "devops.reviewers.list" => collection(reviewers),
+        "devops.reviewer.get" => {
+            match reviewer_index(reviewers, call.param("reviewerId").expect("reviewer")) {
+                Ok(index) => json_response(StatusCode::OK, &reviewers[index]),
+                Err(response) => response,
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// Whether the call reactivates an abandoned pull request, the one change a pull request that
+/// isn't active takes.
+fn reactivates(scenario: &Scenario, call: &Call<'_>) -> bool {
+    call.route == "devops.pullRequest.update"
+        && scenario.pull_request["status"] == "abandoned"
+        && serde_json::from_slice::<Value>(call.request.body())
+            .is_ok_and(|input| matches!(pull_requests::new_status(&input), Ok(Some("active"))))
+}
+
+/// The label writes, which a completed or abandoned pull request also accepts: the Pull Request
+/// Labels reference gives no status restriction.
+const LABEL_WRITES: [&str; 2] = ["devops.labels.create", "devops.label.delete"];
+
+/// The thread statuses that thread creation and updates accept.
+const THREAD_STATUSES: [&str; 2] = ["active", "closed"];
+
+/// The most comments that Comments - Create allows in one thread.
+const MAX_THREAD_COMMENTS: usize = 500;
+
+fn create_thread(scenario: &mut Scenario, input: &Value, now: &str) -> Result<Value, Response> {
+    if input.as_object().is_none_or(|fields| fields.len() != 2)
+        || !THREAD_STATUSES.contains(&input["status"].as_str().unwrap_or_default())
+        || input["comments"]
+            .as_array()
+            .is_none_or(|comments| comments.len() != 1 || !text_comment(&comments[0]))
+    {
+        return Err(unsupported(
+            "Thread creation supports one text comment with parentCommentId 0 in an active or closed thread.",
+        ));
+    }
+    let comment = new_comment(1, &input["comments"][0]["content"], &scenario.actor, now);
+    let thread = json!({
+        "id": scenario.threads.len() + 1, "status": input["status"], "isDeleted": false,
+        "publishedDate": now, "lastUpdatedDate": now, "comments": [comment],
+    });
+    notify(scenario, &comment, &thread["id"])?;
+    scenario.threads.push(thread.clone());
+    Ok(thread)
+}
+
+fn text_comment(comment: &Value) -> bool {
+    comment.as_object().is_some_and(|fields| fields.len() == 3)
+        && comment["parentCommentId"] == 0
+        && comment["commentType"] == "text"
+        && valid_content(comment)
+}
+
+fn valid_content(comment: &Value) -> bool {
+    comment["content"]
+        .as_str()
+        .is_some_and(|text| !text.is_empty() && text.chars().count() <= 16_384)
+}
+
+fn new_comment(id: usize, content: &Value, author: &Value, now: &str) -> Value {
+    json!({
+        "id": id, "parentCommentId": 0, "commentType": "text", "content": content,
+        "author": author, "publishedDate": now, "lastUpdatedDate": now,
+    })
+}
+
+/// The policy evaluations that the project's configurations give a pull request created through
+/// the API, from its current reviewers and statuses. The statuses of the latest iteration are
+/// those posted to it, or posted without an `iterationId` since it was recorded.
+fn evaluate(policies: &Policies, scenario: &Scenario, call: &Call<'_>) -> Vec<Value> {
+    let statuses = scenario
+        .evidence
+        .as_ref()
+        .map_or(&[][..], |evidence| &evidence.statuses);
+    let latest = scenario.iterations.last().map(|iteration| &iteration["id"]);
+    let current = |status: &Value| {
+        status["iterationId"].as_u64().map_or_else(
+            || {
+                status["id"]
+                    .as_u64()
+                    .is_some_and(|id| scenario.unbound_statuses.contains(&id))
+            },
+            |iteration| latest.is_some_and(|latest| *latest == iteration),
+        )
+    };
+    policies.evaluate(call, &scenario.pull_request, statuses, &current)
+}
+
+/// Whether every blocking evaluation, or with `optional` every evaluation, of a pull request
+/// created through the API is approved or doesn't apply.
+fn policies_pass(
+    policies: &Policies,
+    scenario: &Scenario,
+    call: &Call<'_>,
+    optional: bool,
+) -> bool {
+    evaluate(policies, scenario, call).iter().all(|evaluation| {
+        (!optional && evaluation["configuration"]["isBlocking"] != true)
+            || matches!(
+                evaluation["status"].as_str(),
+                Some("approved" | "notApplicable")
+            )
+    })
+}
+
+/// Whether a completion failed on a merge conflict.
+fn conflicts(response: &Response) -> bool {
+    response.status() == StatusCode::CONFLICT
+        && serde_json::from_slice::<Value>(response.body())
+            .is_ok_and(|body| body["typeKey"] == "PullRequestMergeConflicts")
+}
+
+/// Records one notification for each distinct imported actor or reviewer that the comment
+/// mentions as `@<identity-id>`.
+fn notify(scenario: &mut Scenario, comment: &Value, thread_id: &Value) -> Result<(), Response> {
+    let content = comment["content"].as_str().expect("content was checked");
+    let mut recipients = Vec::new();
+    for mention in content.split("@<").skip(1) {
+        let Some((id, _)) = mention.split_once('>') else {
+            return Err(unsupported("A mention must have the form @<identity-id>."));
+        };
+        if recipients.contains(&id) {
+            continue;
+        }
+        let recipient = scenario.pull_request["reviewers"]
+            .as_array()
+            .expect("reviewers are an array")
+            .iter()
+            .chain(std::iter::once(&scenario.actor))
+            .find(|identity| identity["id"] == id)
+            .ok_or_else(|| unsupported("Mentions must identify an imported actor or reviewer."))?;
+        recipients.push(id);
+        scenario.notifications.push(json!({
+            "recipient": { "id": recipient["id"], "displayName": recipient["displayName"] },
+            "threadId": thread_id, "commentId": comment["id"], "createdDate": comment["publishedDate"],
+        }));
+    }
+    Ok(())
+}
+
+fn thread_index(threads: &[Value], call: &Call<'_>) -> Result<usize, Response> {
+    let id = call.param("threadId").expect("the route captures a thread");
+    index_by_id(
+        threads,
+        id,
+        "ThreadNotFound",
+        "No thread on this pull request has this ID.",
+    )
+}
+
+/// Finds the item whose numeric `id` matches the path parameter, or returns `404` with `code`.
+fn index_by_id(items: &[Value], id: &str, code: &str, message: &str) -> Result<usize, Response> {
+    items
+        .iter()
+        .position(|item| {
+            item["id"]
+                .as_u64()
+                .is_some_and(|stored| stored.to_string() == id)
+        })
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, code, message))
+}
+
+/// Why `add` refuses a fixture.
+enum Refusal {
+    PullRequestId,
+    Repository,
+}
+
+fn renamed_error() -> ManagementError {
+    ManagementError::new(
+        StatusCode::CONFLICT,
+        "RepositoryAlreadyExists",
+        "Another repository of this project has this repository's name or ID. Give each repository one ID and a name no other repository has, compared without case.",
+    )
+}
+
 fn in_scope(scenario: &Scenario, call: &Call<'_>) -> bool {
+    in_repository(scenario, scope(call))
+}
+
+/// The call's `[organization, project ID, repository ID]`.
+pub(crate) fn scope<'a>(call: &'a Call<'_>) -> [Option<&'a str>; 3] {
+    ["organization", "projectId", "repositoryId"].map(|name| call.param(name))
+}
+
+fn in_repository(
+    scenario: &Scenario,
+    [organization, project, repository]: [Option<&str>; 3],
+) -> bool {
+    Some(scenario.organization.as_str()) == organization
+        && scenario.project["id"].as_str() == project
+        && scenario.pull_request["repository"]["id"].as_str() == repository
+}
+
+fn in_project(scenario: &Scenario, call: &Call<'_>) -> bool {
     Some(scenario.organization.as_str()) == call.param("organization")
         && scenario.project["id"].as_str() == call.param("projectId")
-        && scenario.pull_request["repository"]["id"].as_str() == call.param("repositoryId")
+}
+
+fn not_found() -> Response {
+    error(
+        StatusCode::NOT_FOUND,
+        "PullRequestNotFound",
+        "No imported pull request exists at this organization, project, repository and PR ID.",
+    )
+}
+
+fn collection(values: &[Value]) -> Response {
+    json_response(
+        StatusCode::OK,
+        &json!({ "count": values.len(), "value": values }),
+    )
+}
+
+/// The pull request search criteria and paging this provider serves.
+struct Search {
+    statuses: &'static [&'static str],
+    repository: Option<String>,
+    target: Option<String>,
+    source: Option<String>,
+    reviewer: Option<String>,
+    range: &'static str,
+    min: Option<OffsetDateTime>,
+    max: Option<OffsetDateTime>,
+    skip: usize,
+    top: usize,
+}
+
+impl Search {
+    /// Reads the criteria of the call. `fixture_repository` says whether an imported fixture's
+    /// repository has an ID, which then selects it whether or not the ID is a GUID.
+    fn new(call: &Call<'_>, fixture_repository: impl Fn(&str) -> bool) -> Result<Self, Response> {
+        if decoded_query(call, "searchCriteria")?.is_some() {
+            return Err(unsupported(
+                "Send search criteria as searchCriteria.status, searchCriteria.targetRefName and the other searchCriteria fields.",
+            ));
+        }
+        refuse_links(call, "Pull request lists")?;
+        let (skip, top) = paging(call)?;
+        let time = |name: &str| -> Result<Option<OffsetDateTime>, Response> {
+            decoded_query(call, name)?
+                .map(|text| {
+                    date(&text).ok_or_else(|| {
+                        unsupported(&format!("Send {name} as an RFC 3339 or RFC 2822 date."))
+                    })
+                })
+                .transpose()
+        };
+        Ok(Self {
+            statuses: statuses(decoded_query(call, "searchCriteria.status")?.as_deref())?,
+            repository: decoded_query(call, "searchCriteria.repositoryId")?
+                .map(|id| {
+                    if fixture_repository(&id) {
+                        Ok(id)
+                    } else {
+                        repository_guid(id)
+                    }
+                })
+                .transpose()?,
+            target: decoded_query(call, "searchCriteria.targetRefName")?,
+            source: decoded_query(call, "searchCriteria.sourceRefName")?,
+            reviewer: decoded_query(call, "searchCriteria.reviewerId")?,
+            range: range(decoded_query(call, "searchCriteria.queryTimeRangeType")?.as_deref())?,
+            min: time("searchCriteria.minTime")?,
+            max: time("searchCriteria.maxTime")?,
+            skip,
+            top,
+        })
+    }
+
+    /// Whether the pull request was created, or closed, strictly after `min` and before `max`,
+    /// as the references word both bounds. A pull request without the date, such as an imported
+    /// one without a creation date or an active one, matches no time range.
+    fn in_range(&self, pull_request: &Value) -> bool {
+        if self.min.is_none() && self.max.is_none() {
+            return true;
+        }
+        pull_request[self.range]
+            .as_str()
+            .and_then(date)
+            .is_some_and(|when| {
+                self.min.is_none_or(|min| when > min) && self.max.is_none_or(|max| when < max)
+            })
+    }
+
+    fn matches(&self, scenario: &Scenario) -> bool {
+        let pull_request = &scenario.pull_request;
+        let same = |criterion: &Option<String>, value: &Value| {
+            criterion.as_ref().is_none_or(|criterion| {
+                value
+                    .as_str()
+                    .is_some_and(|value| value.eq_ignore_ascii_case(criterion))
+            })
+        };
+        pull_request["status"]
+            .as_str()
+            .is_some_and(|status| self.statuses.contains(&status))
+            && same(&self.repository, &pull_request["repository"]["id"])
+            && self.in_range(pull_request)
+            && self
+                .target
+                .as_ref()
+                .is_none_or(|target| pull_request["targetRefName"] == target.as_str())
+            && self
+                .source
+                .as_ref()
+                .is_none_or(|source| pull_request["sourceRefName"] == source.as_str())
+            && self.reviewer.as_ref().is_none_or(|_reviewer| {
+                pull_request["reviewers"]
+                    .as_array()
+                    .is_some_and(|reviewers| {
+                        reviewers
+                            .iter()
+                            .any(|reviewer| same(&self.reviewer, &reviewer["id"]))
+                    })
+            })
+    }
+}
+
+/// The pull request date a `searchCriteria.queryTimeRangeType` compares. The specification
+/// names `created` and `closed`, and says the type "Defaults to Created if unset"; the released
+/// client sends the `PullRequestTimeRangeType` number, where 1 is Created and 2 Closed.
+fn range(kind: Option<&str>) -> Result<&'static str, Response> {
+    match kind.map(str::to_ascii_lowercase).as_deref() {
+        None | Some("created" | "1") => Ok("creationDate"),
+        Some("closed" | "2") => Ok("closedDate"),
+        Some(_) => Err(unsupported(
+            "Send searchCriteria.queryTimeRangeType as created or closed.",
+        )),
+    }
+}
+
+/// A `searchCriteria.repositoryId` that no fixture's repository has, which the specification
+/// types as a GUID. Another GUID spelling .NET reads, in braces or parentheses or without
+/// hyphens, isn't served; any other text is invalid.
+fn repository_guid(text: String) -> Result<String, Response> {
+    if text.parse::<Guid>().is_ok() {
+        return Ok(text);
+    }
+    let inner = ["{}", "()"]
+        .into_iter()
+        .find_map(|pair| {
+            text.strip_prefix(&pair[..1])
+                .and_then(|rest| rest.strip_suffix(&pair[1..]))
+        })
+        .unwrap_or(&text);
+    if inner.parse::<Guid>().is_ok()
+        || (inner.len() == 32 && inner.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return Err(unsupported(
+            "Send searchCriteria.repositoryId as a hyphenated GUID.",
+        ));
+    }
+    Err(error(
+        StatusCode::BAD_REQUEST,
+        "InvalidArgumentValueException",
+        "searchCriteria.repositoryId must be a repository GUID.",
+    ))
+}
+
+/// The pull request statuses a `searchCriteria.status` value selects. The specification types
+/// the status as a name; the released client sends the `PullRequestStatus` number, where 1 is
+/// Active, 2 Abandoned, 3 Completed and 4 All. An absent status selects active pull requests.
+fn statuses(status: Option<&str>) -> Result<&'static [&'static str], Response> {
+    match status.map(str::to_ascii_lowercase).as_deref() {
+        None | Some("active" | "1") => Ok(&["active"]),
+        Some("abandoned" | "2") => Ok(&["abandoned"]),
+        Some("completed" | "3") => Ok(&["completed"]),
+        Some("all" | "4") => Ok(&["active", "abandoned", "completed"]),
+        Some(_) => Err(unsupported(
+            "searchCriteria.status must be active, abandoned, completed or all.",
+        )),
+    }
+}
+
+/// A pull request as a list returns it: the Get Pull Requests references say the description
+/// "will be truncated up to 400 symbols in the result".
+fn listed(mut pull_request: Value) -> Value {
+    let truncated = pull_request["description"]
+        .as_str()
+        .and_then(|description| {
+            description
+                .char_indices()
+                .nth(400)
+                .map(|(end, _char)| description[..end].to_owned())
+        });
+    if let Some(description) = truncated {
+        pull_request["description"] = json!(description);
+    }
+    pull_request
 }
 
 fn key(organization: &str, project: &str, repository: &str, pull_request: &str) -> String {
@@ -609,6 +1737,128 @@ fn check_input(input: &Input) -> Result<(), ManagementError> {
             "The fixture needs named identities and repository, a positive PR number, active/completed/abandoned status, refs/heads branches, and distinct reviewers with votes -10, -5, 0, 5 or 10.",
         ));
     }
+    let commit = |merge: &Option<MergeCommit>| merge.as_ref().is_none_or(MergeCommit::is_valid);
+
+    if pr.labels.iter().any(|label| label.name.is_empty())
+        || !commit(&pr.last_merge_source_commit)
+        || !commit(&pr.last_merge_target_commit)
+        || pr
+            .auto_complete_set_by
+            .as_ref()
+            .is_some_and(|identity| !identity.is_named())
+        || pr
+            .completion_options
+            .as_ref()
+            .is_some_and(|options| !options.is_valid())
+    {
+        return Err(ManagementError::invalid_input(
+            "Labels need names, merge commits a 40-digit hexadecimal commitId, autoCompleteSetBy a named identity, and a mergeStrategy is noFastForward, squash, rebase or rebaseMerge.",
+        ));
+    }
 
     Ok(())
+}
+
+/// The pull request a fixture seeds, in the shape the reads return.
+fn pull_request_value(input: &Input, project: &Value, actor: &Value) -> Value {
+    let pr = &input.pull_request;
+    let repository_id = &input.repository.id;
+    let reviewers: Vec<_> = pr
+        .reviewers
+        .iter()
+        .map(|reviewer| {
+            let mut value = json!({
+                "id": reviewer.id, "displayName": reviewer.display_name, "vote": reviewer.vote,
+                "isFlagged": reviewer.is_flagged, "isContainer": reviewer.is_container,
+            });
+            if let Some(unique_name) = &reviewer.unique_name {
+                value["uniqueName"] = json!(unique_name);
+            }
+            if reviewer.is_required {
+                value["isRequired"] = json!(true);
+            }
+            value
+        })
+        .collect();
+    let mut pull_request = json!({
+        "repository": { "id": repository_id, "name": input.repository.name, "project": project },
+        "pullRequestId": pr.id, "title": pr.title, "status": pr.status,
+        "sourceRefName": pr.source_ref_name, "targetRefName": pr.target_ref_name,
+        "createdBy": actor, "reviewers": reviewers,
+    });
+    if pr.is_draft {
+        pull_request["isDraft"] = json!(true);
+    }
+    if !pr.labels.is_empty() {
+        pull_request["labels"] = to_value(&pr.labels);
+    }
+    for (field, value) in [
+        (
+            "lastMergeSourceCommit",
+            to_value(&pr.last_merge_source_commit),
+        ),
+        (
+            "lastMergeTargetCommit",
+            to_value(&pr.last_merge_target_commit),
+        ),
+        ("completionOptions", to_value(&pr.completion_options)),
+        ("autoCompleteSetBy", to_value(&pr.auto_complete_set_by)),
+    ] {
+        if !value.is_null() {
+            pull_request[field] = value;
+        }
+    }
+    pull_request
+}
+
+fn to_value(fixture: &impl Serialize) -> Value {
+    serde_json::to_value(fixture).expect("fixture types serialize to JSON")
+}
+
+#[cfg(test)]
+mod tests {
+    use azure_double_ambient::{Randomness, ServiceClock};
+    use serde_json::json;
+
+    use super::{EXISTS, Scenario, Scenarios};
+    use crate::git::Git;
+
+    fn scenario(title: &str) -> Scenario {
+        Scenario {
+            organization: "contoso".to_owned(),
+            project: json!({"id": "project"}),
+            actor: json!({"id": "author", "displayName": "Demo Author"}),
+            pull_request: json!({"pullRequestId": 42, "title": title,
+                "repository": {"id": "repository", "name": "review-demo"}}),
+            evidence: None,
+            iterations: Vec::new(),
+            unbound_statuses: Vec::new(),
+            imported: true,
+            threads: Vec::new(),
+            notifications: Vec::new(),
+            seen: 0,
+            completing: false,
+        }
+    }
+
+    /// An import that finds the same fixture stored first, as by a concurrent import of the same
+    /// document, gets that fixture's version; a different fixture at the same IDs gets a conflict.
+    #[test]
+    fn an_import_that_loses_a_race_to_the_same_fixture_returns_its_version() {
+        let clock = ServiceClock::new();
+        let scenarios = Scenarios::new(clock.clone());
+        let git = Git::new(&Randomness::from_seed(1), clock);
+        let stored = scenarios
+            .add(&git, "key", scenario("First"))
+            .expect("the fixture is stored");
+        let again = scenarios
+            .add(&git, "key", scenario("First"))
+            .expect("the same fixture is accepted");
+        assert_eq!(again, stored);
+        let changed = scenarios
+            .add(&git, "key", scenario("Second"))
+            .expect_err("a changed fixture is refused");
+        assert_eq!((changed.code, changed.status.as_u16()), (EXISTS, 409));
+        assert!(!changed.message.contains("if-match"), "{}", changed.message);
+    }
 }

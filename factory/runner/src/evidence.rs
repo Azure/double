@@ -1,7 +1,8 @@
 //! A run's evidence for a reviewer, in the parts `runner summary` prints.
 //!
 //! The parts are the heading, each command that started, resumed, or changed the run, the state
-//! it ended in, and each action taken after it ended with the commit that action produced.
+//! it ended in, and each action taken after it ended with the commit that action produced and
+//! any earlier commits it replaced.
 use crate::{
     run::{
         machine::{check_id, ending},
@@ -54,10 +55,13 @@ pub struct Evidence {
 /// An action taken after the run ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Action {
-    /// The action as its numbered list item, ending with its commit.
+    /// The action as its numbered list item, ending with any commits it replaced and then its
+    /// commit.
     pub item: String,
     /// The full ID of the commit the action produced.
     pub commit: String,
+    /// The later actions that replaced this action's commit, by position in the list.
+    pub replacements: Vec<usize>,
 }
 
 /// Reads the evidence of run `run` from the newest version of its record in the state
@@ -105,6 +109,9 @@ impl Evidence {
                 .map(|(number, action)| Action {
                     item: item(number, action),
                     commit: action.commit.clone(),
+                    replacements: (number + 1..record.actions.len())
+                        .filter(|&later| record.actions[later].supersedes.contains(&action.commit))
+                        .collect(),
                 })
                 .collect(),
         }
@@ -253,11 +260,16 @@ fn rechecks(item: &mut String, steps: &[Recheck], reset: &[String], roots: &Root
     }
 }
 
-/// Action `number` as its list item, with the commit it produced.
+/// Action `number` as its list item, with the commits it replaced and the commit it produced.
 fn item(number: usize, action: &Followup) -> String {
     let (_, after) = words(action.after);
+    let supersedes = if action.supersedes.is_empty() {
+        String::new()
+    } else {
+        format!("\n   - Supersedes: {}", action.supersedes.join(", "))
+    };
     format!(
-        "{}. {}, after the run {after}:\n   - Action: {}\n   - Why: {}\n   - Commit: {}",
+        "{}. {}, after the run {after}:\n   - Action: {}\n   - Why: {}{supersedes}\n   - Commit: {}",
         number + 1,
         flat(&action.by),
         flat(&action.action),

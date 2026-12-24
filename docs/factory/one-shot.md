@@ -1,10 +1,10 @@
 # Build a missing feature in one run
 
-When Azure Double doesn't do something you need, you can ask a coding agent to have [the factory](README.md) build it from one request. The agent reads the factory's pages, writes the run's five input files, starts the [service build](workflows/service-build.md) without a person answering prompts, and reports what happened. This page shows the request, how to send it, the inputs, and the commands, using the first part of [running Azure Pipelines against Azure Double](https://github.com/Azure/double/issues/394) as the example.
+When Azure Double doesn't do something you need, you can ask a coding agent to have [the factory](README.md) build it from one request. The agent reads the factory's pages, writes the run's input files, starts the [service build](workflows/service-build.md) without a person answering prompts, and reports what happened. This page shows the request, how to send it, the inputs, and the commands, using the first part of [running Azure Pipelines against Azure Double](https://github.com/Azure/double/issues/394) as the example.
 
 ## Write the request
 
-The example's request, tidied from the wording the example run used:
+The example's request, tidied from the wording the example run used. The lines about publishing a stack and fixing findings by hand were added after that run:
 
 ```text
 Build the first slice of Azure/double#394 (Azure Pipelines) with the latest factory.
@@ -22,8 +22,9 @@ unless a factory defect makes it unavoidable.
 
 When the run ends:
 - File an issue for each factory defect, with evidence from the run.
-- Open any usable code as a draft pull request.
-- Comment once on #394 with the runner summary and whether the build ran unattended.
+- Publish any usable code as a stack of pull requests, following "Publish the result as a stack" in
+  docs/factory/one-shot.md. You may fix review findings by hand for this.
+- Comment once on #394 with the runner summary, whether the build ran unattended, and links to the stack.
 ```
 
 | Part of the request | Why it's there |
@@ -44,21 +45,22 @@ The machine needs these, because the agent uses them:
 - [Podman](https://podman.io/docs/installation), running rootless.
 - A local toolchain image and a package source for the factory's build image, as [Build image](../../factory/checks/acceptance/README.md#build-image) describes.
 - The Rust toolchain that the repository pins.
-- [GitHub CLI](https://cli.github.com), signed in to an account that can file issues and open pull requests.
+- [GitHub CLI](https://cli.github.com), signed in to an account that can file issues and open pull requests, with the [gh-stack extension](https://github.com/github/gh-stack). Opening the pull requests as a stack needs push access to this repository. From a fork, open them against `main`, as the [contribution guide](../../CONTRIBUTING.md#submitting-a-pull-request) says.
 
 Keep the machine awake until the agent reports the result, because a build can run for hours.
 
 ## Check the inputs
 
-A service build reads five files. The agent writes them from the request and its research. They decide what gets built, so read them when the result differs from what you asked for.
+A service build reads five files. A run that integrates an official implementation, under the `official` or `both` outcome or for a local runtime, reads two more. The agent writes them from the request and its research. They decide what gets built, so read them when the result differs from what you asked for.
 
 | Input | What it holds | In the example |
 |---|---|---|
-| `service` | The service's name | `Azure DevOps` |
+| `service` | The service's name. For a service with an official emulator, also an `Outcome:` line of its own, such as `Outcome: both`, that names the outcome the [service build](workflows/service-build.md) takes: `official`, `double`, or `both`. Without one, the run holds at `select-scope`. | `Azure DevOps` |
 | `use-case` | What must work, as Markdown | The file below |
 | `versions` | The released clients and their versions | The file below |
 | `references` | Which runs against real Azure you authorize | The file below |
 | `target-base` | The commit the change builds on | A full commit ID |
+| `package-decisions` and `test-decisions` | For a run that integrates an official implementation, the decisions that [official integration](workflows/official-integration.md#inputs-and-decisions) reads, each `{"decisions": []}` when the run starts. Without them, the run holds at the first step that reads one. | Not used |
 
 The use case decides what gets built. The [select-scope step](../../factory/prompts/service-build/select-scope.md) turns each paragraph, list item, table row, and code block into a requirement, or sets it aside with a reason, and each requirement needs a scenario or a sourced reason for having none. Write one item for each behavior you want tested, include a failure case, and say what belongs to later work.
 
@@ -115,7 +117,7 @@ The agent runs these commands for you. Run them yourself only when you want to d
    export PATH="$(cd ../factory-bin && pwd):$PATH"
    ```
 
-2. Create a folder for the inputs beside the checkout, and save the files from [Check the inputs](#check-the-inputs) there as `service.txt`, `use-case.md`, `versions.txt`, and `references.json`.
+2. Create a folder for the inputs beside the checkout, and save the files from [Check the inputs](#check-the-inputs) there as `service.txt`, `use-case.md`, `versions.txt`, and `references.json`. For a run that integrates an official implementation, also save `{"decisions": []}` as `package-decisions.json` and as `test-decisions.json`.
 
    ```shell
    mkdir ../inputs
@@ -135,19 +137,48 @@ The agent runs these commands for you. Run them yourself only when you want to d
    runner run --state ../factory-state --run my-feature-1 --workflow factory/workflows/service-build.yaml --budget 1000 --workdir "$PWD" --input service=../inputs/service.txt --input use-case=../inputs/use-case.md --input target-base=../inputs/target-base.txt --input versions=../inputs/versions.txt --input references=../inputs/references.json -- copilot-dispatch --model MODEL --allow-all
    ```
 
+   For a run that integrates an official implementation, add `--input package-decisions=../inputs/package-decisions.json --input test-decisions=../inputs/test-decisions.json` before `--`.
+
 `--budget` caps the run's spending in units. The example allows 1000, more than the workflow's default, for the reason [the service build's budget](copilot-dispatch.md#the-service-builds-budget) gives.
 
-The run stops when it completes, blocks, or fails. `runner status --state ../factory-state --run my-feature-1` shows where it is, and [blocked runs and the run record](../../factory/runner/README.md#blocked-runs-and-the-run-record) says what each block needs. A run you changed by hand is no longer unattended. Say so in the pull request description, and record each commit you made with `runner act --state ../factory-state --run my-feature-1 --by WHO --action WHAT --reason WHY --commit COMMIT`.
+The run stops when it completes, blocks, or fails. `runner status --state ../factory-state --run my-feature-1` shows where it is, and [blocked runs and the run record](../../factory/runner/README.md#blocked-runs-and-the-run-record) says what each block needs. A run you changed by hand is no longer unattended. Say so in the pull request description, and record each commit you made with `runner act --state ../factory-state --run my-feature-1 --by WHO --action WHAT --reason WHY --commit COMMIT`. When the commit replaces one you recorded before, add `--supersedes` with the earlier commit.
 
 ## Read the result
 
-`runner summary --state ../factory-state --run my-feature-1` prints the commands, how the run ended, and the actions recorded afterwards. It replaces most host paths with placeholders, so check it for other paths before you paste it. A completed run leaves its commits on the working directory's branch. Fetch them into your checkout with `git fetch ../factory-work factory/my-feature:factory/my-feature`, review them, and open a draft pull request. The [pull request instructions](../../.github/instructions/pull-requests.instructions.md) say what a factory-built change needs in its description.
+`runner summary --state ../factory-state --run my-feature-1` prints the commands, how the run ended, and the actions recorded afterwards. It replaces most host paths with placeholders, so check it for other paths before you paste it. A completed run leaves its commits on the working directory's branch. Fetch them into your checkout with `git fetch ../factory-work factory/my-feature:factory/my-feature`, review them, and publish them.
+
+## Publish the result as a stack
+
+A run builds its whole slice as one change. Split it into a [stack](README.md#delivering-services-in-a-pull-request-stack) before you fix or open anything, because a split made during review repeats the review of every layer. Give each service layer a set of operations a client can use and test together, and put code that layers share at the bottom. The example split into three service layers and a layer of released-agent tests:
+
+| Layer | What it holds |
+|---|---|
+| [#586](https://github.com/Azure/double/pull/586) | Agent registration and the listener token |
+| [#587](https://github.com/Azure/double/pull/587) | Sessions, job messages, task download, and the commands that queue a job |
+| [#588](https://github.com/Azure/double/pull/588) | The worker's timeline, feed, log, and completion reports |
+| [#568](https://github.com/Azure/double/pull/568) | The released-agent tests and the walkthrough |
+
+The example's lower three layers weren't run with the released agent on their own, and a maintainer accepted that. The [evidence instructions](../../.github/instructions/evidence.md) require a released-client test for new emulator behavior, so run the client on each layer where you can, and ask a maintainer where you can't.
+
+Each layer must pass on its own. A layer that adds service behavior has:
+
+- A test that CI runs for every route and command it adds, and that fails without the layer. CI skips released-client tests that need extra setup, so they don't count.
+- Tokens and secrets from the operating system's random source, and tokens that expire.
+- A refusal when one caller reads or changes what belongs to another, and when a request changes something finished.
+- Every input either stored or refused. Compressed input has a limit on its expanded size.
+- Its own coverage rows. A row says Client-tested only when CI runs that client.
+
+The layer with the released-client tests keeps TLS certificate validation on, has locked scenarios that match what ran, and takes its walkthrough output from one real run. Before you push any layer, review it against the layer below, as the [pull request instructions](../../.github/instructions/pull-requests.instructions.md) say.
+
+With push access, open each pull request against the branch below it, then register the stack with `gh stack link --base main`, listing the pull requests from bottom to top. From a fork, follow the [contribution guide](../../CONTRIBUTING.md#submitting-a-pull-request): open each pull request against `main`, say in its description which one is below it, and ask a maintainer to retarget them. Fix a finding in the lowest layer that has the code and rebase the layers above it. Collect the fixes from one round of review and push them together, because each push to a lower layer sends the layers above back to review.
+
+Record each commit made by hand with `runner act`. When a split, a fix, or a rebase replaces a recorded commit, record the new commit and name the old one with `--supersedes`. Run the [evidence check](../../factory/checks/evidence/README.md) for each pull request against its base and head, with `--stack-head` naming the top layer's head and `--trunk` naming the branch the bottom layer targets, and put its report in the description. It accepts a recorded commit that another layer adds, or that a later action replaced with one that passes. When a split moves part of the run into a pull request outside the stack, give that pull request's head as `--other-head`, and run that pull request's check with this one's head in turn, as the [evidence check](../../factory/checks/evidence/README.md#usage) describes. When that pull request lands first, check this one again on the new trunk with `--other-base`, the commit that pull request's base pointed to when it merged, as the [evidence check](../../factory/checks/evidence/README.md#usage) says. If the check still fails for a pull request, name the action and commit, and ask a maintainer to accept it. Each pull request also lists the decisions it needs. Explain a decision that the whole stack shares once, and link to it from the others. The [pull request instructions](../../.github/instructions/pull-requests.instructions.md) say what else a factory-built change needs in its description. Leave a pull request as a draft only while it waits on something, and name that thing in the description.
 
 ## The example run
 
 The example run failed at `build-the-fake` after the step used its attempt limit, so it didn't build the change unattended. It ran on `main` with a local merge of [#544](https://github.com/Azure/double/pull/544), [#549](https://github.com/Azure/double/pull/549), [#546](https://github.com/Azure/double/pull/546), and [#526](https://github.com/Azure/double/pull/526), and spent 204 units.
 
-The code it built registers the released agent and runs the script step, and is in [draft pull request #568](https://github.com/Azure/double/pull/568). Its five released-agent tests pass on one arm64 Mac with the commits replayed onto `main`. CI skips them, and the factory's acceptance step never ran. The step failed because the service's registered paths had no acceptance folder ([#565](https://github.com/Azure/double/issues/565)). The run also found two other factory defects: a check that matches a generated value inside unrelated text ([#566](https://github.com/Azure/double/issues/566)), and failures on an arm64 Mac ([#567](https://github.com/Azure/double/issues/567)).
+The code it built registers the released agent and runs the script step. It merged as the four pull requests in [Publish the result as a stack](#publish-the-result-as-a-stack), after review findings were fixed by hand. Before those fixes, the run's five released-agent tests passed on one arm64 Mac, with the commits replayed onto `main`. The merged tests passed on arm64 Linux and fail on macOS. CI skips them, and the factory's acceptance step never ran. The step failed because the service's registered paths had no acceptance folder ([#565](https://github.com/Azure/double/issues/565)). The run also found two other factory defects: a check that matches a generated value inside unrelated text ([#566](https://github.com/Azure/double/issues/566)), and failures on an arm64 Mac ([#567](https://github.com/Azure/double/issues/567)).
 
 The block below is an excerpt of `runner summary` for the run. It leaves out the three `runner act` commands and the matching list of actions after the run ended. Those actions replayed the run's commits onto `main`. The [run's account on #394](https://github.com/Azure/double/issues/394#issuecomment-7934453746) has the full summary.
 

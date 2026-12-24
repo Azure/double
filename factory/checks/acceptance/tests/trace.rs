@@ -181,13 +181,15 @@ fn unknown_suite_keys_are_still_refused() {
     }
 }
 
-/// Runs the check on an evaluation file: `--evaluation` names it, and `--report -` means standard
-/// output only. `cwd` is the service worktree that relative suite paths start from.
-fn evaluated(cwd: &Path, evaluation: &Value) -> Output {
-    let path = cwd.join("evaluation.json");
+/// Runs the check on an evaluation file that it writes in `dir`: `--evaluation` names it, and
+/// `--report -` means standard output only. The check runs in the test's own working directory,
+/// the package's directory, because it runs the pack validator of the workspace that holds its
+/// working directory, as it does in a service worktree. `dir` is outside that workspace when the
+/// build's target directory is, as in the build image.
+fn evaluated(dir: &Path, evaluation: &Value) -> Output {
+    let path = dir.join("evaluation.json");
     fs::write(&path, evaluation.to_string()).expect("write the evaluation");
     Command::new(env!("CARGO_BIN_EXE_acceptance"))
-        .current_dir(cwd)
         .arg("--evaluation")
         .arg(&path)
         .args(["--report", "-"])
@@ -195,12 +197,12 @@ fn evaluated(cwd: &Path, evaluation: &Value) -> Output {
         .expect("start the acceptance check")
 }
 
-/// A private service worktree holding `suite.toml`, a copy of the fixture `suite`, beside its
-/// pack with `edit` applied. It sits in the build's temporary directory, inside the workspace
-/// whose pack validator the check runs, and its own directory keeps it apart from other copies.
-fn worktree(name: &str, suite: &str, pack: &str, edit: impl FnOnce(&mut Vec<Value>)) -> PathBuf {
+/// A private directory in the build's temporary directory holding `suite.toml`, a copy of the
+/// fixture `suite`, beside its pack with `edit` applied. Its own directory keeps it apart from
+/// other copies.
+fn suite_copy(name: &str, suite: &str, pack: &str, edit: impl FnOnce(&mut Vec<Value>)) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(scratch(name));
-    fs::create_dir_all(&dir).expect("create the worktree");
+    fs::create_dir_all(&dir).expect("create the suite's directory");
     let mut scenarios = read_json(&fixture(pack))["scenarios"]
         .as_array()
         .expect("the pack lists scenarios")
@@ -215,7 +217,7 @@ fn worktree(name: &str, suite: &str, pack: &str, edit: impl FnOnce(&mut Vec<Valu
 
 #[test]
 fn evaluation_option_reads_the_evaluation() {
-    let dir = worktree(
+    let dir = suite_copy(
         "evaluation",
         "counts.toml",
         "counts-pack.json",
@@ -224,7 +226,7 @@ fn evaluation_option_reads_the_evaluation() {
         },
     );
     let evaluation = json!({
-        "package": { "image": IMAGE.rsplit_once('@').unwrap().1, "suite": "suite.toml" }
+        "package": { "image": IMAGE.rsplit_once('@').unwrap().1, "suite": dir.join("suite.toml") }
     });
     let output = evaluated(&dir, &evaluation);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -235,7 +237,7 @@ fn evaluation_option_reads_the_evaluation() {
         report["reasons"][0],
         "required scenario product-answers has no case in the specification pack"
     );
-    assert!(!dir.join("-").exists(), "`--report -` writes no file");
+    assert!(!Path::new("-").exists(), "`--report -` writes no file");
 
     let unsuited = json!({ "package": { "image": evaluation["package"]["image"] } });
     let output = evaluated(&dir, &unsuited);
@@ -261,7 +263,7 @@ fn evaluation_option_reads_the_evaluation() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("--evaluation"), "{stderr}");
-    fs::remove_dir_all(&dir).expect("remove the worktree");
+    fs::remove_dir_all(&dir).expect("remove the suite's directory");
 }
 
 /// The engine reads a timeout of zero as no limit, so the check takes only a positive number.

@@ -12,11 +12,13 @@ export const binary = process.env.AZURE_DOUBLE_BIN ?? fileURLToPath(
   new URL("../../../target/debug/azure-double" + (process.platform === "win32" ? ".exe" : ""), import.meta.url),
 );
 
-export async function start(t, { clockInstant } = {}) {
+export async function start(t, { clockInstant, services = [], args = [], env = {} } = {}) {
   const child = spawn(binary, [
     "start", "--output", "json", "--portal-port", "0", "--resource-manager-port", "0",
-    "--authority-port", "0", "--graph-port", "0", "--key-vault-port", "0", "--devops-port", "0",
-  ], { env: unseeded(), stdio: ["ignore", "pipe", "pipe"] });
+    "--authority-port", "0", "--graph-port", "0", "--key-vault-port", "0",
+    ...(args.includes("--devops-origin") ? [] : ["--devops-port", "0"]),
+    ...services.flatMap((service) => ["--service", service]), ...args,
+  ], { env: { ...unseeded(), ...env }, stdio: ["ignore", "pipe", "pipe"] });
   let errors = "";
   child.stderr.setEncoding("utf8").on("data", (chunk) => { errors += chunk; });
   const exited = once(child, "exit");
@@ -29,7 +31,8 @@ export async function start(t, { clockInstant } = {}) {
   ]));
   assert.equal(ready.ready, true);
   const { devOps, portal } = ready.endpoints;
-  assert.equal(new URL(devOps).hostname, "127.0.0.1");
+  // `--devops-origin https://localhost:0` advertises the name the certificate has.
+  assert.equal(new URL(devOps).hostname, args.includes("--devops-origin") ? "localhost" : "127.0.0.1");
   assert.equal(new URL(portal).hostname, "127.0.0.1");
   if (clockInstant !== undefined) await setClock(portal, clockInstant);
   return ready.endpoints;
@@ -43,7 +46,7 @@ function unseeded() {
   return env;
 }
 
-async function setClock(portal, instant) {
+export async function setClock(portal, instant) {
   const clockUrl = new URL("api/management/time", portal);
   const clock = await fetch(clockUrl);
   assert.equal(clock.status, 200);
@@ -87,7 +90,7 @@ export function push(branch, oldObjectId, comment, path, content, changeType = 1
 export async function createReviewWorkflow(api, project, scenario) {
   const git = await api.getGitApi();
   const repository = await git.createRepository({ name: scenario.repository.name }, project);
-  const { sourceRefName, targetRefName, title, reviewers } = scenario.pullRequest;
+  const { sourceRefName, targetRefName, title, description, reviewers } = scenario.pullRequest;
   const initial = await git.createPush(
     push(targetRefName, zero, "Initialize checklist", "/README.md", "Release checklist\n"), repository.id, project,
   );
@@ -98,7 +101,7 @@ export async function createReviewWorkflow(api, project, scenario) {
     push(sourceRefName, parent, "Improve the release checklist", "/README.md", "Release checklist\n- Request a review\n", 2),
     repository.id, project,
   );
-  const pr = await git.createPullRequest({ title, sourceRefName, targetRefName }, repository.id, project);
+  const pr = await git.createPullRequest({ title, description, sourceRefName, targetRefName }, repository.id, project);
   await git.createPullRequestReviewers(
     reviewers.map(({ id, displayName, uniqueName }) => ({ id, displayName, uniqueName })),
     repository.id, pr.pullRequestId, project,

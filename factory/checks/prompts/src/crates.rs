@@ -5,8 +5,12 @@
 //! one crate for each of those protocols and no other, and changes only those crates, the
 //! workspace lockfile, and the workspace manifest as far as enrolling them takes. Without the
 //! discovery that shows which protocols the operations use, nothing else is checked. A crate
-//! serves a protocol when its manifest says so under `[package.metadata.azure-double]`. A run
-//! whose operations all use HTTP returns the start unchanged.
+//! serves a protocol when its manifest says so under `[package.metadata.azure-double]`. A
+//! protocol the emulator's server doesn't speak needs no crate: every scope operation this
+//! service answers in it sets `served_in` to the file outside the server that answers it, such as
+//! a portal page that answers messages between browser frames. Each such file exists at the start
+//! outside `crates/`. A run whose operations all use HTTP or such a protocol returns the start
+//! unchanged.
 //!
 //! The checks that read Git run first: the step starts from the target base and returns a
 //! commit that descends from it, leaves the service worktree at that commit with nothing
@@ -47,11 +51,70 @@ const WORKSPACE: &[&str] = &["Cargo.toml", "Cargo.lock"];
 const TRUSTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 
 /// The protocols other than HTTP that the discovered operations use.
-fn needed(discovery: &Value) -> BTreeSet<String> {
+fn used(discovery: &Value) -> BTreeSet<String> {
     items(&discovery["contract"], "operations")
         .iter()
         .map(|operation| protocol(operation).to_owned())
         .filter(|name| name != "http")
+        .collect()
+}
+
+/// The operations the scope gives that this service answers, not another one's `provided_by`.
+fn answered(scope: &Value) -> impl Iterator<Item = &Value> {
+    items(scope, "operations")
+        .iter()
+        .filter(|operation| text(operation, "provided_by").trim().is_empty())
+}
+
+/// Whether a file outside the emulator's server answers `name`: the scope gives operations this
+/// service answers in that protocol, and each sets `served_in` to that file.
+pub(crate) fn served_outside(scope: &Value, name: &str) -> bool {
+    let mut answered = answered(scope)
+        .filter(|operation| protocol(operation) == name)
+        .peekable();
+    answered.peek().is_some()
+        && answered.all(|operation| !text(operation, "served_in").trim().is_empty())
+}
+
+/// A defect for each `served_in` that isn't a file at `base` outside `crates/`, where the
+/// emulator's server lives, so a protocol is left without a crate only for a file that answers
+/// it. The path is relative to the repository root with no empty, `.` or `..` segment, so no
+/// spelling of a path under `crates/` escapes the prefix test.
+fn located(root: &Path, base: &str, scope: &Value) -> Vec<Defect> {
+    let paths: BTreeSet<&str> = answered(scope)
+        .map(|operation| text(operation, "served_in").trim())
+        .filter(|path| !path.is_empty())
+        .collect();
+    paths
+        .into_iter()
+        .filter(|path| {
+            path.contains('\\')
+                || path
+                    .split('/')
+                    .any(|segment| matches!(segment, "" | "." | ".."))
+                || path.starts_with("crates/")
+                || git(root, &["cat-file", "-t", &format!("{base}:{path}")])
+                    .map_or(true, |kind| kind.trim_ascii() != b"blob")
+        })
+        .map(|path| {
+            defect(
+                "served-in-unresolved",
+                format!(
+                    "{path} isn't a file at {base} outside `crates/`; set `served_in` to the \
+                     existing file outside the emulator's server that answers the operation, \
+                     or leave it out so the step builds the protocol's crate"
+                ),
+            )
+        })
+        .collect()
+}
+
+/// The protocols that need a crate: each protocol [`used`] gives, except one that is
+/// [`served_outside`] the emulator's server when the step has a scope.
+fn needed(discovery: &Value, scope: Option<&Value>) -> BTreeSet<String> {
+    used(discovery)
+        .into_iter()
+        .filter(|name| !scope.is_some_and(|scope| served_outside(scope, name)))
         .collect()
 }
 
@@ -465,12 +528,14 @@ fn policy(copy: &Path, commit: &str) -> Vec<Defect> {
     }
 }
 
-/// The listed crates the step may change: one per protocol discovery needs. Defects for a
+/// The listed crates the step may change: one per protocol that [`needed`] gives. Defects for a
 /// protocol listed twice, a needed protocol without a crate, and an entry for a protocol no
-/// discovered operation uses, whose directory grants no paths.
+/// discovered operation uses or a file outside the server answers, whose directory grants no
+/// paths.
 fn selected<'v>(
     listed: &'v [Value],
     discovery: &Value,
+    scope: Option<&Value>,
     defects: &mut Vec<Defect>,
 ) -> Vec<&'v Value> {
     let names: BTreeSet<&str> = listed.iter().map(protocol).collect();
@@ -486,9 +551,10 @@ fn selected<'v>(
             ));
         }
     }
-    // Only a crate for a protocol discovery needs is the step's to change; another entry's
-    // directory grants no paths.
-    let needed = needed(discovery);
+    // Only a crate for a needed protocol is the step's to change; another entry's directory
+    // grants no paths.
+    let used = used(discovery);
+    let needed = needed(discovery, scope);
     for name in &needed {
         if !names.contains(name.as_str()) {
             defects.push(defect(
@@ -501,11 +567,17 @@ fn selected<'v>(
         }
     }
     for name in names.iter().filter(|name| !needed.contains(**name)) {
+        let reason = if used.contains(*name) {
+            "every scope operation in it sets `served_in`, so a file outside the emulator's \
+             server answers it"
+        } else {
+            "no discovered operation uses it"
+        };
         defects.push(defect(
             "protocol-crate-unneeded",
             format!(
-                "{name}: no discovered operation uses it; list only the crates for the protocols \
-                 other than HTTP that discovery found"
+                "{name}: {reason}; list only the crates for the protocols other than HTTP that \
+                 discovery found and the server speaks"
             ),
         ));
     }
@@ -595,7 +667,7 @@ pub(crate) fn built(
         Ok(discovery) => discovery,
         Err(missing) => return vec![missing],
     };
-    let crates = selected(items(output, "crates"), discovery, &mut defects);
+    let crates = selected(items(output, "crates"), discovery, scope, &mut defects);
     if let Some(scope) = scope {
         defects.extend(followed(&crates, scope));
     }
@@ -613,12 +685,15 @@ pub(crate) fn built(
             format!("the workflow passes no target base, so {base} can't be verified"),
         )),
     }
-    if base != commit && needed(discovery).is_empty() {
+    if let Some(scope) = scope {
+        defects.extend(located(root, base, scope));
+    }
+    if base != commit && needed(discovery, scope).is_empty() {
         defects.push(defect(
             "commit-changed",
             format!(
-                "every discovered operation uses HTTP, so return the base {base} as `commit`, \
-                 not {commit}"
+                "no protocol the discovered operations use needs a crate, so return the base \
+                 {base} as `commit`, not {commit}"
             ),
         ));
     }

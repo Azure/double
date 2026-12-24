@@ -4,6 +4,7 @@
 //! protocol crates' commit. The build that starts there passes the ownership check with no hand
 //! commit, and its check still refuses a shared file the build doesn't own.
 use crate::{
+    executable::write_executable,
     owned::{Based, UNBUILT, check_based, check_under, commit, git},
     support::{Checked, Tree, WORKFLOW, repo},
 };
@@ -498,6 +499,17 @@ pub(crate) fn registration_refuses_a_short_name_that_isnt_a_module() {
     for service in ["Azure 365 Things", "Azure Type", "Microsoft Async"] {
         refuses(&tree, service, &base, "short-invalid", (&base, ""));
     }
+}
+
+/// Registration commits without the repository's hooks, so a hook that is on builds nothing.
+pub(crate) fn registration_runs_no_commit_hook() {
+    let (tree, base) = workspace("register-hook");
+    write_executable(
+        &tree.work().join(".git/hooks/pre-commit"),
+        "#!/bin/sh\nexit 1\n",
+    );
+    registered(&register(&tree, SERVICE, &base));
+    assert_ne!(head(&tree), base);
 }
 
 /// A commit that fails leaves the working tree as it was, so the next run registers again

@@ -88,7 +88,9 @@ pub(crate) fn discovered(
 /// case, which acceptance runs, through the form's client release that covers the operation and
 /// names the form, or by an `unsupported` entry for the form or for the whole operation. A
 /// locked or required case whose client sends a form to an operation it covers names which one
-/// it sends. A case through another client, such as a raw-protocol tool, names none.
+/// it sends. A raw-protocol tool the scope selects, such as curl, is a client like any other: a
+/// case through it names a form discovery records for its release, never another client's. A
+/// case through a client that sends no recorded form to the operations it covers names none.
 pub(crate) fn covered(scenarios: &Value, discovery: Option<&Value>) -> Vec<Defect> {
     let Some(discovery) = discovery else {
         return Vec::new();

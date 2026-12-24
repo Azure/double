@@ -24,11 +24,13 @@ pub use serde_json;
 pub mod authority;
 mod authorization;
 mod fetch;
+pub mod form;
 mod management;
 pub mod registry;
 mod resource_manager;
 pub mod resources;
 pub mod response;
+pub mod secret;
 mod trust;
 
 pub use authorization::{
@@ -40,6 +42,17 @@ pub use management::{
 };
 pub use resource_manager::{ADMISSION, Access, Admission, Dispatch, ResourceManager, Unreachable};
 pub use trust::TrustError;
+
+/// The largest request body, in bytes, that a route or a management operation receives, unless its
+/// provider declares a larger one with [`Provider::body_limit`]. A larger body gets 413.
+///
+/// The limit only bounds the memory a request can take. It is above the request sizes that
+/// Microsoft documents for Azure Resource Manager deployments and Microsoft Graph profile photos,
+/// so a provider receives those requests and answers an oversized one with its service's own
+/// error. Azure Resource Manager accepts a template and a parameter file of up to 4 MB each, which
+/// the Azure CLI sends in one deployment request, and Microsoft Graph accepts a profile photo of up
+/// to 4 MB.
+pub const BODY_LIMIT: usize = 16 * 1024 * 1024;
 
 /// A request whose body the server has read in full.
 pub type Request = http::Request<Bytes>;
@@ -61,6 +74,14 @@ pub trait Provider: Send + Sync {
     /// passes. The default declares none, so each route keeps its own checks.
     fn access(&self, _route: &str) -> Option<Access> {
         None
+    }
+
+    /// The largest request body, in bytes, that the route or management operation receives whose
+    /// [`Route::id`] or [`Operation::id`] is `id`. A route and an operation with one id share the
+    /// answer. The server reads a body up to this size into memory, answers a larger one with 413,
+    /// and reads a value below [`BODY_LIMIT`] as [`BODY_LIMIT`], the default.
+    fn body_limit(&self, _id: &str) -> usize {
+        BODY_LIMIT
     }
 
     /// Answers a request before the server matches it to any provider's route, such as a fault
@@ -142,8 +163,8 @@ pub struct Route {
     /// non-empty segment, and one written with literal text around the capture, such as
     /// `items(key={key})`, captures the non-empty text between that literal text. Every other
     /// segment and the literal text around a capture match only themselves. Literal text matches
-    /// without regard to ASCII case on the [`Host::ResourceManager`] host and in its own case on
-    /// every other host. See [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes) for why. The query string is not part of the match. When a service puts its API version in the path, the version is a literal
+    /// without regard to ASCII case on the [`Host::ResourceManager`] and [`Host::DevOps`] hosts and
+    /// in its own case on every other host. See [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes) for why. The query string is not part of the match. When a service puts its API version in the path, the version is a literal
     /// segment, such as `v1.0` in `/v1.0/groups`, so a version the provider doesn't declare is not
     /// a route. When a service sends the version as a query parameter, the provider reads it from
     /// the request and answers an unsupported version itself.
@@ -160,7 +181,11 @@ impl Route {
     /// case and still percent-encoded.
     #[must_use]
     pub fn capture<'p>(&self, path: &'p str) -> Option<Vec<(&'static str, &'p str)>> {
-        capture(self.path, path, matches!(self.host, Host::ResourceManager))
+        capture(
+            self.path,
+            path,
+            matches!(self.host, Host::ResourceManager | Host::DevOps),
+        )
     }
 }
 
@@ -209,8 +234,9 @@ fn split_capture(pattern: &'static str) -> Option<(&'static str, &'static str, &
 }
 
 /// Whether the request segment `segment` matches the template's literal segment `pattern`.
-/// Resource Manager routes match with `any_case`, and other hosts' literals keep their case, for
-/// the reasons in [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes).
+/// Resource Manager and Azure DevOps routes match with `any_case`, and other hosts' literals keep
+/// their case, for the reasons in
+/// [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes).
 fn literal_matches(pattern: &str, segment: &str, any_case: bool) -> bool {
     if any_case {
         pattern.eq_ignore_ascii_case(segment)
@@ -227,7 +253,7 @@ fn literal_matches(pattern: &str, segment: &str, any_case: bool) -> bool {
 /// Azure service at its own endpoint, so each service has its own listener, and a route is served
 /// only for its host. HTTPS services whose origins give the same port share one listener, which
 /// sends each request to the host whose name the request targets. `azure-double start` runs every
-/// host but [`Host::ManagedIdentity`], [`Host::DevOps`], [`Host::Blob`] and
+/// host but [`Host::ManagedIdentity`], [`Host::DevOps`], [`Host::Blob`], [`Host::Queue`] and
 /// [`Host::AppConfiguration`], which require an explicit listener option;
 /// `azure-double portal start` runs only [`Host::Portal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,6 +281,10 @@ pub enum Host {
     /// with `--blob-port` or `--blob-origin`. A client reaches each public storage account's Blob
     /// service at `<account>.blob.core.windows.net`.
     Blob,
+    /// Azure Queue Storage's data plane, which stores queues and their messages. Its listener runs
+    /// only with `--queue-port` or `--queue-origin`. A client reaches each public storage account's
+    /// Queue service at `<account>.queue.core.windows.net`.
+    Queue,
     /// Azure App Configuration's data plane, which stores key-values. Its listener runs only with
     /// `--app-configuration-port` or `--app-configuration-origin`.
     AppConfiguration,
@@ -286,6 +316,7 @@ impl Host {
         Self::KeyVault,
         Self::DevOps,
         Self::Blob,
+        Self::Queue,
         Self::AppConfiguration,
         Self::ManagedIdentity,
     ];
@@ -302,6 +333,7 @@ impl Host {
             Self::KeyVault => "keyVault",
             Self::DevOps => "devOps",
             Self::Blob => "blob",
+            Self::Queue => "queue",
             Self::AppConfiguration => "appConfiguration",
             Self::ManagedIdentity => "managedIdentity",
         }
@@ -646,6 +678,25 @@ mod tests {
             Some(vec![
                 ("subscriptionId", "Sub-A"),
                 ("resourceGroupName", "MyGroup")
+            ])
+        );
+    }
+
+    #[test]
+    fn an_azure_devops_literal_matches_in_any_case_and_a_captured_value_keeps_its_case() {
+        let route = Route {
+            id: "pull-request",
+            host: Host::DevOps,
+            method: http::Method::GET,
+            path: "/{organization}/{projectId}/_apis/git/pullRequests/{pullRequestId}",
+            operation: None,
+        };
+        assert_eq!(
+            route.capture("/Fabrikam/Review%20Sandbox/_apis/git/pullrequests/101"),
+            Some(vec![
+                ("organization", "Fabrikam"),
+                ("projectId", "Review%20Sandbox"),
+                ("pullRequestId", "101")
             ])
         );
     }

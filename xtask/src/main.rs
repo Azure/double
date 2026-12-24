@@ -4,6 +4,7 @@ mod ai_scan;
 mod artifact_check;
 mod bench;
 mod ci;
+mod cli_guide;
 mod client_endpoints;
 mod content;
 mod contoso_sample;
@@ -17,6 +18,7 @@ mod executable;
 mod factory_windows;
 mod flags;
 mod guide_check;
+mod hooks;
 mod image;
 mod input_cache;
 mod lint_fixtures;
@@ -24,6 +26,7 @@ mod lint_map;
 mod moment;
 mod notices;
 mod package;
+mod pages;
 mod portal_assets;
 mod release;
 mod run;
@@ -83,7 +86,8 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   dev-container-pins [<file>]
                  Check that the rustup and cargo-deny pins in
-                 .devcontainer/Containerfile and
+                 .devcontainer/Containerfile,
+                 factory/checks/acceptance/Containerfile, and
                  samples/contoso-dotnet/.devcontainer/Containerfile, or in
                  <file>, match xtask/ci/prepare.sh, and that the release
                  workflow names one rust-crate-release revision
@@ -98,16 +102,19 @@ Tasks:
   guide-check    Run each command in docs/building.md, or in the given
                  guide, on a fresh Azure Linux 4 machine with Podman, and check
                  its output against the guide
+  hooks          Turn on the pre-commit hook for this clone and its
+                 worktrees, unless it has a hook path or hook of its own
   image [--dir <directory>]
                  Build the container image around the static Linux executable
                  for the engine's architecture, from the checked archive in
                  target/package or <directory>, save it as a gzip-compressed
                  docker-archive there, and add it to SHA256SUMS
-  input-cache <directory> [crates] [npm] [system]
-                 Download the locked crates, the portal's npm packages, and
+  input-cache <directory> [crates] [deny] [npm] [system]
+                 Download the locked crates, the pinned cargo-deny releases
+                 and the advisory database, the portal's npm packages, and
                  the system packages of an isolated run into a cache that
-                 DOUBLE_INPUT_CACHE names, with this account's Cargo and npm
-                 settings and the image's package repositories.
+                 DOUBLE_INPUT_CACHE names, with this account's Cargo, Git,
+                 and npm settings and the image's package repositories.
                  --manifest-path <Cargo.toml> reads another workspace
   lint [--staged]
                  Run the lint steps of ci, which build no executable and run
@@ -117,7 +124,8 @@ Tasks:
   lint-content [--staged]
                  Check that text files end with a newline, the wording of the
                  documentation, and that each script is on the allowed list,
-                 in the tracked files, or with --staged in the staged files
+                 in the tracked files, or with --staged in the staged files.
+                 The full check also fails on a stale generated page
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]
@@ -133,6 +141,12 @@ Tasks:
                  --merge <directory> --merge <directory> combines the
                  checked files of each static build into one release
                  with one SHA256SUMS, without rebuilding
+  pages [--check] [<root>]
+                 Write each documentation page that is generated from its
+                 sources, such as docs/client-endpoints.md from
+                 tests/acceptance/client-endpoints/cases.json. --check, and
+                 lint-content, fail on a page that differs from what its
+                 sources give
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way
@@ -169,6 +183,7 @@ fn main() -> ExitCode {
         Some("coverage") => coverage::run(args),
         Some("deny") => deny::run(args),
         Some("factory-windows") => factory_windows::run(args),
+        Some("hooks") => hooks::run(args),
         Some("image") => image::run(args),
         Some("input-cache") => input_cache::run(args),
         Some("dev-container-pins") => match (args.next(), args.next()) {
@@ -189,6 +204,7 @@ fn main() -> ExitCode {
         },
         Some("notices") => notices::run(args),
         Some("package") => package::run(args),
+        Some("pages") => pages::run(args),
         Some("portal-assets") => match args.next().as_deref().and_then(|arg| arg.to_str()) {
             None => portal_assets::run(),
             Some("--check") => portal_assets::check(),

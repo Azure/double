@@ -8,14 +8,14 @@ use std::{
 };
 
 /// When the attempt under check began, and file times either side of it, in seconds.
-const STARTED: u64 = 1_000_000;
-const DURING: u64 = STARTED + 60;
-const BEFORE: u64 = STARTED - 60;
+pub(crate) const STARTED: u64 = 1_000_000;
+pub(crate) const DURING: u64 = STARTED + 60;
+pub(crate) const BEFORE: u64 = STARTED - 60;
 
 const EVIDENCE: &str = "runs/r1/evidence/check-and-repair";
 
 /// Writes `cited`, a path relative to the state directory, last modified at `seconds`.
-fn retain(tree: &Tree, cited: &str, text: &str, seconds: u64) {
+pub(crate) fn retain(tree: &Tree, cited: &str, text: &str, seconds: u64) {
     let path = tree.root.join("state").join(cited);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, text).unwrap();

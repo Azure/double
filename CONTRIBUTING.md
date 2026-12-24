@@ -29,6 +29,7 @@ These pages are for people who change Azure Double.
 | [Portal extension host design](docs/design/portal-extension-host.md) | How the browser loads provider pages and what happens when it refuses an extension |
 | [Portal service catalog design](docs/design/portal-service-catalog.md) | The evidence and version records the portal catalog displays, and the records it refuses |
 | [State store design](docs/design/state-store.md) | Why each environment's state lives in memory, how the state engine checks writes, and [how to run `cargo xtask verus`](docs/local-checks.md#verify-the-state-store-precondition) |
+| [Verus verification proposal](docs/design/verus-verification.md) | Which Rust decisions benefit from a proof, what each proof covers, and how one check can report several results |
 | [Simulation depth](docs/design/simulation-depth.md) | How the proposed design distinguishes simulated resource state from local execution in test results |
 | [Services with an official emulator](docs/design/official-emulators.md) | The three outcomes the factory offers for a service with an official Microsoft emulator, how the catalog reports each implementation, and how `azure-double start` selects one |
 | [Certificates design](docs/design/certificates.md) | How the `azure-double-tls` crate creates and stores the installation root, issues the `localhost` certificate, checks operator-supplied host certificates, and selects one for each TLS handshake |
@@ -88,6 +89,7 @@ Some changes need a step that the suite doesn't take for you:
 | `deny.toml` | Submit the change in its own pull request, as [change the policy](docs/dependency-policy.md#change-the-policy) describes. |
 | A pin in [xtask/ci/prepare.sh](xtask/ci/prepare.sh), or a copy of one | Change the pin and its copies in the same commit, as the [dev container](docs/dev-container.md) page says. [cargo xtask dev-container-pins](docs/xtask.md#cargo-xtask-dev-container-pins) fails, naming the pin, when a copy differs. |
 | A lint in `[workspace.lints]` | Update the lint map and the lint fixtures, as [cargo xtask lint-map](docs/xtask.md#cargo-xtask-lint-map) and [cargo xtask lint-fixtures](docs/xtask.md#cargo-xtask-lint-fixtures) describe. |
+| A generated page, such as [client endpoint probes](docs/client-endpoints.md) or the [CLI guide](docs/cli.md), or its sources, such as the options of `azure-double cloud` | Change the sources, run [cargo xtask pages](docs/xtask.md#cargo-xtask-pages), and commit the page with them. `cargo xtask lint-content` fails, naming the page and the command, when a page differs from what its sources give. |
 | A management operation | Regenerate both management references and commit them with the change, as [Manage Azure Double](docs/management.md#declare-management-operations-in-a-provider) describes. |
 | Code that a test checks with a program outside the Rust toolchain, such as the help banner, the listeners, the certificates, the release files, or the container image | Run the matching test in [Run the checks locally](docs/local-checks.md). The suite compiles some of these tests but doesn't run them. |
 | The [build guide](docs/building.md), the release, or what a command in the guide prints | Run [cargo xtask guide-check](docs/xtask.md#cargo-xtask-guide-check). |
@@ -95,7 +97,7 @@ Some changes need a step that the suite doesn't take for you:
 
 ## Check each commit
 
-The pre-commit hook in [.githooks/pre-commit](.githooks/pre-commit) runs rustfmt, Clippy, and the content rules on the staged files and stops the commit when a check fails. Git doesn't run hooks from a fresh clone, so turn the hook on once for each clone, as [Pre-commit hook](docs/local-checks.md#pre-commit-hook) describes.
+The pre-commit hook in [.githooks/pre-commit](.githooks/pre-commit) runs rustfmt, Clippy, and the content rules on the staged files and stops the commit when a check fails. Git doesn't run hooks from a fresh clone, so run `cargo xtask hooks` once for each clone, before your first commit, unless yours is a [documentation-only contribution](#submitting-a-pull-request). [Pre-commit hook](docs/local-checks.md#pre-commit-hook) describes what it does when you already use hooks of your own.
 
 ## Releases
 
@@ -106,11 +108,12 @@ Maintainers use the [release workflow](docs/releases.md) to validate the source,
 1. Fork the repository and create a branch for your change.
 2. Give the change one purpose, follow the [pull request instructions](.github/instructions/pull-requests.instructions.md) on size, and update related documentation.
 3. Check spelling, Markdown rendering, and any links you add or change. Preview issue forms on GitHub when changing them.
-4. [Review your change with the contribution review agent](#review-your-change-with-the-contribution-review-agent), as the pull request instructions require.
-5. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/factory/README.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. If you work from a fork, target `main`; maintainers retarget stacked pull requests. When the pull request below yours merges, retarget yours to `main` and rebase. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
-6. Write a descriptive pull request title. The release workflow generates notes from merged pull requests; no separate changelog entry or follow-up push is required.
+4. Run `cargo xtask hooks` and then [cargo xtask lint](docs/xtask.md#cargo-xtask-lint) on your committed change, and fix what they report, before you open the pull request and before each later push.
+5. [Review your change with the contribution review agent](#review-your-change-with-the-contribution-review-agent), as the pull request instructions require.
+6. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/factory/README.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. If you work from a fork, target `main`; maintainers retarget stacked pull requests. When the pull request below yours merges, retarget yours to `main` and rebase. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
+7. Write a descriptive pull request title. The release workflow generates notes from merged pull requests; no separate changelog entry or follow-up push is required.
 
-A documentation-only contribution needs no build dependencies installed. It still needs the contribution review, and the pull request instructions say what to do when you can't run an AI agent.
+A documentation-only contribution needs no build dependencies installed, so it can skip the hook setup and step 4 and leave the lint steps to CI. It still needs the contribution review, and the pull request instructions say what to do when you can't run an AI agent.
 
 ### How a pull request merges
 
@@ -145,6 +148,16 @@ The command fetches the target branch and names the fetched commit in the reques
 The report's heading line is `Contribution review: <result>`, sometimes after `###`. A script can find that line with `grep -E '^(### )?Contribution review: '`. The heading alone doesn't say whether you can open the pull request: read the rows under **What to fix**, and check the two commits the report names. The reviewed head is the commit you mean to push, and the base is the commit you fetched.
 
 To review in a session instead, fetch the target, run `copilot --agent contribution-review` in your worktree, and ask for the review, naming the commit you fetched, for example "Review my local change against commit 0123abc, using the review instructions from that commit." Paste your proposed title and description after the request. For a stacked branch, fetch and name the preceding branch's commit. Start a new session for each review. Don't reuse the session that wrote the change.
+
+### The review on GitHub
+
+Run the contribution review locally, as [the steps above](#review-your-change-with-the-contribution-review-agent) describe; that is the review that works.
+
+A [GitHub Agentic Workflow](https://github.github.com/gh-aw/), [contribution-review-command.md](.github/workflows/contribution-review-command.md), is a trial of the same review as a `/contribution-review` command from someone with write access. Under the repository's integrity policy it publishes nothing: the policy withholds every pull request's diff, so a deterministic job skips the agent and the command spends no AI credits. [What it can read](docs/contribution-review-workflows.md#what-it-can-read) explains why. Nothing runs automatically, so opening or updating a pull request can't spend the project's AI budget. The hosted command is unverified until the trial runs in [contribution review workflow](docs/contribution-review-workflows.md#check-the-workflow) are linked there; that page also describes what it may do and spend.
+
+If you can't run an AI agent, follow the draft procedure in the [pull request instructions](.github/instructions/pull-requests.instructions.md), and ask a maintainer to run the contribution review locally on the draft and after each push.
+
+After you edit the workflow, install [GitHub Agentic Workflows](https://github.github.com/gh-aw/setup/quick-start/) v1.4.8 (`gh extension install github/gh-aw --pin v1.4.8`; `gh aw version` confirms it), run `gh aw compile --strict`, and commit the regenerated `.lock.yml` file with it.
 
 ## Contributor License Agreement
 

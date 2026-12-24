@@ -126,6 +126,30 @@ const COMMAND: Operation = Operation {
     tls: "none",
 };
 
+/// A message between browser frames: the Azure DevOps extension SDK's XDM call that asks the
+/// host frame for a service.
+const XDM: Operation = Operation {
+    protocol: "xdm",
+    name: "getService",
+    interaction: "request-response",
+    message: "A window.postMessage carrying an XDM method invocation of `getService` on the \
+              host's service manager object with the contribution ID; the host frame answers \
+              with a message that resolves the call.",
+    contract: "https://github.com/microsoft/azure-devops-extension-sdk/blob/c4d112c8f8d1abd81089c5e38b2968e58a592f28/src/XDM.ts",
+    language: "JavaScript",
+    package: "azure-devops-extension-sdk",
+    version: "5.0.0",
+    repository: "https://github.com/microsoft/azure-devops-extension-sdk",
+    commit: "c4d112c8f8d1abd81089c5e38b2968e58a592f28",
+    call: "src/SDK.ts#L423",
+    sends: "An XDM `getService` invocation on the channel to the parent frame.",
+    speaks: "1",
+    credential: "none",
+    sign_in: "None; the host frame answers the extension frame it loaded.",
+    port: 0,
+    tls: "none",
+};
+
 /// The scope and discovery fixtures with `operation` added to each: in scope, with its client,
 /// and discovered in the contract, with a call shape from that client.
 fn adding(operation: &Operation) -> (Value, Value) {
@@ -813,6 +837,53 @@ pub(crate) fn local_command_lists_no_ports() {
         "{step}: listener-port: {}: port 4433 isn't a default port a client lists for it",
         COMMAND.protocol
     ));
+}
+
+/// The service build asks for no listener for a protocol the emulator's server doesn't speak,
+/// even when its transport lists a port, and keeps asking while the server answers any of the
+/// protocol's operations.
+pub(crate) fn protocol_served_outside_the_server_needs_no_listener() {
+    let step = "build-the-fake";
+    let tree = Tree::new("protocols-listener-served-outside");
+    let (mut scope, mut discovery) = adding(&XDM);
+    discovery["clients"][1]["transports"][0]["ports"] = json!([443]);
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenarios["scenarios"][0]["covers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(XDM.name));
+    let mut build = fixture(step);
+    let crates = committed(&tree, &mut build);
+    let check = |scope: &Value| {
+        tree.check_under(
+            Some("17"),
+            step,
+            &build,
+            &[
+                ("select-scope", scope),
+                ("write-and-validate-scenarios", &scenarios),
+                ("discover-behavior", &discovery),
+                ("build-protocol-crates", &crates),
+            ],
+        )
+    };
+    let missing = format!(
+        "{step}: listener-missing: {}: an implemented scenario speaks it",
+        XDM.protocol
+    );
+    check(&scope).names(&missing);
+
+    let operations = scope["operations"].as_array_mut().unwrap();
+    operations.last_mut().unwrap()["served_in"] = json!("portal/pages/devops.js");
+    check(&scope).passes(step);
+
+    // The server answers another operation of the protocol, so it speaks the protocol.
+    let operations = scope["operations"].as_array_mut().unwrap();
+    let mut wire = operations.last().unwrap().clone();
+    wire["name"] = json!("getConfiguration");
+    wire.as_object_mut().unwrap().remove("served_in");
+    operations.push(wire);
+    check(&scope).names(&missing);
 }
 
 /// A run on a contract before 16 is not asked for listeners: the same build without one passes
@@ -1924,8 +1995,8 @@ pub(crate) fn protocol_crate_is_declared_reused_and_needed() {
         &[("discover-behavior", &http), ("target-base", &target)],
     );
     checked.names(&format!(
-        "{step}: commit-changed: every discovered operation uses HTTP, so return the base \
-         {base} as `commit`, not {touched}"
+        "{step}: commit-changed: no protocol the discovered operations use needs a crate, so return \
+         the base {base} as `commit`, not {touched}"
     ));
     assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
 }
@@ -2265,6 +2336,93 @@ pub(crate) fn protocol_crate_follows_the_scope_contract() {
         .names(&format!("{step}: input-missing: select-scope"));
     tree.check_lacking(Some("15"), step, &crates, &inputs, &["select-scope"])
         .passes(step);
+}
+
+/// When every scope operation in a protocol sets `served_in` to a file outside the emulator's
+/// server, as a portal page answers the Azure DevOps extension SDK's XDM messages between browser
+/// frames, the step needs no crate for it: an unchanged base with no crate passes, and a crate
+/// listed for it is unneeded. Another service's `provided_by` operation in the protocol needs no
+/// `served_in`. Without `served_in` on every answered operation the server speaks the protocol,
+/// so the same report misses its crate, and a `served_in` that isn't a file at the base outside
+/// `crates/` is unresolved. Scope gives `served_in` only for an operation outside HTTP.
+pub(crate) fn protocol_served_outside_the_server_needs_no_crate() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-served-outside");
+    workspace(&tree, &[]);
+    write(&tree, "portal/pages/devops.js", "// Answers XDM.\n");
+    let base = commit(&tree.work(), "Portal");
+    let (mut scope, mut discovery) = adding(&XDM);
+    discovery["clients"][1]["transports"][0]["ports"] = json!([]);
+    let wire = scope.clone();
+    let operations = scope["operations"].as_array_mut().unwrap();
+    let xdm = operations.len() - 1;
+    operations.last_mut().unwrap()["served_in"] = json!("portal/pages/devops.js");
+    let mut provided = operations.last().unwrap().clone();
+    provided["name"] = json!("getHost");
+    provided["provided_by"] = json!("Azure DevOps");
+    provided.as_object_mut().unwrap().remove("served_in");
+    operations.push(provided);
+    let mut partly = scope.clone();
+    let mut second = partly["operations"][0].clone();
+    second["name"] = json!("getConfiguration");
+    second["protocol"] = json!("xdm");
+    partly["operations"].as_array_mut().unwrap().push(second);
+    tree.check("select-scope", &scope).passes("select-scope");
+    let mut http = scope.clone();
+    http["operations"][0]["served_in"] = json!("portal/pages/devops.js");
+    tree.check("select-scope", &http)
+        .names("select-scope: schema-invalid: /operations/0");
+    let target = json!(base);
+    let unchanged = json!({ "base": base, "commit": base, "crates": [] });
+    let with = |scope: &Value| -> Vec<(&str, Value)> {
+        vec![
+            ("discover-behavior", discovery.clone()),
+            ("select-scope", scope.clone()),
+            ("target-base", target.clone()),
+        ]
+    };
+    let inputs = with(&scope);
+    let inputs: Vec<(&str, &Value)> = inputs.iter().map(|(name, value)| (*name, value)).collect();
+    tree.check_with(step, &unchanged, &inputs).passes(step);
+
+    let entry = json!({
+        "protocol": "xdm",
+        "crate": "crates/azure-double-xdm",
+        "origin": "new",
+        "contract": XDM.contract,
+        "dependencies": []
+    });
+    let listed = json!({ "base": base, "commit": base, "crates": [entry] });
+    tree.check_with(step, &listed, &inputs).names(&format!(
+        "{step}: protocol-crate-unneeded: xdm: every scope operation in it sets `served_in`, so a \
+         file outside the emulator's server answers it; list only the crates for the protocols \
+         other than HTTP that discovery found and the server speaks"
+    ));
+
+    for missing in [&wire, &partly] {
+        let inputs = with(missing);
+        let inputs: Vec<(&str, &Value)> =
+            inputs.iter().map(|(name, value)| (*name, value)).collect();
+        tree.check_with(step, &unchanged, &inputs)
+            .names(&format!("{step}: protocol-crate-missing: xdm"));
+    }
+
+    for path in [
+        "portal/pages/missing.js",
+        "portal/pages",
+        "crates/azure-double/Cargo.toml",
+        "./crates/azure-double/Cargo.toml",
+        "portal/../crates/azure-double/Cargo.toml",
+    ] {
+        let mut unresolved = scope.clone();
+        unresolved["operations"][xdm]["served_in"] = json!(path);
+        let inputs = with(&unresolved);
+        let inputs: Vec<(&str, &Value)> =
+            inputs.iter().map(|(name, value)| (*name, value)).collect();
+        tree.check_with(step, &unchanged, &inputs).names(&format!(
+            "{step}: served-in-unresolved: {path} isn't a file at {base} outside `crates/`"
+        ));
+    }
 }
 
 /// When the scope gives two operations in one protocol their own public contracts, the crate

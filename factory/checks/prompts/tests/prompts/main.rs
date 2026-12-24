@@ -26,6 +26,8 @@ mod docs;
 mod early;
 #[path = "../../../../build-image/tests/support/engine.rs"]
 mod engine;
+#[path = "../../../../../xtask/tests/support/executable.rs"]
+mod executable;
 mod external;
 mod forms;
 #[path = "../../../../runner/tests/shared/harness.rs"]
@@ -138,6 +140,10 @@ const TESTS: &[harness::Test] = &[
         image::a_claimed_pass_on_a_tree_whose_test_fails_fails,
     ),
     (
+        "a_tree_whose_test_process_aborts_keeps_the_cause_at_the_end",
+        image::a_tree_whose_test_process_aborts_keeps_the_cause_at_the_end,
+    ),
+    (
         "a_build_behind_head_fails_without_a_package_build",
         image::a_build_behind_head_fails_without_a_package_build,
     ),
@@ -148,6 +154,10 @@ const TESTS: &[harness::Test] = &[
     (
         "an_unlisted_build_whose_package_builds_is_asked_for_its_list",
         image::an_unlisted_build_whose_package_builds_is_asked_for_its_list,
+    ),
+    (
+        "package_builds_keep_out_of_a_shared_target_folder",
+        image::package_builds_keep_out_of_a_shared_target_folder,
     ),
     (
         "build_the_fake_runs_the_package_build_in_the_build_image",
@@ -311,6 +321,14 @@ const TESTS: &[harness::Test] = &[
         questions::question_without_route_back_decides_from_inputs,
     ),
     (
+        "discovery_question_decides_from_inputs",
+        questions::discovery_question_decides_from_inputs,
+    ),
+    (
+        "discovery_question_keeps_its_verdict_before_the_client_route",
+        questions::discovery_question_keeps_its_verdict_before_the_client_route,
+    ),
+    (
         "question_result_must_ask_through_a_route_back",
         questions::question_result_must_ask_through_a_route_back,
     ),
@@ -349,6 +367,10 @@ const TESTS: &[harness::Test] = &[
     (
         "scenarios_question_routes_back_and_resumes",
         walk::scenarios_question_routes_back_and_resumes,
+    ),
+    (
+        "no_request_client_routes_back_to_scope",
+        walk::no_request_client_routes_back_to_scope,
     ),
     (
         "rerun_after_a_question_keeps_the_coverage_check",
@@ -467,6 +489,34 @@ const TESTS: &[harness::Test] = &[
     (
         "pinned_client_must_be_analyzed",
         early::pinned_client_must_be_analyzed,
+    ),
+    (
+        "unasked_scope_client_must_be_analyzed",
+        early::unasked_scope_client_must_be_analyzed,
+    ),
+    (
+        "no_request_client_goes_back_to_scope",
+        early::no_request_client_goes_back_to_scope,
+    ),
+    (
+        "scope_drops_only_the_client_discovery_asked_about",
+        early::scope_drops_only_the_client_discovery_asked_about,
+    ),
+    (
+        "discovery_analyzes_a_client_scope_keeps",
+        early::discovery_analyzes_a_client_scope_keeps,
+    ),
+    (
+        "scope_keeps_a_client_its_definition_keeps",
+        early::scope_keeps_a_client_its_definition_keeps,
+    ),
+    (
+        "discovery_keeps_its_verdicts_before_the_client_route",
+        early::discovery_keeps_its_verdicts_before_the_client_route,
+    ),
+    (
+        "scope_keeps_its_verdicts_before_the_client_route",
+        early::scope_keeps_its_verdicts_before_the_client_route,
     ),
     (
         "selected_operation_must_be_discovered",
@@ -645,6 +695,14 @@ const TESTS: &[harness::Test] = &[
     (
         "protocol_crate_follows_every_scope_contract",
         protocols::protocol_crate_follows_every_scope_contract,
+    ),
+    (
+        "protocol_served_outside_the_server_needs_no_crate",
+        protocols::protocol_served_outside_the_server_needs_no_crate,
+    ),
+    (
+        "protocol_served_outside_the_server_needs_no_listener",
+        protocols::protocol_served_outside_the_server_needs_no_listener,
     ),
     (
         "protocol_crate_report_matches_the_commit",
@@ -843,6 +901,10 @@ const TESTS: &[harness::Test] = &[
         forms::credential_bearing_scenario_names_its_form,
     ),
     (
+        "raw_protocol_case_covers_its_own_form",
+        forms::raw_protocol_case_covers_its_own_form,
+    ),
+    (
         "credential_form_cites_its_client_source",
         forms::credential_form_cites_its_client_source,
     ),
@@ -947,6 +1009,10 @@ const TESTS: &[harness::Test] = &[
         register::failed_registration_commit_leaves_the_tree_clean,
     ),
     (
+        "registration_runs_no_commit_hook",
+        register::registration_runs_no_commit_hook,
+    ),
+    (
         "registration_check_refuses_each_hand_made_registration",
         register::registration_check_refuses_each_hand_made_registration,
     ),
@@ -955,6 +1021,18 @@ const TESTS: &[harness::Test] = &[
         owned::build_changes_only_its_service_files,
     ),
     ("contiguous_trailers_pass", owned::contiguous_trailers_pass),
+    (
+        "startup_credentials_fail_the_build",
+        owned::startup_credentials_fail_the_build,
+    ),
+    (
+        "startup_credentials_in_tests_or_earlier_contracts_pass",
+        owned::startup_credentials_in_tests_or_earlier_contracts_pass,
+    ),
+    (
+        "published_emulator_keys_pass_only_when_cited",
+        owned::published_emulator_keys_pass_only_when_cited,
+    ),
     ("split_trailers_fail", owned::split_trailers_fail),
     ("repeated_trailers_pass", owned::repeated_trailers_pass),
     (
@@ -1387,6 +1465,30 @@ const TESTS: &[harness::Test] = &[
         official::controls_come_from_the_package,
     ),
     ("client_fixtures_pass", official::client_fixtures_pass),
+    (
+        "client_view_citing_no_run_is_named",
+        official::client_view_citing_no_run_is_named,
+    ),
+    (
+        "client_view_from_before_the_attempt_is_named",
+        official::client_view_from_before_the_attempt_is_named,
+    ),
+    (
+        "client_view_run_in_the_attempt_passes",
+        official::client_view_run_in_the_attempt_passes,
+    ),
+    (
+        "image_with_no_command_is_named",
+        official::image_with_no_command_is_named,
+    ),
+    (
+        "image_is_a_registry_reference",
+        official::image_is_a_registry_reference,
+    ),
+    (
+        "client_view_citing_runner_files_is_named",
+        official::client_view_citing_runner_files_is_named,
+    ),
     (
         "client_outputs_follow_their_schemas",
         official::client_outputs_follow_their_schemas,

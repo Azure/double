@@ -7,7 +7,9 @@
 #                            and downloads no tool. Fails when the image lacks the toolchain
 #                            RUSTUP_TOOLCHAIN names, or, without an input cache, when dev's
 #                            Cargo settings, in the canonical form the acceptance check writes,
-#                            don't replace crates.io with a source they define. Runs as dev in
+#                            don't replace crates.io with a source they define. With an input
+#                            cache, also installs cargo-deny, the advisory database, and, unless
+#                            PORTAL=false, the portal's npm packages from it. Runs as dev in
 #                            /build.
 #   fill-system              Downloads the system packages to /out for `cargo xtask input-cache`.
 #                            Runs as root in a fresh container of the pinned image.
@@ -15,13 +17,15 @@
 #                            that drives the host's engine through its socket. Runs as root,
 #                            after the system step.
 #
-# When the run mounts an input cache at /input-cache, the system and packages steps install the
-# system packages, the remote engine client, the crates, and the portal's npm packages from it
-# and from no registry, and fail naming each package the cache lacks. The engine-client step
-# then checks that the system step installed the client from the cache.
+# When the run mounts an input cache at /input-cache, the system, packages, and crates steps
+# install the system packages, the remote engine client, the crates, and the portal's npm packages
+# from it and from no registry, and the crates step also installs cargo-deny and the advisory
+# database. Each fails naming each package the cache lacks. The engine-client step then checks
+# that the system step installed the client from the cache.
 set -euo pipefail
 
 cache=/input-cache
+mounts=/proc/self/mountinfo
 here=$(dirname "${BASH_SOURCE[0]}")
 # shellcheck source=xtask/ci/prepare.sh
 source "$here/prepare.sh"
@@ -29,6 +33,21 @@ source "$here/prepare.sh"
 missing() {
     echo "The input cache lacks $1. Fill it with cargo xtask input-cache <directory> $2 while a network is available." >&2
     exit 1
+}
+
+# Whether the run mounted an input cache: a folder at $cache that holds files or is a mount.
+# `podman commit` keeps the mount point in the image as an empty folder, which is no cache.
+has_cache() {
+    [[ -d $cache ]] || return 1
+    [[ -z $(ls -A "$cache") ]] || return 0
+    # The fifth field of a mountinfo row is the mount point. The fourth, the root of the mounted
+    # subtree, can name the same path for a mount somewhere else.
+    [[ -r $mounts ]] || return 1
+    local mount_point
+    while read -r _ _ _ _ mount_point _; do
+        [[ $mount_point != "$cache" ]] || return 0
+    done < "$mounts"
+    return 1
 }
 
 # The remote engine client that the engine-client step installs.
@@ -43,9 +62,30 @@ cached_packages() {
 }
 
 # Names the image, the machine, and the cached package list, so the cache keeps a separate list
-# of downloads for each.
+# of downloads for each. The image is the pin's first line without a final CR or surrounding
+# blanks, as build-args.sh reads it, so a checkout that ends the line with CRLF keys the same list
+# as one that ends it with LF. The fill container holds only xtask/ci, so build-args.sh, which also
+# reads rust-toolchain.toml, can't run there.
 system_key() {
-    { cat "$here/azure-linux-image"; uname -m; cached_packages; } | sha256sum | cut -d' ' -f1
+    local image
+    IFS= read -r image < "$here/azure-linux-image" || true
+    image=${image%$'\r'}
+    image=${image#"${image%%[![:blank:]]*}"}
+    image=${image%"${image##*[![:blank:]]}"}
+    { printf '%s\n' "$image"; uname -m; cached_packages; } | sha256sum | cut -d' ' -f1
+}
+
+# Prints the keys of the system package lists that the cache holds, or "none".
+held_system_keys() {
+    local list held=()
+    for list in "$cache"/system/*; do
+        [[ ! -f $list ]] || held+=("${list##*/}")
+    done
+    if ((${#held[@]} > 0)); then
+        echo "${held[*]}"
+    else
+        echo none
+    fi
 }
 
 fill_system() {
@@ -67,8 +107,9 @@ fill_system() {
 # where its repositories' settings find their keys.
 restore_system() {
     local index downloads sum file rpms packages package keys key checked
-    index=$cache/system/$(system_key)
-    [[ -f $index ]] || missing "the system packages of this image" system
+    key=$(system_key)
+    index=$cache/system/$key
+    [[ -f $index ]] || missing "the system packages of this image under key $key. The cache holds: $(held_system_keys)" system
     downloads=$(mktemp -d)
     while read -r sum file; do
         if [[ $file != *.rpm || $file == */* || $file == .* ]]; then
@@ -139,6 +180,43 @@ restore_crates() {
     done
     printf '[source.crates-io]\nreplace-with = "input-cache"\n\n[source.input-cache]\ndirectory = "%s"\n' \
         "$source" > "$HOME/.cargo/config.toml"
+}
+
+# Where cargo-deny keeps the advisory database that deny.toml's default URL names, in Cargo's home.
+# The name ends with cargo-deny's hash of that URL.
+ADVISORY_DB=advisory-dbs/advisory-db-3157b0e258782691
+
+# Installs the pinned cargo-deny release for the machine and the advisory database from the cache.
+# The release archive must match its checksum in prepare.sh, and the database archive the
+# checksum that the cache's advisory-db file records when `cargo xtask input-cache` filled it.
+restore_deny() {
+    local deny sum db=$HOME/.cargo/$ADVISORY_DB
+    read -r deny sum < <(cargo_deny_release)
+    cached_file "$sum" "$deny" deny
+    mkdir -p "$HOME/.cargo/bin"
+    tar xzf "$cache/sha256/$sum" -C "$HOME/.cargo/bin" --strip-components=1 "$deny/cargo-deny"
+    [[ -f $cache/advisory-db ]] || missing "the advisory database" deny
+    read -r sum < "$cache/advisory-db" || true
+    if [[ ! $sum =~ ^[0-9a-f]{64}$ ]]; then
+        echo "The input cache's advisory-db file doesn't name an archive by its SHA-256. Fill the cache again with cargo xtask input-cache <directory> deny." >&2
+        exit 1
+    fi
+    cached_file "$sum" "the advisory database" deny
+    rm -rf "$db"
+    mkdir -p "$db"
+    tar xzf "$cache/sha256/$sum" -C "$db"
+    cargo deny --version
+}
+
+# Fails unless the cache holds the file with SHA-256 $1, which $2 names, from the cache's $3 part.
+cached_file() {
+    local actual
+    [[ -f $cache/sha256/$1 ]] || missing "$2" "$3"
+    actual=$(sha256sum < "$cache/sha256/$1")
+    if [[ ${actual%% *} != "$1" ]]; then
+        echo "The input cache's copy of $2 doesn't match its SHA-256. Fill the cache again with cargo xtask input-cache <directory> $3." >&2
+        exit 1
+    fi
 }
 
 # Prints the .cargo-checksum.json of the unpacked crate in $1, as `cargo vendor` writes it: the
@@ -237,7 +315,7 @@ EOF
 }
 
 provision_system() {
-    if [[ -d $cache ]]; then
+    if has_cache; then
         restore_system
     else
         bash "$here/prepare.sh" system
@@ -327,7 +405,7 @@ configured_source() {
 # so the cache the fetch fills is the configured mirror's alone, and the link that names it
 # crates.io's after the settings are removed can't pick another registry's.
 fresh_registry() {
-    if [[ ! -d $cache && -f $HOME/.cargo/config.toml ]]; then
+    if ! has_cache && [[ -f $HOME/.cargo/config.toml ]]; then
         rm -rf "$HOME/.cargo/registry"
     fi
 }
@@ -338,7 +416,7 @@ fresh_registry() {
 provision_packages() {
     [[ $(git rev-parse HEAD) == "$1" && $(git rev-parse 'HEAD^{tree}') == "$2" ]]
     export PATH="$HOME/.cargo/bin:$PATH"
-    if [[ -d $cache ]]; then
+    if has_cache; then
         restore_crates
         if [[ $portal == true ]]; then
             restore_npm
@@ -348,16 +426,24 @@ provision_packages() {
         # rustup installs no toolchain or component the image lacks.
         export RUSTUP_AUTO_INSTALL=0
         installed_toolchain
-        [[ -d $cache ]] || configured_source
+        has_cache || configured_source
         fresh_registry
         cargo fetch --locked
+        # The build image runs the workspace tests, which need cargo-deny, the advisory database,
+        # and the portal's packages. Only an input cache holds them.
+        if has_cache; then
+            restore_deny
+            if [[ $portal == true ]]; then
+                portal_packages
+            fi
+        fi
     else
         fresh_registry
         # The offline run includes the portal-assets step and the portal tests, which need the
         # installed dependencies.
         bash "$here/prepare.sh" tools
     fi
-    if [[ -d $cache ]]; then
+    if has_cache; then
         git checkout -- portal/package-lock.json
         rm -rf "$HOME/.cache/input-cache-npm"
     elif [[ -f $HOME/.cargo/config.toml ]]; then
@@ -388,7 +474,7 @@ provision_packages() {
 provision_engine_client() {
     local packages=() package
     while IFS= read -r package; do packages+=("$package"); done < <(engine_client_packages)
-    if [[ -d $cache ]]; then
+    if has_cache; then
         for package in "${packages[@]}"; do
             rpm -q --whatprovides "$package" >/dev/null || missing "system package $package" system
         done

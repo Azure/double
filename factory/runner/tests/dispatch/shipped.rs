@@ -401,8 +401,9 @@ steps:
     assert_eq!(scratch.dispatched_steps(), [step]);
 }
 
-/// The scenarios step's production validation and prompt in a one-step flow.
-fn scenarios_workflow(work: &Path) -> String {
+/// The scenarios step's production validation and prompt in a one-step flow whose step runs as
+/// `agent` with `attempts` attempts.
+fn scenarios_workflow(work: &Path, agent: &str, attempts: u32) -> String {
     let production = fs::read_to_string(work.join("factory/workflows/service-build.yaml")).unwrap();
     let mut validation = production
         .lines()
@@ -438,26 +439,42 @@ start: write-and-validate-scenarios
 steps:
   - id: write-and-validate-scenarios
     kind: agent
-    agent: Sage
+    agent: {agent}
     inputs: {inputs}
     reads_own_output: true
     output_schema: result.schema.json
     {validation}
     checks: [scenarios]
     transitions: {{ success: complete, failure: write-and-validate-scenarios }}
-    limits: {{ attempts: 1, minutes: 5, spending: 5 }}
+    limits: {{ attempts: {attempts}, minutes: 5, spending: 5 }}
     after_interruption: {{ mode: rerun }}
 "
     )
 }
 
-/// An agent whose first scenarios draft paraphrases a requirement, so the shipped check reports
-/// `requirement-narrowed`, runs the check command its prompt gives, corrects the draft, and
-/// replies. The step passes on its only attempt.
-pub(crate) fn agent_runs_the_step_check_on_its_draft() {
-    let scratch = Scratch::new("shipped-draft");
+/// The scenarios output the shipped check passes, and the same output with a requirement
+/// paraphrased, which the check reports as `requirement-narrowed`.
+fn scenarios_outputs() -> (String, String) {
+    let fixtures = repo().join("factory/fixtures/prompts/service-build");
+    let fixed =
+        fs::read_to_string(fixtures.join("returned/write-and-validate-scenarios.json")).unwrap();
+    let paraphrase = "the poller reaches a terminal state";
+    assert!(fixed.contains(paraphrase));
+    let narrowed = fixed.replace(paraphrase, "the delete completes");
+    (fixed, narrowed)
+}
+
+/// Runs the scenarios step of `scenarios_workflow` as `agent` under the shipped check, with the
+/// production prompt and the shipped agent definitions, and the stand-in's `answers` for it.
+fn run_scenarios(scratch: &Scratch, run: &str, agent: &str, attempts: u32, answers: &Value) {
     let work = scratch.work.clone();
     copy_inputs(&work);
+    let agents = "factory/com.github.copilot/agents";
+    fs::create_dir_all(work.join(agents)).unwrap();
+    for entry in fs::read_dir(repo().join(agents)).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), work.join(agents).join(entry.file_name())).unwrap();
+    }
     let prompts = work.join("factory/prompts");
     fs::create_dir_all(prompts.join("flow")).unwrap();
     fs::copy(
@@ -465,7 +482,11 @@ pub(crate) fn agent_runs_the_step_check_on_its_draft() {
         prompts.join("flow/write-and-validate-scenarios.md"),
     )
     .unwrap();
-    fs::write(work.join("flow.yaml"), scenarios_workflow(&work)).unwrap();
+    fs::write(
+        work.join("flow.yaml"),
+        scenarios_workflow(&work, agent, attempts),
+    )
+    .unwrap();
 
     let fixtures = repo().join("factory/fixtures/prompts/service-build");
     let kept = |from: &str, to: &str| {
@@ -473,20 +494,9 @@ pub(crate) fn agent_runs_the_step_check_on_its_draft() {
         fs::copy(fixtures.join(from), &file).unwrap();
         file
     };
-    let fixed =
-        fs::read_to_string(fixtures.join("returned/write-and-validate-scenarios.json")).unwrap();
-    let paraphrase = "the poller reaches a terminal state";
-    assert!(fixed.contains(paraphrase));
-    let narrowed = fixed.replace(paraphrase, "the delete completes");
-
     let binary = prompts_binary();
     scratch.use_checks(binary.parent().unwrap());
-    scratch.answers(&json!({
-        "write-and-validate-scenarios": [{
-            "check": { "first": narrowed, "fixed": fixed, "dir": work },
-            "spent": 1
-        }],
-    }));
+    scratch.answers(&json!({ "write-and-validate-scenarios": answers }));
     let given = [
         (
             "references",
@@ -508,9 +518,23 @@ pub(crate) fn agent_runs_the_step_check_on_its_draft() {
         args.extend(["--input".to_owned(), format!("{name}={}", file.display())]);
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = scratch.launch("shipped-draft", &args);
+    let out = scratch.launch(run, &args);
     let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
     assert!(out.status.success(), "{shown}");
+}
+
+/// An agent that can run commands, whose first scenarios draft paraphrases a requirement, so the
+/// shipped check reports `requirement-narrowed`, runs the check command its prompt gives,
+/// corrects the draft, and replies. The step passes on its only attempt.
+pub(crate) fn agent_runs_the_step_check_on_its_draft() {
+    let scratch = Scratch::new("shipped-draft");
+    let (fixed, narrowed) = scenarios_outputs();
+    let dir = scratch.work.clone();
+    let answers = json!([{
+        "check": { "first": narrowed, "fixed": fixed, "dir": dir },
+        "spent": 1
+    }]);
+    run_scenarios(&scratch, "shipped-draft", "Marin", 1, &answers);
 
     assert_eq!(scratch.dispatched_steps(), ["write-and-validate-scenarios"]);
     let first = fs::read_to_string(scratch.root.join("script.json.first")).unwrap();
@@ -523,4 +547,114 @@ pub(crate) fn agent_runs_the_step_check_on_its_draft() {
     let results = status["results"].as_array().unwrap();
     assert_eq!(results.len(), 1, "{status}");
     assert_eq!(results[0]["passed"], true, "{status}");
+}
+
+/// The heading of the production prompts' draft check section.
+const DRAFT_HEADING: &str = "## Check your draft before you reply\n";
+
+/// An agent whose definition grants `shell` gets the production prompt's draft check section:
+/// its heading, the draft's path in the worktree's `target/factory-draft` folder, and the step's
+/// check as a command line that starts the shipped check on that draft with `--draft`.
+pub(crate) fn agent_with_a_shell_gets_the_draft_check() {
+    let scratch = Scratch::new("shipped-shell");
+    let (fixed, _) = scenarios_outputs();
+    let answers = json!([{ "output": fixed, "spent": 1 }]);
+    run_scenarios(&scratch, "shipped-shell", "Marin", 1, &answers);
+
+    let prompt = fs::read_to_string(scratch.dispatches()[0]["prompt"].as_str().unwrap()).unwrap();
+    assert!(prompt.contains(DRAFT_HEADING), "{prompt}");
+    let draft = prompt
+        .lines()
+        .find_map(|line| line.strip_prefix("1. Write your draft of the output to `"))
+        .and_then(|rest| rest.strip_suffix("`."))
+        .unwrap_or_else(|| panic!("{prompt}"));
+    assert!(
+        Path::new(draft).ends_with("target/factory-draft/write-and-validate-scenarios.json"),
+        "{prompt}"
+    );
+    let command = prompt
+        .lines()
+        .map(str::trim)
+        .find(|line| line.ends_with(" --draft"))
+        .unwrap_or_else(|| panic!("{prompt}"));
+    let program = Path::new(command.split(' ').next().unwrap());
+    assert_eq!(program.file_stem().unwrap(), "prompts", "{command}");
+    assert!(program.is_absolute(), "{command}");
+    assert!(
+        command.contains(" --step write-and-validate-scenarios "),
+        "{command}"
+    );
+    assert!(
+        command.contains(&format!(" --output {draft} ")),
+        "{command}"
+    );
+    assert!(
+        !prompt.contains("{check}") && !prompt.contains("{draft}"),
+        "{prompt}"
+    );
+}
+
+/// Asserts that `prompt` has no part of the draft check section: no heading, command, draft
+/// path, or instruction to run it.
+fn has_no_draft_check(prompt: &str) {
+    for text in [
+        DRAFT_HEADING.trim_end(),
+        "Run it yourself",
+        "draft check",
+        "--draft",
+        "factory-draft",
+        "{check}",
+        "{draft}",
+    ] {
+        assert!(!prompt.contains(text), "`{text}` in:\n{prompt}");
+    }
+}
+
+/// An agent whose definition grants no `shell` gets none of the production prompt's draft check
+/// section, since it can't run the command, and the runner makes no draft folder for it.
+pub(crate) fn agent_without_a_shell_gets_no_draft_check() {
+    let scratch = Scratch::new("shipped-no-shell");
+    let (fixed, _) = scenarios_outputs();
+    let answers = json!([{ "output": fixed, "spent": 1 }]);
+    run_scenarios(&scratch, "shipped-no-shell", "Sage", 1, &answers);
+
+    let prompt = fs::read_to_string(scratch.dispatches()[0]["prompt"].as_str().unwrap()).unwrap();
+    has_no_draft_check(&prompt);
+    assert!(prompt.contains("\n## Output\n"), "{prompt}");
+    assert!(!scratch.work.join("target/factory-draft").exists());
+    let status = scratch.status("shipped-no-shell");
+    assert_eq!(status["status"], "complete", "{status}");
+}
+
+/// The check the runner runs after the reply still decides the step of an agent that gets no
+/// draft check: a reply that paraphrases a requirement fails it with `requirement-narrowed`, and
+/// the corrected reply on the next attempt passes.
+pub(crate) fn reply_without_a_draft_check_still_fails_the_step_check() {
+    let scratch = Scratch::new("shipped-no-shell-fails");
+    let (fixed, narrowed) = scenarios_outputs();
+    let answers = json!([
+        { "output": narrowed, "spent": 1 },
+        { "output": fixed, "spent": 1 },
+    ]);
+    run_scenarios(&scratch, "shipped-no-shell-fails", "Sage", 2, &answers);
+
+    let dispatches = scratch.dispatches();
+    assert_eq!(dispatches.len(), 2);
+    has_no_draft_check(&fs::read_to_string(dispatches[0]["prompt"].as_str().unwrap()).unwrap());
+    let actual = dispatches[1]["repairs"][0]["actual"].as_str().unwrap();
+    assert!(
+        actual.contains("write-and-validate-scenarios: requirement-narrowed: rg-delete: poller"),
+        "{actual}"
+    );
+    let status = scratch.status("shipped-no-shell-fails");
+    let results = status["results"].as_array().unwrap();
+    assert_eq!(
+        results
+            .iter()
+            .map(|result| &result["passed"])
+            .collect::<Vec<_>>(),
+        [&json!(false), &json!(true)],
+        "{status}"
+    );
+    assert_eq!(status["status"], "complete", "{status}");
 }

@@ -60,6 +60,10 @@ impl Provider for Shared {
         self.0.handle(call)
     }
 
+    fn body_limit(&self, id: &str) -> usize {
+        self.0.body_limit(id)
+    }
+
     fn intercept(
         &self,
         host: Host,

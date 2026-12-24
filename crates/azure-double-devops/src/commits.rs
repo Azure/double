@@ -1,4 +1,4 @@
-//! In-memory text snapshots and canonical Git blob, tree and linear commit objects.
+//! In-memory text snapshots and canonical Git blob, tree and commit objects.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -16,11 +16,21 @@ use crate::git::{Repository, actor};
 use crate::protocol::{error, service_time, unsupported};
 
 pub(crate) const ZERO: &str = "0000000000000000000000000000000000000000";
+/// The most files a commit snapshot holds.
+pub(crate) const MAX_FILES: usize = 1024;
+/// The largest text file a commit snapshot holds, in bytes.
+pub(crate) const MAX_FILE: usize = 1024 * 1024;
+/// The most text a commit snapshot holds across its files, in bytes.
+pub(crate) const MAX_SNAPSHOT: usize = 16 * 1024 * 1024;
+
+/// A commit snapshot: each file's path and text.
+pub(crate) type Files = BTreeMap<String, Arc<str>>;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Commit {
     pub(crate) metadata: Value,
-    pub(crate) files: Arc<BTreeMap<String, Arc<str>>>,
+    pub(crate) files: Arc<Files>,
+    pub(crate) body: Arc<[u8]>,
 }
 
 #[derive(Deserialize)]
@@ -43,6 +53,7 @@ pub(crate) struct Push {
 struct Input {
     comment: String,
     changes: Vec<Change>,
+    parents: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -78,7 +89,7 @@ pub(crate) fn push(
         || input.ref_updates[0].new_object_id.is_some()
     {
         return Err(unsupported(
-            "A push supports one branch ref update and 1 to 16 linear commits, without an explicit newObjectId.",
+            "A push supports one branch ref update and 1 to 16 commits, without an explicit newObjectId.",
         ));
     }
     let update = &input.ref_updates[0];
@@ -90,53 +101,109 @@ pub(crate) fn push(
     let previous = repository
         .refs
         .get(&update.name)
-        .map_or(ZERO, String::as_str);
-    if previous != update.old_object_id {
+        .map_or(ZERO, String::as_str)
+        .to_owned();
+    // A push to a branch that doesn't exist yet may name the commit it starts from.
+    let starts = previous == ZERO && repository.commits.contains_key(&update.old_object_id);
+    if previous != update.old_object_id && !starts {
         return Err(error(
             StatusCode::CONFLICT,
             "StaleOldObjectId",
             "The branch changed; read its current object ID before pushing.",
         ));
     }
+    if previous == ZERO && nests(&repository.refs, &update.name) {
+        return Err(nested_branch());
+    }
     let (date, seconds) = service_time(clock)?;
-    let mut parent = (previous != ZERO).then(|| previous.to_owned());
+    let mut parent = (update.old_object_id != ZERO).then(|| update.old_object_id.clone());
     let mut commits = Vec::new();
     for input in &input.commits {
-        let prior = parent.as_ref().and_then(|id| repository.commits.get(id));
-        let commit = create(prior, input, &date, seconds)?;
-        let id = commit.metadata["commitId"]
-            .as_str()
-            .expect("a commit has an ID")
-            .to_owned();
-        let mut commit = commit;
-        commit.metadata["url"] = json!(format!(
-            "{}/commits/{id}",
-            repository.metadata["url"].as_str().expect("repository URL")
-        ));
-        let stored = repository.commits.entry(id.clone()).or_insert(commit);
-        commits.push(stored.metadata.clone());
-        parent = Some(id);
+        let parents = parents(repository, parent.as_deref(), input.parents.as_deref())?;
+        let prior = parents.first().map(|id| {
+            repository
+                .commits
+                .get(id)
+                .expect("a first parent is a stored commit")
+        });
+        let commit = create(prior, parents, input, &date, seconds)?;
+        let stored = store(repository, commit);
+        parent = Some(
+            stored["commitId"]
+                .as_str()
+                .expect("a commit has an ID")
+                .to_owned(),
+        );
+        commits.push(stored);
     }
     let id = parent.expect("a push has at least one commit");
     repository.refs.insert(update.name.clone(), id.clone());
+    let updates = vec![json!({ "name": update.name, "oldObjectId": previous, "newObjectId": id })];
+    Ok(record(repository, &date, &commits, &updates))
+}
+
+/// Records a push that updated branches, numbered after the earlier pushes. The first branch a
+/// repository gets becomes its default branch.
+pub(crate) fn record(
+    repository: &mut Repository,
+    date: &str,
+    commits: &[Value],
+    updates: &[Value],
+) -> Value {
     if repository.metadata.get("defaultBranch").is_none() {
-        repository.metadata["defaultBranch"] = json!(update.name);
+        repository.metadata["defaultBranch"] = updates[0]["name"].clone();
     }
     let push_id = repository.pushes.len() + 1;
+    let url = repository.metadata["url"].as_str().expect("repository URL");
     let result = json!({
         "pushId": push_id, "date": date, "pushedBy": actor(), "commits": commits,
-        "refUpdates": [{ "name": update.name, "oldObjectId": update.old_object_id, "newObjectId": id }],
-        "repository": repository.metadata,
-        "url": format!("{}/pushes/{push_id}", repository.metadata["url"].as_str().expect("repository URL")),
+        "refUpdates": updates, "repository": repository.metadata,
+        "url": format!("{url}/pushes/{push_id}"),
     });
     repository
         .pushes
         .insert(push_id.to_string(), result.clone());
-    Ok(result)
+    result
+}
+
+/// The parents of a pushed commit: the branch head or the push's previous commit, followed by the
+/// other existing commits that `parents` names. The first commit of a push that creates a branch
+/// with an all-zero `oldObjectId` has no such commit, so every parent it names is an existing commit.
+fn parents(
+    repository: &Repository,
+    previous: Option<&str>,
+    requested: Option<&[String]>,
+) -> Result<Vec<String>, Response> {
+    let Some(requested) = requested else {
+        return Ok(previous.map(str::to_owned).into_iter().collect());
+    };
+    if previous.is_some() && requested.first().map(String::as_str) != previous {
+        return Err(unsupported(
+            "A pushed commit's first parent must be the ref update's oldObjectId, or the commit before it in the push.",
+        ));
+    }
+    for (index, id) in requested
+        .iter()
+        .enumerate()
+        .skip(usize::from(previous.is_some()))
+    {
+        if !object_id(id) || requested[..index].contains(id) {
+            return Err(invalid(
+                "Commit parents must be distinct 40-digit lowercase hexadecimal commit IDs.",
+            ));
+        }
+        if !repository.commits.contains_key(id) {
+            return Err(invalid(
+                "Each commit parent must name a commit in the repository.",
+            ));
+        }
+    }
+    Ok(requested.to_vec())
 }
 
 fn create(
     parent: Option<&Commit>,
+    parents: Vec<String>,
     input: &Input,
     date: &str,
     seconds: i64,
@@ -162,35 +229,116 @@ fn create(
         let kind = change_file(&mut files, change)?;
         counts[kind] = json!(counts[kind].as_u64().expect("a change count is an integer") + 1);
     }
-    if files.len() > 1024 || files.values().map(|text| text.len()).sum::<usize>() > 16 * 1024 * 1024
-    {
-        return Err(unsupported(
-            "A local commit snapshot supports at most 1024 files and 16 MiB of text.",
-        ));
+    let stamp = Stamp {
+        date: date.to_owned(),
+        seconds,
+    };
+    Draft {
+        files,
+        parents,
+        comment: &input.comment,
+        counts,
+        author: stamp.clone(),
+        committer: stamp,
     }
-    let tree = tree_id(&files, "/");
-    let parent_id = parent.map(|commit| commit.metadata["commitId"].as_str().expect("commit ID"));
-    let mut body = format!("tree {tree}\n");
-    if let Some(id) = parent_id {
-        writeln!(body, "parent {id}").expect("writing to a String cannot fail");
+    .commit()
+}
+
+/// The date of a commit's author or committer, in RFC 3339 and in seconds since the Unix epoch.
+#[derive(Clone)]
+pub(crate) struct Stamp {
+    pub(crate) date: String,
+    pub(crate) seconds: i64,
+}
+
+/// A commit's snapshot, parents, message, change counts and dates, before hashing. Every commit
+/// has the fictional `Local Author` identity.
+pub(crate) struct Draft<'a> {
+    pub(crate) files: BTreeMap<String, Arc<str>>,
+    pub(crate) parents: Vec<String>,
+    pub(crate) comment: &'a str,
+    pub(crate) counts: Value,
+    pub(crate) author: Stamp,
+    pub(crate) committer: Stamp,
+}
+
+impl Draft<'_> {
+    /// Hashes the canonical tree and commit objects, refusing a snapshot over the local limits.
+    pub(crate) fn commit(self) -> Result<Commit, Response> {
+        let files = self.files;
+        if files.len() > MAX_FILES
+            || files.values().map(|text| text.len()).sum::<usize>() > MAX_SNAPSHOT
+        {
+            return Err(unsupported(
+                "A local commit snapshot supports at most 1024 files and 16 MiB of text.",
+            ));
+        }
+        let tree = visit_tree(&files, "/", &mut |_, _| {});
+        let mut body = format!("tree {tree}\n");
+        for id in &self.parents {
+            writeln!(body, "parent {id}").expect("writing to a String cannot fail");
+        }
+        let line =
+            |stamp: &Stamp| format!("Local Author <author@example.test> {} +0000", stamp.seconds);
+        write!(
+            body,
+            "author {}\ncommitter {}\n\n{}",
+            line(&self.author),
+            line(&self.committer),
+            self.comment
+        )
+        .expect("writing to a String cannot fail");
+        let id = hash("commit", body.as_bytes());
+        let identity = |stamp: &Stamp| json!({ "name": "Local Author", "email": "author@example.test", "date": stamp.date });
+        Ok(Commit {
+            metadata: json!({
+                "commitId": id, "treeId": tree, "parents": self.parents,
+                "comment": self.comment, "author": identity(&self.author),
+                "committer": identity(&self.committer), "changeCounts": self.counts,
+            }),
+            files: Arc::new(files),
+            body: Arc::from(body.into_bytes()),
+        })
     }
-    let identity = format!("Local Author <author@example.test> {seconds} +0000");
-    write!(
-        body,
-        "author {identity}\ncommitter {identity}\n\n{}",
-        input.comment
-    )
-    .expect("writing to a String cannot fail");
-    let id = hash("commit", body.as_bytes());
-    let identity = json!({ "name": "Local Author", "email": "author@example.test", "date": date });
-    Ok(Commit {
-        metadata: json!({
-            "commitId": id, "treeId": tree, "parents": parent_id.into_iter().collect::<Vec<_>>(),
-            "comment": input.comment, "author": identity, "committer": identity,
-            "changeCounts": counts,
-        }),
-        files: Arc::new(files),
-    })
+}
+
+/// Stores a commit under its ID with its repository URL, keeping the metadata of an identical
+/// commit stored earlier, and returns the stored metadata.
+pub(crate) fn store(repository: &mut Repository, mut commit: Commit) -> Value {
+    let id = commit.metadata["commitId"]
+        .as_str()
+        .expect("a commit has an ID")
+        .to_owned();
+    commit.metadata["url"] = json!(format!(
+        "{}/commits/{id}",
+        repository.metadata["url"].as_str().expect("repository URL")
+    ));
+    repository
+        .commits
+        .entry(id)
+        .or_insert(commit)
+        .metadata
+        .clone()
+}
+
+/// The `changeCounts` of the snapshot `after` relative to `before`.
+pub(crate) fn counts(
+    before: &BTreeMap<String, Arc<str>>,
+    after: &BTreeMap<String, Arc<str>>,
+) -> Value {
+    let added = after
+        .keys()
+        .filter(|path| !before.contains_key(*path))
+        .count();
+    let edited = after
+        .iter()
+        .filter(|(path, text)| before.get(*path).is_some_and(|old| old != *text))
+        .count();
+    let deleted = before
+        .keys()
+        .filter(|path| !after.contains_key(*path))
+        .count();
+    json!({ "Add": added, "Edit": edited, "Delete": deleted })
 }
 
 fn change_file(
@@ -244,7 +392,7 @@ fn change_file(
                 "newContent supports rawtext or base64encoded UTF-8 text.",
             ));
         };
-        if text.len() > 1024 * 1024 {
+        if text.len() > MAX_FILE {
             return Err(unsupported("A local Git text file is limited to 1 MiB."));
         }
         files.insert(name.clone(), Arc::from(text));
@@ -263,7 +411,11 @@ pub(crate) fn hash(kind: &str, bytes: &[u8]) -> String {
     result
 }
 
-fn tree_id(files: &BTreeMap<String, Arc<str>>, prefix: &str) -> String {
+pub(crate) fn visit_tree(
+    files: &BTreeMap<String, Arc<str>>,
+    prefix: &str,
+    visit: &mut impl FnMut(&str, Vec<u8>),
+) -> String {
     let mut entries = BTreeMap::new();
     for (path, content) in files {
         let Some(relative) = path.strip_prefix(prefix) else {
@@ -272,7 +424,7 @@ fn tree_id(files: &BTreeMap<String, Arc<str>>, prefix: &str) -> String {
         if let Some((directory, _rest)) = relative.split_once('/') {
             let key = format!("{directory}/");
             entries.entry(key).or_insert_with(|| {
-                let id = tree_id(files, &format!("{prefix}{directory}/"));
+                let id = visit_tree(files, &format!("{prefix}{directory}/"), visit);
                 ("40000", id)
             });
         } else {
@@ -292,7 +444,28 @@ fn tree_id(files: &BTreeMap<String, Arc<str>>, prefix: &str) -> String {
             );
         }
     }
-    hash("tree", &bytes)
+    let id = hash("tree", &bytes);
+    visit(&id, bytes);
+    id
+}
+
+/// Whether creating the branch `name` would make one branch's name a directory of another's, such
+/// as `refs/heads/a` beside `refs/heads/a/b`. Git stores refs as paths, so a clone of a repository
+/// that lists both fails.
+pub(crate) fn nests(refs: &BTreeMap<String, String>, name: &str) -> bool {
+    let under = |path: &str, directory: &str| {
+        path.strip_prefix(directory)
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    refs.keys()
+        .any(|other| under(other, name) || under(name, other))
+}
+
+/// The refusal of a branch that [`nests`].
+pub(crate) fn nested_branch() -> Response {
+    unsupported(
+        "A branch name that is a directory of another branch's name, or the reverse, is outside this Git scenario.",
+    )
 }
 
 pub(crate) fn branch(name: &str) -> bool {
@@ -317,7 +490,7 @@ pub(crate) fn object_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn path(path: &str) -> bool {
+pub(crate) fn path(path: &str) -> bool {
     path.starts_with('/')
         && path.len() <= 1024
         && !path.chars().any(char::is_control)

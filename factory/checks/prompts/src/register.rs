@@ -359,7 +359,8 @@ fn generated(
     Ok(written)
 }
 
-/// Writes `written` in the repository at `root` and commits those files.
+/// Writes `written` in the repository at `root` and commits those files. It runs no hook, because
+/// the repository's pre-commit hook builds its crates with the host's tools.
 fn commit(root: &Path, written: &[(String, String)], message: &str) -> Result<(), String> {
     for (file, content) in written {
         let path = root.join(file);
@@ -371,7 +372,18 @@ fn commit(root: &Path, written: &[(String, String)], message: &str) -> Result<()
     let mut add = vec!["add", "--"];
     add.extend(written.iter().map(|(file, _)| file.as_str()));
     late::git(root, &add)?;
-    late::git(root, &["commit", "--quiet", "--message", message]).map(|_| ())
+    late::git(
+        root,
+        &[
+            "-c",
+            "core.hooksPath=",
+            "commit",
+            "--quiet",
+            "--message",
+            message,
+        ],
+    )
+    .map(|_| ())
 }
 
 /// Why `names` can't be registered in the repository at `root`, at `base`: the working tree

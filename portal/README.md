@@ -55,6 +55,8 @@ What installed providers add to the portal lives in [`extensions`](extensions), 
 
 Each page that manages a service has its script in [`pages`](pages), such as `pages/directory.js`. The build bundles each one, with the shared request code in `pages/api.js`, into a single file of the same name in `dist`. `pages/api.js` sends every request with the method, path, headers, and body that the matching `azure-double` command sends, which [Portal actions and their commands](../docs/portal.md#portal-actions-and-their-commands) lists.
 
+A protocol that runs in the browser has its implementation in [`protocols`](protocols), one module each, which a page imports and the build bundles into that page's script. [`protocols/xdm.js`](protocols/xdm.js) implements XDM, the Azure DevOps extension SDK's `window.postMessage` protocol between an extension's frame and the page that hosts it, for `pages/devops.js`.
+
 ## Check accessibility
 
 The [development tasks page](../docs/xtask.md#cargo-xtask-ai-scan) describes `cargo xtask ai-scan`, its prerequisites, and its exit status. To scan a portal executable you already built, run `node ai-scan.mjs` from `portal` with `AZURE_DOUBLE` set to that executable.

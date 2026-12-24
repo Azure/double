@@ -14,8 +14,8 @@ use std::io::{self, Write};
 
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
-    Bytes, Call, Field, Kind, Manage, ManagementError, Operation, Output, Provider, Record, Reply,
-    Response, Route,
+    BODY_LIMIT, Bytes, Call, Field, Kind, Manage, ManagementError, Operation, Output, Provider,
+    Record, Reply, Response, Route,
 };
 use serde_json::{Map, Value};
 
@@ -35,11 +35,6 @@ const MOST: i64 = 200;
 
 /// How many messages a list call returns when it doesn't say.
 const DEFAULT: usize = 50;
-
-/// The largest request body the management API accepts, in bytes: 16 MiB. This repeats the
-/// server's limit, which this crate cannot reach; the real-API tests that import a document of
-/// exactly this size and one byte more keep the two in step.
-const BODY_LIMIT: usize = 16 * 1024 * 1024;
 
 /// The bytes that `{"document":` and `}` add around a document in an import request.
 const IMPORT_WRAPPER: usize = 13;
