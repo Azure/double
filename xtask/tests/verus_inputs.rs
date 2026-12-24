@@ -49,7 +49,12 @@ fn matches_each_listed_proof_to_its_opt_in_production_source_and_functions() {
     let pair = Scratch::pair("pair-inventory");
     // An opt-in that the list leaves out, and a listed proof that doesn't opt in.
     pair.rejects(PINS, SAMPLE_LIST, "", SAMPLE_PROOF);
-    pair.rejects(SAMPLE_PROOF, "verify = true", "verify = false", SAMPLE_PROOF);
+    pair.rejects(
+        SAMPLE_PROOF,
+        "verify = true",
+        "verify = false",
+        SAMPLE_PROOF,
+    );
     // A target in another package, a repeated target, and a root without targets.
     let functions = format!("functions = [\"{SAMPLE_TARGET}\"]");
     pair.rejects(
@@ -65,13 +70,28 @@ fn matches_each_listed_proof_to_its_opt_in_production_source_and_functions() {
         "more than once",
     );
     pair.rejects(PINS, &functions, "functions = []", "functions");
-    pair.rejects(PINS, "production = \"proof-sample\"", "production = \"azure-double-state\"", SAMPLE);
-    pair.rejects(PINS, "package = \"proof-sample-proof\"", "package = \"azure-double-state-proof\"", "more than once");
+    pair.rejects(
+        PINS,
+        "production = \"proof-sample\"",
+        "production = \"azure-double-state\"",
+        SAMPLE,
+    );
+    pair.rejects(
+        PINS,
+        "package = \"proof-sample-proof\"",
+        "package = \"azure-double-state-proof\"",
+        "more than once",
+    );
     pair.rejects(PINS, "\n[[proofs]]", "\n[[proof]]", "proofs");
 
     // A copy that the production crate never compiles can't stand in for its source.
     pair.write("crates/proof-sample/src/copy.rs", &pair.read(SAMPLE));
-    pair.write(PINS, &pair.read(PINS).replace("src/lib.rs\"\nfunctions", "src/copy.rs\"\nfunctions"));
+    pair.write(
+        PINS,
+        &pair
+            .read(PINS)
+            .replace("proof-sample/src/lib.rs", "proof-sample/src/copy.rs"),
+    );
     pair.rejects(
         SAMPLE_PROOF,
         "../src/lib.rs",
@@ -80,9 +100,24 @@ fn matches_each_listed_proof_to_its_opt_in_production_source_and_functions() {
     );
     // Declaring the module links the copy to the production crate, under the module's path.
     pair.write(SAMPLE, &format!("{}\nmod copy;\n", pair.read(SAMPLE)));
-    pair.rejects(SAMPLE_PROOF, "../src/lib.rs", "../src/copy.rs", "proof_sample::larger is not in crates/proof-sample/src/copy.rs");
-    pair.write(SAMPLE_PROOF, &pair.read(SAMPLE_PROOF).replace("../src/lib.rs", "../src/copy.rs"));
-    pair.write(PINS, &pair.read(PINS).replace(SAMPLE_TARGET, "proof_sample::copy::larger"));
+    pair.rejects(
+        SAMPLE_PROOF,
+        "../src/lib.rs",
+        "../src/copy.rs",
+        "proof_sample::larger is not in crates/proof-sample/src/copy.rs",
+    );
+    pair.write(
+        SAMPLE_PROOF,
+        &pair
+            .read(SAMPLE_PROOF)
+            .replace("../src/lib.rs", "../src/copy.rs"),
+    );
+    pair.write(
+        PINS,
+        &pair
+            .read(PINS)
+            .replace(SAMPLE_TARGET, "proof_sample::copy::larger"),
+    );
     let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");

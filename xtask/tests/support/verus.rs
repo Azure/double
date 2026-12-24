@@ -35,6 +35,9 @@ publish.workspace = true
 
 const SAMPLE_LIBRARY: &str = r#"//! Returns the larger of two numbers.
 
+#[cfg(feature = "verus")]
+use vstd::prelude::*;
+
 /// Returns the larger of `a` and `b`.
 #[cfg_attr(feature = "verus", vstd::prelude::verus_spec(result =>
     ensures

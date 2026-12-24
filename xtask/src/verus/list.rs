@@ -1,0 +1,360 @@
+//! The proof list in the pins file, the packages that opt in, and the production source each
+//! proof package builds.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+
+use serde_json::{Value, json};
+
+use super::{Inputs, PINS, Result, output};
+use crate::cargo;
+
+const KEYS: [&str; 5] = ["version", "x86-linux-sha256", "rust", "z3", "proofs"];
+const FIELDS: [&str; 5] = ["manifest", "package", "production", "source", "functions"];
+
+/// A proof package, the production package and source it builds, and the full paths of the
+/// executable functions it must verify.
+#[derive(Debug)]
+pub(super) struct Proof {
+    pub(super) manifest: String,
+    pub(super) package: String,
+    pub(super) production: String,
+    pub(super) source: String,
+    pub(super) functions: Vec<String>,
+}
+
+/// A listed function and the name Verus reports for it in the proof package.
+#[derive(Debug)]
+pub(super) struct Target {
+    pub(super) function: String,
+    pub(super) reported: String,
+}
+
+/// Reads the manifests, the pins and each proof's source and lockfile, and checks that the
+/// listed proof packages are exactly the ones that opt in.
+pub(super) fn read(root: &Path) -> Result<(Inputs, Vec<Proof>)> {
+    // The proof workspaces aren't members of the product workspace. Include new manifests in
+    // the working tree, but leave out dependency policy and lint fixtures.
+    let manifests = output(Command::new("git").current_dir(root).args([
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--",
+        "Cargo.toml",
+        "**/Cargo.toml",
+        ":!tests",
+    ]))?;
+    let mut inputs = Inputs::new();
+    let mut enabled = BTreeSet::new();
+    for path in manifests.split_terminator('\0') {
+        let text = read_file(root, path)?;
+        let manifest: Value =
+            toml::from_str(&text).map_err(|error| format!("cannot parse {path}: {error}"))?;
+        if manifest["package"]["metadata"]["verus"]["verify"] == true {
+            enabled.insert(path.to_owned());
+        }
+        inputs.insert(path.to_owned(), text);
+    }
+    for path in [PINS, "rust-toolchain.toml", "deny.toml"] {
+        inputs.insert(path.to_owned(), read_file(root, path)?);
+    }
+    let proofs = parse(&inputs[PINS])?;
+    for path in &enabled {
+        if !proofs.iter().any(|proof| &proof.manifest == path) {
+            return Err(format!(
+                "{path} sets package.metadata.verus.verify = true, but {PINS} doesn't list it"
+            )
+            .into());
+        }
+    }
+    for proof in &proofs {
+        if !enabled.contains(&proof.manifest) {
+            return Err(format!(
+                "{PINS} lists {}, so it must set package.metadata.verus.verify = true",
+                proof.manifest
+            )
+            .into());
+        }
+        let lock = Path::new(&proof.manifest).with_file_name("Cargo.lock");
+        for path in [proof.source.clone(), slash(&lock)] {
+            let text = read_file(root, &path)?;
+            inputs.insert(path, text);
+        }
+    }
+    Ok((inputs, proofs))
+}
+
+fn read_file(root: &Path, path: &str) -> Result<String> {
+    fs::read_to_string(root.join(path))
+        .map_err(|error| format!("cannot read {path}: {error}").into())
+}
+
+fn slash(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+fn parse(text: &str) -> Result<Vec<Proof>> {
+    let pins: Value =
+        toml::from_str(text).map_err(|error| format!("cannot parse {PINS}: {error}"))?;
+    let table = pins.as_object().ok_or("the pins must be a table")?;
+    if let Some(key) = table.keys().find(|key| !KEYS.contains(&key.as_str())) {
+        return Err(
+            format!("{PINS} has an unknown key {key}. List each proof in [[proofs]].").into(),
+        );
+    }
+    let entries = pins["proofs"]
+        .as_array()
+        .filter(|entries| !entries.is_empty())
+        .ok_or_else(|| format!("{PINS} must list at least one proof in [[proofs]]"))?;
+    let mut seen = BTreeSet::new();
+    let mut proofs = Vec::new();
+    for entry in entries {
+        let fields = entry
+            .as_object()
+            .ok_or_else(|| format!("each [[proofs]] in {PINS} must be a table"))?;
+        if let Some(key) = fields.keys().find(|key| !FIELDS.contains(&key.as_str())) {
+            return Err(format!("[[proofs]] in {PINS} has an unknown key {key}").into());
+        }
+        let field = |key: &str| {
+            entry[key]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| format!("each [[proofs]] in {PINS} must set {key}"))
+        };
+        let proof = Proof {
+            manifest: field("manifest")?,
+            package: field("package")?,
+            production: field("production")?,
+            source: field("source")?,
+            functions: entry["functions"]
+                .as_array()
+                .filter(|functions| !functions.is_empty())
+                .and_then(|functions| {
+                    functions
+                        .iter()
+                        .map(|f| f.as_str().filter(|f| !f.is_empty()).map(str::to_owned))
+                        .collect()
+                })
+                .ok_or_else(|| format!("each [[proofs]] in {PINS} must list its functions"))?,
+        };
+        for path in [&proof.manifest, &proof.source] {
+            if !Path::new(path)
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)))
+            {
+                return Err(format!("{path} in {PINS} must be relative to the repository").into());
+            }
+        }
+        if !proof.manifest.ends_with("/Cargo.toml") {
+            return Err(format!("{} in {PINS} must name a Cargo.toml", proof.manifest).into());
+        }
+        // A function belongs to one source, so listing each source once keeps functions apart.
+        let mut functions = BTreeSet::new();
+        let duplicate = [&proof.manifest, &proof.package, &proof.source]
+            .into_iter()
+            .find(|name| !seen.insert((*name).clone()))
+            .or_else(|| proof.functions.iter().find(|f| !functions.insert(*f)));
+        if let Some(name) = duplicate {
+            return Err(format!("{name} is listed more than once in {PINS}").into());
+        }
+        proofs.push(proof);
+    }
+    Ok(proofs)
+}
+
+/// Checks that the proof package builds the listed production source, and that the production
+/// package compiles that source as a module. Returns the name Verus reports for each listed
+/// function and the module files that link the source to the production library.
+pub(super) fn check(root: &Path, proof: &Proof) -> Result<(Vec<Target>, Inputs)> {
+    let source = fs::canonicalize(root.join(&proof.source))
+        .map_err(|error| format!("cannot resolve {}: {error}", proof.source))?;
+    let (name, built, features) = library(root, &proof.manifest, &proof.package)?;
+    if features["default"] != json!(["verus"]) || features["verus"] != json!(["dep:vstd"]) {
+        return Err(format!(
+            "{} must enable verus and its vstd dependency by default",
+            proof.manifest
+        )
+        .into());
+    }
+    if built != source {
+        return Err(format!(
+            "{} must build its library from {}",
+            proof.package, proof.source
+        )
+        .into());
+    }
+    let (production, from, _) = library(root, "Cargo.toml", &proof.production)?;
+    let (module, links) = modules(root, &from, &source)
+        .ok_or_else(|| format!("{} is not a module of {}", proof.source, proof.production))??;
+    let prefix = module
+        .into_iter()
+        .fold(production, |path, name| format!("{path}::{name}"));
+    let mut targets = Vec::new();
+    for function in &proof.functions {
+        let inner = function
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_prefix("::"))
+            .filter(|rest| !rest.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "{function} is not in {}, which {} verifies",
+                    proof.source, proof.package
+                )
+            })?;
+        targets.push(Target {
+            function: function.clone(),
+            reported: format!("{name}::{inner}"),
+        });
+    }
+    Ok((targets, links))
+}
+
+/// The library target's name, its canonical source file and the package's features.
+fn library(root: &Path, manifest: &str, name: &str) -> Result<(String, PathBuf, Value)> {
+    let metadata: Value = serde_json::from_str(&output(
+        Command::new(cargo())
+            .current_dir(root)
+            .args([
+                "metadata",
+                "--locked",
+                "--offline",
+                "--no-deps",
+                "--format-version=1",
+            ])
+            .args(["--manifest-path", manifest]),
+    )?)?;
+    let package = metadata["packages"]
+        .as_array()
+        .and_then(|packages| packages.iter().find(|package| package["name"] == name))
+        .ok_or_else(|| format!("{manifest} must include {name}"))?;
+    let target = package["targets"]
+        .as_array()
+        .and_then(|targets| {
+            targets
+                .iter()
+                .find(|target| target["kind"] == json!(["lib"]))
+        })
+        .ok_or_else(|| format!("{name} must have a library"))?;
+    let source = target["src_path"]
+        .as_str()
+        .map(fs::canonicalize)
+        .transpose()
+        .map_err(|error| format!("cannot resolve the library source for {name}: {error}"))?
+        .ok_or_else(|| format!("{name} must have a library source"))?;
+    let library = target["name"].as_str().ok_or("missing library name")?;
+    Ok((library.to_owned(), source, package["features"].clone()))
+}
+
+/// Follows `mod name;` declarations from the library root to `target`. Returns the module path
+/// and the files on the way, or `None` when no declaration reaches it. A module behind
+/// `cfg(test)` or a `path` attribute doesn't count.
+fn modules(root: &Path, from: &Path, target: &Path) -> Option<Result<(Vec<String>, Inputs)>> {
+    let mut file = from.to_path_buf();
+    let mut path = Vec::new();
+    let mut links = Inputs::new();
+    while file != target {
+        let text = match fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(error) => {
+                return Some(Err(
+                    format!("cannot read {}: {error}", file.display()).into()
+                ));
+            }
+        };
+        let relative = file.strip_prefix(root).ok()?;
+        let parent = file.parent()?;
+        let folder = if path.is_empty() || file.file_name()? == "mod.rs" {
+            parent.to_path_buf()
+        } else {
+            file.with_extension("")
+        };
+        links.insert(slash(relative), text.clone());
+        let (name, next) = declared(&text).into_iter().find_map(|name| {
+            let inner = folder.join(&name);
+            let flat = folder.join(format!("{name}.rs"));
+            if !target.starts_with(&inner) && target != flat {
+                return None;
+            }
+            let next = if flat.is_file() {
+                flat
+            } else {
+                inner.join("mod.rs")
+            };
+            Some((name, next))
+        })?;
+        path.push(name);
+        file = next;
+    }
+    Some(Ok((path, links)))
+}
+
+/// The names in `mod name;` declarations outside tests and without a `path` attribute.
+fn declared(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut attributes = String::new();
+    for line in text.lines().map(str::trim) {
+        if line.starts_with("#[") {
+            attributes.push_str(line);
+            continue;
+        }
+        let excluded = attributes.contains("cfg(test)") || attributes.contains("path");
+        attributes.clear();
+        let mut rest = line;
+        if let Some(after) = rest.strip_prefix("pub") {
+            rest = after.trim_start();
+            if rest.starts_with('(') {
+                rest = rest
+                    .split_once(')')
+                    .map_or("", |(_, after)| after.trim_start());
+            }
+        }
+        let name = rest
+            .strip_prefix("mod ")
+            .and_then(|rest| rest.trim().strip_suffix(';'))
+            .map(str::trim)
+            .filter(|name| name.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()));
+        if let Some(name) = name.filter(|_| !excluded) {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{declared, parse};
+
+    #[test]
+    fn finds_module_declarations_outside_tests() {
+        let text = "mod a;\npub mod b;\npub(crate) mod c;\n#[cfg(test)]\nmod tests;\n\
+                    #[path = \"x.rs\"]\nmod d;\nmod e {\n}\n// mod f;\n";
+        assert_eq!(declared(text), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn rejects_an_empty_or_ambiguous_proof_list() {
+        let entry = "[[proofs]]\nmanifest = \"a/Cargo.toml\"\npackage = \"a\"\nproduction = \"b\"\n\
+                     source = \"b/src/lib.rs\"\nfunctions = [\"b::f\"]\n";
+        assert_eq!(parse(entry).unwrap().len(), 1);
+        for bad in [
+            String::new(),
+            "proofs = []".to_owned(),
+            format!("{entry}{entry}"),
+            entry.replace("[\"b::f\"]", "[]"),
+            entry.replace("[\"b::f\"]", "[\"b::f\", \"b::f\"]"),
+            entry.replace("a/Cargo.toml", "../a/Cargo.toml"),
+            entry.replace("a/Cargo.toml", "/a/Cargo.toml"),
+            entry.replace("a/Cargo.toml", "a/Other.toml"),
+            entry.replace("package", "name"),
+            format!("{entry}extra = 1\n"),
+            format!("other = 1\n{entry}"),
+        ] {
+            parse(&bad).unwrap_err();
+        }
+    }
+}

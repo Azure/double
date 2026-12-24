@@ -1,4 +1,4 @@
-//! Verify the state store's production library in its separate proof workspace.
+//! Verify production libraries in their separate proof workspaces.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -10,14 +10,15 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::{cargo, content, deny, moment::Moment, run::Run, succeeded};
+use crate::{content, deny, moment::Moment, run::Run, succeeded};
+
+mod list;
+
+use list::{Proof, Target};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type Inputs = BTreeMap<String, String>;
 
-const PROOF: &str = "crates/azure-double-state/verus/Cargo.toml";
-const SOURCE: &str = "crates/azure-double-state/src/lib.rs";
-const DECISION: &str = "azure_double_state::Precondition::check";
 const PINS: &str = "xtask/ci/verus.toml";
 
 pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> Result<()> {
@@ -25,40 +26,80 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> Result<()> {
         return Err("Usage: cargo xtask verus".into());
     }
     let root = content::repository()?.canonicalize()?;
-    let before = inputs(&root)?;
-    check_library(&root, "Cargo.toml", "azure-double-state")?;
-    check_library(&root, PROOF, "azure-double-state-proof")?;
+    let (mut before, proofs) = list::read(&root)?;
+    let mut targets = Vec::new();
+    for proof in &proofs {
+        let (found, links) = list::check(&root, proof)?;
+        before.extend(links);
+        targets.push(found);
+    }
     let (worker, version) = tools(&before)?;
-    deny::check(&root, &root.join(PROOF))?;
+    for proof in &proofs {
+        deny::check(&root, &root.join(&proof.manifest))
+            .map_err(|error| format!("{}: {error}", describe(proof)))?;
+    }
 
+    // Roots share the run's fresh build folder, so the first one compiles and verifies vstd and
+    // the others reuse that build. No root reuses a result from an earlier run.
     let run = Run::at(&root)?;
-    let target = run.directory("verus")?;
+    let build = run.directory("verus")?;
     let start = Moment::now();
-    let result = output(
-        Command::new(worker)
-            .current_dir(&root)
-            .args(["verus", "verify", "--manifest-path", PROOF])
-            .args(["--locked", "--offline", "--check-toolchain", "--target-dir"])
-            .arg(&target)
-            .env("CARGO_BUILD_BUILD_DIR", &target)
-            .args(["--fwd-verus-args-to", "roots", "--"])
-            .args(["--no-cheating", "--output-json", "--time"]),
-    );
+    let mut roots = Vec::new();
+    let mut failures = Vec::new();
+    let mut dependency = false;
+    for (proof, targets) in proofs.iter().zip(&targets) {
+        let begun = Moment::now();
+        let result = output(
+            Command::new(&worker)
+                .current_dir(&root)
+                .args(["verus", "verify", "--manifest-path", &proof.manifest])
+                .args(["--locked", "--offline", "--check-toolchain", "--target-dir"])
+                .arg(&build)
+                .env("CARGO_BUILD_BUILD_DIR", &build)
+                .args(["--fwd-verus-args-to", "roots", "--"])
+                .args(["--no-cheating", "--output-json", "--time"]),
+        );
+        let duration = begun.elapsed();
+        match result.and_then(|stdout| report(&stdout, &version, targets)) {
+            Ok(root) => {
+                dependency |= root.dependency;
+                roots.push(json!({
+                    "package": proof.package, "manifest": proof.manifest,
+                    "source": proof.source, "verified": root.verified,
+                    "duration_ms": duration.as_millis(),
+                    "targets": targets.iter().map(|t| json!({
+                        "function": t.function, "mode": "exec", "success": true
+                    })).collect::<Vec<_>>(),
+                }));
+            }
+            Err(error) => failures.push(format!("{}: {error}", describe(proof))),
+        }
+    }
     let duration = start.elapsed();
     let cleanup = run.cleanup();
-    let verified = report(&result?, &version)?;
+    if !failures.is_empty() {
+        return Err(failures.join("\n").into());
+    }
     cleanup?;
-    if inputs(&root)? != before {
+    if !dependency {
+        return Err("no root verified vstd in this run's build folder".into());
+    }
+    if changed(&root, &before) {
         return Err(
             "The proof inputs changed during verification. Run cargo xtask verus again.".into(),
         );
     }
+    let verified: u64 = roots.iter().filter_map(|r| r["verified"].as_u64()).sum();
     let summary = json!({
-        "target": DECISION, "verus": version, "verified": verified,
-        "errors": 0, "duration_ms": duration.as_millis()
+        "verus": version, "verified": verified, "errors": 0,
+        "duration_ms": duration.as_millis(), "roots": roots
     });
     writeln!(io::stdout(), "{summary}")?;
     Ok(())
+}
+
+fn describe(proof: &Proof) -> String {
+    format!("{} ({})", proof.package, proof.manifest)
 }
 
 fn output(command: &mut Command) -> Result<String> {
@@ -70,90 +111,21 @@ fn output(command: &mut Command) -> Result<String> {
     succeeded(result, &tool)
 }
 
-// The proof workspace isn't a member of the product workspace. Include new manifests
-// in the working tree, but leave out dependency policy and lint fixtures.
-fn inputs(root: &Path) -> Result<Inputs> {
-    let manifests = output(Command::new("git").current_dir(root).args([
-        "ls-files",
-        "-z",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "--",
-        "Cargo.toml",
-        "**/Cargo.toml",
-        ":!tests",
-    ]))?;
-    let mut inputs = Inputs::new();
-    let mut enabled = Vec::new();
-    for path in manifests.split_terminator('\0').chain([
-        SOURCE,
-        "crates/azure-double-state/verus/Cargo.lock",
-        PINS,
-        "rust-toolchain.toml",
-        "deny.toml",
-    ]) {
-        let text = fs::read_to_string(root.join(path))
-            .map_err(|error| format!("cannot read {path}: {error}"))?;
-        if path.ends_with("Cargo.toml") {
-            let manifest: Value =
-                toml::from_str(&text).map_err(|error| format!("cannot parse {path}: {error}"))?;
-            if manifest["package"]["metadata"]["verus"]["verify"] == true {
-                enabled.push(path);
-            }
+/// Reads the inputs again, including the module files read after the first pass.
+fn changed(root: &Path, before: &Inputs) -> bool {
+    let Ok((mut after, _)) = list::read(root) else {
+        return true;
+    };
+    for path in before.keys() {
+        if !after.contains_key(path) {
+            match fs::read_to_string(root.join(path)) {
+                Ok(text) => after.insert(path.clone(), text),
+                Err(_) => return true,
+            };
         }
-        inputs.insert(path.to_owned(), text);
     }
-    if enabled != [PROOF] {
-        return Err(format!(
-            "expected package.metadata.verus.verify = true only in {PROOF}; found {enabled:?}"
-        )
-        .into());
-    }
-    Ok(inputs)
+    &after != before
 }
-
-fn check_library(root: &Path, manifest: &str, name: &str) -> Result<()> {
-    let metadata: Value = serde_json::from_str(&output(
-        Command::new(cargo())
-            .current_dir(root)
-            .args([
-                "metadata",
-                "--locked",
-                "--offline",
-                "--no-deps",
-                "--format-version=1",
-            ])
-            .args(["--manifest-path", manifest]),
-    )?)?;
-    let package = metadata["packages"]
-        .as_array()
-        .and_then(|packages| packages.iter().find(|package| package["name"] == name))
-        .ok_or_else(|| format!("{manifest} must include {name}"))?;
-    if manifest == PROOF
-        && (package["features"]["default"] != json!(["verus"])
-            || package["features"]["verus"] != json!(["dep:vstd"]))
-    {
-        return Err(format!("{PROOF} must enable verus and its vstd dependency by default").into());
-    }
-    let source = package["targets"]
-        .as_array()
-        .and_then(|targets| {
-            targets.iter().find(|target| {
-                target["kind"] == json!(["lib"]) && target["name"] == "azure_double_state"
-            })
-        })
-        .and_then(|target| target["src_path"].as_str());
-    let source = source
-        .map(fs::canonicalize)
-        .transpose()
-        .map_err(|error| format!("cannot resolve the library source for {name}: {error}"))?;
-    if source.as_deref() != Some(&root.join(SOURCE)) {
-        return Err(format!("{name} must build its library from {SOURCE}").into());
-    }
-    Ok(())
-}
-
 #[expect(
     clippy::disallowed_methods,
     reason = "the contributor selects the unpacked Verus release"
@@ -194,17 +166,30 @@ fn tools(inputs: &Inputs) -> Result<(PathBuf, String)> {
     Ok((solver.with_file_name("cargo-verus"), version.to_owned()))
 }
 
-fn report(stdout: &str, version: &str) -> Result<u64> {
+/// One root's result.
+#[derive(Debug)]
+struct Root {
+    /// Whether vstd was verified before the root, which happens once in each build folder.
+    dependency: bool,
+    verified: u64,
+}
+
+fn report(stdout: &str, version: &str, targets: &[Target]) -> Result<Root> {
     // Only vstd prints a text summary. The root must supply one complete JSON document.
-    let (summary, document) = stdout.split_once('\n').ok_or("missing Verus root result")?;
-    let dependency = summary
-        .trim_end()
-        .strip_prefix("verification results:: ")
-        .and_then(|s| s.strip_suffix(" verified, 0 errors"))
-        .and_then(|n| n.parse::<u64>().ok());
-    if dependency.is_none_or(|n| n == 0) {
-        return Err(format!("invalid vstd verification summary: {summary}").into());
-    }
+    let (dependency, document) = match stdout.strip_prefix("verification results:: ") {
+        Some(rest) => {
+            let (summary, document) = rest.split_once('\n').ok_or("missing Verus root result")?;
+            let count = summary
+                .trim_end()
+                .strip_suffix(" verified, 0 errors")
+                .and_then(|n| n.parse::<u64>().ok());
+            if count.is_none_or(|n| n == 0) {
+                return Err(format!("invalid vstd verification summary: {summary}").into());
+            }
+            (true, document)
+        }
+        None => (false, stdout),
+    };
     let data: Value = serde_json::from_str(document)
         .map_err(|error| format!("invalid Verus root result: {error}"))?;
     let results = &data["verification-results"];
@@ -227,20 +212,37 @@ fn report(stdout: &str, version: &str) -> Result<u64> {
     let modules = data["times-ms"]["smt"]["smt-run-module-times"]
         .as_array()
         .ok_or("missing Verus module times")?;
-    let mut decisions = Vec::new();
+    let mut functions = Vec::new();
     for module in modules {
-        let functions = module["function-breakdown"]
-            .as_array()
-            .ok_or("missing Verus function breakdown")?;
-        decisions.extend(functions.iter().filter(|f| f["function"] == DECISION));
+        functions.extend(
+            module["function-breakdown"]
+                .as_array()
+                .ok_or("missing Verus function breakdown")?,
+        );
     }
-    if !matches!(decisions.as_slice(), [f] if f["mode:"] == "exec" && f["success"] == true) {
-        return Err(format!(
-            "Verus verified {verified} functions. Expected one successful result for {DECISION} in exec mode."
-        )
-        .into());
+    for target in targets {
+        let found: Vec<_> = functions
+            .iter()
+            .filter(|f| f["function"] == target.reported.as_str())
+            .collect();
+        if !matches!(found.as_slice(), [f] if f["mode:"] == "exec" && f["success"] == true) {
+            let reported = if target.reported == target.function {
+                String::new()
+            } else {
+                format!(", reported as {}", target.reported)
+            };
+            return Err(format!(
+                "Verus verified {verified} functions. Expected one successful result for {} in exec mode{reported}, found {}.",
+                target.function,
+                found.len()
+            )
+            .into());
+        }
     }
-    Ok(verified)
+    Ok(Root {
+        dependency,
+        verified,
+    })
 }
 
 #[cfg(test)]

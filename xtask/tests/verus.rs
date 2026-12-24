@@ -26,7 +26,10 @@ fn pins(pilot: &Scratch) -> toml::Table {
 }
 
 fn version(pilot: &Scratch) -> String {
-    pins(pilot)["version"].as_str().unwrap().to_owned()
+    pins(pilot)["version"]
+        .as_str()
+        .expect("a pinned version")
+        .to_owned()
 }
 
 fn verified(output: Output) -> Value {
@@ -57,10 +60,13 @@ fn targets(result: &Value) -> Vec<(String, Vec<String>)> {
                 .map(|target| {
                     assert_eq!(target["mode"], "exec", "{target}");
                     assert_eq!(target["success"], true, "{target}");
-                    target["function"].as_str().unwrap().to_owned()
+                    target["function"].as_str().expect("a function").to_owned()
                 })
                 .collect();
-            (root["package"].as_str().unwrap().to_owned(), functions)
+            (
+                root["package"].as_str().expect("a package").to_owned(),
+                functions,
+            )
         })
         .collect()
 }
@@ -146,7 +152,7 @@ fn worker(report: &str) -> Scratch {
     let tools = Scratch::new("xtask-verus", "worker");
     let solver = PathBuf::from(std::env::var_os("VERUS_Z3_PATH").expect("set VERUS_Z3_PATH"));
     for tool in ["z3", "verus"] {
-        symlink(solver.with_file_name(tool), tools.path(tool)).unwrap();
+        symlink(solver.with_file_name(tool), tools.path(tool)).expect("link the Verus tools");
     }
     let build = Command::new("rustc")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/verus_worker.rs"))
@@ -154,7 +160,7 @@ fn worker(report: &str) -> Scratch {
         .arg(tools.path("cargo-verus"))
         .env("DOUBLE_TEST_VERUS_REPORT", report)
         .output()
-        .unwrap();
+        .expect("run rustc");
     assert!(
         build.status.success(),
         "{}",
@@ -246,7 +252,10 @@ fn verus_requires_one_result_for_each_target_in_its_own_root() {
     for (state, sample) in [
         (&[DECISION][..], &["proof_sample::smaller"][..]),
         (&[DECISION][..], &[SAMPLE_TARGET, SAMPLE_TARGET][..]),
-        (&[DECISION, SAMPLE_TARGET][..], &["proof_sample::smaller"][..]),
+        (
+            &[DECISION, SAMPLE_TARGET][..],
+            &["proof_sample::smaller"][..],
+        ),
         (&[DECISION][..], &[DECISION][..]),
     ] {
         let stderr = rejected(&check(state, sample, None), &failure);
@@ -257,6 +266,9 @@ fn verus_requires_one_result_for_each_target_in_its_own_root() {
     let source = pair.path(SAMPLE);
     let before = fs::read(&source).unwrap();
     let output = check(&[DECISION], &[SAMPLE_TARGET], Some(&source));
-    assert!(fs::read(&source).unwrap() != before, "the worker did not edit the sample");
+    assert!(
+        fs::read(&source).unwrap() != before,
+        "the worker did not edit the sample"
+    );
     rejected(&output, "The proof inputs changed during verification.");
 }
