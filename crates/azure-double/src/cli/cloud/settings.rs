@@ -46,18 +46,36 @@ const NO_CREATED_VAULTS: &str = "Vault host suffix: none. The Key Vault listener
      configured vault under this layout, so creating a vault through Resource Manager isn't \
      available. Give Key Vault a port of its own, or the wildcard origin *.vault.<suffix>.";
 
-const SDK_GAP: &str = "Gap: the Azure Identity credential reads the authority from \
-     AZURE_AUTHORITY_HOST, and before it signs in at an authority it doesn't know, it asks \
-     Microsoft's public cloud about it (instance discovery). With no network, that request \
-     fails. The credential signs in only if the application's code turns instance discovery \
-     off, which also turns off authority validation, and Azure Double doesn't ask for that \
-     code. See docs/services/entra/README.md, Differences from Azure.";
+const SDK_GAP: &str = "Gap: the Azure Identity credential can't validate Azure Double's \
+     authority. It reads the authority from AZURE_AUTHORITY_HOST, and before it signs in at an \
+     authority it doesn't know, it asks Microsoft's public cloud about it (instance discovery). \
+     Microsoft's public cloud doesn't know Azure Double's authority, so the credential refuses \
+     to sign in, and when that request fails, as with no network, it refuses too. See \
+     docs/services/entra/README.md, Differences from Azure.";
 
-/// One SDK's snippet: its key in the JSON, its heading, and its code.
+/// The .NET snippet's gap. Azure.Identity 1.21.0 depends on MSAL.NET 4.83.1, as [its
+/// dependencies] list. MSAL.NET refuses an authority that instance discovery answers is unknown,
+/// and goes on without validating the authority when the request fails, as its
+/// [`FetchNetworkMetadataOrFallbackAsync`] shows.
+///
+/// [its dependencies]: https://www.nuget.org/packages/Azure.Identity/1.21.0#dependencies-body-tab
+/// [`FetchNetworkMetadataOrFallbackAsync`]: https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/4.83.1/src/client/Microsoft.Identity.Client/Instance/Discovery/InstanceDiscoveryManager.cs#L186-L215
+const DOTNET_GAP: &str = "Gap: Azure.ResourceManager takes the Resource Manager address and \
+     audience only in code, through ArmEnvironment, as above. The Azure Identity credential \
+     can't validate Azure Double's authority. It reads the authority from AZURE_AUTHORITY_HOST, \
+     and before it signs in at an authority it doesn't know, it asks Microsoft's public cloud \
+     about it (instance discovery). Microsoft's public cloud answers that it doesn't know Azure \
+     Double's authority, so the credential refuses to sign in. When that request fails instead, \
+     as with no network, Azure.Identity 1.21.0 goes on without validating the authority, and \
+     Azure Double doesn't support a sign-in made that way. See docs/services/entra/README.md, \
+     Differences from Azure.";
+
+/// One SDK's snippet: its key in the JSON, its heading, its code, and the gap its credential has.
 struct Snippet {
     key: &'static str,
     heading: &'static str,
     code: String,
+    gap: &'static str,
 }
 
 /// Runs `cloud settings`.
@@ -184,6 +202,7 @@ impl Settings<'_> {
                      var client = new ArmClient(new DefaultAzureCredential(), default, \
                      new ArmClientOptions {{ Environment = environment }});"
                 ),
+                gap: DOTNET_GAP,
             },
             Snippet {
                 key: "python",
@@ -193,6 +212,7 @@ impl Settings<'_> {
                      base_url=\"{resource_manager}\",\n    \
                      credential_scopes=[\"{scope}\"],\n)"
                 ),
+                gap: SDK_GAP,
             },
             Snippet {
                 key: "javascript",
@@ -202,6 +222,7 @@ impl Settings<'_> {
                      endpoint: \"{resource_manager}\",\n  \
                      credentialScopes: [\"{scope}\"],\n}});"
                 ),
+                gap: SDK_GAP,
             },
         ]
     }
@@ -233,7 +254,7 @@ impl Settings<'_> {
         for snippet in self.snippets() {
             clients.insert(
                 snippet.key.to_owned(),
-                json!({ "snippet": snippet.code, "gap": SDK_GAP }),
+                json!({ "snippet": snippet.code, "gap": snippet.gap }),
             );
         }
         json!({
@@ -305,7 +326,7 @@ impl Settings<'_> {
         for snippet in self.snippets() {
             section(
                 &format!("{}:", snippet.heading),
-                &[snippet.code, SDK_GAP.to_owned()],
+                &[snippet.code, snippet.gap.to_owned()],
             );
         }
         text
