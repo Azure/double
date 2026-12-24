@@ -1,5 +1,6 @@
 //! Looks for each piece of a run's evidence in a pull request description, and checks that each
-//! action's commit is one the pull request or its stack adds, or was replaced by one that is.
+//! action's commit is one the pull request, its stack, or another pull request of the run adds or
+//! has landed, or was replaced by one that is.
 
 use crate::git;
 use factory_runner::evidence::{Action, Evidence, NO_ACTIONS};
@@ -31,12 +32,36 @@ pub(crate) struct Stack {
     pub(crate) trunk: (String, String),
 }
 
-/// What the check found: what's missing, and each action whose commit is in another layer of
-/// the stack.
+/// Another pull request that delivers part of the same run, outside this one's stack. While it's
+/// open, its commits are those `head` contains and the trunk, or the base without a stack,
+/// doesn't. Once it has landed, `landed` holds its base and what the trunk has of it, and its
+/// commits are those `head` contains and that base doesn't. Named as in [`Range`].
+#[derive(Debug)]
+pub(crate) struct Other {
+    pub(crate) head: (String, String),
+    pub(crate) landed: Option<Landed>,
+}
+
+/// What the trunk, or the base without a stack, has of the other pull request after it landed.
+#[derive(Debug)]
+pub(crate) struct Landed {
+    /// The commit the other pull request's base pointed to when it landed, as given and resolved.
+    pub(crate) base: (String, String),
+    /// The last commit `base` shares with the other head, from which its changes are counted.
+    pub(crate) fork_point: String,
+    /// The patch IDs of the commits the trunk has and `fork_point` doesn't.
+    pub(crate) patches: Vec<String>,
+    /// Whether one of those is the whole other pull request in one commit, as a squash lands it.
+    pub(crate) squashed: bool,
+}
+
+/// What the check found: what's missing, each action whose commit is in another layer of the
+/// stack, and each whose commit is in the other pull request.
 #[derive(Debug, Default)]
 pub(crate) struct Findings {
     pub(crate) problems: Vec<Problem>,
     pub(crate) other_layers: Vec<Problem>,
+    pub(crate) other_pull_request: Vec<Problem>,
     /// Commits outside the pull request and its stack that pass because later actions replaced
     /// them.
     pub(crate) replaced: Vec<Problem>,
@@ -48,6 +73,8 @@ enum Place {
     PullRequest,
     /// In the stack and not in the pull request, with why.
     OtherLayer(String),
+    /// In the other pull request and not in this one or its stack, with why.
+    OtherPullRequest(String),
     /// Where the check can't accept it, with why.
     Outside(String),
 }
@@ -58,6 +85,7 @@ pub(crate) fn problems(
     body: &str,
     range: &Range,
     stack: Option<&Stack>,
+    other: Option<&Other>,
 ) -> Result<Findings, String> {
     let mut problems = Vec::new();
     let mut problem = |kind, subject: &str, message| {
@@ -126,7 +154,7 @@ pub(crate) fn problems(
             );
         }
     }
-    let mut findings = actions(evidence, section, range, stack)?;
+    let mut findings = actions(evidence, section, range, stack, other)?;
     problems.append(&mut findings.problems);
     findings.problems = problems;
     Ok(findings)
@@ -138,6 +166,7 @@ fn actions(
     section: &str,
     range: &Range,
     stack: Option<&Stack>,
+    other: Option<&Other>,
 ) -> Result<Findings, String> {
     let mut findings = Findings::default();
     let run = &evidence.run;
@@ -158,7 +187,7 @@ fn actions(
     let places = evidence
         .actions
         .iter()
-        .map(|action| place(&action.commit, range, stack))
+        .map(|action| place(&action.commit, range, stack, other))
         .collect::<Result<Vec<_>, _>>()?;
     let passing = passing(&evidence.actions, &places);
     for (number, message) in misplaced(section, &items, "action", "was taken", run)
@@ -183,6 +212,9 @@ fn actions(
             Place::OtherLayer(why) => findings
                 .other_layers
                 .push(found(format!("is in another layer of the stack: {why}"))),
+            Place::OtherPullRequest(why) => findings
+                .other_pull_request
+                .push(found(format!("is in the other pull request: {why}"))),
             Place::Outside(why) if passing[number] => findings.replaced.push(found(format!(
                 "{why}. Replaced by {}.",
                 named(&evidence.actions[number].replacements)
@@ -249,8 +281,14 @@ fn misplaced(
         .collect()
 }
 
-/// Where `commit` is, in the pull request's `range` or else in its `stack`.
-fn place(commit: &str, range: &Range, stack: Option<&Stack>) -> Result<Place, String> {
+/// Where `commit` is, in the pull request's `range`, else in its `stack`, else in the `other`
+/// pull request.
+fn place(
+    commit: &str,
+    range: &Range,
+    stack: Option<&Stack>,
+    other: Option<&Other>,
+) -> Result<Place, String> {
     let ((base, base_id), (head, head_id)) = (&range.base, &range.head);
     if !git::exists(commit)? {
         return Ok(Place::Outside(
@@ -264,22 +302,74 @@ fn place(commit: &str, range: &Range, stack: Option<&Stack>) -> Result<Place, St
     } else {
         return Ok(Place::PullRequest);
     };
-    let Some(Stack {
-        head: (stack_head, stack_head_id),
-        trunk: (trunk, trunk_id),
-    }) = stack
-    else {
-        return Ok(Place::Outside(format!("isn't in the pull request: {why}")));
+    let (outside, (trunk, trunk_id)) = match stack {
+        Some(Stack {
+            head: (stack_head, stack_head_id),
+            trunk,
+        }) => {
+            if git::contains(stack_head_id, commit)? && !git::contains(&trunk.1, commit)? {
+                return Ok(Place::OtherLayer(why));
+            }
+            (
+                format!(
+                    "isn't in the pull request: {why}. It isn't in the rest of the stack either, between trunk `{}` and stack head `{stack_head}`",
+                    trunk.0
+                ),
+                trunk,
+            )
+        }
+        None => (format!("isn't in the pull request: {why}"), &range.base),
     };
-    Ok(
-        if git::contains(stack_head_id, commit)? && !git::contains(trunk_id, commit)? {
-            Place::OtherLayer(why)
-        } else {
-            Place::Outside(format!(
-                "isn't in the pull request: {why}. It isn't in the rest of the stack either, between trunk `{trunk}` and stack head `{stack_head}`"
-            ))
-        },
-    )
+    let Some(Other {
+        head: (other, other_id),
+        landed,
+    }) = other
+    else {
+        return Ok(Place::Outside(outside));
+    };
+    let Some(landed) = landed else {
+        return Ok(
+            if git::contains(other_id, commit)? && !git::contains(trunk_id, commit)? {
+                Place::OtherPullRequest(why)
+            } else {
+                Place::Outside(format!(
+                    "{outside}. It isn't in the other pull request either, between `{trunk}` and its head `{other}`"
+                ))
+            },
+        );
+    };
+    let other_base = &landed.base.0;
+    if !git::contains(other_id, commit)? || git::contains(&landed.fork_point, commit)? {
+        return Ok(Place::Outside(format!(
+            "{outside}. It isn't in the other pull request either, between its base `{other_base}` and its head `{other}`"
+        )));
+    }
+    let arrived = if git::contains(trunk_id, commit)? {
+        Some("as this commit")
+    } else if git::patch_ids(&[
+        "show",
+        "--no-color",
+        "--no-ext-diff",
+        "--pretty=medium",
+        commit,
+    ])?
+    .iter()
+    .any(|id| landed.patches.contains(id))
+    {
+        Some("as a commit with the same changes")
+    } else if landed.squashed {
+        Some("in one commit with all of the other pull request's changes")
+    } else {
+        None
+    };
+    Ok(match arrived {
+        Some(how) => Place::OtherPullRequest(format!(
+            "{why}. The other pull request landed it on `{trunk}` {how}"
+        )),
+        None => Place::Outside(format!(
+            "{outside}. It's in the other pull request, between its base `{other_base}` and its head `{other}`, but `{trunk}` doesn't have it: not this commit, not one with the same changes, and not the whole other pull request in one commit"
+        )),
+    })
 }
 
 /// The part of `body` under the heading `heading`, or `None` when no heading is that line.
