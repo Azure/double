@@ -560,7 +560,15 @@ fn client_scope(
         if !clients.contains(&(text(client, "name"), text(client, "version"))) {
             defects.push(defect(
                 "client-unpinned",
-                format!("{id}: case.client must name a released client the scope pins"),
+                format!(
+                    "{id}: case.client must name a released client the scope pins, with its \
+                     package as name, one of: {}",
+                    clients
+                        .iter()
+                        .map(|(name, version)| format!("{name} {version}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
             ));
         }
     }

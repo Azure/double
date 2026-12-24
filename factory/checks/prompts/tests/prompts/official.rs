@@ -502,8 +502,11 @@ pub(crate) fn client_view_tells_defects_from_limitations() {
         .names("test-client-view: operation-uncovered: DeleteKeyValue");
     let mut unpinned = fixture(step);
     unpinned["scenarios"][0]["case"]["client"]["version"] = json!("1.6.0");
-    check(&tree, step, &unpinned, &[])
-        .names("test-client-view: client-unpinned: appconfig-set-get");
+    check(&tree, step, &unpinned, &[]).names(
+        "test-client-view: client-unpinned: appconfig-set-get: case.client must name a \
+             released client the scope pins, with its package as name, one of: azure-appconfiguration \
+             1.7.1",
+    );
     let mut optional = fixture("files/test-client-view-entra-decided");
     optional["limitations"][0]["required"] = json!(false);
     check(&tree, step, &optional, &[])
