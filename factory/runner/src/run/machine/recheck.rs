@@ -5,13 +5,11 @@ use super::{
     calls::{beside, caller},
     pins::Started,
     process::{checked, limit, locate},
+    reask::status,
 };
-use crate::{
-    run::{
-        digest,
-        record::{Change, Check, Recheck, Repair, Revalidated, Status},
-    },
-    schema::workflow::BLOCKED,
+use crate::run::{
+    digest,
+    record::{Change, Check, Recheck, Repair, Revalidated, Status},
 };
 use std::{collections::BTreeSet, fs};
 
@@ -83,13 +81,11 @@ impl Run {
                     ));
                 }
             };
+            let status = status(&ended);
             let failure = checked(&step.id, &argv, ended).1;
-            let next = failure.as_ref().map(|_| {
-                step.transitions.failure.as_deref().map_or_else(
-                    || BLOCKED.to_owned(),
-                    |failure| beside(&result.step, failure),
-                )
-            });
+            let next = failure
+                .as_ref()
+                .map(|_| beside(&result.step, step.transitions.failed(status)));
             steps.push(Recheck {
                 step: result.step.clone(),
                 attempt: result.attempt,

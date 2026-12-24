@@ -1284,7 +1284,22 @@ fn transitions(
         Some(COMPLETE) => findings.push("a failure transition cannot complete the workflow".into()),
         Some(_) => {}
     }
-    let targets = rules.success.iter().chain(&rules.failure);
+    match rules.output_failure.as_deref() {
+        Some(COMPLETE) => {
+            findings.push("an output failure transition cannot complete the workflow".into());
+        }
+        Some(to) if to != step.id && to != BLOCKED => findings.push(format!(
+            "an output failure transition returns to its own step `{}` or to `{BLOCKED}`, not \
+             `{to}`",
+            step.id
+        )),
+        _ => {}
+    }
+    let targets = rules
+        .success
+        .iter()
+        .chain(&rules.failure)
+        .chain(&rules.output_failure);
     for to in targets.chain(rules.branches.iter().map(|branch| &branch.to)) {
         if !target(workflow, to) {
             findings.push(format!("transition to unknown step `{to}`"));
@@ -1548,6 +1563,7 @@ fn edges(step: &Step) -> impl Iterator<Item = (&str, bool)> {
     success
         .map(|to| (to.as_str(), true))
         .chain(rules.failure.iter().map(|to| (to.as_str(), false)))
+        .chain(rules.output_failure.iter().map(|to| (to.as_str(), false)))
 }
 
 /// A route skips a check exactly when it can reach `complete` without using an edge

@@ -10,8 +10,9 @@ use std::{
 
 impl Run {
     /// The repair tasks addressed to step `id` on `inputs`, oldest first: those from its own
-    /// failed attempts, and those from each step whose failure transition leads to it. A task
-    /// counts only while it is about the work `id` is asked to redo; see `current`.
+    /// failed attempts, and those from each step whose failure transition leads to it, unless
+    /// that failure returned to the failing step itself. A task counts only while it is about
+    /// the work `id` is asked to redo; see `current`.
     fn repairs_for(&self, id: &str, inputs: &BTreeMap<String, String>) -> Vec<&Repair> {
         self.record
             .repairs
@@ -24,10 +25,22 @@ impl Run {
                             .failure
                             .as_deref()
                             .is_some_and(|failure| beside(&repair.step, failure) == id)
-                    }))
+                    }) && !self.repaired_itself(repair))
                     && self.current(repair, id, inputs)
             })
             .collect()
+    }
+
+    /// Whether the failure that recorded `repair` returned to the step that failed, as an
+    /// `output_failure` transition does.
+    fn repaired_itself(&self, repair: &Repair) -> bool {
+        self.record.results.iter().any(|result| {
+            !result.passed
+                && result.step == repair.step
+                && result.attempt == repair.attempt
+                && result.inputs == repair.inputs
+                && result.next == repair.step
+        })
     }
 
     /// Whether `repair` is about step `id`'s work on `inputs`. A step's own tasks count only on

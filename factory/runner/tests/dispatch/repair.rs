@@ -933,3 +933,71 @@ pub(crate) fn interrupted_answer_is_not_asked_again() {
         [true, false, false]
     );
 }
+
+/// A plan step and a build step whose check exits 4 for an output that is wrong only in itself,
+/// which returns to the build, and whose other failures send the work back to the plan.
+const OWN: &str = r#"
+name: flow
+inputs: [scope]
+required_checks: [scenarios]
+start: plan
+steps:
+  - id: plan
+    kind: agent
+    agent: Sage
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, diff, --no-index, --quiet, plan.json, "{output}"]
+    transitions: { success: build, failure: plan }
+    limits: { attempts: 2, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: build
+    kind: agent
+    agent: Rowan
+    inputs: [plan]
+    output_schema: result.schema.json
+    validation: [listed, listed, build.json, "{output}"]
+    checks: [scenarios]
+    transitions: { success: complete, failure: plan, output_failure: build }
+    limits: { attempts: 3, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// A failure that returned to the failing step through `output_failure` is that step's repair
+/// alone: when the step later fails in a way that sends the work back to the step before it,
+/// that step's repair lists only the later failure, not the one the failing step repaired itself.
+pub(crate) fn own_output_repair_stays_with_its_step() {
+    let scratch = listed_in("own-output", OWN);
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 1 }, { "output": PLAN, "spent": 1 }],
+        "build": [
+            { "output": "{\"own\": true, \"build\": 1}\n", "spent": 1 },
+            { "output": "{\"wrong\": 1}\n", "spent": 1 },
+            { "output": BUILD, "spent": 1 },
+        ],
+    }));
+    let out = scratch.start("own-output", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["plan", "build", "build", "plan", "build"]
+    );
+    let orders = scratch.dispatches();
+    let own = &orders[2]["repairs"];
+    assert_eq!(own.as_array().unwrap().len(), 1, "{own}");
+    assert!(
+        own[0]["actual"]
+            .as_str()
+            .unwrap()
+            .contains("exited with status 4"),
+        "{own}"
+    );
+    let plan = &orders[3]["repairs"];
+    let attempts: Vec<(&Value, &Value)> = plan
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|repair| (&repair["step"], &repair["attempt"]))
+        .collect();
+    assert_eq!(attempts, [(&json!("build"), &json!(2))], "{plan}");
+}

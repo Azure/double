@@ -439,3 +439,31 @@ pub(crate) fn sha256(file: &Path) -> String {
     assert_eq!(digest.len(), 64, "{said}");
     digest.to_lowercase()
 }
+
+/// A check that now fails with exit status 4, finding only defects in the step's own output,
+/// sends the step back to itself through `output_failure`; any other failure takes `failure`.
+pub(crate) fn revalidate_returns_an_own_output_failure_to_its_step() {
+    let workflow = JUDGED.replace(
+        "transitions: { success: record, failure: build }",
+        "transitions: { success: record, failure: plan, output_failure: build }",
+    );
+    assert_ne!(workflow, JUDGED);
+    for (rejected, next) in [("build.json\nown", "build"), ("build.json", "plan")] {
+        let run = if next == "build" {
+            "recheck-own"
+        } else {
+            "recheck-other"
+        };
+        let scratch = completed_with(run, &workflow);
+        reject(&scratch, Some(rejected));
+        let out = scratch.invoke(run, "revalidate", &[]);
+        assert_eq!(
+            out.status.code(),
+            Some(SENT_TO_REPAIR),
+            "{}",
+            text(&out.stderr)
+        );
+        let after = scratch.status(run);
+        assert_eq!(entry(&after)["steps"][1]["next"], next, "{rejected:?}");
+    }
+}
