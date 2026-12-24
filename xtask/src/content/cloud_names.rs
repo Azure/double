@@ -78,39 +78,6 @@ pub(super) fn check(
     let mut findings = Vec::new();
     let mut declarations = Vec::new();
     let (roots, mut untold) = targets(sources, outside, manifests);
-    // A root outside `src`, such as a build script, and each module file outside `src` that its
-    // production declarations may load, declare modules that production builds compile.
-    let mut queue: Vec<&str> = roots
-        .iter()
-        .filter_map(|root| outside.get_key_value(root))
-        .map(|(path, _)| path.as_str())
-        .collect();
-    let mut followed: BTreeSet<&str> = queue.iter().copied().collect();
-    while let Some(path) = queue.pop() {
-        let Ok(tokens) = TokenStream::from_str(&outside[path]) else {
-            untold.insert(crate_of(path).to_owned());
-            continue;
-        };
-        let mut found = Vec::new();
-        walk(tokens, &mut |item| {
-            if let Item::Module(module) = item {
-                found.push(module);
-            }
-        });
-        for module in found {
-            if module.build != Build::Test {
-                let loaded = loads(path, &module, roots.contains(path), true);
-                for file in loaded.iter().flat_map(|loaded| &loaded.files) {
-                    if let Some((file, _)) = outside.get_key_value(file)
-                        && followed.insert(file)
-                    {
-                        queue.push(file);
-                    }
-                }
-            }
-            declarations.push((path, module));
-        }
-    }
     for (path, text) in sources {
         let tokens = match TokenStream::from_str(text) {
             Ok(tokens) => tokens,
@@ -128,9 +95,60 @@ pub(super) fn check(
             Item::Module(module) => declarations.push((path.as_str(), module)),
         });
     }
+    // Production modules can leave `src` and come back, so the rule follows each declaration
+    // outside a test-only item, from every file under `src` and every root outside it, into each
+    // file outside `src` it may load, and reads that file's declarations in turn.
+    let mut queue: Vec<&str> = roots
+        .iter()
+        .filter_map(|root| outside.get_key_value(root))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    let mut followed: BTreeSet<&str> = queue.iter().copied().collect();
+    for (path, module) in &declarations {
+        follow(outside, &roots, path, module, &mut followed, &mut queue);
+    }
+    while let Some(path) = queue.pop() {
+        let Ok(tokens) = TokenStream::from_str(&outside[path]) else {
+            untold.insert(crate_of(path).to_owned());
+            continue;
+        };
+        let mut found = Vec::new();
+        walk(tokens, &mut |item| {
+            if let Item::Module(module) = item {
+                found.push(module);
+            }
+        });
+        for module in found {
+            follow(outside, &roots, path, &module, &mut followed, &mut queue);
+            declarations.push((path, module));
+        }
+    }
     let test = test_files(sources, &roots, &untold, &declarations);
     findings.retain(|finding| !test.contains(&finding.path));
     findings
+}
+
+/// Queues each file in `outside` that `module`, declared in `from` outside a test-only item, may
+/// load and that the rule hasn't followed yet.
+fn follow<'a>(
+    outside: &'a BTreeMap<String, String>,
+    roots: &BTreeSet<String>,
+    from: &str,
+    module: &Module,
+    followed: &mut BTreeSet<&'a str>,
+    queue: &mut Vec<&'a str>,
+) {
+    if module.build == Build::Test {
+        return;
+    }
+    let loaded = loads(from, module, roots.contains(from), true);
+    for file in loaded.iter().flat_map(|loaded| &loaded.files) {
+        if let Some((file, _)) = outside.get_key_value(file)
+            && followed.insert(file)
+        {
+            queue.push(file);
+        }
+    }
 }
 
 /// The files a declaration may load, as the compiler finds them.
