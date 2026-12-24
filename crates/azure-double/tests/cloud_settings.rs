@@ -369,8 +369,9 @@ fn assert_command_shapes(settings: &Value) {
     assert!(powershell.iter().all(Value::is_string), "{settings}");
 }
 
-/// Each SDK snippet names the instance and the public audience, and states the instance-discovery
-/// gap.
+/// Each SDK snippet names the instance and the public audience, and its gap says that the
+/// credential can't validate Azure Double's authority and refuses to sign in. The .NET gap also
+/// says that a sign-in without that validation, when the request fails, isn't supported.
 fn assert_sdks(settings: &Value, resource_manager: &str) {
     let scope = "https://management.core.windows.net/.default";
     for sdk in ["dotnet", "python", "javascript"] {
@@ -382,8 +383,24 @@ fn assert_sdks(settings: &Value, resource_manager: &str) {
             "{sdk}: {snippet}"
         );
         let gap = entry["gap"].as_str().expect("a gap");
-        assert!(gap.contains("instance discovery"), "{sdk}: {gap}");
+        for said in [
+            "can't validate Azure Double's authority",
+            "instance discovery",
+            "refuses to sign in",
+        ] {
+            assert!(gap.contains(said), "{sdk}: {gap}");
+        }
     }
+    let dotnet = settings["clients"]["dotnet"]["gap"]
+        .as_str()
+        .expect("a gap");
+    assert!(
+        dotnet.contains(
+            "goes on without validating the authority, and Azure Double doesn't support a \
+             sign-in made that way"
+        ),
+        "{dotnet}"
+    );
 }
 
 #[test]
