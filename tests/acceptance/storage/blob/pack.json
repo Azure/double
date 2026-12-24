@@ -1,0 +1,346 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "arm-create-storage-account",
+        "kind": "positive",
+        "initial_state": "Azure Double runs with its entra, arm, and storage services and no account name or key in its startup settings. The entra service has the test's tenant and application, and the arm service already holds the test's resource group in westus, created by ResourceGroups_CreateOrUpdate.",
+        "action": "The test signs in to Azure Double with the Azure Identity client library (Azure.Identity 1.21.0): ClientSecretCredential, with the authority host pointed at the double, gets a token from the token operation for scope <audience>/.default. ArmClient, with Azure.ResourceManager.Storage 1.9.0, then creates a storage account in the resource group: StorageAccountCollection.CreateOrUpdate(WaitUntil.Completed, accountName, content with sku Standard_LRS, kind StorageV2, location westus) sends PUT .../resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}?api-version=2026-09-01 with Authorization: Bearer <token>. Account names and keys are never hard-coded or supplied to the double as startup settings, and the authority host and Resource Manager endpoint both point at the double, so no request of a test leaves the machine.",
+        "expected_result": "The PUT answers 200 with the StorageAccount, or 202 with a Location header that the client polls until a status other than 202, finishing with 200 and the StorageAccount body. The returned storage account has name {accountName}, location westus, kind StorageV2, sku.name Standard_LRS, and properties.provisioningState Succeeded, and CreateOrUpdate returns a StorageAccountResource for it in the resource group. No request of a test leaves the machine.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/8cb6d38bc79a84f32d7553d0d1a39beeb6172c7d/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json#L1268-L1392",
+          "license": "MIT",
+          "version": "8cb6d38bc79a84f32d7553d0d1a39beeb6172c7d"
+        },
+        "comparison_rules": "Either 200 directly or 202 followed by polls to 200 passes; the number of polls, Retry-After, and the Location URL aren't compared. Compare name, location, kind, sku.name, and properties.provisioningState exactly after substituting the test's names; id is compared after substituting the subscription, resource group, and account name. Creation times, x-ms-request-id, and the token are ignored.",
+        "api_version": "2026-09-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Storage",
+          "version": "1.9.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "arm-list-storage-account-keys",
+        "kind": "state-transition",
+        "initial_state": "arm-create-storage-account created the storage account in the test's resource group, and the test holds its StorageAccountResource and a token from the entra service.",
+        "action": "StorageAccountResource.GetKeys() from Azure.ResourceManager.Storage sends POST .../storageAccounts/{accountName}/listKeys?api-version=2026-09-01 with no body and Authorization: Bearer <token>, and the test takes the value of key1 as the storage account's generated key, to sign blob requests with Shared Key.",
+        "expected_result": "200 with keys listed as key1 and key2, each with keyName, a non-empty base64 value, and permissions Full. The value is a generated key the service created with the storage account, the same on a second call, and usable as the Shared Key account key for the blob endpoint.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/8cb6d38bc79a84f32d7553d0d1a39beeb6172c7d/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json#L5963-L6022",
+          "license": "MIT",
+          "version": "8cb6d38bc79a84f32d7553d0d1a39beeb6172c7d"
+        },
+        "comparison_rules": "Compare the status, the keyName values key1 and key2, and permissions case-insensitively. Key values are generated: compare only that each is non-empty base64 and stable across two calls, never a literal value.",
+        "api_version": "2026-09-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Storage",
+          "version": "1.9.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "container-create",
+        "kind": "positive",
+        "initial_state": "Azure Double's native Blob Storage double runs, started with `azure-double start --blob-port`; the storage account and its key1 come from arm-create-storage-account and arm-list-storage-account-keys. The account has no container with the test's name.",
+        "action": "The released .NET client Azure.Storage.Blobs 12.30.2, with no Azure subscription and no outbound network, talks to the native Blob Storage double started with `azure-double start --blob-port` (Azurite is not part of this build) through BlobServiceClient with a StorageSharedKeyCredential for the account and key1, and creates a container: BlobContainerClient.Create() sends PUT /{containerName}?restype=container with x-ms-version 2026-10-06 and Shared Key.",
+        "expected_result": "201 Created with ETag and Last-Modified headers; Create returns BlobContainerInfo with that ETag and LastModified. The request reached the native Blob Storage double started with azure-double start --blob-port on the machine, with no Azure subscription and no outbound network.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L706-L740",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Compare the status. ETag is an opaque generated quoted string and Last-Modified an RFC 1123 date: compare only that both are present and well-formed. x-ms-request-id, Date, and x-ms-client-request-id are ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network; path-style URI http://127.0.0.1:<blob-port>/<account>.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "container-list-finds-created",
+        "kind": "state-transition",
+        "initial_state": "container-create created the test's container in the account.",
+        "action": "The test lists containers: BlobServiceClient.GetBlobContainers(prefix: <the container's name>) sends GET /?comp=list&prefix=<name> and follows NextMarker until it is empty.",
+        "expected_result": "200 with an EnumerationResults XML body whose Containers element holds a Container with Name equal to the test's container and a Properties element with Etag and Last-Modified; the client yields exactly one BlobContainerItem with that name, so listing containers finds it.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L250-L318",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Compare the set of container names. Etag and Last-Modified are generated: compare presence only. Page boundaries and ServiceEndpoint are not compared.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "container-delete",
+        "kind": "state-transition",
+        "initial_state": "container-create created the test's container, which holds no blobs.",
+        "action": "The test deletes it: BlobContainerClient.Delete() sends DELETE /{containerName}?restype=container; then GetBlobContainers(prefix: <the container's name>) lists containers again.",
+        "expected_result": "DELETE answers 202 Accepted and Delete returns without error. The later listing yields no container with that name.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L943",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Compare the DELETE status and the set of listed names. Generated headers are ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "container-create-already-exists",
+        "kind": "negative",
+        "initial_state": "container-create created the test's container.",
+        "action": "BlobContainerClient.Create() sends PUT /{containerName}?restype=container again for the same name.",
+        "expected_result": "409 Conflict with x-ms-error-code ContainerAlreadyExists and an XML <Error><Code>ContainerAlreadyExists</Code><Message/></Error> body; Create throws RequestFailedException with Status 409 and ErrorCode ContainerAlreadyExists, and the client doesn't retry. The existing container is unchanged.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/storageservices/blob-service-error-codes",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-24",
+          "content": "ContainerAlreadyExists | Conflict (409) | The specified container already exists."
+        },
+        "comparison_rules": "Compare the status, x-ms-error-code, the body's Code, and the exception's Status and ErrorCode. The Message text, RequestId, and Time lines are ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "container-create-invalid-name",
+        "kind": "negative",
+        "initial_state": "The storage account from arm-create-storage-account exists on the native Blob Storage double, and the account has no container named Invalid_Name.",
+        "action": "The test creates a container with an invalid container name, Invalid_Name (uppercase letters and an underscore, which the naming rules forbid), through BlobServiceClient.GetBlobContainerClient(\"Invalid_Name\").Create(). Azure.Storage.Blobs 12.30.2 doesn't validate the name, so it sends PUT /Invalid_Name?restype=container with Shared Key, and the test checks that the invalid container name is refused.",
+        "expected_result": "The invalid container name is refused: 400 Bad Request with x-ms-error-code InvalidResourceName and an XML <Error><Code>InvalidResourceName</Code><Message/></Error> body; Create throws RequestFailedException with Status 400 and ErrorCode InvalidResourceName, and the client doesn't retry. No container is created: a later GetBlobContainers() lists no container named Invalid_Name.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/storageservices/common-rest-api-error-codes",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-23",
+          "content": "InvalidResourceName | Bad Request (400) | The specified resource name contains invalid characters."
+        },
+        "comparison_rules": "Compare the status, x-ms-error-code, the body's Code, the exception's Status and ErrorCode, that exactly one request is sent, and that no container named Invalid_Name is listed afterwards. The Message text, RequestId, and Time lines are ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network; the name breaks the naming rules by its characters, not its length.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "blob-upload-download-round-trip",
+        "kind": "state-transition",
+        "initial_state": "The test's container exists and holds no blob named greeting.txt.",
+        "action": "The test uploads a block blob from a small payload in a single request: BlobClient.Upload(BinaryData of a 13-byte payload, new BlobUploadOptions { HttpHeaders = { ContentType = \"text/plain\" }, Metadata = { [\"origin\"] = \"test\" } }) sends PUT /{containerName}/greeting.txt with x-ms-blob-type BlockBlob, Content-Length 13, x-ms-blob-content-type text/plain, x-ms-meta-origin test, and If-None-Match: *. Then BlobClient.DownloadContent() downloads it with GET /{containerName}/greeting.txt and no range.",
+        "expected_result": "The upload answers 201 Created with an ETag and Last-Modified, in a single request with no Put Block. The download answers 200 with identical bytes (the same 13 bytes), Content-Type text/plain, Content-Length 13, the same ETag, x-ms-blob-type BlockBlob, and x-ms-meta-origin test; DownloadContent returns the identical bytes, content type text/plain, and metadata {origin: test}.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/fd3ac0bcb684a2d2ba153a5b0f237145240d46ab/sdk/storage/Azure.Storage.Blobs/src/Generated/BlockBlobRestClient.cs#L43-L170",
+          "license": "MIT",
+          "version": "12.30.2"
+        },
+        "comparison_rules": "Compare the bytes, Content-Type, Content-Length, metadata, and statuses exactly, and the download ETag equal to the upload ETag. ETag values and dates are generated: compare equality between the two responses, not literal values.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network; payload below the 256 MiB single-upload threshold.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "blob-get-properties",
+        "kind": "state-transition",
+        "initial_state": "blob-upload-download-round-trip uploaded greeting.txt (13 bytes, text/plain, metadata origin=test) and recorded its ETag.",
+        "action": "The test reads the blob's properties: BlobClient.GetProperties() sends HEAD /{containerName}/greeting.txt.",
+        "expected_result": "200 with no body and headers Content-Length 13, Content-Type text/plain, ETag equal to the upload's ETag, Last-Modified, x-ms-blob-type BlockBlob, and x-ms-meta-origin test; BlobProperties reports length (ContentLength) 13, content type text/plain, metadata {origin: test}, and that ETag.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L3306-L3367",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Compare length, content type, metadata, and blob type exactly, and the ETag equal to the upload's. Last-Modified is a generated date: presence and format only.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "blob-upload-without-overwrite-conflicts",
+        "kind": "negative",
+        "initial_state": "blob-upload-download-round-trip uploaded greeting.txt and recorded its ETag and bytes.",
+        "action": "BlobClient.Upload(BinaryData of a different payload) with overwrite false (the default) sends PUT /{containerName}/greeting.txt with If-None-Match: *, uploading over an existing blob without permission to overwrite.",
+        "expected_result": "409 Conflict with x-ms-error-code BlobAlreadyExists and an XML Error body with Code BlobAlreadyExists; Upload throws RequestFailedException with Status 409 and ErrorCode BlobAlreadyExists. The blob keeps its original bytes and ETag.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/storageservices/blob-service-error-codes",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-24",
+          "content": "BlobAlreadyExists | Conflict (409) | The specified blob already exists."
+        },
+        "comparison_rules": "Compare the status, x-ms-error-code, the body's Code, the exception's ErrorCode, and that a later download returns the original bytes and ETag. The Message text is ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "blob-upload-with-overwrite",
+        "kind": "state-transition",
+        "initial_state": "blob-upload-download-round-trip uploaded greeting.txt and recorded its ETag.",
+        "action": "BlobClient.Upload(BinaryData of a different 20-byte payload, overwrite: true) sends PUT /{containerName}/greeting.txt without If-None-Match, then DownloadContent() reads it back.",
+        "expected_result": "The upload answers 201 Created with a new ETag: uploading with overwrite replaces the content and changes the ETag. The download returns the new 20 bytes, Content-Length 20, and the new ETag, which differs from the first upload's ETag.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L4157",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Compare the statuses and bytes exactly; compare that the new ETag differs from the old one and equals the download's ETag, not literal ETag values.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "blob-list-by-prefix",
+        "kind": "positive",
+        "initial_state": "The test's container holds block blobs logs/a.txt, logs/b.txt, and data/c.txt.",
+        "action": "The test lists the blobs in the container, filtered by the name prefix logs/: BlobContainerClient.GetBlobs(prefix: \"logs/\") sends GET /{containerName}?restype=container&comp=list&prefix=logs/ and follows NextMarker until it is empty.",
+        "expected_result": "200 with an EnumerationResults XML body whose Blobs element holds Blob entries named logs/a.txt and logs/b.txt, each with Properties including Content-Length, Etag, and BlobType BlockBlob, and no data/c.txt; GetBlobs yields exactly those two names.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L2302-L2382",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Compare the set of blob names and each BlobType and Content-Length. Etag and dates are generated: presence only. Page boundaries are not compared.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "blob-delete-then-missing",
+        "kind": "state-transition",
+        "initial_state": "The test's container holds greeting.txt.",
+        "action": "The test deletes a blob: BlobClient.Delete() sends DELETE /{containerName}/greeting.txt. Then DownloadContent() sends GET for it, and GetProperties() sends HEAD for it.",
+        "expected_result": "DELETE answers 202 Accepted. The download then answers 404 with x-ms-error-code BlobNotFound and an XML Error body with Code BlobNotFound, and DownloadContent throws RequestFailedException with Status 404 and ErrorCode BlobNotFound. The HEAD answers 404 with no body and x-ms-error-code BlobNotFound, and GetProperties throws RequestFailedException with ErrorCode BlobNotFound.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/storageservices/blob-service-error-codes",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-24",
+          "content": "BlobNotFound | Not Found (404) | The specified blob does not exist."
+        },
+        "comparison_rules": "Compare statuses, x-ms-error-code, the body's Code for GET, and the exceptions' ErrorCode. The Message text is ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "container-not-found",
+        "kind": "negative",
+        "initial_state": "The account has no container named missing-container.",
+        "action": "Using a container that does not exist: BlobClient.Upload(BinaryData of a small payload) for missing-container/file.txt sends PUT /missing-container/file.txt, and BlobContainerClient.Delete() for missing-container sends DELETE /missing-container?restype=container.",
+        "expected_result": "Each answers 404 with x-ms-error-code ContainerNotFound and an XML Error body with Code ContainerNotFound; each call throws RequestFailedException with Status 404 and ErrorCode ContainerNotFound, and no container is created.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/storageservices/blob-service-error-codes",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-24",
+          "content": "ContainerNotFound | Not Found (404) | The specified container does not exist."
+        },
+        "comparison_rules": "Compare statuses, x-ms-error-code, the body's Code, and the exceptions' ErrorCode. The Message text is ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "wrong-key-refused",
+        "kind": "negative",
+        "initial_state": "The storage account from arm-create-storage-account exists, and the test holds its key1. The test derives a different key by generating 64 random bytes and base64-encoding them, so the key matches neither listed key.",
+        "action": "BlobServiceClient with a StorageSharedKeyCredential of the right account name and the wrong account key calls GetBlobContainers(), which sends GET /?comp=list with Authorization: SharedKey <account>:<signature computed with the wrong account key>.",
+        "expected_result": "A request signed with the wrong account key is refused: 403 Forbidden with x-ms-error-code AuthenticationFailed and an XML Error body with Code AuthenticationFailed. The client doesn't retry and throws RequestFailedException with Status 403 and ErrorCode AuthenticationFailed.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/storageservices/common-rest-api-error-codes",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-24",
+          "content": "AuthenticationFailed | Forbidden (403) | Server failed to authenticate the request. Make sure the value of the Authorization header is formed correctly including the signature."
+        },
+        "comparison_rules": "Compare the status, x-ms-error-code, the body's Code, the exception's ErrorCode, and that exactly one request is sent. The Message and AuthenticationErrorDetail text are ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "common-shared-key-blob-flow",
+        "kind": "state-transition",
+        "initial_state": "The storage account and its key1 come from arm-create-storage-account and arm-list-storage-account-keys; the account has no container named common-flow.",
+        "action": "Through StorageSharedKeyPipelinePolicy and StorageSharedKeyCredential in Azure.Storage.Common 12.29.1, which sign every request with Authorization: SharedKey <account>:<signature> and x-ms-date (Date and a zero Content-Length left empty in the string to sign), a BlobServiceClient creates container common-flow, lists containers with prefix common-flow, uploads blob a.txt with Content-Type text/plain, gets its properties, downloads it, lists the blobs with prefix a, deletes the blob, and deletes the container.",
+        "expected_result": "Every request signed with Shared Key succeeds: Container_Create 201, list containers 200 containing common-flow, upload 201, properties 200 with the uploaded length and content type, download 200 with identical bytes, list blobs 200 containing a.txt, blob delete 202, and container delete 202. No request answers 403.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/fd3ac0bcb684a2d2ba153a5b0f237145240d46ab/sdk/storage/Azure.Storage.Common/src/Shared/StorageSharedKeyPipelinePolicy.cs#L67-L107",
+          "license": "MIT",
+          "version": "12.29.1"
+        },
+        "comparison_rules": "Compare each status, the listed names, the bytes, length, and content type. ETags, dates, and request IDs are generated and ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Common",
+          "version": "12.29.1"
+        }
+      }
+    }
+  ]
+}
