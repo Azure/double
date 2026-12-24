@@ -65,6 +65,9 @@ flate2 = { workspace = true }
 # serde_derive already builds it, so it adds no crate, and it saves writing a Rust lexer.
 # span-locations gives each token its line.
 proc-macro2 = { version = "1.0.107", default-features = false, features = ["span-locations"] }
+# The pinned version rule finds images and `latest` runners by pattern.
+# A test also matches the version references in rcr.toml with it, as rust-crate-release does.
+regex = "1.13.2"
 # The package registry rule parses NuGet configuration, and finds a lockfile source's line from its raw JSON.
 roxmltree = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
@@ -75,8 +78,6 @@ toml = { workspace = true }
 yaml-rust2 = { workspace = true }
 
 [dev-dependencies]
-# Matches the patterns of the version references in rcr.toml, as rust-crate-release does.
-regex = "1.13.2"
 rustix = { workspace = true, features = ["process"] }
 
 [lints]

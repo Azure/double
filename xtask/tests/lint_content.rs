@@ -615,6 +615,125 @@ fn a_pinned_source_label_that_differs_from_its_link_fails() {
 }
 
 #[test]
+fn an_unpinned_image_fails_in_both_checks_and_an_unneeded_entry_in_the_full_one() {
+    let scratch = Scratch::new("versions");
+    let page = |image: &str| format!("# Run\n\n```shell\npodman run {image} sleep\n```\n");
+    scratch.stage("docs/run.md", &page("mcr.microsoft.com/azure-cli:2.94.1"));
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&staged);
+    assert_eq!(staged.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(
+            "error: docs/run.md:4: The image mcr.microsoft.com/azure-cli:2.94.1 has no digest."
+        ),
+        "{output}"
+    );
+
+    let digest = "0".repeat(64);
+    scratch.stage(
+        "docs/run.md",
+        &page(&format!(
+            "mcr.microsoft.com/azure-cli:2.94.1@sha256:{digest}"
+        )),
+    );
+
+    let fixed = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(fixed.status.code(), Some(0), "{}", text(&fixed));
+
+    // A repository that holds the rule's list is checked for entries it doesn't need.
+    scratch.stage("xtask/src/content/versions.rs", "\n");
+
+    let stale = scratch.xtask(&["lint-content"]);
+
+    let output = text(&stale);
+    assert_eq!(stale.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("error: xtask/src/content/versions.rs:1: Nothing needs the listed entry for actions/checkout"),
+        "{output}"
+    );
+}
+
+#[test]
+fn a_whole_digest_passes_and_a_truncated_one_fails() {
+    let scratch = Scratch::new("digests");
+    let stage = |digest: &str| {
+        scratch.stage(
+            "Containerfile",
+            &format!("FROM debian:12@sha256:{digest}\n"),
+        );
+        scratch.stage(
+            "docs/run.md",
+            &format!("# Run\n\n```shell\npodman pull ghcr.io/owner/tool:1@sha256:{digest}\n```\n"),
+        );
+    };
+    stage(&"0".repeat(64));
+
+    let full = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(full.status.code(), Some(0), "{}", text(&full));
+
+    stage(&"0".repeat(63));
+
+    let truncated = scratch.xtask(&["lint-content"]);
+
+    let output = text(&truncated);
+    assert_eq!(truncated.status.code(), Some(1), "{output}");
+    for place in [
+        "error: Containerfile:1: The image debian:12@sha256:",
+        "error: docs/run.md:4: The image ghcr.io/owner/tool:1 has no digest.",
+    ] {
+        assert!(output.contains(place), "{output}");
+    }
+}
+
+#[test]
+fn text_that_follows_a_digest_fails_unless_it_ends_the_reference() {
+    let scratch = Scratch::new("digest-ends");
+    let digest = format!("@sha256:{}", "0".repeat(64));
+    let stage = |ends: &[&str]| {
+        let commands: Vec<String> = ends
+            .iter()
+            .map(|end| format!("podman run \"ghcr.io/owner/tool:1{digest}{end}"))
+            .collect();
+        scratch.stage(
+            "docs/run.md",
+            &format!("# Run\n\n```shell\n{}\n```\n", commands.join("\n")),
+        );
+        let bases: Vec<String> = ends
+            .iter()
+            .filter(|end| !end.starts_with([' ', '"']))
+            .map(|end| format!("FROM debian:12{digest}{end}"))
+            .collect();
+        scratch.stage("Containerfile", &format!("{}\n", bases.join("\n")));
+    };
+    stage(&[
+        "\"", "'", "`", ")", "]", ",a", ".", ";", "|cat", "}", " \\", "\".",
+    ]);
+
+    let ended = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(ended.status.code(), Some(0), "{}", text(&ended));
+
+    for end in ["-x", ".x", "@sha256:abc"] {
+        stage(&[end]);
+
+        let followed = scratch.xtask(&["lint-content"]);
+
+        let output = text(&followed);
+        assert_eq!(followed.status.code(), Some(1), "{end}: {output}");
+        for place in [
+            "error: Containerfile:1: The image debian:12@sha256:",
+            "error: docs/run.md:4: The image ghcr.io/owner/tool:1 has no digest.",
+        ] {
+            assert!(output.contains(place), "{end}: {output}");
+        }
+    }
+}
+
+#[test]
 fn the_full_check_runs_the_layout_rules_and_the_staged_check_leaves_them_out() {
     let scratch = Scratch::new("layout");
     scratch.stage(".editorconfig", EDITORCONFIG);

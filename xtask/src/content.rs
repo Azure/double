@@ -17,6 +17,7 @@ mod pins;
 mod registries;
 mod scripts;
 mod tables;
+mod versions;
 mod wording;
 
 use std::collections::{BTreeMap, HashSet};
@@ -155,6 +156,7 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
     // the full check reads the links, after it has every page.
     let mut pages = BTreeMap::new();
     let mut sources = BTreeMap::new();
+    let mut versions = versions::Rule::new();
     for path in &paths {
         // A name alone makes a script, even a symbolic link that the other
         // rules don't read.
@@ -169,15 +171,9 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         let product = scope == Scope::Tree && cloud_names::applies(path);
         let registry = registries::applies(path);
         let tabled = tables::applies(path);
-        if !newline
-            && !documentation
-            && !shebang
-            && !linked
-            && !pinned
-            && !product
-            && !registry
-            && !tabled
-        {
+        let version = versions::applies(path);
+        let textual = documentation || linked || pinned || product || registry || tabled || version;
+        if !newline && !shebang && !textual {
             continue;
         }
         let Some(bytes) = read(root, scope, path)? else {
@@ -189,11 +185,14 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         if newline {
             findings.extend(final_newline::check(path, &bytes));
         }
-        if !documentation && !linked && !pinned && !product && !registry && !tabled {
+        if !textual {
             continue;
         }
         let text = String::from_utf8_lossy(&bytes);
         findings.extend(registries::check(path, &text));
+        if version {
+            findings.extend(versions.check(path, &text));
+        }
         if documentation {
             findings.extend(wording::check(path, &text));
         }
@@ -209,6 +208,10 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         if linked {
             pages.insert(path.clone(), text.into_owned());
         }
+    }
+    // Only the full check reads every file that may need an entry.
+    if scope == Scope::Tree && paths.iter().any(|path| path == versions::LIST) {
+        findings.extend(versions.stale());
     }
     findings.extend(links::check(&paths, &pages));
     findings.extend(cloud_names::check(&sources));

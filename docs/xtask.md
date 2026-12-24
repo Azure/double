@@ -500,6 +500,38 @@ The pinned source rule applies to every tracked Rust and Markdown file. It reads
 
 The package registry rule keeps committed files on the public registry of their ecosystem, `https://registry.npmjs.org/` for npm, crates.io for Rust, `https://api.nuget.org/v3/index.json` for NuGet, and PyPI for Python. It parses lockfiles, Cargo configuration, and `nuget.config`, so their formatting doesn't change the result, and it reports one that doesn't parse. It reports the `resolved` URL of a package record in a `package-lock.json` or `npm-shrinkwrap.json`, and the `source` of a package in a `Cargo.lock`. In a `.cargo/config.toml` or `.cargo/config`, it reports each `source` or `registries` entry other than `crates-io`, each key under `source.crates-io`, and `registries.crates-io.index`, so other settings for crates.io pass. In a `nuget.config`, it reports a source URL under `packageSources`, and it ignores comments and other sections. It also reports a `registry` setting or a `//` host line in a `.npmrc`, and any URL outside a comment in `requirements*.txt`, `constraints*.txt`, `pip.conf`, or `pip.ini` that names another source. It skips `tests/deny-fixtures`, which names other sources to test `cargo xtask deny`. Another registry can ask for authentication, so a build or a documented command that restores from it fails for a reader without access. If your environment requires another registry, set it when you run the command. The rule is in [xtask/src/content/registries.rs](../xtask/src/content/registries.rs).
 
+The pinned version rule asks that container images, actions, and runners are named exactly, so that they change only through a commit. It skips generated `.lock.yml` workflows, whose pins `gh aw compile` writes, and `fixtures` folders.
+
+It reports an image from `mcr.microsoft.com`, `ghcr.io`, `docker.io`, `quay.io`, `gcr.io`, `registry.k8s.io`, `public.ecr.aws`, `registry.access.redhat.com`, `registry.fedoraproject.org`, or an `azurecr.io` registry that has no digest, where these name it outside a comment line:
+
+- Containerfiles, workflows, actions, shell and PowerShell scripts, the hooks, dev container configurations, and VHS tapes.
+- The frontmatter of agentic workflows, and the fenced code blocks of Markdown pages.
+
+It also reports an image without a digest that names no registry, such as `debian:12`, only in these places:
+
+- A workflow's `container` and `services` images, a `docker://` action, and an action's `runs.image`.
+- In a Containerfile, `FROM`, `COPY --from`, `RUN --mount`, the `syntax` directive, and an `ARG` default that `FROM` names.
+- The image lists under `xtask/ci`.
+
+A digest is `@sha256:` and 64 lowercase hex characters, and it ends the image's name. Only closing quotes and brackets and the punctuation of a sentence or a command may follow it.
+
+In a workflow, an action, or agentic frontmatter, it reports:
+
+- An action or reusable workflow without a full commit and a version comment.
+- One that the rule's `ACTIONS` list doesn't name, because a pinned action can still download a tool at its latest release.
+- A `latest` runner in `runs-on` or in a matrix.
+
+The rule has limits:
+
+- It checks no install commands, such as `cargo install`, `pip install`, or `npm install`, and no requirements files or tool versions.
+- It doesn't see a short image name in a script, a Markdown page, a tape, or a dev container's `image`.
+- It can't tell a command from text, so an image in an `echo` or a trailing comment is reported too.
+- It leaves a name that a variable or a placeholder completes to whatever fills it in.
+- It doesn't check a value where a YAML alias repeats it, only where its anchor is.
+- It reads no Rust, so an image that code names isn't checked.
+
+A `localhost/` image is built on the machine, and `contoso.azurecr.io` is Microsoft's example registry, so both pass. Any other name from one of these registries in an example, including one that a command pushes to, needs a digest or a placeholder. The `ALLOWED` list names each image that some files may name without a digest, such as the latest release in the installation steps, with the reason, and the full check reports a file or an action that no longer needs its entry. The rule is in [xtask/src/content/versions.rs](../xtask/src/content/versions.rs).
+
 The layout rules keep the workspace quick to build and test as crates and tests are added, and only the full check runs them, because they compare several files. They read the members that the root [Cargo.toml](../Cargo.toml) lists, without the folders it excludes and without a member that is a workspace of its own, and they report a manifest that isn't valid TOML. The first rule reports a member that gives an external crate a version itself when the root manifest has it in `[workspace.dependencies]`, or when another member pins it too. A renamed dependency counts as the package it names. The finding names the manifest and line and says to write `workspace = true`. A crate that only one manifest uses may keep its version there, and a path dependency isn't external. The second rule applies to a crate that builds its integration tests as one executable, `tests/main.rs`: it reports a `.rs` file beside it that `main.rs` doesn't declare with `mod`, or name in a `#[path]` attribute, and that the manifest doesn't name as a `[[test]]` target. With `autotests = false`, Cargo never builds such a file, so its tests would pass by never running, and otherwise Cargo builds it as one more executable. The rules are in [xtask/src/content/layout.rs](../xtask/src/content/layout.rs).
 
 The cloud name rule keeps the public cloud's hosts out of product code. Each of a cloud's names comes from the cloud profile that Azure Double runs under, which [azure-double-cloud](../crates/azure-double-cloud/src/lib.rs) defines, so a host written into the code would stay the public cloud's under [Azure Double's own cloud](start-azure-double.md#choose-the-addressing). The rule reads every tracked Rust file under a crate's `src` folder, except that crate's files. It reads the file as Rust tokens and reports each literal, such as a string, that holds a public cloud host or a name under one, in any letter case. The hosts come from the public profile: the host of each Resource Manager audience, Microsoft Graph's host, Key Vault's host, the v1.0 issuer host, and the instance discovery host, `management.core.windows.net`, `management.azure.com`, `graph.microsoft.com`, `vault.azure.net`, `sts.windows.net`, and `login.microsoftonline.com`. A name with more labels after the host, such as `management.azure.com.example`, or a longer label before it, such as `my-graph.microsoft.com`, doesn't name it. The rule skips doc comments, each item under `#[cfg(test)]`, and each module file that a `#[cfg(test)] mod <name>;` declaration names, with the files under that module's folder. Test code may name public hosts to check how Azure Double handles them. The rule finds a test module's file from the file that declares it, which the staged check may not see, so only the full check runs this rule. It doesn't check names under `.localhost`. The rule is in [xtask/src/content/cloud_names.rs](../xtask/src/content/cloud_names.rs).

@@ -36,7 +36,7 @@ tools:
 # and with it all inference, unless the policy lets the diff through.
 jobs:
   diff_access:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
