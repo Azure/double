@@ -274,6 +274,29 @@ fn an_alias_session_signs_in_again_without_a_form_until_sign_out_at_the_alias() 
     assert_eq!(again.status, 200, "{}", again.body);
 }
 
+/// An alias session signs the member in again without a form, so a scope no imported delegated
+/// grant covers is refused on the authorization request itself and returns to the registered
+/// callback with the request's state.
+#[test]
+fn an_alias_session_without_a_grant_returns_to_the_registered_callback() {
+    let server = Server::start();
+    let first = server.sign_in("organizations", CLIENT, &[]);
+    assert_eq!(first.status, 302, "{}", first.body);
+    let cookie = session(&first);
+    let consented = form(&[("scope", "openid offline_access api://synthetic/read")]);
+    let unconsented = form(&[("scope", "openid offline_access api://synthetic/write")]);
+    let path = Server::authorize("organizations", CLIENT, &[]).replace(&consented, &unconsented);
+    assert!(path.contains(&unconsented), "{path}");
+    let refused = send(&server.authority, "GET", &path, "", &[("Cookie", &cookie)]);
+    assert_eq!(refused.status, 302, "{}", refused.body);
+    let location = refused.header("location").expect("callback");
+    assert!(location.starts_with(&format!("{CALLBACK}&")), "{location}");
+    assert_eq!(parameter(location, "error"), "unsupported_operation");
+    assert_eq!(parameter(location, "state"), "synthetic-state");
+    assert!(!location.contains("code="), "{location}");
+    assert_eq!(refused.header("set-cookie"), None);
+}
+
 #[test]
 fn client_credentials_name_a_tenant_rather_than_an_alias() {
     let server = Server::start();

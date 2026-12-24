@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use azure_double_directory::Directory;
 use azure_double_entra::Entra;
-use azure_double_provider::{Bytes, Call, Gate, Host, Origins, Provider, http};
+use azure_double_provider::{Bytes, Call, Gate, Host, Origins, Provider, Response, http};
 use serde_json::json;
 
 const TENANT: &str = "11111111-1111-4111-8111-111111111111";
@@ -21,14 +21,19 @@ const ENCODED_CLAIMS: &str = "%7B%22access_token%22%3A%7B%22acrs%22%3A%7B%22esse
 const ENCODED_STATE: &str = "%22%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E";
 /// The S256 code challenge from RFC 7636 appendix B.
 const CODE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+/// A registered redirect URI that would run script instead of reaching an application.
+const SCRIPT: &str = "javascript:alert(1)";
+/// `SCRIPT`, percent-encoded.
+const ENCODED_SCRIPT: &str = "javascript%3Aalert(1)";
 
-#[test]
-fn a_refused_form_post_request_posts_the_escaped_state_to_the_callback() {
+/// The authority's answer at `TENANT` to an authorization request from `CLIENT`, whose only
+/// redirect URI is `callback`, that sends `encoded_callback` and then `parameters`.
+fn authorize(callback: &str, encoded_callback: &str, parameters: &str) -> Response {
     let directory = Arc::new(Directory::new());
     let document = json!({
         "organization": {"id": TENANT, "verifiedDomains": [{"name": "tenant.example"}]},
         "applications": [{"id": CLIENT, "appId": CLIENT,
-            "publicClient": {"redirectUris": [CALLBACK]}}],
+            "publicClient": {"redirectUris": [callback]}}],
         "servicePrincipals": [{"id": "55555555-5555-4555-8555-555555555555", "appId": CLIENT}]
     });
     directory
@@ -36,19 +41,30 @@ fn a_refused_form_post_request_posts_the_escaped_state_to_the_callback() {
         .expect("import");
     let entra = Entra::new(directory);
     let uri = format!(
-        "/{TENANT}/oauth2/v2.0/authorize?client_id={CLIENT}&redirect_uri={ENCODED_CALLBACK}&response_type=code&scope=openid&code_challenge={CODE_CHALLENGE}&code_challenge_method=S256&response_mode=form_post&claims={ENCODED_CLAIMS}&state={ENCODED_STATE}"
+        "/{TENANT}/oauth2/v2.0/authorize?client_id={CLIENT}&redirect_uri={encoded_callback}&scope=openid&{parameters}&state={ENCODED_STATE}"
     );
     let request = http::Request::builder()
         .uri(uri)
         .body(Bytes::new())
         .expect("request");
-    let response = entra.handle(&Call::new(
+    entra.handle(&Call::new(
         "authorize",
         &[("tenant", TENANT.to_owned())],
         &request,
         &Origins::new(vec![(Host::Authority, "https://localhost/".to_owned())]),
         &Gate::standard(),
-    ));
+    ))
+}
+
+#[test]
+fn a_refused_form_post_request_posts_the_escaped_state_to_the_callback() {
+    let response = authorize(
+        CALLBACK,
+        ENCODED_CALLBACK,
+        &format!(
+            "response_type=code&code_challenge={CODE_CHALLENGE}&code_challenge_method=S256&response_mode=form_post&claims={ENCODED_CLAIMS}"
+        ),
+    );
     assert_eq!(response.status(), http::StatusCode::OK);
     assert!(!response.headers().contains_key(http::header::LOCATION));
     assert_eq!(
@@ -66,4 +82,34 @@ fn a_refused_form_post_request_posts_the_escaped_state_to_the_callback() {
         assert!(html.contains(&expected), "{expected} missing from {html}");
     }
     assert!(!html.contains("<script>alert") && !html.contains("name=\"code\""));
+}
+
+/// A registered redirect URI whose scheme runs script is never a redirect target, so a refusal
+/// stays on the authority's origin as it does for an unregistered redirect URI.
+#[test]
+fn a_registered_script_redirect_uri_gets_no_redirect_or_form() {
+    for parameters in [
+        "response_type=token&response_mode=form_post".to_owned(),
+        "response_type=code".to_owned(),
+        format!("response_type=code&code_challenge={CODE_CHALLENGE}&code_challenge_method=S256"),
+    ] {
+        let response = authorize(SCRIPT, ENCODED_SCRIPT, &parameters);
+        assert_eq!(
+            response.status(),
+            http::StatusCode::BAD_REQUEST,
+            "{parameters}"
+        );
+        assert!(
+            !response.headers().contains_key(http::header::LOCATION),
+            "{parameters}"
+        );
+        let body = String::from_utf8(response.body().to_vec()).expect("body");
+        assert!(!body.contains("<form"), "{parameters}: {body}");
+        let refusal: serde_json::Value = serde_json::from_str(&body).expect("JSON");
+        assert_eq!(refusal["error"], "invalid_request", "{parameters}");
+        assert_eq!(
+            refusal["error_description"], "The redirect URI is not registered.",
+            "{parameters}"
+        );
+    }
 }
