@@ -1,8 +1,10 @@
 // The runner of the ported Azurite tests. `--results <file>` runs every test and writes the results
 // the acceptance check reads, a scenario ID runs that test alone, and `--versions <package>...`
-// prints the installed version of each package.
+// prints the installed version of each package. In a run against Azure, the results also hold the time
+// of Azure's first answer, the package versions, and each response's status and error code.
 import { readFile, writeFile } from "node:fs/promises";
 import * as blob from "./blob.mjs";
+import { ACCOUNT, ON_AZURE, takeResponses, waitForAccount } from "./fixture.mjs";
 import * as queue from "./queue.mjs";
 
 const TIMEOUT = 120_000;
@@ -25,20 +27,32 @@ async function run(scenario) {
   }
 }
 
+async function version(name) {
+  const manifest = new URL(`./node_modules/${name}/package.json`, import.meta.url);
+  return JSON.parse(await readFile(manifest, "utf8")).version;
+}
+
 const [first, ...rest] = process.argv.slice(2);
 if (first === "--versions") {
-  for (const name of rest) {
-    const manifest = new URL(`./node_modules/${name}/package.json`, import.meta.url);
-    console.log(JSON.parse(await readFile(manifest, "utf8")).version);
-  }
+  for (const name of rest) console.log(await version(name));
 } else if (first === "--results") {
-  const cases = [];
-  for (const scenario of scenarios) {
-    const result = await run(scenario);
-    console.log(`${result.outcome === "passed" ? "PASS" : "FAIL"} ${result.id}${result.detail ? `\n${result.detail}` : ""}`);
-    cases.push(result);
+  const report = { cases: [] };
+  if (ON_AZURE) {
+    report.started = await waitForAccount();
+    report.versions = {};
+    for (const name of ["@azure/storage-blob", "@azure/storage-queue"]) report.versions[name] = await version(name);
   }
-  await writeFile(rest[0], JSON.stringify({ cases }, null, 2));
+  for (const scenario of scenarios) {
+    takeResponses();
+    const result = await run(scenario);
+    if (ON_AZURE) {
+      result.responses = takeResponses();
+      result.detail = (result.detail ?? "The released Storage clients matched the expected result.").replaceAll(ACCOUNT, "<account>");
+    }
+    console.log(`${result.outcome === "passed" ? "PASS" : "FAIL"} ${result.id}${result.detail ? `\n${result.detail}` : ""}`);
+    report.cases.push(result);
+  }
+  await writeFile(rest[0], JSON.stringify(report, null, 2));
   // A test that timed out can leave a request open.
   process.exit(0);
 } else {
