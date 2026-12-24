@@ -9,7 +9,7 @@ Run `cargo xtask <task>` from the repository root. Without a task name, `cargo x
 ## cargo xtask acceptance-suite
 
 ```console
-cargo xtask acceptance-suite <suite> [--executable <file>]
+cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription>]
 ```
 
 Builds one acceptance suite's images from this checkout and runs the [acceptance check](../factory/checks/acceptance/README.md) on them, with its control run. `<suite>` is a directory under [tests/acceptance](../tests/acceptance) that holds a `suite.toml`: `graph`, `graph/python`, `key-vault`, `managed-identity`, `storage`, `storage/blob`, or `storage/javascript`. It needs x86_64 Linux and rootless Podman, because the suites pin x86_64 base images. It downloads base images and packages while it builds.
@@ -17,6 +17,18 @@ Builds one acceptance suite's images from this checkout and runs the [acceptance
 The task builds a static `azure-double`, which needs the musl target and C compiler that `bash xtask/ci/prepare.sh musl` installs. `--executable` names a static executable to test instead. It then builds the check's tools image, the suite's product image, and its client images, and runs the check on a copy of the suite file that holds the IDs of those images in place of the `localhost/` names, so the suite files hold no image IDs and another build on the same engine can't change what a run tests. For the Graph suites it has the Graph test program make a test certificate authority, and for Key Vault it compiles the .NET harness, both in the SDK image the suite's Containerfile pins. The report is `target/acceptance-suite/<suite>/report.json`, with a `/` in the suite's name written as `-`. The task exits with the check's status.
 
 A suite that adds link-local addresses runs its tools image with `NET_ADMIN`, so the check needs that image approved by name and digest. The task sets `ACCEPTANCE_TOOLS_IMAGE` to the tools image it built, under a tag of its own for each checkout.
+
+### Run a suite against Azure
+
+`--azure` runs the suite's client tests against Azure instead of Azure Double, to check that the answers the suite expects are the ones Azure gives. Only the `storage` suite supports it. Run it yourself, with a subscription you may create resources in. Continuous integration doesn't run it.
+
+It needs Podman and the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), signed in with `az login`. It doesn't need x86_64 Linux. `<subscription>` is the ID or name of the subscription, and every Azure CLI command names it, so the CLI's default subscription isn't used. The task turns off the CLI's telemetry and version check for the commands it runs. An error from the task shows `<subscription>` in place of the value you passed, but the CLI's own message can still hold the subscription's ID. The subscription must have the `Microsoft.Storage` resource provider registered. When it doesn't, the task prints the command that registers it and creates nothing.
+
+The task builds the suite's .NET test program first. It then creates a resource group named `azure-double-acceptance-` and 16 random hexadecimal digits in East US, creates a Standard_LRS storage account in it, and runs the test program in the SDK image the suite's Containerfile pins. It passes the account's address and key in environment variables, and doesn't print or save the key. The client calls and expected answers are the same as in a run against Azure Double. A case that depends on the service clock waits for the deadline that Azure returned, for at most two minutes, and a case that can't run on Azure is skipped with its reason.
+
+The task deletes the resource group when the test program ends, also when a step fails. It stops a test program that runs for more than 30 minutes. It tags the group with a random value of its own. When creating the group fails, the task deletes a group of that name only if it has that tag. When the task can't delete the group, or can't tell whether it created it, it names the group and exits with status 1. When you stop the task with Ctrl+C, it can't delete the group, so delete it with the command that the task prints before it creates the group.
+
+The report is `target/acceptance-suite/<suite>/azure-report.json`. It holds the commit and whether tracked files had uncommitted changes, the region, the date from Azure's first answer, the client versions, and each case's outcome, with the status and error code of each response to the case's own calls. It leaves out the requests that wait for the account or read Azure's clock. It doesn't hold the subscription, the account's name, or the key. The task prints each case as `passed`, `skipped`, or `failed`. It exits with status 0 when every case that `suite.toml` requires passed or was skipped, at least one passed, and the group is deleted.
 
 ## cargo xtask ai-scan
 

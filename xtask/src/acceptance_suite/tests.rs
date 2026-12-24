@@ -6,8 +6,8 @@ use std::path::Path;
 use yaml_rust2::YamlLoader;
 
 use super::{
-    ROOT, SUITES, TOOLS, copy_tree, exit_status, has_addresses, parse, pin, prepare, sdk_image,
-    suite_directory, tools_tag,
+    ROOT, SUITES, TOOLS, Target, copy_tree, exit_status, has_addresses, parse, pin, prepare,
+    sdk_image, suite_directory, tools_tag,
 };
 use crate::workspace_root;
 
@@ -182,13 +182,28 @@ fn arguments() {
     let parse = |args: &[&str]| parse(args.iter().map(OsString::from));
     let options = parse(&["graph/python", "--executable", "bin"]).expect("valid");
     assert_eq!(options.suite.name, "graph/python");
-    assert_eq!(options.executable.as_deref(), Some(Path::new("bin")));
+    assert_eq!(options.target, Target::Executable("bin".into()));
+    assert_eq!(parse(&["storage"]).expect("valid").target, Target::Build);
+    assert_eq!(
+        parse(&["storage", "--azure", "Test"])
+            .expect("valid")
+            .target,
+        Target::Azure {
+            subscription: "Test".to_owned(),
+            program: "QueueAcceptance.dll",
+        }
+    );
     for invalid in [
         &[][..],
         &["unknown"],
         &["graph", "--executable"],
         &["graph", "--other", "value"],
         &["graph", "--executable", "a", "--executable", "b"],
+        &["graph", "--azure", "Test"],
+        &["storage", "--azure"],
+        &["storage", "--azure", ""],
+        &["storage", "--azure", "--executable"],
+        &["storage", "--azure", "Test", "--executable", "a"],
     ] {
         let error = parse(invalid).err().expect("refused");
         assert!(error.contains("Suites: graph, graph/python"), "{error}");
