@@ -1245,6 +1245,10 @@ const TESTS: &[harness::Test] = &[
         guides::page_names_settings_guides_give_its_clients,
     ),
     (
+        "a_run_pinned_to_38_keeps_its_docs_verdict",
+        guides::a_run_pinned_to_38_keeps_its_docs_verdict,
+    ),
+    (
         "an_escaped_fragment_links_its_section",
         guides::an_escaped_fragment_links_its_section,
     ),

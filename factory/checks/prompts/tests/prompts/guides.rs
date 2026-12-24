@@ -228,6 +228,28 @@ pub(crate) fn page_names_settings_guides_give_its_clients() {
         .passes(STEP);
 }
 
+/// Main's service-build workflow pins its runs to contract 38, and the guides rule starts at
+/// contract 42, so a run pinned to 38 keeps the verdict main gave it. A page that never names the
+/// settings a guide section about the service gives its pinned client passes under 38 with no
+/// guide defect, and fails `guide-setting-unmentioned` under 42.
+pub(crate) fn a_run_pinned_to_38_keeps_its_docs_verdict() {
+    let parent = "../../start-azure-double.md#run-the-resource-groups-listener";
+    let tree = Tree::new("guides-pinned-38");
+    fs::write(tree.work().join(START), GUIDE).unwrap();
+    let docs = page_with(
+        &tree,
+        &format!(" The [start guide]({parent}) runs the listener."),
+        &[parent],
+    );
+    let pinned = tree.check_under(Some("38"), STEP, &docs, &[]);
+    assert!(!pinned.stderr.contains("guide-"), "{}", pinned.stderr);
+    pinned.passes(STEP);
+    tree.check_under(Some("42"), STEP, &docs, &[]).names(
+        "write-service-docs: guide-setting-unmentioned: EXAMPLE_ENDPOINT_OVERRIDE \
+         (docs/start-azure-double.md#use-a-loopback-endpoint)",
+    );
+}
+
 /// A page that links the guide's section for the service, and its subsection for the pinned
 /// client only through a fragment with a `%` escape, `#use-a-loopback-%65ndpoint` for
 /// `#use-a-loopback-endpoint`, links that subsection, as the page's link check reads it, so the
