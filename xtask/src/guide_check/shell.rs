@@ -499,8 +499,9 @@ mod tests {
     }
 
     /// Whether process `id`, a number, runs as the build shell's `bash` sees it. A zombie, which
-    /// has exited but wasn't reaped yet, doesn't. The number goes in the script, because WSL's
-    /// `bash` launcher doesn't pass on arguments after the script.
+    /// has exited but wasn't reaped yet, doesn't. macOS has no `/proc`, so `ps` reports the
+    /// state there. The number goes in the script, because WSL's `bash` launcher doesn't pass on
+    /// arguments after the script.
     fn running(id: &str) -> bool {
         running_with(id, launch)
     }
@@ -515,9 +516,12 @@ mod tests {
     /// without an answer is tried again, up to `LAUNCHES` launches in all, and each retry is
     /// reported on standard error. A "yes" or "no" is final.
     fn running_with(id: &str, mut launch: impl FnMut(&str) -> (bool, String)) -> bool {
-        let script = format!(
-            r#"if read -r stat < /proc/{id}/stat && [[ "${{stat##*) }}" != Z* ]]; then echo yes; else echo no; fi"#
-        );
+        let alive = if cfg!(target_os = "macos") {
+            format!(r"stat=$(ps -o stat= -p {id}) && [[ $stat != Z* ]]")
+        } else {
+            format!(r#"read -r stat < /proc/{id}/stat && [[ "${{stat##*) }}" != Z* ]]"#)
+        };
+        let script = format!("if {alive}; then echo yes; else echo no; fi");
         let mut launches = 1;
         loop {
             let (success, answer) = launch(&script);
