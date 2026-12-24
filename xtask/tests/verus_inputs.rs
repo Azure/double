@@ -98,8 +98,28 @@ fn matches_each_listed_proof_to_its_opt_in_production_source_and_functions() {
         "../src/copy.rs",
         "crates/proof-sample/src/copy.rs is not a module of proof-sample",
     );
-    // Declaring the module links the copy to the production crate, under the module's path.
-    pair.write(SAMPLE, &format!("{}\nmod copy;\n", pair.read(SAMPLE)));
+    // A declaration that only a test build compiles doesn't link the copy, however it's written.
+    let library = pair.read(SAMPLE);
+    for test_only in [
+        "#[cfg(test)]\n/// Only tests compile this.\nmod copy;\n",
+        "#[cfg(\n    test\n)]\nmod copy;\n",
+        "#[cfg(test)]\nmod tests {\n    mod copy;\n}\n",
+        "/* mod copy; */\n",
+    ] {
+        pair.write(SAMPLE, &format!("{library}\n{test_only}"));
+        pair.rejects(
+            SAMPLE_PROOF,
+            "../src/lib.rs",
+            "../src/copy.rs",
+            "crates/proof-sample/src/copy.rs is not a module of proof-sample",
+        );
+    }
+    // Declaring the module links the copy to the production crate, under the module's path, and
+    // an attribute whose text merely mentions a path doesn't hide the declaration.
+    pair.write(
+        SAMPLE,
+        &format!("{library}\n#[doc(alias = \"xpath\")]\nmod copy;\n"),
+    );
     pair.rejects(
         SAMPLE_PROOF,
         "../src/lib.rs",

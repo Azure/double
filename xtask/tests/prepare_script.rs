@@ -262,7 +262,7 @@ fn only_the_verus_job_installs_unzip() {
 }
 
 #[test]
-fn verus_tools_check_the_pinned_archive_and_fetch_both_lockfiles() {
+fn verus_tools_check_the_pinned_archive_and_fetch_each_lockfile() {
     let scratch = Scratch::new("prepare-script", "verus-tools");
     stand_in_tools(&scratch, 0);
     fs::create_dir(scratch.path("home")).unwrap();
@@ -294,9 +294,53 @@ fn verus_tools_check_the_pinned_archive_and_fetch_both_lockfiles() {
     );
     let calls = scratch.lines("cargo-calls");
     assert!(calls.iter().any(|call| call == "fetch --locked"));
-    assert!(calls.iter().any(|call| {
-        call == "fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml"
-    }));
+    for proof in pins["proofs"].as_array().unwrap() {
+        let manifest = proof["manifest"].as_str().unwrap();
+        let fetch = format!("fetch --locked --manifest-path {manifest}");
+        assert!(calls.contains(&fetch), "{fetch} in {calls:?}");
+    }
+}
+
+/// A second listed proof gets its own locked crates, so its offline check doesn't depend on the
+/// state store proof's lockfile.
+#[test]
+fn verus_tools_fetch_the_locked_crates_of_each_listed_proof() {
+    let scratch = Scratch::new("prepare-script", "verus-proofs");
+    stand_in_tools(&scratch, 0);
+    fs::create_dir(scratch.path("home")).unwrap();
+    scratch.stand_in("unzip", "exit 0");
+    let checkout = scratch.path("checkout");
+    fs::create_dir_all(checkout.join("xtask/ci")).unwrap();
+    let pins = fs::read_to_string(root().join("xtask/ci/verus.toml")).unwrap();
+    fs::write(
+        checkout.join("xtask/ci/verus.toml"),
+        format!(
+            "{pins}\n[[proofs]]\nmanifest = \"crates/proof-sample/verus/Cargo.toml\"\n\
+             package = \"proof-sample-proof\"\nproduction = \"proof-sample\"\n\
+             source = \"crates/proof-sample/src/lib.rs\"\nfunctions = [\"proof_sample::larger\"]\n"
+        ),
+    )
+    .unwrap();
+    let output = bash(&scratch)
+        .current_dir(&checkout)
+        .arg("-c")
+        .arg("set -euo pipefail\nsource \"$PREPARE\"\nverus_tools\n")
+        .env("PREPARE", root().join(SCRIPT))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let fetches: Vec<String> = scratch
+        .lines("cargo-calls")
+        .into_iter()
+        .filter(|call| call.starts_with("fetch --locked --manifest-path "))
+        .collect();
+    assert_eq!(
+        fetches,
+        [
+            "fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml",
+            "fetch --locked --manifest-path crates/proof-sample/verus/Cargo.toml",
+        ]
+    );
 }
 
 #[test]

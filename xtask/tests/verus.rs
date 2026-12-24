@@ -272,3 +272,64 @@ fn verus_requires_one_result_for_each_target_in_its_own_root() {
     );
     rejected(&output, "The proof inputs changed during verification.");
 }
+
+/// The sample's source is a module, so the library root that declares it is an input too.
+#[test]
+fn verus_rejects_a_change_to_the_module_file_that_declares_the_source() {
+    let pair = Scratch::pair("module-change");
+    let library = pair.read(SAMPLE);
+    pair.write("crates/proof-sample/src/copy.rs", &library);
+    pair.write(SAMPLE, &format!("{library}\nmod copy;\n"));
+    pair.write(
+        "crates/proof-sample/verus/Cargo.toml",
+        &pair
+            .read("crates/proof-sample/verus/Cargo.toml")
+            .replace("../src/lib.rs", "../src/copy.rs"),
+    );
+    pair.write(
+        PINS,
+        &pair
+            .read(PINS)
+            .replace("proof-sample/src/lib.rs", "proof-sample/src/copy.rs")
+            .replace(SAMPLE_TARGET, "proof_sample::copy::larger"),
+    );
+    let version = version(&pair);
+    let tools = worker("");
+    let reports = Scratch::new("xtask-verus", "module-reports");
+    let state = report::with(&version, &[DECISION]);
+    fs::write(
+        reports.path("crates_azure-double-state_verus_Cargo.toml"),
+        format!("{}{state}", report::DEPENDENCY),
+    )
+    .unwrap();
+    fs::write(
+        reports.path("crates_proof-sample_verus_Cargo.toml"),
+        report::with(&version, &[SAMPLE_TARGET]).to_string(),
+    )
+    .unwrap();
+    let mut check = pair.command();
+    check
+        .env("VERUS_Z3_PATH", tools.path("z3"))
+        .env("DOUBLE_TEST_VERUS_REPORTS", reports.as_ref())
+        .env_remove("DOUBLE_TEST_VERUS_EDIT");
+    let accepted = verified(check.output().unwrap());
+    assert_eq!(
+        targets(&accepted)[1],
+        (
+            SAMPLE_PROOF.to_owned(),
+            vec!["proof_sample::copy::larger".to_owned()]
+        )
+    );
+
+    let declaring = pair.path(SAMPLE);
+    let before = fs::read(&declaring).unwrap();
+    let output = check
+        .env("DOUBLE_TEST_VERUS_EDIT", &declaring)
+        .output()
+        .unwrap();
+    assert!(
+        fs::read(&declaring).unwrap() != before,
+        "the worker did not edit the declaring file"
+    );
+    rejected(&output, "The proof inputs changed during verification.");
+}
