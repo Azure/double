@@ -1,4 +1,4 @@
-//! From contract 29, the docs step's page agrees with the repository's guides: the Markdown files
+//! From contract 42, the docs step's page agrees with the repository's guides: the Markdown files
 //! directly under `docs/` other than `docs/services.md`. A service page that contradicts a guide
 //! leaves a reader with two answers, and a build that adds routes makes a guide's statement that
 //! they are unserved false, so the docs step corrects that statement, within the guide text about
@@ -25,7 +25,7 @@ use std::{
 };
 
 /// The first contract whose docs step reconciles the page with the guides.
-pub(crate) const FROM: u8 = 29;
+pub(crate) const FROM: u8 = 42;
 
 /// Text in a claim that says a route has no provider, besides a `501` status.
 const UNSERVED: [&str; 5] = [
