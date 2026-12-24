@@ -102,7 +102,7 @@ const LONG: &[(&str, usize, &str)] = &[
     ("docs/releases.md", 9, GUIDE),
     ("docs/samples/contoso-dotnet.md", 2, GUIDE),
     ("docs/services.md", 9, SERVICE),
-    ("docs/services/arm/README.md", 78, SERVICE),
+    ("docs/services/arm/README.md", 1, PATH),
     ("docs/services/azure-devops/evidence.md", 11, SERVICE),
     ("docs/services/azure-devops/extensions.md", 1, SERVICE),
     ("docs/services/azure-devops/git.md", 15, SERVICE),
