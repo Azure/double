@@ -243,3 +243,56 @@ fn the_manifest_listing_rejects_a_manifest_path_with_a_line_break() {
 fn the_check_rejects_a_manifest_path_with_a_line_break() {
     rejects_a_manifest_path_with_a_line_break("check-line-break", &[]);
 }
+
+#[test]
+fn links_a_source_that_only_a_production_binary_compiles() {
+    let pair = Scratch::pair("binary-inventory");
+    pair.write("crates/proof-sample/src/copy.rs", &pair.read(SAMPLE));
+    pair.write(
+        "crates/proof-sample/src/main.rs",
+        "//! Runs the sample.\n\nmod copy;\n\nfn main() {}\n",
+    );
+    pair.write(
+        PINS,
+        &pair
+            .read(PINS)
+            .replace("proof-sample/src/lib.rs", "proof-sample/src/copy.rs")
+            .replace(SAMPLE_TARGET, "proof_sample::copy::larger"),
+    );
+    pair.write(
+        SAMPLE_PROOF,
+        &pair
+            .read(SAMPLE_PROOF)
+            .replace("../src/lib.rs", "../src/copy.rs"),
+    );
+    // The package's binary takes the package's name and declares the copy.
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
+
+    // A binary with its own name compiles the copy under that name.
+    let manifest = "crates/proof-sample/Cargo.toml";
+    pair.write(
+        manifest,
+        &format!(
+            "{}\n[[bin]]\nname = \"sample-tool\"\npath = \"src/main.rs\"\n",
+            pair.read(manifest)
+        ),
+    );
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("proof_sample::copy::larger is not in crates/proof-sample/src/copy.rs"),
+        "{stderr}"
+    );
+    pair.write(
+        PINS,
+        &pair
+            .read(PINS)
+            .replace("proof_sample::copy::larger", "sample_tool::copy::larger"),
+    );
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
+}

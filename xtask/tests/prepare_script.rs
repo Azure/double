@@ -296,7 +296,9 @@ fn verus_tools_check_the_pinned_archive_and_fetch_each_lockfile() {
     );
     let calls = scratch.lines("cargo-calls");
     assert!(calls.iter().any(|call| call == "fetch --locked"));
-    for proof in pins["proofs"].as_array().unwrap() {
+    let proofs = pins["proofs"].as_array().unwrap();
+    assert!(proofs.len() > 1, "{proofs:?}");
+    for proof in proofs {
         let manifest = proof["manifest"].as_str().unwrap();
         let fetch = format!("fetch --locked --manifest-path {manifest}");
         assert!(calls.contains(&fetch), "{fetch} in {calls:?}");

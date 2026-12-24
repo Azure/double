@@ -1,6 +1,7 @@
 //! Microsoft Graph v1.0 reads over one shared tenant snapshot per request.
 
 use std::ffi::OsString;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
@@ -20,9 +21,11 @@ use serde_json::{Map, Value, json};
 mod auth;
 mod membership;
 mod query;
+mod range;
 
-const DEFAULT_PAGE_SIZE: usize = 100;
-const SERVICE_PRINCIPAL_PAGE_LIMIT: usize = 100;
+const DEFAULT_PAGE_SIZE: NonZeroUsize = NonZeroUsize::new(100).expect("a positive page size");
+const SERVICE_PRINCIPAL_PAGE_LIMIT: NonZeroUsize =
+    NonZeroUsize::new(100).expect("a positive page size");
 const CUSTOM_SECURITY_ATTRIBUTES: &str = "customSecurityAttributes";
 
 /// The settings a running instance gives Microsoft Graph, as the executable reads them from the
@@ -564,29 +567,33 @@ fn page_with_size(
     query: &query::Query,
     values: Vec<Value>,
     entity_set: &str,
-    top: usize,
+    top: NonZeroUsize,
 ) -> Result<Value, Failure> {
     let count = values.len();
-    let start = query.offset;
-    if start > count {
+    let Some(page) = range::page(count, query.offset, top) else {
         return Err(unsupported(
             call,
             "The continuation is outside this collection.",
         ));
-    }
-    let more = count - start > top;
+    };
     let mut body = Map::from_iter([
         ("@odata.context".into(), context(call, entity_set).into()),
         (
             "value".into(),
-            Value::Array(values.into_iter().skip(start).take(top).collect()),
+            Value::Array(
+                values
+                    .into_iter()
+                    .skip(page.start)
+                    .take(page.end - page.start)
+                    .collect(),
+            ),
         ),
     ]);
     if query.count {
         body.insert("@odata.count".into(), count.into());
     }
-    if more {
-        let cursor = URL_SAFE_NO_PAD.encode((start + top).to_string());
+    if let Some(next) = page.next {
+        let cursor = URL_SAFE_NO_PAD.encode(next.to_string());
         let parameters = query.continuation(&cursor);
         body.insert(
             "@odata.nextLink".into(),

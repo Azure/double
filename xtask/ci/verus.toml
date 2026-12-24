@@ -11,3 +11,10 @@ package = "azure-double-state-proof"
 production = "azure-double-state"
 source = "crates/azure-double-state/src/lib.rs"
 functions = ["azure_double_state::Precondition::check"]
+
+[[proofs]]
+manifest = "crates/azure-double/verus/Cargo.toml"
+package = "azure-double-graph-proof"
+production = "azure-double"
+source = "crates/azure-double/src/graph/range.rs"
+functions = ["azure_double::graph::range::page"]

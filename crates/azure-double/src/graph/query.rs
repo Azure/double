@@ -1,5 +1,7 @@
 //! The selected equality filters and collection options in the supported Graph scenarios.
 
+use std::num::NonZeroUsize;
+
 use azure_double_provider::Request;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -31,7 +33,7 @@ const ANY_NAME: &str = "servicePrincipalNames";
 
 pub(super) struct Query {
     pub select: Option<Vec<String>>,
-    pub top: Option<usize>,
+    pub top: Option<NonZeroUsize>,
     pub offset: usize,
     pub count: bool,
     filter: Vec<(String, String)>,
@@ -82,10 +84,8 @@ impl Query {
                     let top = value
                         .parse()
                         .map_err(|_error| "The $top value must be positive.")?;
-                    if top == 0 {
-                        return Err("The $top value must be positive.");
-                    }
-                    query.top = Some(top);
+                    query.top =
+                        Some(NonZeroUsize::new(top).ok_or("The $top value must be positive.")?);
                 }
                 "$count" if value == "true" || value == "false" => query.count = value == "true",
                 "$filter" => query.filter = filter_terms(&value, fields)?,

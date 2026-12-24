@@ -19,6 +19,11 @@ use pilot::{PINS, SAMPLE, SAMPLE_TARGET, Scratch};
 
 const DECISION: &str = "azure_double_state::Precondition::check";
 const STATE_PROOF: &str = "azure-double-state-proof";
+const GRAPH_PAGE: &str = "azure_double::graph::range::page";
+const GRAPH_SOURCE: &str = "crates/azure-double/src/graph/range.rs";
+const GRAPH_PROOF: &str = "azure-double-graph-proof";
+/// The name Verus reports for [`GRAPH_PAGE`], from the proof package's library.
+const GRAPH_REPORTED: &str = "azure_double_graph_range::page";
 const SAMPLE_PROOF: &str = "proof-sample-proof";
 
 fn pins(pilot: &Scratch) -> toml::Table {
@@ -71,23 +76,27 @@ fn targets(result: &Value) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-fn pair_targets() -> Vec<(String, Vec<String>)> {
+/// The repository's own targets, in the order the list names them.
+fn listed_targets() -> Vec<(String, Vec<String>)> {
     vec![
         (STATE_PROOF.to_owned(), vec![DECISION.to_owned()]),
-        (SAMPLE_PROOF.to_owned(), vec![SAMPLE_TARGET.to_owned()]),
+        (GRAPH_PROOF.to_owned(), vec![GRAPH_PAGE.to_owned()]),
     ]
 }
 
+fn pair_targets() -> Vec<(String, Vec<String>)> {
+    let mut targets = listed_targets();
+    targets.push((SAMPLE_PROOF.to_owned(), vec![SAMPLE_TARGET.to_owned()]));
+    targets
+}
+
 #[test]
-fn verus_reports_the_verified_decision() {
+fn verus_reports_each_listed_production_function() {
     let pilot = Scratch::pilot("verification");
     let result = verified(pilot.command().output().unwrap());
     assert!(result["duration_ms"].as_u64().unwrap() > 0);
     assert_eq!(result["verus"], version(&pilot));
-    assert_eq!(
-        targets(&result),
-        [(STATE_PROOF.to_owned(), vec![DECISION.to_owned()])]
-    );
+    assert_eq!(targets(&result), listed_targets());
 }
 
 #[test]
@@ -133,6 +142,13 @@ fn verus_rejects_each_fault() {
         pilot::SOURCE,
         "found.0 == version.0",
         "found.0 != version.0",
+        "postcondition",
+    );
+    // A continuation after an exact final page breaks the Graph page contract.
+    pilot.rejects(
+        GRAPH_SOURCE,
+        "if count - start > limit {",
+        "if count - start >= limit {",
         "postcondition",
     );
     pilot.rejects(
@@ -183,22 +199,38 @@ fn rejected(output: &Output, expected: &str) -> String {
     stderr
 }
 
+/// The reduced results that the stand-in prints for the repository's own roots.
+fn listed_reports(version: &str) -> Scratch {
+    let reports = Scratch::new("xtask-verus", "reports");
+    let state = report::root(version);
+    fs::write(
+        reports.path("crates_azure-double-state_verus_Cargo.toml"),
+        format!("{}{state}", report::DEPENDENCY),
+    )
+    .unwrap();
+    fs::write(
+        reports.path("crates_azure-double_verus_Cargo.toml"),
+        report::with(version, &[GRAPH_REPORTED]).to_string(),
+    )
+    .unwrap();
+    reports
+}
+
 #[test]
 fn verus_rejects_an_input_change_during_verification() {
     let pilot = Scratch::pilot("input-change");
-    let root = report::root(&version(&pilot));
-    let tools = worker(&format!("{}{root}", report::DEPENDENCY));
+    let version = version(&pilot);
+    let tools = worker("");
+    let reports = listed_reports(&version);
 
     let mut check = pilot.command();
     check
         .env("VERUS_Z3_PATH", tools.path("z3"))
-        .env_remove("DOUBLE_TEST_VERUS_EDIT")
-        .env_remove("DOUBLE_TEST_VERUS_REPORTS");
+        .env("DOUBLE_TEST_VERUS_REPORTS", reports.as_ref())
+        .env_remove("DOUBLE_TEST_VERUS_EDIT");
     let accepted = verified(check.output().unwrap());
-    assert_eq!(
-        accepted["verified"],
-        root["verification-results"]["verified"]
-    );
+    let state = &report::root(&version)["verification-results"]["verified"];
+    assert_eq!(accepted["verified"], state.as_u64().unwrap() + 1);
 
     let source = pilot.path(pilot::SOURCE);
     let before = fs::read(&source).unwrap();
@@ -213,13 +245,13 @@ fn verus_rejects_an_input_change_during_verification() {
     rejected(&output, "The proof inputs changed during verification.");
 }
 
-/// Each case replaces the sample root's report while the state store root's report passes.
+/// Each case replaces the sample root's report while the repository's own roots pass.
 #[test]
 fn verus_requires_one_result_for_each_target_in_its_own_root() {
     let pair = Scratch::pair("roots");
     let version = version(&pair);
     let tools = worker("");
-    let reports = Scratch::new("xtask-verus", "reports");
+    let reports = listed_reports(&version);
     let check = |state: &[&str], sample: &[&str], edit: Option<&Path>| {
         let state = report::with(&version, state);
         fs::write(
@@ -245,7 +277,7 @@ fn verus_requires_one_result_for_each_target_in_its_own_root() {
 
     let accepted = verified(check(&[DECISION], &[SAMPLE_TARGET], None));
     assert_eq!(targets(&accepted), pair_targets());
-    assert_eq!(accepted["verified"], 2);
+    assert_eq!(accepted["verified"], 3);
 
     // A missing result, a duplicate, a result in the other root, and another package's result.
     let failure = format!("{SAMPLE_PROOF} (crates/proof-sample/verus/Cargo.toml)");
@@ -295,13 +327,7 @@ fn verus_rejects_a_change_to_the_module_file_that_declares_the_source() {
     );
     let version = version(&pair);
     let tools = worker("");
-    let reports = Scratch::new("xtask-verus", "module-reports");
-    let state = report::with(&version, &[DECISION]);
-    fs::write(
-        reports.path("crates_azure-double-state_verus_Cargo.toml"),
-        format!("{}{state}", report::DEPENDENCY),
-    )
-    .unwrap();
+    let reports = listed_reports(&version);
     fs::write(
         reports.path("crates_proof-sample_verus_Cargo.toml"),
         report::with(&version, &[SAMPLE_TARGET]).to_string(),
@@ -314,7 +340,7 @@ fn verus_rejects_a_change_to_the_module_file_that_declares_the_source() {
         .env_remove("DOUBLE_TEST_VERUS_EDIT");
     let accepted = verified(check.output().unwrap());
     assert_eq!(
-        targets(&accepted)[1],
+        targets(&accepted)[2],
         (
             SAMPLE_PROOF.to_owned(),
             vec!["proof_sample::copy::larger".to_owned()]
