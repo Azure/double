@@ -185,7 +185,7 @@ fn arguments() {
     assert_eq!(options.executable.as_deref(), Some(Path::new("bin")));
     for invalid in [
         &[][..],
-        &["storage"],
+        &["unknown"],
         &["graph", "--executable"],
         &["graph", "--other", "value"],
         &["graph", "--executable", "a", "--executable", "b"],

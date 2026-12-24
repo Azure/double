@@ -276,6 +276,7 @@ jobs:
           - { suite: graph }
           - { suite: graph/python }
           - { suite: key-vault }
+          - { suite: storage }
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
