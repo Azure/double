@@ -1,0 +1,137 @@
+# The items in the tables of vaults.md. That page is written by hand, except for each table
+# between `<!-- table:<name>:start -->` and `<!-- table:<name>:end -->`, which `cargo xtask pages`
+# writes from this file. Edit the items here and run the task.
+# An item's fields:
+#
+#   summary               One line for the page's table.
+#   in_full               The item in full, where the page shows it shortened.
+#   name                  A property of the vault's create or update request.
+#   values                The values Azure Double accepts for it.
+#   request               A vault request.
+#   answer                What Azure Double answers.
+#   source                Where the answer comes from: a Microsoft source, or Azure Double's own choice.
+#
+# The page shows each item and summary, and links here for the rest. See
+# docs/xtask.md#tables-from-yaml-files for the format.
+cases:
+  answers-and-their-sources:
+    heading: Request
+    items:
+      - request: '`PUT` a new vault'
+        summary: '`201` with the vault.'
+        answer: '`201` with the vault'
+        source: '[Vaults - Create Or Update](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/create-or-update), [specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json)'
+      - request: '`PUT` an existing vault'
+        summary: '`200` with the vault.'
+        answer: '`200` with the vault'
+        source: '[Vaults - Create Or Update](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/create-or-update)'
+      - request: '`PUT` the vault in its final state'
+        summary: '`201` or `200` at once, with no long-running operation.'
+        answer: '`201` or `200` at once, with no `Location` or `Azure-AsyncOperation` header'
+        source: Defined by Azure Double. The specification marks the operation as long-running; Azure Double finishes it before answering.
+      - request: '`PUT` a name another resource group or subscription holds'
+        summary: '`409 VaultAlreadyExists`: the name is taken.'
+        answer: '`409 VaultAlreadyExists`'
+        source: Vault names are [globally unique](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftkeyvault); the code `VaultAlreadyExists` is from [Azure Key Vault error codes](https://learn.microsoft.com/en-us/azure/key-vault/general/common-error-codes). The status and message are defined by Azure Double.
+      - request: '`PUT` a name whose endpoint is a listener''s own or configured vault host'
+        summary: '`409 VaultAlreadyExists`: the endpoint would take a listener''s host.'
+        in_full: '`PUT` a name whose endpoint would be the Key Vault listener''s own host, or the configured vault''s host'
+        answer: '`409 VaultAlreadyExists`, no vault is created, and the configured vault keeps its endpoint'
+        source: 'The code is from [Azure Key Vault error codes](https://learn.microsoft.com/en-us/azure/key-vault/general/common-error-codes). The case is defined by Azure Double: Azure has no listener host or configured vault.'
+      - request: '`PUT` a vault whose endpoint the Key Vault listener can''t serve'
+        summary: '`400 BadRequest`: the listener can''t serve the endpoint.'
+        in_full: '`PUT` a vault whose endpoint the Key Vault listener can''t serve: the listener shares its port with another host under concrete names, or its wildcard origin isn''t for `vault.azure-double.localhost`'
+        answer: '`400 BadRequest` naming the endpoint, and no vault is created'
+        source: Defined by Azure Double. Azure has no such listener.
+      - request: '`PUT` a name that breaks the naming rules'
+        summary: '`400 BadRequest`: the name breaks the naming rules.'
+        answer: '`400 BadRequest`'
+        source: '[Resource name rules](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftkeyvault). The message is defined by Azure Double.'
+      - request: '`PUT` without a required property, or with another tenant'
+        summary: '`400 BadRequest`: a required property is missing, or the tenant is wrong.'
+        in_full: '`PUT` without `location`, `properties.tenantId` or `properties.sku`, or with a tenant other than the subscription''s'
+        answer: '`400 BadRequest`'
+        source: Required properties from the [specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json). The tenant check and messages are defined by Azure Double.
+      - request: '`PUT` with `enablePurgeProtection` set to `false` for a vault that has it on'
+        summary: '`400 BadRequest`: purge protection can''t be turned off.'
+        answer: '`400 BadRequest`, and the vault is unchanged'
+        source: The [specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json) and [Key Vault recovery management](https://learn.microsoft.com/en-us/azure/key-vault/general/key-vault-recovery) say the setting can't be turned off. The code and message are defined by Azure Double.
+      - request: '`PUT` with a setting at a value it doesn''t accept, or any other property'
+        summary: '`400 BadRequest`, naming the property.'
+        in_full: '`PUT` with a setting from [Settings a vault accepts](vaults.md#settings-a-vault-accepts) at a value it doesn''t accept, or any other property'
+        answer: '`400 BadRequest` naming the property, and the vault is unchanged'
+        source: Defined by Azure Double. Azure honors these settings; Azure Double refuses them rather than report a setting it ignores.
+      - request: '`GET` a vault'
+        summary: '`200` with the vault.'
+        answer: '`200` with the vault'
+        source: '[Vaults - Get](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/get)'
+      - request: '`GET` a vault that doesn''t exist'
+        summary: '`404 ResourceNotFound`.'
+        answer: '`404 ResourceNotFound`'
+        source: '[Resolve resource not found errors](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/error-not-found)'
+      - request: '`DELETE` a vault'
+        summary: '`200`: deletes the vault.'
+        answer: '`200`, empty body'
+        source: '[Vaults - Delete](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/delete)'
+      - request: '`DELETE` a vault that doesn''t exist'
+        summary: '`204`, with nothing to delete.'
+        answer: '`204`, empty body'
+        source: '[Vaults - Delete](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/delete)'
+      - request: Any vault request without a valid Resource Manager token
+        summary: '`401 InvalidAuthenticationToken`.'
+        answer: '`401 InvalidAuthenticationToken`'
+        source: Defined by Azure Double. Azure Double sends no `WWW-Authenticate` header here.
+      - request: Any vault request with a missing, repeated or other api-version
+        summary: '`400 UnsupportedApiVersion`.'
+        answer: '`400 UnsupportedApiVersion`'
+        source: Defined by Azure Double, as for the [metadata route](../arm/README.md#what-the-cli-discovers).
+      - request: Any vault request for a subscription outside the token's tenant
+        summary: '`404 SubscriptionNotFound`: the subscription is outside the token''s tenant.'
+        answer: '`404 SubscriptionNotFound`'
+        source: '[Common deployment errors](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/common-deployment-errors)'
+      - request: A secret request to a vault endpoint without a token
+        summary: '`401` with the challenge for a token.'
+        answer: '`401` with the challenge shown above'
+        source: '[Key Vault authentication](https://learn.microsoft.com/en-us/azure/key-vault/general/authentication-requests-and-responses)'
+      - request: A request to a name under `vault.azure-double.localhost` that no vault holds
+        summary: '`421 Misdirected Request`: no vault holds the name, under a concrete origin.'
+        in_full: A request to a name under `vault.azure-double.localhost` that no vault holds, under a concrete listener origin
+        answer: '`421 Misdirected Request`, plain text naming the host'
+        source: '[RFC 9110, section 15.5.20](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20). The body is defined by Azure Double.'
+settings:
+  settings-a-vault-accepts:
+    heading: Property
+    items:
+      - name: '`tenantId`'
+        summary: The subscription's tenant, in any letter case.
+        values: The tenant that owns the subscription, in any letter case. The vault stores and reports the directory's spelling of the tenant ID.
+      - name: '`sku`'
+        summary: Family `A`, name `standard` or `premium`.
+        values: Family `A` and name `standard` or `premium`.
+      - name: '`accessPolicies`'
+        summary: Required on every create and update.
+        values: 'Required on every create and update, as the published `VaultProperties` requires outside recovery: an array of at most 1,024 policies, the limit `VaultProperties` publishes, and `[]` for no policies. An omitted or `null` value, or a longer array, is refused. Policies without an `applicationId`. A policy with one grants a user only through that application (a compound identity), and a secret request here is checked by its caller''s object ID alone, so it''s refused. Every policy''s `tenantId` must be the vault''s tenant, and each `objectId` may appear in only one policy, as the published `AccessPolicyEntry` requires. A policy that breaks either rule is refused, even while `enableRbacAuthorization` is `true`. Object IDs are GUIDs, so two spellings that differ only in letter case name the same object, and a policy grants its object whichever case the directory uses. `permissions.secrets` may name `all`, `get`, `list`, `set`, `delete`, `backup`, `restore`, `recover` and `purge`, in any letter case, the values of the published `SecretPermissions` enum. A vault here serves only secrets, so `permissions.keys`, `permissions.certificates` and `permissions.storage` must be left out, `null` or an empty array. Any other entry is refused rather than stored, so the policy a `GET` returns grants exactly what the vault applies. Secret permissions apply while `enableRbacAuthorization` is `false`.'
+      - name: '`enableRbacAuthorization`, `enablePurgeProtection`'
+        summary: '`true` or `false`; purge protection can''t be turned off.'
+        values: '`true` or `false`, with purge protection as described below.'
+      - name: '`enableSoftDelete`'
+        summary: '`true`.'
+        values: '`true`. Every vault keeps deleted secrets.'
+      - name: '`softDeleteRetentionInDays`'
+        summary: '`90`.'
+        values: '`90`, the retention every vault uses.'
+      - name: '`enabledForDeployment`, `enabledForDiskEncryption`, `enabledForTemplateDeployment`'
+        summary: '`false`.'
+        values: '`false`. No other service reads a vault here.'
+      - name: '`createMode`'
+        summary: '`default`.'
+        values: '`default`. Azure Double keeps no deleted vaults to recover.'
+      - name: '`publicNetworkAccess`'
+        summary: '`Enabled`.'
+        values: '`Enabled`.'
+      - name: '`networkAcls`'
+        summary: '`defaultAction` `Allow`, with no IP or virtual network rules.'
+        values: '`defaultAction` `Allow`, with `ipRules` and `virtualNetworkRules` each left out, `null` or an empty array. Any `bypass` is accepted, because no rule applies.'
+      - name: '`vaultUri`, `provisioningState`, `privateEndpointConnections`, `hsmPoolResourceId`'
+        summary: Any; they're read-only.
+        values: 'Any. They''re read-only: the vault reports its own `vaultUri` and `provisioningState` and leaves the others out.'

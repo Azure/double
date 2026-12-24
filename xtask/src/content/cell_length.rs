@@ -39,9 +39,6 @@ const LONG: &[(&str, usize, &str)] = &[
     ("docs/services/azure-devops/evidence.md", 11, SERVICE),
     ("docs/services/azure-devops/extensions.md", 1, SERVICE),
     ("docs/services/azure-devops/git.md", 15, SERVICE),
-    ("docs/services/key-vault/README.md", 28, SERVICE),
-    ("docs/services/key-vault/configure.md", 5, SERVICE),
-    ("docs/services/key-vault/vaults.md", 16, SERVICE),
 ];
 
 /// Checks the cells of the Markdown file at `path`.
