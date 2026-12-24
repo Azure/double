@@ -6,6 +6,18 @@
 
 Run `cargo xtask <task>` from the repository root. Without a task name, `cargo xtask` prints the list of tasks, which `USAGE` in [xtask/src/main.rs](../xtask/src/main.rs) holds, and exits with status 1.
 
+## cargo xtask acceptance-suite
+
+```console
+cargo xtask acceptance-suite <suite> [--executable <file>]
+```
+
+Builds one acceptance suite's images from this checkout and runs the [acceptance check](../factory/checks/acceptance/README.md) on them, with its control run. `<suite>` is a directory under [tests/acceptance](../tests/acceptance) that holds a `suite.toml`: `graph`, `graph/python`, `key-vault`, or `managed-identity`. It needs x86_64 Linux and rootless Podman, because the suites pin x86_64 base images. It downloads base images and packages while it builds.
+
+The task builds a static `azure-double`, which needs the musl target and C compiler that `bash xtask/ci/prepare.sh musl` installs. `--executable` names a static executable to test instead. It then builds the check's tools image, the suite's product image, and its client images, and runs the check on a copy of the suite file that holds the IDs of those images in place of the `localhost/` names, so the suite files hold no image IDs and another build on the same engine can't change what a run tests. For the Graph suites it has the Graph test program make a test certificate authority, and for Key Vault it compiles the .NET harness, both in the SDK image the suite's Containerfile pins. The report is `target/acceptance-suite/<suite>/report.json`, with a `/` in the suite's name written as `-`. The task exits with the check's status.
+
+A suite that adds link-local addresses runs its tools image with `NET_ADMIN`, so the check needs that image approved by name and digest. The task sets `ACCEPTANCE_TOOLS_IMAGE` to the tools image it built, under a tag of its own for each checkout.
+
 ## cargo xtask ai-scan
 
 This task checks every [portal](portal.md) page in the light, dark, and high contrast themes. It builds `azure-double` and runs the portal's `ai-scan.mjs`, which starts the portal on a free loopback port and uses Playwright and axe-core. It needs Node.js, the portal's npm packages, and Microsoft Edge or another browser that `PORTAL_BROWSER` names, as the [portal README](../portal/README.md) describes. The [portal README](../portal/README.md#check-accessibility) describes the report and the review it leaves for a person.

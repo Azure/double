@@ -1,0 +1,495 @@
+//! Builds one acceptance suite's images from this checkout and runs the acceptance check on it.
+//!
+//! Each suite file names its images, such as `localhost/graph-client`. This task builds them and
+//! runs the check on a copy of the suite file that holds the IDs of what it built, so a suite runs
+//! on any machine with Podman, and another build on the same engine can't change what a run
+//! tests. The product is a static Linux build, which runs in every suite's product image. The
+//! report is in `target/acceptance-suite/<suite>`, with a `/` in the suite's name written as `-`,
+//! and each run builds in its own directory there.
+
+use std::env;
+use std::error::Error;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{self, Command, ExitCode, Stdio};
+
+use crate::{cargo, engine, package, succeeded, workspace_root};
+
+const USAGE: &str = "Usage: cargo xtask acceptance-suite <suite> [--executable <file>]";
+const ENGINE: &str = "podman";
+/// The directory that holds every suite, relative to the workspace root.
+const ROOT: &str = "tests/acceptance";
+/// The name the suite files give the acceptance check's tools image.
+const TOOLS: &str = "localhost/acceptance-check-tools";
+/// The directory of the .NET program that makes the test certificates, under `tests/acceptance`.
+const CERTIFICATE_PROGRAM: &str = "graph";
+/// The variable in which the operator approves the tools image of a suite with addresses.
+const APPROVAL: &str = "ACCEPTANCE_TOOLS_IMAGE";
+
+/// What a suite's build context needs beyond the product and the suite's own files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Input {
+    /// A test certificate authority in `fixture`, and the product's root beside it.
+    Certificates,
+    /// The compiled .NET test program in `dotnet`.
+    DotnetHarness,
+}
+
+/// An image a suite's clients run in.
+struct Client {
+    image: &'static str,
+    /// Relative to the suite's directory.
+    containerfile: &'static str,
+    /// Whether the Containerfile copies files from the product image.
+    from_product: bool,
+}
+
+struct Suite {
+    /// The suite's directory under `tests/acceptance`.
+    name: &'static str,
+    /// Relative to `tests/acceptance`.
+    product: &'static str,
+    clients: &'static [Client],
+    input: Option<Input>,
+}
+
+const fn client(image: &'static str, containerfile: &'static str) -> Client {
+    Client {
+        image,
+        containerfile,
+        from_product: false,
+    }
+}
+
+/// Every directory under `tests/acceptance` that holds a `suite.toml`. A test fails when one is
+/// missing here, or is missing from the CI job and isn't listed in the tests as waiting.
+const SUITES: &[Suite] = &[
+    Suite {
+        name: "graph",
+        product: "graph/Product.Containerfile",
+        clients: &[client("localhost/graph-client", "Client.Containerfile")],
+        input: Some(Input::Certificates),
+    },
+    Suite {
+        name: "graph/python",
+        product: "graph/Product.Containerfile",
+        clients: &[client(
+            "localhost/graph-python-client",
+            "Client.Containerfile",
+        )],
+        input: Some(Input::Certificates),
+    },
+    Suite {
+        name: "key-vault",
+        product: "key-vault/Product.Containerfile",
+        clients: &[client("localhost/key-vault-client", "Client.Containerfile")],
+        input: Some(Input::DotnetHarness),
+    },
+    Suite {
+        name: "managed-identity",
+        product: "managed-identity/Product.Containerfile",
+        clients: &[
+            Client {
+                image: "localhost/managed-identity-3:client-dotnet",
+                containerfile: "Client.Containerfile",
+                from_product: true,
+            },
+            client(
+                "localhost/managed-identity-3:client-python",
+                "Python.Containerfile",
+            ),
+        ],
+        input: None,
+    },
+];
+
+struct Options {
+    suite: &'static Suite,
+    /// A static Linux `azure-double` to test instead of building one.
+    executable: Option<PathBuf>,
+}
+
+fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
+    let mut args = args.into_iter();
+    let names = || {
+        let names: Vec<_> = SUITES.iter().map(|suite| suite.name).collect();
+        format!("{USAGE}\nSuites: {}.", names.join(", "))
+    };
+    let name = args.next().ok_or_else(names)?;
+    let suite = SUITES
+        .iter()
+        .find(|suite| name == suite.name)
+        .ok_or_else(names)?;
+    let mut executable = None;
+    while let Some(flag) = args.next() {
+        if flag != "--executable" || executable.is_some() {
+            return Err(names());
+        }
+        executable = Some(PathBuf::from(args.next().ok_or_else(names)?));
+    }
+    Ok(Options { suite, executable })
+}
+
+/// Builds the suite's images and runs the acceptance check with its control run. Exits with the
+/// check's status.
+///
+/// # Errors
+///
+/// Returns an error when the arguments are invalid, or an input or image can't be built.
+pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, Box<dyn Error>> {
+    let Options { suite, executable } = parse(args)?;
+    let root = workspace_root();
+    let directory = suite_directory(root, suite);
+    let work = directory.join(format!("run-{}", process::id()));
+    if work.exists() {
+        fs::remove_dir_all(&work)?;
+    }
+    fs::create_dir_all(&work)?;
+    let report = directory.join("report.json");
+    if report.exists() {
+        fs::remove_file(&report)?;
+    }
+    let executable = match executable {
+        Some(executable) => executable,
+        None => build_executable(root)?,
+    };
+    let status = build_and_check(root, &work, suite, &executable, &report);
+    fs::remove_dir_all(&work)?;
+    status
+}
+
+/// Where a suite's report goes. Each suite has its own directory, so a suite whose name starts
+/// with another's doesn't write inside it.
+fn suite_directory(root: &Path, suite: &Suite) -> PathBuf {
+    root.join("target/acceptance-suite")
+        .join(suite.name.replace('/', "-"))
+}
+
+/// The tag of the tools image this checkout builds. The check takes the image of a suite with
+/// addresses by name and digest, so it keeps a name, one that no other checkout's build takes.
+fn tools_tag(root: &Path) -> String {
+    let checkout = package::sha256_hex(root.as_os_str().as_encoded_bytes());
+    format!("{TOOLS}:{}", &checkout[..16])
+}
+
+fn build_and_check(
+    root: &Path,
+    work: &Path,
+    suite: &Suite,
+    executable: &Path,
+    report: &Path,
+) -> Result<ExitCode, Box<dyn Error>> {
+    let context = work.join("context");
+    copy_tree(&root.join(ROOT), &context.join(ROOT))?;
+    fs::copy(executable, context.join("azure-double"))
+        .map_err(|error| format!("could not copy {}: {error}", executable.display()))?;
+
+    let tools = build_tools(root, work)?;
+    match suite.input {
+        Some(Input::Certificates) => make_certificates(&context)?,
+        Some(Input::DotnetHarness) => {
+            build_harness(&context, &context.join(ROOT).join(suite.name))?;
+        }
+        None => {}
+    }
+    let iid = work.join("image-id");
+    let product = build_image(&context, &iid, suite.product, &[])?;
+    if suite.input == Some(Input::Certificates) {
+        let root_certificate = engine::output_ok(
+            ENGINE,
+            &[
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "--entrypoint",
+                "cat",
+                &product,
+                "/fixture/product-root.pem",
+            ],
+        )?;
+        fs::write(
+            context.join("fixture/product-root.pem"),
+            root_certificate.stdout,
+        )?;
+    }
+    // A Containerfile names a local image by its ID without the algorithm.
+    let product_argument = format!("PRODUCT_IMAGE={}", product.trim_start_matches("sha256:"));
+    let mut images = Vec::new();
+    for client in suite.clients {
+        let containerfile = format!("{}/{}", suite.name, client.containerfile);
+        let arguments: &[&str] = if client.from_product {
+            &["--build-arg", &product_argument]
+        } else {
+            &[]
+        };
+        let built = build_image(&context, &iid, &containerfile, arguments)?;
+        images.push((client.image, built));
+    }
+    check(root, work, suite, &product, &tools, &images, report)
+}
+
+/// Builds the static executable for this machine's architecture, as the release does.
+fn build_executable(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    let target = format!("{}-unknown-linux-musl", env::consts::ARCH);
+    // Naming the directory keeps CARGO_TARGET_DIR from sending the build elsewhere, which would
+    // leave an older executable here to be tested.
+    let output = root.join("target");
+    stream(
+        Command::new(cargo())
+            .current_dir(root)
+            .args(["build", "--locked", "--package", "azure-double"])
+            .args(["--target", &target, "--target-dir"])
+            .arg(&output),
+    )?;
+    Ok(output.join(target).join("debug/azure-double"))
+}
+
+/// Builds the check's tools image and returns its ID.
+fn build_tools(root: &Path, work: &Path) -> Result<String, Box<dyn Error>> {
+    let printed = Command::new("sh")
+        .arg("xtask/ci/build-args.sh")
+        .current_dir(root)
+        .output()?;
+    let arguments = work.join("build-args");
+    fs::write(&arguments, succeeded(printed, "xtask/ci/build-args.sh")?)?;
+    let iid = work.join("tools-id");
+    stream(
+        Command::new(ENGINE)
+            .current_dir(root.join("factory/checks/acceptance"))
+            .args(["build", "--build-arg-file"])
+            .arg(&arguments)
+            .arg("--iidfile")
+            .arg(&iid)
+            .arg("--tag")
+            .arg(tools_tag(root))
+            .args(["--file", "Containerfile", "."]),
+    )?;
+    Ok(fs::read_to_string(iid)?.trim().to_owned())
+}
+
+/// Compiles the Key Vault .NET test program, which its client image takes compiled.
+fn build_harness(context: &Path, suite: &Path) -> Result<(), Box<dyn Error>> {
+    dotnet(
+        suite,
+        &suite.join("dotnet"),
+        &context.join("dotnet"),
+        "dotnet build --no-restore --output /output",
+    )
+}
+
+/// Has the Graph test program write the test certificate authority that both Graph suites serve
+/// their test issuer with: `root.pem`, `leaf.pem`, and `key.pem`, valid for a day.
+fn make_certificates(context: &Path) -> Result<(), Box<dyn Error>> {
+    let program = context.join(ROOT).join(CERTIFICATE_PROGRAM);
+    dotnet(
+        &program,
+        &program,
+        &context.join("fixture"),
+        "dotnet run --no-restore -- --certificates /output",
+    )
+}
+
+/// Restores the .NET project in `source` and runs `command` on it, in the SDK image that the
+/// Containerfile in `suite` names. The command writes to `/output`.
+fn dotnet(suite: &Path, source: &Path, output: &Path, command: &str) -> Result<(), Box<dyn Error>> {
+    let containerfile = fs::read_to_string(suite.join("Client.Containerfile"))?;
+    let sdk = sdk_image(&containerfile).ok_or("the Containerfile names no .NET SDK image")?;
+    fs::create_dir_all(output)?;
+    stream(
+        Command::new(ENGINE)
+            .args(["run", "--rm", "--env", "DOTNET_CLI_TELEMETRY_OPTOUT=1"])
+            .arg("--volume")
+            .arg(mount(source, "/source:ro"))
+            .arg("--volume")
+            .arg(mount(output, "/output"))
+            .arg(sdk)
+            .args(["bash", "-euc"])
+            .arg(format!(
+                "cp -r /source /build && cd /build && dotnet restore --locked-mode && {command}"
+            )),
+    )
+}
+
+fn sdk_image(containerfile: &str) -> Option<&str> {
+    containerfile
+        .lines()
+        .filter_map(|line| line.strip_prefix("FROM "))
+        .filter_map(|rest| rest.split_whitespace().next())
+        .find(|image| image.contains("/dotnet/sdk:"))
+}
+
+fn mount(source: &Path, target: &str) -> OsString {
+    let mut mount = source.as_os_str().to_owned();
+    mount.push(":");
+    mount.push(target);
+    mount
+}
+
+/// Builds an image and returns its ID. It takes no name, which a later build could move.
+fn build_image(
+    context: &Path,
+    iid: &Path,
+    containerfile: &str,
+    arguments: &[&str],
+) -> Result<String, Box<dyn Error>> {
+    stream(
+        Command::new(ENGINE)
+            .current_dir(context)
+            .args(["build", "--iidfile"])
+            .arg(iid)
+            .arg("--file")
+            .arg(Path::new(ROOT).join(containerfile))
+            .args(arguments)
+            .arg("."),
+    )?;
+    Ok(fs::read_to_string(iid)?.trim().to_owned())
+}
+
+/// What the check gets: the suite file to run, and the tools image to approve, if any.
+struct Prepared {
+    suite: String,
+    approval: Option<String>,
+}
+
+/// Names the images this run built in a suite file. For a suite with addresses, the tools image
+/// is named by the digest that `digest` reads from the built image, and that same reference is
+/// approved.
+fn prepare(
+    text: &str,
+    tools: &str,
+    images: &[(&str, String)],
+    digest: impl FnOnce(&str) -> Result<String, Box<dyn Error>>,
+) -> Result<Prepared, Box<dyn Error>> {
+    let approval = if has_addresses(text)? {
+        Some(format!("{TOOLS}@{}", digest(tools)?))
+    } else {
+        None
+    };
+    let mut named = vec![(TOOLS, approval.as_deref().unwrap_or(tools))];
+    named.extend(images.iter().map(|(name, id)| (*name, id.as_str())));
+    let suite = pin(text, &named)?;
+    Ok(Prepared { suite, approval })
+}
+
+/// Runs the acceptance check on a copy of the suite file that names each image this run built.
+///
+/// A suite with addresses runs its tools image with `NET_ADMIN`, and the check takes such an
+/// image only by name and digest, and only when the operator approves it. The task approves the
+/// image it built.
+fn check(
+    root: &Path,
+    work: &Path,
+    suite: &Suite,
+    product: &str,
+    tools: &str,
+    images: &[(&str, String)],
+    report: &Path,
+) -> Result<ExitCode, Box<dyn Error>> {
+    let source = root.join(ROOT).join(suite.name);
+    let text = fs::read_to_string(source.join("suite.toml"))?;
+    let mut command = Command::new(cargo());
+    command.current_dir(root).args([
+        "run",
+        "--locked",
+        "--package",
+        "factory-acceptance-check",
+        "--bin",
+        "acceptance",
+        "--",
+        "--control",
+        "--image",
+        product,
+    ]);
+    let prepared = prepare(&text, tools, images, |image| {
+        let inspected = engine::output_ok(
+            ENGINE,
+            &["image", "inspect", "--format", "{{.Digest}}", image],
+        )?;
+        Ok(String::from_utf8(inspected.stdout)?.trim().to_owned())
+    })?;
+    if let Some(approved) = &prepared.approval {
+        command.env(APPROVAL, approved);
+    }
+    let copy = work.join("suite");
+    fs::create_dir_all(&copy)?;
+    fs::copy(source.join("pack.json"), copy.join("pack.json"))?;
+    let file = copy.join("suite.toml");
+    fs::write(&file, prepared.suite)?;
+    command.arg("--suite").arg(file).arg("--report").arg(report);
+    let status = command.stdin(Stdio::null()).status()?;
+    Ok(ExitCode::from(exit_status(status.code())))
+}
+
+/// The check exits 0 when it accepts, 1 when it doesn't, and 2 when it couldn't run. A check that
+/// a signal ended has no status, and the task fails.
+fn exit_status(code: Option<i32>) -> u8 {
+    code.and_then(|code| u8::try_from(code).ok()).unwrap_or(1)
+}
+
+fn has_addresses(suite: &str) -> Result<bool, toml::de::Error> {
+    let table: toml::Table = toml::from_str(suite)?;
+    Ok(table
+        .get("addresses")
+        .and_then(toml::Value::as_array)
+        .is_some_and(|addresses| !addresses.is_empty()))
+}
+
+/// Replaces each image name in a suite file with the image this run built for it.
+fn pin(suite: &str, images: &[(&str, &str)]) -> Result<String, String> {
+    images
+        .iter()
+        .try_fold(suite.to_owned(), |text, (name, image)| {
+            let name = format!("\"{name}\"");
+            if text.contains(&name) {
+                Ok(text.replace(&name, &format!("\"{image}\"")))
+            } else {
+                Err(format!("the suite file doesn't name {name}"))
+            }
+        })
+}
+
+/// Runs `command` with its output shown, and fails when it does.
+fn stream(command: &mut Command) -> Result<(), Box<dyn Error>> {
+    let status = command.stdin(Stdio::null()).status().map_err(|error| {
+        format!(
+            "could not start {}: {error}",
+            command.get_program().display()
+        )
+    })?;
+    if status.success() {
+        Ok(())
+    } else {
+        let arguments: Vec<_> = command.get_args().map(OsStr::to_string_lossy).collect();
+        Err(format!(
+            "{} {} failed with {status}",
+            command.get_program().display(),
+            arguments.join(" ")
+        )
+        .into())
+    }
+}
+
+/// Copies a directory, without the build output a local compile leaves in it.
+fn copy_tree(source: &Path, target: &Path) -> Result<(), Box<dyn Error>> {
+    fs::create_dir_all(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if entry.file_type()?.is_dir() {
+            if !["bin", "obj", "__pycache__"]
+                .iter()
+                .any(|built| name == *built)
+            {
+                copy_tree(&entry.path(), &target.join(name))?;
+            }
+        } else {
+            fs::copy(entry.path(), target.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

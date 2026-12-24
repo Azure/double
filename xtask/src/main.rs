@@ -5,6 +5,7 @@
 //! gives each check a [hermetic run](https://github.com/Azure/double/blob/main/docs/hermetic-runs.md) whose Podman resources and
 //! directories cleanup removes without touching anything else.
 
+mod acceptance_suite;
 mod ai_scan;
 mod artifact_check;
 mod bench;
@@ -55,6 +56,9 @@ const USAGE: &str = "\
 Usage: cargo xtask <task>
 
 Tasks:
+  acceptance-suite <suite> [--executable <file>]
+                 Build an acceptance suite's images with Podman and run the
+                 acceptance check and its control run on them
   ai-scan        Run AI-Scan on every portal page in each theme; needs Node.js,
                  the portal's npm packages, and Microsoft Edge
   artifact-check Install the release in a clean Azure Linux 4 container with
@@ -179,6 +183,9 @@ fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let task = args.next();
     let result = match task.as_ref().and_then(|task| task.to_str()) {
+        Some("acceptance-suite") => {
+            return acceptance_suite::run(args).unwrap_or_else(|error| fail(&*error));
+        }
         Some("ai-scan") => ai_scan::run(),
         Some("artifact-check") => artifact_check::run(args),
         Some("bench") => bench::run(args),

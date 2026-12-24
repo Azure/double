@@ -1,7 +1,7 @@
 name = "managed-identity"
 version = "1"
 pack = "pack.json"
-tools = "localhost/acceptance-check-tools@sha256:d2f14b32a719b61deb28b7955c464090d49fc3943e07fd84874e0b8e99019d02"
+tools = "localhost/acceptance-check-tools"
 hosts = ["localhost"]
 addresses = ["169.254.169.254"]
 ready_seconds = 90

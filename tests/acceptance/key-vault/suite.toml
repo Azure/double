@@ -1,7 +1,7 @@
 name = "key-vault-secrets"
 version = "1"
 pack = "pack.json"
-tools = "sha256:63e4cbee398e3b9f1162b0dbf516cb272ef6a92fb2e1b87305bb0d7e2166b139"
+tools = "localhost/acceptance-check-tools"
 hosts = ["localhost"]
 ready_seconds = 90
 required = [
@@ -44,7 +44,7 @@ ready = 18445
 
 [[client]]
 name = "dotnet-secrets"
-image = "sha256:89c8214f0820e09ecfbf4848a47cbaeac082c70b4f04114c3440f8ed3ff826b8"
+image = "localhost/key-vault-client"
 results = "/tmp/results-dotnet.json"
 args = ["--client", "dotnet", "--results", "/tmp/results-dotnet.json"]
 versions = { "Azure.Security.KeyVault.Secrets" = "4.12.0", "Azure.Identity" = "1.21.0", "Azure.Core" = "1.64.0" }
@@ -76,7 +76,7 @@ for name in sys.argv[1:]:
 
 [[client]]
 name = "python-secrets"
-image = "sha256:89c8214f0820e09ecfbf4848a47cbaeac082c70b4f04114c3440f8ed3ff826b8"
+image = "localhost/key-vault-client"
 results = "/tmp/results-python.json"
 args = ["--client", "python", "--results", "/tmp/results-python.json"]
 versions = { "azure-keyvault-secrets" = "4.12.0", "azure-identity" = "1.27.1", "azure-core" = "1.41.0" }
