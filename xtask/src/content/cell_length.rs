@@ -35,7 +35,6 @@ const SERVICE: &str =
 
 /// Each page that may have cells over the limit, how many at most, and why it keeps them.
 const LONG: &[(&str, usize, &str)] = &[
-    ("docs/services/arm/README.md", 77, SERVICE),
     ("docs/services/azure-devops/evidence.md", 11, SERVICE),
     ("docs/services/azure-devops/extensions.md", 1, SERVICE),
     ("docs/services/azure-devops/git.md", 15, SERVICE),

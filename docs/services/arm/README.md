@@ -2,6 +2,20 @@
 
 Use the [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) listener to register Azure Double as a cloud with the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli) to [read a subscription](#read-a-subscription) by ID, to [list subscriptions](#list-subscriptions), to [list tenants](#list-tenants), to [sign in with the Azure CLI](#sign-in-with-the-azure-cli), and to work with [resource groups](#create-and-read-resource-groups). Registration changes the CLI configuration. It does not sign you in or create any resources. With a Resource Manager token, you can also [create, read and delete Key Vault vaults](#key-vault-vaults).
 
+## Status labels
+
+Each row's details in [reference.yaml](reference.yaml) say more about its status.
+
+<!-- table:statuses:start -->
+| Status | Meaning |
+| --- | --- |
+| tested | Azure Double implements it and a test checks it. |
+| tested in-process | Implemented, and tests check it in-process with the real Key Vault provider. |
+| not implemented | Azure Double doesn't implement the behavior. |
+| not supported | Azure Double answers its own `501` rather than guess Azure's answer. |
+| test setting | The client works only with a test-environment setting, outside the code. |
+<!-- table:statuses:end -->
+
 ## Register a local cloud
 
 In a disposable container with outbound networking disabled, [start Azure Double](../../start-azure-double.md) with the default ports. Open another Bash terminal in the same container. The subshell uses a fresh Azure CLI configuration, restores the previous selection and removes the test cloud.
@@ -86,17 +100,19 @@ The read accepts three `api-version` values. The Azure CLI sends `2022-12-01`. A
 
 The accepted audiences are the cloud profile's published audiences, `https://management.core.windows.net/` and `https://management.azure.com/`, and the local Resource Manager address, each with or without a final slash. Azure Double uses the public addresses only as token identifiers. Send requests to the local address.
 
-| Request | Answer |
-| --- | --- |
-| A subscription in the token's tenant | `200` with `id`, `subscriptionId`, `tenantId`, `state` and any other stored properties, such as `displayName` and `subscriptionPolicies`. At `2016-06-01`, without `tenantId`, `managedByTenants` and `tags` |
-| A subscription that no tenant holds | `404 SubscriptionNotFound` |
-| A subscription of another tenant | `401 InvalidAuthenticationTokenTenant`, without any of its properties. The message names the token's issuer, the issuer of the subscription's tenant and the local authority for that tenant |
-| No `Authorization` header | `401 AuthenticationFailed` |
-| A token past its `exp` on the service clock | `401 ExpiredAuthenticationToken`, with both times |
-| Any other token that fails the check | `401 InvalidAuthenticationToken` |
-| A missing `api-version` | `400 MissingApiVersionParameter` |
-| An `api-version` other than `2022-12-01`, `2021-01-01` or `2016-06-01` | `400 InvalidApiVersionParameter`, naming the version and listing the three supported ones |
-| More than one `api-version`, with or without a value | `400 InvalidApiVersionParameter`, naming every value sent, joined with a comma; an `api-version` without a value counts as an empty one |
+<!-- table:read-a-subscription:start -->
+| Request | Summary | Details |
+| --- | --- | --- |
+| A subscription in the token's tenant | `200` with the stored subscription; fewer properties at `2016-06-01`. | [Details](reference.yaml#L35) |
+| A subscription that no tenant holds | `404 SubscriptionNotFound`. | [Details](reference.yaml#L38) |
+| A subscription of another tenant | `401 InvalidAuthenticationTokenTenant`, naming both issuers. | [Details](reference.yaml#L41) |
+| No `Authorization` header | `401 AuthenticationFailed`. | [Details](reference.yaml#L44) |
+| A token past its `exp` on the service clock | `401 ExpiredAuthenticationToken`, with both times. | [Details](reference.yaml#L47) |
+| Any other token that fails the check | `401 InvalidAuthenticationToken`. | [Details](reference.yaml#L50) |
+| A missing `api-version` | `400 MissingApiVersionParameter`. | [Details](reference.yaml#L53) |
+| An `api-version` other than `2022-12-01`, `2021-01-01` or `2016-06-01` | `400 InvalidApiVersionParameter`, listing the supported versions. | [Details](reference.yaml#L56) |
+| More than one `api-version`, with or without a value | `400 InvalidApiVersionParameter`, naming every value sent. | [Details](reference.yaml#L59) |
+<!-- table:read-a-subscription:end -->
 
 Each error in the table carries `x-ms-failure-cause: gateway`. On a `401`, the `Bearer` challenge includes an `authorization_uri` for the local authority and the subscription's tenant, or `common` for an unknown subscription. Look for `route:subscription` in the [request log](../../management.md#request-log).
 
@@ -129,12 +145,14 @@ The answer lists each subscription in the shape [Read a subscription](#read-a-su
 HTTP 200
 ```
 
-| Request | Answer |
-| --- | --- |
-| A token for a tenant with subscriptions | `200` with each of the tenant's subscriptions in `value`, and no `nextLink`, at each of the three versions |
-| A token for a tenant without subscriptions | `200` with `{"value":[]}` |
-| No `Authorization` header, or a token that fails the check | The `401` answers of [Read a subscription](#read-a-subscription), with a challenge for `common` |
-| A missing, unsupported or repeated `api-version` | The `400` answers of [Read a subscription](#read-a-subscription) |
+<!-- table:list-subscriptions:start -->
+| Request | Summary | Details |
+| --- | --- | --- |
+| A token for a tenant with subscriptions | `200` with the tenant's subscriptions and no `nextLink`. | [Details](reference.yaml#L65) |
+| A token for a tenant without subscriptions | `200` with an empty `value`. | [Details](reference.yaml#L68) |
+| No `Authorization` header, or a token that fails the check | The subscription read's `401` answers, challenging for `common`. | [Details](reference.yaml#L71) |
+| A missing, unsupported or repeated `api-version` | The subscription read's `400` answers. | [Details](reference.yaml#L74) |
+<!-- table:list-subscriptions:end -->
 
 The shape follows the [REST specification](https://github.com/Azure/azure-rest-api-specs/blob/da3bbe59ba9d7c03f07679671bbdf2112a86abf0/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L127-L160), where `SubscriptionListResult` requires `value` and makes `nextLink` optional. The [Azure REST API reference](https://learn.microsoft.com/en-us/rest/api/azure/) says a response without `nextLink` is complete. The [Azure CLI](https://github.com/Azure/azure-cli/blob/azure-cli-2.94.1/src/azure-cli-core/azure/cli/core/_profile.py#L899-L907) iterates every page through [azure-mgmt-resource 24.0.0](https://github.com/Azure/azure-sdk-for-python/blob/c21406d6ab40bfbf81e16ed3699c2dfb73002422/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/subscriptions/v2022_12_01/operations/_operations.py#L455-L526), and with `--allow-no-subscriptions` it signs in to a tenant without subscriptions as [`N/A(tenant level account)`](https://github.com/Azure/azure-cli/blob/azure-cli-2.94.1/src/azure-cli-core/azure/cli/core/_profile.py#L218-L233). No Microsoft page says which tenant's subscriptions the list returns, beyond "Gets all subscriptions for a tenant." Azure Double returns those of the token's tenant, as the [Azure CLI's comment](https://github.com/Azure/azure-cli/blob/azure-cli-2.94.1/src/azure-cli-core/azure/cli/core/_profile.py#L29) assumes, and doesn't check role assignments. The [2021-01-01](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2021-01-01/subscriptions.json#L532-L550) and [2016-06-01](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2016-06-01/subscriptions.json#L373-L391) specifications mark `nextLink` as required, but give no value for the last page, and their paging still ends at a page without `nextLink`. Azure Double leaves it out at every version.
 
@@ -162,12 +180,14 @@ the answer is:
 HTTP 200
 ```
 
-| Request | Answer |
-| --- | --- |
-| A token for a tenant, at `2022-12-01` or `2021-01-01` | `200` with the token's tenant in `value`, and no `nextLink`. The tenant has `id` (`/tenants/` and the tenant ID), `tenantId`, `tenantCategory` `Home`, and each of these that the [stored organization](../../management.md#tenants) holds: `displayName`; `countryLetterCode` as `countryCode`; `country`; `tenantType`; the `verifiedDomains` names as `domains`; and the one marked `isDefault` as `defaultDomain` |
-| A token for a tenant, at `2016-06-01` | `200` with the token's tenant in `value`, with only `id` and `tenantId` |
-| No `Authorization` header, or a token that fails the check | The `401` answers of [Read a subscription](#read-a-subscription), with a challenge for `common` |
-| A missing, unsupported or repeated `api-version` | The `400` answers of [Read a subscription](#read-a-subscription) |
+<!-- table:list-tenants:start -->
+| Request | Summary | Details |
+| --- | --- | --- |
+| A token for a tenant, at `2022-12-01` or `2021-01-01` | `200` with the token's tenant and its stored organization properties. | [Details](reference.yaml#L80) |
+| A token for a tenant, at `2016-06-01` | `200` with the token's tenant, with only `id` and `tenantId`. | [Details](reference.yaml#L83) |
+| No `Authorization` header, or a token that fails the check | The subscription read's `401` answers, challenging for `common`. | [Details](reference.yaml#L86) |
+| A missing, unsupported or repeated `api-version` | The subscription read's `400` answers. | [Details](reference.yaml#L89) |
+<!-- table:list-tenants:end -->
 
 The shape follows the [2022-12-01 REST specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L994-L1014), where `TenantListResult` requires `value` and makes `nextLink` optional, and [`TenantIdDescription`](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L935-L993) has the properties above and `tenantBrandingLogoUrl`. The [2021-01-01 model](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2021-01-01/subscriptions.json#L551-L637) has the same properties. The [2016-06-01 model](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2016-06-01/subscriptions.json#L392-L425) has only `id` and `tenantId`. Both older models mark `nextLink` as required but give no value for the last page, so Azure Double leaves it out at every version, as for [List subscriptions](#list-subscriptions).
 
@@ -257,20 +277,22 @@ HTTP 204
 HTTP 404
 ```
 
-| Request | Answer |
-| --- | --- |
-| A create of a new group | `201` with `id`, `name`, `type`, `location`, `properties.provisioningState` `Succeeded`, and the sent `tags` and `managedBy` |
-| A create of an existing group in its location | `200` with the group; the sent `tags` and `managedBy` replace the stored ones |
-| A create of an existing group in another location | `409 InvalidResourceGroupLocation`, naming both locations; the group is unchanged |
-| A read of a group | `200` with the group, under its name in any letter case |
-| A read of a missing group | `404 ResourceGroupNotFound` |
-| A `HEAD` of a group, under its name in any letter case | `204` without a body |
-| A `HEAD` of a missing group | `404` without a body |
-| A write to a `Disabled` subscription | `409 ReadOnlyDisabledSubscription`; no group is written |
-| A missing token, an expired token or another tenant's subscription | The `401` answers of the [subscription read](#read-a-subscription); inferred and unverified for group paths (step 2) |
-| A subscription no tenant holds | `404 SubscriptionNotFound` |
-| A missing `api-version` | `400 MissingApiVersionParameter` |
-| A refused token and a missing `api-version` together | Azure Double's `501` |
+<!-- table:create-and-read-resource-groups:start -->
+| Request | Summary | Details |
+| --- | --- | --- |
+| A create of a new group | `201` with the new group. | [Details](reference.yaml#L95) |
+| A create of an existing group in its location | `200`; the sent `tags` and `managedBy` replace the stored ones. | [Details](reference.yaml#L98) |
+| A create of an existing group in another location | `409 InvalidResourceGroupLocation`; the group is unchanged. | [Details](reference.yaml#L101) |
+| A read of a group | `200` with the group, under its name in any letter case. | [Details](reference.yaml#L104) |
+| A read of a missing group | `404 ResourceGroupNotFound`. | [Details](reference.yaml#L107) |
+| A `HEAD` of a group, under its name in any letter case | `204` without a body. | [Details](reference.yaml#L110) |
+| A `HEAD` of a missing group | `404` without a body. | [Details](reference.yaml#L113) |
+| A write to a `Disabled` subscription | `409 ReadOnlyDisabledSubscription`; nothing is written. | [Details](reference.yaml#L116) |
+| A missing token, an expired token or another tenant's subscription | The subscription read's `401` answers; inferred for group paths. | [Details](reference.yaml#L119) |
+| A subscription no tenant holds | `404 SubscriptionNotFound`. | [Details](reference.yaml#L122) |
+| A missing `api-version` | `400 MissingApiVersionParameter`. | [Details](reference.yaml#L125) |
+| A refused token and a missing `api-version` together | Azure Double's `501`. | [Details](reference.yaml#L128) |
+<!-- table:create-and-read-resource-groups:end -->
 
 Azure Double returns its own `501 NotImplemented`, whose message names the case, for any request no published Azure response covers: an `api-version` other than `2024-11-01`, a repeated or bare one, a location other than `westus` and `westindia`, a name outside 1 to 90 ASCII letters, digits, `_`, `-`, `.`, `(` and `)` or ending in `.`, a body that isn't a group, an update that omits a stored `tags` or `managedBy`, a name or location in other letter case than the stored group's, a write to a `Warned` subscription, any request to a `Deleted` one, a request whose token and `api-version` both fail, and a token refusal for a subscription no tenant holds. `PATCH` of a group returns `405`. A `HEAD` answer never has a body: a refused or unsupported `HEAD` keeps its status and headers. A `GET` of the same group shows the group's state, and doesn't reproduce the `HEAD` error: during a delete, for example, `HEAD` returns `501` while `GET` returns `200` with `provisioningState` `Deleting`. Look for `route:group-create`, `route:group-get` and `route:group-check` in the [request log](../../management.md#request-log). A created group appears in the [Activity Log](../../providers/monitor/README.md) as `Microsoft.Resources/subscriptions/resourceGroups/write`.
 
@@ -280,10 +302,12 @@ A refusal from a custom authorizer keeps the status, headers and body the author
 
 [Resource Groups - List](https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/list?view=rest-resources-2024-11-01) on `/subscriptions/{subscriptionId}/resourcegroups` returns `200` with `value`, the subscription's groups sorted by name. The order is Azure Double's own: the specification defines none. It asks the authorization point for `Microsoft.Resources/subscriptions/resourceGroups/read` at the subscription's scope. `az group list --tag` sends one of two `$filter` forms, and Azure Double reads only those:
 
-| `$filter` | Groups returned |
-| --- | --- |
-| `tagname eq '<name>'` | Groups with a tag of that name, in any letter case |
-| `tagname eq '<name>' and tagvalue eq '<value>'` | Groups with a tag of that name, in any letter case, and exactly that value |
+<!-- table:list-resource-groups:start -->
+| `$filter` | Summary | Details |
+| --- | --- | --- |
+| `tagname eq '<name>'` | Groups with a tag of that name, in any letter case. | [Details](reference.yaml#L134) |
+| `tagname eq '<name>' and tagvalue eq '<value>'` | Groups with that tag name and exactly that value. | [Details](reference.yaml#L137) |
+<!-- table:list-resource-groups:end -->
 
 The property names may also be spelled `tagName` and `tagValue`. Each literal is read to its closing quote, so a value may contain ` and `. A `$filter` in another form, an empty, bare or repeated `$filter`, a literal with a quote in it, an empty tag name or tag value, a percent-encoded field name and `$skiptoken` get Azure Double's `501`. Look for `route:group-list` in the request log.
 
@@ -299,12 +323,14 @@ printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -w '\nHTTP %{http_
 
 The delete finishes 10 seconds after it starts on the instance's [service clock](../../management.md), whether or not anyone polls, and it waits for no other request: a write into the group that is still in progress doesn't hold it back. A finished delete stays finished: moving the clock back before its end doesn't bring the group back or make its poll `202` again, as [scheduled evaluations](../../design/ambient-conditions.md#scheduled-evaluations) require. Azure's own delay varies: in the recording the delete still ran 1 second in and had finished 16 seconds in, so 10 seconds is Azure Double's own value. Setting the clock with `azure-double time set --instant <UTC>` to an instant at or after the delete's end finishes the delete at once: the next request that reaches the group, a resource in it, or the operation link settles it, with the rule below. Until then:
 
-| Request | Answer |
-| --- | --- |
-| A `GET` of the operation link | `202` with an empty body and a `Location` to the same operation path. Azure signs the link's query again on each poll, and Azure Double returns the link unchanged |
-| A read of the group | `200` with `properties.provisioningState` `Deleting`, as in the [no-wait recording](https://github.com/Azure/azure-cli/blob/9e47218a137ba85eea7f952cd5bd5daa05e61761/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group_no_wait.yaml#L1-L99) |
-| A create of the group | `409 ResourceGroupBeingDeleted`, as in the [Azure PowerShell recording](https://github.com/Azure/azure-powershell/blob/878287f54c1316fd3640e69915c7bc7ccfd5b728/src/RedisCache/RedisCache.Test/SessionRecords/Microsoft.Azure.Commands.RedisCache.Test.ScenarioTests.RedisCacheTests/TestCreateMicrosoftEntraAuthCache.json#L65-L130), recorded at `api-version=2016-09-01` |
-| A `PUT` of a resource in the group, for any provider, such as a [Key Vault vault](#key-vault-vaults) | `409 ResourceGroupBeingDeleted` with `x-ms-failure-cause: gateway`, before the provider writes anything, as for the Redis cache `PUT` in the [same recording](https://github.com/Azure/azure-powershell/blob/878287f54c1316fd3640e69915c7bc7ccfd5b728/src/RedisCache/RedisCache.Test/SessionRecords/Microsoft.Azure.Commands.RedisCache.Test.ScenarioTests.RedisCacheTests/TestCreateMicrosoftEntraAuthCache.json#L253-L316), recorded at `api-version=2023-08-01` for `Microsoft.Cache/redis` |
+<!-- table:delete-resource-groups:start -->
+| Request | Summary | Details |
+| --- | --- | --- |
+| A `GET` of the operation link | `202` with the same `Location`, returned unchanged. | [Details](reference.yaml#L143) |
+| A read of the group | `200` with `provisioningState` `Deleting`. | [Details](reference.yaml#L146) |
+| A create of the group | `409 ResourceGroupBeingDeleted`. | [Details](reference.yaml#L149) |
+| A `PUT` of a resource in the group, for any provider, such as a [Key Vault vault](#key-vault-vaults) | `409 ResourceGroupBeingDeleted` before the provider writes anything. | [Details](reference.yaml#L152) |
+<!-- table:delete-resource-groups:end -->
 
 From then on, the operation link returns `200` with an empty body, and a read or check of the group returns `404`, as the [recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L69-L190) shows. A create makes the group again.
 
@@ -370,97 +396,103 @@ Azure Double implements 3 of 7 operations of Microsoft.Resources subscriptions 2
 
 ## Coverage
 
-The table lists each behavior of the subscription read and list and the tenant list, its status, the source that defines it and the released client that exercised it. ⚠️ marks a behavior that no Microsoft page or recording defines in full. The [subscription tests](../../../crates/azure-double/tests/arm_subscriptions.rs) check each implemented subscription row over HTTP, except the row for any other token that fails the check, which the [audience tests](../../../crates/azure-double/tests/arm_subscription_audience.rs) check. The [tenant tests](../../../crates/azure-double/tests/arm_tenants.rs) check each implemented tenant row over HTTP. No test covers the role assignment row, which isn't implemented, or the Azure CLI rows, which were run by hand.
+The table gives a summary and a status for each behavior of the subscription read and list and the tenant list. Each row's Details link opens the YAML row, which records any sources and released-client evidence. ⚠️ marks a behavior that no Microsoft page or recording defines in full. The [subscription tests](../../../crates/azure-double/tests/arm_subscriptions.rs) check each implemented subscription row over HTTP, except the row for any other token that fails the check, which the [audience tests](../../../crates/azure-double/tests/arm_subscription_audience.rs) check. The [tenant tests](../../../crates/azure-double/tests/arm_tenants.rs) check each implemented tenant row over HTTP. No test covers the role assignment row, which isn't implemented, or the Azure CLI rows, which were run by hand.
 
-| Behavior | Status | Source | Released client |
+<!-- table:coverage:start -->
+| Behavior | Summary | Status | Details |
 | --- | --- | --- | --- |
-| Read a subscription of the token's tenant at `2022-12-01` | Implemented and tested over HTTP. No released client has read a subscription successfully | [Subscriptions - Get](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01), [subscriptions.json](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json) | None |
-| No `Authorization` header: `401 AuthenticationFailed` | Implemented and tested | [Azure CLI extension recording](https://github.com/Azure/azure-cli-extensions/blob/af1f88c2a4bb20c6c9bab422967a15d7805259a5/src/quantum/azext_quantum/tests/latest/recordings/test_submit.yaml#L1256-L1294) | Azure CLI 2.94.1 |
-| Expired token: `401 ExpiredAuthenticationToken` | Implemented and tested | [Azure PowerShell recording](https://github.com/Azure/azure-powershell/blob/e7d919d784bb972e72a18540151882fe266cc47a/src/RedisCache/RedisCache.Test/SessionRecords/Microsoft.Azure.Commands.RedisCache.Test.ScenarioTests.RedisCacheTests/TestSetNonExistingRedisCacheTest.json#L3-L71) | Azure.ResourceManager 1.14.0 |
-| A subscription no tenant holds: `404 SubscriptionNotFound` | Implemented and tested | [Azure.ResourceManager recording](https://github.com/Azure/azure-sdk-assets/blob/dd685d29e8f61af94e434e37f5d604521e073f15/net/sdk/resourcemanager/Azure.ResourceManager/tests/SessionRecords/SubscriptionCollectionTests/Exists.json#L3-L36) | Azure.ResourceManager 1.14.0 |
-| ⚠️ A missing token, an expired token or another tenant's subscription on a group path: the `401` answers of the subscription read | Implemented and tested. Inferred and unverified: no recording shows a `401` on a group path. Resource Manager authenticates each request before it forwards it, so Azure Double applies the same check | [Azure Resource Manager overview](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview#consistent-management-layer) | None |
-| ⚠️ A refused token and a missing `api-version` together: `501` | Not supported: Azure Double's `501`, because no published response orders the two errors | None | None |
-| ⚠️ Another tenant's subscription: `401 InvalidAuthenticationTokenTenant` | Implemented and tested. The code is published; the status, message and challenge follow a quoted response only | [Azure PowerShell RMProfileClient.cs](https://github.com/Azure/azure-powershell/blob/e267d09dc4707bcbed12401478a395d983503424/src/Accounts/Accounts/Models/RMProfileClient.cs#L764-L769), [common deployment errors](https://github.com/MicrosoftDocs/azure-docs/blob/64bf7e9e788222ea73b47d37bc49d44c2954c4ce/articles/azure-resource-manager/troubleshooting/common-deployment-errors.md), [Microsoft Q&A](https://learn.microsoft.com/en-us/answers/questions/1055230/logic-app-run-issues) | None |
-| Missing `api-version`: `400 MissingApiVersionParameter` | Implemented and tested | [Azure SDK for Go recording](https://github.com/Azure/azure-sdk-for-go/blob/afe50fd72562cd72673e00aa90a9d191e67e3ab1/sdk/internal/recording/testdata/recordings/TestRecordingSanitizer/TestUriSubscriptionIdSanitizer.json) | None |
-| ⚠️ Unsupported `api-version`: `400 InvalidApiVersionParameter` | Implemented and tested. The supported-version list is Azure Double's own | [Azure.ResourceManager recording](https://github.com/Azure/azure-sdk-assets/blob/dd685d29e8f61af94e434e37f5d604521e073f15/net/sdk/resourcemanager/Azure.ResourceManager/tests/SessionRecords/GenericResourceOperationsTests/GetGenericsBadApiVersion%28%29.json) | None |
-| ⚠️ More than one `api-version`: `400 InvalidApiVersionParameter` naming every value | Implemented and tested. Azure Double's own rule | None | None |
-| ⚠️ The `common` tenant in the challenge for a subscription no tenant holds | Implemented and tested. Azure Double's own rule | None | None |
-| ⚠️ Any other token that fails the check: `401 InvalidAuthenticationToken` | Implemented and tested. Azure Double's own rule | None | None |
-| List the subscriptions of the token's tenant, in one page without `nextLink` | Implemented and tested over HTTP | [Subscriptions - List](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/list?view=rest-resources-2022-12-01), [subscriptions.json](https://github.com/Azure/azure-rest-api-specs/blob/da3bbe59ba9d7c03f07679671bbdf2112a86abf0/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L127-L160) | Azure CLI 2.94.1 signed in and listed one subscription, run by hand. No automated test runs it |
-| ⚠️ A tenant without subscriptions lists `{"value":[]}` | Implemented and tested. The schema allows an empty `value`, but no Microsoft example shows one | [subscriptions.json](https://github.com/Azure/azure-rest-api-specs/blob/da3bbe59ba9d7c03f07679671bbdf2112a86abf0/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L821-L840), [Azure CLI \_profile.py](https://github.com/Azure/azure-cli/blob/azure-cli-2.94.1/src/azure-cli-core/azure/cli/core/_profile.py#L218-L233) | None |
-| ⚠️ The list holds only the token's tenant's subscriptions | Implemented and tested. Microsoft documents only "for a tenant" | [Subscriptions - List](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/list?view=rest-resources-2022-12-01), [Azure CLI \_profile.py](https://github.com/Azure/azure-cli/blob/azure-cli-2.94.1/src/azure-cli-core/azure/cli/core/_profile.py#L29) | None |
-| Read and list at `2021-01-01`, in the same shape as `2022-12-01` | Implemented and tested over HTTP | [subscriptions.json 2021-01-01](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2021-01-01/subscriptions.json) | Az.Accounts 5.5.4 signed in with the subscription in its context, in the [registration test](../../../crates/azure-double/tests/cloud_register.rs) |
-| Read and list at `2016-06-01`, without `tenantId`, `managedByTenants` and `tags` | Implemented and tested over HTTP | [subscriptions.json 2016-06-01](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2016-06-01/subscriptions.json) | None. Az.Accounts 5.5.4 sends this version only when Resource Manager refuses `2021-01-01` |
-| ⚠️ No `nextLink` at `2021-01-01` and `2016-06-01`, which mark it required | Implemented and tested. Neither specification gives a value for the last page | [subscriptions.json 2021-01-01](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2021-01-01/subscriptions.json#L532-L550), [subscriptions.json 2016-06-01](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2016-06-01/subscriptions.json#L373-L391) | Az.Accounts 5.5.4 at `2021-01-01`, run by hand |
-| Another method on `/subscriptions`: `405` | Implemented and tested. Azure Double's router answers it, as for cloud metadata | None | None |
-| ⚠️ Role assignments filter the list | Not implemented: every subscription of the token's tenant is listed, whatever the caller's roles | [Resource Manager control plane design](../../design/arm-control-plane.md) | None |
-| ⚠️ Azure CLI 2.94.1 signs in only with `AZURE_CORE_INSTANCE_DISCOVERY=false`, which turns off authority validation | A setting in the test environment, outside the code, which [#389](https://github.com/Azure/double/issues/389) reviews: without it, MSAL sends instance discovery to `login.microsoftonline.com`, which a machine without a network can't reach | [Sign in with the Azure CLI](#sign-in-with-the-azure-cli) | Azure CLI 2.94.1, run by hand |
-| List without an `api-version`: `400 MissingApiVersionParameter` | Implemented and tested | [Azure REST API guidelines](https://github.com/microsoft/api-guidelines/blob/1c58ca7f1eb51768cb4e21facd6ce0154ee4db64/azure/Guidelines.md#L776) | None |
-| ⚠️ List with an unsupported or repeated `api-version`: `400 InvalidApiVersionParameter` | Implemented and tested. The supported-version list and the repeated-value rule are Azure Double's own, as for the read | None | None |
-| ⚠️ The `common` tenant in the challenge for a list without a token, with an expired token, or with a token that fails the check | Implemented and tested. Azure Double's own rule | None | None |
-| ⚠️ List only the token's tenant at `2022-12-01` and `2021-01-01`, in one page without `nextLink` | Implemented and tested over HTTP. Listing only the token's tenant, and leaving out `nextLink` at `2021-01-01`, which marks it required, are Azure Double's own rule | [Tenants - List](https://learn.microsoft.com/en-us/rest/api/resources/tenants/list?view=rest-resources-2022-12-01), [subscriptions.json](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L994-L1014) | Az.Accounts 5.5.4 `Get-AzTenant` at `2021-01-01`, after a `Connect-AzAccount` that populates its context, in the [registration test](../../../crates/azure-double/tests/cloud_register.rs) |
-| List the token's tenant at `2016-06-01`, with only `id` and `tenantId` | Implemented and tested over HTTP | [subscriptions.json 2016-06-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2016-06-01/subscriptions.json#L392-L425) | None. Az.Accounts 5.5.4 sends this version only when Resource Manager refuses `2021-01-01` |
-| ⚠️ The tenant's `displayName`, `countryCode`, `country`, `tenantType`, `domains` and `defaultDomain` come from the stored organization, and a property it doesn't hold is left out | Implemented and tested. The mapping from the organization's properties is Azure Double's own | [subscriptions.json](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L935-L993), [GetTenants.json](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/examples/GetTenants.json) | Az.Accounts 5.5.4 `Get-AzTenant`: `displayName` in the [registration test](../../../crates/azure-double/tests/cloud_register.rs); other properties run by hand |
-| ⚠️ `tenantCategory` is `Home` | Implemented and tested. The token signs in to the listed tenant | [subscriptions.json](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L935-L993) | None |
-| ⚠️ Other tenants the account is authorized for | Not implemented: the list holds only the token's tenant | [subscriptions.json](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L294-L300), [Get-AzTenant](https://learn.microsoft.com/en-us/powershell/module/az.accounts/get-aztenant) | None |
-| ⚠️ The `ProjectedBy` and `ManagedBy` categories | Not implemented: every listed tenant is `Home`. The specification lists these categories without defining them, and the example shows one tenant in each | [subscriptions.json](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L905-L934), [GetTenants.json](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/examples/GetTenants.json) | None |
-| `tenantBrandingLogoUrl` | Not implemented: the store holds no branding logo | [subscriptions.json](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L935-L993) | None |
-| ⚠️ Tenant list without a token or with a token that fails the check: `401`, with a challenge for `common` | Implemented and tested. The answers of the subscription list. The `common` tenant in the challenge is Azure Double's own rule | None | None |
-| ⚠️ Tenant list with a missing, unsupported or repeated `api-version`: `400` | Implemented and tested. The answers of the subscription list. The supported-version list and the repeated-value rule are Azure Double's own rule | None | None |
-| Another method on `/tenants`: `405` | Implemented and tested. Azure Double's router answers it | None | None |
+| Read a subscription of the token's tenant at `2022-12-01` | Tested over HTTP; no released client has read a subscription successfully. | tested | [Details](reference.yaml#L159) |
+| No `Authorization` header: `401 AuthenticationFailed` | From an Azure CLI extension recording; Azure CLI 2.94.1 exercised it. | tested | [Details](reference.yaml#L165) |
+| Expired token: `401 ExpiredAuthenticationToken` | From an Azure PowerShell recording; Azure.ResourceManager 1.14.0 exercised it. | tested | [Details](reference.yaml#L171) |
+| A subscription no tenant holds: `404 SubscriptionNotFound` | From an Azure.ResourceManager recording; Azure.ResourceManager 1.14.0 ran it. | tested | [Details](reference.yaml#L177) |
+| ⚠️ No token, an expired one or another tenant's subscription, on a group path | No group-path `401` is recorded; inferred from the Resource Manager overview. | tested | [Details](reference.yaml#L183) |
+| ⚠️ A refused token and a missing `api-version` together: `501` | No published response orders the two errors. | not supported | [Details](reference.yaml#L190) |
+| ⚠️ Another tenant's subscription: `401 InvalidAuthenticationTokenTenant` | The code is published; status, message and challenge follow a quoted response. | tested | [Details](reference.yaml#L196) |
+| Missing `api-version`: `400 MissingApiVersionParameter` | From an Azure SDK for Go recording. | tested | [Details](reference.yaml#L202) |
+| ⚠️ Unsupported `api-version`: `400 InvalidApiVersionParameter` | The supported-version list is Azure Double's own. | tested | [Details](reference.yaml#L208) |
+| ⚠️ More than one `api-version`: `400 InvalidApiVersionParameter` naming every value | Azure Double's own rule. | tested | [Details](reference.yaml#L214) |
+| ⚠️ The `common` tenant in the challenge for a subscription no tenant holds | Azure Double's own rule. | tested | [Details](reference.yaml#L220) |
+| ⚠️ Any other token that fails the check: `401 InvalidAuthenticationToken` | Azure Double's own rule. | tested | [Details](reference.yaml#L226) |
+| List the subscriptions of the token's tenant, in one page without `nextLink` | Tested over HTTP; Azure CLI 2.94.1 listed one subscription by hand. | tested | [Details](reference.yaml#L232) |
+| ⚠️ A tenant without subscriptions lists `{"value":[]}` | The schema allows an empty `value`; no Microsoft example shows one. | tested | [Details](reference.yaml#L238) |
+| ⚠️ The list holds only the token's tenant's subscriptions | Microsoft documents only "for a tenant". | tested | [Details](reference.yaml#L244) |
+| Read and list at `2021-01-01`, in the same shape as `2022-12-01` | Tested over HTTP; Az.Accounts 5.5.4 signed in with the subscription. | tested | [Details](reference.yaml#L250) |
+| Read and list at `2016-06-01`, without `tenantId`, `managedByTenants` and `tags` | Tested over HTTP; Az.Accounts 5.5.4 sends this version only as a fallback. | tested | [Details](reference.yaml#L256) |
+| ⚠️ No `nextLink` at `2021-01-01` and `2016-06-01`, which mark it required | Neither specification gives a value for the last page. | tested | [Details](reference.yaml#L262) |
+| Another method on `/subscriptions`: `405` | Azure Double's router answers it, as for cloud metadata. | tested | [Details](reference.yaml#L268) |
+| ⚠️ Role assignments filter the list | Every subscription of the token's tenant is listed, whatever the roles. | not implemented | [Details](reference.yaml#L274) |
+| ⚠️ Azure CLI 2.94.1 signs in only with `AZURE_CORE_INSTANCE_DISCOVERY=false` | A test-environment setting that [#389](https://github.com/Azure/double/issues/389) reviews. | test setting | [Details](reference.yaml#L280) |
+| List without an `api-version`: `400 MissingApiVersionParameter` | From the Azure REST API guidelines. | tested | [Details](reference.yaml#L287) |
+| ⚠️ List with an unsupported or repeated `api-version`: `400` | The version list and repeated-value rule are Azure Double's own. | tested | [Details](reference.yaml#L293) |
+| ⚠️ The `common` tenant in the challenge for a list's token failures | Azure Double's own rule. | tested | [Details](reference.yaml#L300) |
+| ⚠️ List only the token's tenant, in one page without `nextLink` | Tested over HTTP; listing only the token's tenant is Azure Double's own rule. | tested | [Details](reference.yaml#L307) |
+| List the token's tenant at `2016-06-01`, with only `id` and `tenantId` | Tested over HTTP; Az.Accounts 5.5.4 sends this version only as a fallback. | tested | [Details](reference.yaml#L314) |
+| ⚠️ The tenant's properties come from the stored organization | The mapping from the organization's properties is Azure Double's own. | tested | [Details](reference.yaml#L320) |
+| ⚠️ `tenantCategory` is `Home` | The token signs in to the listed tenant. | tested | [Details](reference.yaml#L327) |
+| ⚠️ Other tenants the account is authorized for | The list holds only the token's tenant. | not implemented | [Details](reference.yaml#L333) |
+| ⚠️ The `ProjectedBy` and `ManagedBy` categories | Every listed tenant is `Home`; the specification doesn't define these. | not implemented | [Details](reference.yaml#L339) |
+| `tenantBrandingLogoUrl` | The store holds no branding logo. | not implemented | [Details](reference.yaml#L345) |
+| ⚠️ Tenant list without a valid token: `401`, with a challenge for `common` | The subscription list's answers; the `common` challenge is Azure Double's own. | tested | [Details](reference.yaml#L351) |
+| ⚠️ Tenant list with a missing, unsupported or repeated `api-version`: `400` | The subscription list's answers; the version rules are Azure Double's own. | tested | [Details](reference.yaml#L358) |
+| Another method on `/tenants`: `405` | Azure Double's router answers it. | tested | [Details](reference.yaml#L364) |
+<!-- table:coverage:end -->
 
 The next table lists each resource-group behavior. The [resource-group tests](../../../crates/azure-double/tests/arm_resource_groups.rs) check each row over HTTP, and the module's unit tests check each authorization scope.
 
-| Behavior | Status | Source | Released client |
+<!-- table:coverage-2:start -->
+| Behavior | Summary | Status | Details |
 | --- | --- | --- | --- |
-| Create a group: `201`, then `200` with replaced `tags` and `managedBy` | Implemented and tested | [resources.json 2024-11-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json), [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml) | Azure CLI 2.94.1 `az group create`: `201`, checked by the [delete test](../../../tests/acceptance/arm/resource_group_delete.py) |
-| Read a group: `200` | Implemented and tested | [resources.json 2024-11-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json), [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml) | Azure CLI 2.94.1 `az group show`: `200`, checked by the [delete test](../../../tests/acceptance/arm/resource_group_delete.py) |
-| Check a group: `HEAD` `204`, or `404` for a missing one, without a body | Implemented and tested | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/9e47218a137ba85eea7f952cd5bd5daa05e61761/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group_no_wait.yaml#L150-L294) | Azure CLI 2.94.1 `az group exists`: `204` (`true`) and `404` (`false`), checked by the [delete test](../../../tests/acceptance/arm/resource_group_delete.py) |
-| Read a missing group: `404 ResourceGroupNotFound` | Implemented and tested | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/9e47218a137ba85eea7f952cd5bd5daa05e61761/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group_no_wait.yaml#L100-L149) | Azure CLI 2.94.1 `az group show`: `404 ResourceGroupNotFound`, checked by the [delete test](../../../tests/acceptance/arm/resource_group_delete.py) |
-| Create in another location: `409 InvalidResourceGroupLocation` | Implemented and tested | [Microsoft Q&A 1326643](https://learn.microsoft.com/en-us/answers/questions/1326643/f5-vm-launch-using-ansible-rm-deployment-error) | Azure CLI 2.94.1 `az group create` with another location: `409`, run in an offline container. No automated test runs it |
-| Write to a `Disabled` subscription: `409 ReadOnlyDisabledSubscription` | Implemented and tested. The response is for another resource type's write | [foundry-dev-tools#475](https://github.com/microsoft/foundry-dev-tools/issues/475), [subscription states](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/subscription-states) | None |
-| Locations `westus` and `westindia` only | Implemented and tested | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml), [Microsoft Q&A 1326643](https://learn.microsoft.com/en-us/answers/questions/1326643/f5-vm-launch-using-ansible-rm-deployment-error) | None |
-| Names: an ASCII subset of the naming rule | Implemented and tested | [Resource name rules](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftresources) | None |
-| Missing `api-version`: `400 MissingApiVersionParameter` | Implemented and tested | [azure-sdk-for-python#34456](https://github.com/Azure/azure-sdk-for-python/issues/34456) | None |
-| A subscription no tenant holds: `404 SubscriptionNotFound` | Implemented and tested | [azure-sdk-for-python recording](https://github.com/Azure/azure-sdk-for-python/blob/600c8e7eb68d9e87973d0903beb1459274579b54/azure-mgmt-batchai/tests/recordings/test_mgmt_batchai_experiments.test_workspaces_isolation.yaml#L1-L29) | None |
-| Create asks for `Microsoft.Resources/subscriptions/resourceGroups/write` at the group's scope | Implemented and tested | [Azure permissions for management and governance](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance) | None |
-| Read and check ask for `Microsoft.Resources/subscriptions/resourceGroups/read` at the group's scope | Implemented and tested | [Azure permissions for management and governance](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance) | None |
-| List a subscription's groups: `200` with `value` | Implemented and tested | [resources.json 2024-11-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json) | None |
-| ⚠️ Groups in name order | Implemented and tested. Azure Double's own order: the specification defines none | None | None |
-| List with `tagname eq '<name>'`: tag name in any case | Implemented and tested | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L337-L430), [tag limitations](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/tag-resources#limitations) | Azure CLI 2.94.1 `az group list --tag team`: `200`, run in an offline container. No automated test runs it |
-| List with `tagname eq '<name>' and tagvalue eq '<value>'`: exact value | Implemented and tested | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L337-L430), [tag limitations](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/tag-resources#limitations) | Azure CLI 2.94.1 `az group list --tag team=x`: `200`, run in an offline container. No automated test runs it |
-| ⚠️ List with an empty `tagvalue`: `501` | Not supported: Azure Double's `501`, because no recording shows what Azure answers | None | None |
-| List asks for `Microsoft.Resources/subscriptions/resourceGroups/read` at the subscription's scope | Implemented and tested | [Azure permissions for management and governance](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance) | None |
-| List pages: `$top` page size and a `nextLink` while groups remain | Implemented and tested. The `continuation` cursor in the link is Azure Double's own | [azure-sdk-for-python recording](https://github.com/Azure/azure-sdk-for-python/blob/fd43b8ff67354faf9173ea31576d249e9a40403a/sdk/resources/azure-mgmt-resource/tests/recordings/test_mgmt_resource.test_resource_groups.yaml#L224-L227) (`$top=2` returns two groups and a `nextLink`, at api-version `2019-10-01`), [resources.json 2024-11-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json) (`$top` and `x-ms-pageable` `nextLinkName`) | azure-mgmt-resource 24.0.0, bundled with Azure CLI 2.94.1, with `api_version="2024-11-01"`: a tag-filtered list with `top=1` follows each `nextLink` through three pages, run in an offline container. No automated test runs it |
-| ⚠️ List with a `$top` outside 1 to 2147483647, or more than one `$top`: `501` | Not supported: Azure Double's `501`, because no recording shows what Azure answers. Tested over HTTP in [`a_top_outside_positive_int32_is_not_emulated`](../../../crates/azure-double/tests/arm_resource_groups.rs) and [`a_page_option_without_evidence_is_not_emulated`](../../../crates/azure-double/tests/arm_resource_groups.rs) | [resources.json 2024-11-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json#L855-L861) (`$top` is `int32`) | None |
-| ⚠️ List with a malformed `continuation`, one that isn't lowercase hexadecimal spelling a valid group name, or more than one: `501` | Not supported: Azure Double's `501`; the cursor is Azure Double's own. Tested over HTTP in [`a_page_option_without_evidence_is_not_emulated`](../../../crates/azure-double/tests/arm_resource_groups.rs) | None | None |
-| ⚠️ List with a well-formed `continuation` that Azure Double didn't issue: honored | Implemented and tested over HTTP in [`a_well_formed_cursor_is_honored_whoever_made_it`](../../../crates/azure-double/tests/arm_resource_groups.rs). Azure Double's own rule: the cursor isn't signed | None | None |
-| Delete a group: `202` with an empty body, a `Location` link and no `Retry-After` | Implemented and tested | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L20-L51) | Azure CLI 2.94.1 `az group delete --yes`: `202` with a `Location` link and no `Retry-After`, checked by the [delete test](../../../tests/acceptance/arm/resource_group_delete.py). `az group delete --yes --no-wait`: `202` with a `Location` link, no poll and exit code `0`, checked by the same test |
-| Poll a running delete: `202` with a `Location` to the same operation path | Implemented and tested. In the recording, Azure signs the link's query again on each poll (`t`, `c`, `s` and `h` change); Azure Double returns its link unchanged | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L69-L98) | Azure CLI 2.94.1 `az group delete --yes`: `202`, then a poll of the same link `202` with the same `Location`, checked by the [delete test](../../../tests/acceptance/arm/resource_group_delete.py) |
-| Poll a finished delete: `200` with an empty body; the group then reads and checks as `404` | Implemented and tested | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L116-L190) | Azure CLI 2.94.1 `az group delete --yes`: a poll `200` with an empty body and exit code `0`, then `az group exists`: `404` (`false`) and `az group show`: `404`, checked by the [delete test](../../../tests/acceptance/arm/resource_group_delete.py). azure-mgmt-resource 24.0.0, bundled with Azure CLI 2.94.1, with `api_version="2024-11-01"`: `begin_delete(...).result()` gets `202`, then `200` on the twelfth poll of the same `Location` after 10.4 s; `check_existence` then gets `404` (`False`) and the list is empty, run in an offline container. No automated test runs that client |
-| ⚠️ Delete finishes 10 seconds after it starts on the service clock | Implemented and tested. Azure Double's own delay, inside the recorded range | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L69-L143) | None |
-| Read a group being deleted: `provisioningState` `Deleting` | Implemented and tested | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/9e47218a137ba85eea7f952cd5bd5daa05e61761/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group_no_wait.yaml#L1-L99) | Azure CLI 2.94.1 `az group show`: `Deleting`, run in an offline container. No automated test runs it |
-| Create a group being deleted: `409 ResourceGroupBeingDeleted` | Implemented and tested. Recorded at `api-version=2016-09-01` | [Azure PowerShell recording](https://github.com/Azure/azure-powershell/blob/878287f54c1316fd3640e69915c7bc7ccfd5b728/src/RedisCache/RedisCache.Test/SessionRecords/Microsoft.Azure.Commands.RedisCache.Test.ScenarioTests.RedisCacheTests/TestCreateMicrosoftEntraAuthCache.json#L65-L130) | Azure CLI 2.94.1 `az group create`: `409`, run in an offline container. No automated test runs it |
-| A `PUT` of a resource in a group being deleted: `409 ResourceGroupBeingDeleted` with `x-ms-failure-cause: gateway`, before the provider writes | Implemented and tested over HTTP in [`a_vault_put_into_a_group_being_deleted_is_refused`](../../../crates/azure-double/tests/arm_resource_groups.rs) and in-process in `a_write_into_a_group_being_deleted_is_refused_at_the_gate`. Recorded for a Redis cache at `api-version=2023-08-01` | [Azure PowerShell recording](https://github.com/Azure/azure-powershell/blob/878287f54c1316fd3640e69915c7bc7ccfd5b728/src/RedisCache/RedisCache.Test/SessionRecords/Microsoft.Azure.Commands.RedisCache.Test.ScenarioTests.RedisCacheTests/TestCreateMicrosoftEntraAuthCache.json#L253-L316) | Azure CLI 2.94.1 `az rest --method put` of a vault into a group being deleted: `409 ResourceGroupBeingDeleted` with `x-ms-failure-cause: gateway`, and the vault then reads `404` during the delete and after its end, run in an offline container. No automated test runs it |
-| Delete asks for `Microsoft.Resources/subscriptions/resourceGroups/delete` at the group's scope | Implemented and tested | [Azure permissions for management and governance](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance) | None |
-| Poll asks for `Microsoft.Resources/subscriptions/operationresults/read` at the subscription's scope | Implemented and tested | [Azure permissions for management and governance](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance) | None |
-| A delete of a missing group | Not supported: Azure Double's `501` | None | None |
-| ⚠️ A delete of a group that holds resources: deleting a group's resources | Not supported: Azure Double's `501` before anything changes; the group and its resources stay readable. Tested over HTTP in [`a_group_that_holds_a_vault_is_not_deleted`](../../../crates/azure-double/tests/arm_resource_groups.rs), whose vault request names the group as `Demo%2DGroup` | [Resource Groups - Delete](https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/delete?view=rest-resources-2024-11-01) (deletes the group's resources) | None |
-| ⚠️ A delete whose group holds a resource at its end, because the resource's `PUT` was allowed before the delete started: deleting a group's resources | Not supported: the poll is Azure Double's `501` and the group stays. The first request at the end records the outcome. Tested in-process with the real Key Vault provider in [`a_vault_that_publishes_while_its_group_is_deleted_keeps_the_group`](../../../crates/azure-double/tests/arm_resource_groups.rs), which holds a vault `PUT` after its group let it publish while the delete starts, in `a_delete_that_a_committed_create_overlaps_keeps_the_group`, and in `a_write_that_finishes_while_an_earlier_write_waits_to_tell_the_group_keeps_the_group`, where an update of the vault returns while the write that marked it confirmed waits to ask its last question; the server has no way to hold a `PUT` there, so no HTTP test runs it | [Resource Groups - Delete](https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/delete?view=rest-resources-2024-11-01) (deletes the group's resources) | None |
-| A resource `PUT` admitted under a group that has since been deleted: `404 ResourceGroupNotFound` with `x-ms-failure-cause: gateway`, and its resource never readable, even if a group with the same name exists now | Implemented and tested in-process with the real Key Vault provider in [`a_vault_write_admitted_before_a_delete_finishes_doesnt_publish_after_it`](../../../crates/azure-double/tests/arm_resource_groups.rs), which holds a vault `PUT` after its authorization point while the delete finishes. The delete doesn't wait for a write its group let publish: it finishes at its end, and the write is refused with the same `404` and the vault isn't readable, tested in `a_delete_finishes_at_its_end_while_a_vault_write_in_its_group_is_paused` (the poll first) and `a_write_that_reaches_the_delete_end_before_any_poll_settles_it_as_a_poll_would` (the write first, with the end before the write's question after the publish, before it marks the vault confirmed, or before the group hears that it did), with the same results. A write paused after it published, while the group is deleted and created again under the same name, is refused and its vault stays hidden throughout in `a_vault_published_after_its_group_was_deleted_is_never_readable`. A refused write takes back only its own version in `a_refused_write_takes_back_only_its_own_version`. A write paused under the deleted group, while a write in the group created again creates the same vault, is refused before it writes anything, and the new vault stays readable as its write left it, in `a_write_admitted_under_a_deleted_group_leaves_the_new_groups_vault`. A released client can't pause the server inside a write, so the released-client run covers only a write sent to a group already deleted. Recorded for a Key Vault vault at `api-version=2026-05-15` | [Azure PowerShell recording](https://github.com/Azure/azure-powershell/blob/7681758b0a36f14c54aea2d38cab813304b04923/src/KeyVault/KeyVault.Test/SessionRecords/Microsoft.Azure.Commands.KeyVault.Test.ScenarioTests.KeyVaultManagementTests/TestCreateNewVault.json#L2170-L2240) | Azure CLI 2.94.1 `az rest --method put` of a vault into a deleted group: `404 ResourceGroupNotFound`, run in an offline container. No automated test runs it |
-| A finished delete after the service clock moves back before its end: the group stays gone and the poll stays `200` | Implemented and tested over HTTP in [`a_finished_delete_stays_finished_when_the_clock_moves_back`](../../../crates/azure-double/tests/arm_resource_groups.rs) | [Scheduled evaluations](../../design/ambient-conditions.md#scheduled-evaluations), Azure Double's clock contract | None |
-| A delete with `forceDeletionTypes` | Not supported: Azure Double's `501`, before the delete uses an operation ID. The parameter is in the [specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json#L647), and no recording shows a forced delete | None | None |
-| A second delete of a group being deleted | Not supported: Azure Double's `501` | None | None |
-| A check (`HEAD`) of a group being deleted | Not supported: Azure Double's `501` | None | None |
-| A list of a subscription with a group being deleted | Not supported: Azure Double's `501` | None | None |
-| A poll of an unknown operation | Not supported: Azure Double's `501` | None | None |
-| A delete at `api-version=2022-09-01`, the default of azure-mgmt-resource 23.1.1 | Not supported: Azure Double's `501`, naming the version, as for any version other than `2024-11-01` | None | azure-mgmt-resource 23.1.1, the version the delete scenario names: `begin_delete` gets `501` and the delete doesn't complete, run in an offline container. No automated test runs it |
+| Create a group: `201`, then `200` with replaced `tags` and `managedBy` | Azure CLI 2.94.1 `az group create` got `201`. | tested | [Details](reference.yaml#L373) |
+| Read a group: `200` | Azure CLI 2.94.1 `az group show` got `200`. | tested | [Details](reference.yaml#L379) |
+| Check a group: `HEAD` `204`, or `404` for a missing one, without a body | Azure CLI 2.94.1 `az group exists` got `204` and `404`. | tested | [Details](reference.yaml#L385) |
+| Read a missing group: `404 ResourceGroupNotFound` | Azure CLI 2.94.1 `az group show` got `404`. | tested | [Details](reference.yaml#L391) |
+| Create in another location: `409 InvalidResourceGroupLocation` | Azure CLI 2.94.1 got `409`, run by hand in an offline container. | tested | [Details](reference.yaml#L397) |
+| Write to a `Disabled` subscription: `409 ReadOnlyDisabledSubscription` | From a response for another resource type's write. | tested | [Details](reference.yaml#L403) |
+| Locations `westus` and `westindia` only | From an Azure CLI recording. | tested | [Details](reference.yaml#L409) |
+| Names: an ASCII subset of the naming rule | From Microsoft's resource name rules. | tested | [Details](reference.yaml#L415) |
+| Missing `api-version`: `400 MissingApiVersionParameter` | From an azure-sdk-for-python issue. | tested | [Details](reference.yaml#L421) |
+| A subscription no tenant holds: `404 SubscriptionNotFound` | From an azure-sdk-for-python recording. | tested | [Details](reference.yaml#L427) |
+| Create asks for `…/resourceGroups/write` at the group's scope | From Microsoft's list of Azure permissions. | tested | [Details](reference.yaml#L433) |
+| Read and check ask for `…/resourceGroups/read` at the group's scope | From Microsoft's list of Azure permissions. | tested | [Details](reference.yaml#L440) |
+| List a subscription's groups: `200` with `value` | From the 2024-11-01 specification. | tested | [Details](reference.yaml#L447) |
+| ⚠️ Groups in name order | Azure Double's own order; the specification defines none. | tested | [Details](reference.yaml#L453) |
+| List with `tagname eq '<name>'`: tag name in any case | Azure CLI 2.94.1 `az group list --tag` got `200`, run by hand. | tested | [Details](reference.yaml#L459) |
+| List with `tagname eq '<name>' and tagvalue eq '<value>'`: exact value | Azure CLI 2.94.1 `az group list --tag` with a value got `200`, run by hand. | tested | [Details](reference.yaml#L465) |
+| ⚠️ List with an empty `tagvalue`: `501` | No recording shows what Azure answers. | not supported | [Details](reference.yaml#L471) |
+| List asks for `…/resourceGroups/read` at the subscription's scope | From Microsoft's list of Azure permissions. | tested | [Details](reference.yaml#L477) |
+| List pages: `$top` page size and a `nextLink` while groups remain | The `continuation` cursor is Azure Double's own. | tested | [Details](reference.yaml#L484) |
+| ⚠️ List with a `$top` outside 1 to 2147483647, or more than one `$top`: `501` | No recording shows what Azure answers. | not supported | [Details](reference.yaml#L490) |
+| ⚠️ List with a malformed or repeated `continuation`: `501` | The cursor is Azure Double's own. | not supported | [Details](reference.yaml#L496) |
+| ⚠️ List with a well-formed `continuation` that Azure Double didn't issue: honored | Tested over HTTP; the cursor isn't signed. | tested | [Details](reference.yaml#L503) |
+| Delete a group: `202` with an empty body, a `Location` link and no `Retry-After` | Azure CLI 2.94.1 `az group delete --yes` got `202`. | tested | [Details](reference.yaml#L509) |
+| Poll a running delete: `202` with a `Location` to the same operation path | Azure signs the link again on each poll; Azure Double returns it unchanged. | tested | [Details](reference.yaml#L515) |
+| Poll a finished delete: `200`; the group then reads and checks as `404` | Azure CLI 2.94.1 `az group delete --yes` finished with exit code `0`. | tested | [Details](reference.yaml#L521) |
+| ⚠️ Delete finishes 10 seconds after it starts on the service clock | Azure Double's own delay, inside the recorded range. | tested | [Details](reference.yaml#L528) |
+| Read a group being deleted: `provisioningState` `Deleting` | Azure CLI 2.94.1 `az group show` showed `Deleting`, run by hand. | tested | [Details](reference.yaml#L534) |
+| Create a group being deleted: `409 ResourceGroupBeingDeleted` | Recorded at `api-version=2016-09-01`; Azure CLI 2.94.1 got `409`. | tested | [Details](reference.yaml#L540) |
+| A `PUT` of a resource in a group being deleted: `409 ResourceGroupBeingDeleted` | Tested over HTTP and in-process; recorded for a Redis cache. | tested | [Details](reference.yaml#L546) |
+| Delete asks for `…/resourceGroups/delete` at the group's scope | From Microsoft's list of Azure permissions. | tested | [Details](reference.yaml#L553) |
+| Poll asks for `…/operationresults/read` at the subscription's scope | From Microsoft's list of Azure permissions. | tested | [Details](reference.yaml#L560) |
+| A delete of a missing group | Azure Double's `501`. | not supported | [Details](reference.yaml#L567) |
+| ⚠️ A delete of a group that holds resources: deleting a group's resources | Azure Double's `501` before anything changes. | not supported | [Details](reference.yaml#L573) |
+| ⚠️ A delete whose group holds a resource at its end | The poll is Azure Double's `501` and the group stays. | not supported | [Details](reference.yaml#L579) |
+| A resource `PUT` admitted under a since-deleted group: `404 ResourceGroupNotFound` | Tested in-process with the real Key Vault provider. | tested in-process | [Details](reference.yaml#L586) |
+| A finished delete after the service clock moves back: the group stays gone | Tested over HTTP. | tested | [Details](reference.yaml#L593) |
+| A delete with `forceDeletionTypes` | Azure Double's `501`; no recording shows a forced delete. | not supported | [Details](reference.yaml#L600) |
+| A second delete of a group being deleted | Azure Double's `501`. | not supported | [Details](reference.yaml#L606) |
+| A check (`HEAD`) of a group being deleted | Azure Double's `501`. | not supported | [Details](reference.yaml#L612) |
+| A list of a subscription with a group being deleted | Azure Double's `501`. | not supported | [Details](reference.yaml#L618) |
+| A poll of an unknown operation | Azure Double's `501`. | not supported | [Details](reference.yaml#L624) |
+| A delete at `api-version=2022-09-01`, the default of azure-mgmt-resource 23.1.1 | Azure Double's `501`, naming the version. | not supported | [Details](reference.yaml#L630) |
+<!-- table:coverage-2:end -->
 
 The next table lists the [list of clouds](#the-list-of-clouds). The [HTTP tests](../../../crates/azure-double/tests/request.rs) and the [registration test](../../../tests/acceptance/arm/cloud_registration.py) check it.
 
-| Behavior | Status | Source | Released client |
+<!-- table:coverage-3:start -->
+| Behavior | Summary | Status | Details |
 | --- | --- | --- | --- |
-| Cloud metadata at `2019-05-01`: a list of the cloud, then the same cloud named `AzureStack`, each with the fields of the `2022-09-01` response | Implemented and tested | The Azure CLI [documents the list](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/doc/use_cli_in_airgapped_clouds.md#L58-L67). The public [`management.azure.com` metadata](https://management.azure.com/metadata/endpoints?api-version=2019-05-01) also returned a list at this version on 2026-12-22. The entry fields are the ones the [Azure CLI reads](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py#L233-L290). The `AzureStack` entry is Azure Double's own | Azure CLI 2.94.1 |
+| Cloud metadata at `2019-05-01`: the cloud, then the same cloud as `AzureStack` | The Azure CLI documents the list; Azure CLI 2.94.1 exercised it. | tested | [Details](reference.yaml#L639) |
+<!-- table:coverage-3:end -->
 
 ## Key Vault vaults
 

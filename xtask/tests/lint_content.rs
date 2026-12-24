@@ -522,6 +522,31 @@ fn a_table_cell_over_the_limit_fails_both_checks() {
     }
 }
 
+#[test]
+fn a_long_cell_beside_the_operations_of_the_arm_page_fails_both_checks() {
+    let scratch = Scratch::new("long-cell-arm");
+    let long = "a".repeat(81);
+    scratch.stage(
+        "docs/services/arm/README.md",
+        &format!(
+            "<!-- operations:start -->\n| A |\n|---|\n| {long} |\n<!-- operations:end -->\n\n| A |\n|---|\n| {long} |\n"
+        ),
+    );
+
+    for args in [&["lint-content"][..], &["lint-content", "--staged"]] {
+        let output = scratch.xtask(args);
+        let out = text(&output);
+        assert!(!output.status.success(), "{out}");
+        assert!(
+            out.contains(
+                "error: docs/services/arm/README.md:9: The table cell shows 81 characters, over the limit of 80."
+            ),
+            "{out}"
+        );
+        assert!(!out.contains("README.md:4: "), "{out}");
+    }
+}
+
 /// The source of the long cell list, which the command compiles in.
 const LONG_CELLS: &str = include_str!("../src/content/cell_length.rs");
 
