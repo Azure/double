@@ -1567,6 +1567,35 @@ const TESTS: &[harness::Test] = &[
         official::unserved_client_plane_follows_sdk_naming,
     ),
     (
+        "failed_case_error_reaches_the_repair",
+        official::failed_case_error_reaches_the_repair,
+    ),
+    (
+        "failed_case_needs_its_error",
+        official::failed_case_needs_its_error,
+    ),
+    (
+        "case_error_redacts_a_scheme_credential",
+        official::case_error_redacts_a_scheme_credential,
+    ),
+    (
+        "case_error_redacts_assignments",
+        official::case_error_redacts_assignments,
+    ),
+    (
+        "case_error_redacts_named_values",
+        official::case_error_redacts_named_values,
+    ),
+    ("case_error_is_one_line", official::case_error_is_one_line),
+    (
+        "case_error_is_cut_at_400_characters",
+        official::case_error_is_cut_at_400_characters,
+    ),
+    (
+        "scenario_failed_before_the_client_error_contract_quotes_nothing",
+        official::scenario_failed_before_the_client_error_contract_quotes_nothing,
+    ),
+    (
         "client_outputs_follow_their_schemas",
         official::client_outputs_follow_their_schemas,
     ),

@@ -219,6 +219,11 @@
 //!   outside the scope, or one the package serves fails `unserved-invalid`, and its client
 //!   still needs a scenario it ran.
 //!
+//!   From contract 34, `run-client-tests` fails `case-error-missing` for a failed case whose
+//!   `detail` is empty or one word, such as an exception's type name, and test-client-view's
+//!   `scenario-failed` finding quotes the error the report's case recorded: on one line, with
+//!   words that look like credentials redacted, and cut at 400 characters.
+//!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
 //!   the commit the build starts from; every other input is
@@ -416,8 +421,9 @@ pub(crate) const ROUTING: u8 = 22;
 /// client tests in a runner step whose report the client test classifies, contract 32 checks the
 /// suite and pack those client tests run before the run step starts, contract 33 exempts from the
 /// client-run rule a scope client that the controls list in `unserved` because the official package
-/// serves none of its operations, and contract 38 fails a build that reads the process environment
-/// or holds a credential constant.
+/// serves none of its operations, contract 34 has a failed client case record its error and brings
+/// that error to the repair, and contract 38 fails a build that reads the process environment or
+/// holds a credential constant.
 const CURRENT: u8 = credentials::FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
