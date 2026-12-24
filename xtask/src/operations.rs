@@ -4,6 +4,7 @@
 //! A YAML file in a service's folder under `docs/services`, such as
 //! `docs/services/azure-devops/operations.yaml`, holds the status labels and the entries of the
 //! page beside it, `operations.md`, grouped by kind, such as `operations`, each with its details.
+//! The file of a folder's `README.md` is `reference.yaml` instead.
 //! The page is written by hand. The task writes only the tables between its markers, where each
 //! table shows one line per entry with a link to the entry in the YAML file. `cargo xtask pages --check` fails on each page
 //! whose tables differ from what its YAML file gives, and `cargo xtask lint-content` runs the same
@@ -152,15 +153,21 @@ pub(crate) fn texts(source: &str) -> Vec<Text> {
 }
 
 /// A finding for the page at `path` with `text` when it has table markers. The caller calls this
-/// for a page whose YAML file doesn't exist, whose tables nothing would check.
+/// for a page that no YAML file holds the tables of, so that nothing would check them.
 pub(crate) fn orphaned(path: &str, text: &str) -> Option<Finding> {
+    let source = source_of(path);
+    let problem = if page_of(&source) == path {
+        format!("{source} doesn't exist. Restore the file or remove the markers.")
+    } else {
+        format!(
+            "{source} holds the tables of {}. Rename the page or remove the markers.",
+            page_of(&source)
+        )
+    };
     page::first_marker(text).map(|line| Finding {
         path: path.to_owned(),
         line: Some(line),
-        message: format!(
-            "The page has table markers but {} doesn't exist. Restore the file or remove the markers.",
-            source_of(path)
-        ),
+        message: format!("The page has table markers but {problem}"),
     })
 }
 
@@ -172,9 +179,16 @@ pub(crate) fn is_page(path: &str) -> bool {
         && applies(&source_of(path))
 }
 
+/// The name of the YAML file of a folder's `README.md`, which holds data and isn't a readme. The
+/// file of any other page has the page's name.
+const README_SOURCE: &str = "reference.yaml";
+
 /// The YAML file that holds the tables of the page at `path`.
 pub(crate) fn source_of(path: &str) -> String {
-    format!("{}.yaml", path.trim_end_matches(".md"))
+    match path.strip_suffix("/README.md") {
+        Some(folder) => format!("{folder}/{README_SOURCE}"),
+        None => format!("{}.yaml", path.trim_end_matches(".md")),
+    }
 }
 
 /// A finding for each service page under `root` that has table markers and no YAML file.
@@ -182,7 +196,8 @@ fn orphans(root: &Path) -> Result<Vec<Finding>, String> {
     let mut found = Vec::new();
     for path in files(root, is_page)? {
         // A YAML file that is a link or a folder is there, and the task refuses it by name.
-        if root.join(source_of(&path)).symlink_metadata().is_ok() {
+        let source = source_of(&path);
+        if root.join(&source).symlink_metadata().is_ok() && page_of(&source) == path {
             continue;
         }
         match irregular(root, &path)? {
@@ -257,7 +272,13 @@ pub(crate) fn applies(path: &str) -> bool {
 
 /// The Markdown page whose tables the YAML file at `source` holds.
 pub(crate) fn page_of(source: &str) -> String {
-    format!("{}.md", source.trim_end_matches(".yaml"))
+    match source
+        .strip_suffix(README_SOURCE)
+        .and_then(|folder| folder.strip_suffix('/'))
+    {
+        Some(folder) => format!("{folder}/README.md"),
+        None => format!("{}.md", source.trim_end_matches(".yaml")),
+    }
 }
 
 /// What to do about a problem in a page or its YAML file.
@@ -279,6 +300,17 @@ impl fmt::Display for Problem {
 /// The `current` page with the tables of the YAML file at `source` with `text`, or what stops the
 /// task from writing them.
 fn rendered(source: &str, text: &str, current: Option<&str>) -> Result<String, Finding> {
+    let target = page_of(source);
+    let expected = source_of(&target);
+    if expected != source {
+        return Err(Finding {
+            path: source.to_owned(),
+            line: Some(1),
+            message: format!(
+                "The tables of {target} come from {expected}. Move these entries there and remove this file."
+            ),
+        });
+    }
     let tables = yaml::load(text)
         .and_then(|document| Tables::read(&document))
         .map_err(|problem| invalid(source, &problem))?;
@@ -370,6 +402,20 @@ mod tests {
         assert_eq!(
             page_of("docs/services/graph/routes.yaml"),
             "docs/services/graph/routes.md"
+        );
+    }
+
+    #[test]
+    fn a_readme_takes_its_tables_from_reference_yaml() {
+        let (page, source) = (
+            "docs/services/graph/README.md",
+            "docs/services/graph/reference.yaml",
+        );
+        assert_eq!(source_of(page), source);
+        assert_eq!(page_of(source), page);
+        assert_eq!(
+            page_of("docs/services/graph/api-reference.yaml"),
+            "docs/services/graph/api-reference.md"
         );
     }
 

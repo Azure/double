@@ -310,3 +310,42 @@ fn pages_neither_writes_through_a_linked_page_nor_reads_one_without_a_yaml_file(
     }
     assert_eq!(fs::read_to_string(&outside).expect("readable"), page);
 }
+
+#[test]
+fn pages_refuses_a_second_yaml_file_for_a_readme() {
+    let scratch = Scratch::new("two-sources");
+    let folder = scratch.dir.join("docs/services/widgets");
+    fs::create_dir_all(&folder).expect("the service folder is created");
+    for name in ["README.yaml", "reference.yaml"] {
+        fs::write(folder.join(name), "operations: {}\n").expect("the YAML is written");
+    }
+    fs::write(folder.join("README.md"), "# Widgets\n").expect("the page is written");
+
+    for args in [&[][..], &["--check"][..]] {
+        let output = scratch.pages(args);
+        assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+        assert!(
+            text(&output).contains(
+                "The tables of docs/services/widgets/README.md come from docs/services/widgets/reference.yaml."
+            ),
+            "{}",
+            text(&output)
+        );
+    }
+
+    // A page whose name is the README's YAML file has no YAML file of its own.
+    fs::remove_file(folder.join("README.yaml")).expect("the second YAML is removed");
+    fs::write(
+        folder.join("reference.md"),
+        "<!-- table:reads:start -->\n<!-- table:reads:end -->\n",
+    )
+    .expect("the page is written");
+    let output = scratch.pages(&["--check"]);
+    assert!(
+        text(&output).contains(
+            "docs/services/widgets/reference.yaml holds the tables of docs/services/widgets/README.md."
+        ),
+        "{}",
+        text(&output)
+    );
+}

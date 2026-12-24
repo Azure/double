@@ -284,21 +284,21 @@ fn table_row(kind: &str, node: &Node, labels: &BTreeSet<&str>) -> Result<Row, Pr
     };
     let mut seen = BTreeSet::new();
     let mut fields = Vec::new();
-    for (index, (key, value)) in entries.iter().enumerate() {
+    for (key, value) in entries {
         let key_text = line_text(key)?;
         if !seen.insert(key_text.clone()) {
             return Err(at(key, &format!("the row has `{key_text}` twice")));
         }
         match &value.value {
             Value::Scalar(text) => fields.push((key_text, text.clone())),
-            Value::List(_) if index == 0 || key_text == "summary" || key_text == "status" => {
+            Value::List(_) if key_text == "summary" || key_text == "status" => {
                 return Err(at(
                     value,
                     &format!("the row's `{key_text}` is text, not a list"),
                 ));
             }
-            Value::List(items) if items.iter().all(|item| item.text().is_some()) => {}
-            _ => return Err(at(value, "a row field is text or a list of text")),
+            // The entry's schema checks the other fields.
+            Value::List(_) | Value::Map(_) => {}
         }
     }
     let Some((first, _)) = entries.first() else {
@@ -557,7 +557,7 @@ After.
         for (source, message) in [
             (
                 "title: T\n",
-                "line 1: `title` isn't one of the keys statuses, operations",
+                "line 1: `title` isn't one of the keys statuses, operations, scenarios",
             ),
             (
                 "operations: []\n",
@@ -637,6 +637,11 @@ After.
                 "line 13: `behavior` has no value",
             ),
             (
+                "behavior: Returns it.",
+                "behavior: []",
+                "line 13: `behavior` has no value",
+            ),
+            (
                 "heading: Method and path",
                 "heading: ~",
                 "line 6: expected a value",
@@ -669,6 +674,29 @@ After.
                 "{new}"
             );
         }
+    }
+
+    #[test]
+    fn an_operation_with_several_methods_or_paths_lists_each() {
+        let source = "operations:\n  reads:\n    heading: Route\n    items:\n      - anchor: a\n        method: [GET, POST]\n        path: /w\n        also:\n          - method: POST\n            path: /t\n        summary: Signs in.\n        behavior: B.\n";
+        let out = filled(
+            source,
+            "<!-- table:reads:start -->\n<!-- table:reads:end -->\n",
+        )
+        .expect("the page is filled");
+        assert!(
+            out.contains("| <a id=\"a\"></a>`GET` and `POST /w`, `POST /t` |"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_further_route_with_a_key_twice_is_refused() {
+        let source = "operations:\n  reads:\n    heading: Route\n    items:\n      - method: GET\n        path: /w\n        also:\n          - method: PUT\n            method: GET\n            path: /t\n        summary: Signs in.\n        behavior: B.\n";
+        assert_eq!(
+            tables(source).unwrap_err(),
+            "line 5: `method` appears twice"
+        );
     }
 
     #[test]
