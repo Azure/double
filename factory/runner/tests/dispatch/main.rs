@@ -358,6 +358,14 @@ const TESTS: &[harness::Test] = &[
         shipped::agent_without_a_shell_gets_no_draft_check,
     ),
     (
+        "build_agent_gets_the_draft_check",
+        shipped::build_agent_gets_the_draft_check,
+    ),
+    (
+        "build_without_a_shell_or_before_contract_20_gets_no_draft_check",
+        shipped::build_without_a_shell_or_before_contract_20_gets_no_draft_check,
+    ),
+    (
         "reply_without_a_draft_check_still_fails_the_step_check",
         shipped::reply_without_a_draft_check_still_fails_the_step_check,
     ),

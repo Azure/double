@@ -168,6 +168,10 @@ const TESTS: &[harness::Test] = &[
         image::draft_build_check_skips_the_package_build,
     ),
     (
+        "draft_build_check_refuses_a_package_result_outside_the_schema",
+        image::draft_build_check_refuses_a_package_result_outside_the_schema,
+    ),
+    (
         "coverage_refuses_settings_that_keep_crates_io",
         image::coverage_refuses_settings_that_keep_crates_io,
     ),

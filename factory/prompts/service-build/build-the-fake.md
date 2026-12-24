@@ -39,8 +39,8 @@ Do these steps unless this step is asked for the result of a commit an earlier a
    - Add a `// covers: <short> <OperationId>` comment, with the service's registry short name, before each `#[test]` function that sends that operation's request at the pinned API version over HTTP to a running Azure Double, one comment per operation.
    - Put a `<!-- operations:start -->` line and a `<!-- operations:end -->` line in the service's root page, `docs/services/<short>/README.md`, and create the page with its title when it doesn't exist yet. Leave the space between them for the table. When the service has a `spec` pin, the check runs `cargo xtask coverage --check` in the build image at the build commit and fails with `operations-check` for each finding. When a finding's remedy is to refresh the snapshot or write the table, the check does that in the build image and leaves the changes under `docs/services` in the worktree; review and commit them, and fix every other finding in the code or the pin.
 8. Update the documentation that describes the new behavior. For each CLI command the build adds or changes, run the command against a build of the package and show in that documentation the exact command line and the output it printed, as a text block with fictional names and values.
-9. {contract:<27}Build the package and run its checks. Record the command and whether it passed.
-9. {contract:27}Don't build the package or run its tests with the host's tools to decide whether it passes. The step's check runs `cargo test --workspace --locked` on the committed tree in the pinned build image, inside the run's engine slot, and fails `package-failed` with what the command printed. Record that command as `package.command` and the result you expect as `package.result`; the check's run alone passes or fails the package.
+9. {contract:<27}Build the package and run its checks. Record the command and whether it passed: `package.result` is `passed` or `failed`, and nothing else.
+9. {contract:27}Don't build the package or run its tests with the host's tools to decide whether it passes. The step's check runs `cargo test --workspace --locked` on the committed tree in the pinned build image, inside the run's engine slot, and fails `package-failed` with what the command printed. Record that command as `package.command` and the result you expect as `package.result`, which is `passed` or `failed` and nothing else: no exit codes, gate names, or notes. The check's run alone passes or fails the package.
 10. Commit the change and record the full commit SHA and branch. Make every commit of this step with `git -c core.hooksPath= commit`, which runs no hook, so committing builds no crate on the host.
     {contract:18}Write the trailers that the run's instructions name, such as `Co-authored-by:` lines, as one block at the end of each commit message, with a blank line before the block and none between or inside it. Git reads trailers only from the last paragraph, so a blank line between two `Co-authored-by:` lines drops the first. The check runs `git interpret-trailers --parse` on every non-merge commit from `base` to `commit` and fails `commit-trailers-split`, naming each co-author whose `Co-authored-by:` line it doesn't read as a trailer.
 
@@ -86,6 +86,22 @@ If you believe an expected result is wrong, stop building that behavior. Set `sc
 
 Follow the rules in `factory/prompts/service-build/credentials.md`.
 
+{contract:20}## Check your draft before you reply
+{contract:20}The check that decides this step's result is a deterministic program, and every input it reads is a file you can read. Run it yourself after you commit and before you reply:
+{contract:20}
+{contract:20}1. Write your draft of the output to `{draft}`.
+{contract:20}2. Run this from the repository root:
+{contract:20}
+{contract:20}   ```
+{contract:20}   {check}
+{contract:20}   ```
+{contract:20}
+{contract:20}3. Fix every defect it prints in your draft and in your work, and run it again. Repeat until it prints no defect. When this step is asked for the result of a commit, fix only the draft, and name each defect in the work in your reply instead of changing the work.
+{contract:20}4. Reply only when the check is clean, or when a defect that remains needs an input you can't change. In that case, name each remaining defect and the input that blocks it.
+{contract:20}
+{contract:20}{contract:<27}The draft check leaves out `cargo xtask coverage --check`, which needs the build image, and lists what it left out. Don't start the image to cover it. The check the runner runs on your reply is the only verdict. Don't commit the draft.
+{contract:27}The draft check leaves out `cargo xtask coverage --check` and the package build, which need the build image, and lists what it left out. Don't run cargo or start the image to cover them. The check the runner runs on your reply is the only verdict. Don't commit the draft.
+{contract:20}
 ## Output
 
 Return one JSON object that matches `factory/workflows/schemas/build.schema.json`: `commit`, `base`, `branch`, `scenario_review`, `review` when you request one, `scenarios` with the named released-client tests for each implemented one, a `validator` for each one in which the fake issues a token, and a `reason` and `sources` for each one that's `not-implemented`, `unresolved` for each stated requirement whose scenarios stay open, `needs_evidence` when a question goes back to scope or discovery, `tests`, `documentation`, and `package`.
