@@ -99,6 +99,53 @@ fn verus_reports_each_listed_production_function() {
     assert_eq!(targets(&result), listed_targets());
 }
 
+/// The test names this binary lists for `filter`, as libtest prints them for `--list`.
+fn listed_tests(filter: &[&str]) -> Vec<String> {
+    let output = Command::new(std::env::current_exe().expect("this test binary"))
+        .args(filter)
+        .arg("--list")
+        .output()
+        .expect("list the tests");
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.strip_suffix(": test").map(str::to_owned))
+        .collect()
+}
+
+/// The CI job runs the successful proof through `cargo xtask verus`, then this binary with the
+/// filter the workflow writes after `--`. That filter must leave out exactly the successful proof,
+/// so the job neither repeats it nor drops a control.
+#[test]
+fn the_ci_controls_step_runs_every_test_but_the_successful_proof() {
+    let workflow = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../.github/workflows/ci-xtask.yml"
+    ))
+    .unwrap();
+    let start = workflow
+        .find("--features verus-tests --test verus --")
+        .expect("the CI controls step");
+    let mut step = String::new();
+    for line in workflow[start..].lines() {
+        if let Some(continued) = line.trim_end().strip_suffix('\\') {
+            step.push_str(continued);
+        } else {
+            step.push_str(line);
+            break;
+        }
+    }
+    let (_, filter) = step
+        .split_once(" -- ")
+        .expect("arguments for the test binary");
+    let filter: Vec<&str> = filter.split_whitespace().collect();
+    let all = listed_tests(&[]);
+    let successful = "verus_reports_each_listed_production_function";
+    assert!(all.iter().any(|name| name == successful), "{all:?}");
+    let expected: Vec<String> = all.into_iter().filter(|name| name != successful).collect();
+    assert_eq!(listed_tests(&filter), expected, "filter {filter:?}");
+}
+
 #[test]
 fn verus_reports_each_target_of_a_pair_and_rejects_a_false_postcondition_in_one() {
     let pair = Scratch::pair("pair");
