@@ -31,6 +31,20 @@ fn entry(workflow: &Path, step: &str) -> Result<Yaml, String> {
         .ok_or_else(|| format!("{} has no step `{step}`", workflow.display()))
 }
 
+/// The step that `step`'s `failure` transition leads to and its agent, which the runner gives
+/// the repair task of each failed check.
+pub(crate) fn failure_target(workflow: &Path, step: &str) -> Result<(String, String), String> {
+    let found = entry(workflow, step)?;
+    let target = found["transitions"]["failure"]
+        .as_str()
+        .ok_or_else(|| format!("step `{step}` has no failure transition"))?;
+    let agent = entry(workflow, target)?["agent"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("step `{target}` names no agent"))?;
+    Ok((target.to_owned(), agent))
+}
+
 /// The steps `step` routes back to, each with the pointer in its output that asks it.
 pub(crate) fn route_backs(workflow: &Path, step: &str) -> Result<Vec<(String, String)>, String> {
     let found = entry(workflow, step)?;

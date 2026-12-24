@@ -315,6 +315,90 @@ pub(crate) fn evaluate(
     defects
 }
 
+/// From this contract, an evaluation that records a repair fails, so the run returns to the
+/// build with it, and the result carries each follow-up the evaluation records.
+pub(crate) const REPAIRS_ROUTE_FROM: u8 = 41;
+
+/// From [`REPAIRS_ROUTE_FROM`], each repair the evaluation records for the builder fails it as
+/// `repair-open`, so the run returns to the build with it. `builder` holds the names a repair's
+/// role can use for the builder: the agent of the step its `failure` transition names, that
+/// step, and `builder`. The runner sends every failed check to that step, and nothing returns its
+/// repair task to the evaluation, so failing a repair for any other role would loop on a build
+/// that can't make it until its attempts run out. Such a repair passes, and [`follow_ups`] holds
+/// the published result to carrying it as a follow-up.
+pub(crate) fn repairs(evaluation: &Value, builder: &[&str]) -> Vec<Defect> {
+    items(evaluation, "repairs")
+        .iter()
+        .filter(|repair| buildable(repair, builder))
+        .map(|repair| {
+            defect(
+                "repair-open",
+                format!(
+                    "{}: {} (evidence: {})",
+                    text(repair, "role"),
+                    text(repair, "defect"),
+                    text(repair, "evidence")
+                ),
+            )
+        })
+        .collect()
+}
+
+/// Whether `repair`'s role holds one of the `builder` names, whatever its case, as `Rowan` and
+/// `the builder (Rowan)` both do. Erring toward the builder fails a repair that names it in
+/// passing, which the run then returns to the build, rather than letting a defect in the
+/// implementation reach acceptance.
+fn buildable(repair: &Value, builder: &[&str]) -> bool {
+    let role = text(repair, "role").to_lowercase();
+    builder
+        .iter()
+        .any(|name| role.contains(&name.to_lowercase()))
+}
+
+/// From [`REPAIRS_ROUTE_FROM`], the published result copies each follow-up the evaluation
+/// recorded unchanged, its `item`, `reason`, and `source` alike, so the pull request carries what
+/// the build can't do. It also carries each repair the evaluation recorded for a role that names
+/// none of the `builder` names, which [`repairs`] passes, as a follow-up whose `item` is the
+/// repair's `defect` and whose `source` is its `evidence`. Each published follow-up answers one
+/// of these alone, so two repairs with the same defect need two follow-ups. A dropped or
+/// rewritten follow-up is named by its `item`, and a dropped repair by its `defect`.
+pub(crate) fn follow_ups(
+    result: &Value,
+    evaluation: Option<&Value>,
+    builder: &[&str],
+) -> Vec<Defect> {
+    let Some(evaluation) = evaluation else {
+        return vec![defect("input-missing", "check-and-repair")];
+    };
+    let mut published: Vec<&Value> = items(result, "follow_ups").iter().collect();
+    let mut take = |matches: &dyn Fn(&Value) -> bool| match published
+        .iter()
+        .position(|entry| matches(entry))
+    {
+        Some(index) => {
+            published.swap_remove(index);
+            true
+        }
+        None => false,
+    };
+    let mut defects = Vec::new();
+    for entry in items(evaluation, "follow_ups") {
+        if !take(&|published| published == entry) {
+            defects.push(defect("follow-up-dropped", text(entry, "item")));
+        }
+    }
+    let unbuilt = items(evaluation, "repairs")
+        .iter()
+        .filter(|repair| !buildable(repair, builder));
+    for repair in unbuilt {
+        let (item, source) = (text(repair, "defect"), text(repair, "evidence"));
+        if !take(&|entry| text(entry, "item") == item && text(entry, "source") == source) {
+            defects.push(defect("follow-up-dropped", item));
+        }
+    }
+    defects
+}
+
 /// Whether a string or number field of `document` holds the generated `value`: the field equals
 /// it, or holds it as a whole token, with no letter or digit on either side. So a value copied
 /// into a message is seen, and `18` inside the identifier `0B18` isn't.

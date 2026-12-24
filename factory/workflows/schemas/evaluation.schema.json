@@ -55,6 +55,7 @@
       }
     },
     "repairs": {
+      "description": "Each defect the builder can fix within the build's allowed paths and tools, with the role that fixes it. From contract 41 a repair fails the evaluation and the run returns to the build with it, so the role is the build step's agent. A repair for another role doesn't fail the evaluation, and the published result carries it as a follow-up.",
       "type": "array",
       "items": {
         "type": "object",
@@ -66,6 +67,7 @@
           "evidence": { "$ref": "common.schema.json#/$defs/artifact" }
         }
       }
-    }
+    },
+    "follow_ups": { "$ref": "common.schema.json#/$defs/follow_ups" }
   }
 }
