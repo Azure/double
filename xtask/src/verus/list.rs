@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::{Inputs, PINS, Result, output};
 use crate::cargo;
-use crate::rust_modules::{self, module_folder};
+use crate::rust_modules::{self, Build, module_folder};
 
 const KEYS: [&str; 5] = ["version", "x86-linux-sha256", "rust", "z3", "proofs"];
 const FIELDS: [&str; 5] = ["manifest", "package", "production", "source", "functions"];
@@ -253,7 +253,9 @@ fn library(root: &Path, manifest: &str, name: &str) -> Result<(String, PathBuf, 
 
 /// Follows `mod name;` declarations from the library root to `target`. Returns the module path
 /// and the files on the way, or `None` when no declaration reaches it. A module that only a test
-/// build compiles, or whose file a `path` attribute names, doesn't count.
+/// build compiles, or whose file a `path` attribute names, doesn't count. A declaration behind a
+/// condition that depends on more than whether the build is a test fails the check, because it
+/// can't be settled whether production compiles the module.
 fn modules(root: &Path, from: &Path, target: &Path) -> Option<Result<(Vec<String>, Inputs)>> {
     let mut file = from.to_path_buf();
     let mut path = Vec::new();
@@ -267,7 +269,7 @@ fn modules(root: &Path, from: &Path, target: &Path) -> Option<Result<(Vec<String
                 ));
             }
         };
-        let declared = match declared(&text) {
+        let declared = match rust_modules::modules(&text) {
             Ok(declared) => declared,
             Err(error) => {
                 return Some(Err(format!(
@@ -277,54 +279,50 @@ fn modules(root: &Path, from: &Path, target: &Path) -> Option<Result<(Vec<String
                 .into()));
             }
         };
-        let relative = file.strip_prefix(root).ok()?;
+        let relative = slash(file.strip_prefix(root).ok()?);
         let folder = module_folder(&file, path.is_empty());
-        links.insert(slash(relative), text);
-        let (names, next) = declared.into_iter().find_map(|names| {
-            let inner = names
+        let mut next = None;
+        for module in declared {
+            let inner = module
+                .path
                 .iter()
                 .fold(folder.clone(), |folder, name| folder.join(name));
             let flat = inner.with_extension("rs");
-            if !target.starts_with(&inner) && target != flat {
-                return None;
+            if (!target.starts_with(&inner) && target != flat) || module.path_attribute {
+                continue;
             }
-            let next = if flat.is_file() {
-                flat
-            } else {
-                inner.join("mod.rs")
-            };
-            Some((names, next))
-        })?;
+            match module.build {
+                Build::Production if next.is_none() => {
+                    let child = if flat.is_file() {
+                        flat
+                    } else {
+                        inner.join("mod.rs")
+                    };
+                    next = Some((module.path, child));
+                }
+                Build::Unsettled(condition) => {
+                    return Some(Err(format!(
+                        "{relative}:{}: mod {}; is behind {condition}, so the check can't settle \
+                         whether a production build compiles it. Use cfg(test), cfg(not(test)) \
+                         or no condition on the way to the listed source.",
+                        module.line,
+                        module.path.last().map_or("", String::as_str)
+                    )
+                    .into()));
+                }
+                Build::Production | Build::Test => {}
+            }
+        }
+        links.insert(relative, text);
+        let (names, child) = next?;
         path.extend(names);
-        file = next;
+        file = child;
     }
     Some(Ok((path, links)))
 }
-
-/// The module path of each `mod name;` declaration in `text` that a production build compiles
-/// from the module's usual file.
-fn declared(text: &str) -> std::result::Result<Vec<Vec<String>>, proc_macro2::LexError> {
-    Ok(rust_modules::modules(text)?
-        .into_iter()
-        .filter(|module| !module.test_only && !module.path_attribute)
-        .map(|module| module.path)
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{declared, parse};
-
-    #[test]
-    fn finds_module_declarations_outside_tests() {
-        let text = "mod a;\npub mod b;\npub(crate) mod c;\n#[cfg(test)]\nmod tests;\n\
-                    #[cfg(test)]\n/// Only tests compile this.\nmod documented;\n\
-                    #[path = \"x.rs\"]\nmod d;\nmod e {\n    mod f;\n}\n// mod g;\n";
-        assert_eq!(
-            declared(text).unwrap(),
-            [vec!["a"], vec!["b"], vec!["c"], vec!["e", "f"]]
-        );
-    }
+    use super::parse;
 
     #[test]
     fn rejects_an_empty_or_ambiguous_proof_list() {

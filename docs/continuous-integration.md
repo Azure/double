@@ -37,7 +37,7 @@ The acceptance suite jobs run [cargo xtask acceptance-suite](xtask.md#cargo-xtas
 
 ## State store proof
 
-Only the `cargo xtask verus` job prepares Verus. With `CI_TASK=verus`, the `system` step of [prepare.sh](../xtask/ci/prepare.sh) installs `unzip`. The `tools` step checks the x86-64 archive against the [pinned checksum](../xtask/ci/verus.toml) before extraction and fetches the locked crates of each proof manifest that the pins list, such as the [state store proof's](../crates/azure-double-state/verus/Cargo.lock).
+Only the `cargo xtask verus` job prepares Verus. With `CI_TASK=verus`, the `system` step of [prepare.sh](../xtask/ci/prepare.sh) installs `unzip`. The `tools` step checks the x86-64 archive against the [pinned checksum](../xtask/ci/verus.toml) before extraction and fetches the locked crates of each proof manifest that the pins list, such as the [state store proof's](../crates/azure-double-state/verus/Cargo.lock). It stops when a `[[proofs]]` table's manifest isn't written as `manifest = "<path>"`.
 
 The offline job sets `VERUS_Z3_PATH` to the bundled solver and runs [cargo xtask verus](xtask.md#cargo-xtask-verus). Look for each function listed in the [tool pins](../xtask/ci/verus.toml), such as `azure_double_state::Precondition::check`, under its root in the JSON report. A missing or failed proof of any listed function fails the job, even if the generated methods and the other functions pass. After a successful proof, the job runs [the fault cases](../xtask/tests/verus.rs) in a disposable checkout. The job fails if the checker accepts a fault. The standard suite runs [the input checks](../xtask/tests/verus_inputs.rs) without Verus.
 

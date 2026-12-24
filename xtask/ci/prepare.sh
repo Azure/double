@@ -150,18 +150,27 @@ verus_tools() {
     echo "The pinned Verus release requires x86-64 Linux." >&2
     return 1
   fi
-  local line version= checksum= manifest manifests=()
+  # TOML allows whitespace before a key, as the checker reads the pins file. Each [[proofs]] table
+  # must yield its manifest here, so a manifest written another way stops preparation instead of
+  # leaving that proof's locked crates out of the offline check.
+  local line version= checksum= manifest manifests=() tables=0
   while IFS= read -r line; do
-    if [[ $line =~ ^version[[:blank:]]*=[[:blank:]]*\"([[:alnum:].-]+)\" ]]; then
+    if [[ $line =~ ^[[:blank:]]*version[[:blank:]]*=[[:blank:]]*\"([[:alnum:].-]+)\" ]]; then
       version=${BASH_REMATCH[1]}
-    elif [[ $line =~ ^x86-linux-sha256[[:blank:]]*=[[:blank:]]*\"([[:xdigit:]]{64})\" ]]; then
+    elif [[ $line =~ ^[[:blank:]]*x86-linux-sha256[[:blank:]]*=[[:blank:]]*\"([[:xdigit:]]{64})\" ]]; then
       checksum=${BASH_REMATCH[1]}
-    elif [[ $line =~ ^manifest[[:blank:]]*=[[:blank:]]*\"([[:alnum:]_./-]+)\" ]]; then
+    elif [[ $line =~ ^[[:blank:]]*\[\[[[:blank:]]*proofs[[:blank:]]*\]\] ]]; then
+      tables=$((tables + 1))
+    elif [[ $line =~ ^[[:blank:]]*manifest[[:blank:]]*=[[:blank:]]*\"([[:alnum:]_./-]+)\" ]]; then
       manifests+=("${BASH_REMATCH[1]}")
     fi
   done < xtask/ci/verus.toml
   if [[ -z $version || -z $checksum || ${#manifests[@]} -eq 0 ]]; then
     echo "Set version, x86-linux-sha256 and each proof manifest in xtask/ci/verus.toml." >&2
+    return 1
+  fi
+  if [[ ${#manifests[@]} -ne $tables ]]; then
+    echo "Write each [[proofs]] manifest in xtask/ci/verus.toml as manifest = \"<path>\"." >&2
     return 1
   fi
   local archive=verus-$version-x86-linux.zip

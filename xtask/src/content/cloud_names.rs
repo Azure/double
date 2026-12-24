@@ -9,10 +9,10 @@
 //! issuer host, and the instance discovery host. The cloud profile crate holds them, so this rule
 //! keeps no list.
 //!
-//! Test code sets up names of its own, so the rule skips each item under `#[cfg(test)]` and each
-//! module file that a `#[cfg(test)] mod` declaration names, as [`crate::rust_modules`] reads
-//! them. A module file is found from the file that declares it, so only the full check runs the
-//! rule.
+//! Test code sets up names of its own, so the rule skips each item behind a `cfg` condition that
+//! is false outside tests, such as `#[cfg(test)]`, and each module file that such a `mod`
+//! declaration names, as [`crate::rust_modules`] reads them. A module file is found from the file
+//! that declares it, so only the full check runs the rule.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -22,7 +22,7 @@ use azure_double_cloud::{CloudProfile, MSAL_DISCOVERY_HOST};
 use proc_macro2::{Literal, TokenStream};
 
 use super::Finding;
-use crate::rust_modules::{Item, module_folder, walk};
+use crate::rust_modules::{Build, Item, module_folder, walk};
 
 /// The cloud profile crate, which writes the public cloud's names down.
 const PROFILES: &str = "crates/azure-double-cloud/";
@@ -64,7 +64,7 @@ pub(super) fn check(sources: &BTreeMap<String, String>) -> Vec<Finding> {
         let folder = module_folder(file, root);
         walk(tokens, &mut |item| match item {
             Item::Literal(literal) => findings.extend(finding(path, &hosts, literal)),
-            Item::Module(module) if module.test_only => test_modules.push(format!(
+            Item::Module(module) if module.build == Build::Test => test_modules.push(format!(
                 "{}/{}",
                 folder.to_string_lossy(),
                 module.path.join("/")
