@@ -51,7 +51,7 @@ The table describes the expected benefit of one change to the checker and six po
 
 ### Microsoft Graph page ranges
 
-The proposed target is the range calculation in [`page_with_size`](../../crates/azure-double/src/graph.rs#L562-L605). It takes the filtered count `n`, a decoded offset `start` and the effective [page size](../services/graph/routes.md#routes-and-queries) `limit`. The [query parser](../../crates/azure-double/src/graph/query.rs) rejects a zero `$top`. The proposed input type for `limit` excludes zero too.
+The target is the range calculation that [`page_with_size`](../../crates/azure-double/src/graph.rs#L565-L612) takes from [`range::page`](../../crates/azure-double/src/graph/range.rs). It takes the filtered count `n`, a decoded offset `start` and the effective [page size](../services/graph/routes.md#routes-and-queries) `limit`. The [query parser](../../crates/azure-double/src/graph/query.rs) rejects a zero `$top`. The input type for `limit`, `NonZeroUsize`, excludes zero too.
 
 An offset past `n` fails. Otherwise the page starts at `start` and contains exactly `min(limit, n - start)` consecutive positions. At `start == n` the page is empty. The next offset exists exactly when more items remain. It advances by the number returned without overflow. Starting at zero and following those offsets visits each position once and terminates if the filtered results and their order stay the same. The [collection test](../../tests/acceptance/graph/Program.cs#L241-L292) follows the actual `@odata.nextLink` values through the client.
 

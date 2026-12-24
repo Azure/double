@@ -18,7 +18,8 @@ pub(crate) struct Page {
     pub(crate) start: usize,
     /// The position after the last one on the page.
     pub(crate) end: usize,
-    /// The offset of the next page, which is `end` when results remain.
+    /// The offset of the next page, which is `end` when results remain. It is always past
+    /// `start`, so each request for a next page advances or ends the walk.
     pub(crate) next: Option<usize>,
 }
 
@@ -37,7 +38,7 @@ pub(crate) struct Page {
                     count - start
                 }
                 && match page.next {
-                    Some(next) => next == page.end && page.end < count,
+                    Some(next) => start < next && next == page.end && page.end < count,
                     None => page.end == count,
                 },
         },
@@ -144,7 +145,10 @@ mod tests {
         assert_eq!(page(max, max, limit(1)), Some(of(max, max, None)));
         assert_eq!(page(max, max - 1, limit(max)), Some(of(max - 1, max, None)));
         let next = Some(max - 1);
-        assert_eq!(page(max, max - 2, limit(1)), Some(of(max - 2, max - 1, next)));
+        assert_eq!(
+            page(max, max - 2, limit(1)),
+            Some(of(max - 2, max - 1, next))
+        );
         assert_eq!(page(max, 0, limit(max - 1)), Some(of(0, max - 1, next)));
         assert_eq!(page(max, 0, limit(max)), Some(of(0, max, None)));
         assert_eq!(page(max - 1, max, limit(1)), None);

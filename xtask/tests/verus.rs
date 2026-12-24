@@ -207,12 +207,12 @@ fn listed_reports(version: &str) -> Scratch {
         reports.path("crates_azure-double-state_verus_Cargo.toml"),
         format!("{}{state}", report::DEPENDENCY),
     )
-    .unwrap();
+    .expect("the state store report");
     fs::write(
         reports.path("crates_azure-double_verus_Cargo.toml"),
         report::with(version, &[GRAPH_REPORTED]).to_string(),
     )
-    .unwrap();
+    .expect("the Graph report");
     reports
 }
 
