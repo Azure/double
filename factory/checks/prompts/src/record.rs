@@ -63,14 +63,24 @@ pub(crate) fn attempt(output: &Path, step: &str) -> Option<Attempt> {
     Some(Attempt { state, run, began })
 }
 
+/// The folder of the run that retains `output`: its ancestor `<state>/runs/<run>` that holds the
+/// run's `record`. `None` when no run retains `output`.
+pub(crate) fn folder(output: &Path) -> Option<PathBuf> {
+    let output = std::path::absolute(output).ok()?;
+    output
+        .ancestors()
+        .find(|dir| {
+            dir.parent().and_then(Path::file_name) == Some(OsStr::new("runs"))
+                && dir.join("record").is_dir()
+        })
+        .map(Path::to_path_buf)
+}
+
 /// The state directory, the run's folder relative to it, and the newest record of the run whose
 /// directory holds `output`.
 fn newest(output: &Path) -> Option<(PathBuf, String, Value)> {
-    let output = std::path::absolute(output).ok()?;
-    let run = output.ancestors().find(|dir| {
-        dir.parent().and_then(Path::file_name) == Some(OsStr::new("runs"))
-            && dir.join("record").is_dir()
-    })?;
+    let run = folder(output)?;
+    let run = run.as_path();
     let state = run.parent()?.parent()?.to_path_buf();
     let version = fs::read_dir(run.join("record"))
         .ok()?

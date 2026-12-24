@@ -3,7 +3,9 @@
 //! - Linked into a directory on `PATH` as `acceptance`, this binary answers the acceptance check:
 //!   it reads `<suite>.stand-in.json`, `{"exit": N, "report": {...}}`, sets the report's
 //!   `product` to `--image`, writes it to `--report`, prints it, records the report path in
-//!   `<suite>.report-path` and its arguments in `<suite>.args`, and exits with N. Given
+//!   `<suite>.report-path` and its arguments in `<suite>.args`, and exits with N. With
+//!   `"raw": TEXT` it writes TEXT as the report instead, with `"write": false` it writes no
+//!   report, and with `"abort": true` it aborts instead of exiting. Given
 //!   `--replay PLAN`, it answers with `<suite>.replay.json` if the test wrote one, or else the
 //!   replay fixture, with `product` set to `--image`, keeps the plan in `<suite>.plan.json` and its
 //!   arguments in `<suite>.replay-args`, and exits with 0.
@@ -156,7 +158,11 @@ pub(crate) fn acceptance() -> ExitCode {
     };
     let mut report = script["report"].clone();
     report["product"] = json!(image);
-    fs::write(report_path, report.to_string()).unwrap();
+    if let Some(raw) = script["raw"].as_str() {
+        fs::write(report_path, raw).unwrap();
+    } else if script["write"] != false {
+        fs::write(report_path, report.to_string()).unwrap();
+    }
     let record = if replay { "replay-args" } else { "args" };
     if !replay {
         fs::write(format!("{suite}.report-path"), report_path).unwrap();
@@ -165,6 +171,9 @@ pub(crate) fn acceptance() -> ExitCode {
     println!("{report}");
     let mut stderr = std::io::stderr().lock();
     writeln!(stderr, "Run ID: stand-in").unwrap();
+    if script["abort"] == true {
+        std::process::abort();
+    }
     let code = script["exit"].as_u64().unwrap();
     ExitCode::from(u8::try_from(code).unwrap())
 }
