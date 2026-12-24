@@ -129,7 +129,7 @@ The response body includes the provider roster:
       {"name": "mail", "reason": "asked", "summary": "The fake mail system."},
       {"name": "managed-identity", "reason": "asked", "summary": "Managed identities for Azure resources."},
       {"name": "monitor", "reason": "asked", "summary": "The request view and the Activity Log."},
-      {"name": "storage", "reason": "asked", "summary": "Declares the opt-in Blob Storage and Queue Storage listeners and implements no storage operations."},
+      {"name": "storage", "reason": "asked", "summary": "Declares the opt-in Blob Storage and Queue Storage listeners, implements no storage operations, and runs the official Azurite emulator."},
       {"name": "graph", "reason": "asked", "summary": "Microsoft Graph v1.0 reads."},
       {"name": "faults", "reason": "core", "summary": "The instance's fault rules."}
     ]

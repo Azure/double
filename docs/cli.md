@@ -8,6 +8,7 @@ Use `azure-double` from a terminal or a script to start Azure Double, check test
 |---|---|
 | Install the Linux package or build a debug executable | [Install or build the CLI](install-cli.md) |
 | Start the emulated services or diagnose startup errors | [Start Azure Double](start-azure-double.md) |
+| Start the official Azure Storage emulator | [Start Azurite](services/storage/README.md#start-azurite) |
 | Create an editable tenant seed for signing in with the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli) | [Create a seed for the Azure CLI](#create-a-seed-for-the-azure-cli) |
 | Sign in and run Azure CLI commands without changing your real profile | [Run a client scenario](#run-a-client-scenario) |
 | Open the local browser view without starting the service listeners | [Start only the portal](portal.md#start-the-portal) |
