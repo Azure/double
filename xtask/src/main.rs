@@ -2,6 +2,7 @@
 
 mod ai_scan;
 mod artifact_check;
+mod azurite_tests;
 mod bench;
 mod ci;
 mod client_endpoints;
@@ -54,6 +55,12 @@ Tasks:
                  every file against SHA256SUMS. It runs the Linux build
                  for the engine's architecture.
                  --dir <directory>, --version <version>
+  azurite-tests  Run Azurite's Blob and Queue tests against Azure Double in a
+                 Podman pod with no network, and compare each result with
+                 tests/acceptance/storage/azurite-tests/expected.toml.
+                 --azure-double <linux executable>,
+                 --build-option <option> (repeatable),
+                 --output-directory <directory>
   bench          Time the startup and requests of an optimized azure-double
                  and the state store's operations, and print a summary.
                  --exe <path> times another build, --samples <count> sets
@@ -170,6 +177,9 @@ fn main() -> ExitCode {
     let result = match task.as_ref().and_then(|task| task.to_str()) {
         Some("ai-scan") => ai_scan::run(),
         Some("artifact-check") => artifact_check::run(args),
+        Some("azurite-tests") => {
+            return azurite_tests::run(args).unwrap_or_else(|error| fail(&*error));
+        }
         Some("bench") => bench::run(args),
         Some("ci") => {
             return ci::run(args).unwrap_or_else(|error| fail(&*error));

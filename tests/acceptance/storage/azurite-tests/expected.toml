@@ -1,0 +1,210 @@
+# The Azurite tests that Azure Double passes. The titles are test names from Azurite
+# (https://github.com/Azure/Azurite), MIT license, Copyright (c) Microsoft Corporation. The
+# license is in LICENSE beside this file. docs/services/storage/azurite-tests.md explains how to update this list.
+#
+# pass: each test must pass.
+# unproven: each test passes without showing correct behavior. The comment above it says why.
+# The run accepts either outcome.
+# A test in neither list must not pass. not_run names the test files that don't run.
+
+not_run = [
+  "blob/BlobServer.test.ts",
+  "blob/BlobServerFactory.unit.test.ts",
+  "blob/accessLog.test.ts",
+  "blob/blobEnvironment.test.ts",
+  "blob/conditions.test.ts",
+  "blob/fsStore.test.ts",
+  "blob/handlers/AppendBlobHandler.test.ts",
+  "blob/handlers/PageBlobRangesManager.test.ts",
+  "blob/https.test.ts",
+  "blob/lokidb.test.ts",
+  "blob/memoryStore.unit.test.ts",
+  "blob/oauth.test.ts",
+  "blob/pagewithdelimiter.test.ts",
+  "blob/sqlBlobMetadataStorePool.test.ts",
+  "blob/startupErrorRecovery.test.ts",
+  "blob/unit/BlobTokenAuthenticator.unit.test.ts",
+  "blob/unit/blobSASSignatureValues.unit.test.ts",
+  "blob/unit/gcErrorHandler.unit.test.ts",
+  "blob/unit/query.parser.unit.test.ts",
+  "blob/unit/sqlBlobMetadataStore.unit.test.ts",
+  "blob/upgradeRegression.test.ts",
+  "blob/utils.test.ts",
+  "blob/versioning.lokidb.test.ts",
+  "queue/https.test.ts",
+  "queue/oauth.test.ts",
+  "queue/queueEnvironment.test.ts",
+  "queue/startupErrorRecovery.test.ts",
+  "queue/unit/QueueTokenAuthenticator.unit.test.ts",
+  "queue/unit/error.middleware.test.ts",
+]
+
+["blob/apis/appendblob.test.ts"]
+pass = []
+
+["blob/apis/appendblob.versioning.test.ts"]
+pass = []
+
+["blob/apis/blob.test.ts"]
+pass = [
+  "BlobAPIs BlobHandler API versionId Tests download should return versionId as undefined @loki @sql",
+  "BlobAPIs BlobHandler API versionId Tests download should return versionId as undefined when setting versionId to emptystring @loki @sql",
+  "BlobAPIs BlobHandler API versionId Tests getProperties should return versionId as undefined @loki @sql",
+  "BlobAPIs get properties response should not set content-type @loki @sql",
+  "BlobAPIs should fail when upload has metadata names that are invalid C# identifiers @loki @sql",
+]
+unproven = [
+  # The test body holds only a TODO comment.
+  "BlobAPIs Acquire Lease on Breaking Lease status, if LeaseId not match, throw LeaseIdMismatchWithLease error @loki @sql",
+  "BlobAPIs Acquire Lease on Broken Lease status, if LeaseId not match, throw LeaseIdMismatchWithLease error @loki @sql",
+  "BlobAPIs Break Lease on Infinite Lease, if give valid breakPeriod, should be broken after breakperiod @loki @sql",
+  "BlobAPIs Break Lease on Infinite Lease, if not give breakPeriod, should be broken immediately @loki @sql",
+  "BlobAPIs Change Lease on Breaking Lease status, if LeaseId not match, throw LeaseIdMismatchWithLease error @loki @sql",
+  "BlobAPIs Change Lease on Leased status, if input LeaseId matches proposedLeaseId, will change success @loki @sql",
+  "BlobAPIs Change Lease on Leased status, if input LeaseId not match anyone of leaseID or proposedLeaseId, throw LeaseIdMismatchWithLease error @loki @sql",
+  "BlobAPIs ClearPage on a Leased page blob, if input LeaseId matches, will success @loki @sql",
+  "BlobAPIs Renew Lease on Breaking Lease status, if LeaseId not match, throw LeaseIdMismatchWithLease error @loki @sql",
+  "BlobAPIs Renew: Lease on Breaking Lease status, if LeaseId not match, throw LeaseIdMismatchWithLease error @loki @sql",
+  "BlobAPIs Renew: Lease on Leased status, if LeaseId not match, throw LeaseIdMismatchWithLease error @loki @sql",
+  "BlobAPIs Resize a Leased page blob, if input LeaseId matches, will success @loki @sql",
+  "BlobAPIs UpdateSequenceNumber a Leased page blob, if input LeaseId matches, will success @loki @sql",
+  "BlobAPIs UploadPage on a Leased page blob, if input LeaseId matches, will success @loki @sql",
+]
+
+["blob/apis/blob.versioning.contract.test.ts"]
+pass = []
+
+["blob/apis/blob.versioning.hierarchy.contract.test.ts"]
+pass = []
+
+["blob/apis/blobbatch.test.ts"]
+pass = []
+
+["blob/apis/blobtype.versioning.test.ts"]
+pass = []
+
+["blob/apis/blockblob.test.ts"]
+pass = [
+  "BlockBlobAPIs upload empty blob @loki @sql",
+  "BlockBlobAPIs upload should fail when metadata names are invalid C# identifiers @loki @sql",
+  "BlockBlobAPIs upload with Chinese string body and default parameters @loki @sql",
+]
+
+["blob/apis/blockblob.versioning.test.ts"]
+pass = []
+
+["blob/apis/container.test.ts"]
+pass = [
+  "ContainerAPIs should correctly list all blobs in the container using listBlobFlatSegment with default parameters @loki @sql",
+]
+unproven = [
+  # The test body only calls done(), so it sends no request.
+  "ContainerAPIs create with default parameters @loki @sql",
+  # The test body only calls done(), so it sends no request.
+  "ContainerAPIs delete @loki @sql",
+]
+
+["blob/apis/pageblob.test.ts"]
+pass = []
+
+["blob/apis/pageblob.versioning.test.ts"]
+pass = []
+
+["blob/apis/service.test.ts"]
+pass = [
+  "ServiceAPIs List containers in sorted order @loki @sql",
+]
+
+["blob/apis/versioning.azurite.parity.test.ts"]
+pass = []
+
+["blob/apis/versioning.production.parity.test.ts"]
+pass = []
+
+["blob/authentication.test.ts"]
+pass = [
+  "Authentication Should not work without correct account key @loki @sql",
+  "Authentication Should not work without correct account name @loki @sql",
+  "Authentication Should not work without credential @loki @sql",
+  "Authentication Should work with correct shared key @loki @sql",
+]
+
+["blob/blobCorsRequest.test.ts"]
+pass = []
+
+["blob/blobKeepAliveTimeout.test.ts"]
+pass = []
+
+["blob/blockblob.highlevel.test.ts"]
+pass = [
+  "BlockBlobHighlevel uploadFile should success when blob < BLOCK_BLOB_MAX_UPLOAD_BLOB_BYTES @loki @sql",
+]
+unproven = [
+  # The test expects any error, and no download request reaches the server.
+  "BlockBlobHighlevel blobclient.download should download data failed when exceeding max stream retry requests @loki @sql",
+  # The test ignores an upload error, so it passes when the server refuses the upload.
+  "BlockBlobHighlevel uploadFile should update progress when blob < BLOCK_BLOB_MAX_UPLOAD_BLOB_BYTES @loki @sql",
+]
+
+["blob/sas.test.ts"]
+pass = []
+unproven = [
+  # Azure Double refuses every shared access signature, so the refusal doesn't show the permission check.
+  "Shared Access Signature (SAS) authentication Copy blob shouldn't work without write permission in blob SAS to override an existing blob @loki @sql",
+  "Shared Access Signature (SAS) authentication Synchronized copy blob shouldn't work without write permission in blob SAS to override an existing blob @loki",
+  "Shared Access Signature (SAS) authentication generateBlobSASQueryParameters should NOT work for blob using unknown key when the account has second key provided in AZURITE_ACCOUNTS @loki @sql",
+  # The test expects any error, and Azure Double answers the account SAS request with 501 NotImplemented.
+  "Shared Access Signature (SAS) authentication generateAccountSASQueryParameters should not work with invalid permission @loki @sql",
+  "Shared Access Signature (SAS) authentication generateAccountSASQueryParameters should not work with invalid resource type @loki @sql",
+  "Shared Access Signature (SAS) authentication generateAccountSASQueryParameters should not work with invalid service @loki @sql",
+  # The test never iterates the list that uses the shared access signature, so it sends no SAS request.
+  "Shared Access Signature (SAS) authentication generateBlobSASQueryParameters should work for container @loki @sql",
+]
+
+["blob/specialnaming.test.ts"]
+pass = []
+unproven = [
+  # The test does nothing when the host name doesn't resolve, and it sends no request.
+  "SpecialNaming Should work with production style URL when devstoreaccount1-secondary.blob.localhost is resolvable",
+  "SpecialNaming Should work with production style URL when devstoreaccount1.blob.localhost is resolvable",
+]
+
+["queue/apis/messageid.test.ts"]
+pass = []
+
+["queue/apis/messages.test.ts"]
+pass = []
+
+["queue/apis/queue.test.ts"]
+pass = []
+
+["queue/apis/queueService.test.ts"]
+pass = []
+
+["queue/queueAuthentication.test.ts"]
+pass = [
+  "Queue Authentication Should not work without correct account key @loki",
+  "Queue Authentication Should not work without correct account name @loki",
+  "Queue Authentication Should not work without credential @loki",
+]
+
+["queue/queueCorsRequest.test.ts"]
+pass = []
+
+["queue/queueKeepAliveTimeout.test.ts"]
+pass = []
+
+["queue/queueSas.test.ts"]
+pass = []
+unproven = [
+  # Azure Double refuses every shared access signature, so the refusal doesn't show the permission check.
+  "Queue SAS test Create queue shouldn't work without write (w) and create (c) permission in account SAS @loki",
+]
+
+["queue/queueSpecialnaming.test.ts"]
+pass = []
+unproven = [
+  # The test does nothing when the host name doesn't resolve, and it sends no request.
+  "Queue SpecialNaming Should work with production style URL when devstoreaccount1-secondary.queue.localhost is resolvable",
+  "Queue SpecialNaming Should work with production style URL when devstoreaccount1.queue.localhost is resolvable",
+]

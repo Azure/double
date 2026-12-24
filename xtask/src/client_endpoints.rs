@@ -7,7 +7,7 @@
 //! stand-in is reachable and that Azure Resource Manager is not, runs each probe suite, and
 //! compares what the suites report with `cases.json`.
 
-mod guard;
+pub(crate) mod guard;
 mod page;
 mod report;
 
@@ -401,7 +401,7 @@ fn build(
 }
 
 /// Runs Podman with its standard output discarded and its standard error shown.
-fn podman(args: &[&str]) -> Result<ExitStatus, Box<dyn Error>> {
+pub(crate) fn podman(args: &[&str]) -> Result<ExitStatus, Box<dyn Error>> {
     Command::new(ENGINE)
         .args(args)
         .stdin(Stdio::null())
@@ -410,7 +410,7 @@ fn podman(args: &[&str]) -> Result<ExitStatus, Box<dyn Error>> {
         .map_err(|error| format!("could not start {ENGINE}: {error}").into())
 }
 
-fn podman_ok(args: &[&str]) -> Result<(), Box<dyn Error>> {
+pub(crate) fn podman_ok(args: &[&str]) -> Result<(), Box<dyn Error>> {
     let status = podman(args)?;
     if status.success() {
         Ok(())
@@ -421,7 +421,9 @@ fn podman_ok(args: &[&str]) -> Result<(), Box<dyn Error>> {
 
 /// Runs Podman and returns its status with its standard output and standard error together,
 /// in the order it wrote them.
-fn podman_combined<S: AsRef<str>>(args: &[S]) -> Result<(ExitStatus, String), Box<dyn Error>> {
+pub(crate) fn podman_combined<S: AsRef<str>>(
+    args: &[S],
+) -> Result<(ExitStatus, String), Box<dyn Error>> {
     let (mut reader, writer) = io::pipe()?;
     let mut child = {
         let mut command = Command::new(ENGINE);

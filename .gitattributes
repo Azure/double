@@ -30,3 +30,5 @@ tests/acceptance/key-vault/*.py text eol=lf
 **/packages.lock.json linguist-generated
 tests/deny-fixtures/vendor/**/.cargo-checksum.json linguist-generated
 .github/workflows/*.lock.yml linguist-generated=true
+# A patch keeps the whitespace of the lines it carries.
+tests/acceptance/storage/azurite-tests/*.patch text eol=lf -whitespace

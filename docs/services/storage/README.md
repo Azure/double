@@ -155,6 +155,10 @@ It creates, lists, and deletes containers, and uploads, downloads, reads the pro
 
 Container metadata and public access, page and append blobs, ranges, copies, conditional requests other than `If-None-Match: *`, leases, tiers, tags, checksums, encryption scopes, and content properties other than the content type get `501 NotImplemented`. A client call that sends a range to download a whole blob gets `501` too, so download with `DownloadContent`. A blob keeps the `x-ms-meta-*` metadata of its upload. An upload larger than 16 MiB gets `413`. A blob name, `prefix`, or `marker` with a control character, U+FFFE, or U+FFFF gets `501 NotImplemented`. Azure Double doesn't encrypt blobs, so an upload answers `x-ms-request-server-encrypted: false`. A blob name has at most four `/`-separated segments; a deeper name gets `501 NotImplemented`.
 
+## Azurite Tests
+
+[Azurite tests](azurite-tests.md) says how to run Azurite's Blob and Queue Storage tests against Azure Double. [expected.toml](../../../tests/acceptance/storage/azurite-tests/expected.toml) lists the tests that pass.
+
 ## Storage Accounts
 
 Resource Manager serves three operations on `Microsoft.Storage/storageAccounts` at `api-version=2026-09-01`, the version that Azure CLI 2.94.1 and `Azure.ResourceManager.Storage` 1.9.0 send: check a name, create or update an account, and list its keys. An account is a `StorageV2` account with a standard SKU. A create request takes `location`, `kind`, `sku.name`, `tags`, and the platform-managed `properties.encryption` that the Azure CLI sends. Any other property, kind or SKU gets `501 NotImplemented` with a message that names it. Creating an account that exists in the same resource group updates its SKU and tags and keeps its keys, queues, containers, and blobs. `tags` is an object of string values, as for any [Azure resource tag](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/tag-resources), and another value gets `400 InvalidRequestContent`.

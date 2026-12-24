@@ -15,7 +15,7 @@ const WATCH: &str =
 
 /// A process that removes the run's pod unless the task releases it.
 #[derive(Debug)]
-pub(super) struct Guard {
+pub(crate) struct Guard {
     child: Child,
     stdin: Option<ChildStdin>,
     watching: bool,
@@ -24,7 +24,7 @@ pub(super) struct Guard {
 impl Guard {
     /// Starts the watcher. It runs in its own process group, so the interrupt that Ctrl+C sends
     /// to the task's group doesn't reach it.
-    pub(super) fn start() -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn start() -> Result<Self, Box<dyn Error>> {
         let mut command = Command::new("sh");
         command
             .args(["-c", WATCH])
@@ -45,7 +45,7 @@ impl Guard {
     }
 
     /// Gives the watcher the ID of the pod this run created.
-    pub(super) fn watch(&mut self, id: &str) -> Result<(), Box<dyn Error>> {
+    pub(crate) fn watch(&mut self, id: &str) -> Result<(), Box<dyn Error>> {
         if let Some(stdin) = self.stdin.as_mut() {
             writeln!(stdin, "{id}")?;
             self.watching = true;
@@ -55,7 +55,7 @@ impl Guard {
 
     /// Tells the watcher that the task removed the pod itself, or that there is no pod, and
     /// waits for it to end.
-    pub(super) fn release(mut self) -> Result<(), Box<dyn Error>> {
+    pub(crate) fn release(mut self) -> Result<(), Box<dyn Error>> {
         if let Some(mut stdin) = self.stdin.take()
             && self.watching
         {

@@ -105,6 +105,16 @@ The [artifact tests](../xtask/tests/artifact.rs) build a release and run this ta
 cargo test --locked -p xtask --features engine --test artifact
 ```
 
+## cargo xtask azurite-tests
+
+This task runs the Blob and Queue Storage tests of [Azurite](https://github.com/Azure/Azurite) (MIT license) against Azure Double, and checks each result against [expected.toml](../tests/acceptance/storage/azurite-tests/expected.toml). The [suite's page](services/storage/azurite-tests.md) describes the options, the images, and how to update the Azurite commit and the list. [xtask/src/azurite_tests.rs](../xtask/src/azurite_tests.rs) holds the task.
+
+```shell
+cargo xtask azurite-tests --azure-double <linux executable> [--build-option <option>]... [--output-directory <directory>]
+```
+
+The task builds images from packages and source that it downloads, so it needs Podman and network access, and `cargo xtask ci` doesn't run it. The tests in [xtask/tests/azurite_tests.rs](../xtask/tests/azurite_tests.rs) run the task against a stand-in `podman`, so they don't run Podman, the images, or Azurite's tests.
+
 ## cargo xtask bench
 
 This task is a measurement tool. It builds `azure-double` with the release profile for the host, and times how fast it starts and answers requests. It also times the [state store](design/state-store.md)'s operations. It takes each measurement the number of times `--samples` sets, 100 by default, and prints one row per measurement with the median, the 90th percentile, the minimum, and the maximum. It doesn't compare a timing with a budget. It exits with status 1 only when a measurement can't be taken, and never because a measurement is slow. A measurement can't be taken when the executable doesn't start, or doesn't print a ready line that ends with a line terminator and lists its listeners within 10 seconds; when importing a fictional tenant fails; when a request gets no complete response within 10 seconds, or gets an incomplete response or an unexpected status; when the release build or the benchmark's build fails; or when the store benchmark fails a check of its results, exits with an error, or prints other rows than one of each per sample.

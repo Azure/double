@@ -1,0 +1,72 @@
+name: Azurite Tests
+
+# Runs the Blob and Queue tests of Azurite (https://github.com/Azure/Azurite) against Azure Double
+# with `cargo xtask azurite-tests`. The workflow runs when a change touches the product or the
+# tests' setup.
+on:
+  pull_request:
+    paths:
+      - .cargo/**
+      - .github/workflows/azurite-tests.yml
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - crates/**
+      - portal/dist/**
+      - portal/extensions/dist/**
+      - portal/extensions/modules/**
+      - tests/acceptance/storage/**
+      - xtask/**
+  push:
+    branches:
+      - main
+    paths:
+      - .cargo/**
+      - .github/workflows/azurite-tests.yml
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - crates/**
+      - portal/dist/**
+      - portal/extensions/dist/**
+      - portal/extensions/modules/**
+      - tests/acceptance/storage/**
+      - xtask/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  azurite-tests:
+    name: azurite tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install --profile minimal
+
+      - name: Build Azure Double
+        run: cargo build --locked --release -p azure-double
+
+      - name: Run Azurite's tests
+        run: cargo xtask azurite-tests --azure-double target/release/azure-double --output-directory "$RUNNER_TEMP/azurite-tests"
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: azurite-tests
+          path: ${{ runner.temp }}/azurite-tests

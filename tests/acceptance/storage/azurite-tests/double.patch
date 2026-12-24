@@ -1,0 +1,110 @@
+Azure Double's changes to Azurite's tests. The lines of context and the changed files come from
+Azurite (https://github.com/Azure/Azurite), MIT license, Copyright (c) Microsoft Corporation.
+The license text is in LICENSE beside this patch.
+
+The changes read the account key from AZURE_DOUBLE_ACCOUNT_KEY and add tests/double.js.
+
+diff --git a/src/blob/utils/constants.ts b/src/blob/utils/constants.ts
+index e0503280..8c25e3dd 100644
+--- a/src/blob/utils/constants.ts
++++ b/src/blob/utils/constants.ts
+@@ -23,6 +23,7 @@ export const DEFAULT_GC_INTERVAL_MS = 10 * 60 * 1000;
+ export const DEFAULT_WRITE_CONCURRENCY_PER_LOCATION = 50;
+ export const EMULATOR_ACCOUNT_NAME = "devstoreaccount1";
+ export const EMULATOR_ACCOUNT_KEY_STR =
++  process.env.AZURE_DOUBLE_ACCOUNT_KEY ??
+   "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
+ export const EMULATOR_ACCOUNT_KEY = Buffer.from(
+   EMULATOR_ACCOUNT_KEY_STR,
+diff --git a/tests/double.js b/tests/double.js
+new file mode 100644
+index 00000000..0b3453b8
+--- /dev/null
++++ b/tests/double.js
+@@ -0,0 +1,86 @@
++// Added by Azure Double's patch to Azurite (https://github.com/Azure/Azurite, MIT license).
++// Mocha loads this file with --require, after ts-node and before the test files, so that the
++// tests send their requests to a running Azure Double.
++const net = require("net");
++const path = require("path");
++const Module = require("module");
++const Mocha = require("mocha");
++
++// The tests start an Azurite server in their own process. Azure Double is the server, so the
++// in-process one never listens and keeps no data.
++const Base = require("../src/common/ServerBase").default;
++for (const method of ["start", "close", "clean"]) {
++  Base.prototype[method] = async function () {};
++}
++for (const server of ["blob/BlobServer", "queue/QueueServer"]) {
++  require(`../src/${server}`).default.prototype.clean = async function () {};
++}
++
++// Azure Double listens on ports 10000 and 10001. Some tests use ports 11000 and 11001.
++for (const [from, to] of [[11000, 10000], [11001, 10001]]) {
++  net
++    .createServer((client) => {
++      const server = net.connect(to, "127.0.0.1");
++      client.on("error", () => server.destroy());
++      server.on("error", () => client.destroy());
++      client.pipe(server).pipe(client);
++    })
++    .listen(from, "127.0.0.1")
++    .unref();
++}
++
++// Deviation: the released Queue SDK sends service version 2026-04-06, which Azure Double refuses.
++// The SDK's modules load with 2026-10-06 in its place, before each request is signed.
++const queue = path.join("node_modules", "@azure", "storage-queue", "dist", "commonjs");
++const compile = Module.prototype._compile;
++Module.prototype._compile = function (content, filename) {
++  if (filename.includes(queue)) {
++    content = content.replace(/"2026-0(4|6)-06"/g, '"2026-10-06"');
++  }
++  return compile.call(this, content, filename);
++};
++
++// Mocha stops a suite at the first failing hook. A failing hook instead fails each test that it
++// covers, so every test reports its own result.
++const call = (context, fn) =>
++  fn.length === 0
++    ? fn.call(context)
++    : new Promise((resolve, reject) => fn.call(context, (error) => (error ? reject(error) : resolve())));
++const suites = Mocha.Suite.prototype;
++for (const kind of ["beforeAll", "beforeEach", "afterEach", "afterAll"]) {
++  const add = suites[kind];
++  suites[kind] = function (title, fn) {
++    if (typeof title === "function") {
++      fn = title;
++      title = fn.name;
++    }
++    const suite = this;
++    return add.call(this, title, async function () {
++      try {
++        await call(this, fn);
++      } catch (error) {
++        if (kind === "beforeAll") suite.setupError = error;
++        if (kind === "beforeEach") this.currentTest.setupError = error;
++        if (kind.startsWith("after")) console.error(`An ${kind} hook failed: ${error.message}`);
++      }
++    });
++  };
++}
++const addTest = suites.addTest;
++suites.addTest = function (test) {
++  const fn = test.fn;
++  if (fn) {
++    // The wrapper returns a promise. It calls a callback-style test's callback itself.
++    test.async = 0;
++    test.sync = true;
++    test.fn = async function () {
++      let failed = this.test.setupError;
++      for (let suite = this.test.parent; suite && !failed; suite = suite.parent) {
++        failed = suite.setupError;
++      }
++      if (failed) throw new Error(`A hook failed: ${failed.message}`);
++      await call(this, fn);
++    };
++  }
++  return addTest.call(this, test);
++};

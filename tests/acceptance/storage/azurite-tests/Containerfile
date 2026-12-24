@@ -1,0 +1,22 @@
+# Runs the Blob and Queue tests of Azurite (https://github.com/Azure/Azurite, MIT license, the
+# text is in LICENSE) against Azure Double. The build fetches the tests at AZURITE_COMMIT, applies
+# double.patch and installs Azurite's locked packages. The tests then run with no network.
+# `cargo xtask azurite-tests` builds this image. PRODUCT_IMAGE is the image that
+# ../Product.Containerfile builds, which holds the certificate the tests verify.
+ARG PRODUCT_IMAGE
+FROM ${PRODUCT_IMAGE} AS product
+
+FROM mcr.microsoft.com/azurelinux/base/nodejs:24@sha256:71e1e7195cc8811513b5a82f8baea5af24f29ca8bfe7af4b1b8e9e4b96930a93
+ARG AZURITE_COMMIT=b84d407df0df5901a4ab8cb2141db6bbde408d8d
+RUN tdnf install -y git && tdnf clean all && install -d -o 65532 -g 65532 /azurite
+ENV HOME=/tmp
+USER 65532:65532
+WORKDIR /azurite
+RUN git init --quiet && \
+    git fetch --quiet --depth 1 https://github.com/Azure/Azurite.git "$AZURITE_COMMIT" && \
+    git checkout --quiet FETCH_HEAD
+COPY double.patch /tmp/double.patch
+RUN git apply /tmp/double.patch
+RUN npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+COPY --from=product /acceptance/product-root.pem /trust/product-root.pem
+ENV NODE_EXTRA_CA_CERTS=/trust/product-root.pem TS_NODE_TRANSPILE_ONLY=1 TS_NODE_COMPILER_OPTIONS="{\"rootDir\":\"/azurite\"}"
