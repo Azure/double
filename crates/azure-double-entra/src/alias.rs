@@ -95,7 +95,7 @@ impl<D: DirectoryRead> Entra<D> {
         }
         if let Some(refused) = refused_request(call, registering.graph(), app.graph(), &query, now)
         {
-            return Ok(refused);
+            return refused;
         }
         let (home, user, account) = if call.request.method() == Method::POST {
             let fields = match form_body(call, now) {
