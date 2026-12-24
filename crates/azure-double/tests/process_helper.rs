@@ -4,10 +4,12 @@
 //! below the time those processes hold on, so a helper that waits without a deadline fails the
 //! check instead of stalling it. The check then looks in `/proc` to see that the helper reaped
 //! the process it started before it gave up, rather than leaving that to the drop at the end.
+//! The last checks cover how the helper ends a process with and without coverage counters.
 #![cfg(target_os = "linux")]
 
 use crate::support::child;
 use std::any::Any;
+use std::os::unix::process::ExitStatusExt as _;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::process::Command;
@@ -116,4 +118,53 @@ fn an_output_a_started_process_holds_open_doesnt_stall_the_cleanup() {
         },
     );
     assert!(failure.contains("did not exit within 300ms"), "{failure}");
+}
+
+/// Says when it's asked to stop, and otherwise runs until it's killed.
+const STOPPABLE: &str =
+    "trap 'echo asked to stop >&2; exit 0' TERM; echo started; while :; do sleep 0.05; done";
+
+#[test]
+fn a_process_with_coverage_counters_is_asked_to_stop() {
+    let mut child = Child::spawn(
+        Command::new("sh")
+            .args(["-c", STOPPABLE])
+            .env("LLVM_PROFILE_FILE", "/dev/null"),
+    );
+    child.line_within(STARTED);
+    assert_eq!(child.stop(), "asked to stop\n");
+}
+
+#[test]
+fn a_process_without_coverage_counters_is_killed() {
+    let mut child = Child::spawn(
+        Command::new("sh")
+            .args(["-c", STOPPABLE])
+            .env_remove("LLVM_PROFILE_FILE"),
+    );
+    child.line_within(STARTED);
+    assert_eq!(child.stop(), "");
+}
+
+#[test]
+fn a_process_with_coverage_counters_that_ignores_the_request_is_killed() {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut child = Child::spawn(
+            Command::new("sh")
+                .args([
+                    "-c",
+                    &format!("trap '' TERM; echo started; exec sleep {HOLD}"),
+                ])
+                .env("LLVM_PROFILE_FILE", "/dev/null"),
+        );
+        child.line_within(STARTED);
+        child.stop();
+        let _ = sender.send(child.try_wait().expect("the exit status is readable"));
+    });
+    let status = receiver
+        .recv_timeout(child::HANG_LIMIT + BOUND)
+        .expect("the helper kills the process");
+    let killed = 9;
+    assert_eq!(status.and_then(|status| status.signal()), Some(killed));
 }

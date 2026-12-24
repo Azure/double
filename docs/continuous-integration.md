@@ -55,6 +55,8 @@ For the Contoso Expenses sample, the task builds the sample's dev container imag
 
 The [Coverage workflow](../.github/workflows/coverage.yml) runs `cargo llvm-cov --package 'azure-double*' --locked`, keeps the report as the `coverage` artifact, and sends it to [Coveralls](https://coveralls.io/github/Azure/double), which the badge in the README reads. It measures the crates under `crates/`, and leaves out the factory, the samples, and `xtask`. A failing test fails the job, and so does a report that Coveralls rejects or doesn't receive, but the coverage number doesn't. The job runs on the runner rather than in the offline container that `cargo xtask ci` uses, because it installs its tools and sends the report over the network. The job summary gives the line coverage without Coveralls. The badge shows the last report from `main` that Coveralls accepted.
 
+A process writes its coverage counters when it exits, and a killed process writes none. `cargo llvm-cov` sets `LLVM_PROFILE_FILE`, and when it's set, the [test helper](../crates/azure-double/tests/support/child.rs) that starts Azure Double sends SIGTERM and waits up to 10 seconds for the server to exit before it kills it. Windows has no SIGTERM, so the helper always kills there, and a report measured on Windows misses what those servers ran. Start a server through the helper so that its counters are kept.
+
 The workflow sends Coveralls this data:
 
 - The name of each measured file, its line hit counts, and an MD5 digest, but not its source.

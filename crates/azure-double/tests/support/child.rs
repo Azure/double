@@ -11,6 +11,7 @@
 //! left after an exit counts against the same limit as the exit, and reading standard error after
 //! a kill gets a limit of its own.
 
+use std::env;
 use std::io::{self, BufRead as _, BufReader, Read as _};
 use std::mem;
 use std::process::{self, Command, ExitStatus, Stdio};
@@ -25,9 +26,13 @@ pub const HANG_LIMIT: Duration = Duration::from_secs(10);
 /// How often a wait checks the process and its outputs. Counting checks bounds the wait without
 /// reading a clock.
 const POLL: Duration = Duration::from_millis(10);
+/// Names the file an instrumented process writes its coverage counters to when it exits.
+/// `cargo llvm-cov` sets it.
+const COUNTERS: &str = "LLVM_PROFILE_FILE";
 
 /// A running process with standard input closed and both outputs read by threads of their own,
-/// so a full pipe never blocks it. Dropping it kills and reaps the process.
+/// so a full pipe never blocks it. Dropping it kills and reaps the process. A process that writes
+/// coverage counters is asked to stop first, because it writes them only when it exits by itself.
 pub struct Child {
     process: process::Child,
     lines: Receiver<Vec<u8>>,
@@ -37,6 +42,9 @@ pub struct Child {
     /// Whether standard error has had its final read, so dropping the helper doesn't wait for it
     /// again.
     stderr_read: bool,
+    /// Whether the process has [`COUNTERS`] to write, on a platform with a signal that asks it
+    /// to stop.
+    measured: bool,
 }
 
 impl Child {
@@ -57,6 +65,7 @@ impl Child {
             errors,
             stderr: Vec::new(),
             stderr_read: false,
+            measured: cfg!(unix) && has_counters(command),
         };
         let stdout = child
             .process
@@ -212,8 +221,31 @@ impl Child {
     }
 
     fn kill(&mut self) {
+        // A killed process writes no coverage counters, so a measured one is asked to stop first.
+        if self.measured {
+            self.terminate();
+        }
         let _ = self.process.kill();
         let _ = self.process.wait();
+    }
+
+    /// Asks the process to stop, and waits up to [`HANG_LIMIT`] for it to exit.
+    fn terminate(&mut self) {
+        if !matches!(self.process.try_wait(), Ok(None)) {
+            return;
+        }
+        let sent = Command::new("kill")
+            .args(["-TERM", &self.process.id().to_string()])
+            .status();
+        if !sent.is_ok_and(|status| status.success()) {
+            return;
+        }
+        for _ in 0..polls(HANG_LIMIT) {
+            if !matches!(self.process.try_wait(), Ok(None)) {
+                return;
+            }
+            thread::sleep(POLL);
+        }
     }
 
     /// Reads standard error into [`Child::stderr`] until it ends, checking `polls` more times
@@ -248,6 +280,21 @@ impl Child {
             }
         }
     }
+}
+
+/// Whether `command` starts its process with [`COUNTERS`] set, by the command or by inheritance.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn has_counters(command: &Command) -> bool {
+    command
+        .get_envs()
+        .find(|(name, _)| *name == COUNTERS)
+        .map_or_else(
+            || env::var_os(COUNTERS).is_some(),
+            |(_, value)| value.is_some(),
+        )
 }
 
 fn polls(limit: Duration) -> u128 {
