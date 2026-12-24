@@ -491,6 +491,136 @@
         }
       ],
       "short": "key-vault"
+    },
+    {
+      "api_version": "2026-10-06",
+      "commit": "a0af72e72c4467678f58e404670c18a3f00ce2e1",
+      "files": [
+        "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json"
+      ],
+      "newest_stable": "2026-10-06",
+      "operations": [
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Queue_Create",
+          "line": 57,
+          "method": "PUT",
+          "path": "/"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Queue_Delete",
+          "line": 159,
+          "method": "DELETE",
+          "path": "/"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Queue_ReceiveMessages",
+          "line": 231,
+          "method": "GET",
+          "path": "/messages"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Queue_SendMessage",
+          "line": 324,
+          "method": "POST",
+          "path": "/messages"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Queue_Clear",
+          "line": 426,
+          "method": "DELETE",
+          "path": "/messages"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Queue_UpdateMessage",
+          "line": 498,
+          "method": "PUT",
+          "path": "/messages/{messageId}"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Queue_DeleteMessage",
+          "line": 611,
+          "method": "DELETE",
+          "path": "/messages/{messageId}"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Queue_GetAccessPolicy",
+          "line": 700,
+          "method": "GET",
+          "path": "?comp=acl"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Queue_SetAccessPolicy",
+          "line": 775,
+          "method": "PUT",
+          "path": "?comp=acl&_overload=setAccessPolicy"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Service_GetQueues",
+          "line": 856,
+          "method": "GET",
+          "path": "?comp=list"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Queue_GetProperties",
+          "line": 979,
+          "method": "GET",
+          "path": "?comp=metadata"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Queue_SetMetadata",
+          "line": 1060,
+          "method": "PUT",
+          "path": "?comp=metadata&_overload=setMetadata"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Service_SetProperties",
+          "line": 1140,
+          "method": "PUT",
+          "path": "?restype=service&comp=properties"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Service_GetProperties",
+          "line": 1221,
+          "method": "GET",
+          "path": "?restype=service&comp=properties&_overload=getProperties"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Service_GetStatistics",
+          "line": 1296,
+          "method": "GET",
+          "path": "?restype=service&comp=stats"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Service_GetUserDelegationKey",
+          "line": 1371,
+          "method": "POST",
+          "path": "?restype=service&comp=userdelegationkey"
+        },
+        {
+          "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "id": "Queue_PeekMessages",
+          "line": 1455,
+          "method": "GET",
+          "path": "/messages?peekonly=true"
+        }
+      ],
+      "short": "storage"
     }
   ]
 }

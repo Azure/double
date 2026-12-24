@@ -367,7 +367,14 @@ dependencies = [
 name = "azure-double-storage"
 version = "0.1.0"
 dependencies = [
+ "azure-double-ambient",
  "azure-double-provider",
+ "azure-double-state",
+ "base64 0.23.1",
+ "httpdate",
+ "ring",
+ "roxmltree",
+ "serde_json",
 ]
 
 [[package]]
