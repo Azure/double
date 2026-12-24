@@ -939,6 +939,11 @@ mod tests {
             {
                 let prefix = table["prefix"].as_str().unwrap_or_default();
                 for operation in table["items"].as_vec().expect("a table has items") {
+                    assert!(
+                        operation["behavior"].as_str().is_some()
+                            || operation["behavior"].as_vec().is_some(),
+                        "each operation says what Azure DevOps does in `behavior`"
+                    );
                     let also = operation["also"].as_vec().into_iter().flatten();
                     for route in std::iter::once(operation).chain(also) {
                         let method = route["method"].as_str().expect("a method");
