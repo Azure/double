@@ -63,6 +63,7 @@ The factory design describes the intended design. It links to the code for each 
 | [Development tasks](docs/xtask.md) | The `cargo xtask` tasks, with their output, including `cargo xtask ci`, the standard CI suite |
 | [Releases](docs/releases.md) | Release access, version preparation, the manual GitHub-only release workflow, and failure recovery |
 | [Run the checks locally](docs/local-checks.md) | The tests that need a program outside the Rust toolchain, with what each needs and its command, and the pre-commit hook |
+| [Run acceptance suites against Azure](docs/run-suites-against-azure.md) | How a maintainer checks an acceptance suite's expected answers against Azure, what a run creates and deletes, and how to clean up after an interrupted run |
 | [Dev container](docs/dev-container.md) | The supported development environment, how it is provisioned, and how to build it and run the checks from a terminal |
 | [Continuous integration](docs/continuous-integration.md) | What the CI workflow runs and how it isolates each job, how Dependabot proposes updates, and the branch rules for `main` |
 | [Hermetic runs](docs/hermetic-runs.md) | How `cargo xtask run` isolates resources, and how the isolated workspace and concurrent engine-host checks run |
