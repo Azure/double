@@ -151,6 +151,14 @@ fn parse(text: &str) -> Result<Vec<Proof>> {
                 })
                 .ok_or_else(|| format!("each [[proofs]] in {PINS} must list its functions"))?,
         };
+        // Preparation reads the listed manifests one per line.
+        if proof.manifest.contains(['\n', '\r']) {
+            return Err(format!(
+                "[[proofs]] for {} in {PINS} has the manifest {:?}, but manifest paths can't contain line breaks",
+                proof.package, proof.manifest
+            )
+            .into());
+        }
         for path in [&proof.manifest, &proof.source] {
             if !Path::new(path)
                 .components()

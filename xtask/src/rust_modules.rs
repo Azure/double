@@ -10,6 +10,10 @@
 //! a feature or a target, depends on how the crate is built, so its code is unsettled. A
 //! `cfg_attr` is read the same way: its attributes apply when its condition holds, and when the
 //! condition is unsettled, a `cfg`, `cfg_attr` or `path` among them leaves the item unsettled.
+//!
+//! A declaration's [`File`] says which file it loads: the one its name gives, the one a `path`
+//! attribute names, or, when a `path` applies only in some builds or its value isn't a plain
+//! string, any of several.
 
 use std::path::{Path, PathBuf};
 
@@ -40,6 +44,51 @@ impl Build {
     }
 }
 
+/// Which file a `mod name;` declaration loads, as its `path` attributes say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum File {
+    /// The file its name gives, `name.rs` or `name/mod.rs` in the folder for declared modules.
+    Named,
+    /// The file that a `path` attribute names, which a production build applies.
+    Path(String),
+    /// The named file or one of these paths, since a `path` applies only in some builds. `None`
+    /// when a `path` value isn't a plain string, so the file can't be told.
+    Unsettled(Option<Vec<String>>),
+}
+
+impl File {
+    /// The file of an item that both `self` and `other` say something about.
+    fn and(self, other: File) -> File {
+        match (self, other) {
+            (File::Named, file) | (file, File::Named) => file,
+            (first, second) => match (first.paths(), second.paths()) {
+                (Some(mut paths), Some(more)) => {
+                    paths.extend(more);
+                    File::Unsettled(Some(paths))
+                }
+                _ => File::Unsettled(None),
+            },
+        }
+    }
+
+    /// The file when a build may or may not apply the attribute that says `self`.
+    fn unsettled(self) -> File {
+        match self {
+            File::Named => File::Named,
+            file => File::Unsettled(file.paths()),
+        }
+    }
+
+    /// The `path` values that may name the file, or `None` when one can't be read.
+    fn paths(self) -> Option<Vec<String>> {
+        match self {
+            File::Named => Some(Vec::new()),
+            File::Path(path) => Some(vec![path]),
+            File::Unsettled(paths) => paths,
+        }
+    }
+}
+
 /// A `mod name;` declaration.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Module {
@@ -49,8 +98,10 @@ pub(crate) struct Module {
     pub(crate) line: usize,
     /// Whether a production build compiles the module.
     pub(crate) build: Build,
-    /// Whether a `#[path]` attribute names the module's file.
+    /// Whether a `#[path]` attribute, outside any `cfg_attr`, names the module's file.
     pub(crate) path_attribute: bool,
+    /// Which file the declaration loads.
+    pub(crate) file: File,
 }
 
 /// An item that [`walk`] reports.
@@ -94,7 +145,7 @@ fn items(tokens: TokenStream, inline: &[String], outer: &Build, visit: &mut impl
     let mut after_mod = false;
     let mut module = None;
     // What the outer attributes before the current item say about it.
-    let (mut item, mut path_item) = (Build::Production, false);
+    let (mut item, mut path_item, mut file) = (Build::Production, false, File::Named);
     while let Some(token) = tokens.next() {
         match token {
             TokenTree::Punct(punct) if punct.as_char() == '#' => {
@@ -105,12 +156,13 @@ fn items(tokens: TokenStream, inline: &[String], outer: &Build, visit: &mut impl
                 if attribute_name(&attribute.stream()).as_deref() == Some("doc") {
                     continue;
                 }
-                let (build, path) = effect(&attribute.stream());
+                let (build, path, named) = effect(&attribute.stream());
                 if inner {
                     outer = outer.and(&build);
                 } else {
                     item = item.and(&build);
                     path_item |= path;
+                    file = file.and(named);
                 }
                 // The cloud name rule reads the literals in an attribute that production code
                 // may hold.
@@ -132,7 +184,7 @@ fn items(tokens: TokenStream, inline: &[String], outer: &Build, visit: &mut impl
                 after_mod = false;
                 items(group.stream(), &path, &outer.and(&item), visit);
                 if brace {
-                    (item, path_item) = (Build::Production, false);
+                    (item, path_item, file) = (Build::Production, false, File::Named);
                 }
             }
             TokenTree::Literal(literal) => {
@@ -151,9 +203,10 @@ fn items(tokens: TokenStream, inline: &[String], outer: &Build, visit: &mut impl
                             line,
                             build: outer.and(&item),
                             path_attribute: path_item,
+                            file: file.clone(),
                         }));
                     }
-                    (item, path_item) = (Build::Production, false);
+                    (item, path_item, file) = (Build::Production, false, File::Named);
                 }
                 (after_mod, module) = (false, None);
             }
@@ -175,45 +228,77 @@ fn attribute_name(tokens: &TokenStream) -> Option<String> {
 }
 
 /// What the attribute whose tokens inside the brackets are `tokens` says about its item: whether a
-/// production build compiles the item, and whether a `path` attribute names the item's file.
+/// production build compiles the item, whether a `path` attribute names the item's file, and which
+/// file the item loads.
 ///
 /// A `cfg_attr` applies its attributes when its condition holds in a production build, and none
 /// when it is false. When the condition isn't settled, an attribute in the list that can change
 /// whether or where the module is compiled, `cfg`, `cfg_attr` or `path`, leaves the item
-/// unsettled. So does an applied `path`, since the scanner doesn't follow a `path` attribute that
-/// only some configurations set.
-fn effect(tokens: &TokenStream) -> (Build, bool) {
+/// unsettled, and a `path` among them leaves the file unsettled. An applied `path` names the file,
+/// and still leaves the item unsettled for the proof check, which doesn't follow a `path` that only
+/// some configurations set.
+fn effect(tokens: &TokenStream) -> (Build, bool, File) {
     match attribute_name(tokens).as_deref() {
-        Some("cfg") => (condition(tokens), false),
-        Some("path") => (Build::Production, true),
+        Some("cfg") => (condition(tokens), false, File::Named),
+        Some("path") => (
+            Build::Production,
+            true,
+            path_value(tokens).map_or(File::Unsettled(None), File::Path),
+        ),
         Some("cfg_attr") => {
             let list = parenthesized(tokens);
             let mut arguments = arguments(list.clone()).into_iter();
             let condition = arguments.next().map(production);
             let unsettled = || Build::Unsettled(format!("cfg_attr({})", text(list.clone())));
+            let applied =
+                arguments.map(|attribute| (attribute_name(&attribute), effect(&attribute)));
             match condition {
-                Some(Some(false)) => (Build::Production, false),
-                Some(Some(true)) => arguments.fold(
-                    (Build::Production, false),
-                    |build, attribute| match effect(&attribute) {
-                        (_, true) => (unsettled(), false),
-                        (applied, false) => (build.0.and(&applied), build.1),
+                Some(Some(false)) => (Build::Production, false, File::Named),
+                Some(Some(true)) => applied.fold(
+                    (Build::Production, false, File::Named),
+                    |(build, _, file), (_, (effect, path, named))| {
+                        let effect = if path { unsettled() } else { effect };
+                        (build.and(&effect), false, file.and(named))
                     },
                 ),
-                _ if arguments.any(|attribute| {
-                    matches!(
-                        attribute_name(&attribute).as_deref(),
-                        Some("cfg" | "cfg_attr" | "path")
-                    )
-                }) =>
-                {
-                    (unsettled(), false)
-                }
-                _ => (Build::Production, false),
+                _ => applied.fold(
+                    (Build::Production, false, File::Named),
+                    |(build, _, file), (name, (_, _, named))| {
+                        let changes = matches!(name.as_deref(), Some("cfg" | "cfg_attr" | "path"));
+                        let build = if changes {
+                            build.and(&unsettled())
+                        } else {
+                            build
+                        };
+                        (build, false, file.and(named.unsettled()))
+                    },
+                ),
             }
         }
-        _ => (Build::Production, false),
+        _ => (Build::Production, false, File::Named),
     }
+}
+
+/// The value of the `path = "..."` attribute whose tokens inside the brackets are `tokens`, when it
+/// is a string without escapes.
+fn path_value(tokens: &TokenStream) -> Option<String> {
+    let tokens: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let [_, TokenTree::Punct(equals), TokenTree::Literal(value)] = tokens.as_slice() else {
+        return None;
+    };
+    if equals.as_char() != '=' {
+        return None;
+    }
+    let value = value.to_string();
+    let raw = value.strip_prefix('r').map(|rest| rest.trim_matches('#'));
+    match raw {
+        Some(quoted) => quoted.strip_prefix('"')?.strip_suffix('"'),
+        None => value
+            .strip_prefix('"')?
+            .strip_suffix('"')
+            .filter(|inner| !inner.contains('\\')),
+    }
+    .map(str::to_owned)
 }
 
 /// The tokens inside the parentheses after the attribute name in `tokens`.
@@ -303,7 +388,7 @@ fn arguments(tokens: TokenStream) -> Vec<TokenStream> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Build, module_folder, modules};
+    use super::{Build, File, module_folder, modules};
     use std::path::Path;
 
     /// The path, build and `path` attribute of each declaration in `text`.
@@ -412,6 +497,45 @@ mod tests {
         ] {
             let text = format!("#[{attribute}]\nmod a;\n");
             assert_eq!(read(&text), [module("a", &build, false)], "{attribute}");
+        }
+    }
+
+    #[test]
+    fn reads_the_file_each_declaration_loads() {
+        let path = |path: &str| File::Path(path.to_owned());
+        let unsettled = |paths: &[&str]| {
+            File::Unsettled(Some(paths.iter().map(|&path| path.to_owned()).collect()))
+        };
+        for (attributes, file) in [
+            ("", File::Named),
+            ("#[cfg(test)]", File::Named),
+            ("#[path = \"x.rs\"]", path("x.rs")),
+            ("#[path = r#\"x.rs\"#]", path("x.rs")),
+            ("#[path = \"a\\\\x.rs\"]", File::Unsettled(None)),
+            ("#[path = concat!(\"x\", \".rs\")]", File::Unsettled(None)),
+            (
+                "#[cfg_attr(not(test), cfg(test))]\n#[path = \"x.rs\"]",
+                path("x.rs"),
+            ),
+            ("#[cfg_attr(not(test), path = \"x.rs\")]", path("x.rs")),
+            ("#[cfg_attr(test, path = \"x.rs\")]", File::Named),
+            (
+                "#[cfg_attr(feature = \"x\", path = \"x.rs\")]",
+                unsettled(&["x.rs"]),
+            ),
+            (
+                "#[cfg_attr(unix, cfg_attr(not(test), path = \"x.rs\"))]",
+                unsettled(&["x.rs"]),
+            ),
+            ("#[cfg_attr(unix, allow(dead_code))]", File::Named),
+            (
+                "#[path = \"x.rs\"]\n#[cfg_attr(unix, path = \"y.rs\")]",
+                unsettled(&["x.rs", "y.rs"]),
+            ),
+        ] {
+            let text = format!("{attributes}\nmod a;\n");
+            let module = modules(&text).unwrap().pop().unwrap();
+            assert_eq!(module.file, file, "{attributes}");
         }
     }
 

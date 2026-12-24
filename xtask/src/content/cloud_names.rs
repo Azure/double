@@ -10,20 +10,22 @@
 //! keeps no list.
 //!
 //! Test code sets up names of its own, so the rule skips each item behind a `cfg` condition that
-//! is false outside tests, such as `#[cfg(test)]`, and each module file that only such `mod`
-//! declarations name, as [`crate::rust_modules`] reads them. A file that any other declaration
-//! names may be compiled in production, so the rule reads it. A module file is found from the file
-//! that declares it, so only the full check runs the rule.
+//! is false outside tests, such as `#[cfg(test)]`, and each module file that only test code
+//! loads, as [`crate::rust_modules`] reads the declarations. Each declaration counts for the file it
+//! loads, which a `path` attribute can name. A file that any other declaration may load may be
+//! compiled in production, so the rule reads it, and a declaration whose file can't be told keeps
+//! every file it may load read. A module file is found from the file that declares it, so only the
+//! full check runs the rule.
 
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
 use azure_double_cloud::{CloudProfile, MSAL_DISCOVERY_HOST};
 use proc_macro2::{Literal, TokenStream};
 
 use super::Finding;
-use crate::rust_modules::{Build, Item, module_folder, walk};
+use crate::rust_modules::{Build, File, Item, Module, module_folder, walk};
 
 /// The cloud profile crate, which writes the public cloud's names down.
 const PROFILES: &str = "crates/azure-double-cloud/";
@@ -45,8 +47,7 @@ pub(super) fn applies(path: &str) -> bool {
 pub(super) fn check(sources: &BTreeMap<String, String>) -> Vec<Finding> {
     let hosts = public_hosts();
     let mut findings = Vec::new();
-    // Each declared module file, and whether every declaration that names it is test code.
-    let mut modules = BTreeMap::new();
+    let mut declarations = Vec::new();
     for (path, text) in sources {
         let tokens = match TokenStream::from_str(text) {
             Ok(tokens) => tokens,
@@ -59,39 +60,188 @@ pub(super) fn check(sources: &BTreeMap<String, String>) -> Vec<Finding> {
                 continue;
             }
         };
-        let file = Path::new(path);
-        let root = file
-            .file_name()
-            .is_some_and(|name| name == "lib.rs" || name == "main.rs");
-        let folder = module_folder(file, root);
         walk(tokens, &mut |item| match item {
             Item::Literal(literal) => findings.extend(finding(path, &hosts, literal)),
-            Item::Module(module) => {
-                let test = modules
-                    .entry(format!(
-                        "{}/{}",
-                        folder.to_string_lossy(),
-                        module.path.join("/")
-                    ))
-                    .or_insert(true);
-                *test &= module.build == Build::Test;
-            }
+            Item::Module(module) => declarations.push((path.as_str(), module)),
         });
     }
-    let test_modules: Vec<&String> = modules
-        .iter()
-        .filter_map(|(module, test)| test.then_some(module))
-        .collect();
-    findings.retain(|finding| {
-        !test_modules.iter().any(|module| {
-            finding
-                .path
-                .strip_prefix(module.as_str())
-                .is_some_and(|rest| rest == ".rs" || rest.starts_with('/'))
-        })
-    });
+    let test = test_files(sources, &declarations);
+    findings.retain(|finding| !test.contains(&finding.path));
     findings
 }
+
+/// The files a declaration may load, as the compiler finds them.
+struct Loads {
+    /// Every file the declaration may load.
+    files: Vec<String>,
+    /// The files among them that a `path` attribute names.
+    paths: Vec<String>,
+    /// The folder of the module's own declared modules, when its file is settled and found by name.
+    folder: Option<String>,
+    /// Whether the declaration loads one settled file, or one of a pair found by name.
+    settled: bool,
+}
+
+/// The source files that only test code compiles. A file is test code when a test-only declaration
+/// loads it or the module whose folder holds it, and every declaration that may load it is test
+/// code. A declaration in a test file is test code. A declaration whose file can't be told keeps
+/// each file in its crate, so the rule reads them.
+fn test_files(
+    sources: &BTreeMap<String, String>,
+    declarations: &[(&str, Module)],
+) -> BTreeSet<String> {
+    // A file that a `path` attribute may load can hold module declarations relative to its own
+    // folder or to the folder named for it, so the rule considers both.
+    let path_loaded: BTreeSet<String> = declarations
+        .iter()
+        .filter_map(|(from, module)| loads(from, module, false))
+        .flat_map(|found| found.paths)
+        .collect();
+    let loads: Vec<(&str, &Module, Option<Loads>)> = declarations
+        .iter()
+        .map(|(from, module)| {
+            (
+                *from,
+                module,
+                loads(from, module, path_loaded.contains(*from)),
+            )
+        })
+        .collect();
+    let mut test = BTreeSet::new();
+    loop {
+        let test_code =
+            |from: &str, module: &Module| module.build == Build::Test || test.contains(from);
+        let unknown: BTreeSet<&str> = loads
+            .iter()
+            .filter(|(from, module, found)| found.is_none() && !test_code(from, module))
+            .map(|(from, _, _)| crate_of(from))
+            .collect();
+        let next: BTreeSet<String> = sources
+            .keys()
+            .filter(|file| !unknown.contains(crate_of(file)))
+            .filter(|file| {
+                let mut covered = false;
+                for (from, module, found) in &loads {
+                    let Some(found) = found else { continue };
+                    let named = found.files.iter().any(|loaded| loaded == *file);
+                    if !test_code(from, module) {
+                        if named {
+                            return false;
+                        }
+                    } else if found.settled {
+                        covered |= named
+                            || found.folder.as_ref().is_some_and(|folder| {
+                                file.strip_prefix(folder.as_str())
+                                    .is_some_and(|rest| rest.starts_with('/'))
+                            });
+                    }
+                }
+                covered
+            })
+            .cloned()
+            .collect();
+        if next == test {
+            return test;
+        }
+        test = next;
+    }
+}
+
+/// The crate folder that holds `file`, such as `crates/a`.
+fn crate_of(file: &str) -> &str {
+    file.match_indices('/')
+        .nth(1)
+        .map_or(file, |(index, _)| &file[..index])
+}
+
+/// The files that `module`, declared in `from`, may load, or `None` when a `path` value can't be
+/// read or leaves the repository. When `path_loaded`, `from` itself was loaded by a `path`
+/// attribute, so its declared modules may be in either of two folders.
+fn loads(from: &str, module: &Module, path_loaded: bool) -> Option<Loads> {
+    let file = Path::new(from);
+    let root = file
+        .file_name()
+        .is_some_and(|name| name == "lib.rs" || name == "main.rs");
+    let mut folders = vec![module_folder(file, root)];
+    if path_loaded {
+        folders.push(module_folder(file, true));
+        folders.dedup();
+    }
+    let slash = |path: &Path| path.to_string_lossy().replace('\\', "/");
+    let (inline, _) = module.path.split_at(module.path.len() - 1);
+    let named: Vec<String> = folders
+        .iter()
+        .map(|folder| slash(&folder.join(module.path.join("/"))))
+        .collect();
+    let by_name = || {
+        named
+            .iter()
+            .flat_map(|base| [format!("{base}.rs"), format!("{base}/mod.rs")])
+            .collect::<Vec<_>>()
+    };
+    // A `path` outside inline modules is relative to the declaring file's folder, and inside them,
+    // to the folder of the inline module.
+    let bases: Vec<PathBuf> = if inline.is_empty() {
+        vec![file.parent().map(Path::to_path_buf).unwrap_or_default()]
+    } else {
+        folders
+            .iter()
+            .map(|folder| folder.join(inline.join("/")))
+            .collect()
+    };
+    let resolve = |paths: &[String]| -> Option<Vec<String>> {
+        bases
+            .iter()
+            .flat_map(|base| paths.iter().map(move |path| normal(&base.join(path))))
+            .collect()
+    };
+    let settled = folders.len() == 1;
+    Some(match &module.file {
+        File::Named => Loads {
+            files: by_name(),
+            paths: Vec::new(),
+            folder: settled.then(|| named[0].clone()),
+            settled,
+        },
+        File::Path(path) => {
+            let paths = resolve(std::slice::from_ref(path))?;
+            Loads {
+                files: paths.clone(),
+                paths,
+                folder: None,
+                settled: bases.len() == 1,
+            }
+        }
+        File::Unsettled(paths) => {
+            let paths = resolve(paths.as_deref()?)?;
+            let mut files = by_name();
+            files.extend(paths.iter().cloned());
+            Loads {
+                files,
+                paths,
+                folder: None,
+                settled: false,
+            }
+        }
+    })
+}
+
+/// `path` with `.` and `..` resolved, written with `/`, or `None` when it leaves the repository.
+fn normal(path: &Path) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    Some(parts.join("/"))
+}
+
 /// The public cloud's hosts, as the public profile names them.
 fn public_hosts() -> Vec<String> {
     let public = CloudProfile::public();
@@ -261,5 +411,96 @@ mod tests {
             ]),
             [message("crates/a/src/shared.rs", 1, "management.azure.com")]
         );
+    }
+
+    /// The files in `files` that hold a finding, each with the same public host literal.
+    fn reported(files: &[(&str, &str)]) -> Vec<String> {
+        let product = "const HOST: &str = \"management.azure.com\";\n";
+        let sources: BTreeMap<String, String> = files
+            .iter()
+            .map(|(path, text)| {
+                let text = if text.is_empty() { product } else { text };
+                ((*path).to_owned(), text.to_owned())
+            })
+            .collect();
+        check(&sources)
+            .into_iter()
+            .map(|finding| finding.path)
+            .collect()
+    }
+
+    #[test]
+    fn a_declaration_counts_for_the_file_it_loads() {
+        // A `path` names the file, also when a `cfg_attr` that production applies sets it, and
+        // inside an inline module it is relative to that module's folder.
+        let root = "#[cfg_attr(not(test), cfg(test))]\n#[path = \"fixtures.rs\"]\nmod shared;\n\
+                    #[path = \"shared.rs\"]\nmod product;\n#[cfg(test)]\n\
+                    #[cfg_attr(not(test), path = \"./data/../checks.rs\")]\nmod checks;\n\
+                    mod inner {\n    #[cfg(test)]\n    #[path = \"cases.rs\"]\n    mod cases;\n}\n";
+        assert_eq!(
+            reported(&[
+                ("crates/a/src/lib.rs", root),
+                ("crates/a/src/shared.rs", ""),
+                ("crates/a/src/fixtures.rs", ""),
+                ("crates/a/src/product.rs", ""),
+                ("crates/a/src/checks.rs", ""),
+                ("crates/a/src/inner/cases.rs", ""),
+            ]),
+            ["crates/a/src/product.rs", "crates/a/src/shared.rs"]
+        );
+    }
+
+    #[test]
+    fn a_file_that_only_test_code_declares_is_test_code() {
+        // A declaration in a test file is test code, and the folder of a test module that its name
+        // finds holds test code, but a file that a test `path` loads keeps its own modules read.
+        let root =
+            "#[cfg(test)]\nmod tests;\n#[cfg(test)]\n#[path = \"support.rs\"]\nmod fixtures;\n";
+        assert_eq!(
+            reported(&[
+                ("crates/a/src/lib.rs", root),
+                ("crates/a/src/tests.rs", "mod helpers;\n"),
+                ("crates/a/src/tests/helpers.rs", ""),
+                ("crates/a/src/tests/stray.rs", ""),
+                ("crates/a/src/support.rs", "mod data;\n"),
+                ("crates/a/src/data.rs", ""),
+                ("crates/a/src/support/data.rs", ""),
+            ]),
+            ["crates/a/src/data.rs", "crates/a/src/support/data.rs"]
+        );
+    }
+
+    #[test]
+    fn a_declaration_whose_file_is_unsettled_keeps_each_candidate_read() {
+        // A `path` that only some builds apply may load either file.
+        let root = "#[cfg(test)]\nmod shared;\n#[cfg(test)]\nmod product;\n\
+                    #[cfg_attr(feature = \"live\", path = \"shared.rs\")]\nmod product;\n";
+        assert_eq!(
+            reported(&[
+                ("crates/a/src/lib.rs", root),
+                ("crates/a/src/shared.rs", ""),
+                ("crates/a/src/product.rs", ""),
+            ]),
+            ["crates/a/src/product.rs", "crates/a/src/shared.rs"]
+        );
+        // A `path` the rule can't resolve may load any file, so the crate's files are all read,
+        // while another crate's test files stay skipped.
+        for path in [
+            "concat!(\"x\", \".rs\")",
+            "\"../../../../x.rs\"",
+            "\"/x.rs\"",
+        ] {
+            let root = format!("#[cfg(test)]\nmod tests;\n#[path = {path}]\nmod other;\n");
+            assert_eq!(
+                reported(&[
+                    ("crates/a/src/lib.rs", &root),
+                    ("crates/a/src/tests.rs", ""),
+                    ("crates/b/src/lib.rs", "#[cfg(test)]\nmod tests;\n"),
+                    ("crates/b/src/tests.rs", ""),
+                ]),
+                ["crates/a/src/tests.rs"],
+                "{path}"
+            );
+        }
     }
 }
