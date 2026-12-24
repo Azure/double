@@ -182,6 +182,18 @@ fn request(server: &Instance, key: &hmac::Key, method: &str, path: &str, body: &
 /// Sends a request signed as `account` with `key`.
 fn request_as(
     server: &Instance,
+    signer: (&str, &hmac::Key),
+    method: &str,
+    path: &str,
+    body: &str,
+) -> Answer {
+    request_at(server, VERSION, signer, method, path, body)
+}
+
+/// Sends a request at the service version `version`, signed as `account` with `key`.
+fn request_at(
+    server: &Instance,
+    version: &str,
     (account, key): (&str, &hmac::Key),
     method: &str,
     path: &str,
@@ -199,7 +211,7 @@ fn request_as(
         .collect();
     fields.sort_unstable();
     let mut canonical = format!(
-        "{method}\n\n\n{length}\n\n\n\n\n\n\n\n\nx-ms-date:{DATE}\nx-ms-version:{VERSION}\n/{account}{resource}"
+        "{method}\n\n\n{length}\n\n\n\n\n\n\n\n\nx-ms-date:{DATE}\nx-ms-version:{version}\n/{account}{resource}"
     );
     for (name, value) in fields {
         write!(canonical, "\n{name}:{value}").expect("writing to a String succeeds");
@@ -212,11 +224,33 @@ fn request_as(
         path,
         &[
             ("x-ms-date", DATE),
-            ("x-ms-version", VERSION),
+            ("x-ms-version", version),
             ("Authorization", &auth),
         ],
         body.as_bytes(),
     )
+}
+
+// The JavaScript `@azure/storage-queue` sends an earlier service version than the .NET client.
+#[test]
+fn the_service_version_of_the_javascript_queue_sdk_is_accepted() {
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    let path = "/fixtureaccount/work-ready";
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    for (version, status) in [("2026-04-06", 201), ("2025-07-05", 501)] {
+        let answer = request_at(&server, version, (ACCOUNT, &key), "PUT", path, "");
+        assert_eq!(answer.status, status, "{version}: {}", answer.text());
+    }
+    for version in ["2026-04-06", "2026-10-06"] {
+        let messages = format!("{path}/messages");
+        for (method, path) in [("GET", messages.as_str()), ("DELETE", messages.as_str())] {
+            let answer = request_at(&server, version, (ACCOUNT, &key), method, path, "");
+            assert_eq!(answer.header("x-ms-version"), Some(version), "{method}");
+        }
+    }
+    let refused = request_at(&server, "2025-07-05", (ACCOUNT, &key), "PUT", path, "");
+    assert_eq!(refused.header("x-ms-version"), None);
 }
 
 // covers: storage Queue_Create

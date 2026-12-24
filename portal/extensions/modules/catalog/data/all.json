@@ -2347,16 +2347,19 @@
       "generatedFrom": [
         "docs/services/storage/README.md",
         "tests/acceptance/storage/suite.toml",
-        "tests/acceptance/storage/blob/suite.toml"
+        "tests/acceptance/storage/blob/suite.toml",
+        "tests/acceptance/storage/javascript/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 29,
+        "requiredScenarios": 63,
         "passedRecorded": 16,
         "clients": [
           "Azure.Storage.Common 12.29.1",
           "Azure.Storage.Queues 12.28.2",
           "Azure.ResourceManager.Storage 1.9.0",
-          "Azure.Storage.Blobs 12.30.2"
+          "Azure.Storage.Blobs 12.30.2",
+          "@azure/storage-blob 12.34.0",
+          "@azure/storage-queue 12.32.0"
         ]
       },
       "entries": [
