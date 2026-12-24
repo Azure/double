@@ -79,7 +79,7 @@ jobs:
               cargo xtask verus
               # Run every control without repeating the successful proof.
               cargo test --locked --offline -p xtask --features verus-tests --test verus -- \
-                --exact --skip verus_reports_the_verified_decision
+                --exact --skip verus_reports_each_listed_production_function
             else
               cargo xtask ci --groups "$CI_GROUPS"
             fi

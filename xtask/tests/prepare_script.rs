@@ -459,7 +459,7 @@ if [[ $1 == "$FAIL" ]]; then exit 17; fi"#,
         let mut expected = vec![format!("{solver} xtask verus")];
         if fail != "xtask" {
             expected.push(format!(
-                "{solver} test --locked --offline -p xtask --features verus-tests --test verus -- --exact --skip verus_reports_the_verified_decision"
+                "{solver} test --locked --offline -p xtask --features verus-tests --test verus -- --exact --skip verus_reports_each_listed_production_function"
             ));
         }
         assert_eq!(scratch.lines("cargo-calls"), expected);
