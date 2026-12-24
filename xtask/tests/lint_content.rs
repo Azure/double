@@ -1642,3 +1642,110 @@ fn the_cloud_name_rule_reads_a_module_that_a_binary_root_declares() {
         "{output}"
     );
 }
+
+/// A target that the manifest names replaces the one Cargo would find with the same name: a
+/// `[[bin]]` named `tool` with a `path` replaces `src/bin/tool.rs`, one named for the package
+/// replaces `src/main.rs`, and a `[lib]` `path` replaces `src/lib.rs`. A file that only a test
+/// module loads then is test code, while the root the manifest names is read.
+#[test]
+fn the_cloud_name_rule_skips_an_inferred_root_that_the_manifest_replaces() {
+    let scratch = Scratch::new("cloud-replaced-root");
+    let package = |name: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n")
+    };
+    let binary = format!("{PUBLIC_HOST}fn main() {{}}\n");
+    scratch.stage(
+        "crates/a/Cargo.toml",
+        &format!(
+            "{}[[bin]]\nname = \"tool\"\npath = \"src/real.rs\"\n",
+            package("a")
+        ),
+    );
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[cfg(test)]\n#[path = \"bin/tool.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage("crates/a/src/bin/tool.rs", &binary);
+    scratch.stage("crates/a/src/real.rs", &binary);
+    scratch.stage(
+        "crates/b/Cargo.toml",
+        &format!(
+            "{}[[bin]]\nname = \"b\"\npath = \"src/run.rs\"\n",
+            package("b")
+        ),
+    );
+    scratch.stage(
+        "crates/b/src/lib.rs",
+        "#[cfg(test)]\n#[path = \"main.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage("crates/b/src/main.rs", &binary);
+    scratch.stage("crates/b/src/run.rs", "fn main() {}\n");
+    scratch.stage(
+        "crates/c/Cargo.toml",
+        &format!("{}[lib]\npath = \"src/real_lib.rs\"\n", package("c")),
+    );
+    scratch.stage(
+        "crates/c/src/real_lib.rs",
+        &format!("{PUBLIC_HOST}#[cfg(test)]\n#[path = \"lib.rs\"]\nmod fixture;\n"),
+    );
+    scratch.stage("crates/c/src/lib.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for file in ["crates/a/src/real.rs", "crates/c/src/real_lib.rs"] {
+        assert!(output.contains(&cloud_finding(file)), "{file}: {output}");
+    }
+    for file in [
+        "crates/a/src/bin/tool.rs",
+        "crates/b/src/main.rs",
+        "crates/c/src/lib.rs",
+    ] {
+        assert!(!output.contains(file), "{file}: {output}");
+    }
+}
+
+/// A build script, or another root outside `src`, compiles the modules it declares in production,
+/// so a file under `src` that it loads is read even when a test module loads that file too. The
+/// rule follows the declarations of a module file outside `src` that such a root loads.
+#[test]
+fn the_cloud_name_rule_reads_a_module_that_a_root_outside_src_loads() {
+    let scratch = Scratch::new("cloud-build-script");
+    let package = |name: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+    };
+    let test_module = "#[cfg(test)]\nmod support;\n";
+    scratch.stage("crates/a/Cargo.toml", &package("a"));
+    scratch.stage(
+        "crates/a/build.rs",
+        "#[path = \"src/support.rs\"]\nmod support;\n\nfn main() {}\n",
+    );
+    scratch.stage(
+        "crates/b/Cargo.toml",
+        &format!("{}build = \"tools/gen.rs\"\n", package("b")),
+    );
+    scratch.stage(
+        "crates/b/tools/gen.rs",
+        "#[path = \"../src/support.rs\"]\nmod support;\n\nfn main() {}\n",
+    );
+    scratch.stage("crates/c/Cargo.toml", &package("c"));
+    scratch.stage("crates/c/build.rs", "mod helpers;\n\nfn main() {}\n");
+    scratch.stage(
+        "crates/c/helpers.rs",
+        "#[path = \"src/support.rs\"]\nmod support;\n",
+    );
+    for krate in ["a", "b", "c"] {
+        scratch.stage(&format!("crates/{krate}/src/lib.rs"), test_module);
+        scratch.stage(&format!("crates/{krate}/src/support.rs"), PUBLIC_HOST);
+    }
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for krate in ["a", "b", "c"] {
+        let file = format!("crates/{krate}/src/support.rs");
+        assert!(output.contains(&cloud_finding(&file)), "{file}: {output}");
+    }
+}
