@@ -16,7 +16,7 @@
       "$ref": "package.schema.json#/$defs/digest"
     },
     "suite": {
-      "description": "The acceptance suite, a path relative to the repository with no `..` part, whose released clients and required scenarios the run-client-tests step runs against the pinned image with `prompts --run-client-tests`. Required from contract 31.",
+      "description": "The acceptance suite, a path relative to the repository with no `..` part, whose released clients and required scenarios the run-client-tests step runs against the pinned image with `prompts --run-client-tests`. Required from contract 31. From contract 32, the expose-controls check reads it with the acceptance check's suite parser and the specification pack it cites with the pack validator.",
       "$ref": "common.schema.json#/$defs/text"
     },
     "commands": {

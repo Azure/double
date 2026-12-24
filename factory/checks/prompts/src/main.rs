@@ -208,6 +208,11 @@
 //!   the version the report's `runner` observed for it, failing `client-runner-mismatch`, or
 //!   `client-scenario-unreported` for a scenario the report lacks or marks missing. A run on contract 30 or earlier keeps the per-file rule above.
 //!
+//!   From contract 32, expose-controls reads its `suite`, a repository path, with the acceptance
+//!   check's suite parser and the specification pack the suite cites with the pack validator,
+//!   failing `suite-invalid` with the suite's path and the parser's reason, or `pack-invalid`
+//!   with the pack's path and the validator's reason, before `run-client-tests` starts.
+//!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
 //!   the commit the build starts from; every other input is
@@ -313,6 +318,8 @@ mod docs;
 mod external;
 mod forms;
 mod late;
+#[path = "../../acceptance/src/link_local.rs"]
+mod link_local;
 mod listeners;
 mod markdown;
 mod numbers;
@@ -336,6 +343,13 @@ mod setup;
 #[path = "../../../../xtask/src/guide_check/shown.rs"]
 mod shown;
 mod sources;
+#[path = "../../acceptance/src/suite.rs"]
+#[expect(
+    dead_code,
+    reason = "expose-controls reads a suite only to check it, so the fields and methods the \
+              acceptance check runs with go unused here"
+)]
+mod suite;
 mod trailers;
 mod transports;
 mod usecase;
@@ -393,8 +407,9 @@ pub(crate) const ROUTING: u8 = 22;
 /// the evaluation to name the record of its own package run, contract 27 has the build-the-fake
 /// check build the package and run its tests itself, contract 28 routes a scope client that
 /// sends no requests from discovery back to scope, contract 31 runs the official integration's
-/// client tests in a runner step whose report the client test classifies, and contract 38 fails a
-/// build that reads the process environment or holds a credential constant.
+/// client tests in a runner step whose report the client test classifies, contract 32 checks the
+/// suite and pack those client tests run before the run step starts, and contract 38 fails a build
+/// that reads the process environment or holds a credential constant.
 const CURRENT: u8 = credentials::FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.

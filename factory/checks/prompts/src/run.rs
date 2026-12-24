@@ -227,7 +227,7 @@ fn run_clients(
 
 /// Whether `suite` is a path relative to the repository that stays inside it: not absolute, and
 /// with no `..` part, in either separator.
-fn repository_path(suite: &str) -> bool {
+pub(crate) fn repository_path(suite: &str) -> bool {
     !Path::new(suite).is_absolute()
         && !suite.starts_with(['/', '\\'])
         && suite.get(1..2).is_none_or(|colon| colon != ":")

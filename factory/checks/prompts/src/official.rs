@@ -30,6 +30,10 @@ pub(crate) const STEPS: &[&str] = &[
 /// classifies the report that step kept instead of running clients.
 pub(crate) const CLIENT_RUN: u8 = 31;
 
+/// The step contract from which expose-controls reads the acceptance suite it names, and the
+/// specification pack that suite cites, with the parsers the client tests run.
+pub(crate) const SUITE_CHECKED: u8 = 32;
+
 /// A Microsoft page that states a limitation of an official implementation.
 const LEARN: &str = "https://learn.microsoft.com/";
 
@@ -56,7 +60,13 @@ pub(crate) fn check<'v>(
             defects.extend(select(output, scope, decisions));
             defects
         }
-        "expose-controls" => expose(output, package),
+        "expose-controls" => {
+            let mut defects = expose(output, package);
+            if contract >= SUITE_CHECKED {
+                defects.extend(suite_checked(text(output, "suite")).err());
+            }
+            defects
+        }
         "run-client-tests" => client_tests(output, scope, package, attempt),
         "test-client-view" => {
             let decisions = input("test-decisions").unwrap_or(&none);
@@ -336,6 +346,35 @@ fn expose(output: &Value, package: &Value) -> Vec<Defect> {
         }
     }
     defects
+}
+
+/// The suite at `suite`, a repository path, and the specification pack it cites pass the parsers
+/// the client tests run before any client starts, so a suite or pack they would refuse fails
+/// here with their message: `suite-invalid` names the suite, `pack-invalid` the pack. An empty
+/// `suite` is the schema's to refuse.
+fn suite_checked(suite: &str) -> Result<(), Defect> {
+    if suite.is_empty() {
+        return Ok(());
+    }
+    let invalid = |why: String| defect("suite-invalid", format!("{suite}: {why}"));
+    if !crate::run::repository_path(suite) {
+        return Err(invalid(
+            "isn't a path relative to the repository with no `..` part".to_owned(),
+        ));
+    }
+    let read = std::fs::read_to_string(suite)
+        .map_err(|error| invalid(format!("cannot read it: {error}")))?;
+    let parsed = crate::suite::parse(&read).map_err(invalid)?;
+    let pack = Path::new(suite)
+        .parent()
+        .unwrap_or(Path::new(""))
+        .join(&parsed.pack);
+    let shown = pack.display();
+    let read = std::fs::read_to_string(&pack)
+        .map_err(|error| defect("pack-invalid", format!("{shown}: cannot read it: {error}")))?;
+    factory_schemas::check(&read)
+        .map(drop)
+        .map_err(|why| defect("pack-invalid", format!("{shown}: {why}")))
 }
 
 /// The operations select-package marks unsupported. The official implementation doesn't serve
