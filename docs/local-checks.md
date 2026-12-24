@@ -76,19 +76,29 @@ With OpenSSL 3.0, the target reports `test result: ok. 5 passed`. The [certifica
 
 ## Certificate command tests
 
-The tests in the following table check the [certificate commands](cli.md#manage-the-installation-root) with programs outside the Rust toolchain, so each one builds only with a feature of `azure-double`. `cargo xtask ci` compiles them for Clippy but doesn't run them. A test fails, rather than being skipped, when a program it needs is missing.
+The tests in the following table check the [certificate commands](cli.md#manage-the-installation-root) and [`cloud settings`](cli.md#print-client-settings) with programs outside the Rust toolchain, so each one builds only with a feature of `azure-double`. `cargo xtask ci` compiles them for Clippy but doesn't run them. A test fails, rather than being skipped, when a program it needs is missing.
 
 | Test target | Feature | Needs | What it shows |
 |---|---|---|---|
 | [`certificate_env_curl`](../crates/azure-double/tests/certificate_env_curl.rs) | `engine` | `sh` and `curl` | curl connects with certificate checks on, using the `env` settings or the `export` file, and no trust store changes. |
 | [`certificate_env_dotnet`](../crates/azure-double/tests/certificate_env_dotnet.rs) | `engine` | `sh` and the .NET 10 SDK | A .NET `HttpClient` connects with the `env` settings, still trusts the system's roots, and no trust store changes. It restores no packages, so it runs without a network. |
+| [`cloud_settings_python`](../crates/azure-double/tests/cloud_settings_python.rs) | `engine` | `sh`, Python 3 with pip, the packages in its [requirements file](../crates/azure-double/tests/clients/cloud_settings_python/requirements.txt) in the directory `PIP_FIND_LINKS` names, and no network interface but loopback | A client built from the root trust line, environment, and Python section that `cloud settings` prints, unchanged, with azure-identity 1.27.1 and azure-mgmt-resource-subscriptions 1.0.0, can't validate Azure Double's authority: it asks `login.microsoftonline.com` about the authority, the request fails, and the client lists nothing, as the snippet's gap says. |
+| [`cloud_settings_javascript`](../crates/azure-double/tests/cloud_settings_javascript.rs) | `engine` | `sh`, Node.js and npm, the packages in its [lock file](../crates/azure-double/tests/clients/cloud_settings_javascript/package-lock.json) in npm's cache, and no network interface but loopback | A client built from the root trust line, environment, and JavaScript snippet that `cloud settings` prints, unchanged, with @azure/identity 4.14.1 and @azure/arm-resources-subscriptions 2.1.1, can't validate Azure Double's authority: it asks `login.microsoftonline.com` about the authority, the request fails, and the client lists nothing, as the snippet's gap says. |
 | [`certificate_browser_profile`](../crates/azure-double/tests/certificate_browser_profile.rs) | `engine` | `node` 24, for `node:sqlite` | SQLite reads the database `trust --browser-profile` writes as intact and holding only the installation root, a TLS verifier that trusts only that row accepts the authority's certificate, and `trust` and `untrust` leave a database with another certificate unchanged. |
 | [`trust_store`](../crates/azure-double/tests/trust_store.rs) | `trust-store` | An Azure Linux 4 container, run as root, with ports 7400 to 7404 free | `trust`, `untrust`, and `rotate` change the system trust store only as they say, `untrust` restores it, and `rotate` leaves one root. `status` names the trust gap, each served name that its settings don't send to loopback, and each listener whose certificate doesn't chain to the root; it sends no DNS query and changes nothing. Under each addressing, `start` prints the same on a machine that's ready, with the root trusted, the resolver setting in place, and the cloud registered in a stand-in Azure CLI, as on one that isn't. While it serves and after it stops, it changes no file under `/etc` or in another trust store, no Azure CLI or PowerShell configuration, and no served name's resolution, and it runs neither client. |
 
-Run the first three from the repository root:
+Run `certificate_env_curl`, `certificate_env_dotnet`, and `certificate_browser_profile` from the repository root:
 
 ```shell
 cargo test --locked -p azure-double --features engine --test certificate_env_curl --test certificate_env_dotnet --test certificate_browser_profile
+```
+
+The `cloud_settings_python` and `cloud_settings_javascript` clients install their packages with no package index. The tests fail while the machine has a network interface other than loopback, so the client's request to `login.microsoftonline.com` never leaves the machine. Download the Python packages into a directory and fill npm's cache first, with network access, then run the tests with networking disabled, such as in a container started with `--network none`, sharing that directory and npm's cache, and with `PIP_FIND_LINKS` naming the directory:
+
+```shell
+python3 -m pip download --require-hashes -d "$HOME/.cache/azure-double-wheels" -r crates/azure-double/tests/clients/cloud_settings_python/requirements.txt
+(cd crates/azure-double/tests/clients/cloud_settings_javascript && npm ci --ignore-scripts)
+PIP_FIND_LINKS="$HOME/.cache/azure-double-wheels" cargo test --locked -p azure-double --features engine --test cloud_settings_python --test cloud_settings_javascript
 ```
 
 The `trust_store` tests change the trust store of the system they run on, so run them only inside a disposable container, never on your own machine. They refuse to run outside a container or as a user other than root, and they must run one at a time. Some of them compare where the served names resolve through the container's default resolver, so run them with networking disabled: a query that leaves the container would make the result depend on outside DNS. Fetch the crates first, with network access, then run the tests with `--network none`, as the [trust store job](continuous-integration.md) of the CI workflow does for every pull request and every push to `main`.

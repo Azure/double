@@ -677,9 +677,10 @@ fn section<'a>(text: &'a str, heading: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// The printed Environment and Azure CLI lines, run as given in a POSIX shell, set each variable
-/// for every program the shell starts, to exactly the value the JSON gives, even when the state
-/// directory's path holds a space and a single quote.
+/// The printed Environment lines and the variable lines of the Azure CLI and Python sections, run
+/// as given in a POSIX shell, set each variable for every program the shell starts, to exactly
+/// the value the JSON gives, even when the state directory's path holds a space and a single
+/// quote.
 #[cfg(unix)]
 #[test]
 fn the_printed_variables_reach_a_program_the_shell_starts_exactly() {
@@ -691,6 +692,7 @@ fn the_printed_variables_reach_a_program_the_shell_starts_exactly() {
     for variables in [
         &json["environment"],
         &json["clients"]["azureCli"]["environment"],
+        &json["clients"]["python"]["environment"],
     ] {
         for (name, value) in variables.as_object().expect("variables") {
             expected.push((name.clone(), value.as_str().expect("a value").to_owned()));
@@ -702,13 +704,17 @@ fn the_printed_variables_reach_a_program_the_shell_starts_exactly() {
             .any(|(name, value)| name == "REQUESTS_CA_BUNDLE" && value.contains(" it's")),
         "the bundle is in the state directory: {json}"
     );
-    let azure_cli = section(&output, "Azure CLI:");
-    let azure_cli_variables = json["clients"]["azureCli"]["environment"]
-        .as_object()
-        .expect("variables")
-        .len();
     let mut script: Vec<&str> = section(&output, "Environment, for every client:");
-    script.extend(&azure_cli[..azure_cli_variables]);
+    for (client, heading) in [
+        ("azureCli", "Azure CLI:"),
+        ("python", "Python (azure-mgmt-resource-subscriptions):"),
+    ] {
+        let variables = json["clients"][client]["environment"]
+            .as_object()
+            .expect("variables")
+            .len();
+        script.extend(&section(&output, heading)[..variables]);
+    }
     script.push("exec env");
     let mut shell = std::process::Command::new("sh");
     shell.arg("-c").arg(script.join("\n"));
