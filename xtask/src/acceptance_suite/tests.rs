@@ -1,0 +1,242 @@
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::fs;
+use std::path::Path;
+
+use yaml_rust2::YamlLoader;
+
+use super::{
+    ROOT, SUITES, TOOLS, copy_tree, exit_status, has_addresses, parse, pin, prepare, sdk_image,
+    suite_directory, tools_tag,
+};
+use crate::workspace_root;
+
+fn found(directory: &Path, names: &mut BTreeSet<String>) {
+    for entry in fs::read_dir(directory).expect("a readable directory") {
+        let entry = entry.expect("a directory entry");
+        if entry.file_type().expect("a file type").is_dir() {
+            found(&entry.path(), names);
+        } else if entry.file_name() == "suite.toml" {
+            let name = directory
+                .strip_prefix(workspace_root().join(ROOT))
+                .expect("under the suites' directory");
+            names.insert(name.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+fn listed() -> BTreeSet<String> {
+    SUITES.iter().map(|suite| suite.name.to_owned()).collect()
+}
+
+fn suite_file(name: &str) -> String {
+    fs::read_to_string(workspace_root().join(ROOT).join(name).join("suite.toml"))
+        .expect("a suite file")
+}
+
+#[test]
+fn every_suite_file_has_a_suite_here() {
+    let mut names = BTreeSet::new();
+    found(&workspace_root().join(ROOT), &mut names);
+    assert_eq!(names, listed());
+}
+
+/// The suites CI doesn't run yet, each with what it waits for. The change that adds that removes
+/// the entry here and adds the suite's CI job.
+const NOT_IN_CI: &[(&str, &str)] = &[(
+    "managed-identity",
+    "the token endpoints of https://github.com/Azure/double/pull/633",
+)];
+
+#[test]
+fn continuous_integration_runs_every_suite_that_is_not_waiting() {
+    let text = fs::read_to_string(workspace_root().join(".github/workflows/ci.yml"))
+        .expect("the CI workflow");
+    let workflow = YamlLoader::load_from_str(&text).expect("valid YAML");
+    let run: BTreeSet<String> =
+        workflow[0]["jobs"]["acceptance-suites"]["strategy"]["matrix"]["entry"]
+            .as_vec()
+            .expect("the job's matrix")
+            .iter()
+            .map(|entry| entry["suite"].as_str().expect("a suite name").to_owned())
+            .collect();
+    let mut expected = listed();
+    for (suite, waits_for) in NOT_IN_CI {
+        assert!(
+            expected.remove(*suite),
+            "{suite} is no suite; it waited for {waits_for}"
+        );
+    }
+    assert_eq!(run, expected);
+}
+
+/// An image ID names a build on one machine, so a suite file that holds one runs nowhere else.
+#[test]
+fn suite_files_name_the_images_this_task_builds() {
+    for suite in SUITES {
+        let table: toml::Table = toml::from_str(&suite_file(suite.name)).expect("valid TOML");
+        assert_eq!(table["tools"].as_str(), Some(TOOLS), "{}", suite.name);
+        let named: BTreeSet<&str> = table["client"]
+            .as_array()
+            .expect("clients")
+            .iter()
+            .map(|client| client["image"].as_str().expect("an image"))
+            .collect();
+        let built: BTreeSet<&str> = suite.clients.iter().map(|client| client.image).collect();
+        assert_eq!(named, built, "{}", suite.name);
+    }
+}
+
+#[test]
+fn containerfiles_exist() {
+    for suite in SUITES {
+        let root = workspace_root().join(ROOT);
+        assert!(root.join(suite.product).is_file(), "{}", suite.product);
+        for client in suite.clients {
+            let path = root.join(suite.name).join(client.containerfile);
+            assert!(path.is_file(), "{}", path.display());
+        }
+    }
+}
+
+/// The check gets the images the run built, so a name that another build takes can't change them.
+#[test]
+fn the_check_gets_no_image_by_a_name_another_build_can_take() {
+    for suite in SUITES {
+        let mut images = vec![(TOOLS, "built-tools")];
+        images.extend(
+            suite
+                .clients
+                .iter()
+                .map(|client| (client.image, "built-client")),
+        );
+        let pinned = pin(&suite_file(suite.name), &images).expect("every name");
+        let table: toml::Table = toml::from_str(&pinned).expect("valid TOML");
+        assert_eq!(table["tools"].as_str(), Some("built-tools"));
+        for client in table["client"].as_array().expect("clients") {
+            assert_eq!(client["image"].as_str(), Some("built-client"));
+        }
+    }
+    pin("tools = \"other\"", &[(TOOLS, "built-tools")]).expect_err("no such name");
+}
+
+#[test]
+fn only_a_suite_with_addresses_needs_an_approved_tools_image() {
+    assert!(has_addresses(&suite_file("managed-identity")).expect("valid TOML"));
+    assert!(!has_addresses(&suite_file("graph")).expect("valid TOML"));
+}
+
+/// The check runs the tools image with `NET_ADMIN` only when the reference in the suite file is
+/// the approved one, so both must be the digest of the image this run built.
+#[test]
+fn a_suite_with_addresses_runs_the_tools_image_it_approves() {
+    for suite in SUITES {
+        let images: Vec<_> = suite
+            .clients
+            .iter()
+            .map(|client| (client.image, "built-client".to_owned()))
+            .collect();
+        let text = suite_file(suite.name);
+        let prepared = prepare(&text, "built-tools", &images, |image| {
+            assert_eq!(image, "built-tools");
+            Ok("sha256:digest".to_owned())
+        })
+        .expect("a suite file that names every image");
+        let table: toml::Table = toml::from_str(&prepared.suite).expect("valid TOML");
+        let tools = table["tools"].as_str();
+        if has_addresses(&text).expect("valid TOML") {
+            assert_eq!(prepared.approval, Some(format!("{TOOLS}@sha256:digest")));
+            assert_eq!(tools, prepared.approval.as_deref());
+        } else {
+            assert_eq!(prepared.approval, None);
+            assert_eq!(tools, Some("built-tools"));
+        }
+    }
+}
+
+#[test]
+fn no_suite_writes_inside_another_suite_directory() {
+    let directories: Vec<_> = SUITES
+        .iter()
+        .map(|suite| suite_directory(Path::new("root"), suite))
+        .collect();
+    for (index, directory) in directories.iter().enumerate() {
+        for (other, outer) in directories.iter().enumerate() {
+            assert!(
+                index == other || !directory.starts_with(outer),
+                "{directories:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn each_checkout_tags_its_own_tools_image() {
+    let tag = tools_tag(Path::new("one"));
+    assert!(tag.starts_with(&format!("{TOOLS}:")), "{tag}");
+    assert_ne!(tag, tools_tag(Path::new("two")));
+}
+
+#[test]
+fn arguments() {
+    let parse = |args: &[&str]| parse(args.iter().map(OsString::from));
+    let options = parse(&["graph/python", "--executable", "bin"]).expect("valid");
+    assert_eq!(options.suite.name, "graph/python");
+    assert_eq!(options.executable.as_deref(), Some(Path::new("bin")));
+    for invalid in [
+        &[][..],
+        &["storage"],
+        &["graph", "--executable"],
+        &["graph", "--other", "value"],
+        &["graph", "--executable", "a", "--executable", "b"],
+    ] {
+        let error = parse(invalid).err().expect("refused");
+        assert!(error.contains("Suites: graph, graph/python"), "{error}");
+    }
+}
+
+#[test]
+fn the_harness_builds_in_the_sdk_image_of_its_containerfile() {
+    for suite in ["graph", "key-vault"] {
+        let path = workspace_root()
+            .join(ROOT)
+            .join(suite)
+            .join("Client.Containerfile");
+        let text = fs::read_to_string(path).expect("the Containerfile");
+        let image = sdk_image(&text).expect("an SDK image");
+        assert!(image.contains("@sha256:"), "{image}");
+    }
+    assert_eq!(sdk_image("FROM scratch"), None);
+}
+
+#[test]
+fn only_an_accepting_check_succeeds() {
+    assert_eq!(exit_status(Some(0)), 0);
+    assert_eq!(exit_status(Some(1)), 1);
+    assert_eq!(exit_status(Some(2)), 2);
+    assert_eq!(exit_status(Some(-1)), 1);
+    assert_eq!(exit_status(None), 1);
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its scratch directories"
+)]
+fn the_copy_leaves_out_local_build_output() {
+    let scratch = std::env::temp_dir().join(format!("xtask-suite-copy-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    let source = scratch.join("source");
+    for directory in ["dotnet/bin", "dotnet/obj", "python/__pycache__"] {
+        fs::create_dir_all(source.join(directory)).expect("a directory");
+        fs::write(source.join(directory).join("built"), "").expect("a file");
+    }
+    fs::write(source.join("dotnet/Program.cs"), "").expect("a file");
+    let target = scratch.join("target");
+    copy_tree(&source, &target).expect("copied");
+    assert!(target.join("dotnet/Program.cs").is_file());
+    for built in ["dotnet/bin", "dotnet/obj", "python/__pycache__"] {
+        assert!(!target.join(built).exists(), "{built}");
+    }
+    fs::remove_dir_all(scratch).expect("removed");
+}

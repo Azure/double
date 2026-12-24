@@ -38,22 +38,9 @@ The runner gives a case the outcome `passed` only when each of its named tests e
 
 ## Run the suite
 
-Build the images from the repository root in Bash. Put the `azure-double` executable built for Azure Linux 4 in an empty folder, `product`, for the product image's build context:
+Run [`cargo xtask acceptance-suite managed-identity`](../../../docs/xtask.md#cargo-xtask-acceptance-suite) on Linux with Podman. It builds the tools image, the product image and both client images, building the .NET client image from the product image, and runs the [acceptance check](../../../factory/checks/acceptance/README.md#syntax) with its control run on a copy of `suite.toml` that holds their IDs.
 
-```bash
-podman build -t localhost/managed-identity-3:product -f tests/acceptance/managed-identity/Product.Containerfile product
-podman build -t localhost/managed-identity-3:client-dotnet --build-arg PRODUCT_IMAGE=localhost/managed-identity-3:product -f tests/acceptance/managed-identity/Client.Containerfile .
-podman build -t localhost/managed-identity-3:client-python -f tests/acceptance/managed-identity/Python.Containerfile .
-```
-
-Then run the [acceptance check](../../../factory/checks/acceptance/README.md#syntax) on the suite. The suite adds a link-local address, so the check runs its tools image with `NET_ADMIN` only when `ACCEPTANCE_TOOLS_IMAGE` approves that image: set it to the suite's `tools` value, the image built from the check's Containerfile, as [Link-local addresses](../../../factory/checks/acceptance/README.md#link-local-addresses) describes:
-
-```bash
-export ACCEPTANCE_TOOLS_IMAGE="$(sed -n 's/^tools = "\(.*\)"$/\1/p' tests/acceptance/managed-identity/suite.toml)"
-cargo run --locked -p factory-acceptance-check --bin acceptance -- --image localhost/managed-identity-3:product --suite tests/acceptance/managed-identity/suite.toml --report "$HOME/managed-identity-report.json"
-```
-
-Add `--control` to the same command for the control run.
+The suite adds a link-local address, so the check runs its tools image with `NET_ADMIN` only when `ACCEPTANCE_TOOLS_IMAGE` approves that image by name and digest, as [Link-local addresses](../../../factory/checks/acceptance/README.md#link-local-addresses) describes. The task approves the tools image it just built, so running it approves the tools image built from this checkout.
 
 ## Cases
 
