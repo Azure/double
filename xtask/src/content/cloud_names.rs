@@ -15,8 +15,9 @@
 //! loads, which a `path` attribute, on it or on an inline module around it, can name. A file that
 //! another declaration the rule reads may load is read, and so is a Cargo target's root, which
 //! production compiles whatever loads it. A declaration whose file can't be told keeps every file it
-//! may load read. A module file is found from the file that declares it, so only the full check
-//! runs the rule.
+//! may load read. A file outside `src` that only test code loads is test code too, so a declaration
+//! in it loads only test code, and a declaration outside test code keeps each file it loads read.
+//! A module file is found from the file that declares it, so only the full check runs the rule.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -95,9 +96,10 @@ pub(super) fn check(
             Item::Module(module) => declarations.push((path.as_str(), module)),
         });
     }
-    // Production modules can leave `src` and come back, so the rule follows each declaration
-    // outside a test-only item, from every file under `src` and every root outside it, into each
-    // file outside `src` it may load, and reads that file's declarations in turn.
+    // Modules can leave `src` and come back, so the rule follows each declaration outside a
+    // test-only item, from every file under `src` and every root outside it, into each file outside
+    // `src` it may load, and reads that file's declarations in turn. Whether a file is test code is
+    // settled afterwards, over files in `src` and outside it alike.
     let mut queue: Vec<&str> = roots
         .iter()
         .filter_map(|root| outside.get_key_value(root))
@@ -123,7 +125,7 @@ pub(super) fn check(
             declarations.push((path, module));
         }
     }
-    let test = test_files(sources, &roots, &untold, &declarations);
+    let test = test_files(sources, outside, &roots, &untold, &declarations);
     findings.retain(|finding| !test.contains(&finding.path));
     findings
 }
@@ -163,13 +165,15 @@ struct Loads {
     settled: bool,
 }
 
-/// The source files that only test code compiles. A file is test code when a test-only declaration
-/// loads it or the module whose folder holds it, every declaration that may load it is test code,
-/// and it isn't a Cargo target's root. A declaration in a test file is test code. A declaration
-/// whose file can't be told, or a crate whose targets can't be told, keeps each file in its crate,
-/// so the rule reads them.
+/// The files that only test code compiles, in `src` or outside it. A file is test code when a
+/// test-only declaration loads it or the module whose folder holds it, every declaration that may
+/// load it is test code, and it isn't a Cargo target's root. A declaration in a test file is test
+/// code, so test code carries through files outside `src`, and a production declaration anywhere
+/// keeps a file production. A declaration whose file can't be told, or a crate whose targets can't
+/// be told, keeps each file in its crate, so the rule reads them.
 fn test_files(
     sources: &BTreeMap<String, String>,
+    outside: &BTreeMap<String, String>,
     roots: &BTreeSet<String>,
     untold: &BTreeSet<String>,
     declarations: &[(&str, Module)],
@@ -208,6 +212,7 @@ fn test_files(
         unknown.extend(untold.iter().map(String::as_str));
         let next: BTreeSet<String> = sources
             .keys()
+            .chain(outside.keys())
             .filter(|file| !unknown.contains(crate_of(file)) && !roots.contains(*file))
             .filter(|file| {
                 let mut covered = false;
