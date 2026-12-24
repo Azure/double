@@ -1,6 +1,6 @@
 # Portal extensions design
 
-An installed provider can declare tabs for a resource's panel, pages for the portal's navigation, one header action, and places for portal search to look. The [`azure-double-portal-extension` crate](../../crates/azure-double-portal-extension) checks those declarations and builds a descriptor and a file lookup for installed providers. The [browser host](portal-extension-host.md) reads the descriptor and uses it to draw the extensions. Its tests use a fixture server; the Azure Double executable doesn't register these routes.
+An installed provider can declare tabs for a resource's panel, pages for the portal's navigation, one header action, and places for portal search to look. The [`azure-double-portal-extension` crate](../../crates/azure-double-portal-extension) checks those declarations and builds a descriptor and a file lookup for installed providers. The [browser host](portal-extension-host.md) reads the descriptor and uses it to draw the extensions. The Azure Double executable serves the descriptor and the files on the portal listener, as [Register extensions in the executable](#register-extensions-in-the-executable) describes.
 
 The design follows [Beautiful, accessible interface](principles.md#p12-beautiful-accessible-interface) and keeps the core closed and the extension open: a provider adds to the portal through the declarations on this page, and the shell, the server, and `main` change only by the registration lines listed under [Register extensions in the executable](#register-extensions-in-the-executable).
 
@@ -88,13 +88,15 @@ A `refused` entry carries text only: the provider's name and the error's message
 
 ## Register extensions in the executable
 
-The crate is separate from the shell, the server, and `main`. Serving extensions adds the following lines to them.
+The crate is separate from the shell, the server, and `main`. These lines in them serve extensions.
 
 1. A provider that adds to the portal gives its `PortalExtension` to the executable through a defaulted `Provider::portal(&self) -> Option<(&'static str, PortalExtension)>`, so a provider with nothing to add changes nothing. The string is the provider's name.
-2. The executable builds the registry once with `PortalExtensions::gather` and writes each refusal from `refused()` to standard error before it binds.
+2. The executable builds the registry once with `PortalExtensions::gather` and writes each refusal from `refused()` to standard error before it binds, as one line that starts with `The portal leaves out a provider's additions:`. `azure-double start` and `azure-double portal start` both serve it.
 3. The server answers `GET /api/portal/extensions` with `PortalExtensions::descriptor()` as `application/json`, so the `refused` list reaches the portal.
 4. The server answers `GET /extensions/{path}` with `PortalExtensions::file(path)`, using the decoded path, and sends the file's `content_type()`. It answers 404 when `file` returns `None`: a path outside every installed provider's files, a path that leaves a provider's folder, and a provider that isn't installed.
 5. The shell loads the browser host with one line in `<head>`: `<script src="./extensions/host.js" defer></script>`.
+
+The [example provider](../../crates/azure-double-provider-example/src/lib.rs) declares one header action this way, whose [module](../../crates/azure-double-provider-example/portal/header.js) announces that the provider is installed, so the example executable's portal shows a provider's addition. No provider of the `azure-double` executable declares one, so its portal shows no extension.
 
 The portal's built files are embedded in the executable from `portal/dist`. A provider crate embeds its own modules with `include_bytes!` in its `File` list, so its files exist in the executable only when the provider's crate is part of the build.
 
@@ -118,4 +120,14 @@ Run the crate's tests from the repository root:
 cargo test -p azure-double-portal-extension
 ```
 
-The tests build registries from sample declarations and check each rule, the descriptor against its golden file, the lookup of a provider's files, and the two ways to build a registry. A declaration that breaks a rule is refused. A provider that isn't installed has no entry, and a lookup for its file returns `None`. A separate test checks the embedded host files against the committed build in `portal/extensions/dist`. These tests don't exercise the executable's HTTP routes.
+The tests build registries from sample declarations and check each rule, the descriptor against its golden file, the lookup of a provider's files, and the two ways to build a registry. A declaration that breaks a rule is refused. A provider that isn't installed has no entry, and a lookup for its file returns `None`. A separate test checks the embedded host files against the committed build in `portal/extensions/dist`. The example executable's test `the_portal_lists_and_serves_the_example_header_action` in [`tests/start.rs`](../../crates/azure-double-provider-example/tests/start.rs) checks the two routes over HTTP: the descriptor, the host and module files as built, the shell's host line, and a 404 for a path that leaves a provider's folder. Run the example executable's HTTP test:
+
+```console
+cargo test -p azure-double-provider-example --test start -- the_portal_lists_and_serves_the_example_header_action
+```
+
+The browser test [`executable.test.mjs`](../../portal/extensions/tests/executable.test.mjs) opens the example executable's portal and checks that the header action follows the portal's own links in the keyboard order and works with Enter. Run it from `portal` with `AZURE_DOUBLE_EXAMPLE` set to the `azure-double-example-with-faults` executable built from the same commit:
+
+```console
+node --test --test-concurrency=1 extensions/tests/executable.test.mjs
+```

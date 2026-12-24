@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::cloud::CloudProfile;
+use azure_double_provider::portal_extension::PortalExtensions;
 use azure_double_provider::resources::Resources;
 use azure_double_provider::{Admission, Authorizer, Host, Origins, Provider};
 use hyper::Request;
@@ -197,6 +198,24 @@ pub(crate) fn run(
     result
 }
 
+/// What providers add to the portal, gathered once before anything listens. Each provider whose
+/// declaration breaks a rule is left out, and its problem is written to `refusals` as one line;
+/// the other providers are unaffected.
+fn extensions(
+    providers: &[Arc<dyn Provider>],
+    refusals: &mut impl io::Write,
+) -> io::Result<PortalExtensions> {
+    let extensions =
+        PortalExtensions::gather(providers.iter().filter_map(|provider| provider.portal()));
+    for (_, problem) in extensions.refused() {
+        writeln!(
+            refusals,
+            "The portal leaves out a provider's additions: {problem}"
+        )?;
+    }
+    Ok(extensions)
+}
+
 /// The distinct roots, each DER encoded, that the HTTPS listeners trust: the installation root and
 /// each root an operator named.
 fn roots(listeners: &[Listener]) -> Vec<Vec<u8>> {
@@ -266,6 +285,7 @@ async fn serve(
     cloud: CloudProfile,
     ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
+    let extensions = extensions(providers, &mut io::stderr().lock())?;
     let roots = roots(&listeners);
     let certificates = certificates(&listeners);
     let mut bound = Vec::with_capacity(listeners.len());
@@ -321,6 +341,7 @@ async fn serve(
         providers.to_vec(),
         services,
         identity_header,
+        extensions,
     ));
     ready(served.origins(), &addresses)?;
     // Readiness doesn't wait for work a provider starts here.
@@ -572,7 +593,59 @@ async fn serve_connection<I>(
 mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
 
-    use super::{http_name, origin};
+    use std::sync::Arc;
+
+    use azure_double_provider::portal_extension::{HeaderAction, PortalExtension};
+    use azure_double_provider::{Call, Provider, Response, Route};
+
+    use super::{extensions, http_name, origin};
+
+    /// A provider that adds a header action whose module isn't among its files.
+    struct Broken;
+
+    impl Provider for Broken {
+        fn routes(&self) -> Vec<Route> {
+            Vec::new()
+        }
+
+        fn handle(&self, _call: &Call<'_>) -> Response {
+            unreachable!("the provider has no routes")
+        }
+
+        fn portal(&self) -> Option<(&'static str, PortalExtension)> {
+            Some((
+                "broken",
+                PortalExtension {
+                    title: "Broken",
+                    summary: "A provider whose header action has no module file.",
+                    resource_views: &[],
+                    header: Some(HeaderAction {
+                        id: "open",
+                        label: "Open",
+                        module: "open.js",
+                    }),
+                    pages: &[],
+                    search: &[],
+                    files: &[],
+                },
+            ))
+        }
+    }
+
+    #[test]
+    fn a_refused_portal_declaration_is_reported_and_left_out() {
+        let providers: Vec<Arc<dyn Provider>> = vec![Arc::new(Broken)];
+        let mut refusals = Vec::new();
+        let gathered = extensions(&providers, &mut refusals).expect("the refusal is written");
+        assert_eq!(gathered.providers().count(), 0);
+        let refusals = String::from_utf8(refusals).expect("the refusal is text");
+        assert_eq!(refusals.lines().count(), 1, "{refusals}");
+        assert!(
+            refusals.starts_with("The portal leaves out a provider's additions: broken: "),
+            "{refusals}"
+        );
+        assert!(refusals.contains("open.js"), "{refusals}");
+    }
 
     #[test]
     fn a_plain_http_origin_names_an_address_clients_on_this_machine_reach() {

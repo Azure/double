@@ -73,6 +73,8 @@ graph LR
     cli -- "manages the installation root with" --> tls
     server -- "serves HTTPS with certificates from" --> tls
     contract -- "carries the cloud profile from" --> cloud
+    contract -- "carries portal declarations from" --> portalext
+    server -- "serves what providers add to the portal through" --> portalext
     contract -- "keeps the resource index in" --> state
     tls -- "names the installation leaf from" --> cloud
     xtask -- "reads the public cloud's hosts from" --> cloud

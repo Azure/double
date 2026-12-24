@@ -496,6 +496,101 @@ fn a_resource_manager_route_answers_its_path_in_any_case() {
     assert_eq!(status, 404, "{head}");
 }
 
+/// The portal lists what the installed providers add to it and serves their files with the
+/// extension host's: the example provider's header action, its module, and the host that mounts
+/// it, each as the build wrote it. A path that leaves a provider's folder, a provider that isn't
+/// installed, and a file no provider lists get 404.
+#[test]
+fn the_portal_lists_and_serves_the_example_header_action() {
+    let server = Server::start(&[
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-port",
+        "0",
+        "--authority-port",
+        "0",
+        "--graph-port",
+        "0",
+        "--key-vault-port",
+        "0",
+        "--output",
+        "json",
+    ]);
+    let portal = port_of(&server.ready["endpoints"]["portal"]);
+
+    let (status, head, page) = request(portal, "GET", "/");
+    assert_eq!(status, 200, "{head}");
+    let page = String::from_utf8(page).expect("the shell is UTF-8");
+    assert_eq!(
+        page.matches(r#"<script src="./extensions/host.js" defer></script>"#)
+            .count(),
+        1,
+        "the shell loads the extension host once: {page}"
+    );
+
+    let (status, head, body) = request(portal, "GET", "/api/portal/extensions");
+    assert_eq!(status, 200, "{head}");
+    assert!(head.contains("content-type: application/json"), "{head}");
+    assert!(head.contains("cache-control: no-store"), "{head}");
+    let listing: Value = serde_json::from_slice(&body).expect("the descriptor is JSON");
+    assert_eq!(listing["refused"], serde_json::json!([]), "{listing}");
+    let extensions = listing["extensions"].as_array().expect("a list");
+    assert_eq!(extensions.len(), 1, "{listing}");
+    assert_eq!(extensions[0]["provider"], "example", "{listing}");
+    assert_eq!(
+        extensions[0]["headerAction"],
+        serde_json::json!({
+            "id": "about",
+            "label": "Example provider",
+            "module": "./extensions/example/header.js"
+        }),
+        "{listing}"
+    );
+
+    let built = |path: &str| {
+        let file = format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read(&file).unwrap_or_else(|error| panic!("{file}: {error}"))
+    };
+    for (path, file, script) in [
+        (
+            "/extensions/host.js",
+            "portal/extensions/dist/host.js",
+            true,
+        ),
+        (
+            "/extensions/host.css",
+            "portal/extensions/dist/host.css",
+            false,
+        ),
+        (
+            "/extensions/example/header.js",
+            "crates/azure-double-provider-example/portal/header.js",
+            true,
+        ),
+    ] {
+        let (status, head, body) = request(portal, "GET", path);
+        assert_eq!(status, 200, "{path}: {head}");
+        assert!(head.contains("x-content-type-options: nosniff"), "{head}");
+        assert_eq!(
+            head.contains("content-type: text/javascript; charset=utf-8"),
+            script,
+            "{path}: {head}"
+        );
+        assert_eq!(body, built(file), "{path} is the built file");
+    }
+    for path in [
+        "/extensions/example/../host.js",
+        "/extensions/example/%2e%2e/host.js",
+        "/extensions/example/missing.js",
+        "/extensions/sample/inbox.js",
+        "/extensions/",
+    ] {
+        let (status, head, _) = request(portal, "GET", path);
+        assert_eq!(status, 404, "{path}: {head}");
+    }
+}
+
 /// A server started by a test, with the JSON object from its first line. Dropping it kills and
 /// reaps the process.
 struct Server {
