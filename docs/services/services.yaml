@@ -166,8 +166,7 @@ services:
       - portal/protocols/xdm.js
       - portal/dist/devops.js
       - tests/acceptance/azure-devops/**
-  # Azure Double serves Queue Storage and implements no Blob Storage operations. Table Storage and
-  # Azure Files have no listener.
+  # Azure Double serves Queue Storage and Blob Storage. Table Storage and Azure Files have no listener.
   - short: storage
     name: Azure Storage
     source: https://learn.microsoft.com/en-us/azure/storage/common/storage-introduction
@@ -179,14 +178,18 @@ services:
       - docs/services/storage/**
       - tests/acceptance/storage/**
     spec:
-      name: Azure Queue Storage
+      name: Azure Storage
       commit: a0af72e72c4467678f58e404670c18a3f00ce2e1
       api_version: "2026-10-06"
       files:
         - specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json
+        - specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json
       endpoint_paths:
         Service: /{account}
         Queue: /{account}/{queue}
+        Container: /{account}
+        Blob: /{account}
+        BlockBlob: /{account}
   - short: app-configuration
     name: Azure App Configuration
     source: https://learn.microsoft.com/en-us/azure/azure-app-configuration/overview

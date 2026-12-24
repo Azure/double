@@ -26,7 +26,7 @@ graph LR
         entra["azure-double-entra<br/>authority provider"]
         keyvault["azure-double-keyvault<br/>Key Vault secrets provider"]
         devops["azure-double-devops<br/>experimental DevOps provider"]
-        storage["azure-double-storage<br/>Queue Storage and storage accounts"]
+        storage["azure-double-storage<br/>Blob and Queue Storage, and storage accounts"]
         embedded["Embedded Portal assets"]
         xtask["xtask<br/>development tasks"]
         state["azure-double-state<br/>versioned state engine"]
@@ -131,7 +131,7 @@ The table gives each crate's role from the `description` in the crate's `Cargo.t
 | `azure-double-provider-example` | [crates/azure-double-provider-example](../crates/azure-double-provider-example) | A provider that exists to test the provider contract. |
 | `azure-double-service-registry` | [crates/azure-double-service-registry](../crates/azure-double-service-registry) | Reads the service registry and matches files to services. |
 | `azure-double-state` | [crates/azure-double-state](../crates/azure-double-state) | The versioned state engine, written under preconditions without locks. |
-| `azure-double-storage` | [crates/azure-double-storage](../crates/azure-double-storage) | The Azure Storage provider, which serves Queue Storage. |
+| `azure-double-storage` | [crates/azure-double-storage](../crates/azure-double-storage) | The Azure Storage provider, which serves Blob Storage and Queue Storage. |
 | `azure-double-tls` | [crates/azure-double-tls](../crates/azure-double-tls) | Certificates and TLS configuration for HTTPS listeners. |
 | `azure-double-windows-security` | [crates/azure-double-windows-security](../crates/azure-double-windows-security) | Reads and sets who can open a file on Windows. |
 | `xtask` | [xtask](../xtask) | Development tasks for the workspace, run with cargo xtask. |

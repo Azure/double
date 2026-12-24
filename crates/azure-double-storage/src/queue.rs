@@ -5,14 +5,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use azure_double_ambient::{Progress, Randomness, ServiceClock};
 use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::{
-    Ask, Call, Decision, Host, Plane, Principal, Refusal, Request, Response, Route, Stage, Verdict,
-    resources, secret,
-};
+use azure_double_provider::{Call, Host, Request, Response, Route, secret};
 use azure_double_state::{Precondition, Store};
 
 use super::accounts::Accounts;
-use super::wire::{self, Metadata, Query, element, empty, error, set_header, xml};
+use super::wire::{
+    self, Metadata, Query, element, empty, error, parameter, set_header, valid_name, xml,
+};
 
 const WEEK: u64 = 7 * 24 * 60 * 60;
 const LAST_HTTP_DATE: Duration = Duration::from_secs(253_402_300_799);
@@ -183,28 +182,11 @@ impl Queues {
         };
         let account = parameter(call, "account");
         let clock = self.clock.progress();
-        let verdict = if self.accounts.verifies(call.request, &account, &query) {
-            Verdict::Accepted(Principal::verified(account.clone(), None))
-        } else {
-            Verdict::Refused(Refusal {
-                response: error(
-                    StatusCode::FORBIDDEN,
-                    "AuthenticationFailed",
-                    "Server failed to authenticate the request. Make sure the Authorization header is formed correctly.",
-                ),
-                stage: Stage::Authentication,
-                accept_all: None,
-            })
-        };
-        if let Decision::Deny { response, .. } = call.gate.decide(Ask {
-            plane: Plane::Data,
-            host: Host::Queue,
-            request: call.request,
-            action,
-            scope: call.request.uri().path(),
-            verdict,
-        }) {
-            return response;
+        if let Some(refused) = self
+            .accounts
+            .authorize(call, Host::Queue, action, &account, &query)
+        {
+            return refused;
         }
 
         let parameters: &[&str] = match action {
@@ -368,13 +350,7 @@ impl Queues {
 impl Queue {
     fn properties(&self, clock: &Progress) -> Response {
         let mut response = empty(StatusCode::OK);
-        for (name, value) in &self.metadata {
-            let name = azure_double_provider::http::HeaderName::from_bytes(
-                format!("x-ms-meta-{name}").as_bytes(),
-            )
-            .expect("metadata names were validated");
-            response.headers_mut().insert(name, value.clone());
-        }
+        wire::set_metadata(&mut response, &self.metadata);
         let count = self
             .messages
             .iter()
@@ -595,23 +571,6 @@ fn number(
     })
 }
 
-fn parameter(call: &Call<'_>, name: &str) -> String {
-    call.params
-        .iter()
-        .find(|(key, _)| *key == name)
-        .map_or_else(String::new, |(_, value)| resources::decode(value))
-}
-
-fn valid_name(name: &str) -> bool {
-    (3..=63).contains(&name.len())
-        && !name.starts_with('-')
-        && !name.ends_with('-')
-        && !name.contains("--")
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-}
-
 fn receipt() -> Result<String, Response> {
     secret::opaque()
         .map_err(|detail| error(StatusCode::INTERNAL_SERVER_ERROR, "InternalError", &detail))
@@ -647,16 +606,6 @@ fn message_text(body: &[u8]) -> Result<String, Response> {
     Ok(text)
 }
 
-/// Names the operation by its method and path only, because query values such as a pop
-/// receipt are secrets.
 fn not_modeled(request: &Request) -> Response {
-    error(
-        StatusCode::NOT_IMPLEMENTED,
-        "NotImplemented",
-        &format!(
-            "Azure Double doesn't emulate the Queue Storage request {} {}.",
-            request.method(),
-            request.uri().path()
-        ),
-    )
+    wire::not_modeled("Queue Storage", request)
 }

@@ -1,10 +1,10 @@
-//! Queue Storage's XML wire format and Shared Key request verification.
+//! The Blob Storage and Queue Storage XML wire format and Shared Key request verification.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use azure_double_provider::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
-use azure_double_provider::{Bytes, Request, Response, resources};
+use azure_double_provider::{Bytes, Call, Request, Response, resources};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ring::hmac;
@@ -163,6 +163,12 @@ pub(super) fn message_text(body: &[u8]) -> Option<String> {
 
 pub(super) fn element(xml: &mut String, name: &str, value: &str) {
     let _ = write!(xml, "<{name}>");
+    escape(xml, value);
+    let _ = write!(xml, "</{name}>");
+}
+
+/// Writes `value` to `xml` as element text or a quoted attribute value.
+pub(super) fn escape(xml: &mut String, value: &str) {
     for ch in value.chars() {
         match ch {
             '&' => xml.push_str("&amp;"),
@@ -173,7 +179,6 @@ pub(super) fn element(xml: &mut String, name: &str, value: &str) {
             _ => xml.push(ch),
         }
     }
-    let _ = write!(xml, "</{name}>");
 }
 
 pub(super) fn empty(status: StatusCode) -> Response {
@@ -206,6 +211,48 @@ pub(super) fn error(status: StatusCode, code: &'static str, message: &str) -> Re
 pub(super) fn set_header(response: &mut Response, name: &'static str, value: &str) {
     response.headers_mut().insert(
         HeaderName::from_static(name),
-        HeaderValue::from_str(value).expect("a Queue Storage response header"),
+        HeaderValue::from_str(value).expect("a Storage response header"),
     );
+}
+
+/// Writes each metadata entry as an `x-ms-meta-<name>` response header.
+pub(super) fn set_metadata(response: &mut Response, metadata: &Metadata) {
+    for (name, value) in metadata {
+        let name = HeaderName::from_bytes(format!("x-ms-meta-{name}").as_bytes())
+            .expect("metadata names were validated");
+        response.headers_mut().insert(name, value.clone());
+    }
+}
+
+/// The percent-decoded path segment that the route captured as `name`.
+pub(super) fn parameter(call: &Call<'_>, name: &str) -> String {
+    call.param(name).map_or_else(String::new, resources::decode)
+}
+
+/// Whether `name` follows the naming rules that queues and
+/// [containers](https://learn.microsoft.com/en-us/rest/api/storageservices/naming-and-referencing-containers--blobs--and-metadata#container-names)
+/// share: 3 to 63 lowercase letters, digits, and hyphens, with each hyphen between two letters or
+/// digits.
+pub(super) fn valid_name(name: &str) -> bool {
+    (3..=63).contains(&name.len())
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && !name.contains("--")
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+/// Answers a request the listener doesn't emulate, naming it by its method and path only, because
+/// query values such as a pop receipt are secrets.
+pub(super) fn not_modeled(service: &str, request: &Request) -> Response {
+    error(
+        StatusCode::NOT_IMPLEMENTED,
+        "NotImplemented",
+        &format!(
+            "Azure Double doesn't emulate the {service} request {} {}.",
+            request.method(),
+            request.uri().path()
+        ),
+    )
 }
