@@ -13,7 +13,7 @@
 //!   described under contract 10. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 28` to every step, and the version-update
+//!   The service-build workflow passes `--contract 38` to every step, and the version-update
 //!   workflow `--contract 22`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -214,6 +214,15 @@
 //!   `reply-asks-question`. A run on contract 27 or earlier keeps its verdicts: a discovery
 //!   result with `needs_evidence` fails the schema, and every scope client it leaves out fails as
 //!   `client-unanalyzed`.
+//!   From contract 38, the build serves its operations without startup credentials: each Rust
+//!   line its commit adds outside tests that reads the process environment or command line
+//!   fails as `environment-read`, and each constant or static it adds that holds key material,
+//!   a key, secret, or password name with a base64 literal or a connection string with a key
+//!   field, fails as `credential-constant`. A key an official emulator's publisher documents,
+//!   such as Azurite's, passes when a comment directly above it cites the publisher's page, and
+//!   fails as `credential-uncited` without one. A file in a `tests` folder, named `tests.rs`, or
+//!   marked `#![cfg(test)]`, and an inline item a `#[cfg(test)]` marks, belong to tests. A run on
+//!   a contract before 38 isn't asked.
 //!   With the `service` input, select-scope records the outcome the request's `Outcome:` line names
 //!   for a service with an official implementation, or holds the run until the request names one
 //!   clearly; without it, select-scope records only what a workflow from before outcomes routes.
@@ -271,6 +280,7 @@
 //!   prints one `service-links: CODE: DETAIL` line per defect.
 mod coverage;
 mod crates;
+mod credentials;
 #[path = "../../../runner/src/run/digest.rs"]
 mod digest;
 mod docs;
@@ -348,14 +358,15 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 /// check holds the official result's cases, reference answers, and exact numbers.
 pub(crate) const ROUTING: u8 = 22;
 
-/// The newest step contract this check knows, [`scope::CLIENT_ROUTE`]. Contract 19 adds
+/// The newest step contract this check knows, [`credentials::FROM`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
 /// the evaluation to name the record of its own package run, contract 27 has the build-the-fake
-/// check build the package and run its tests itself, and contract 28 routes a scope client that
-/// sends no requests from discovery back to scope.
-const CURRENT: u8 = scope::CLIENT_ROUTE;
+/// check build the package and run its tests itself, contract 28 routes a scope client that
+/// sends no requests from discovery back to scope, and contract 38 fails a build that reads
+/// the process environment or holds a credential constant.
+const CURRENT: u8 = credentials::FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -945,8 +956,8 @@ fn write_scenarios<'v>(
 }
 
 /// The build's defects: its base against the protocol crates, its scenarios against discovery,
-/// from contract 4 the paths its commit changes, and from contract 17 its listeners and the
-/// runners it names.
+/// from contract 4 the paths its commit changes, from contract 17 its listeners and the
+/// runners it names, and from contract 38 the startup credentials its added lines read.
 fn build_the_fake<'v>(
     output: &Value,
     workflow: &Path,
@@ -1024,6 +1035,9 @@ fn build_the_fake<'v>(
             },
             builds_package(output, contract, input, draft),
         ));
+        if contract >= credentials::FROM {
+            defects.extend(credentials::sourced(output, &workflow::root(workflow)));
+        }
     }
     if contract >= trailers::FROM {
         defects.extend(trailers::check(output, &workflow::root(workflow)));

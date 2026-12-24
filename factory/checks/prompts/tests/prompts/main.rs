@@ -1021,6 +1021,18 @@ const TESTS: &[harness::Test] = &[
         owned::build_changes_only_its_service_files,
     ),
     ("contiguous_trailers_pass", owned::contiguous_trailers_pass),
+    (
+        "startup_credentials_fail_the_build",
+        owned::startup_credentials_fail_the_build,
+    ),
+    (
+        "startup_credentials_in_tests_or_earlier_contracts_pass",
+        owned::startup_credentials_in_tests_or_earlier_contracts_pass,
+    ),
+    (
+        "published_emulator_keys_pass_only_when_cited",
+        owned::published_emulator_keys_pass_only_when_cited,
+    ),
     ("split_trailers_fail", owned::split_trailers_fail),
     ("repeated_trailers_pass", owned::repeated_trailers_pass),
     (
