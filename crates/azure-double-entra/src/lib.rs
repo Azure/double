@@ -349,11 +349,12 @@ impl<D: DirectoryRead> Entra<D> {
             ));
         };
         if !registered(app.graph(), callback) {
-            return Ok(error(
-                "invalid_request",
-                "The sign-out callback is not registered.",
-                now,
-            ));
+            let message = if safe_target(callback) {
+                "The sign-out callback is not registered."
+            } else {
+                UNSAFE_SIGN_OUT
+            };
+            return Ok(error("invalid_request", message, now));
         }
         let location = fields.get("state").map_or_else(
             || callback.to_owned(),
@@ -478,6 +479,14 @@ fn registered(app: &serde_json::Map<String, Value>, uri: &str) -> bool {
 /// Schemes a browser runs or reads from the local machine instead of sending a request.
 const UNSAFE_SCHEMES: [&str; 4] = ["javascript", "data", "vbscript", "file"];
 
+/// The refusal for a redirect URI that [`safe_target`] rejects, registered or not.
+const UNSAFE_REDIRECT: &str = "The redirect URI has a fragment or a javascript, data, vbscript, or \
+    file scheme, so it can't be a redirect target.";
+
+/// The refusal for a sign-out callback that [`safe_target`] rejects, registered or not.
+const UNSAFE_SIGN_OUT: &str = "The sign-out callback has a fragment or a javascript, data, \
+    vbscript, or file scheme, so it can't be a redirect target.";
+
 /// Whether the authority may send a browser to `uri`.
 ///
 /// RFC 6749 section 3.1.2 says the redirection endpoint URI MUST NOT include a fragment component.
@@ -518,8 +527,13 @@ fn refused_request(
     query: &HashMap<String, String>,
     now: u64,
 ) -> Option<Result<Response, String>> {
-    if !registered(app, value(query, "redirect_uri")) {
-        let message = "The redirect URI is not registered.";
+    let redirect_uri = value(query, "redirect_uri");
+    if !registered(app, redirect_uri) {
+        let message = if safe_target(redirect_uri) {
+            "The redirect URI is not registered."
+        } else {
+            UNSAFE_REDIRECT
+        };
         if call.request.method() == Method::GET
             && call
                 .request

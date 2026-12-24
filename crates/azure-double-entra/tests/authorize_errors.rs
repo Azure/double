@@ -108,7 +108,9 @@ fn a_registered_script_redirect_uri_gets_no_redirect_or_form() {
         let refusal: serde_json::Value = serde_json::from_str(&body).expect("JSON");
         assert_eq!(refusal["error"], "invalid_request", "{parameters}");
         assert_eq!(
-            refusal["error_description"], "The redirect URI is not registered.",
+            refusal["error_description"],
+            "The redirect URI has a fragment or a javascript, data, vbscript, or file scheme, so \
+             it can't be a redirect target.",
             "{parameters}"
         );
     }
