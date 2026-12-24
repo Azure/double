@@ -53,15 +53,64 @@ pub(super) fn is_manifest(path: &str) -> bool {
             .is_some_and(|(_, file)| file == "Cargo.toml")
 }
 
+/// Whether `path` is a crate's Rust file outside `src`, such as a build script, whose module
+/// declarations the rule follows when production code compiles it.
+pub(super) fn is_outside_source(path: &str) -> bool {
+    !path.starts_with(PROFILES)
+        && path
+            .strip_prefix("crates/")
+            .and_then(|path| path.split_once('/'))
+            .is_some_and(|(_, file)| !file.starts_with("src/"))
+        && Path::new(path)
+            .extension()
+            .is_some_and(|extension| extension == "rs")
+}
+
 /// Checks the product code in `sources`, which maps each file the rule reads to its text.
-/// `manifests` maps each crate's `Cargo.toml` to its text.
+/// `manifests` maps each crate's `Cargo.toml` to its text, and `outside` maps each crate's Rust
+/// file outside `src` to its text.
 pub(super) fn check(
     sources: &BTreeMap<String, String>,
     manifests: &BTreeMap<String, String>,
+    outside: &BTreeMap<String, String>,
 ) -> Vec<Finding> {
     let hosts = public_hosts();
     let mut findings = Vec::new();
     let mut declarations = Vec::new();
+    let (roots, mut untold) = targets(sources, outside, manifests);
+    // A root outside `src`, such as a build script, and each module file outside `src` that its
+    // production declarations may load, declare modules that production builds compile.
+    let mut queue: Vec<&str> = roots
+        .iter()
+        .filter_map(|root| outside.get_key_value(root))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    let mut followed: BTreeSet<&str> = queue.iter().copied().collect();
+    while let Some(path) = queue.pop() {
+        let Ok(tokens) = TokenStream::from_str(&outside[path]) else {
+            untold.insert(crate_of(path).to_owned());
+            continue;
+        };
+        let mut found = Vec::new();
+        walk(tokens, &mut |item| {
+            if let Item::Module(module) = item {
+                found.push(module);
+            }
+        });
+        for module in found {
+            if module.build != Build::Test {
+                let loaded = loads(path, &module, roots.contains(path), true);
+                for file in loaded.iter().flat_map(|loaded| &loaded.files) {
+                    if let Some((file, _)) = outside.get_key_value(file)
+                        && followed.insert(file)
+                    {
+                        queue.push(file);
+                    }
+                }
+            }
+            declarations.push((path, module));
+        }
+    }
     for (path, text) in sources {
         let tokens = match TokenStream::from_str(text) {
             Ok(tokens) => tokens,
@@ -79,7 +128,7 @@ pub(super) fn check(
             Item::Module(module) => declarations.push((path.as_str(), module)),
         });
     }
-    let test = test_files(sources, manifests, &declarations);
+    let test = test_files(sources, &roots, &untold, &declarations);
     findings.retain(|finding| !test.contains(&finding.path));
     findings
 }
@@ -103,10 +152,10 @@ struct Loads {
 /// so the rule reads them.
 fn test_files(
     sources: &BTreeMap<String, String>,
-    manifests: &BTreeMap<String, String>,
+    roots: &BTreeSet<String>,
+    untold: &BTreeSet<String>,
     declarations: &[(&str, Module)],
 ) -> BTreeSet<String> {
-    let (roots, untold) = targets(sources, manifests);
     // A file that a `path` attribute may load can hold module declarations relative to its own
     // folder or to the folder named for it, so the rule considers both.
     let path_loaded: BTreeSet<String> = declarations
@@ -138,7 +187,7 @@ fn test_files(
             .filter(|(from, module, found)| found.is_none() && !test_code(from, module))
             .map(|(from, _, _)| crate_of(from))
             .collect();
-        unknown.extend(&untold);
+        unknown.extend(untold.iter().map(String::as_str));
         let next: BTreeSet<String> = sources
             .keys()
             .filter(|file| !unknown.contains(crate_of(file)) && !roots.contains(*file))
@@ -275,23 +324,34 @@ fn loads(from: &str, module: &Module, root: bool, path_loaded: bool) -> Option<L
     })
 }
 
-/// The roots of each crate's Cargo targets among `sources`, which production builds compile
-/// whatever loads them, and the crates whose targets can't be told. A crate's roots are
-/// `src/lib.rs`, `src/main.rs`, each file in `src/bin` and each `main.rs` one folder below it,
-/// which Cargo finds itself, and each library, binary or build script root that its manifest in
-/// `manifests` names. A manifest that doesn't parse, names a root that can't be read, or turns off
-/// Cargo's own search for targets leaves its crate's targets untold.
-fn targets<'s>(
-    sources: &'s BTreeMap<String, String>,
+/// The roots of each crate's Cargo targets among `sources` and `outside`, which production builds
+/// compile whatever loads them, and the crates whose targets can't be told. Cargo finds a crate's
+/// `src/lib.rs`, `src/main.rs`, each file in `src/bin`, each `main.rs` one folder below it, and
+/// `build.rs` itself, and the crate's manifest in `manifests` may name a library, binary or build
+/// script root. A root that the manifest names for a target replaces the one Cargo would find for
+/// it: a `[lib]` `path` replaces `src/lib.rs`, a `[[bin]]` `path` replaces the binary of the same
+/// name, `src/main.rs` for the package's own name, and a `build` value replaces `build.rs`. A
+/// manifest that doesn't parse, names a root that can't be read, or turns off Cargo's own search
+/// for targets leaves its crate's targets untold.
+fn targets(
+    sources: &BTreeMap<String, String>,
+    outside: &BTreeMap<String, String>,
     manifests: &BTreeMap<String, String>,
-) -> (BTreeSet<String>, BTreeSet<&'s str>) {
+) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut roots: BTreeSet<String> = sources
         .keys()
+        .chain(outside.keys())
         .filter(|path| {
-            let source = path
-                .strip_prefix(crate_of(path))
-                .and_then(|rest| rest.strip_prefix("/src/"));
-            match source.map(|source| (source, source.strip_prefix("bin/"))) {
+            let Some(rest) = path.strip_prefix(crate_of(path)) else {
+                return false;
+            };
+            if rest == "/build.rs" {
+                return true;
+            }
+            match rest
+                .strip_prefix("/src/")
+                .map(|source| (source, source.strip_prefix("bin/")))
+            {
                 Some((_, Some(bin))) => bin
                     .split_once('/')
                     .is_none_or(|(_, rest)| rest == "main.rs"),
@@ -302,24 +362,31 @@ fn targets<'s>(
         .cloned()
         .collect();
     let mut untold = BTreeSet::new();
-    let crates: BTreeSet<&str> = sources.keys().map(|path| crate_of(path)).collect();
+    let crates: BTreeSet<&str> = sources
+        .keys()
+        .chain(outside.keys())
+        .map(|path| crate_of(path))
+        .collect();
     for krate in crates {
         let Some(text) = manifests.get(&format!("{krate}/Cargo.toml")) else {
             continue;
         };
         match named_roots(krate, text) {
-            Some(named) => roots.extend(named),
+            Some((named, replaced)) => {
+                roots.retain(|root| !replaced.contains(root));
+                roots.extend(named);
+            }
             None => {
-                untold.insert(krate);
+                untold.insert(krate.to_owned());
             }
         }
     }
     (roots, untold)
 }
 
-/// The target roots that the manifest `text` of the crate in `krate` names, or `None` when they
-/// can't be told.
-fn named_roots(krate: &str, text: &str) -> Option<Vec<String>> {
+/// The target roots that the manifest `text` of the crate in `krate` names, and the roots Cargo
+/// would find that they replace, or `None` when they can't be told.
+fn named_roots(krate: &str, text: &str) -> Option<(Vec<String>, BTreeSet<String>)> {
     let manifest: toml::Table = toml::from_str(text).ok()?;
     let package = manifest.get("package").and_then(toml::Value::as_table);
     let searches = ["autolib", "autobins"].iter().all(|key| {
@@ -330,28 +397,45 @@ fn named_roots(krate: &str, text: &str) -> Option<Vec<String>> {
     if !searches {
         return None;
     }
+    let at = |path: &str| normal(&Path::new(krate).join(path));
     let mut paths = Vec::new();
-    let mut add = |value: Option<&toml::Value>| -> Option<()> {
-        match value {
-            None => Some(()),
-            Some(value) => {
-                paths.push(normal(&Path::new(krate).join(value.as_str()?))?);
-                Some(())
-            }
-        }
-    };
-    add(manifest.get("lib").and_then(|lib| lib.get("path")))?;
-    if let Some(build) = package.and_then(|package| package.get("build"))
-        && !build.is_bool()
-    {
-        add(Some(build))?;
+    let mut replaced = BTreeSet::new();
+    if let Some(path) = manifest.get("lib").and_then(|lib| lib.get("path")) {
+        paths.push(at(path.as_str()?)?);
+        replaced.insert(format!("{krate}/src/lib.rs"));
     }
+    match package.and_then(|package| package.get("build")) {
+        Some(toml::Value::Boolean(true)) | None => {}
+        Some(toml::Value::Boolean(false)) => {
+            replaced.insert(format!("{krate}/build.rs"));
+        }
+        Some(build) => {
+            paths.push(at(build.as_str()?)?);
+            replaced.insert(format!("{krate}/build.rs"));
+        }
+    }
+    let name = package.and_then(|package| package.get("name"));
     if let Some(bins) = manifest.get("bin") {
         for bin in bins.as_array()? {
-            add(bin.get("path"))?;
+            let Some(path) = bin.get("path") else {
+                continue;
+            };
+            paths.push(at(path.as_str()?)?);
+            let Some(bin) = bin.get("name") else {
+                continue;
+            };
+            let bin = bin.as_str()?;
+            replaced.insert(format!("{krate}/src/bin/{bin}.rs"));
+            replaced.insert(format!("{krate}/src/bin/{bin}/main.rs"));
+            if name.and_then(toml::Value::as_str) == Some(bin) {
+                replaced.insert(format!("{krate}/src/main.rs"));
+            }
         }
     }
-    Some(paths)
+    for path in &paths {
+        replaced.remove(path);
+    }
+    Some((paths, replaced))
 }
 
 /// `path` with `.` and `..` resolved, written with `/`, or `None` when it leaves the repository.
@@ -429,7 +513,7 @@ mod tests {
             .iter()
             .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
             .collect();
-        check(&sources, &BTreeMap::new())
+        check(&sources, &BTreeMap::new(), &BTreeMap::new())
             .iter()
             .map(ToString::to_string)
             .collect()
@@ -564,7 +648,7 @@ mod tests {
             .iter()
             .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
             .collect();
-        check(&sources, &manifests)
+        check(&sources, &manifests, &BTreeMap::new())
             .into_iter()
             .map(|finding| finding.path)
             .collect()

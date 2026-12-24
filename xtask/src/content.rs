@@ -217,16 +217,25 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         findings.extend(versions.stale());
     }
     findings.extend(links::check(&paths, &pages));
-    // The cloud name rule tells each crate's target roots from its manifest.
+    // The cloud name rule tells each crate's target roots from its manifest, and follows the
+    // module declarations of the Rust files outside `src` that production builds compile.
     let mut manifests = BTreeMap::new();
+    let mut outside = BTreeMap::new();
     if scope == Scope::Tree {
-        for path in paths.iter().filter(|path| cloud_names::is_manifest(path)) {
+        for path in &paths {
+            let map = if cloud_names::is_manifest(path) {
+                &mut manifests
+            } else if cloud_names::is_outside_source(path) {
+                &mut outside
+            } else {
+                continue;
+            };
             if let Some(bytes) = read(root, scope, path)? {
-                manifests.insert(path.clone(), String::from_utf8_lossy(&bytes).into_owned());
+                map.insert(path.clone(), String::from_utf8_lossy(&bytes).into_owned());
             }
         }
     }
-    findings.extend(cloud_names::check(&sources, &manifests));
+    findings.extend(cloud_names::check(&sources, &manifests, &outside));
     Ok(findings)
 }
 
