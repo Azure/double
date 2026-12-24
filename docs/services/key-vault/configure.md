@@ -6,7 +6,7 @@ Import a synthetic tenant through [the shared tenant management API](../../manag
 | Field | Summary | Details |
 | --- | --- | --- |
 | `tenant` | The imported tenant's synthetic ID. | [Details](configure.yaml#L20) |
-| `authority` | The test issuer's local HTTP or HTTPS origin. | [Details](configure.yaml#L23) |
+| `authority` | The test issuer's loopback origin or Azure Double's sign-in origin. | [Details](configure.yaml#L23) |
 | `grants` | Maps user, service principal or group IDs to secret permissions. | [Details](configure.yaml#L26) |
 | `purgeProtection` | Optional; prevents purging deleted secrets while `true`. | [Details](configure.yaml#L29) |
 | `vaultName` | The one vault name the instance serves; required under a wildcard origin. | [Details](configure.yaml#L32) |
