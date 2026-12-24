@@ -256,8 +256,7 @@ details pre {
   header { border-block-end: var(--strokeWidthThin) solid CanvasText; }
   .rail [aria-current] { border-inline-start-color: Highlight; }
   .cloud-search-results { border-color: CanvasText; }
-  .cloud-search-option[aria-selected=true] { forced-color-adjust: none; color: HighlightText; background: Highlight; outline-color: CanvasText; }
-  .cloud-search-option[aria-selected=true] .hint { color: HighlightText; }
+  .cloud-search-option[aria-selected=true] { outline-color: CanvasText; }
   [data-outcome=error], [data-state=error], .notice[data-outcome=ok] { border-inline-start-color: CanvasText; }
   .operation, .panel, fieldset, th, td { border-color: CanvasText; }
   /* The system's own button colors, so that the text fill, which the browser leaves unforced,
