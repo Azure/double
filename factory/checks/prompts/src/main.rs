@@ -213,6 +213,12 @@
 //!   failing `suite-invalid` with the suite's path and the parser's reason, or `pack-invalid`
 //!   with the pack's path and the validator's reason, before `run-client-tests` starts.
 //!
+//!   From contract 33, expose-controls may list in `unserved` a scope client whose operations
+//!   select-package marks all unsupported, with those operations, and `run-client-tests` needs
+//!   no scenario that client ran. An entry naming a client the scope doesn't pin, an operation
+//!   outside the scope, or one the package serves fails `unserved-invalid`, and its client
+//!   still needs a scenario it ran.
+//!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
 //!   the commit the build starts from; every other input is
@@ -408,8 +414,10 @@ pub(crate) const ROUTING: u8 = 22;
 /// check build the package and run its tests itself, contract 28 routes a scope client that
 /// sends no requests from discovery back to scope, contract 31 runs the official integration's
 /// client tests in a runner step whose report the client test classifies, contract 32 checks the
-/// suite and pack those client tests run before the run step starts, and contract 38 fails a build
-/// that reads the process environment or holds a credential constant.
+/// suite and pack those client tests run before the run step starts, contract 33 exempts from the
+/// client-run rule a scope client that the controls list in `unserved` because the official package
+/// serves none of its operations, and contract 38 fails a build that reads the process environment
+/// or holds a credential constant.
 const CURRENT: u8 = credentials::FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.

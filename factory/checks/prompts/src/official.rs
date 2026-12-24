@@ -34,6 +34,11 @@ pub(crate) const CLIENT_RUN: u8 = 31;
 /// specification pack that suite cites, with the parsers the client tests run.
 pub(crate) const SUITE_CHECKED: u8 = 32;
 
+/// The step contract from which expose-controls lists in `unserved` each scope client whose
+/// plane's scope operations select-package marks all unsupported, and run-client-tests needs no
+/// scenario that client ran.
+pub(crate) const UNSERVED: u8 = 33;
+
 /// A Microsoft page that states a limitation of an official implementation.
 const LEARN: &str = "https://learn.microsoft.com/";
 
@@ -65,9 +70,19 @@ pub(crate) fn check<'v>(
             if contract >= SUITE_CHECKED {
                 defects.extend(suite_checked(text(output, "suite")).err());
             }
+            if contract >= UNSERVED {
+                defects.extend(unserved(output, scope, package).1);
+            }
             defects
         }
-        "run-client-tests" => client_tests(output, scope, package, attempt),
+        "run-client-tests" => {
+            let exempt = if contract >= UNSERVED {
+                unserved(controls, scope, package).0
+            } else {
+                BTreeSet::new()
+            };
+            client_tests(output, scope, package, &exempt, attempt)
+        }
         "test-client-view" => {
             let decisions = input("test-decisions").unwrap_or(&none);
             let mut defects = decisions_input("test-decisions", decisions, workflow, contract)?;
@@ -377,6 +392,119 @@ fn suite_checked(suite: &str) -> Result<(), Defect> {
         .map_err(|why| defect("pack-invalid", format!("{shown}: {why}")))
 }
 
+/// The scope clients `controls` lists in `unserved`, by package and version, that select-package
+/// serves none of their plane's operations for, and a defect for each entry that isn't: a client
+/// the scope doesn't pin, an operation that isn't one of the scope's on the client's plane, or one
+/// of those operations that the entry leaves out or that the package serves. The scope maps no
+/// client to the operations it sends, so a client is held to every scope operation on its plane,
+/// which its package name gives under the Azure SDK naming rules.
+fn unserved<'v>(
+    controls: &'v Value,
+    scope: &Value,
+    package: &Value,
+) -> (BTreeSet<(&'v str, &'v str)>, Vec<Defect>) {
+    let unsupported = package_unsupported(package);
+    let operations = names(scope, "operations", "name");
+    let mut listed = BTreeSet::new();
+    let mut defects = Vec::new();
+    for entry in items(controls, "unserved") {
+        let client = &entry["client"];
+        let pinned = (text(client, "package"), text(client, "version"));
+        let shown = format!("{} {}", pinned.0, pinned.1);
+        let mut valid = items(scope, "clients").contains(client);
+        if !valid {
+            defects.push(defect(
+                "unserved-invalid",
+                format!("{shown}: isn't a released client of the scope"),
+            ));
+        }
+        let plane = client_plane(pinned.0);
+        let sent: BTreeSet<&str> = items(scope, "operations")
+            .iter()
+            .filter(|operation| operation["plane"] == plane)
+            .map(|operation| text(operation, "name"))
+            .collect();
+        let named: BTreeSet<&str> = entry["operations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        if sent.is_empty() {
+            valid = false;
+            defects.push(defect(
+                "unserved-invalid",
+                format!("{shown}: the scope has no {plane}-plane operation for the client to send"),
+            ));
+        }
+        for name in named.union(&sent) {
+            let why = if !operations.contains(name) {
+                "isn't an operation of the scope".to_owned()
+            } else if !sent.contains(name) {
+                format!(
+                    "isn't one of the scope's {plane}-plane operations, the ones the client sends"
+                )
+            } else if !unsupported.contains(name) {
+                "select-package marks it supported, so the client needs a scenario it ran"
+                    .to_owned()
+            } else if !named.contains(name) {
+                format!("is one of the scope's {plane}-plane operations, so the entry lists it")
+            } else {
+                continue;
+            };
+            valid = false;
+            defects.push(defect(
+                "unserved-invalid",
+                format!("{shown}: {name}: {why}"),
+            ));
+        }
+        if valid {
+            listed.insert(pinned);
+        }
+    }
+    (listed, defects)
+}
+
+/// The plane a released client's operations are on: `control` for a package the Azure SDK
+/// guidelines name as a management (Azure Resource Manager) library, and `data` for every other
+/// package. Select-scope records a client as its language, package and version only, so the
+/// package name is the record of its plane. Management packages are `azure-mgmt-*` in Python,
+/// `@azure/arm-*` in JavaScript, `Azure.ResourceManager` and `Azure.ResourceManager.*` in .NET,
+/// the `com.azure.resourcemanager` group or an `azure-resourcemanager` or
+/// `azure-resourcemanager-*` artifact, with or without its group, in Java, and a module under
+/// `/sdk/resourcemanager/` or a bare `arm*` module name in Go.
+fn client_plane(package: &str) -> &'static str {
+    let package = package.trim().to_ascii_lowercase();
+    let java = match package.split_once(':') {
+        Some((group, artifact)) => {
+            group == "com.azure.resourcemanager" || java_management(artifact)
+        }
+        None => package == "com.azure.resourcemanager" || java_management(&package),
+    };
+    let management = package.starts_with("azure-mgmt-")
+        || package.starts_with("@azure/arm-")
+        || package == "azure.resourcemanager"
+        || package.starts_with("azure.resourcemanager.")
+        || java
+        || package.contains("/sdk/resourcemanager/")
+        || go_management(&package);
+    if management { "control" } else { "data" }
+}
+
+/// Whether a bare Go module name is a management library: `arm` and the service, such as
+/// `armcosmos`.
+fn go_management(module: &str) -> bool {
+    module.strip_prefix("arm").is_some_and(|service| {
+        !service.is_empty() && service.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
+/// Whether a Maven artifact is a Java management library: `azure-resourcemanager`, the umbrella
+/// artifact, or `azure-resourcemanager-*` for one service.
+fn java_management(artifact: &str) -> bool {
+    artifact == "azure-resourcemanager" || artifact.starts_with("azure-resourcemanager-")
+}
+
 /// The operations select-package marks unsupported. The official implementation doesn't serve
 /// them, whatever the outcome, so the client test lists each as a limitation and the returned
 /// result lists each in `unsupported`, where the service build's double takes it over under
@@ -552,11 +680,14 @@ fn client_runs(output: &Value, attempt: &Attempt) -> Vec<Defect> {
 /// scenario in a run with an ID, each released client the scope pins ran at least one
 /// scenario at its version, as the scenario's `runner` observed it, and, in a run, it is the
 /// report the command kept in the run's `client-view` folder, which test-client-view cites.
-/// The suite's declared `clients` aren't evidence that a scenario ran with them.
+/// The suite's declared `clients` aren't evidence that a scenario ran with them. A client in
+/// `unserved`, whose operations the package serves none of, needs no scenario: under `both` the
+/// double serves those operations, and under `official` the client stays a gap.
 fn client_tests(
     output: &Value,
     scope: &Value,
     package: &Value,
+    unserved: &BTreeSet<(&str, &str)>,
     attempt: Option<&Attempt>,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
@@ -568,7 +699,7 @@ fn client_tests(
         .collect();
     for client in items(scope, "clients") {
         let pinned = (text(client, "package"), text(client, "version"));
-        if !ran.contains(&pinned) {
+        if !ran.contains(&pinned) && !unserved.contains(&pinned) {
             defects.push(defect(
                 "client-untested",
                 format!(

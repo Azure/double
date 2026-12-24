@@ -1555,6 +1555,18 @@ const TESTS: &[harness::Test] = &[
         official::controls_suite_must_be_a_repository_path_with_a_pack,
     ),
     (
+        "unserved_clients_are_reported_not_failed",
+        official::unserved_clients_are_reported_not_failed,
+    ),
+    (
+        "unserved_client_sends_its_planes_operations",
+        official::unserved_client_sends_its_planes_operations,
+    ),
+    (
+        "unserved_client_plane_follows_sdk_naming",
+        official::unserved_client_plane_follows_sdk_naming,
+    ),
+    (
         "client_outputs_follow_their_schemas",
         official::client_outputs_follow_their_schemas,
     ),
