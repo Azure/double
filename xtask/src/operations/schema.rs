@@ -53,6 +53,9 @@ struct Operation {
     status_notes: Option<Text>,
     evidence: Option<Text>,
     documentation: Option<Text>,
+    in_full: Option<String>,
+    plane: Option<Text>,
+    source: Option<Text>,
 }
 
 /// An operation's method, or each of the methods that reach it.
@@ -97,6 +100,7 @@ struct Case {
     summary: String,
     in_full: Option<String>,
     answer: Option<Text>,
+    source: Option<Text>,
 }
 
 /// A behavior that a coverage table reports.
@@ -114,6 +118,8 @@ struct Behavior {
     assertion: Option<Text>,
     scope: Option<Text>,
     azure_validation: Option<Text>,
+    coverage: Option<Text>,
+    detail: Option<Text>,
 }
 
 /// A client, or a package of one, that reaches the service.
@@ -138,6 +144,10 @@ struct Setting {
     name: String,
     summary: String,
     meaning: Option<Text>,
+    in_full: Option<String>,
+    values: Option<Text>,
+    challenge_resource: Option<Text>,
+    default_verification: Option<Text>,
 }
 
 /// What a table's first column shows for the entry `node` of `kind`, or what the schema refuses.
