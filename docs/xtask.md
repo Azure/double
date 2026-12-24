@@ -701,12 +701,12 @@ Each table has a `heading` for its first column, an optional `prefix`, which the
 
 | Kind | Item | Optional fields |
 |---|---|---|
-| `operations` | `method` and `path`, `name`, or all | `anchor`, `also`, `status`, and notes |
-| `cases` | `request` | `in_full`, `answer` |
+| `operations` | `method` and `path`, `name`, or all | `anchor`, `also`, `status`, `in_full`, and notes |
+| `cases` | `request` | `in_full`, `answer`, `source` |
 | `behaviors` | `behavior` | `status`, `in_full`, and notes |
 | `scenarios` | `scenario` | `status`, `in_full`, and notes |
 | `clients` | `name` | `in_full`, `version`, `setting`, `request`, `source` |
-| `settings` | `name` | `meaning` |
+| `settings` | `name` | `in_full`, and what the setting holds or accepts |
 
 Every item needs a one-line `summary`, and what the first column shows must be one line of text too. An operation under [docs/services/azure-devops](services/azure-devops) also needs a `behavior`. The YAML file also holds other fields, such as the `behavior` of an operation or the `evidence` for it, each a string or a list of strings, except `also`. A `method` can list several methods, and `also` adds further methods and paths to an operation. The page shows one line per item, with its item, the summary, the status when any item in the table has one, and a `Details` link to the item's first line in the YAML file, such as `operations.yaml#L43`. A table that another program reads in its own layout, such as the portal's service catalog, adds a `contract` with a `summary`, an optional `marker`, and `columns`, each mapping a heading to a field of the items, with at least one column. The `item` column shows what the page's table shows, or `in_full` for an item that is shortened there. The task writes that table, with all its items, under a collapsed `<details>` element, between `<!-- <marker>:start -->` and `<!-- <marker>:end -->` comments when the contract names a marker.
 
