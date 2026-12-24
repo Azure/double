@@ -638,6 +638,24 @@ fn resource_manager_creates_an_account_once_and_keeps_its_keys() {
         endpoint,
         format!("http://localhost:{}/{ACCOUNT}/", server.port("queue"))
     );
+    let listed = server.call(
+        "GET",
+        "/api/management/resources?type=Microsoft.Storage%2FstorageAccounts",
+        None,
+        None,
+    );
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    assert_eq!(
+        listed.json(),
+        json!([{
+            "id": account_path(GROUP, ACCOUNT),
+            "name": ACCOUNT,
+            "type": "Microsoft.Storage/storageAccounts",
+            "location": "westus",
+            "subscriptionId": SUBSCRIPTION,
+            "resourceGroup": GROUP,
+        }])
+    );
     assert_eq!(
         arm.create_account(ACCOUNT),
         keys,
