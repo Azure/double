@@ -13,7 +13,7 @@
 //!   described under contract 10. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 38` to every step, and the version-update
+//!   The service-build workflow passes `--contract 43` to every step, and the version-update
 //!   workflow `--contract 22`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -83,7 +83,7 @@
 //!   counting a failed attempt. A run that started under an earlier contract exits 1 for that
 //!   output.
 //!
-//!   From contract 30, the check-and-repair output's `package.record` is the JSON record its
+//!   From contract 43, the check-and-repair output's `package.record` is the JSON record its
 //!   own package run wrote when it exited, `{"exit": STATUS, "image": DIGEST}`. An evaluation
 //!   whose record is missing, older than the attempt, not that JSON, without an integer `exit`,
 //!   or with exit 0 and an image other than `package.image` didn't finish: the check reports
@@ -369,16 +369,17 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 /// check holds the official result's cases, reference answers, and exact numbers.
 pub(crate) const ROUTING: u8 = 22;
 
-/// The newest step contract this check knows, [`credentials::FROM`]. Contract 19 adds
+/// The newest step contract this check knows, [`late::UNFINISHED_FROM`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
 /// the evaluation to name the record of its own package run, contract 27 has the build-the-fake
 /// check build the package and run its tests itself, contract 28 routes a scope client that
-/// sends no requests from discovery back to scope, contract 30 reports an evaluation whose package
-/// run didn't finish as unfinished rather than as failures, and contract 38 fails a build that
-/// reads the process environment or holds a credential constant.
-const CURRENT: u8 = credentials::FROM;
+/// sends no requests from discovery back to scope, contract 38 fails a build that reads the
+/// process environment or holds a credential constant, and contract 43,
+/// [`late::UNFINISHED_FROM`], reports an evaluation whose package run didn't finish as
+/// unfinished rather than as failures.
+const CURRENT: u8 = late::UNFINISHED_FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
