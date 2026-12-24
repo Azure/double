@@ -83,7 +83,11 @@ fn matches_each_listed_proof_to_its_opt_in_production_source_and_functions() {
         "more than once",
     );
     pair.rejects(PINS, "\n[[proofs]]", "\n[[proof]]", "proofs");
+}
 
+#[test]
+fn links_a_listed_source_only_through_a_declaration_production_compiles() {
+    let pair = Scratch::pair("pair-declarations");
     // A copy that the production crate never compiles can't stand in for its source.
     pair.write("crates/proof-sample/src/copy.rs", &pair.read(SAMPLE));
     pair.write(
@@ -104,6 +108,7 @@ fn matches_each_listed_proof_to_its_opt_in_production_source_and_functions() {
         "#[cfg(test)]\n/// Only tests compile this.\nmod copy;\n",
         "#[cfg(\n    test\n)]\nmod copy;\n",
         "#[cfg(test)]\nmod tests {\n    mod copy;\n}\n",
+        "#[cfg(all(test))]\nmod copy;\n",
         "/* mod copy; */\n",
     ] {
         pair.write(SAMPLE, &format!("{library}\n{test_only}"));
@@ -114,17 +119,39 @@ fn matches_each_listed_proof_to_its_opt_in_production_source_and_functions() {
             "crates/proof-sample/src/copy.rs is not a module of proof-sample",
         );
     }
-    // Declaring the module links the copy to the production crate, under the module's path, and
-    // an attribute whose text merely mentions a path doesn't hide the declaration.
+    // A condition that a production build's configuration doesn't settle fails the check, naming
+    // the declaration.
     pair.write(
         SAMPLE,
-        &format!("{library}\n#[doc(alias = \"xpath\")]\nmod copy;\n"),
+        &format!("{library}\n#[cfg(feature = \"copy\")]\nmod copy;\n"),
     );
+    let line = library.lines().count() + 3;
     pair.rejects(
         SAMPLE_PROOF,
         "../src/lib.rs",
         "../src/copy.rs",
-        "proof_sample::larger is not in crates/proof-sample/src/copy.rs",
+        &format!(
+            "crates/proof-sample/src/lib.rs:{line}: mod copy; is behind cfg(feature = \"copy\")"
+        ),
+    );
+    // Declaring the module links the copy to the production crate, under the module's path,
+    // whether no condition or a condition that holds outside tests stands before it, and an
+    // attribute whose text merely mentions a path doesn't hide the declaration.
+    for production in [
+        "#[doc(alias = \"xpath\")]\nmod copy;\n",
+        "#[cfg(not(test))]\nmod copy;\n",
+    ] {
+        pair.write(SAMPLE, &format!("{library}\n{production}"));
+        pair.rejects(
+            SAMPLE_PROOF,
+            "../src/lib.rs",
+            "../src/copy.rs",
+            "proof_sample::larger is not in crates/proof-sample/src/copy.rs",
+        );
+    }
+    pair.write(
+        SAMPLE,
+        &format!("{library}\n#[doc(alias = \"xpath\")]\nmod copy;\n"),
     );
     pair.write(
         SAMPLE_PROOF,

@@ -301,49 +301,81 @@ fn verus_tools_check_the_pinned_archive_and_fetch_each_lockfile() {
     }
 }
 
-/// A second listed proof gets its own locked crates, so its offline check doesn't depend on the
-/// state store proof's lockfile.
-#[test]
-fn verus_tools_fetch_the_locked_crates_of_each_listed_proof() {
-    let scratch = Scratch::new("prepare-script", "verus-proofs");
+/// Runs `verus_tools` in a checkout whose pins file adds `extra` to the repository's pins, and
+/// returns the result with the manifests it fetched.
+fn verus_tools_with(name: &str, extra: &str) -> (Output, Vec<String>) {
+    let scratch = Scratch::new("prepare-script", name);
     stand_in_tools(&scratch, 0);
-    fs::create_dir(scratch.path("home")).unwrap();
+    fs::create_dir(scratch.path("home")).expect("create the home folder");
     scratch.stand_in("unzip", "exit 0");
     let checkout = scratch.path("checkout");
-    fs::create_dir_all(checkout.join("xtask/ci")).unwrap();
-    let pins = fs::read_to_string(root().join("xtask/ci/verus.toml")).unwrap();
+    fs::create_dir_all(checkout.join("xtask/ci")).expect("create the checkout");
+    let pins = fs::read_to_string(root().join("xtask/ci/verus.toml")).expect("read the pins");
     fs::write(
         checkout.join("xtask/ci/verus.toml"),
-        format!(
-            "{pins}\n[[proofs]]\nmanifest = \"crates/proof-sample/verus/Cargo.toml\"\n\
-             package = \"proof-sample-proof\"\nproduction = \"proof-sample\"\n\
-             source = \"crates/proof-sample/src/lib.rs\"\nfunctions = [\"proof_sample::larger\"]\n"
-        ),
+        format!("{pins}{extra}"),
     )
-    .unwrap();
+    .expect("write the pins");
     let output = bash(&scratch)
         .current_dir(&checkout)
         .arg("-c")
         .arg("set -euo pipefail\nsource \"$PREPARE\"\nverus_tools\n")
         .env("PREPARE", root().join(SCRIPT))
         .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", text(&output.stderr));
-    let fetches: Vec<String> = scratch
+        .expect("run verus_tools");
+    let fetches = scratch
         .lines("cargo-calls")
         .into_iter()
-        .filter(|call| call.starts_with("fetch --locked --manifest-path "))
+        .filter_map(|call| {
+            call.strip_prefix("fetch --locked --manifest-path ")
+                .map(str::to_owned)
+        })
         .collect();
-    let listed: toml::Table = pins.parse().unwrap();
-    let expected: Vec<String> = listed["proofs"]
+    (output, fetches)
+}
+
+/// A second listed proof gets its own locked crates, so its offline check doesn't depend on the
+/// state store proof's lockfile. TOML allows whitespace before a key, and the checker reads the
+/// indented manifest, so preparation reads it too.
+#[test]
+fn verus_tools_fetch_the_locked_crates_of_each_listed_proof() {
+    let (output, fetches) = verus_tools_with(
+        "verus-proofs",
+        "\n[[proofs]]\n  manifest = \"crates/proof-sample/verus/Cargo.toml\"\n\
+         package = \"proof-sample-proof\"\nproduction = \"proof-sample\"\n\
+         source = \"crates/proof-sample/src/lib.rs\"\nfunctions = [\"proof_sample::larger\"]\n",
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let pins: toml::Table = fs::read_to_string(root().join("xtask/ci/verus.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let expected: Vec<&str> = pins["proofs"]
         .as_array()
         .unwrap()
         .iter()
         .map(|proof| proof["manifest"].as_str().unwrap())
         .chain(["crates/proof-sample/verus/Cargo.toml"])
-        .map(|manifest| format!("fetch --locked --manifest-path {manifest}"))
         .collect();
     assert_eq!(fetches, expected);
+}
+
+/// A listed proof whose manifest preparation can't read stops preparation, rather than leaving
+/// that proof's locked crates unavailable to the offline check.
+#[test]
+fn verus_tools_fail_on_a_proof_whose_manifest_they_cannot_read() {
+    let (output, _) = verus_tools_with(
+        "verus-unread-proof",
+        "\n[[proofs]]\n\"manifest\" = \"crates/proof-sample/verus/Cargo.toml\"\n\
+         package = \"proof-sample-proof\"\nproduction = \"proof-sample\"\n\
+         source = \"crates/proof-sample/src/lib.rs\"\nfunctions = [\"proof_sample::larger\"]\n",
+    );
+    assert!(!output.status.success());
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("Write each [[proofs]] manifest in xtask/ci/verus.toml as manifest = \""),
+        "{stderr}"
+    );
 }
 
 #[test]
