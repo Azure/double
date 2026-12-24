@@ -79,10 +79,6 @@ syn = { version = "3.0.10", default-features = false, features = ["parsing"] }
 toml = { workspace = true }
 yaml-rust2 = { workspace = true }
 
-# Opens a page one folder at a time without following links, and replaces it in that folder.
-[target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["fs"] }
-
 [dev-dependencies]
 rustix = { workspace = true, features = ["process"] }
 
