@@ -67,6 +67,15 @@ impl Scratch {
         self.git(["add", path]);
     }
 
+    /// Copies this repository's client endpoint cases, so that `cargo xtask pages` can write
+    /// every page.
+    fn with_client_endpoint_cases(&self) {
+        let cases = "tests/acceptance/client-endpoints/cases.json";
+        let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(cases))
+            .expect("cases.json is readable");
+        self.write(cases, &text);
+    }
+
     fn xtask(&self, args: &[&str]) -> Output {
         self.command(env!("CARGO_BIN_EXE_xtask"))
             .args(args)
@@ -1174,4 +1183,134 @@ fn a_package_file_that_does_not_parse_is_reported() {
             "package-lock.json",
         ]
     );
+}
+
+/// A YAML file with one operation.
+const WIDGETS_YAML: &str = "\
+operations:
+  reads:
+    heading: Route
+    items:
+      - method: GET
+        path: /widgets
+        summary: Lists the widgets.
+        behavior: Returns every widget.
+";
+
+/// The page that holds the table of `WIDGETS_YAML`.
+const WIDGETS_PAGE: &str = "# Widgets\n\n<!-- table:reads:start -->\n<!-- table:reads:end -->\n";
+
+#[test]
+fn a_tables_yaml_file_follows_the_wording_and_link_rules() {
+    let scratch = Scratch::new("operations-page-rules");
+    scratch.with_client_endpoint_cases();
+    scratch.stage(
+        "docs/services/widgets/operations.yaml",
+        &WIDGETS_YAML.replace(
+            "behavior: Returns every widget.",
+            "behavior: Returns every widget yet, as [the guide](missing.md) says.",
+        ),
+    );
+    scratch.write("docs/services/widgets/operations.md", WIDGETS_PAGE);
+    let written = scratch.xtask(&["pages", "."]);
+    assert_eq!(written.status.code(), Some(0), "{}", text(&written));
+    scratch.git(["add", "docs/services/widgets/operations.md"]);
+
+    let checked = scratch.xtask(&["lint-content"]);
+
+    let output = text(&checked);
+    assert_eq!(checked.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(
+            "error: docs/services/widgets/operations.yaml:8: \"yet\" dates the statement."
+        ),
+        "{output}"
+    );
+    assert!(
+        output.lines().any(|line| line
+            .starts_with("error: docs/services/widgets/operations.yaml:8:")
+            && line.contains("missing.md")),
+        "{output}"
+    );
+}
+
+#[test]
+fn a_table_that_differs_from_its_yaml_file_fails_with_the_command_that_writes_it() {
+    let scratch = Scratch::new("operations-page");
+    scratch.with_client_endpoint_cases();
+    scratch.stage("docs/services/widgets/operations.yaml", WIDGETS_YAML);
+    scratch.write("docs/services/widgets/operations.md", WIDGETS_PAGE);
+    let written = scratch.xtask(&["pages", "."]);
+    assert_eq!(written.status.code(), Some(0), "{}", text(&written));
+    scratch.git(["add", "docs/services/widgets/operations.md"]);
+    let read = || {
+        fs::read_to_string(scratch.dir.join("docs/services/widgets/operations.md"))
+            .expect("the page is there")
+    };
+
+    let current = scratch.xtask(&["lint-content"]);
+    assert_eq!(current.status.code(), Some(0), "{}", text(&current));
+
+    scratch.write(
+        "docs/services/widgets/operations.md",
+        &read().replace("Lists the widgets.", "Lists every widget."),
+    );
+    let message = "The tables differ from what docs/services/widgets/operations.yaml gives. Make the change in docs/services/widgets/operations.yaml and run `cargo xtask pages`.";
+    let stale = scratch.xtask(&["lint-content"]);
+    let output = text(&stale);
+    assert_eq!(stale.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&format!(
+            "error: docs/services/widgets/operations.md:1: {message}"
+        )),
+        "{output}"
+    );
+    let checked = scratch.xtask(&["pages", "--check", "."]);
+    let output = text(&checked);
+    assert_eq!(checked.status.code(), Some(1), "{output}");
+    assert!(output.contains(message), "{output}");
+    let rewritten = scratch.xtask(&["pages", "."]);
+    assert!(
+        text(&rewritten).contains("Wrote docs/services/widgets/operations.md."),
+        "{}",
+        text(&rewritten)
+    );
+    let current = scratch.xtask(&["pages", "--check", "."]);
+    let output = text(&current);
+    assert_eq!(current.status.code(), Some(0), "{output}");
+    assert!(
+        output.contains("The generated pages are current."),
+        "{output}"
+    );
+
+    scratch.write(
+        "docs/services/widgets/operations.yaml",
+        &WIDGETS_YAML.replace("        summary: Lists the widgets.\n", ""),
+    );
+    let broken = scratch.xtask(&["lint-content"]);
+    let output = text(&broken);
+    assert_eq!(broken.status.code(), Some(1), "{output}");
+    let problem = "docs/services/widgets/operations.yaml:5: the row has no `summary`. Fix it and run `cargo xtask pages`.";
+    assert!(output.contains(&format!("error: {problem}")), "{output}");
+    let written = read();
+    for args in [&["pages", "--check", "."][..], &["pages", "."][..]] {
+        let refused = scratch.xtask(args);
+        let output = text(&refused);
+        assert_eq!(refused.status.code(), Some(1), "{args:?}: {output}");
+        assert!(output.contains(problem), "{args:?}: {output}");
+        assert_eq!(read(), written, "{args:?}");
+    }
+
+    scratch.git(["rm", "-f", "-q", "docs/services/widgets/operations.yaml"]);
+    let orphan = "The page has table markers but docs/services/widgets/operations.yaml doesn't exist. Restore the file or remove the markers.";
+    for args in [
+        &["lint-content"][..],
+        &["pages", "--check", "."][..],
+        &["pages", "."][..],
+    ] {
+        let refused = scratch.xtask(args);
+        let output = text(&refused);
+        assert_eq!(refused.status.code(), Some(1), "{args:?}: {output}");
+        assert!(output.contains(orphan), "{args:?}: {output}");
+    }
 }

@@ -27,6 +27,7 @@ const DESIGN: &str = "The design tables give each decision and its explanation i
 const INSTRUCTIONS: &str =
     "The tables give agents and factory contributors each rule in full inside its cell.";
 const GUIDE: &str = "The guide's tables hold explanations that need sections of their own.";
+const PATH: &str = "A route's method and path, which its cell shows whole, are over the limit.";
 
 /// Each page that may have cells over the limit, how many at most, and why it keeps them.
 const LONG: &[(&str, usize, &str)] = &[
@@ -102,7 +103,7 @@ const LONG: &[(&str, usize, &str)] = &[
     ("docs/services/azure-devops/evidence.md", 11, SERVICE),
     ("docs/services/azure-devops/extensions.md", 1, SERVICE),
     ("docs/services/azure-devops/git.md", 15, SERVICE),
-    ("docs/services/azure-devops/operations.md", 99, SERVICE),
+    ("docs/services/azure-devops/operations.md", 1, PATH),
     ("docs/services/entra/README.md", 27, SERVICE),
     ("docs/services/graph/README.md", 27, SERVICE),
     ("docs/services/graph/routes.md", 12, SERVICE),

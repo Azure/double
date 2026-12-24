@@ -67,6 +67,8 @@ flate2 = { workspace = true }
 proc-macro2 = { version = "1.0.107", default-features = false, features = ["span-locations"] }
 # The package registry rule parses NuGet configuration, and finds a lockfile source's line from its raw JSON.
 roxmltree = { workspace = true }
+# Reads each entry of a page's YAML file into the type that is its schema.
+serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.11.3"
 # Decodes Rust string literals without a separate lexer or a new package; serde_derive uses it.

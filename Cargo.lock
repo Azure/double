@@ -203,6 +203,7 @@ dependencies = [
  "serde",
  "serde_json",
  "time",
+ "yaml-rust2",
  "zip",
 ]
 
@@ -2427,6 +2428,7 @@ dependencies = [
  "regex",
  "roxmltree",
  "rustix",
+ "serde",
  "serde_json",
  "sha2",
  "syn 3.0.10",
