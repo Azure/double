@@ -627,6 +627,19 @@ describe("generating the files", () => {
     assert.equal(catalog.entries.filter((entry) => entry.state === "emulated").length, 5);
   });
 
+  test("a suite in a folder of the service's folder adds its scenarios and clients", async (t) => {
+    const root = await repo(t);
+    const nested = join(root, "tests/acceptance/fictional/more");
+    await mkdir(nested);
+    await writeFile(join(nested, "suite.toml"), 'required = ["read-things", "list-things"]\n\n[[client]]\n[client.versions]\n"Fictional.More" = "4.0.0"\n');
+    const out = join(root, "out");
+    await generate({ root, surfaces: join(root, "surfaces.json"), out });
+    const catalog = JSON.parse(await readFile(join(out, "all.json"), "utf8")).records.fictional;
+    assert.equal(catalog.acceptance.requiredScenarios, 4);
+    assert.deepEqual(catalog.acceptance.clients, ["Fictional.Sdk 2.0.0", "Fictional.Other 3.0.0", "Fictional.More 4.0.0"]);
+    assert.deepEqual(catalog.generatedFrom.slice(1), ["tests/acceptance/fictional/suite.toml", "tests/acceptance/fictional/more/suite.toml"]);
+  });
+
   test("a service with only a folder guide contributes its coverage", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "catalog-guide-"));
     t.after(() => rm(root, { recursive: true, force: true }));

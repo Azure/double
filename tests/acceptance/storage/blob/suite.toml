@@ -1,0 +1,36 @@
+name = "blob-storage"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["127.0.0.1", "localhost"]
+required = [
+    "arm-create-storage-account",
+    "arm-list-storage-account-keys",
+    "container-create",
+    "container-list-finds-created",
+    "container-delete",
+    "container-create-already-exists",
+    "container-create-invalid-name",
+    "blob-upload-download-round-trip",
+    "blob-get-properties",
+    "blob-upload-without-overwrite-conflicts",
+    "blob-upload-with-overwrite",
+    "blob-list-by-prefix",
+    "blob-delete-then-missing",
+    "container-not-found",
+    "wrong-key-refused",
+    "common-shared-key-blob-flow",
+]
+
+[product]
+ready = 7407
+args = ["start", "--blob-port", "7407", "--output", "json"]
+
+[[client]]
+name = "dotnet-blob"
+image = "localhost/storage-blob-client"
+results = "/tmp/results-blob.json"
+args = ["--results", "/tmp/results-blob.json"]
+env = { BLOB_ENDPOINT = "http://127.0.0.1:7407/blobacceptance" }
+versions = { "Azure.ResourceManager.Storage" = "1.9.0", "Azure.Storage.Blobs" = "12.30.2", "Azure.Storage.Common" = "12.29.1" }
+version_command = ["dotnet", "/acceptance/BlobAcceptance.dll", "--versions"]
