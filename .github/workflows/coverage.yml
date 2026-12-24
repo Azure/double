@@ -1,0 +1,62 @@
+name: Coverage
+
+# Measures the line coverage that the tests of the crates under crates/ reach, and sends it to
+# Coveralls. It leaves out the factory, the samples, and xtask, which aren't part of Azure Double.
+# The coverage number never fails a pull request. A failing test or a failed upload does.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  coverage:
+    name: Measure Test Coverage
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check Out the Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Coverage Tool
+        run: |
+          rustup component add llvm-tools-preview
+          cargo install --locked cargo-llvm-cov --version 0.9.4
+
+      - name: Measure Coverage
+        run: cargo llvm-cov --package 'azure-double*' --locked --lcov --output-path target/lcov.info
+
+      - name: Upload the Coverage Report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: target/lcov.info
+
+      - name: Summarize the Coverage
+        run: >-
+          awk -F: '/^LF:/{f+=$2} /^LH:/{h+=$2} END {printf "Line coverage is %.1f%%, %d of %d lines.\n", 100*h/f, h, f}' target/lcov.info >> "$GITHUB_STEP_SUMMARY"
+
+      # The reporter receives the job token, so this pins its bytes and not only its version.
+      - name: Install the Coveralls Reporter
+        run: |
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            --output "$RUNNER_TEMP/coveralls" \
+            https://github.com/coverallsapp/coverage-reporter/releases/download/v0.6.22/coveralls-linux-x86_64
+          echo "34fcaf347627307e505ec207acd617c3bfc6c3e2684b22e760be29eb339c36d5  $RUNNER_TEMP/coveralls" | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/coveralls"
+
+      - name: Send the Report to Coveralls
+        env:
+          COVERALLS_REPO_TOKEN: ${{ github.token }}
+          # Tells Coveralls that the token is a GitHub one, as its action does.
+          COVERALLS_SOURCE_HEADER: github-action
+        run: '"$RUNNER_TEMP/coveralls" report --format lcov target/lcov.info'

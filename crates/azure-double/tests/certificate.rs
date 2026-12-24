@@ -1248,7 +1248,8 @@ fn trust_untrust_and_trust_again_with_a_browser_profile() {
 /// variables the command reads set only as `variables` says.
 #[cfg(target_os = "linux")]
 fn in_shell(command: &str, state_home: &Path) -> Output {
-    let mut shell = Command::new("sh");
+    // Bash, because the function's name has a hyphen, which some shells that are `sh` refuse.
+    let mut shell = Command::new("bash");
     shell
         .args([
             "-c",
