@@ -1503,3 +1503,142 @@ fn the_cloud_name_rule_reads_each_file_an_unsettled_path_may_name() {
         assert!(output.contains(&cloud_finding(file)), "{file}: {output}");
     }
 }
+
+/// An inline module's `path` attribute names the folder of the modules declared inside it, so the
+/// production `product` module loads `wrapper/shared.rs`, the file the test-only `wrapper` module
+/// loads too, and the rule reads it.
+#[test]
+fn the_cloud_name_rule_reads_a_file_an_inline_module_path_loads() {
+    let scratch = Scratch::new("cloud-inline-path");
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[cfg(test)]\nmod wrapper {\n    mod shared;\n}\n\
+         #[cfg(not(test))]\n#[path = \"wrapper\"]\nmod product {\n    mod shared;\n}\n",
+    );
+    scratch.stage("crates/a/src/wrapper/shared.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&cloud_finding("crates/a/src/wrapper/shared.rs")),
+        "{output}"
+    );
+}
+
+/// In a module file that isn't a crate root or `mod.rs`, an inline module's `path` attribute is
+/// still relative to the file's own folder, so `outer.rs`'s production `product` module loads
+/// `wrapper/shared.rs`, not `outer/wrapper/shared.rs`, and the rule reads it although a test-only
+/// declaration also names it.
+#[test]
+fn the_cloud_name_rule_reads_a_file_an_inline_module_path_loads_from_a_module_file() {
+    let scratch = Scratch::new("cloud-inline-path-module");
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "mod outer;\n#[cfg(test)]\n#[path = \"wrapper/shared.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage(
+        "crates/a/src/outer.rs",
+        "#[path = \"wrapper\"]\nmod product {\n    mod shared;\n}\n",
+    );
+    scratch.stage("crates/a/src/wrapper/shared.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&cloud_finding("crates/a/src/wrapper/shared.rs")),
+        "{output}"
+    );
+}
+
+/// An inline module's `path` that only some builds apply leaves the folder of the modules inside
+/// it unsettled, so the rule reads each file they may load, even one that a test-only module also
+/// loads.
+#[test]
+fn the_cloud_name_rule_reads_each_file_an_unsettled_inline_module_path_may_load() {
+    let scratch = Scratch::new("cloud-inline-unsettled-path");
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[cfg(test)]\nmod wrapper {\n    mod shared;\n}\n\
+         #[cfg_attr(feature = \"live\", path = \"wrapper\")]\nmod product {\n    mod shared;\n}\n",
+    );
+    scratch.stage("crates/a/src/wrapper/shared.rs", PUBLIC_HOST);
+    scratch.stage("crates/a/src/product/shared.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for file in [
+        "crates/a/src/wrapper/shared.rs",
+        "crates/a/src/product/shared.rs",
+    ] {
+        assert!(output.contains(&cloud_finding(file)), "{file}: {output}");
+    }
+}
+
+/// Cargo builds each binary root in production, whether it finds the root in `src/bin` or the
+/// manifest names it, so the rule reads the root even when a test module loads it too.
+#[test]
+fn the_cloud_name_rule_reads_a_binary_root_that_a_test_module_loads() {
+    let scratch = Scratch::new("cloud-binary-root");
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[cfg(test)]\n#[path = \"bin/tool.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage(
+        "crates/a/src/bin/tool.rs",
+        &format!("{PUBLIC_HOST}fn main() {{}}\n"),
+    );
+    scratch.stage(
+        "crates/b/Cargo.toml",
+        "[package]\nname = \"b\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+         [[bin]]\nname = \"run\"\npath = \"src/tools/run.rs\"\n",
+    );
+    scratch.stage(
+        "crates/b/src/lib.rs",
+        "#[cfg(test)]\n#[path = \"tools/run.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage(
+        "crates/b/src/tools/run.rs",
+        &format!("{PUBLIC_HOST}fn main() {{}}\n"),
+    );
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for file in ["crates/a/src/bin/tool.rs", "crates/b/src/tools/run.rs"] {
+        assert!(output.contains(&cloud_finding(file)), "{file}: {output}");
+    }
+}
+
+/// A binary root declares its modules in its own folder, as a library root does, so a module that
+/// the binary compiles is read even when a test module loads its file too.
+#[test]
+fn the_cloud_name_rule_reads_a_module_that_a_binary_root_declares() {
+    let scratch = Scratch::new("cloud-binary-module");
+    scratch.stage(
+        "crates/a/Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+         [[bin]]\nname = \"run\"\npath = \"src/tools/run.rs\"\n",
+    );
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[cfg(test)]\n#[path = \"tools/helper.rs\"]\nmod helper;\n",
+    );
+    scratch.stage("crates/a/src/tools/run.rs", "mod helper;\n\nfn main() {}\n");
+    scratch.stage("crates/a/src/tools/helper.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&cloud_finding("crates/a/src/tools/helper.rs")),
+        "{output}"
+    );
+}
