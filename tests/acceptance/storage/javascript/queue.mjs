@@ -4,7 +4,7 @@
 import assert from "node:assert";
 import { setTimeout } from "node:timers/promises";
 import { AnonymousCredential } from "@azure/storage-queue";
-import { queueService, refusal, uniqueName, withQueue } from "./fixture.mjs";
+import { assertNoCredential, queueService, refusal, uniqueName, withQueue } from "./fixture.mjs";
 
 const sameRequestId = (result) =>
   assert.equal(result._response.request.headers.get("x-ms-client-request-id"), result.clientRequestId);
@@ -168,7 +168,15 @@ export const tests = {
 
   "queue-wrong-account-name-refused": () => assertQueueRefused({ name: "invalid" }),
 
-  "queue-anonymous-refused": () => assertQueueRefused({ credential: new AnonymousCredential() }),
+  "queue-anonymous-refused": () =>
+    withQueue(async (queueClient) => {
+      const service = await queueService({ credential: new AnonymousCredential() });
+      const queue = service.getQueueClient(queueClient.name);
+      await assertNoCredential(() => service.getQueueClient(uniqueName("queue-with-dash")).create());
+      await assertNoCredential(() => queue.getProperties());
+      await assertNoCredential(() => queue.sendMessage("Hello World"));
+      await assertNoCredential(() => queue.peekMessages());
+    }),
 
   "queue-shared-key-accepted": async () => {
     const service = await queueService();

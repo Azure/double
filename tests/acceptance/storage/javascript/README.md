@@ -5,7 +5,8 @@ This suite ports tests of [Azurite](https://github.com/Azure/Azurite/tree/b84d40
 ## Differences from Azurite
 
 - In a run against Azure Double, each test uses a storage account that it creates [through Resource Manager](../../../../docs/services/storage/README.md#storage-accounts). Azurite's tests use its development account.
-- A test that expects a refusal requires a status from the service, so a request that gets no answer fails. Azurite accepts any error. The authentication tests require `403`, and the missing-blob test requires `404`.
+- A test that expects a refusal requires a status from the service, so a request that gets no answer fails. Azurite accepts any error. The tests with a wrong key or account name require `403`, the tests without a credential require `401` with `NoAuthenticationInformation`, and the missing-blob test requires `404`.
+- `blob-anonymous-refused` and `queue-anonymous-refused` also read from a container or queue that exists. Azurite's tests only create one.
 - `blockblob-upload-string` also requires the upload and the download to return `version` `2026-10-06`, the service version that the library sends.
 - The listing tests compare container and blob names exactly. Azurite's `indexOf` checks pass when the name is absent.
 

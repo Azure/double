@@ -162,3 +162,11 @@ export async function refusal(operation) {
   }
   assert.fail("The service accepted the request.");
 }
+
+// The service refuses a request that has no Authorization header. The clients set `error.code` only
+// from a response body, and the answer to a HEAD request has none.
+export async function assertNoCredential(operation) {
+  const error = await refusal(operation);
+  assert.strictEqual(error.statusCode, 401);
+  assert.strictEqual(error.response.headers.get("x-ms-error-code"), "NoAuthenticationInformation");
+}
