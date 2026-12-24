@@ -1,5 +1,5 @@
 //! The responses the authority writes: protocol errors, JSON and HTML bodies, the local sign-in
-//! form, and the authorization response that carries a code.
+//! form, and the authorization responses that carry a code or a refusal.
 
 use std::collections::HashMap;
 
@@ -118,33 +118,74 @@ pub(super) fn code_response(
     code: &str,
     client_info: Option<&str>,
 ) -> Result<Response, String> {
+    authorization_response(
+        query,
+        callback,
+        &[
+            ("code", Some(code)),
+            ("state", query.get("state").map(String::as_str)),
+            ("client_info", client_info),
+        ],
+    )
+}
+
+/// Refuses an authorization request through its registered redirect URI, so the application
+/// reads `error`, `error_description` and the request's `state`.
+///
+/// RFC 6749 section 4.1.2.1 informs the client through the redirection URI once that URI and the
+/// client are valid. OAuth 2.0 Multiple Response Types section 2.2 returns errors in the response
+/// mode a success would use, and the authority answers a response mode it doesn't implement in
+/// `query`, the default section 2.1 gives the `code` response type. The "Error response" section
+/// of Microsoft Learn's authorization code flow
+/// (<https://learn.microsoft.com/entra/identity-platform/v2-oauth2-auth-code-flow#error-response>)
+/// sends authorization errors to the `redirect_uri`.
+pub(super) fn error_response(
+    query: &HashMap<String, String>,
+    code: &str,
+    message: &str,
+) -> Result<Response, String> {
+    authorization_response(
+        query,
+        value(query, "redirect_uri"),
+        &[
+            ("error", Some(code)),
+            ("error_description", Some(message)),
+            ("state", query.get("state").map(String::as_str)),
+        ],
+    )
+}
+
+/// The authorization response that returns `fields` to `callback`: an auto-submitting form that
+/// posts them, as OAuth 2.0 Form Post Response Mode section 2 defines, for `form_post`, and
+/// otherwise a redirect that adds them to the callback's query.
+fn authorization_response(
+    query: &HashMap<String, String>,
+    callback: &str,
+    fields: &[(&str, Option<&str>)],
+) -> Result<Response, String> {
+    let fields = fields
+        .iter()
+        .filter_map(|&(name, value)| Some((name, value?)));
     if value(query, "response_mode") == "form_post" {
-        let hidden = |name: &str, value: &str| {
-            format!(
-                "<input type=\"hidden\" name=\"{name}\" value=\"{}\">",
-                html(value)
-            )
-        };
-        let mut fields = hidden("code", code);
-        if let Some(state) = query.get("state") {
-            fields.push_str(&hidden("state", state));
-        }
-        if let Some(info) = client_info {
-            fields.push_str(&hidden("client_info", info));
-        }
+        let inputs: Vec<String> = fields
+            .map(|(name, value)| {
+                format!(
+                    "<input type=\"hidden\" name=\"{name}\" value=\"{}\">",
+                    html(value)
+                )
+            })
+            .collect();
         Ok(html_response(format!(
-            "<!doctype html><html lang=\"en\"><title>Continue sign-in</title><form method=\"post\" action=\"{}\">{fields}<button id=\"continue\" type=\"submit\">Continue</button></form><script>document.forms[0].submit()</script></html>",
-            html(callback)
+            "<!doctype html><html lang=\"en\"><title>Continue sign-in</title><form method=\"post\" action=\"{}\">{}<button id=\"continue\" type=\"submit\">Continue</button></form><script>document.forms[0].submit()</script></html>",
+            html(callback),
+            inputs.concat()
         )))
     } else {
-        let mut location = append(callback, "code", code);
-        if let Some(state) = query.get("state") {
-            location = append(&location, "state", state);
-        }
-        if let Some(info) = client_info {
-            location = append(&location, "client_info", info);
-        }
-        redirect(&location)
+        redirect(
+            &fields.fold(callback.to_owned(), |location, (name, value)| {
+                append(&location, name, value)
+            }),
+        )
     }
 }
 

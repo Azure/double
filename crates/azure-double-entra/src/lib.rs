@@ -47,7 +47,7 @@ pub use directory::{DirectoryRead, KeyCredential, TenantRead};
 use issuance::v2_issuer;
 pub use issuance::{AppTokenIssuer, AppTokenRequest, IssueError, TokenResponse};
 use protocol::form;
-use respond::{append, code_response, error, json_response, redirect, timestamp};
+use respond::{append, code_response, error, error_response, json_response, redirect, timestamp};
 use scopes::consented;
 use signing::SigningKey;
 use spare::Spare;
@@ -222,7 +222,7 @@ impl<D: DirectoryRead> Entra<D> {
             ));
         };
         if let Some(refused) = refused_request(call, tenant.graph(), app.graph(), &query, now) {
-            return Ok(refused);
+            return refused;
         }
         let tenant_id = text(tenant.graph(), "id");
         let (user, account) = if call.request.method() == Method::POST {
@@ -268,11 +268,11 @@ impl<D: DirectoryRead> Entra<D> {
             value(query, "scope"),
             call.origins.cloud(),
         ) {
-            return Ok(error(
+            return error_response(
+                query,
                 "unsupported_operation",
                 "The delegated grant is not imported. Import consent for this resource.",
-                now,
-            ));
+            );
         }
         let grant = Grant {
             tenant: text(tenant.graph(), "id").to_owned(),
@@ -473,15 +473,15 @@ fn registered(app: &serde_json::Map<String, Value>, uri: &str) -> bool {
     })
 }
 
-/// Refuses an authorization request whose redirect URI `app` doesn't register, or whose flow the
-/// authority doesn't implement.
+/// Refuses an authorization request whose redirect URI `app` doesn't register, on the authority's
+/// own origin, or whose flow the authority doesn't implement, through the registered redirect URI.
 fn refused_request(
     call: &Call<'_>,
     tenant: &serde_json::Map<String, Value>,
     app: &serde_json::Map<String, Value>,
     query: &HashMap<String, String>,
     now: u64,
-) -> Option<Response> {
+) -> Option<Result<Response, String>> {
     if !registered(app, value(query, "redirect_uri")) {
         let message = "The redirect URI is not registered.";
         if call.request.method() == Method::GET
@@ -491,9 +491,9 @@ fn refused_request(
                 .get("sec-fetch-dest")
                 .is_some_and(|v| v == "document")
         {
-            return Some(pages::redirect_error(app, tenant, message));
+            return Some(Ok(pages::redirect_error(app, tenant, message)));
         }
-        return Some(error("invalid_request", message, now));
+        return Some(Ok(error("invalid_request", message, now)));
     }
     (value(query, "response_type") != "code"
         || !matches!(value(query, "response_mode"), "" | "query" | "form_post")
@@ -501,10 +501,10 @@ fn refused_request(
         || value(query, "code_challenge").is_empty()
         || unsupported_claims(value(query, "claims")))
     .then(|| {
-        error(
+        error_response(
+            query,
             "unsupported_operation",
             "Use the code flow with S256 and query or form_post. The claims parameter may only declare client capabilities.",
-            now,
         )
     })
 }

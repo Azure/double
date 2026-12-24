@@ -115,6 +115,19 @@ When the application requests `client_info=1` at authorization and redemption, p
 
 The password form uses `#username`, `#password`, and `#submit` and preserves the authorization query. A form_post response has hidden `code` and `state` fields, plus `client_info` when requested, an automatic submit script, and a `#continue` button. State values survive percent decoding, including literal plus signs and spaces.
 
+#### Authorization errors
+
+Once the authority finds the application and an exact match for its `redirect_uri`, it returns a refused authorization request to that redirect URI, as [RFC 6749 section 4.1.2.1](https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2.1) defines and the authorization code flow's [error response](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow#error-response) shows. A query response redirects with `error`, `error_description`, and the request's `state` when it had one. A form_post response posts the same fields as hidden inputs, with the automatic submit script and `#continue` button of a code response, as the [form post response mode](https://openid.net/specs/oauth-v2-form-post-response-mode-1_0.html#FormPostResponseMode) defines. MSAL for Python 1.40.0's `acquire_token_by_auth_code_flow` checks that `state` and returns that `error` and `error_description` to the application ([`obtain_token_by_auth_code_flow`](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/58efb896bd5d332d0afc5c74230a1682187a4087/msal/oauth2cli/oauth2.py#L609-L638)).
+
+The authority refuses these requests with `unsupported_operation`:
+
+- A `response_type` other than `code`, a `response_mode` other than `query` or `form_post`, a missing or non-S256 PKCE challenge, or a `claims` request other than a client capability declaration: "Use the code flow with S256 and query or form_post. The claims parameter may only declare client capabilities."
+- A sign-in whose scopes no imported delegated grant covers: "The delegated grant is not imported. Import consent for this resource."
+
+A refused response mode returns in `query`, the default that [OAuth 2.0 Multiple Response Types](https://openid.net/specs/oauth-v2-multiple-response-types-1_0.html#ResponseModes) gives the `code` response type. [OpenID Connect Core section 3.1.2.6](https://openid.net/specs/openid-connect-core-1_0.html#AuthError) answers an unsupported response mode with HTTP 400 and no error parameters instead.
+
+An unregistered application, a missing or unregistered `redirect_uri`, and a refused password or guest sign-in answer on the authority's own origin and never redirect.
+
 If the browser shows **Can't continue** before account selection, compare the application's `redirect_uri` with its imported `web.redirectUris`, `spa.redirectUris`, or `publicClient.redirectUris`. Use an exact match and start sign-in again from the application. The local authority never redirects the browser to an unregistered address.
 
 ![Local redirect URI error for a fictional application and tenant](images/redirect-error.png)
@@ -193,14 +206,16 @@ The Rust fixtures exercise local endpoints. Separate browser runs use [Microsoft
 | [Guest selection](https://learn.microsoft.com/en-us/entra/external-id/user-properties) with the released clients | Selecting a guest signed in, and an observer verified the IDs and issuers. | passed | [Details](reference.yaml#L124) |
 | [Guest account picker](../../../crates/azure-double/tests/entra_tenancy.rs) | HTTP tests check the picker, `client_info` and the inviting tenant's claims. | tested | [Details](reference.yaml#L128) |
 | Unregistered redirect URI ([browser](../../../portal/tests/management/signin.test.mjs), [HTTP](../../../crates/azure-double/tests/entra_tenancy.rs)) | An unregistered `redirect_uri` gets HTTP 400 and never reaches the callback. | tested | [Details](reference.yaml#L132) |
-| [Instance discovery with released MSAL for Python 1.40.0](../../../tests/acceptance/entra/instance_discovery.py) | MSAL validated the authority through its discovery address. | passed | [Details](reference.yaml#L136) |
-| [Sign-in to Azure Double's own cloud with released MSAL for Python 1.40.0](../../../tests/acceptance/entra/own_cloud_sign_in.py) | MSAL signed in and refreshed under `--addressing named`. | passed | [Details](reference.yaml#L140) |
-| [v1.0 issuer and bare scope in both setups](../../../crates/azure-double/tests/addressing.rs) | HTTP tests check v1.0 tokens under the default cloud and Azure Double's own. | tested | [Details](reference.yaml#L144) |
-| [Azure CLI 2.94.1 with `AZURE_CORE_INSTANCE_DISCOVERY=false`](../../../crates/azure-double/tests/cloud_register.rs) | The Azure CLI signs in with instance discovery turned off. | test-setting | [Details](reference.yaml#L148) |
-| MSAL for Python 1.40.0 (documented options), Azure Identity, MSAL.NET 4.93.0 | Each needs code that turns off instance discovery. | gap | [Details](reference.yaml#L152) |
+| [Authorization errors](#authorization-errors) ([tenant](../../../crates/azure-double/tests/entra.rs), [aliases](../../../crates/azure-double/tests/entra_alias.rs)) | HTTP tests check that refusals reach registered callbacks only. | tested | [Details](reference.yaml#L136) |
+| [Authorization error with released MSAL for Python 1.40.0](../../../tests/acceptance/entra/authorize_error.py) | MSAL reads the callback error without requesting a token. | passed | [Details](reference.yaml#L140) |
+| [Instance discovery with released MSAL for Python 1.40.0](../../../tests/acceptance/entra/instance_discovery.py) | MSAL validated the authority through its discovery address. | passed | [Details](reference.yaml#L144) |
+| [Sign-in to Azure Double's own cloud with released MSAL for Python 1.40.0](../../../tests/acceptance/entra/own_cloud_sign_in.py) | MSAL signed in and refreshed under `--addressing named`. | passed | [Details](reference.yaml#L148) |
+| [v1.0 issuer and bare scope in both setups](../../../crates/azure-double/tests/addressing.rs) | HTTP tests check v1.0 tokens under the default cloud and Azure Double's own. | tested | [Details](reference.yaml#L152) |
+| [Azure CLI 2.94.1 with `AZURE_CORE_INSTANCE_DISCOVERY=false`](../../../crates/azure-double/tests/cloud_register.rs) | The Azure CLI signs in with instance discovery turned off. | test-setting | [Details](reference.yaml#L156) |
+| MSAL for Python 1.40.0 (documented options), Azure Identity, MSAL.NET 4.93.0 | Each needs code that turns off instance discovery. | gap | [Details](reference.yaml#L160) |
 <!-- table:local-coverage:end -->
 
-To run the instance discovery test, start an Azure Linux 4 container with only the loopback interface, `azure-double` on `PATH`, and the packages in [requirements.txt](../../../tests/acceptance/entra/requirements.txt) installed from your package index, then run `python3 tests/acceptance/entra/instance_discovery.py`. It starts Azure Double with an HTTPS authority and a generated tenant and secret, and prints no token. Run `python3 tests/acceptance/entra/own_cloud_sign_in.py` the same way for the sign-in to Azure Double's own cloud.
+To run the instance discovery test, start an Azure Linux 4 container with only the loopback interface, `azure-double` on `PATH`, and the packages in [requirements.txt](../../../tests/acceptance/entra/requirements.txt) installed from your package index, then run `python3 tests/acceptance/entra/instance_discovery.py`. It starts Azure Double with an HTTPS authority and a generated tenant and secret, and prints no token. Run `python3 tests/acceptance/entra/own_cloud_sign_in.py` the same way for the sign-in to Azure Double's own cloud, and `python3 tests/acceptance/entra/authorize_error.py` for the authorization error.
 
 The [certificate client cases](#certificate-client-credentials) check application sign-in separately from browser sign-in and authorization-code redemption.
 
@@ -221,12 +236,12 @@ These scenarios retain open validation. Their expected results are not replaced 
 <!-- table:not-implemented:start -->
 | Scenario | Summary | Status | Details |
 | --- | --- | --- | --- |
-| `common-and-organizations-issuer-validation` | Member sign-in through the released clients hasn't run in the acceptance suite. | open | [Details](reference.yaml#L160) |
-| `native-client-certificate-compatibility` | Certificate authentication on refresh and RS256 acceptance are open. | open | [Details](reference.yaml#L164) |
-| `refresh-id-token-format` | The refresh response and ID-token documentation conflict. | open | [Details](reference.yaml#L168) |
-| `unknown-signing-key-refresh` | Recovery from an unknown signing key, and the rollover control, are open. | open | [Details](reference.yaml#L172) |
+| `common-and-organizations-issuer-validation` | Member sign-in through the released clients hasn't run in the acceptance suite. | open | [Details](reference.yaml#L168) |
+| `native-client-certificate-compatibility` | Certificate authentication on refresh and RS256 acceptance are open. | open | [Details](reference.yaml#L172) |
+| `refresh-id-token-format` | The refresh response and ID-token documentation conflict. | open | [Details](reference.yaml#L176) |
+| `unknown-signing-key-refresh` | Recovery from an unknown signing key, and the rollover control, are open. | open | [Details](reference.yaml#L180) |
 <!-- table:not-implemented:end -->
 
-The shared directory has no `signInSessionsValidFromDateTime`, `wids`, or directory-role source, so refresh revocation through that timestamp is unsupported. The directory imports and checks an application's `federatedIdentityCredentials`, but the token endpoint doesn't accept a federated client assertion. Logout ends a browser session; it does not revoke refresh tokens. A `claims` parameter that only declares client capabilities, `{"access_token":{"xms_cc":{"values":[...]}}}`, is accepted on authorize and token requests, as the [claims challenge guide](https://learn.microsoft.com/en-us/entra/identity-platform/claims-challenge#client-capabilities) describes. MSAL sends that object whenever an application sets client capabilities, and Azure.Identity sets `CP1` when a caller enables continuous access evaluation. The authority doesn't issue the `xms_cc` optional claim or continuous access evaluation tokens, so the tokens are the same as without the declaration. Any other `claims` request, including a claims challenge, returns an explicit unsupported-operation error. The shared directory holds no personal Microsoft accounts, so `consumers` returns an unsupported-operation error. The v1.0 tenant-independent metadata, keys, and endpoints are also unsupported.
+The shared directory has no `signInSessionsValidFromDateTime`, `wids`, or directory-role source, so refresh revocation through that timestamp is unsupported. The directory imports and checks an application's `federatedIdentityCredentials`, but the token endpoint doesn't accept a federated client assertion. Logout ends a browser session; it does not revoke refresh tokens. A `claims` parameter that only declares client capabilities, `{"access_token":{"xms_cc":{"values":[...]}}}`, is accepted on authorize and token requests, as the [claims challenge guide](https://learn.microsoft.com/en-us/entra/identity-platform/claims-challenge#client-capabilities) describes. MSAL sends that object whenever an application sets client capabilities, and Azure.Identity sets `CP1` when a caller enables continuous access evaluation. The authority doesn't issue the `xms_cc` optional claim or continuous access evaluation tokens, so the tokens are the same as without the declaration. Any other `claims` request, including a claims challenge, returns an explicit unsupported-operation error to the application's callback. The shared directory holds no personal Microsoft accounts, so `consumers` returns an unsupported-operation error. The v1.0 tenant-independent metadata, keys, and endpoints are also unsupported.
 
 See [Manage Azure Double](../../management.md) to change or remove imported test state.
