@@ -20,7 +20,7 @@ The workflow can only read the repository contents. Each action it uses is pinne
 
 [Dependabot](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference) checks weekly for new versions of the workflow's actions and of the crates the workspace depends on, as set in [.github/dependabot.yml](../.github/dependabot.yml). It proposes a version update only after that version has been public for 7 days, which gives others time to find and report a compromised release. Security updates don't wait. Action updates arrive together in one pull request, and each crate update arrives in its own. Action updates keep each action pinned to a full commit SHA with the version tag in a comment, as GitHub's [supported ecosystems page](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#github-actions) describes.
 
-The acceptance suite jobs run [cargo xtask acceptance-suite](xtask.md#cargo-xtask-acceptance-suite) for the `graph`, `graph/python`, and `key-vault` suites under [tests/acceptance](../tests/acceptance), on the Ubuntu host with Podman. Each builds the executable and the suite's images from the checkout and runs the suite and its control run.
+The acceptance suite jobs run [cargo xtask acceptance-suite](xtask.md#cargo-xtask-acceptance-suite) for the `graph`, `graph/python`, `key-vault`, and `storage` suites under [tests/acceptance](../tests/acceptance), on the Ubuntu host with Podman. Each builds the executable and the suite's images from the checkout and runs the suite and its control run.
 
 ## State store proof
 

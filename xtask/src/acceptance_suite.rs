@@ -102,6 +102,16 @@ const SUITES: &[Suite] = &[
         ],
         input: None,
     },
+    Suite {
+        name: "storage",
+        product: "storage/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/storage-client",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+    },
 ];
 
 struct Options {
