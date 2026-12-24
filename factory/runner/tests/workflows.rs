@@ -146,6 +146,64 @@ fn service_build_validates() {
     );
 }
 
+/// Publication needs more than 5 units, which is where a real run was cut off. A dispatch
+/// stand-in finishes only when the shipped work order reserves the 6 it charges, and a run
+/// with less than that reservation left blocks before it dispatches anything.
+#[cfg(unix)]
+#[test]
+fn service_build_publication_has_enough_spending() {
+    // Each run has 1000 units. `left` is how many remain when publication starts.
+    for (test, left) in [("publish-funded", 15), ("publish-short", 14)] {
+        let walk = Walk::budgeted("service-build", test, &[], SERVICE_INPUTS, Some("1000"));
+        let mut outputs = agent_outputs();
+        let (docs, output) = outputs.pop().unwrap();
+        walk.dispatches(&outputs);
+        assert_eq!(walk.next()["step"], docs);
+        walk.pass(docs, &output);
+        let file = walk.root.join("docs-output.json");
+        fs::write(&file, output.to_string()).unwrap();
+        walk.ok(
+            "submit",
+            &[
+                "--step",
+                docs,
+                "--output",
+                file.to_str().unwrap(),
+                "--spent",
+                &(1000 - left).to_string(),
+            ],
+        );
+        walk.pass("publish-results", &json!({ "published": true }));
+        let dispatched = walk.root.join("dispatched");
+        let stand_in = walk.root.join("publisher.sh");
+        fs::write(
+            &stand_in,
+            format!(
+                r#"touch '{}'
+reserved=$(sed -n 's/.*"reserved": *\([0-9]*\).*/\1/p' "$1")
+output=$(sed -n 's/.*"output": *"\(.*\)".*/\1/p' "$1")
+echo '{{"started": true}}'
+if [ "$reserved" -lt 6 ]; then echo "{{\"spent\": $reserved}}"; exit 1; fi
+printf '{{"published":true}}' > "$output"
+echo '{{"spent": 6}}'
+"#,
+                dispatched.display()
+            ),
+        )
+        .unwrap();
+        walk.invoke("run", &["--", "sh", stand_in.to_str().unwrap()]);
+        let status = walk.status();
+        if left == 15 {
+            assert_eq!(status["status"], "complete", "{status}");
+            assert_eq!(status["budget"]["spent"], 1000 - left + 6);
+        } else {
+            assert!(!dispatched.exists(), "publication was dispatched: {status}");
+            assert_eq!(status["blocked"]["step"], "publish-results", "{status}");
+            assert_eq!(status["budget"]["spent"], 1000 - left);
+        }
+    }
+}
+
 /// A service build started without `--budget` is authorized 200 units, which is 2,000 AI
 /// credits, about $20, at copilot-dispatch's default of 10 AI credits per unit.
 #[test]
