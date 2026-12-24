@@ -56,9 +56,10 @@ const USAGE: &str = "\
 Usage: cargo xtask <task>
 
 Tasks:
-  acceptance-suite <suite> [--executable <file>]
+  acceptance-suite <suite> [--executable <file> | --azure <subscription>]
                  Build an acceptance suite's images with Podman and run the
-                 acceptance check and its control run on them
+                 acceptance check and its control run on them, or run the
+                 suite's client tests against Azure
   ai-scan        Run AI-Scan on every portal page in each theme; needs Node.js,
                  the portal's npm packages, and Microsoft Edge
   artifact-check Install the release in a clean Azure Linux 4 container with

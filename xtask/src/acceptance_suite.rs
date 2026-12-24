@@ -6,6 +6,9 @@
 //! tests. The product is a static Linux build, which runs in every suite's product image. The
 //! report is in `target/acceptance-suite/<suite>`, with a `/` in the suite's name written as `-`,
 //! and each run builds in its own directory there.
+//!
+//! With `--azure`, the task runs the suite's client tests against Azure instead, as [`azure`]
+//! describes, and writes `azure-report.json` there.
 
 use std::env;
 use std::error::Error;
@@ -16,7 +19,8 @@ use std::process::{self, Command, ExitCode, Stdio};
 
 use crate::{cargo, engine, package, succeeded, workspace_root};
 
-const USAGE: &str = "Usage: cargo xtask acceptance-suite <suite> [--executable <file>]";
+const USAGE: &str =
+    "Usage: cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription>]";
 const ENGINE: &str = "podman";
 /// The directory that holds every suite, relative to the workspace root.
 const ROOT: &str = "tests/acceptance";
@@ -52,6 +56,8 @@ struct Suite {
     product: &'static str,
     clients: &'static [Client],
     input: Option<Input>,
+    /// The assembly of the .NET test program that can also run against Azure, if the suite has one.
+    azure: Option<&'static str>,
 }
 
 const fn client(image: &'static str, containerfile: &'static str) -> Client {
@@ -70,6 +76,7 @@ const SUITES: &[Suite] = &[
         product: "graph/Product.Containerfile",
         clients: &[client("localhost/graph-client", "Client.Containerfile")],
         input: Some(Input::Certificates),
+        azure: None,
     },
     Suite {
         name: "graph/python",
@@ -79,12 +86,14 @@ const SUITES: &[Suite] = &[
             "Client.Containerfile",
         )],
         input: Some(Input::Certificates),
+        azure: None,
     },
     Suite {
         name: "key-vault",
         product: "key-vault/Product.Containerfile",
         clients: &[client("localhost/key-vault-client", "Client.Containerfile")],
         input: Some(Input::DotnetHarness),
+        azure: None,
     },
     Suite {
         name: "managed-identity",
@@ -101,6 +110,7 @@ const SUITES: &[Suite] = &[
             ),
         ],
         input: None,
+        azure: None,
     },
     Suite {
         name: "storage",
@@ -111,6 +121,7 @@ const SUITES: &[Suite] = &[
             from_product: true,
         }],
         input: None,
+        azure: Some("QueueAcceptance.dll"),
     },
     Suite {
         name: "storage/javascript",
@@ -121,6 +132,7 @@ const SUITES: &[Suite] = &[
             from_product: true,
         }],
         input: None,
+        azure: None,
     },
     Suite {
         name: "storage/blob",
@@ -131,44 +143,82 @@ const SUITES: &[Suite] = &[
             from_product: true,
         }],
         input: None,
+        azure: None,
     },
 ];
 
+/// What a run tests.
+#[derive(Debug, PartialEq, Eq)]
+enum Target {
+    /// The static executable this checkout builds.
+    Build,
+    /// A static Linux `azure-double` that is already built.
+    Executable(PathBuf),
+    /// Azure itself, in the subscription with this ID or name.
+    Azure {
+        subscription: String,
+        program: &'static str,
+    },
+}
+
 struct Options {
     suite: &'static Suite,
-    /// A static Linux `azure-double` to test instead of building one.
-    executable: Option<PathBuf>,
+    target: Target,
 }
 
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
     let mut args = args.into_iter();
     let names = || {
-        let names: Vec<_> = SUITES.iter().map(|suite| suite.name).collect();
-        format!("{USAGE}\nSuites: {}.", names.join(", "))
+        let names = |suites: &mut dyn Iterator<Item = &Suite>| {
+            suites
+                .map(|suite| suite.name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        format!(
+            "{USAGE}\nSuites: {}.\nSuites that run against Azure: {}.",
+            names(&mut SUITES.iter()),
+            names(&mut SUITES.iter().filter(|suite| suite.azure.is_some()))
+        )
     };
     let name = args.next().ok_or_else(names)?;
     let suite = SUITES
         .iter()
         .find(|suite| name == suite.name)
         .ok_or_else(names)?;
-    let mut executable = None;
-    while let Some(flag) = args.next() {
-        if flag != "--executable" || executable.is_some() {
-            return Err(names());
+    let target = match args.next() {
+        None => Target::Build,
+        Some(flag) => {
+            let value = args.next().ok_or_else(names)?;
+            match (flag.to_str(), suite.azure) {
+                (Some("--executable"), _) => Target::Executable(PathBuf::from(value)),
+                (Some("--azure"), Some(program)) => Target::Azure {
+                    subscription: value
+                        .into_string()
+                        .ok()
+                        .filter(|value| !value.is_empty() && !value.starts_with('-'))
+                        .ok_or_else(names)?,
+                    program,
+                },
+                _ => return Err(names()),
+            }
         }
-        executable = Some(PathBuf::from(args.next().ok_or_else(names)?));
+    };
+    if args.next().is_some() {
+        return Err(names());
     }
-    Ok(Options { suite, executable })
+    Ok(Options { suite, target })
 }
 
-/// Builds the suite's images and runs the acceptance check with its control run. Exits with the
-/// check's status.
+/// Builds the suite's images and runs the acceptance check with its control run, or runs the
+/// suite's client tests against Azure. Exits with the check's status.
 ///
 /// # Errors
 ///
-/// Returns an error when the arguments are invalid, or an input or image can't be built.
+/// Returns an error when the arguments are invalid, an input or image can't be built, or an Azure
+/// run can't create or delete its resources.
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, Box<dyn Error>> {
-    let Options { suite, executable } = parse(args)?;
+    let Options { suite, target } = parse(args)?;
     let root = workspace_root();
     let directory = suite_directory(root, suite);
     let work = directory.join(format!("run-{}", process::id()));
@@ -176,17 +226,27 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, Box<dyn
         fs::remove_dir_all(&work)?;
     }
     fs::create_dir_all(&work)?;
-    let report = directory.join("report.json");
+    let report = directory.join(match target {
+        Target::Azure { .. } => "azure-report.json",
+        Target::Build | Target::Executable(_) => "report.json",
+    });
     if report.exists() {
         fs::remove_file(&report)?;
     }
-    let executable = match executable {
-        Some(executable) => executable,
-        None => build_executable(root)?,
+    let status = match target {
+        Target::Build => build_executable(root)
+            .and_then(|executable| build_and_check(root, &work, suite, &executable, &report)),
+        Target::Executable(executable) => build_and_check(root, &work, suite, &executable, &report),
+        Target::Azure {
+            subscription,
+            program,
+        } => azure::run(root, &work, suite, program, &subscription, &report),
     };
-    let status = build_and_check(root, &work, suite, &executable, &report);
-    fs::remove_dir_all(&work)?;
-    status
+    let cleaned = fs::remove_dir_all(&work);
+    // The run's own error can name resources that are still in Azure, so it comes first.
+    let status = status?;
+    cleaned?;
+    Ok(status)
 }
 
 /// Where a suite's report goes. Each suite has its own directory, so a suite whose name starts
@@ -521,5 +581,6 @@ fn copy_tree(source: &Path, target: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+mod azure;
 #[cfg(test)]
 mod tests;

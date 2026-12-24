@@ -1,16 +1,15 @@
+using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Reflection;
 using System.Text.Json;
 using Azure;
+using Azure.Core;
+using Azure.Core.Pipeline;
 using Azure.Storage.Queues;
 
 if (args is ["--versions", ..])
 {
-    foreach (var name in args.Skip(1))
-    {
-        var version = Assembly.Load(name).GetCustomAttribute<AssemblyInformationalVersionAttribute>()!;
-        Console.WriteLine(version.InformationalVersion.Split('+')[0]);
-    }
+    foreach (var name in args.Skip(1)) Console.WriteLine(Version(name));
     return;
 }
 
@@ -30,10 +29,19 @@ var tests = new Dictionary<string, Action>
     ["missing-queue"] = test_missing_queue,
     ["wrong-key"] = test_wrong_key,
 };
+// The cases an Azure run skips, each with its reason. Every other case must get the same answer from Azure.
+var skippedOnAzure = new Dictionary<string, string>
+{
+    ["message-never-expires"] = "The case moves the service clock 30 days ahead, and Azure's clock can't be moved.",
+};
 if (args is ["--results", var results])
 {
+    var started = AzureKey() == null ? (DateTimeOffset?)null : WaitForAccount();
     var cases = tests.Select(test =>
     {
+        Responses.Seen.Clear();
+        if (started != null && skippedOnAzure.TryGetValue(test.Key, out var reason))
+            return Result(test.Key, "skipped", reason);
         try
         {
             test.Value();
@@ -55,19 +63,76 @@ if (args is ["--results", var results])
             return Result(test.Key, "failed", error.GetType().Name);
         }
     }).ToArray();
-    File.WriteAllText(results, JsonSerializer.Serialize(new { cases }));
+    object report = started == null
+        ? new { cases }
+        : new
+        {
+            started,
+            versions = new[] { "Azure.Storage.Queues", "Azure.Storage.Common" }.ToDictionary(name => name, Version),
+            cases,
+        };
+    File.WriteAllText(results, JsonSerializer.Serialize(report));
     return;
 }
 tests.Single(test => TestName(test.Key) == args.Single()).Value();
 
 static string TestName(string id) => "test_" + id.Replace('-', '_');
-static object Result(string id, string outcome, string detail) =>
-    new { id, outcome, detail, tests = new[] { $"tests/acceptance/storage/Program.cs::{TestName(id)}" } };
+static object Result(string id, string outcome, string detail)
+{
+    var tests = new[] { $"tests/acceptance/storage/Program.cs::{TestName(id)}" };
+    return AzureKey() == null
+        ? new { id, outcome, detail, tests }
+        : new { id, outcome, detail, tests, responses = Responses.Seen.ToArray() };
+}
+
+static string Version(string assembly) =>
+    Assembly.Load(assembly).GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
+        .InformationalVersion.Split('+')[0];
 
 static string Setting(string name) =>
     Environment.GetEnvironmentVariable(name) ?? throw new InvalidOperationException($"Set {name}.");
 
-static QueueServiceClient Service(string? key = null)
+// The key of the temporary Azure account that an Azure run tests, or null in a run against Azure Double.
+static string? AzureKey() => Environment.GetEnvironmentVariable("QUEUE_AZURE_KEY");
+
+static QueueServiceClient Service(string? key = null) =>
+    AzureKey() is { } azureKey ? AzureService(key ?? azureKey, new Responses()) : LocalService(key);
+
+// Only the account's address and key differ from LocalService. The policy reads each response's status and
+// error code for the report and changes nothing.
+static QueueServiceClient AzureService(string key, HttpPipelinePolicy? policy = null)
+{
+    var endpoint = new Uri(Setting("QUEUE_ENDPOINT"));
+    const string suffix = ".queue.core.windows.net";
+    Check(endpoint.Scheme == "https" && endpoint.IsDefaultPort && endpoint.AbsolutePath == "/" &&
+        endpoint.Host.EndsWith(suffix, StringComparison.Ordinal), "Use an Azure Queue Storage endpoint.");
+    var options = new QueueClientOptions();
+    options.Retry.MaxRetries = 0;
+    if (policy != null) options.AddPolicy(policy, HttpPipelinePosition.PerRetry);
+    return new QueueServiceClient(
+        $"DefaultEndpointsProtocol=https;AccountName={endpoint.Host[..^suffix.Length]};AccountKey={key};QueueEndpoint={endpoint}",
+        options);
+}
+
+// A new account's host name and key take a while to work everywhere. Returns Azure's time of the first answer.
+static DateTimeOffset WaitForAccount()
+{
+    var waited = Stopwatch.StartNew();
+    while (true)
+    {
+        try
+        {
+            return AzureClock.Read(AzureService(AzureKey()!));
+        }
+        catch (RequestFailedException error) when (waited.Elapsed < TimeSpan.FromMinutes(5))
+        {
+            Console.Error.WriteLine($"Waiting for the new account: status {error.Status} {error.ErrorCode}");
+            Thread.Sleep(TimeSpan.FromSeconds(5));
+        }
+    }
+}
+
+static QueueServiceClient LocalService(string? key)
 {
     var endpoint = new Uri(Setting("QUEUE_ENDPOINT"));
     Check(endpoint.Scheme == "http" && endpoint.Host == "127.0.0.1", "Use an IPv4 loopback endpoint.");
@@ -161,7 +226,9 @@ static void Reject(Action action, int status, string? code = null)
     throw new ScenarioFailure("The SDK did not reject the request.");
 }
 
-static ServiceClock Clock() => new(new Uri(Portal(), "/api/management/time"));
+static IServiceClock Clock() => AzureKey() is { } key
+    ? new AzureClock(AzureService(key))
+    : new ServiceClock(new Uri(Portal(), "/api/management/time"));
 
 static void test_create_and_list()
 {
@@ -355,7 +422,7 @@ static void test_invalid_name() => Reject(() => Service().GetQueueClient("ab").C
 
 static void test_wrong_key()
 {
-    var correctKey = AccountKey(new Uri(Setting("QUEUE_ENDPOINT")).AbsolutePath.Trim('/'));
+    var correctKey = AzureKey() ?? AccountKey(new Uri(Setting("QUEUE_ENDPOINT")).AbsolutePath.Trim('/'));
     string wrongKey;
     do
     {
@@ -371,7 +438,55 @@ static class Keys
     public static readonly Dictionary<string, string> ByAccount = [];
 }
 
-sealed class ServiceClock(Uri endpoint) : IDisposable
+// Records the status and error code of each response in the running case.
+sealed class Responses : HttpPipelineSynchronousPolicy
+{
+    public static readonly List<string> Seen = [];
+
+    public override void OnReceivedResponse(HttpMessage message)
+    {
+        var code = message.Response.Headers.TryGetValue("x-ms-error-code", out var value) ? $" {value}" : "";
+        Seen.Add($"{message.Request.Method} {message.Response.Status}{code}");
+    }
+}
+
+interface IServiceClock : IDisposable
+{
+    // Stops the clock where the service allows it, and returns the service's time.
+    DateTimeOffset Stop();
+
+    // Returns once the service's time is past the deadline.
+    void AdvancePast(DateTimeOffset deadline);
+}
+
+// Azure's clock runs on, so the cases wait for each deadline. Every deadline they use is 30 seconds away or less.
+sealed class AzureClock(QueueServiceClient service) : IServiceClock
+{
+    static readonly TimeSpan Limit = TimeSpan.FromMinutes(2);
+
+    public static DateTimeOffset Read(QueueServiceClient service) =>
+        service.GetProperties().GetRawResponse().Headers.Date
+            ?? throw new ScenarioFailure("Azure's response has no Date header.");
+
+    public DateTimeOffset Stop() => Read(service);
+
+    public void AdvancePast(DateTimeOffset deadline)
+    {
+        var waited = Stopwatch.StartNew();
+        while (Read(service) <= deadline.AddSeconds(1))
+        {
+            if (waited.Elapsed > Limit)
+                throw new ScenarioFailure($"Azure's clock didn't pass the deadline in {Limit.TotalMinutes} minutes.");
+            Thread.Sleep(TimeSpan.FromSeconds(1));
+        }
+    }
+
+    public void Dispose()
+    {
+    }
+}
+
+sealed class ServiceClock(Uri endpoint) : IServiceClock
 {
     readonly HttpClient http = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
         { Timeout = TimeSpan.FromSeconds(10) };

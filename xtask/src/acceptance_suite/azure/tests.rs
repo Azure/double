@@ -1,0 +1,336 @@
+use std::ffi::OsStr;
+use std::path::Path;
+
+use super::{Account, Case, Names, cli_command, problems, required, test_command, with_account};
+
+const GROUP: &str = "azure-double-acceptance-00000000000000ab";
+
+/// Runs `with_account` with an Azure CLI that `answer` stands in for, and returns the result and
+/// each command that ran, without its options.
+fn run(
+    answer: impl Fn(&str) -> Result<&'static str, &'static str>,
+    test: Result<&'static str, &'static str>,
+) -> (Result<String, String>, Vec<String>) {
+    let mut commands = Vec::new();
+    let mut az = |args: &[&str]| {
+        assert_eq!(args[args.len() - 2..], ["--subscription", "Test"]);
+        let command: Vec<_> = args
+            .iter()
+            .take_while(|arg| !arg.starts_with("--"))
+            .copied()
+            .collect();
+        let command = command.join(" ");
+        if command.starts_with("group") {
+            assert_eq!(args[2..4], ["--name", GROUP]);
+        }
+        if command == "group create" {
+            let tag = "acceptance-run=00000000000000cd";
+            assert!(args.windows(2).any(|pair| pair == ["--tags", tag]));
+        }
+        let answer = answer(&command);
+        commands.push(command);
+        answer.map(str::to_owned).map_err(str::to_owned)
+    };
+    let result = with_account(&mut az, &Names::new(0xab, 0xcd), "Test", |account| {
+        assert_eq!(account.endpoint, "https://account.example/");
+        assert_eq!(account.key, "key");
+        test.map(str::to_owned).map_err(Into::into)
+    })
+    .map_err(|error| error.to_string());
+    (result, commands)
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a stand-in for the Azure CLI returns a result"
+)]
+fn working(command: &str) -> Result<&'static str, &'static str> {
+    Ok(match command {
+        "provider show" => "Registered",
+        "group exists" => "false",
+        "storage account create" => "https://account.example/",
+        "storage account keys list" => "key",
+        _ => "",
+    })
+}
+
+const EVERY_COMMAND: [&str; 6] = [
+    "provider show",
+    "group exists",
+    "group create",
+    "storage account create",
+    "storage account keys list",
+    "group delete",
+];
+
+#[test]
+fn a_run_deletes_the_group_it_created() {
+    let (result, commands) = run(working, Ok("results"));
+    assert_eq!(result, Ok("results".to_owned()));
+    assert_eq!(commands, EVERY_COMMAND);
+}
+
+#[test]
+fn a_failed_test_program_still_deletes_the_group() {
+    let (result, commands) = run(working, Err("the program failed"));
+    assert_eq!(result, Err("the program failed".to_owned()));
+    assert_eq!(commands, EVERY_COMMAND);
+}
+
+#[test]
+fn a_failed_account_still_deletes_the_group() {
+    let (result, commands) = run(
+        |command| match command {
+            "storage account create" => Err("no account"),
+            _ => working(command),
+        },
+        Ok("results"),
+    );
+    assert_eq!(result, Err("no account".to_owned()));
+    assert_eq!(
+        commands,
+        [
+            "provider show",
+            "group exists",
+            "group create",
+            "storage account create",
+            "group delete"
+        ]
+    );
+}
+
+#[test]
+fn a_subscription_without_storage_creates_nothing() {
+    let (result, commands) = run(|_| Ok("NotRegistered"), Ok("results"));
+    assert!(
+        result
+            .expect_err("refused")
+            .contains("az provider register")
+    );
+    assert_eq!(commands, ["provider show"]);
+}
+
+#[test]
+fn a_group_that_already_exists_is_left_alone() {
+    let (result, commands) = run(
+        |command| match command {
+            "group exists" => Ok("true"),
+            _ => working(command),
+        },
+        Ok("results"),
+    );
+    assert!(result.expect_err("refused").contains("already exists"));
+    assert_eq!(commands, ["provider show", "group exists"]);
+}
+
+#[test]
+fn an_unreadable_answer_creates_nothing() {
+    let (result, commands) = run(
+        |command| match command {
+            "group exists" => Ok(""),
+            _ => working(command),
+        },
+        Ok("results"),
+    );
+    result.expect_err("refused");
+    assert_eq!(commands, ["provider show", "group exists"]);
+}
+
+/// The stand-in says the group doesn't exist, so a creation that failed leaves nothing to delete.
+#[test]
+fn a_group_that_was_not_created_is_not_deleted() {
+    let (result, commands) = run(
+        |command| match command {
+            "group create" => Err("no group"),
+            _ => working(command),
+        },
+        Ok("results"),
+    );
+    assert_eq!(result, Err("no group".to_owned()));
+    assert_eq!(
+        commands,
+        [
+            "provider show",
+            "group exists",
+            "group create",
+            "group exists"
+        ]
+    );
+}
+
+/// Runs a creation that fails, after which the group's existence and tag have these answers.
+fn run_failed_creation(
+    exists: Result<&'static str, &'static str>,
+    tag: Result<&'static str, &'static str>,
+) -> (String, Vec<String>) {
+    let asked = std::cell::Cell::new(false);
+    let (result, commands) = run(
+        |command| match command {
+            "group create" => Err("the connection closed"),
+            "group exists" if asked.replace(true) => exists,
+            "group show" => tag,
+            _ => working(command),
+        },
+        Ok("results"),
+    );
+    (result.expect_err("no group"), commands)
+}
+
+/// A creation can fail on this side after Azure created the group.
+#[test]
+fn a_group_with_the_run_s_tag_is_deleted_after_a_failed_creation() {
+    let (error, commands) = run_failed_creation(Ok("true"), Ok("00000000000000cd"));
+    assert_eq!(error, "the connection closed");
+    assert_eq!(
+        commands[3..],
+        ["group exists", "group show", "group delete"]
+    );
+}
+
+#[test]
+fn a_group_the_run_can_not_show_it_created_is_left_alone() {
+    for (exists, tag) in [
+        (Ok(""), Ok("00000000000000cd")),
+        (Err("no answer"), Ok("00000000000000cd")),
+        (Ok("true"), Ok("")),
+        (Ok("true"), Ok("00000000000000ce")),
+        (Ok("true"), Err("no answer")),
+    ] {
+        let (error, commands) = run_failed_creation(exists, tag);
+        assert!(
+            error.contains("the connection closed") && error.contains(GROUP),
+            "{error}"
+        );
+        assert!(
+            commands.iter().all(|command| command != "group delete"),
+            "{exists:?} {tag:?}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_deletion_names_the_group_whatever_else_failed() {
+    let failing = |command: &str| match command {
+        "group delete" => Err("not deleted"),
+        _ => working(command),
+    };
+    let (result, _) = run(failing, Ok("results"));
+    let error = result.expect_err("still there");
+    assert!(
+        error.contains(GROUP) && error.contains("not deleted"),
+        "{error}"
+    );
+
+    let (result, _) = run(failing, Err("the report can't be written"));
+    let error = result.expect_err("failed");
+    assert!(
+        error.contains("the report can't be written") && error.contains(GROUP),
+        "{error}"
+    );
+}
+
+#[test]
+fn errors_do_not_name_the_subscription() {
+    let (result, _) = run(
+        |_| Err("az group exists --subscription Test failed"),
+        Ok("results"),
+    );
+    assert_eq!(
+        result,
+        Err("az group exists --subscription <subscription> failed".to_owned())
+    );
+}
+
+#[test]
+fn the_azure_cli_sends_no_telemetry_and_checks_for_no_update() {
+    let command = cli_command(&["group", "list"]);
+    assert_eq!(
+        command.get_envs().collect::<Vec<_>>(),
+        [
+            (
+                OsStr::new("AZURE_CORE_CHECK_VERSION"),
+                Some(OsStr::new("false"))
+            ),
+            (
+                OsStr::new("AZURE_CORE_COLLECT_TELEMETRY"),
+                Some(OsStr::new("false"))
+            ),
+        ]
+    );
+}
+
+#[test]
+fn account_names_fit_azure_storage() {
+    let account = Names::new(u64::MAX, 0).account;
+    assert!((3..=24).contains(&account.len()), "{account}");
+    assert!(
+        account
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()),
+        "{account}"
+    );
+}
+
+fn case(id: &str, outcome: &str) -> Case {
+    Case {
+        id: id.to_owned(),
+        outcome: outcome.to_owned(),
+        detail: String::new(),
+        tests: Vec::new(),
+        responses: Vec::new(),
+    }
+}
+
+#[test]
+fn only_passed_and_skipped_cases_confirm_a_suite() {
+    const NONE: [&str; 0] = [];
+    let needed = required("required = [\"one\", \"two\"]").expect("a suite file");
+    let found = |outcomes: &[(&str, &str)]| {
+        let cases: Vec<_> = outcomes
+            .iter()
+            .map(|(id, outcome)| case(id, outcome))
+            .collect();
+        problems(&needed, &cases)
+    };
+    assert_eq!(found(&[("one", "passed"), ("two", "passed")]), NONE);
+    assert_eq!(found(&[("one", "passed"), ("two", "skipped")]), NONE);
+    assert_eq!(
+        found(&[("one", "passed"), ("two", "failed")]),
+        ["Azure didn't give the answer two expects."]
+    );
+    assert_eq!(
+        found(&[("one", "passed")]),
+        ["The results have no case two."]
+    );
+    assert_eq!(
+        found(&[("one", "skipped"), ("two", "skipped")]),
+        ["No case passed."]
+    );
+}
+
+#[test]
+fn the_test_program_gets_the_key_outside_its_arguments_and_a_time_limit() {
+    let account = Account {
+        endpoint: "https://account.example/".to_owned(),
+        key: "secret".to_owned(),
+    };
+    let command = test_command(
+        Path::new("in"),
+        Path::new("out"),
+        "sdk",
+        "Test.dll",
+        &account,
+    );
+    assert!(
+        command
+            .get_args()
+            .all(|arg| !arg.to_string_lossy().contains("secret"))
+    );
+    let args: Vec<_> = command.get_args().collect();
+    assert_eq!(args[..5], ["run", "--rm", "--init", "--timeout", "1800"]);
+    assert!(
+        command
+            .get_envs()
+            .any(|entry| entry == (OsStr::new("QUEUE_AZURE_KEY"), Some(OsStr::new("secret"))))
+    );
+}
