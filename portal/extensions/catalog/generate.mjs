@@ -406,7 +406,8 @@ const titleOf = (markdown, id) => markdown?.match(/^#\s+(.+?)\s*$/m)?.[1] ?? `${
 /**
  * Finds the services the repository publishes, so a new provider appears with no edit to the
  * catalog. A service is one of these, found by name:
- *   - a folder under tests/acceptance that holds a suite.toml
+ *   - a folder under tests/acceptance that holds a suite.toml, or a folder of its own that does;
+ *     the service's suites are all of them
  *   - a folder under docs/providers (its page is README.md, its coverage data coverage.json)
  *   - a service folder with a README.md, or a standalone page, under docs/services
  *   - a provider crate, crates/azure-double-<name>, that has a page docs/<name>.md; the two names
@@ -422,7 +423,11 @@ export async function discoverServices(root) {
     return found.get(key);
   };
   for (const name of await namesIn(join(root, "tests/acceptance"), { directories: true })) {
-    if ((await readIfPresent(join(root, `tests/acceptance/${name}/suite.toml`))) !== null) add(name).suite = `tests/acceptance/${name}/suite.toml`;
+    const nested = await namesIn(join(root, "tests/acceptance", name), { directories: true });
+    for (const folder of [name, ...nested.map((child) => `${name}/${child}`)]) {
+      const path = `tests/acceptance/${folder}/suite.toml`;
+      if ((await readIfPresent(join(root, path))) !== null) (add(name).suites ??= []).push(path);
+    }
   }
   for (const name of await namesIn(join(root, "docs/providers"), { directories: true })) add(name);
   for (const name of await namesIn(join(root, "docs/services"), { directories: true })) {
@@ -445,6 +450,23 @@ export async function discoverServices(root) {
     ];
   }
   return [...found.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** Reads a service's suites as one: every required scenario, released client, and pack case. */
+async function readSuites(root, paths = []) {
+  const required = new Set();
+  const clients = new Set();
+  const scenarios = [];
+  for (const path of paths) {
+    const text = await readIfPresent(join(root, path));
+    const suite = parseSuite(text);
+    for (const id of suite.required) required.add(id);
+    for (const client of suite.clients) clients.add(client);
+    const packName = text.match(/^pack\s*=\s*"([^"]+)"/m)?.[1];
+    const packText = packName ? await readIfPresent(join(root, dirname(path), packName)) : null;
+    if (packText) scenarios.push(...(JSON.parse(packText).scenarios ?? []));
+  }
+  return { suite: { required: [...required], clients: [...clients] }, pack: { scenarios } };
 }
 
 /**
@@ -516,11 +538,7 @@ export async function generate({ root = REPO, surfaces = join(here, "surfaces.js
         index.push({ id: service.id, title: service.title });
         continue;
       }
-      const suiteText = service.suite ? await readIfPresent(join(root, service.suite)) : null;
-      const suite = suiteText ? parseSuite(suiteText) : { required: [], clients: [] };
-      const packName = suiteText?.match(/^pack\s*=\s*"([^"]+)"/m)?.[1];
-      const packText = packName ? await readIfPresent(join(root, dirname(service.suite), packName)) : null;
-      const pack = packText ? JSON.parse(packText) : null;
+      const { suite, pack } = await readSuites(root, service.suites);
       const entries = applyCaseVersions(matrix.entries, pack).map((entry) => ({ service: service.id, ...entry }));
       const named = [...new Set(entries.flatMap((entry) => entry.acceptance.clients))];
       catalog = {
@@ -528,7 +546,7 @@ export async function generate({ root = REPO, surfaces = join(here, "surfaces.js
         service: service.id,
         title: service.title,
         classifiedBy: "hand",
-        generatedFrom: [matrix.path, service.suite].filter(Boolean),
+        generatedFrom: [matrix.path, ...(service.suites ?? [])],
         acceptance: {
           requiredScenarios: suite.required.length,
           // Counted from the matrix rows, because a case that declares several versions becomes several rows.

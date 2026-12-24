@@ -33,27 +33,27 @@ Start Azure Double with `azure-double start --blob-port 7407`. Each client below
 
 ## Coverage
 
-The matrix lists each acceptance scenario of the Blob Storage build. No released client suite is part of this change, so each result is marked as not run. The request tests are in [`blob.rs`](../../../crates/azure-double/tests/storage/blob.rs) and send signed HTTP requests.
+The matrix lists each acceptance scenario of the Blob Storage build with its result against the released clients, from the [Blob Storage acceptance suite](../../../tests/acceptance/storage/blob/README.md). The request tests are in [`blob.rs`](../../../crates/azure-double/tests/storage/blob.rs) and send signed HTTP requests.
 
 <!-- coverage-matrix:start -->
 | Behavior | Status | Evidence or reason |
 |---|---|---|
-| `arm-create-storage-account` | Supported | Required. Acceptance: not run. |
-| `arm-list-storage-account-keys` | Supported | Required. Acceptance: not run. |
-| `container-create` | Supported | Required. Acceptance: not run. |
-| `container-list-finds-created` | Supported | Required. Acceptance: not run. |
-| `container-delete` | Supported | Required. Acceptance: not run. |
-| `container-create-already-exists` | Supported | Required. Acceptance: not run. |
-| `container-create-invalid-name` | Supported | Required. Acceptance: not run. [Details](#coverage-details) |
-| `blob-upload-download-round-trip` | Supported | Required. Acceptance: not run. |
-| `blob-get-properties` | Supported | Required. Acceptance: not run. |
-| `blob-upload-without-overwrite-conflicts` | Supported | Required. Acceptance: not run. |
-| `blob-upload-with-overwrite` | Supported | Required. Acceptance: not run. |
-| `blob-list-by-prefix` | Supported | Required. Acceptance: not run. |
-| `blob-delete-then-missing` | Supported | Required. Acceptance: not run. |
-| `container-not-found` | Supported | Required. Acceptance: not run. |
-| `wrong-key-refused` | Supported | Required. Acceptance: not run. [Details](#coverage-details) |
-| `common-shared-key-blob-flow` | Supported | Required. Acceptance: not run. |
+| `arm-create-storage-account` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Storage 1.9.0 on runner dotnet-blob; suite dependencies: Azure.Storage.Blobs 12.30.2, Azure.Storage.Common 12.29.1. |
+| `arm-list-storage-account-keys` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Storage 1.9.0 on runner dotnet-blob; suite dependencies: Azure.Storage.Blobs 12.30.2, Azure.Storage.Common 12.29.1. |
+| `container-create` | Supported | Required. Acceptance: passed with Azure.Storage.Blobs 12.30.2 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Common 12.29.1. |
+| `container-list-finds-created` | Supported | Required. Acceptance: passed with Azure.Storage.Blobs 12.30.2 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Common 12.29.1. |
+| `container-delete` | Supported | Required. Acceptance: passed with Azure.Storage.Blobs 12.30.2 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Common 12.29.1. |
+| `container-create-already-exists` | Supported | Required. Acceptance: passed with Azure.Storage.Blobs 12.30.2 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Common 12.29.1. |
+| `container-create-invalid-name` | Supported | Required. Acceptance: passed with Azure.Storage.Blobs 12.30.2 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Common 12.29.1. [Details](#coverage-details) |
+| `blob-upload-download-round-trip` | Supported | Required. Acceptance: passed with Azure.Storage.Blobs 12.30.2 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Common 12.29.1. |
+| `blob-get-properties` | Supported | Required. Acceptance: passed with Azure.Storage.Blobs 12.30.2 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Common 12.29.1. |
+| `blob-upload-without-overwrite-conflicts` | Supported | Required. Acceptance: passed with Azure.Storage.Blobs 12.30.2 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Common 12.29.1. |
+| `blob-upload-with-overwrite` | Supported | Required. Acceptance: passed with Azure.Storage.Blobs 12.30.2 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Common 12.29.1. |
+| `blob-list-by-prefix` | Supported | Required. Acceptance: passed with Azure.Storage.Blobs 12.30.2 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Common 12.29.1. |
+| `blob-delete-then-missing` | Supported | Required. Acceptance: passed with Azure.Storage.Blobs 12.30.2 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Common 12.29.1. |
+| `container-not-found` | Supported | Required. Acceptance: passed with Azure.Storage.Blobs 12.30.2 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Common 12.29.1. |
+| `wrong-key-refused` | Supported | Required. Acceptance: passed with Azure.Storage.Blobs 12.30.2 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Common 12.29.1. [Details](#coverage-details) |
+| `common-shared-key-blob-flow` | Supported | Required. Acceptance: passed with Azure.Storage.Common 12.29.1 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Blobs 12.30.2. |
 | A test uses shared access signatures, block lists, page or append blobs, leases, snapshots, versions, soft delete, tags, access tiers, copy, access policies, public access, Entra ID data-plane authorization, hierarchical namespace, Table Storage, or Azure Files. | Unsupported | The use case names these as later work outside this slice. Leaving them out keeps the double to proven behavior ([Support only proven behavior](../../design/principles.md#p3-support-only-proven-behavior)); a request for them gets no emulated behavior. Sources: https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-rest-api; docs/design/principles.md |
 | `token` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |
 | `ResourceGroups_CreateOrUpdate` | Provided by [Azure Resource Manager](../arm/README.md) | Azure Resource Manager serves this operation; this service's build doesn't implement it. |
