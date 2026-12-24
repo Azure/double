@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-managed-identity"
 version = "0.1.0"
-description = "The managed identity provider, which serves no route."
+description = "The managed identity provider, which serves IMDS and App Service token paths."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -13,7 +13,13 @@ publish.workspace = true
 provider = true
 
 [dependencies]
+azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
+azure-double-directory = { version = "0.1.0", path = "../azure-double-directory" }
+azure-double-entra = { version = "0.1.0", path = "../azure-double-entra" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
+azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
+percent-encoding = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

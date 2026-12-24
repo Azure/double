@@ -123,7 +123,7 @@ The table gives each crate's role from the `description` in the crate's `Cargo.t
 | `azure-double-guid` | [crates/azure-double-guid](../crates/azure-double-guid) | The parser and formatter of the GUID text that Azure uses. |
 | `azure-double-keyvault` | [crates/azure-double-keyvault](../crates/azure-double-keyvault) | The Key Vault secrets provider. |
 | `azure-double-mail` | [crates/azure-double-mail](../crates/azure-double-mail) | The fake email system, with an inbox for each address. |
-| `azure-double-managed-identity` | [crates/azure-double-managed-identity](../crates/azure-double-managed-identity) | The managed identity provider, which serves no route. |
+| `azure-double-managed-identity` | [crates/azure-double-managed-identity](../crates/azure-double-managed-identity) | The managed identity provider, which serves IMDS and App Service token paths. |
 | `azure-double-markdown` | [crates/azure-double-markdown](../crates/azure-double-markdown) | Reads a Markdown page for the checks of its links and tables. |
 | `azure-double-monitor` | [crates/azure-double-monitor](../crates/azure-double-monitor) | An Activity Log of the Resource Manager writes that the server recorded. |
 | `azure-double-portal-extension` | [crates/azure-double-portal-extension](../crates/azure-double-portal-extension) | What an installed provider adds to the portal. |
