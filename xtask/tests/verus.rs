@@ -1,4 +1,4 @@
-//! Run the pinned verifier on the production decision and on deliberate faults.
+//! Run the pinned verifier on the production decisions and on deliberate faults.
 
 #[path = "support/verus.rs"]
 mod pilot;
@@ -15,15 +15,18 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
-use pilot::{SOURCE, Scratch};
+use pilot::{PINS, SAMPLE, SAMPLE_TARGET, Scratch};
 
-const PINS: &str = "xtask/ci/verus.toml";
+const DECISION: &str = "azure_double_state::Precondition::check";
+const STATE_PROOF: &str = "azure-double-state-proof";
+const SAMPLE_PROOF: &str = "proof-sample-proof";
 
 fn pins(pilot: &Scratch) -> toml::Table {
-    fs::read_to_string(pilot.path(PINS))
-        .expect("read the verifier pins")
-        .parse()
-        .expect("the pins are TOML")
+    pilot.read(PINS).parse().expect("the pins are TOML")
+}
+
+fn version(pilot: &Scratch) -> String {
+    pins(pilot)["version"].as_str().unwrap().to_owned()
 }
 
 fn verified(output: Output) -> Value {
@@ -35,10 +38,38 @@ fn verified(output: Output) -> Value {
     let stdout = String::from_utf8(output.stdout).expect("UTF-8 output");
     let result: Value = serde_json::from_str(stdout.lines().last().expect("the proof summary"))
         .expect("a JSON summary");
-    assert_eq!(result["target"], "azure_double_state::Precondition::check");
     assert!(result["verified"].as_u64().is_some_and(|n| n > 0));
     assert_eq!(result["errors"], 0);
     result
+}
+
+/// The verified targets of each root, by proof package.
+fn targets(result: &Value) -> Vec<(String, Vec<String>)> {
+    let roots = result["roots"].as_array().expect("a result for each root");
+    roots
+        .iter()
+        .map(|root| {
+            assert!(root["verified"].as_u64().is_some_and(|n| n > 0), "{root}");
+            let functions = root["targets"]
+                .as_array()
+                .expect("the root's targets")
+                .iter()
+                .map(|target| {
+                    assert_eq!(target["mode"], "exec", "{target}");
+                    assert_eq!(target["success"], true, "{target}");
+                    target["function"].as_str().unwrap().to_owned()
+                })
+                .collect();
+            (root["package"].as_str().unwrap().to_owned(), functions)
+        })
+        .collect()
+}
+
+fn pair_targets() -> Vec<(String, Vec<String>)> {
+    vec![
+        (STATE_PROOF.to_owned(), vec![DECISION.to_owned()]),
+        (SAMPLE_PROOF.to_owned(), vec![SAMPLE_TARGET.to_owned()]),
+    ]
 }
 
 #[test]
@@ -46,8 +77,31 @@ fn verus_reports_the_verified_decision() {
     let pilot = Scratch::pilot("verification");
     let result = verified(pilot.command().output().unwrap());
     assert!(result["duration_ms"].as_u64().unwrap() > 0);
-    let pins = pins(&pilot);
-    assert_eq!(result["verus"], pins["version"].as_str().unwrap());
+    assert_eq!(result["verus"], version(&pilot));
+    assert_eq!(
+        targets(&result),
+        [(STATE_PROOF.to_owned(), vec![DECISION.to_owned()])]
+    );
+}
+
+#[test]
+fn verus_reports_each_target_of_a_pair_and_rejects_a_false_postcondition_in_one() {
+    let pair = Scratch::pair("pair");
+    let result = verified(pair.command().output().unwrap());
+    assert_eq!(targets(&result), pair_targets());
+    let roots = result["roots"].as_array().unwrap();
+    let total: u64 = roots.iter().map(|r| r["verified"].as_u64().unwrap()).sum();
+    assert_eq!(result["verified"], total);
+
+    // The state store root still verifies. The sample root's failure stops the command.
+    let stderr = pair.rejects(
+        SAMPLE,
+        "result == a || result == b,",
+        "result == a,",
+        "postcondition",
+    );
+    assert!(stderr.contains(SAMPLE_PROOF), "{stderr}");
+    assert!(!stderr.contains(STATE_PROOF), "{stderr}");
 }
 
 #[test]
@@ -64,46 +118,41 @@ fn verus_rejects_each_fault() {
         "--locked",
     );
     pilot.rejects(
-        SOURCE,
+        pilot::SOURCE,
         "let holds =",
         "vstd::prelude::proof! { vstd::prelude::admit(); }\n        let holds =",
         "no-cheating",
     );
     pilot.rejects(
-        SOURCE,
+        pilot::SOURCE,
         "found.0 == version.0",
         "found.0 != version.0",
         "postcondition",
     );
     pilot.rejects(
-        SOURCE,
+        pilot::SOURCE,
         "feature = \"verus\", vstd::prelude::verus_spec",
         "any(), vstd::prelude::verus_spec",
         "one successful result for azure_double_state::Precondition::check in exec mode",
     );
 }
 
-#[test]
+/// Builds a stand-in for cargo-verus beside links to the configured solver and driver.
 #[expect(
     clippy::disallowed_methods,
     reason = "the test uses the configured Verus installation"
 )]
-fn verus_rejects_an_input_change_during_verification() {
-    let pilot = Scratch::pilot("input-change");
+fn worker(report: &str) -> Scratch {
     let tools = Scratch::new("xtask-verus", "worker");
     let solver = PathBuf::from(std::env::var_os("VERUS_Z3_PATH").expect("set VERUS_Z3_PATH"));
     for tool in ["z3", "verus"] {
         symlink(solver.with_file_name(tool), tools.path(tool)).unwrap();
     }
-    let root = report::root(pins(&pilot)["version"].as_str().unwrap());
     let build = Command::new("rustc")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/verus_worker.rs"))
         .args(["--edition=2024", "-o"])
         .arg(tools.path("cargo-verus"))
-        .env(
-            "DOUBLE_TEST_VERUS_REPORT",
-            format!("{}{root}", report::DEPENDENCY),
-        )
+        .env("DOUBLE_TEST_VERUS_REPORT", report)
         .output()
         .unwrap();
     assert!(
@@ -111,38 +160,103 @@ fn verus_rejects_an_input_change_during_verification() {
         "{}",
         String::from_utf8_lossy(&build.stderr)
     );
+    tools
+}
 
-    let mut check = pilot.command();
-    check
-        .env("VERUS_Z3_PATH", tools.path("z3"))
-        .env_remove("DOUBLE_TEST_VERUS_EDIT");
-    let accepted = verified(check.output().unwrap());
-    assert_eq!(
-        accepted["verified"],
-        root["verification-results"]["verified"]
-    );
-
-    let source = pilot.path(SOURCE);
-    let before = fs::read(&source).unwrap();
-    let rejected = check
-        .env("DOUBLE_TEST_VERUS_EDIT", &source)
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&rejected.stderr);
-    assert!(
-        fs::read(&source).unwrap() != before,
-        "the worker did not edit the source"
-    );
-    assert_eq!(rejected.status.code(), Some(1), "{stderr}");
-    assert!(
-        stderr.contains("The proof inputs changed during verification."),
-        "{stderr}"
-    );
-    let stdout = String::from_utf8(rejected.stdout).unwrap();
+fn rejected(output: &Output, expected: &str) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains(expected), "expected {expected}: {stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         stdout
             .lines()
             .all(|line| serde_json::from_str::<Value>(line).is_err()),
         "{stdout}"
     );
+    stderr
+}
+
+#[test]
+fn verus_rejects_an_input_change_during_verification() {
+    let pilot = Scratch::pilot("input-change");
+    let root = report::root(&version(&pilot));
+    let tools = worker(&format!("{}{root}", report::DEPENDENCY));
+
+    let mut check = pilot.command();
+    check
+        .env("VERUS_Z3_PATH", tools.path("z3"))
+        .env_remove("DOUBLE_TEST_VERUS_EDIT")
+        .env_remove("DOUBLE_TEST_VERUS_REPORTS");
+    let accepted = verified(check.output().unwrap());
+    assert_eq!(
+        accepted["verified"],
+        root["verification-results"]["verified"]
+    );
+
+    let source = pilot.path(pilot::SOURCE);
+    let before = fs::read(&source).unwrap();
+    let output = check
+        .env("DOUBLE_TEST_VERUS_EDIT", &source)
+        .output()
+        .unwrap();
+    assert!(
+        fs::read(&source).unwrap() != before,
+        "the worker did not edit the source"
+    );
+    rejected(&output, "The proof inputs changed during verification.");
+}
+
+/// Each case replaces the sample root's report while the state store root's report passes.
+#[test]
+fn verus_requires_one_result_for_each_target_in_its_own_root() {
+    let pair = Scratch::pair("roots");
+    let version = version(&pair);
+    let tools = worker("");
+    let reports = Scratch::new("xtask-verus", "reports");
+    let check = |state: &[&str], sample: &[&str], edit: Option<&Path>| {
+        let state = report::with(&version, state);
+        fs::write(
+            reports.path("crates_azure-double-state_verus_Cargo.toml"),
+            format!("{}{state}", report::DEPENDENCY),
+        )
+        .unwrap();
+        fs::write(
+            reports.path("crates_proof-sample_verus_Cargo.toml"),
+            report::with(&version, sample).to_string(),
+        )
+        .unwrap();
+        let mut command = pair.command();
+        command
+            .env("VERUS_Z3_PATH", tools.path("z3"))
+            .env("DOUBLE_TEST_VERUS_REPORTS", reports.as_ref())
+            .env_remove("DOUBLE_TEST_VERUS_EDIT");
+        if let Some(path) = edit {
+            command.env("DOUBLE_TEST_VERUS_EDIT", path);
+        }
+        command.output().unwrap()
+    };
+
+    let accepted = verified(check(&[DECISION], &[SAMPLE_TARGET], None));
+    assert_eq!(targets(&accepted), pair_targets());
+    assert_eq!(accepted["verified"], 2);
+
+    // A missing result, a duplicate, a result in the other root, and another package's result.
+    let failure = format!("{SAMPLE_PROOF} (crates/proof-sample/verus/Cargo.toml)");
+    for (state, sample) in [
+        (&[DECISION][..], &["proof_sample::smaller"][..]),
+        (&[DECISION][..], &[SAMPLE_TARGET, SAMPLE_TARGET][..]),
+        (&[DECISION, SAMPLE_TARGET][..], &["proof_sample::smaller"][..]),
+        (&[DECISION][..], &[DECISION][..]),
+    ] {
+        let stderr = rejected(&check(state, sample, None), &failure);
+        assert!(stderr.contains(SAMPLE_TARGET), "{stderr}");
+        assert!(!stderr.contains(STATE_PROOF), "{stderr}");
+    }
+
+    let source = pair.path(SAMPLE);
+    let before = fs::read(&source).unwrap();
+    let output = check(&[DECISION], &[SAMPLE_TARGET], Some(&source));
+    assert!(fs::read(&source).unwrap() != before, "the worker did not edit the sample");
+    rejected(&output, "The proof inputs changed during verification.");
 }
