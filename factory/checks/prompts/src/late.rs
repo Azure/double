@@ -279,7 +279,7 @@ pub(crate) const VERDICTS_FROM: u8 = 48;
 /// From this contract, `package.record` is the JSON its own package run wrote when it exited,
 /// `{"exit": STATUS, "image": DIGEST}`, and an evaluation whose record shows no finished run
 /// didn't finish rather than failed.
-pub(crate) const UNFINISHED_FROM: u8 = 30;
+pub(crate) const UNFINISHED_FROM: u8 = 63;
 
 /// The files the evaluation cites are ones its attempt wrote: each scenario's `artifact` and,
 /// from [`PACKAGE_RECORD_FROM`], `package.record`. An output no run retains has no attempt to

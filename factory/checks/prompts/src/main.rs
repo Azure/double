@@ -22,7 +22,7 @@
 //!   error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 58` to every step, the official-integration
+//!   The service-build workflow passes `--contract 63` to every step, the official-integration
 //!   workflow `--contract 52`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
@@ -96,7 +96,7 @@
 //!   counting a failed attempt. A run that started under an earlier contract exits 1 for that
 //!   output.
 //!
-//!   From contract 30, the check-and-repair output's `package.record` is the JSON record its
+//!   From contract 43, the check-and-repair output's `package.record` is the JSON record its
 //!   own package run wrote when it exited, `{"exit": STATUS, "image": DIGEST}`. An evaluation
 //!   whose record is missing, older than the attempt, not that JSON, without an integer `exit`,
 //!   or with exit 0 and an image other than `package.image` didn't finish: the check reports
@@ -555,15 +555,14 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
     "package-record-missing",
 ];
 
-/// The newest step contract this check knows, [`docs::MATRIX_WORDING`]. Contract 19 adds
+/// The newest step contract this check knows, [`late::UNFINISHED_FROM`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
 /// the evaluation to name the record of its own package run, contract 27 has the build-the-fake
 /// check build the package and run its tests itself, contract 28,
 /// [`scope::CLIENT_ROUTE`], routes a scope client that sends no requests from discovery back to
-/// scope, contract 30 reports an evaluation whose package run didn't finish as unfinished rather
-/// than as failures, contract 38 fails a build that reads the process environment or holds a
+/// scope, contract 38 fails a build that reads the process environment or holds a
 /// credential constant, contract 42, [`guides::FROM`], reconciles the service page with the
 /// repository's guides, contract 43, [`driver::FROM`], routes a defect in the locked
 /// scenarios' comparison from the build back to the scenarios step, contract 44,
@@ -576,9 +575,10 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// protocol is implemented in the protocol registry, contract 54, [`late::NOT_EMULATED`], lets a
 /// build remove its own service from the services that aren't emulated, contract 56,
 /// [`docs::MATRIX_WORDING`], holds the scope text the coverage matrix copies to the content wording
-/// rules, and contract 58, [`clients::CLIENT_TESTS`], has the build-the-fake check compile the
-/// client test programs.
-const CURRENT: u8 = clients::CLIENT_TESTS;
+/// rules, contract 58, [`clients::CLIENT_TESTS`], has the build-the-fake check compile the
+/// client test programs, and contract 63, [`late::UNFINISHED_FROM`], reports an evaluation whose
+/// package run didn't finish as unfinished rather than as failures.
+const CURRENT: u8 = late::UNFINISHED_FROM;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
