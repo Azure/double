@@ -1,0 +1,718 @@
+{
+ "scenarios": [
+  {
+   "case": {
+    "id": "blob-version-id-absent-on-download",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads a block blob to an account without versioning and downloads it.",
+    "expected_result": "The upload and the download return no versionId.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/blob.test.ts#L3470",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-version-id-absent-with-empty-version",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads a block blob and downloads it through withVersion(\"\").",
+    "expected_result": "The upload and the download return no versionId.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/blob.test.ts#L3481",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-version-id-absent-on-properties",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads a block blob and reads its properties.",
+    "expected_result": "The upload and Get Blob Properties return no versionId.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/blob.test.ts#L3492",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-delete",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 deletes a block blob.",
+    "expected_result": "The delete succeeds, and the response carries the client request ID that was sent.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/blob.test.ts#L565",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-download-default",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 downloads a block blob from offset 0.",
+    "expected_result": "The body is the uploaded content, no Content-Range is returned, and the client request ID matches.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/blob.test.ts#L99",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-missing-properties-content-type",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 reads the properties of a missing blob and downloads it.",
+    "expected_result": "Both answer 404. The properties answer has no Content-Type, and the download answer has one.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/blob.test.ts#L550",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-invalid-metadata-name",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads over a blob with the metadata names 1invalid, invalid.name, and invalid-name.",
+    "expected_result": "Each upload gets 400 InvalidMetadata.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/blob.test.ts#L866",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blockblob-upload-empty",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads an empty block blob and downloads it.",
+    "expected_result": "The download is empty.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/blockblob.test.ts#L173",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blockblob-invalid-metadata-name",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads a new blob with the metadata names 1invalid, invalid.name, and invalid-name.",
+    "expected_result": "Each upload gets 400 InvalidMetadata.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/blockblob.test.ts#L362",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blockblob-upload-chinese-string",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads a string with Chinese characters and downloads it.",
+    "expected_result": "The download equals the uploaded string.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/blockblob.test.ts#L2606",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blockblob-upload-buffer-stream-download",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads a buffer and reads the download as a stream.",
+    "expected_result": "The streamed body equals the uploaded bytes, and the client request ID matches.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/blockblob.test.ts#L2581",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blockblob-upload-string",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads a string and downloads it.",
+    "expected_result": "The download equals the uploaded string, and both responses carry the client request ID that was sent and the service version 2026-10-06.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/blockblob.test.ts#L158",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "container-list-blobs-flat",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads three blobs with metadata and lists the container.",
+    "expected_result": "The listing holds the three blobs with their ETags, no snapshot, no metadata, and no continuation token.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/container.test.ts#L642",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "container-list-blobs-in-order",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads three blobs and lists them by the prefix blockblob.",
+    "expected_result": "The listing holds the three names in order, and the client request ID matches.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/container.test.ts#L781",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "service-list-containers-in-order",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 creates three containers and lists them by their prefix.",
+    "expected_result": "The listing holds the three containers sorted by name.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/service.test.ts#L224",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-wrong-account-key-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 creates a container with a wrong account key.",
+    "expected_result": "The request gets 403.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/authentication.test.ts#L100",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-wrong-account-name-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 creates a container signed for another account name.",
+    "expected_result": "The request gets 403.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/authentication.test.ts#L67",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-anonymous-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 creates a container with AnonymousCredential.",
+    "expected_result": "The request gets 403.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/authentication.test.ts#L37",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-shared-key-accepted",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 creates and deletes a container with the account key.",
+    "expected_result": "Both requests succeed.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/authentication.test.ts#L133",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blockblob-upload-file",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads a 15 MiB file with uploadFile and downloads it.",
+    "expected_result": "The downloaded file equals the uploaded file.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/blockblob.highlevel.test.ts#L144",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "queue-message-lifecycle-defaults",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-queue 12.32.0 sends two messages, peeks, receives and clears them with default options.",
+    "expected_result": "Each operation answers with the sent message, and the queue is empty after the clear.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/queue/apis/messages.test.ts#L86",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-04-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<queue-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-queue",
+     "version": "12.32.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "queue-message-empty-text",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-queue 12.32.0 sends, peeks and receives an empty message.",
+    "expected_result": "The message comes back empty.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/queue/apis/messages.test.ts#L256",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-04-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<queue-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-queue",
+     "version": "12.32.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "queue-message-special-characters",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-queue 12.32.0 sends, peeks and receives a message of special characters.",
+    "expected_result": "The text comes back unchanged.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/queue/apis/messages.test.ts#L318",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-04-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<queue-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-queue",
+     "version": "12.32.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "queue-message-64-kib",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-queue 12.32.0 sends, peeks and receives a 64 KiB message.",
+    "expected_result": "The text comes back unchanged.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/queue/apis/messages.test.ts#L387",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-04-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<queue-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-queue",
+     "version": "12.32.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "queue-message-invalid-requests-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-queue 12.32.0 sends a message whose visibility timeout equals its time to live, then peeks 100 messages.",
+    "expected_result": "Both requests are refused, and the first message stays in the queue.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/queue/apis/messages.test.ts#L455",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-04-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<queue-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-queue",
+     "version": "12.32.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "queue-message-expired-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-queue 12.32.0 lets a received and updated message expire.",
+    "expected_result": "The expired message is not returned, and its update and delete are refused.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/queue/apis/messages.test.ts#L532",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-04-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<queue-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-queue",
+     "version": "12.32.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "queue-delete-message-wrong-receipt",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-queue 12.32.0 sends a message and deletes it with the pop receipt \"invalid\".",
+    "expected_result": "The delete is refused with a status of 400 or above.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/queue/apis/messageid.test.ts#L271",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-04-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<queue-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-queue",
+     "version": "12.32.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "queue-create-with-metadata",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-queue 12.32.0 creates a queue with metadata and reads its properties.",
+    "expected_result": "The properties hold the metadata.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/queue/apis/queue.test.ts#L134",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-04-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<queue-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-queue",
+     "version": "12.32.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "queue-missing-properties",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-queue 12.32.0 reads the properties of a missing queue.",
+    "expected_result": "The request gets 404 QueueNotFound.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/queue/apis/queue.test.ts#L112",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-04-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<queue-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-queue",
+     "version": "12.32.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "queue-set-metadata",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-queue 12.32.0 sets metadata on a queue and reads it back.",
+    "expected_result": "The properties hold the metadata, and both responses carry the client request ID that was sent.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/queue/apis/queue.test.ts#L84",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-04-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<queue-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-queue",
+     "version": "12.32.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "queue-wrong-account-key-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-queue 12.32.0 creates a queue with a wrong account key.",
+    "expected_result": "The request gets 403.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/queue/queueAuthentication.test.ts#L121",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-04-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<queue-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-queue",
+     "version": "12.32.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "queue-wrong-account-name-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-queue 12.32.0 creates a queue signed for another account name.",
+    "expected_result": "The request gets 403.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/queue/queueAuthentication.test.ts#L90",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-04-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<queue-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-queue",
+     "version": "12.32.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "queue-anonymous-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-queue 12.32.0 creates a queue with AnonymousCredential.",
+    "expected_result": "The request gets 403.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/queue/queueAuthentication.test.ts#L62",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-04-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<queue-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-queue",
+     "version": "12.32.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "queue-shared-key-accepted",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-queue 12.32.0 creates and deletes a queue with the account key.",
+    "expected_result": "Both requests succeed.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/queue/queueAuthentication.test.ts#L152",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-04-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<queue-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-queue",
+     "version": "12.32.0"
+    }
+   }
+  }
+ ]
+}

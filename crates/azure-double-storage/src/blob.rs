@@ -18,7 +18,7 @@ use super::wire::{
     xml,
 };
 
-const API_VERSION: &str = "2026-10-06";
+pub(super) const API_VERSION: &str = "2026-10-06";
 /// The most items a list page holds, which Azure also uses when `maxresults` is absent or larger.
 const PAGE_LIMIT: usize = 5000;
 /// The content type of a blob uploaded without one, as

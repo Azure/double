@@ -549,6 +549,7 @@ fn responses_carry_request_ids_and_the_content_md5() {
     let created = call("PUT", container, &traced, b"");
     assert_eq!(created.status, 201, "{}", created.text());
     assert_eq!(created.header("x-ms-client-request-id"), Some("trace-1"));
+    assert_eq!(created.header("x-ms-version"), Some("2026-10-06"));
     let again = call("PUT", container, &[], b"");
     assert_error(&again, 409, "ContainerAlreadyExists");
     assert_eq!(again.header("x-ms-client-request-id"), None);

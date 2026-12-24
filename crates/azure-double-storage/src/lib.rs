@@ -69,13 +69,13 @@ impl Provider for Storage {
         if accounts::access(call.route).is_some() {
             return self.accounts.handle(call);
         }
-        let mut response = if call.route.starts_with("blob") || call.route.starts_with("container")
-        {
-            self.blobs.handle(call)
-        } else {
-            self.queues.handle(call)
-        };
-        self.identify(call, &mut response);
+        let (mut response, versions): (_, &[&str]) =
+            if call.route.starts_with("blob") || call.route.starts_with("container") {
+                (self.blobs.handle(call), &[blob::API_VERSION])
+            } else {
+                (self.queues.handle(call), &queue::API_VERSIONS)
+            };
+        self.identify(call, versions, &mut response);
         response
     }
 }
@@ -84,11 +84,18 @@ impl Storage {
     /// Gives a data plane response its own `x-ms-request-id`, and returns the caller's
     /// `x-ms-client-request-id` if it has at most 1,024 visible ASCII characters, as
     /// [Put Blob](https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob#response)
-    /// documents.
-    fn identify(&self, call: &Call<'_>, response: &mut Response) {
+    /// documents. It also returns an accepted `x-ms-version`, the version that the response
+    /// headers of [Put Blob](https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob#response)
+    /// and [Put Message](https://learn.microsoft.com/en-us/rest/api/storageservices/put-message#response)
+    /// give as the one that ran the request.
+    fn identify(&self, call: &Call<'_>, versions: &[&str], response: &mut Response) {
         let position = self.requests.fetch_add(1, Ordering::Relaxed);
         let id = Randomness::guid_at(self.request_seed, position).to_string();
         wire::set_header(response, "x-ms-request-id", &id);
+        let version = wire::header(call.request.headers(), "x-ms-version");
+        if versions.contains(&version) {
+            wire::set_header(response, "x-ms-version", version);
+        }
         if let Some(value) = call.request.headers().get("x-ms-client-request-id") {
             let bytes = value.as_bytes();
             if bytes.len() <= 1024 && bytes.iter().all(u8::is_ascii_graphic) {

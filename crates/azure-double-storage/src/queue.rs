@@ -15,7 +15,9 @@ use super::wire::{
 
 const WEEK: u64 = 7 * 24 * 60 * 60;
 const LAST_HTTP_DATE: Duration = Duration::from_secs(253_402_300_799);
-const API_VERSION: &str = "2026-10-06";
+/// The service versions that released clients send: `Azure.Storage.Queues` 12.28.2 sends
+/// `2026-10-06`, and `@azure/storage-queue` 12.32.0 sends `2026-04-06`.
+pub(super) const API_VERSIONS: [&str; 2] = ["2026-04-06", "2026-10-06"];
 /// The largest message text, in UTF-8 bytes, that Put Message and Update Message accept.
 const MESSAGE_LIMIT: usize = 64 * 1024;
 
@@ -217,11 +219,14 @@ impl Queues {
             "remove" => &["popreceipt"],
             _ => &[],
         };
-        if wire::header(call.request.headers(), "x-ms-version") != API_VERSION {
+        if !API_VERSIONS.contains(&wire::header(call.request.headers(), "x-ms-version")) {
             return error(
                 StatusCode::NOT_IMPLEMENTED,
                 "NotImplemented",
-                &format!("Azure Double emulates Queue Storage only at x-ms-version {API_VERSION}."),
+                &format!(
+                    "Azure Double emulates Queue Storage only at x-ms-version {}.",
+                    API_VERSIONS.join(" or ")
+                ),
             );
         }
         if query
