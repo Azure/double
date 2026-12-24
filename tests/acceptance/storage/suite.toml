@@ -1,0 +1,38 @@
+name = "queue-storage"
+version = "1"
+pack = "pack.json"
+tools = "sha256:4adce95ff37ef5aa3d5bea7d9a7ecb798da333927cdc09c809bcba3a17be9c73"
+hosts = ["127.0.0.1", "localhost"]
+required = [
+    "create-and-list",
+    "receive-visibility",
+    "peek-and-batch",
+    "update-and-delete",
+    "stale-after-update",
+    "stale-after-receive",
+    "update-with-stale-receipt",
+    "message-expiration",
+    "metadata-and-cleanup",
+    "missing-queue",
+    "invalid-name",
+    "wrong-key",
+]
+
+[product]
+ready = 7406
+args = ["start", "--queue-port", "7406", "--output", "json"]
+
+[[client]]
+name = "azurite"
+image = "sha256:8ae8d08895fdc7db5fc99398ace02ede4c503d818a0dac3add95c9d08b78b65c"
+ready = 10001
+args = ["azurite-queue", "--queueHost", "127.0.0.1", "--inMemoryPersistence", "--disableTelemetry", "--skipApiVersionCheck", "--silent"]
+
+[[client]]
+name = "dotnet-queue"
+image = "sha256:cd2bfa3aa9115c4f682696933d113b4c3fe24043a935fb4bf33a9a4d5c7582a2"
+results = "/tmp/results-queue.json"
+args = ["--results", "/tmp/results-queue.json"]
+env = { QUEUE_ENDPOINT = "http://127.0.0.1:7406/queueacceptance", AZURITE_QUEUE_ENDPOINT = "http://127.0.0.1:10001/devstoreaccount1" }
+versions = { "Azure.Identity" = "1.21.0", "Azure.ResourceManager.Storage" = "1.9.0", "Azure.Storage.Common" = "12.29.1", "Azure.Storage.Queues" = "12.28.2" }
+version_command = ["dotnet", "/acceptance/QueueAcceptance.dll", "--versions"]
