@@ -8,6 +8,9 @@ use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::{HeaderValue, Method, StatusCode};
 use azure_double_provider::{Bytes, Call, Host, Request, Response, Route, resources};
 use azure_double_state::{Precondition, PreconditionFailed, Store, Version};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use md5::{Digest as _, Md5};
 
 use super::accounts::Accounts;
 use super::wire::{
@@ -104,6 +107,22 @@ pub(super) fn routes() -> Vec<Route> {
             operation: Some("Blob_Delete"),
         },
     ];
+    // No operation here uses POST. These routes make one, such as a blob batch, a blob query, or
+    // a user delegation key request, answer as not emulated instead of as a method not allowed.
+    let posted = [
+        ("containers-post", "/{account}"),
+        ("containers-post-slash", "/{account}/"),
+        ("container-post", "/{account}/{container}"),
+    ];
+    for (id, path) in posted.into_iter().chain(BLOB_ROUTES) {
+        routes.push(Route {
+            id,
+            host: Host::Blob,
+            method: Method::POST,
+            path,
+            operation: None,
+        });
+    }
     for (id, path) in &BLOB_ROUTES[1..] {
         for method in [Method::PUT, Method::GET, Method::HEAD, Method::DELETE] {
             routes.push(Route {
@@ -140,6 +159,10 @@ struct Container {
 #[derive(Clone)]
 struct Blob {
     content: Bytes,
+    /// The base64 MD5 of the content, which
+    /// [Put Blob](https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob#response)
+    /// computes and later reads return.
+    content_md5: String,
     media_type: HeaderValue,
     metadata: Metadata,
     created: SystemTime,
@@ -199,10 +222,14 @@ impl Blobs {
                     Method::PUT => ("upload", &[]),
                     Method::GET => ("download", &[]),
                     Method::HEAD => ("properties", &[]),
-                    _ => ("delete-blob", &[]),
+                    Method::DELETE => ("delete-blob", &[]),
+                    _ => return not_modeled(request),
                 },
                 _ => return not_modeled(request),
             };
+        if wire::shared_access_signature(request, &query) {
+            return not_modeled(request);
+        }
         let account = parameter(call, "account");
         if let Some(refused) = self
             .accounts
@@ -219,7 +246,8 @@ impl Blobs {
         }
         if query
             .keys()
-            .any(|name| !parameters.contains(&name.as_str()))
+            .any(|name| name != "timeout" && !parameters.contains(&name.as_str()))
+            || !wire::modeled_timeout(&query)
             || request
                 .headers()
                 .iter()
@@ -238,7 +266,7 @@ impl Blobs {
         }
         if let Some(refused) = query
             .get("maxresults")
-            .and_then(|value| refuse_limit(value))
+            .and_then(|value| wire::integer("maxresults", value, 1..=u64::MAX).err())
         {
             return refused;
         }
@@ -345,6 +373,7 @@ impl Blobs {
                     "Content-Type",
                     blob.media_type.to_str().unwrap_or_default().to_owned(),
                 ),
+                ("Content-MD5", blob.content_md5.clone()),
                 ("BlobType", "BlockBlob".to_owned()),
             ] {
                 element(&mut body, field, &value);
@@ -406,7 +435,9 @@ impl Blobs {
         .cloned()
         .unwrap_or(HeaderValue::from_static(DEFAULT_CONTENT_TYPE));
         let now = self.clock.now();
+        let content_md5 = STANDARD.encode(Md5::digest(request.body()));
         let blob = Blob {
+            content_md5: content_md5.clone(),
             content: request.body().clone(),
             media_type: content_type,
             metadata,
@@ -428,6 +459,7 @@ impl Blobs {
             Ok(version) => {
                 let mut response = empty(StatusCode::CREATED);
                 set_version(&mut response, version, now);
+                set_header(&mut response, "content-md5", &content_md5);
                 // Azure Double keeps blobs in memory and doesn't encrypt them.
                 set_header(&mut response, "x-ms-request-server-encrypted", "false");
                 response
@@ -561,23 +593,6 @@ fn encodable_element(body: &mut String, tag: &str, text: &str) {
     }
 }
 
-/// The refusal of a `maxresults` that isn't a positive integer, as the
-/// [Blob Storage error codes](https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-error-codes)
-/// and the [common codes](https://learn.microsoft.com/en-us/rest/api/storageservices/common-rest-api-error-codes)
-/// name it.
-fn refuse_limit(value: &str) -> Option<Response> {
-    let code = match value.parse::<i64>() {
-        Ok(1..) => return None,
-        Ok(_) => "OutOfRangeQueryParameterValue",
-        Err(_) => "InvalidQueryParameterValue",
-    };
-    Some(error(
-        StatusCode::BAD_REQUEST,
-        code,
-        "The maxresults query parameter must be a positive integer.",
-    ))
-}
-
 /// Whether the header `name` asks `action` for behavior Azure Double doesn't emulate. A request
 /// with one is refused, so no range, condition, lease, copy source, checksum, or property is
 /// silently ignored.
@@ -681,6 +696,7 @@ fn read(blob: &Blob, version: Version, download: bool) -> Response {
         "x-ms-creation-time",
         &httpdate::fmt_http_date(blob.created),
     );
+    set_header(&mut response, "content-md5", &blob.content_md5);
     set_header(&mut response, "accept-ranges", "bytes");
     set_metadata(&mut response, &blob.metadata);
     response
@@ -777,6 +793,7 @@ mod tests {
 
     fn blob() -> Blob {
         Blob {
+            content_md5: String::new(),
             content: Bytes::new(),
             media_type: HeaderValue::from_static(DEFAULT_CONTENT_TYPE),
             metadata: Metadata::new(),

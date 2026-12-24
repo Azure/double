@@ -18,6 +18,7 @@ boon = "0.6.1"
 diffy = "0.5.2"
 flate2 = "1.1.11"
 httpdate = "1.0.4"
+md-5 = "0.11.0"
 pem = { version = "4.0.0", default-features = false, features = ["std"] }
 percent-encoding = "2.3.2"
 pulldown-cmark = { version = "0.13.6", default-features = false }
