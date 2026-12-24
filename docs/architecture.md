@@ -205,7 +205,7 @@ The [simulation depth proposal](design/simulation-depth.md) explains how a test 
 
 - [Why the store keeps its state in memory](design/state-store.md#decision), measured against SQLite.
 - [Versions and preconditions](design/state-store.md#versions-and-preconditions), with the HTTP header each precondition matches.
-- [Precondition proof](design/state-store.md#precondition-proof): what Verus checks for every input.
+- [Precondition proof](design/state-store.md#precondition-proof): what Verus checks for every input. The [Verus verification proposal](design/verus-verification.md) uses this decision as an example of how to choose a proof target.
 - [Concurrency](design/state-store.md#concurrency): how a write proceeds without locks.
 - [Tests](design/state-store.md#tests): what each test checks.
 
