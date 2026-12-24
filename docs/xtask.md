@@ -540,7 +540,7 @@ The layout rules keep the workspace quick to build and test as crates and tests 
 
 The cloud name rule keeps the public cloud's hosts out of product code. Each of a cloud's names comes from the cloud profile that Azure Double runs under, which [azure-double-cloud](../crates/azure-double-cloud/src/lib.rs) defines, so a host written into the code would stay the public cloud's under [Azure Double's own cloud](start-azure-double.md#choose-the-addressing). The rule reads every tracked Rust file under a crate's `src` folder, except that crate's files. It reads the file as Rust tokens and reports each literal, such as a string, that holds a public cloud host or a name under one, in any letter case. The hosts come from the public profile: the host of each Resource Manager audience, Microsoft Graph's host, Key Vault's host, the v1.0 issuer host, and the instance discovery host, `management.core.windows.net`, `management.azure.com`, `graph.microsoft.com`, `vault.azure.net`, `sts.windows.net`, and `login.microsoftonline.com`. A name with more labels after the host, such as `management.azure.com.example`, or a longer label before it, such as `my-graph.microsoft.com`, doesn't name it. The rule skips doc comments, each item under `#[cfg(test)]`, and each module file that a `#[cfg(test)] mod <name>;` declaration names, with the files under that module's folder. Test code may name public hosts to check how Azure Double handles them. The rule finds a test module's file from the file that declares it, which the staged check may not see, so only the full check runs this rule. It doesn't check names under `.localhost`. The rule is in [xtask/src/content/cloud_names.rs](../xtask/src/content/cloud_names.rs).
 
-The generated page rule reports each page that [cargo xtask pages](#cargo-xtask-pages) writes when the page differs from what its sources give. Only the full check runs it, because a page's sources lie across the repository.
+The generated page rule reports each page that [cargo xtask pages](#cargo-xtask-pages) writes when the page differs from what its sources give. Only the full check runs it, because a page's sources lie across the repository. For [tables from a YAML file](#tables-from-yaml-files), it reports a marker or a YAML entry that stops a table from being written, at its line.
 
 The test owner rule checks that each file under `crates/azure-double/tests/` has exactly one owner, and only the full check runs it. A service build may change only its service's `paths` in the [service registry](services/services.yaml) and the registry's top-level `shared` list, so a test file that no entry matches fails the build that must change it with `path-not-owned`. The rule reads the registry, and reports each tracked file under that folder that neither a service's `paths` nor `shared` matches, or that more than one of them matches. The finding names the file and, for a file with several owners, each owner, with `shared` for the list. A repository without the registry has no owners to check. The rule is in [xtask/src/content/owners.rs](../xtask/src/content/owners.rs).
 
@@ -680,6 +680,47 @@ The tracked files break the content rules in 1 place.
 $ echo "exit $?"
 exit 1
 ```
+
+### Tables from YAML files
+
+A service page can keep its reference tables in YAML while its prose stays in Markdown. A `.yaml` file directly in a service's folder under [docs/services](services), such as [docs/services/azure-devops/operations.yaml](services/azure-devops/operations.yaml), holds the tables of the page with the same name beside it, such as `operations.md`. Write the page by hand, and mark where each table goes:
+
+```markdown
+<!-- table:reads:start -->
+<!-- table:reads:end -->
+```
+
+The task writes the table between its markers and changes nothing else on the page. It ignores a marker inside a fenced code block, so a page can show one as an example. To change a row, edit the YAML file, run the task and commit both files. [xtask/src/operations.rs](../xtask/src/operations.rs) and its modules write these tables, and the task finds each YAML file, so a new one needs no code.
+
+The YAML file holds status labels and entries grouped by their kind, and the task fails, naming the file and line, on any other key:
+
+- `statuses`: a list of status labels, each with a `label` and its `meaning`. The table that lists them goes between the markers named `statuses`. Keep each meaning short: the rule on [table cells](#cargo-xtask-lint-content) limits a cell to 80 characters.
+- `operations`: a mapping from each table's name to the operations it shows.
+
+Each table has a `heading` for its first column, an optional `prefix`, which the page names before the table as the start of each path in it, and `items`. Each kind of item has a schema, a type in [xtask/src/operations/schema.rs](../xtask/src/operations/schema.rs), which refuses a field that it doesn't declare and an item without a field that it requires:
+
+| Kind | Required fields | Optional fields |
+|---|---|---|
+| `operations` | `method`, `path`, `summary`, `behavior` | `status`, `status_notes`, `evidence` |
+
+A field is a string or a list of strings, and `summary` is one line. The page shows one line per item, with its name, the summary, the status when any item in the table has one, and a `Details` link to the item's first line in the YAML file, such as `operations.yaml#L43`.
+
+The YAML file is plain YAML without anchors, aliases, tags, or several documents, and its comments are for its readers. A link to a heading on the page names the page, such as `operations.md#policy`, so that it works in the YAML file, and a table on the page shows it as a fragment, such as `#policy`. The wording and link rules of [cargo xtask lint-content](#cargo-xtask-lint-content) apply to the YAML file as they apply to Markdown under `docs/`.
+
+The task refuses a page or a YAML file that is a link or isn't a regular file, or that sits under a linked folder, including a page with no YAML file. It opens each one without following links, holding the folders on the way on Windows, and replaces a changed page with a new file rather than writing into the old one.
+
+The task assumes a trusted checkout in a workspace that only your own account can change. Its link checks aren't a security boundary for a workspace that others can write to. That matters most on Windows, where the task reads and replaces each page by its path.
+
+Each table in the file needs its markers on the page, and each pair of markers needs its table. A page with markers and no YAML file fails too, so deleting or renaming the file can't leave old tables behind. With `--check`, the task fails on each page whose tables differ from what its YAML file gives, naming the page, the YAML file and the command that writes it, and at the line of a marker or a YAML entry that stops a table from being written. In this run, a table was edited by hand:
+
+```console
+$ cargo xtask pages --check
+docs/services/azure-devops/operations.md: The tables differ from what docs/services/azure-devops/operations.yaml gives. Make the change in docs/services/azure-devops/operations.yaml and run `cargo xtask pages`.
+$ echo "exit $?"
+exit 1
+```
+
+The Azure DevOps provider's unit tests also read [operations.yaml](services/azure-devops/operations.yaml), and fail when a registered route has no operation or an operation names a route that the provider doesn't register.
 
 ## cargo xtask portal-assets
 

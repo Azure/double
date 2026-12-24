@@ -39,7 +39,6 @@ const LONG: &[(&str, usize, &str)] = &[
     ("docs/services/azure-devops/evidence.md", 11, SERVICE),
     ("docs/services/azure-devops/extensions.md", 1, SERVICE),
     ("docs/services/azure-devops/git.md", 15, SERVICE),
-    ("docs/services/azure-devops/operations.md", 86, SERVICE),
     ("docs/services/entra/README.md", 27, SERVICE),
     ("docs/services/graph/README.md", 15, SERVICE),
     ("docs/services/graph/routes.md", 12, SERVICE),
