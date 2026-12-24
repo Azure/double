@@ -170,7 +170,7 @@ fn account_body() -> Value {
 }
 
 /// Creates the storage account `name` through Resource Manager, and returns its two keys.
-fn create_account(server: &Instance, name: &str) -> Vec<Vec<u8>> {
+pub(super) fn create_account(server: &Instance, name: &str) -> Vec<Vec<u8>> {
     Arm::new(server).create_account(name)
 }
 

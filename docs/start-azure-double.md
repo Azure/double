@@ -14,7 +14,7 @@ The following table lists the listeners. Each one uses a fixed port by default, 
 | Microsoft Graph | Microsoft Graph, the API for directory objects such as users, groups, and applications | 7403 | `--graph-port <port>` |
 | Key Vault | The Azure Key Vault service listener. The printed address identifies the listener, not an individual vault. | 7404 | `--key-vault-port <port>` |
 | Azure DevOps | The [project, Git, and reviewer workflows](services/azure-devops/README.md) | Off unless selected | `--devops-port <port>` or `--devops-origin <https-origin>` |
-| Blob Storage | The Azure Blob Storage data plane. Its provider serves no routes, so it answers `501`. | Off unless selected | `--blob-port <port>` or `--blob-origin <https-origin>` |
+| Blob Storage | The Azure Blob Storage data plane, as the [Azure Storage page](services/storage/README.md) describes. | Off unless selected | `--blob-port <port>` or `--blob-origin <https-origin>` |
 | Queue Storage | The Azure Queue Storage data plane, for storage accounts created through [Resource Manager](services/storage/README.md#use-queue-storage-in-azure-double). | Off unless selected | `--queue-port <port>` or `--queue-origin <https-origin>` |
 | App Configuration | The Azure App Configuration data plane. Its provider serves no routes, so it answers `501`. | Off unless selected | `--app-configuration-port <port>` or `--app-configuration-origin <https-origin>` |
 
