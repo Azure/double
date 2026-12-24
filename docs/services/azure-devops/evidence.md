@@ -40,40 +40,39 @@ The test starts and stops its own server and browser. Its browser-level outbound
 
 The [portal suite][portal-suite] runs a fictional package through the released [Azure DevOps Extension SDK 5.0.0][extension-sdk]. The pinned manifest examples establish the contribution shapes, not fidelity with the live host. The original run failed at `400 InvalidVsix` before any read-scope view opened. The passing run exercises the supported browser behavior below. The local management operations and access markers model test controls, not Azure contracts.
 
-| Behavior | Status and Client Evidence | Source |
-|---|---|---|
-| Install read-only packages with PR tabs, Repos and settings hubs | Tested: SDK 5.0.0 in all three views; manifest unit tests reject unsupported placement and a write-scope hub. | [PR tab][pr-tab], [contribution targets][targets], [settings hub][settings-hub] |
-| Scope navigation and project or repository lookup to the active view | Tested: SDK 5.0.0 gets local route IDs, query parameters, and context. Matching live Azure route IDs is out of scope. | [`IPageRoute`][page-route], [SDK 5.0.0][extension-sdk] |
-| Serve nested addressable assets | Tested with SDK 5.0.0 and HTTP: bundled script and CSS load; CSS, SVG, and WOFF2 responses preserve MIME type and bytes; undeclared or cross-organization files return `404`. The suite does not render packaged fonts. | [VSIX manifest files][manifest-files] |
-| Issue separate read and write markers | Tested: SDK 5.0.0 receives the read marker, and HTTP accepts a PR read and refuses a thread write with it. Request Review 0.1.1 exercises the existing write marker. Real authorization is out of scope. | [Azure DevOps scopes][scopes], [local marker contract](extensions.md#supported-local-packages) |
-| Toggle a declared project feature and apply its constraint | Tested: the local CLI updates the feature, the portal reads the result in a PR, and gated controls remain absent in another project. An unsupported override returns `400` without installing the package. | [Feature constraint and override examples][feature-sample], [local feature operation](operations.md#local-extension-hosting) |
-| Call a registered PR action and display a message | Tested: SDK 5.0.0 invokes `execute`, displays a title and message, restores focus on Escape even while the action is pending, and removes the iframe when it finishes. Confirmations, callbacks, and the sample's browser `alert` are unsupported. | [Registered PR action][action-sample], [message dialog options][dialog-options] |
-| Resolve REST locations for released REST clients | Tested: an extension built with SDK 4.2.0 and `azure-devops-extension-api` 5.282.0 gets an Organization host with `isHosted` true, the organization URL for the core, Git and policy areas and the default service location, and reads a PR through `GitRestClient` with the read marker. The original run failed with "Only the local Git resource area is supported." Generated client methods send `7.2-preview` versions, which return `501`. | [`IHostContext`][host-context], [`ILocationService`][location-service], [REST client 5.282.0][extension-api] |
+<!-- table:statuses:start -->
+| Status | Meaning |
+| --- | --- |
+| Tested | Tests in this repository check the behavior. |
+<!-- table:statuses:end -->
+
+<!-- table:extension-behaviors:start -->
+| Behavior | Summary | Status | Details |
+| --- | --- | --- | --- |
+| Install read-only packages with PR tabs, Repos and settings hubs | SDK 5.0.0 in all views; unit tests reject other placements and write-scope hubs. | Tested | [Details](evidence.yaml#L21) |
+| Scope navigation and project or repository lookup to the active view | SDK 5.0.0 gets local route IDs, query parameters and context. | Tested | [Details](evidence.yaml#L26) |
+| Serve nested addressable assets | Bundled assets load with their MIME types; undeclared files return `404`. | Tested | [Details](evidence.yaml#L31) |
+| Issue separate read and write markers | The read marker reads a PR and can't write a thread. | Tested | [Details](evidence.yaml#L36) |
+| Toggle a declared project feature and apply its constraint | The CLI toggles the feature and the portal applies it in a PR. | Tested | [Details](evidence.yaml#L41) |
+| Call a registered PR action and display a message | SDK 5.0.0 runs `execute` and shows a message. | Tested | [Details](evidence.yaml#L46) |
+| Resolve REST locations for released REST clients | SDK 4.2.0 and REST client 5.282.0 resolve local locations and read a PR. | Tested | [Details](evidence.yaml#L51) |
+<!-- table:extension-behaviors:end -->
 
 [portal-suite]: ../../../portal/tests/management/devops.test.mjs
 [extension-sdk]: https://www.npmjs.com/package/azure-devops-extension-sdk/v/5.0.0
-[pr-tab]: https://github.com/microsoft/azure-devops-extension-sample/blob/a2dc4806055e3ea08fab8402da64b48a4e8a8a60/src/Samples/pr-tabs/pr-tabs.json
-[targets]: https://learn.microsoft.com/en-us/azure/devops/extend/reference/targets/overview?view=azure-devops
-[settings-hub]: https://github.com/microsoft/azure-devops-extension-sample/blob/a2dc4806055e3ea08fab8402da64b48a4e8a8a60/src/Samples/project-admin-hub-group/project-admin-hub-group.json
-[page-route]: https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-api/ipageroute
-[manifest-files]: https://learn.microsoft.com/en-us/azure/devops/extend/develop/manifest?view=azure-devops#files
-[scopes]: https://learn.microsoft.com/en-us/azure/devops/integrate/get-started/authentication/oauth?view=azure-devops#scopes
-[feature-sample]: https://github.com/microsoft/azure-devops-extension-sample/blob/a2dc4806055e3ea08fab8402da64b48a4e8a8a60/src/Examples/Feature/Feature.json
-[action-sample]: https://github.com/microsoft/azure-devops-extension-sample/blob/a2dc4806055e3ea08fab8402da64b48a4e8a8a60/src/Samples/pull-request-action-menu/pull-request-action-menu.json
-[dialog-options]: https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-api/imessagedialogoptions
 [extension-sdk-4]: https://www.npmjs.com/package/azure-devops-extension-sdk/v/4.2.0
 [extension-api]: https://www.npmjs.com/package/azure-devops-extension-api/v/5.282.0
-[host-context]: https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-sdk/ihostcontext
-[location-service]: https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-api/ilocationservice
 
 ## What the dependencies do
 
-| Dependency | Use in the provider or portal |
-|---|---|
-| `zip` | Reads compressed VSIX entries without extracting files to disk. |
-| `roxmltree` | Parses the VSIX XML manifest rather than matching XML as text. |
-| `diffy` | Merges a text file that both branches of a pull request changed, line by line, when a completion merges them. |
-| `percent-encoding` | Decodes SDK query values as UTF-8 and encodes item paths in generated URLs. |
-| `azure-devops-extension-sdk` 5.0.0 | Supplies the portal's cross-document messaging module for the released extension SDK's handshake, request correlation, and function proxies. |
-| `azure-devops-extension-sdk` 4.2.0, `azure-devops-extension-api` 5.282.0 | Test-only in the client project: the released SDK and REST client that the REST-location scenario bundles into its fictional extension. |
-| `esbuild`, `fflate` | Test-only in the client project: bundle that extension's script and pack its VSIX in memory. |
+<!-- table:dependencies:start -->
+| Dependency | Summary | Details |
+| --- | --- | --- |
+| `zip` | Reads compressed VSIX entries. | [Details](evidence.yaml#L60) |
+| `roxmltree` | Parses the VSIX manifest. | [Details](evidence.yaml#L63) |
+| `diffy` | Merges text files during a pull request completion. | [Details](evidence.yaml#L66) |
+| `percent-encoding` | Decodes SDK query values and encodes item paths. | [Details](evidence.yaml#L69) |
+| `azure-devops-extension-sdk` 5.0.0 | The portal's messaging module for the SDK handshake. | [Details](evidence.yaml#L72) |
+| `azure-devops-extension-sdk` 4.2.0, `azure-devops-extension-api` 5.282.0 | Test-only: the released SDK and REST client for the REST-location scenario. | [Details](evidence.yaml#L75) |
+| `esbuild`, `fflate` | Test-only: bundles and packs that scenario's extension. | [Details](evidence.yaml#L78) |
+<!-- table:dependencies:end -->

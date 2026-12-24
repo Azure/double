@@ -1,0 +1,80 @@
+# The tables of evidence.md. That page is written by hand, except for each table between
+# `<!-- table:<name>:start -->` and `<!-- table:<name>:end -->`, which `cargo xtask pages` writes
+# from this file. Edit them here and run the task.
+#
+#   behavior    An extension behavior that the portal supports.
+#   dependency  A package that the provider, portal or client tests use, and its `use`.
+#   summary     One line for the page's table.
+#   status      A label from `statuses` below.
+#   evidence    What the tests ran with which client, and what's out of scope.
+#   source      The Microsoft documentation or sample that defines the behavior.
+#
+# The page shows each item and its summary, and links here for the rest. See
+# docs/xtask.md#tables-from-yaml-files for the format.
+statuses:
+  - label: Tested
+    meaning: Tests in this repository check the behavior.
+behaviors:
+  extension-behaviors:
+    heading: Behavior
+    items:
+      - behavior: Install read-only packages with PR tabs, Repos and settings hubs
+        summary: SDK 5.0.0 in all views; unit tests reject other placements and write-scope hubs.
+        status: Tested
+        evidence: SDK 5.0.0 in all three views; manifest unit tests reject unsupported placement and a write-scope hub.
+        source: '[PR tab](https://github.com/microsoft/azure-devops-extension-sample/blob/a2dc4806055e3ea08fab8402da64b48a4e8a8a60/src/Samples/pr-tabs/pr-tabs.json), [contribution targets](https://learn.microsoft.com/en-us/azure/devops/extend/reference/targets/overview?view=azure-devops), [settings hub](https://github.com/microsoft/azure-devops-extension-sample/blob/a2dc4806055e3ea08fab8402da64b48a4e8a8a60/src/Samples/project-admin-hub-group/project-admin-hub-group.json)'
+      - behavior: Scope navigation and project or repository lookup to the active view
+        summary: SDK 5.0.0 gets local route IDs, query parameters and context.
+        status: Tested
+        evidence: SDK 5.0.0 gets local route IDs, query parameters, and context. Matching live Azure route IDs is out of scope.
+        source: '[`IPageRoute`](https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-api/ipageroute), [SDK 5.0.0](https://www.npmjs.com/package/azure-devops-extension-sdk/v/5.0.0)'
+      - behavior: Serve nested addressable assets
+        summary: Bundled assets load with their MIME types; undeclared files return `404`.
+        status: Tested
+        evidence: 'With SDK 5.0.0 and HTTP: bundled script and CSS load; CSS, SVG, and WOFF2 responses preserve MIME type and bytes; undeclared or cross-organization files return `404`. The suite does not render packaged fonts.'
+        source: '[VSIX manifest files](https://learn.microsoft.com/en-us/azure/devops/extend/develop/manifest?view=azure-devops#files)'
+      - behavior: Issue separate read and write markers
+        summary: The read marker reads a PR and can't write a thread.
+        status: Tested
+        evidence: SDK 5.0.0 receives the read marker, and HTTP accepts a PR read and refuses a thread write with it. Request Review 0.1.1 exercises the existing write marker. Real authorization is out of scope.
+        source: '[Azure DevOps scopes](https://learn.microsoft.com/en-us/azure/devops/integrate/get-started/authentication/oauth?view=azure-devops#scopes), [local marker contract](extensions.md#supported-local-packages)'
+      - behavior: Toggle a declared project feature and apply its constraint
+        summary: The CLI toggles the feature and the portal applies it in a PR.
+        status: Tested
+        evidence: The local CLI updates the feature, the portal reads the result in a PR, and gated controls remain absent in another project. An unsupported override returns `400` without installing the package.
+        source: '[Feature constraint and override examples](https://github.com/microsoft/azure-devops-extension-sample/blob/a2dc4806055e3ea08fab8402da64b48a4e8a8a60/src/Examples/Feature/Feature.json), [local feature operation](operations.md#local-extension-hosting)'
+      - behavior: Call a registered PR action and display a message
+        summary: SDK 5.0.0 runs `execute` and shows a message.
+        status: Tested
+        evidence: SDK 5.0.0 invokes `execute`, displays a title and message, restores focus on Escape even while the action is pending, and removes the iframe when it finishes. Confirmations, callbacks, and the sample's browser `alert` are unsupported.
+        source: '[Registered PR action](https://github.com/microsoft/azure-devops-extension-sample/blob/a2dc4806055e3ea08fab8402da64b48a4e8a8a60/src/Samples/pull-request-action-menu/pull-request-action-menu.json), [message dialog options](https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-api/imessagedialogoptions)'
+      - behavior: Resolve REST locations for released REST clients
+        summary: SDK 4.2.0 and REST client 5.282.0 resolve local locations and read a PR.
+        status: Tested
+        evidence: An extension built with SDK 4.2.0 and `azure-devops-extension-api` 5.282.0 gets an Organization host with `isHosted` true, the organization URL for the core, Git and policy areas and the default service location, and reads a PR through `GitRestClient` with the read marker. The original run failed with "Only the local Git resource area is supported." Generated client methods send `7.2-preview` versions, which return `501`.
+        source: '[`IHostContext`](https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-sdk/ihostcontext), [`ILocationService`](https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-api/ilocationservice), [REST client 5.282.0](https://www.npmjs.com/package/azure-devops-extension-api/v/5.282.0)'
+dependencies:
+  dependencies:
+    heading: Dependency
+    items:
+      - dependency: '`zip`'
+        summary: Reads compressed VSIX entries.
+        use: Reads compressed VSIX entries without extracting files to disk.
+      - dependency: '`roxmltree`'
+        summary: Parses the VSIX manifest.
+        use: Parses the VSIX XML manifest rather than matching XML as text.
+      - dependency: '`diffy`'
+        summary: Merges text files during a pull request completion.
+        use: Merges a text file that both branches of a pull request changed, line by line, when a completion merges them.
+      - dependency: '`percent-encoding`'
+        summary: Decodes SDK query values and encodes item paths.
+        use: Decodes SDK query values as UTF-8 and encodes item paths in generated URLs.
+      - dependency: '`azure-devops-extension-sdk` 5.0.0'
+        summary: The portal's messaging module for the SDK handshake.
+        use: Supplies the portal's cross-document messaging module for the released extension SDK's handshake, request correlation, and function proxies.
+      - dependency: '`azure-devops-extension-sdk` 4.2.0, `azure-devops-extension-api` 5.282.0'
+        summary: 'Test-only: the released SDK and REST client for the REST-location scenario.'
+        use: 'Test-only in the client project: the released SDK and REST client that the REST-location scenario bundles into its fictional extension.'
+      - dependency: '`esbuild`, `fflate`'
+        summary: 'Test-only: bundles and packs that scenario''s extension.'
+        use: 'Test-only in the client project: bundle that extension''s script and pack its VSIX in memory.'

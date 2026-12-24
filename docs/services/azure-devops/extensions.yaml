@@ -1,0 +1,35 @@
+# The tables of extensions.md. That page is written by hand, except for each table between
+# `<!-- table:<name>:start -->` and `<!-- table:<name>:end -->`, which `cargo xtask pages` writes
+# from this file. Edit them here and run the task.
+#
+#   contribution  A contribution type that a local package can declare.
+#   summary       One line for the page's table.
+#   target        The target that it contributes to.
+#   context       The context that the local portal gives it.
+#
+# The page shows each item and its summary, and links here for the rest. See
+# docs/xtask.md#tables-from-yaml-files for the format.
+contributions:
+  contributions:
+    heading: Contribution
+    items:
+      - contribution: '`ms.vss-web.tab`'
+        summary: A PR tab in `ms.vss-code-web.pr-tabs`; gets project, repository and PR.
+        target: '`ms.vss-code-web.pr-tabs`'
+        context: PR tab with project, repository and pull request.
+      - contribution: '`ms.vss-web.hub`'
+        summary: A Repos hub in `ms.vss-code-web.code-hub-group`; gets project and repository.
+        target: '`ms.vss-code-web.code-hub-group`'
+        context: Repos hub with project and repository.
+      - contribution: '`ms.vss-web.hub`'
+        summary: A settings hub in `ms.vss-web.project-admin-hub-group`; gets the project only.
+        target: '`ms.vss-web.project-admin-hub-group`'
+        context: Settings hub with project only.
+      - contribution: '`ms.vss-web.feature`'
+        summary: A default-off project feature, in `ms.vss-web.managed-features`.
+        target: '`ms.vss-web.managed-features`'
+        context: Default-off project feature configured by the host, not by individual users.
+      - contribution: '`ms.vss-web.action`'
+        summary: A PR action in `ms.vss-code-web.pull-request-action-menu`; calls `execute`.
+        target: '`ms.vss-code-web.pull-request-action-menu`'
+        context: PR action with project, repository and pull request. It opens the packaged HTML and calls `execute` on the SDK object named by `registeredObjectId`.

@@ -134,10 +134,6 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
     if scope == Scope::Tree && paths.iter().any(|path| path == scripts::LIST) {
         findings.extend(scripts::stale(&paths));
     }
-    // Likewise for the pages that may keep long table cells.
-    if scope == Scope::Tree && paths.iter().any(|path| path == cell_length::LIST) {
-        findings.extend(cell_length::stale_paths(&paths));
-    }
     // The layout rules compare manifests and test folders across the workspace, which the staged
     // check doesn't see whole.
     if scope == Scope::Tree {

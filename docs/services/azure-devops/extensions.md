@@ -28,13 +28,15 @@ Read installed packages with `azure-double devops extension list --organization 
 
 The supported subset follows Microsoft's [extension manifest reference](https://learn.microsoft.com/en-us/azure/devops/extend/develop/manifest?view=azure-devops). A package uses manifest version 1, no custom contribution types, and exactly one supported scope. A `vso.code_write` package can contribute one ungated PR tab, as Request Review does. A `vso.code` package can contribute up to 64 entries from the following set:
 
-| Contribution | Manifest Target | Context in the Local Portal |
-|---|---|---|
-| `ms.vss-web.tab` | `ms.vss-code-web.pr-tabs` | PR tab with project, repository and pull request. |
-| `ms.vss-web.hub` | `ms.vss-code-web.code-hub-group` | Repos hub with project and repository. |
-| `ms.vss-web.hub` | `ms.vss-web.project-admin-hub-group` | Settings hub with project only. |
-| `ms.vss-web.feature` | `ms.vss-web.managed-features` | Default-off project feature configured by the host, not by individual users. |
-| `ms.vss-web.action` | `ms.vss-code-web.pull-request-action-menu` | PR action with project, repository and pull request. It opens the packaged HTML and calls `execute` on the SDK object named by `registeredObjectId`. |
+<!-- table:contributions:start -->
+| Contribution | Summary | Details |
+| --- | --- | --- |
+| `ms.vss-web.tab` | A PR tab in `ms.vss-code-web.pr-tabs`; gets project, repository and PR. | [Details](extensions.yaml#L16) |
+| `ms.vss-web.hub` | A Repos hub in `ms.vss-code-web.code-hub-group`; gets project and repository. | [Details](extensions.yaml#L20) |
+| `ms.vss-web.hub` | A settings hub in `ms.vss-web.project-admin-hub-group`; gets the project only. | [Details](extensions.yaml#L24) |
+| `ms.vss-web.feature` | A default-off project feature, in `ms.vss-web.managed-features`. | [Details](extensions.yaml#L28) |
+| `ms.vss-web.action` | A PR action in `ms.vss-code-web.pull-request-action-menu`; calls `execute`. | [Details](extensions.yaml#L32) |
+<!-- table:contributions:end -->
 
 Open a seeded or locally created PR to access these contributions. This page hosts Repos and settings hubs alongside PR tabs; it does not implement the full Azure DevOps navigation hierarchy. A view or action can have one `Feature` constraint referencing a feature declared in the same package. Azure Double rejects feature override rules. Toggle the feature under **Project extension features** to show or hide its contributions. The setting is isolated by project and survives a reload, but not a server restart. Use `azure-double devops extension-feature set` to change it from a script. Read the resulting state in a local PR's context or by reopening that PR in the portal; `extension list` does not return project state. See the [management reference](../../management-reference.md) for command arguments. Installed package metadata lists `scopes` and `contributions`; the first PR tab, if any, also supplies the existing top-level `contributionId`, `tabName` and `uri`.
 
