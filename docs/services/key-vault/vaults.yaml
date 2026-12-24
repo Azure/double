@@ -90,16 +90,19 @@ cases:
         summary: '`400 UnsupportedApiVersion`.'
         answer: '`400 UnsupportedApiVersion`'
         source: Defined by Azure Double.
-      - request: A request with no token at the served api-version, for a subscription a tenant holds
+      - request: A request without a token for a known subscription
         summary: '`401 AuthenticationFailed` with a challenge.'
+        in_full: A request with no token at the served api-version, for a subscription a tenant holds
         answer: '`401 AuthenticationFailed` with a `WWW-Authenticate` challenge, whether or not the group exists'
         source: Resource Manager's answer, as for [resource groups](../arm/README.md#create-and-read-resource-groups).
-      - request: A request with an expired token at the served api-version, for a subscription a tenant holds
+      - request: A request with an expired token for a known subscription
         summary: '`401 ExpiredAuthenticationToken` with a challenge.'
+        in_full: A request with an expired token at the served api-version, for a subscription a tenant holds
         answer: '`401 ExpiredAuthenticationToken` with a challenge'
         source: Resource Manager's answer, as for [resource groups](../arm/README.md#create-and-read-resource-groups).
-      - request: A request with a token from a different tenant than the tenant that holds the subscription
+      - request: A token from a tenant other than the subscription's tenant
         summary: '`401 InvalidAuthenticationTokenTenant` with a challenge.'
+        in_full: A request with a token from a different tenant than the tenant that holds the subscription
         answer: '`401 InvalidAuthenticationTokenTenant` with a challenge'
         source: Resource Manager's answer, as for [resource groups](../arm/README.md#create-and-read-resource-groups).
       - request: A request with a valid token for a subscription no tenant holds
