@@ -10,6 +10,7 @@ use crate::{
     scope::{items, text},
     sources::{self, normalize},
 };
+use azure_double_service_registry::not_emulated::without;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -892,10 +893,22 @@ fn pin_changes(
     defects
 }
 
+/// The step contract from which a build removes its own service from the services page's table of
+/// services that aren't emulated.
+pub(crate) const NOT_EMULATED: u8 = 54;
+
 /// A defect when the build changes the services page outside the coverage table, which the check
-/// reads by its markers. Every service shares the page, and `cargo xtask coverage` writes only
-/// the table.
-pub(crate) fn services_page(build: &Value, root: &Path) -> Vec<Defect> {
+/// reads by its markers, other than, from contract [`NOT_EMULATED`], to remove its own service from
+/// the table of services that aren't emulated. Every service shares the page. `cargo xtask coverage`
+/// writes only the coverage table, and its check fails while a registered service is listed as not
+/// emulated.
+pub(crate) fn services_page(
+    build: &Value,
+    scenarios: Option<&Value>,
+    registry: &Registry,
+    root: &Path,
+    contract: u8,
+) -> Vec<Defect> {
     let base = text(build, "base");
     let commit = text(build, "commit");
     // `owned` reports a missing commit and a comparison that fails.
@@ -908,6 +921,12 @@ pub(crate) fn services_page(build: &Value, root: &Path) -> Vec<Defect> {
     if !files.iter().any(|file| file == SERVICES) {
         return Vec::new();
     }
+    // `owned` reports missing scenarios and an unregistered service.
+    let removes = contract >= NOT_EMULATED;
+    let own = scenarios
+        .filter(|_| removes)
+        .and_then(|scenarios| registry.serving(text(scenarios, "service")))
+        .and_then(|short| registry.name(short));
     let texts = text_at(root, base, SERVICES)
         .and_then(|before| Ok((before, text_at(root, commit, SERVICES)?)));
     let detail = match texts {
@@ -919,15 +938,28 @@ pub(crate) fn services_page(build: &Value, root: &Path) -> Vec<Defect> {
                     .map(|(before, after)| (before.to_owned(), after.to_owned()))
             };
             match (around(&before), around(&after)) {
-                (Some(before), Some(after)) if before == after => return Vec::new(),
+                (Some(before), Some(after))
+                    if before == after
+                        || own.is_some_and(|own| emulates(&before, own) == after) =>
+                {
+                    return Vec::new();
+                }
                 (_, None) => {
                     format!("{SERVICES} doesn't hold one coverage table between its markers")
                 }
+                _ if removes => format!(
+                    "{SERVICES}: the build changes more than the coverage table and its own service's entry under Not Emulated"
+                ),
                 _ => format!("{SERVICES}: the build changes more than the coverage table"),
             }
         }
     };
     vec![defect("table-not-owned", detail)]
+}
+
+/// The services page around its coverage table once `service` isn't listed as not emulated.
+fn emulates((before, after): &(String, String), service: &str) -> (String, String) {
+    (without(before, service), without(after, service))
 }
 
 /// The build changes only the files of the service the scenarios describe, its registered

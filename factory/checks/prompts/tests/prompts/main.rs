@@ -1186,6 +1186,10 @@ const TESTS: &[harness::Test] = &[
         owned::build_may_change_only_the_coverage_table,
     ),
     (
+        "build_may_remove_only_itself_from_not_emulated",
+        owned::build_may_remove_only_itself_from_not_emulated,
+    ),
+    (
         "build_without_a_pin_may_not_change_a_count",
         owned::build_without_a_pin_may_not_change_a_count,
     ),

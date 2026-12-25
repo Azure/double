@@ -394,6 +394,10 @@ const TESTS: &[harness::Test] = &[
         shipped::build_agent_gets_the_draft_check,
     ),
     (
+        "build_removes_its_not_emulated_entry_from_contract_54",
+        shipped::build_removes_its_not_emulated_entry_from_contract_54,
+    ),
+    (
         "build_without_a_shell_or_before_contract_20_gets_no_draft_check",
         shipped::build_without_a_shell_or_before_contract_20_gets_no_draft_check,
     ),

@@ -22,9 +22,10 @@
 # `shared` lists the files that every service build may change, in the same path form: the files
 # that belong to no one service. The service-build workflow's build-the-fake check reads it from
 # contract 25. It holds the shared program and manifest files, the generated management page,
-# the services page, of which a build may change only the generated coverage table, and the test
-# files no single service owns: the command line, the certificate and trust commands, the management API, the
-# tests that cover several services, and the test support code.
+# the services page, of which a build may change only the generated coverage table and, from
+# contract 54, its own service's entry under Not Emulated, which it removes, and the test files no
+# single service owns: the command line, the certificate and trust commands, the management API,
+# the tests that cover several services, and the test support code.
 # `cargo xtask lint-content` checks that each file under crates/azure-double/tests/ matches the
 # `paths` of exactly one service or `shared`.
 shared:

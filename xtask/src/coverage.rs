@@ -10,10 +10,12 @@
 //! sends over HTTP with a `// covers: <service> <OperationId>` comment, which the task reads from
 //! each `tests` folder in `crates`. The task writes each service page's operations table between
 //! its markers, and one table that counts the implemented operations of every pinned file in
-//! `docs/services.md`. `--check` fails instead when a table is stale or a route, a marker, a page,
-//! or the snapshot disagrees.
+//! `docs/services.md`. `--check` fails instead when a table is stale, when a route, a marker, a
+//! page, or the snapshot disagrees, or when `docs/services.md` lists a registered service as not
+//! emulated.
 
 mod check;
+mod not_emulated;
 mod operations;
 mod page;
 mod pins;
@@ -73,7 +75,8 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
         }
     }
     let root = root.as_deref().unwrap_or_else(|| workspace_root());
-    let pins = pins::read(&read(root, REGISTRY)?)?;
+    let registry = read(root, REGISTRY)?;
+    let pins = pins::read(&registry)?;
     let specs = if mode == Mode::Refresh {
         let specs = snapshot::refresh(&pins, &snapshot::curl)?;
         write(root, SNAPSHOT, &snapshot::to_text(&specs))?;
@@ -94,6 +97,13 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
                 table_in(file)
             )
         }));
+        if root.join(COVERAGE).is_file() {
+            findings.extend(not_emulated::findings(
+                &registry,
+                COVERAGE,
+                &read(root, COVERAGE)?,
+            )?);
+        }
     }
     if !findings.is_empty() {
         return Err(findings.join("\n").into());
