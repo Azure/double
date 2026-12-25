@@ -50,6 +50,6 @@ A client tells the current check from a stale one by taking the highest iteratio
 
 An evaluation seeded without a `configuration` returns none. A pull request created through the API takes posted statuses, its policy evaluations come from the project's [policy configurations](operations.md#policy), and its [iterations](operations.md#git-and-review) come from its branches. An imported pull request has no Git repository, so completing it returns `501`; see [operations](operations.md).
 
-A pull request ID names one pull request in its organization, so a fixture that reuses an ID held by another repository of the organization is refused. An imported repository answers the pull request list without a Git repository created through the API.
+A pull request ID names one pull request in its organization, so a fixture that reuses an ID held by another repository of the organization is refused. A project keeps one ID for each repository name, compared without case, and one name for each repository ID, so a fixture that pairs a held name or ID differently returns `409 RepositoryAlreadyExists`. An imported repository answers the pull request list without a Git repository created through the API.
 
 For reviewer and thread behavior, see [Git and review coverage](operations.md#git-and-review).
