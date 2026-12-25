@@ -83,7 +83,7 @@ The managed identity listener runs only with --managed-identity-origin, at http:
 http://<address>:<port>, whose port defaults to 80. <address> is a loopback address, or
 169.254.169.254, where released clients reach the Azure Instance Metadata Service (IMDS). It
 serves IMDS's /metadata/identity/oauth2/token and App Service's /MSI/token, and answers an App
-Service request whose X-IDENTITY-HEADER isn't the secret with 401. Azure Double never adds an
+Service request whose X-IDENTITY-HEADER isn't the secret with 403. Azure Double never adds an
 address to a network interface. To serve 169.254.169.254, give it to a container, as in
 'podman network create --internal --subnet 169.254.169.0/24 imds' and
 'podman run --network imds --ip 169.254.169.254 ...', or add it to a host's loopback interface

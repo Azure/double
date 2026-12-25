@@ -308,16 +308,15 @@ def test_python_app_service_system_assigned():
 
 def test_python_app_service_wrong_header():
     """A request whose X-IDENTITY-HEADER isn't the host's IDENTITY_HEADER gets no token; the same
-    credential with the host's value then gets one. msal 1.40.0 reads the refusal's JSON body, finds
-    no access_token and returns an error, which azure-identity 1.27.1 raises as
-    CredentialUnavailableError."""
+    credential with the host's value then gets one. App Service on Linux in West US 3 answered 403
+    with an empty body, which msal 1.40.0 reads as JSON, and azure-identity 1.27.1 lets the
+    JSONDecodeError through."""
     host = Host("test_python_app_service_wrong_header", user_assigned=False)
     wrong = run_child("app-service", "system", KEY_VAULT + "/.default", header=host.header + "-wrong")
     check(not wrong["ok"], "the credential returned no token")
-    check(wrong["error"] == "CredentialUnavailableError",
-          f"the credential raised CredentialUnavailableError, not {wrong['error']}")
+    check(wrong["error"] == "JSONDecodeError", f"the credential raised JSONDecodeError, not {wrong['error']}")
     refused = host.last_entry("/MSI/token")
-    check(400 <= refused["status"] < 500, "the endpoint answered a 4xx status")
+    check(refused["status"] == 403, f"the endpoint answered 403, not {refused['status']}")
     check(refused["answeredBy"] == "identity-header", "the header check answered")
     right = run_child("app-service", "system", KEY_VAULT + "/.default", header=host.header)
     check(right["ok"], f"the same request with the host's IDENTITY_HEADER returned a token ({right['error']})")

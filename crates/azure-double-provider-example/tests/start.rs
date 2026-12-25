@@ -209,9 +209,8 @@ fn a_provider_on_the_managed_identity_host_issues_tokens_for_checked_requests() 
     assert_app_service_token(status, &head, &body, ISSUED);
     let (status, head, body) =
         request_with(managed_identity, &query, &[("X-IDENTITY-HEADER", "guess")]);
-    assert_eq!(status, 401, "{head}");
-    let error: Value = serde_json::from_slice(&body).expect("the 401 body is JSON");
-    assert_eq!(error["error"], "invalid_request", "{error}");
+    assert_eq!(status, 403, "{head}");
+    assert!(body.is_empty(), "{body:?}");
     for name in [
         "portal",
         "resourceManager",
