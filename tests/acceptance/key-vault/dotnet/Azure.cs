@@ -157,7 +157,61 @@ static partial class Tests
     Check(Answers.Count == 0, "A failed reset leaves neither its own answers nor those of the case before.");
     await Outcome(clients, () => Answer("DELETE 200"), _ => Answer("GET 404"));
     Check(Answers.SequenceEqual(["GET 404"]), "A reset's answers are left out.");
+    await TestPurgedNames();
     Console.WriteLine("Azure case answer checks passed.");
+  }
+
+  // Checks that only a purged name is set or restored again after a conflict, and that the report holds every
+  // other conflict. The synthetic vault has a success ready after each conflict, for a request sent again.
+  static async Task TestPurgedNames()
+  {
+    const string Address = "https://synthetic.vault.azure.net/secrets";
+    const string Success = $$"""{"id":"{{Address}}/a/1"}""";
+    static string Refusal(string message) => $$$"""{"error":{"code":"Conflict","message":"{{{message}}}"}}""";
+    var conflict = Refusal("Synthetic conflict.");
+    var restoreConflict = Refusal($"There was a conflict restoring the secret '{Address}/a/1'.");
+    var otherRestoreConflict = Refusal($"There was a conflict restoring the secret '{Address}/b/1'. See '{Address}/a/1'.");
+    var unknownRestoreConflict = Refusal($"Synthetic conflict. See '{Address}/a/1'.");
+    var vault = new SyntheticVault();
+    using var client = new HttpClient(new TraceHandler { InnerHandler = new PurgedNameHandler { InnerHandler = vault } });
+    async Task Sends(string what, int requests, string answer, HttpMethod method, string path, params (int, string)[] answers)
+    {
+      vault.Answers = new(answers);
+      Answers.Clear();
+      using var request = new HttpRequestMessage(method, $"https://synthetic{AzureVaultSuffix}/{path}");
+      using var response = await client.SendAsync(request);
+      Check(answers.Length - vault.Answers.Count == requests && Answers.SequenceEqual([answer]), what);
+    }
+    Task Purge() => Sends("A purge is sent once.", 1, "DELETE 204", HttpMethod.Delete, "deletedsecrets/a", (204, ""));
+    Task Set(string what, int requests, string answer, string name) =>
+        Sends(what, requests, answer, HttpMethod.Put, $"secrets/{name}", (409, conflict), (200, Success));
+    Task Restore(string what, int requests, string answer, string refusal) =>
+        Sends(what, requests, answer, HttpMethod.Post, "secrets/restore", (409, refusal), (200, Success));
+
+    azureVault = new Uri($"https://synthetic{AzureVaultSuffix}");
+    await Set("A conflict for a name that wasn't purged is reported.", 1, "PUT 409 Conflict", "a");
+    await Restore("A restore conflict for a name that wasn't purged is reported.", 1, "POST 409 Conflict", restoreConflict);
+    await Purge();
+    await Set("A conflict for another name is reported.", 1, "PUT 409 Conflict", "b");
+    await Restore("A restore conflict for another name is reported.", 1, "POST 409 Conflict", otherRestoreConflict);
+    await Restore("A restore conflict that doesn't name its secret is reported.", 1, "POST 409 Conflict", unknownRestoreConflict);
+    await Set("A purged name is set again.", 2, "PUT 200", "a");
+    await Set("A conflict for a name that was set again is reported.", 1, "PUT 409 Conflict", "a");
+    await Purge();
+    await Restore("A purged name is restored again.", 2, "POST 200", restoreConflict);
+    await Set("A conflict for a name that was restored is reported.", 1, "PUT 409 Conflict", "a");
+  }
+
+  // Answers each request with the next of the given answers.
+  sealed class SyntheticVault : HttpMessageHandler
+  {
+    internal Queue<(int Status, string Body)> Answers = new();
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+      var (status, body) = Answers.Dequeue();
+      return Task.FromResult(new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body) });
+    }
   }
 
   // Runs setup, and leaves its responses out of the report, which holds only those to the case's own calls.
@@ -183,26 +237,43 @@ static partial class Tests
   });
 
   // Azure refuses to set or restore a purged secret's name for a while after the deleted secret is gone. This
-  // sends such a request again for up to a minute, and the report doesn't hold those refusals. A conflict that
-  // lasts longer, that a recoverable secret causes, or that answers another request is the case's answer.
+  // sends such a request again for up to a minute, and the report doesn't hold those refusals. It does that only
+  // for a name that it saw purged and not taken since. Any other conflict is the case's answer.
   sealed class PurgedNameHandler : DelegatingHandler
   {
+    readonly HashSet<string> purged = new(StringComparer.OrdinalIgnoreCase);
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-      var takesName = request.Method == HttpMethod.Put
-          || (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath == "/secrets/restore");
-      if (!takesName) return await base.SendAsync(request, cancellationToken);
+      var path = request.RequestUri!.AbsolutePath.Split('/');
+      var restores = request.Method == HttpMethod.Post && path is ["", "secrets", "restore"];
       var waited = Stopwatch.StartNew();
       while (true)
       {
         var response = await base.SendAsync(request, cancellationToken);
+        if (request.Method == HttpMethod.Delete && path is ["", "deletedsecrets", var deleted] && response.IsSuccessStatusCode)
+          purged.Add(deleted);
+        var name = request.Method == HttpMethod.Put && path is ["", "secrets", var set] ? set
+            : restores ? await RestoredName(response) : null;
+        if (name is null || !purged.Contains(name)) return response;
+        if (response.IsSuccessStatusCode) purged.Remove(name);
         if (response.StatusCode != HttpStatusCode.Conflict || waited.Elapsed > TimeSpan.FromMinutes(1)) return response;
-        await response.Content.LoadIntoBufferAsync(cancellationToken);
-        var inner = (await Error(response))?["innererror"] as JsonObject;
-        if ((string?)inner?["code"] == "ObjectIsDeletedButRecoverable") return response;
         response.Dispose();
         await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
       }
+    }
+
+    // A backup doesn't show which secret it holds, but Azure's answer to restoring it does: a success in its id,
+    // and a conflict at the start of its message. An address elsewhere can be another secret's.
+    static async Task<string?> RestoredName(HttpResponseMessage response)
+    {
+      const string Refusal = "There was a conflict restoring the secret '";
+      string? address = null;
+      if (response.IsSuccessStatusCode) address = (string?)(await Document(response))?["id"];
+      else if ((string?)(await Error(response))?["message"] is { } message && message.StartsWith(Refusal, StringComparison.Ordinal))
+        address = message[Refusal.Length..].Split('\'')[0];
+      return Uri.TryCreate(address, UriKind.Absolute, out var secret)
+          && secret.AbsolutePath.Split('/') is ["", "secrets", var name, _] ? name : null;
     }
   }
 
@@ -210,10 +281,13 @@ static partial class Tests
       ? null
       : (string?)(await Error(response))?["code"];
 
-  // The error a response describes, or null when its body isn't Key Vault's JSON, such as a gateway's page.
-  static async Task<JsonObject?> Error(HttpResponseMessage response)
+  static async Task<JsonObject?> Error(HttpResponseMessage response) =>
+      (await Document(response))?["error"] as JsonObject;
+
+  // What a response holds, or null when its body isn't Key Vault's JSON, such as a gateway's page.
+  static async Task<JsonObject?> Document(HttpResponseMessage response)
   {
-    try { return (JsonNode.Parse(await response.Content.ReadAsStringAsync()) as JsonObject)?["error"] as JsonObject; }
+    try { return JsonNode.Parse(await response.Content.ReadAsStringAsync()) as JsonObject; }
     catch (JsonException) { return null; }
   }
 
