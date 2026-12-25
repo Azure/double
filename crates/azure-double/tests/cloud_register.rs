@@ -67,11 +67,12 @@ const NO_PORTAL: &str = "http://127.0.0.1:1/";
 
 /// The settings that keep the clients from sending telemetry or checking for a newer version,
 /// which Azure Double gives every client it starts.
-const OPT_OUTS: [(&str, &str); 4] = [
+const OPT_OUTS: [(&str, &str); 5] = [
     ("AZURE_CORE_COLLECT_TELEMETRY", "false"),
     ("AZURE_CORE_CHECK_VERSION", "false"),
     ("POWERSHELL_TELEMETRY_OPTOUT", "1"),
     ("POWERSHELL_UPDATECHECK", "Off"),
+    ("AZUREPS_CHECK_FOR_UPGRADE", "false"),
 ];
 
 /// Bounds each `azure-double` command the test runs. Register and unregister each start the

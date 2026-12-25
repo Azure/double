@@ -155,7 +155,7 @@ Before each change, the command prints a `Change:` line with what it changes, an
 
 Register records what it added, and what each client had selected before, in `cloud-registration.json` in the [state directory](manage-installation-root.md). Unregister reads the record to tell what to remove and what to select again, and deletes each client's entry once it has reversed it. When the record can't be read or written, both commands change nothing and say why.
 
-Each command starts the clients with their telemetry and update checks turned off for that run: `AZURE_CORE_COLLECT_TELEMETRY=false`, `AZURE_CORE_CHECK_VERSION=false`, `POWERSHELL_TELEMETRY_OPTOUT=1`, and `POWERSHELL_UPDATECHECK=Off`. In Azure PowerShell, it first runs [`Update-AzConfig -EnableDataCollection $false -Scope Process`](https://github.com/Azure/azure-powershell/blob/v16.5.0-November2026/src/Accounts/Accounts/help/Update-AzConfig.md), which applies to that process only and leaves your saved settings as they are.
+Each command starts the clients with their telemetry and update checks turned off for that run: `AZURE_CORE_COLLECT_TELEMETRY=false`, `AZURE_CORE_CHECK_VERSION=false`, `POWERSHELL_TELEMETRY_OPTOUT=1`, `POWERSHELL_UPDATECHECK=Off`, and `AZUREPS_CHECK_FOR_UPGRADE=false`. In Azure PowerShell, it first runs [`Update-AzConfig -EnableDataCollection $false -Scope Process`](https://github.com/Azure/azure-powershell/blob/v16.5.0-November2026/src/Accounts/Accounts/help/Update-AzConfig.md), which applies to that process only and leaves your saved settings as they are.
 
 On Windows, the command runs Azure PowerShell with `pwsh`. When `pwsh` isn't installed, or has no `Az.Accounts` module, it tries Windows PowerShell, `powershell`.
 

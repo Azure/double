@@ -1239,16 +1239,18 @@ fn create_state_directory(state: &Path) -> io::Result<()> {
 /// The program that runs the Azure CLI.
 pub(super) const AZURE_CLI: &str = if cfg!(windows) { "az.cmd" } else { "az" };
 
-/// The documented settings that keep the Azure CLI and PowerShell from sending telemetry or
+/// The settings that keep the Azure CLI and PowerShell from sending telemetry or
 /// checking for a newer version while Azure Double runs them, so no data leaves the machine
 /// (P2). They apply only to the programs Azure Double starts and change no setting of the
 /// person's. Azure PowerShell's own data collection is turned off in the same process by
-/// [`azure_powershell`].
-const CLIENT_OPT_OUTS: [(&str, &str); 4] = [
+/// [`azure_powershell`]. Azure PowerShell documents the `CheckForUpgrade` option but not its
+/// variable, `AZUREPS_CHECK_FOR_UPGRADE`. A version without the option ignores the variable.
+const CLIENT_OPT_OUTS: [(&str, &str); 5] = [
     ("AZURE_CORE_COLLECT_TELEMETRY", "false"),
     ("AZURE_CORE_CHECK_VERSION", "false"),
     ("POWERSHELL_TELEMETRY_OPTOUT", "1"),
     ("POWERSHELL_UPDATECHECK", "Off"),
+    ("AZUREPS_CHECK_FOR_UPGRADE", "false"),
 ];
 
 /// Runs `program` with `args` and [`CLIENT_OPT_OUTS`]. `None` means the program isn't
