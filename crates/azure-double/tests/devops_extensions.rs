@@ -32,7 +32,7 @@ const TYPED_FILES: [(&str, &str); 13] = [
     ("LICENSE", "text/plain; charset=utf-8"),
 ];
 
-/// The parts of an extension package.
+/// The parts of an extension package, which a test changes before packing them.
 struct Package {
     identity: String,
     manifest: Value,
@@ -80,6 +80,12 @@ impl Package {
                 .map(|(path, _)| ((*path).to_owned(), path.as_bytes().to_vec()))
                 .collect(),
         }
+    }
+
+    /// Replaces `from`, which the identity XML holds, with `to`.
+    fn identify(&mut self, from: &str, to: &str) {
+        assert!(self.identity.contains(from), "{from}: {}", self.identity);
+        self.identity = self.identity.replace(from, to);
     }
 
     fn zip(&self) -> Vec<u8> {
@@ -358,5 +364,207 @@ fn an_install_without_the_devops_listener_says_how_to_start_it() {
         400,
         "InvalidInput",
         "Start Azure Double with --devops-port before installing a local extension.",
+    );
+}
+
+/// A change that makes the working package one the installer refuses.
+type Change = fn(&mut Package);
+
+/// Installs the working package with each change, and checks that every install is refused with its
+/// message and leaves nothing installed.
+#[track_caller]
+fn assert_changes_refused(cases: &[(Change, &str)]) {
+    let organization = Organization::start();
+    let instance = &organization.instance;
+    for (change, message) in cases {
+        let mut package = Package::review();
+        change(&mut package);
+        let refused = install_bytes(instance, &package.zip());
+        assert_refused(&refused, 400, "InvalidVsix", message);
+    }
+    assert_eq!(
+        instance.call("GET", EXTENSIONS, None, None).json(),
+        json!([])
+    );
+}
+
+/// The identity XML must identify the package and list files that the package holds.
+#[test]
+fn a_package_with_an_unusable_identity_is_refused() {
+    assert_changes_refused(&[
+        (
+            |package| package.identify("<Identity", "<Other"),
+            "The VSIX has no Identity.",
+        ),
+        (
+            |package| package.identify(r#"Publisher="fabrikam""#, r#"Publisher="fabri kam""#),
+            "The VSIX needs a URL-safe Identity Publisher.",
+        ),
+        (
+            |package| package.identify(r#" Version="1.0.0""#, ""),
+            "The VSIX needs a URL-safe Identity Version.",
+        ),
+        (
+            |package| package.identify("<DisplayName>Review<", "<DisplayName><"),
+            "The VSIX needs a DisplayName.",
+        ),
+        (
+            |package| package.identify(r#" Path="LICENSE""#, ""),
+            "An addressable asset has no Path.",
+        ),
+        (
+            |package| package.identify("LICENSE", "NOTICE"),
+            "An addressable asset is missing from the VSIX.",
+        ),
+    ]);
+}
+
+/// The extension manifest must hold one supported scope, and no more than the installer can host.
+#[test]
+fn a_package_with_an_unusable_manifest_is_refused() {
+    assert_changes_refused(&[
+        (
+            |package| package.manifest["scopes"] = json!(["vso.code", "vso.code_write"]),
+            "The local VSIX needs exactly the vso.code or vso.code_write scope.",
+        ),
+        (
+            |package| package.manifest["manifestVersion"] = json!(2),
+            "Use manifest version 1 without custom contribution types.",
+        ),
+        (
+            |package| package.manifest["contributionTypes"] = json!([{"id": "custom"}]),
+            "Use manifest version 1 without custom contribution types.",
+        ),
+        (
+            |package| package.manifest["contributions"] = json!([]),
+            "The local VSIX needs between 1 and 64 contributions.",
+        ),
+        (
+            |package| package.manifest["scopes"] = json!(["vso.code_write"]),
+            "A vso.code_write VSIX supports exactly one ungated PR tab.",
+        ),
+    ]);
+}
+
+/// Each contribution must hold the properties its kind needs, and nothing the installer doesn't
+/// support.
+#[test]
+fn a_package_with_an_unusable_contribution_is_refused() {
+    assert_changes_refused(&[
+        (
+            |package| package.manifest["contributions"][0]["id"] = json!("the tab"),
+            "The VSIX contribution needs a URL-safe ID.",
+        ),
+        (
+            |package| package.manifest["contributions"][0]["properties"]["name"] = json!(""),
+            "The VSIX contribution needs a display name.",
+        ),
+        (
+            |package| {
+                package.manifest["contributions"][0]["properties"]["uri"] = json!("dist/client.js");
+            },
+            "The VSIX contribution needs an addressable local HTML asset.",
+        ),
+        (
+            |package| {
+                package.manifest["contributions"][1]["properties"]["overrideRules"] = json!([]);
+            },
+            "Local project features don't support override rules.",
+        ),
+        (
+            |package| {
+                package.manifest["contributions"][1]["properties"]["defaultState"] = json!(true);
+            },
+            "Local features must be off by default and configurable only by the project host.",
+        ),
+        (
+            |package| {
+                package.manifest["contributions"][3]["constraints"][0]["properties"]["featureId"] =
+                    json!("the preview");
+            },
+            "A Feature constraint needs a local featureId.",
+        ),
+        (
+            |package| {
+                package.manifest["contributions"][3]["constraints"][0]["name"] = json!("Other");
+            },
+            "Only one Feature constraint per contribution is supported locally.",
+        ),
+        (
+            |package| {
+                package.manifest["contributions"][4]["properties"]["registeredObjectId"] =
+                    json!("the review");
+            },
+            "A PR action needs a URL-safe registeredObjectId.",
+        ),
+    ]);
+}
+
+/// The number of entries and the unpacked sizes are limited, even when the package itself is small.
+/// Each case goes just past its limit, counting the working package's 15 entries.
+#[test]
+fn a_package_past_the_size_limits_is_refused() {
+    assert_changes_refused(&[
+        (
+            |package| {
+                package
+                    .files
+                    .extend((0..242).map(|index| (format!("extra/{index}"), Vec::new())));
+            },
+            "The local VSIX limit is 256 archive entries.",
+        ),
+        (
+            |package| {
+                package
+                    .files
+                    .extend((0..4).map(|index| (format!("extra/{index}"), vec![0; 4 << 20])));
+            },
+            "The local VSIX limit is 16 MiB decompressed and 4 MiB per file.",
+        ),
+        (
+            |package| {
+                package
+                    .files
+                    .push(("extra".to_owned(), vec![0; (4 << 20) + 1]));
+            },
+            "The local VSIX limit is 4 MiB per file.",
+        ),
+    ]);
+}
+
+/// A package must hold both manifests, and each must be readable.
+#[test]
+fn a_package_without_readable_manifests_is_refused() {
+    let organization = Organization::start();
+    let instance = &organization.instance;
+    let identity = Package::review().identity;
+    let identity = ("extension.vsixmanifest", identity.as_bytes());
+    for (files, message) in [
+        (vec![], "The VSIX is missing extension.vsixmanifest."),
+        (vec![identity], "The VSIX is missing extension.vsomanifest."),
+        (
+            vec![("extension.vsixmanifest", &b"\xff"[..])],
+            "The VSIX identity manifest must be UTF-8.",
+        ),
+    ] {
+        let refused = install_bytes(instance, &zip(&files));
+        assert_refused(&refused, 400, "InvalidVsix", message);
+    }
+    for (files, message) in [
+        (
+            vec![("extension.vsixmanifest", &b"<Package"[..])],
+            "Invalid VSIX identity XML: ",
+        ),
+        (
+            vec![identity, ("extension.vsomanifest", &b"{"[..])],
+            "Invalid VSIX extension JSON: ",
+        ),
+    ] {
+        let refused = install_bytes(instance, &zip(&files));
+        assert_refused_starting(&refused, "InvalidVsix", message);
+    }
+    assert_eq!(
+        instance.call("GET", EXTENSIONS, None, None).json(),
+        json!([])
     );
 }
