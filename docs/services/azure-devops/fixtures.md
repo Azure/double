@@ -2,7 +2,7 @@
 
 The `azure-double devops scenario import` management command creates one repository and PR fixture in an existing project. It is an Azure Double fixture loader, not an implementation of repository creation, branch pushes, commits or PR creation in Azure DevOps. Its [sample document](../../../tests/clients/azure-devops/review-scenario.json) contains fictional identities, a repository, and PR 42 with three different reviewer votes.
 
-Create the project with the Core client first, then run this command from the repository root with `PROJECT_ID` set to the returned project ID and `PORTAL_URL` to this instance's Portal URL:
+The import needs the [Azure DevOps listener](projects.md), for example from `azure-double start --devops-port 0`. Without the listener, the import returns `400`. Create the project with the Core client first, then run this command from the repository root with `PROJECT_ID` set to the returned project ID and `PORTAL_URL` to this instance's Portal URL:
 
 ```bash
 azure-double devops scenario import --organization fabrikam --project-id "$PROJECT_ID" --scenario tests/clients/azure-devops/review-scenario.json --portal "$PORTAL_URL"
