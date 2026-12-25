@@ -147,7 +147,7 @@ fn refuses_invalid_or_ambiguous_seed_without_echoing_its_secret() {
     );
     let mut multiple = original.clone();
     let mut app = multiple["applications"][0].clone();
-    app["id"] = "99999999-9999-4999-8999-999999999999".into();
+    app["id"] = "44444444-4444-4444-8444-444444444444".into();
     app["appId"] = "99999999-1111-4111-8111-999999999999".into();
     multiple["applications"].as_array_mut().unwrap().push(app);
     fs::write(&seed, serde_json::to_vec(&multiple).unwrap()).unwrap();
@@ -413,6 +413,38 @@ mod engine {
         );
         assert!(!scenario.0.join("real-extensions").exists());
         assert!(!scenario.0.join("no-root/azure-double").exists());
+    }
+
+    /// The seed names Graph's default address. This test's Graph listens at a free port, so it
+    /// edits the seed for that address first, as the CLI guide says to.
+    #[test]
+    fn released_client_lists_the_seeds_directory_and_checks_its_group() {
+        let scenario = Scenario::new("directory");
+        let origins = [origin(), origin(), origin()];
+        let path = scenario.0.join("tenant.json");
+        let seed = fs::read_to_string(&path).unwrap();
+        assert_eq!(seed.matches("https://localhost:7403").count(), 2, "{seed}");
+        fs::write(&path, seed.replace("https://localhost:7403", &origins[2])).unwrap();
+        let state = scenario.0.join("state");
+        let instance = start(&scenario, &state, &origins);
+        let az = |args: &[&str]| -> Value {
+            let args = [&["--", "ad"], args, &["--output", "json"]].concat();
+            let (status, output, error) = run(&scenario, &instance, &state, &args);
+            assert!(status.success(), "{args:?}: {error}");
+            serde_json::from_str(&output).expect("the client returned JSON")
+        };
+        let users = az(&["user", "list", "--query", "[].displayName"]);
+        assert_eq!(users, serde_json::json!(["Alex Example", "Blake Example"]));
+        let groups = az(&["group", "list", "--query", "[].displayName"]);
+        assert_eq!(groups, serde_json::json!(["Operators"]));
+        for (name, member) in [("alex", true), ("blake", false)] {
+            let name = format!("{name}@contoso.example");
+            let id = az(&["user", "show", "--id", &name, "--query", "id"]);
+            let id = id.as_str().expect("a user ID");
+            let args = ["group", "member", "check", "--group", "Operators"];
+            let checked = az(&[&args[..], &["--member-id", id]].concat());
+            assert_eq!(checked["value"], member, "{name}");
+        }
     }
 
     #[test]

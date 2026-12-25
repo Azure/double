@@ -64,8 +64,8 @@ The [access-token claims reference](https://learn.microsoft.com/en-us/entra/iden
 <!-- table:local-authentication:start -->
 | Setting | Summary | Details |
 | --- | --- | --- |
-| `AZURE_DOUBLE_GRAPH_AUTHORITY` | An optional authority origin override | [Details](routes.yaml#L167) |
-| `AZURE_DOUBLE_GRAPH_SEED` | An optional seed for error `request-id` values | [Details](routes.yaml#L170) |
+| `AZURE_DOUBLE_GRAPH_AUTHORITY` | An optional authority origin override | [Details](routes.yaml#L183) |
+| `AZURE_DOUBLE_GRAPH_SEED` | An optional seed for error `request-id` values | [Details](routes.yaml#L186) |
 <!-- table:local-authentication:end -->
 
 Use the [HTTPS listener options](../../cli.md#serve-a-listener-over-https) to serve Graph at `localhost` and trust the local certificate in the client. Graph reads the local HTTPS authority's discovery document and signing keys with the same trust as every provider, described in [What Azure Double trusts](../../cli.md#what-azure-double-trusts), and needs no root setting of its own. The audience and issuer claims identify the token; they do not choose network destinations.
@@ -76,16 +76,20 @@ The named tests in [Program.cs](../../../tests/acceptance/graph/Program.cs) send
 
 The tests also check the authority request paths, continuation origins, action metadata, error timestamps and the SDK's minimum retry delay. Graph checks token lifetimes and dates its errors with the instance's [service time](../../management.md#service-time), the clock the fault rules also use. The fixture stops that clock at a fixed instant before it signs tokens, with the same requests as `azure-double time stop` and `time set`.
 
-Service principal reads are covered by [graph_service_principals.rs](../../../crates/azure-double/tests/graph_service_principals.rs), which sends the requests that released clients send through the HTTP path:
+Service principal reads are covered by [graph_service_principals.rs](../../../crates/azure-double/tests/graph_service_principals.rs), which sends the requests that released clients send through the HTTP path. The Azure CLI's user and group commands are covered by [client.rs](../../../crates/azure-double/tests/client.rs), which runs the released Azure CLI. The table lists each client's requests:
 
 <!-- table:coverage:start -->
 | Client | Summary | Details |
 | --- | --- | --- |
 | Azure CLI 2.94.1 Key Vault, `az ad sp show` and role assignment commands | Lists service principals filtered on `servicePrincipalNames`, percent-encoded. | [Details](routes.yaml#L142) |
 | Azure CLI 2.94.1 `az ad sp show` | Reads a service principal by object ID. | [Details](routes.yaml#L147) |
-| Microsoft.Graph 5.99.0 `ServicePrincipals` | Lists service principals with a filter and a projection. | [Details](routes.yaml#L151) |
-| Microsoft.Graph 5.99.0 `ServicePrincipals[id]` | Reads a service principal by object ID. | [Details](routes.yaml#L155) |
-| Microsoft.Graph 5.99.0 `ServicePrincipalsWithAppId(appId)` | Reads a service principal by its `appId` alternate key. | [Details](routes.yaml#L159) |
+| Azure CLI 2.94.1 `az ad user list` | Lists users. | [Details](routes.yaml#L151) |
+| Azure CLI 2.94.1 `az ad user show` | Reads a user by object ID or user principal name. | [Details](routes.yaml#L155) |
+| Azure CLI 2.94.1 `az ad group list` | Lists groups. | [Details](routes.yaml#L159) |
+| Azure CLI 2.94.1 `az ad group member check` | Checks membership, direct or nested, of a group given by ID or exact name. | [Details](routes.yaml#L163) |
+| Microsoft.Graph 5.99.0 `ServicePrincipals` | Lists service principals with a filter and a projection. | [Details](routes.yaml#L167) |
+| Microsoft.Graph 5.99.0 `ServicePrincipals[id]` | Reads a service principal by object ID. | [Details](routes.yaml#L171) |
+| Microsoft.Graph 5.99.0 `ServicePrincipalsWithAppId(appId)` | Reads a service principal by its `appId` alternate key. | [Details](routes.yaml#L175) |
 <!-- table:coverage:end -->
 
 A service principal's `servicePrincipalNames` hold what its tenant document gives; Azure Double doesn't add the `appId`. Include the `appId` in `servicePrincipalNames` so the Azure CLI's lookup finds the service principal.

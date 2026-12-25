@@ -100,3 +100,10 @@ pub(super) fn default_host(cloud: &CloudProfile, host: Host) -> Option<String> {
         _ => None,
     }
 }
+
+/// The origin that `host` serves at by default under `cloud`, without a final `/`, if
+/// [`default_host`] gives it a host.
+pub(super) fn default_origin(cloud: &CloudProfile, host: Host) -> Option<String> {
+    let (_, port) = ADDRESSED.iter().find(|(addressed, _)| *addressed == host)?;
+    Some(format!("https://{}:{port}", default_host(cloud, host)?))
+}
