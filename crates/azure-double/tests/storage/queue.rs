@@ -166,6 +166,14 @@ impl<'a> Arm<'a> {
     }
 }
 
+/// Checks the status, code and message of a refusal from Resource Manager.
+#[track_caller]
+fn assert_arm_refused((status, body): &(u16, Value), expected: u16, code: &str, message: &str) {
+    assert_eq!(*status, expected, "{message}: {body}");
+    assert_eq!(body["error"]["code"], code, "{body}");
+    assert_eq!(body["error"]["message"], message, "{body}");
+}
+
 fn account_body() -> Value {
     json!({"location": "westus", "kind": "StorageV2", "sku": {"name": "Standard_LRS"}})
 }
@@ -747,21 +755,54 @@ fn resource_manager_creates_an_account_once_and_keeps_its_keys() {
 fn resource_manager_refuses_what_an_account_cant_honor() {
     let server = start();
     let arm = Arm::new(&server);
-    let (status, invalid) = arm.put(GROUP, "Not-Valid", &account_body());
-    assert_eq!(status, 400, "{invalid}");
-    for (field, value, expected) in [
-        ("kind", json!("BlobStorage"), 501),
-        ("sku", json!({"name": "Premium_LRS"}), 501),
-        ("identity", json!({"type": "SystemAssigned"}), 501),
-        ("properties", json!({"supportsHttpsTrafficOnly": true}), 501),
-        ("location", json!(7), 400),
-        ("tags", json!("team"), 400),
-        ("tags", json!({"team": {}}), 400),
+    assert_arm_refused(
+        &arm.put(GROUP, "Not-Valid", &account_body()),
+        400,
+        "AccountNameInvalid",
+        "'Not-Valid' isn't a storage account name. Use 3 to 24 lowercase letters and digits, such as contosoqueues.",
+    );
+    let strings = "A storage account needs the strings location, kind and sku.name.";
+    let tags = "The tags must be an object of string values.";
+    for (field, value, message) in [
+        ("location", json!(7), strings),
+        ("kind", Value::Null, strings),
+        ("sku", json!("Standard_LRS"), strings),
+        ("location", json!(""), "The location is empty."),
+        ("properties", json!([]), "The properties must be an object."),
+        ("tags", json!("team"), tags),
+        ("tags", json!({"team": {}}), tags),
+    ] {
+        let mut body = account_body();
+        body[field] = value;
+        let answer = arm.put(GROUP, ACCOUNT, &body);
+        assert_arm_refused(&answer, 400, "InvalidRequestContent", message);
+    }
+    for body in [Value::Null, json!([account_body()])] {
+        let answer = arm.put(GROUP, ACCOUNT, &body);
+        let message = "The request body must be a JSON storage account.";
+        assert_arm_refused(&answer, 400, "InvalidRequestContent", message);
+    }
+    for (field, value, named) in [
+        ("kind", json!("BlobStorage"), "the kind BlobStorage"),
+        ("sku", json!({"name": "Premium_LRS"}), "the SKU Premium_LRS"),
+        (
+            "identity",
+            json!({"type": "SystemAssigned"}),
+            "the property identity",
+        ),
+        (
+            "properties",
+            json!({"supportsHttpsTrafficOnly": true}),
+            "the property properties.supportsHttpsTrafficOnly",
+        ),
     ] {
         let mut body = account_body();
         body[field] = value;
         let (status, refused) = arm.put(GROUP, ACCOUNT, &body);
-        assert_eq!(status, expected, "{field}: {refused}");
+        assert_eq!(status, 501, "{field}: {refused}");
+        assert_eq!(refused["error"]["code"], "NotImplemented");
+        let message = refused["error"]["message"].as_str().expect("a message");
+        assert!(message.contains(named), "{field}: {message}");
     }
     let (status, missing) = arm.list_keys(GROUP, ACCOUNT);
     assert_eq!(status, 404, "a refused create leaves no account: {missing}");
@@ -783,6 +824,37 @@ fn resource_manager_refuses_what_an_account_cant_honor() {
         &[],
     );
     assert_eq!(anonymous.status, 401, "{}", anonymous.body);
+}
+
+#[test]
+fn a_name_check_needs_a_name_and_the_storage_account_type() {
+    let server = start();
+    let arm = Arm::new(&server);
+    let path = format!(
+        "/subscriptions/{SUBSCRIPTION}/providers/Microsoft.Storage/checkNameAvailability?api-version={ARM_VERSION}"
+    );
+    let kind = "Microsoft.Storage/storageAccounts";
+    for body in [
+        Value::Null,
+        json!([]),
+        json!({"name": ACCOUNT}),
+        json!({"type": kind}),
+        json!({"name": 7, "type": kind}),
+    ] {
+        let answer = arm.send("POST", &path, &body);
+        let message = "Send a JSON object with the strings name and type.";
+        assert_arm_refused(&answer, 400, "InvalidRequestContent", message);
+    }
+    let vault = json!({"name": ACCOUNT, "type": "Microsoft.KeyVault/vaults"});
+    assert_arm_refused(
+        &arm.send("POST", &path, &vault),
+        400,
+        "InvalidRequestContent",
+        "The type must be Microsoft.Storage/storageAccounts.",
+    );
+    let lowercase = json!({"name": ACCOUNT, "type": kind.to_lowercase()});
+    let (status, available) = arm.send("POST", &path, &lowercase);
+    assert_eq!((status, available), (200, json!({"nameAvailable": true})));
 }
 
 #[test]
