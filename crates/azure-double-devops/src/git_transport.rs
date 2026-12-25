@@ -16,6 +16,8 @@ use crate::protocol::{authorize, error, unsupported};
 
 mod pack;
 mod receive;
+#[cfg(test)]
+mod refusals;
 mod unpack;
 
 pub(crate) const DISCOVERY: &str = "devops.git.discovery";

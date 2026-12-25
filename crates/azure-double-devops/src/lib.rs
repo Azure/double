@@ -578,27 +578,39 @@ mod tests {
         params: &[(&'static str, &str)],
         body: &Value,
     ) -> (StatusCode, Value) {
-        let params: Vec<_> = params
-            .iter()
-            .map(|(name, value)| (*name, (*value).to_owned()))
-            .collect();
-        let request: Request = http::Request::builder()
+        let request = http::Request::builder()
             .method(method)
             .uri("/?api-version=7.1")
-            .header("authorization", "Bearer azure-double-local")
             .body(Bytes::from(body.to_string()))
             .expect("the request is valid");
-        let origins = Origins::new(vec![(Host::DevOps, "http://devops.test/".to_owned())]);
-        let gate = Gate::standard();
-        let response: Response =
-            provider.handle(&Call::new(route, &params, &request, &origins, &gate));
+        let response = handle(provider, route, params, "http://devops.test/", request);
         let body = serde_json::from_slice(response.body()).unwrap_or(Value::Null);
         (response.status(), body)
     }
 
-    /// A project with a repository whose `topic` branch is at the head of `main`, and an active
-    /// pull request from one to the other. Returns the parameters of the pull request's routes.
-    fn pull_request(provider: &DevOps) -> Vec<(&'static str, String)> {
+    /// Sends a request with the local marker to the provider, whose listener is at `origin`.
+    pub(crate) fn handle(
+        provider: &DevOps,
+        route: &'static str,
+        params: &[(&'static str, &str)],
+        origin: &str,
+        mut request: Request,
+    ) -> Response {
+        let params: Vec<_> = params
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned()))
+            .collect();
+        request.headers_mut().insert(
+            "authorization",
+            http::HeaderValue::from_static("Bearer azure-double-local"),
+        );
+        let origins = Origins::new(vec![(Host::DevOps, origin.to_owned())]);
+        let gate = Gate::standard();
+        provider.handle(&Call::new(route, &params, &request, &origins, &gate))
+    }
+
+    /// Creates the project `demo` with the empty repository `repo`, and returns their IDs.
+    pub(crate) fn repository(provider: &DevOps) -> [String; 2] {
         let project = json!({"name": "demo", "capabilities": {
             "versioncontrol": {"sourceControlType": "Git"},
             "processTemplate": {"templateTypeId": "6b724908-ef14-45cf-84f8-768b5384da45"},
@@ -622,7 +634,7 @@ mod tests {
             .as_str()
             .expect("a project")
             .to_owned();
-        let mut params = vec![("organization", "contoso"), ("projectId", project.as_str())];
+        let params = [("organization", "contoso"), ("projectId", project.as_str())];
         let (_status, repository) = send(
             provider,
             "devops.repositories.create",
@@ -631,6 +643,14 @@ mod tests {
             &json!({"name": "repo"}),
         );
         let repository = repository["id"].as_str().expect("a repository").to_owned();
+        [project, repository]
+    }
+
+    /// A project with a repository whose `topic` branch is at the head of `main`, and an active
+    /// pull request from one to the other. Returns the parameters of the pull request's routes.
+    fn pull_request(provider: &DevOps) -> Vec<(&'static str, String)> {
+        let [project, repository] = repository(provider);
+        let mut params = vec![("organization", "contoso"), ("projectId", project.as_str())];
         params.push(("repositoryId", repository.as_str()));
         let zero = "0".repeat(40);
         let (_status, push) = send(

@@ -284,6 +284,8 @@ mod tests {
     use flate2::{Compression, write::ZlibEncoder};
     use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, digest};
 
+    use azure_double_provider::BODY_LIMIT;
+
     use super::{Object, apply, unpack};
     use crate::commits::hash;
 
@@ -312,6 +314,11 @@ mod tests {
         for object in objects {
             bytes.extend_from_slice(object);
         }
+        sealed(bytes)
+    }
+
+    /// Ends a pack with the checksum of its content.
+    fn sealed(mut bytes: Vec<u8>) -> Vec<u8> {
         let checksum = digest(&SHA1_FOR_LEGACY_USE_ONLY, &bytes);
         bytes.extend_from_slice(checksum.as_ref());
         bytes
@@ -334,8 +341,20 @@ mod tests {
             b"\x0c\x12\x90\x06\x06there \x91\x06\x07",
             b"\x0c\x12\x90\x06\x00",
             b"\x0c\x13\x90\x06\x06there \x91\x06\x06",
+            // A size with too many bytes, no target size, and a cut short copy and insert.
+            b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01",
+            b"\x0c",
+            b"\x0c\x12\x91",
+            b"\x0c\x12\x06the",
+            // Instruction 0 is reserved.
+            b"\x0c\x12\x00",
+            // An insert past the target size.
+            b"\x0c\x01\x02ab",
         ] {
-            apply(b"hello world\n", bad, &mut budget).expect_err("invalid delta");
+            assert_eq!(
+                apply(b"hello world\n", bad, &mut budget),
+                Err("a delta is not valid for its base object")
+            );
         }
         let mut small = 4;
         apply(b"hello world\n", DELTA, &mut small).expect_err("over budget");
@@ -473,5 +492,55 @@ mod tests {
             unpack(&pack(&[short]), &mut none),
             Err("an object is smaller than its declared size")
         );
+    }
+
+    #[test]
+    fn malformed_pack_is_refused_with_its_reason() {
+        let text = whole(3, b"hello world\n");
+        let cut = [header(3, 12), compressed(b"hello world\n")[..4].to_vec()].concat();
+        let trailing = [pack(&[])[..12].to_vec(), text.clone()].concat();
+        let many = |first: u8| [vec![first], vec![0xff; 10]].concat();
+        for (bytes, reason) in [
+            (b"PACK".to_vec(), "the pack is truncated"),
+            (sealed(b"PACK".to_vec()), "the pack is truncated"),
+            (
+                sealed(b"PACK\0\0\0\x04\0\0\0\0".to_vec()),
+                "the pack has an unsupported signature or version",
+            ),
+            (sealed(trailing), "the pack has data after its last object"),
+            (
+                pack(&[whole(5, b"")]),
+                "the pack has an object of an unknown type",
+            ),
+            (pack(&[vec![0xb0]]), "the pack is truncated"),
+            (pack(&[many(0xb0)]), "an object size is too large"),
+            (
+                pack(&[[header(6, 1), many(0xff)].concat()]),
+                "a delta base offset is too large",
+            ),
+            (
+                pack(&[text, [header(6, 1), vec![1]].concat()]),
+                "a delta names a base offset that is not an earlier object",
+            ),
+            (
+                pack(&[[header(7, 1), vec![0; 19]].concat()]),
+                "the pack is truncated",
+            ),
+            (pack(&[cut]), "the pack is truncated"),
+            (
+                pack(&[[header(3, 4), b"text".to_vec()].concat()]),
+                "an object is not valid zlib data",
+            ),
+            (
+                pack(&[[header(3, 2), compressed(b"text")].concat()]),
+                "an object is larger than its declared size",
+            ),
+            (
+                pack(&[header(3, BODY_LIMIT + 1)]),
+                "the pack's objects expand beyond the 16 MiB request limit",
+            ),
+        ] {
+            assert_eq!(unpack(&bytes, &mut |_| None), Err(reason));
+        }
     }
 }

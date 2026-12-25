@@ -642,7 +642,7 @@ mod tests {
         Command, Known, Object, Request, TOO_LARGE, apply, packet, parse, parse_commit, prepare,
         snapshot,
     };
-    use crate::commits::hash;
+    use crate::commits::{MAX_FILE, hash};
     use crate::git::Repository;
 
     const OLD: &str = "0000000000000000000000000000000000000000";
@@ -665,8 +665,13 @@ mod tests {
                 data.push(u8::from_str_radix(pair, 16).expect("hexadecimal"));
             }
         }
-        let id = hash("tree", &data);
-        objects.insert(id.clone(), ("tree", Arc::from(data)));
+        store(objects, "tree", &data)
+    }
+
+    /// Stores an object and returns its ID.
+    fn store(objects: &mut BTreeMap<String, Object>, kind: &'static str, data: &[u8]) -> String {
+        let id = hash(kind, data);
+        objects.insert(id.clone(), (kind, Arc::from(data)));
         id
     }
 
@@ -876,5 +881,148 @@ mod tests {
         assert_eq!(merge.parents, [NEW, OLD]);
         let bad = body.replace("1700000000 +0100", "soon");
         assert!(parse_commit(bad.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn tree_the_store_cannot_hold_is_refused_with_its_reason() {
+        const TYPE: &str = "a tree entry names an object of another type";
+        const MALFORMED: &str = "a tree is malformed";
+        let mut objects = BTreeMap::new();
+        let text = store(&mut objects, "blob", b"text\n");
+        let binary = store(&mut objects, "blob", b"\xff\xfe");
+        let large = store(&mut objects, "blob", &vec![b'a'; MAX_FILE + 1]);
+        let full = store(&mut objects, "blob", &vec![b'a'; MAX_FILE]);
+        let leaf = tree(&mut objects, &[("100644", "config", &text)]);
+        let long = "a".repeat(1024);
+        let missing = format!("the pack is missing object {NEW}");
+        let mut cases = Vec::new();
+        for (mode, name, id, reason) in [
+            (
+                "100755",
+                "run.sh",
+                &*text,
+                "executable files are unsupported",
+            ),
+            ("120000", "link", &text, "symbolic links are unsupported"),
+            ("160000", "module", NEW, "submodules are unsupported"),
+            ("100600", "a", &text, "a tree has an unsupported file mode"),
+            ("40000", "a", &text, TYPE),
+            ("100644", "a", &leaf, TYPE),
+            ("40000", "a", NEW, &missing),
+            ("100644", "a", NEW, &missing),
+            ("100644", &long, &text, "a path is longer than 1024 bytes"),
+            (
+                "40000",
+                ".git",
+                &leaf,
+                "a path has a .git directory, a backslash or a control character",
+            ),
+            (
+                "100644",
+                "a",
+                &binary,
+                "files that are not UTF-8 text are unsupported",
+            ),
+            ("100644", "a", &large, "a text file is limited to 1 MiB"),
+        ] {
+            cases.push((tree(&mut objects, &[(mode, name, id)]), reason));
+        }
+        let unordered = [("100644", "b", &*text), ("100644", "a", &text)];
+        cases.push((
+            tree(&mut objects, &unordered),
+            "a tree has entries out of Git's order",
+        ));
+        let names: Vec<_> = (10..27).map(|index| index.to_string()).collect();
+        let entries: Vec<_> = names
+            .iter()
+            .map(|name| ("100644", name.as_str(), &*full))
+            .collect();
+        cases.push((tree(&mut objects, &entries), TOO_LARGE));
+        for (data, reason) in [
+            (&b"100644"[..], MALFORMED),
+            (b"100644 a", MALFORMED),
+            (b"100644 a\0short", MALFORMED),
+            (b"100644 \xff\0", "paths that are not UTF-8 are unsupported"),
+        ] {
+            cases.push((store(&mut objects, "tree", data), reason));
+        }
+        let repository = Repository::default();
+        for (root, reason) in cases {
+            let result = snapshot(&objects, &mut Known::new(&repository), &root);
+            assert_eq!(result.err().as_deref(), Some(reason));
+        }
+    }
+
+    #[test]
+    fn branch_update_the_store_cannot_hold_is_refused_with_its_reason() {
+        let mut repository = Repository::default();
+        repository.metadata = json!({ "url": "https://localhost/repository" });
+        let mut objects = BTreeMap::new();
+        let blob = store(&mut objects, "blob", b"text\n");
+        let tag = store(&mut objects, "tag", b"object\n");
+        let root = tree(&mut objects, &[("100644", "a.txt", &blob)]);
+        let orphan = commit(&mut objects, &root, &[NEW]);
+        let latin = store(&mut objects, "commit", b"\xe9");
+        let missing = format!("the pack is missing commit {NEW}");
+        let main = "refs/heads/main";
+        for (name, new, reason) in [
+            (
+                "refs/tags/v1",
+                NEW,
+                "tags are unsupported; push branches under refs/heads",
+            ),
+            (
+                "refs/notes/commits",
+                NEW,
+                "only branches under refs/heads are supported",
+            ),
+            (main, NEW, &missing),
+            (main, &orphan, &missing),
+            (main, &tag, "annotated tags are unsupported"),
+            (main, &blob, "a branch must point to a commit"),
+            (
+                main,
+                &latin,
+                "commits with text that is not UTF-8 are unsupported",
+            ),
+        ] {
+            let command = Command {
+                old: OLD,
+                new,
+                name,
+            };
+            let result = prepare(&objects, &mut Known::new(&repository), &command);
+            assert_eq!(result.err().as_deref(), Some(reason));
+        }
+    }
+
+    #[test]
+    fn malformed_commit_is_refused() {
+        let person = "A <a@example.test> 1700000000";
+        let good = format!(
+            "tree {NEW}\nparent {NEW}\nauthor {person} +0000\ncommitter {person} +0000\n\nMessage\n"
+        );
+        parse_commit(good.as_bytes()).expect("the well-formed commit parses");
+        for (from, to) in [
+            ("\n\n", "\n"),
+            ("tree 0", "tree z"),
+            ("parent 0", "parent z"),
+            ("author ", "writer "),
+            ("committer ", "sender "),
+            ("+0000", "00000"),
+            ("+0000", "+00:0"),
+            ("+0000", "+000"),
+            ("1700000000", "soon"),
+            ("1700000000", "999999999999999"),
+            ("<", ""),
+        ] {
+            let bad = good.replacen(from, to, 1);
+            let result = parse_commit(bad.as_bytes());
+            assert_eq!(
+                result.err().as_deref(),
+                Some("a commit is malformed"),
+                "{bad}"
+            );
+        }
     }
 }
