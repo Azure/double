@@ -317,6 +317,35 @@ fn assignments_grants_and_names_resolve() {
 }
 
 #[test]
+fn users_and_groups_get_app_roles_and_one_user_consents() {
+    let mut document = seed();
+    document["appRoleAssignments"][0]["principalId"] = json!(ALEX);
+    document["appRoleAssignments"][1]["principalId"] = json!(ADMINS);
+    document["oauth2PermissionGrants"][0]["consentType"] = json!("Principal");
+    document["oauth2PermissionGrants"][0]["principalId"] = json!(ALEX.to_uppercase());
+    let directory = Directory::new();
+    let tenant = directory.import(&document, None).expect("the seed imports");
+
+    for (principal, kind, name) in [
+        (ALEX, "User", "Alex Admin"),
+        (ADMINS, "Group", "Portal Admins"),
+    ] {
+        let assignment = tenant
+            .resources(Collection::AppRoleAssignments)
+            .map(Resource::graph)
+            .find(|assignment| assignment["principalId"] == principal)
+            .unwrap_or_else(|| panic!("{name} has a role"));
+        assert_eq!(assignment["principalType"], kind);
+        assert_eq!(assignment["principalDisplayName"], name);
+    }
+
+    let grants = tenant.grants_for(CLIENT_SP);
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].graph()["consentType"], "Principal");
+    assert_eq!(grants[0].graph()["principalId"], ALEX);
+}
+
+#[test]
 fn a_tenant_reads_back_as_a_document_that_imports_the_same() {
     let tenant = imported().tenant(TENANT).expect("the tenant exists");
     let document = tenant.document();
