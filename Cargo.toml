@@ -91,3 +91,8 @@ too_long_first_doc_paragraph = "warn"
 # tens of megabytes, and the unoptimized digest took most of their time.
 [profile.dev.package.factory-runner]
 opt-level = 3
+
+# The JSON Schema validator of the factory's checks. The unoptimized one took almost half of the
+# time of the factory's two slowest test programs, prompts and validate.
+[profile.dev.package.boon]
+opt-level = 3
