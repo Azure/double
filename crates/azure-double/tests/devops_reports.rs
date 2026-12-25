@@ -141,7 +141,10 @@ fn a_report_the_service_cannot_store_is_refused() {
         job.post(&records, br#"{"value": [{"name": "CmdLine"}]}"#),
         400
     );
-    assert_eq!(job.post(&format!("{records}/step/feed"), b"{}"), 400);
+    for body in ["{}", r#"{"value": ["hello", 1]}"#] {
+        let feed = format!("{records}/step/feed");
+        assert_eq!(job.post(&feed, body.as_bytes()), 400, "{body}");
+    }
     for body in ["{}", r#"{"path": 1}"#, "null", "[]", "\"text\"", "1"] {
         assert_eq!(job.post("logs", body.as_bytes()), 400, "{body}");
     }
