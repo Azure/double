@@ -27,10 +27,16 @@ jobs:
         with:
           persist-credentials: false
 
+      # The released program, because building it from source takes over a minute.
       - name: Install the Coverage Tool
         run: |
           rustup component add llvm-tools-preview
-          cargo install --locked cargo-llvm-cov --version 0.9.4
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            --output "$RUNNER_TEMP/cargo-llvm-cov.tar.gz" \
+            https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz
+          echo "d01fe75620737e7319bedcee93cd3a44d312ed0c0702cff6d4ea3e1a1f98b482  $RUNNER_TEMP/cargo-llvm-cov.tar.gz" | sha256sum --check --strict
+          tar --extract --gzip --file "$RUNNER_TEMP/cargo-llvm-cov.tar.gz" --directory "$HOME/.cargo/bin" cargo-llvm-cov
+          cargo llvm-cov --version
 
       - name: Install the Azure DevOps Client Packages
         run: bash xtask/ci/prepare.sh devops-client
