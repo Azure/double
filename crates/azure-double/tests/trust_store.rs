@@ -42,10 +42,12 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::net::ToSocketAddrs as _;
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{PermissionsExt as _, chown};
+use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use azure_double_tls::InstallationRoot;
 use child::{Child, HANG_LIMIT};
 use instance::Instance;
 use serde_json::Value;
@@ -73,6 +75,9 @@ const AZURE_LINUX: System = System {
 /// `SOURCE_DATE_EPOCH` names a time. The tests rebuild the stores with this time before they
 /// look and pass it to every command, so a comparison sees only certificate changes.
 const BUILD_TIME: (&str, &str) = ("SOURCE_DATE_EPOCH", "1");
+
+/// The result line of a command that only finishes an earlier command's rebuild.
+const REBUILT: &str = "Rebuilt the system certificate bundle, which now matches the trust store.";
 
 /// One test's claim on the container's trust store. Creating it fails when another test holds
 /// it, so tests that run at once fail instead of mixing their changes.
@@ -176,13 +181,15 @@ impl Drop for TrustStoreClaim {
 }
 
 /// Stands in for the rebuild program while it lives: a script at the program's path counts
-/// each run, then fails while `fail` exists, or else runs the real program. Dropping it puts
-/// the real program back, even when a test panics.
+/// each run, then fails while `fail` exists, kills the command that ran it while `interrupt`
+/// exists, or else runs the real program. Dropping it puts the real program back, even when a
+/// test panics.
 struct RefreshStandIn {
     program: PathBuf,
     real: PathBuf,
     runs: PathBuf,
     fail: PathBuf,
+    interrupt: PathBuf,
 }
 
 impl RefreshStandIn {
@@ -192,6 +199,7 @@ impl RefreshStandIn {
         let stand_in = Self {
             runs: claim.state_home.join("refresh-runs"),
             fail: claim.state_home.join("refresh-fails"),
+            interrupt: claim.state_home.join("refresh-interrupts"),
             program,
             real,
         };
@@ -200,9 +208,11 @@ impl RefreshStandIn {
             &stand_in.program,
             &format!(
                 "#!/bin/sh\necho run >> '{}'\nif [ -e '{}' ]; then\n  echo 'the rebuild fails for \
-                 this test' >&2\n  exit 1\nfi\nexec '{}' \"$@\"\n",
+                 this test' >&2\n  exit 1\nfi\nif [ -e '{}' ]; then\n  kill -KILL \"$PPID\"\n  exit 1\n\
+                 fi\nexec '{}' \"$@\"\n",
                 stand_in.runs.display(),
                 stand_in.fail.display(),
+                stand_in.interrupt.display(),
                 stand_in.real.display()
             ),
         );
@@ -214,6 +224,14 @@ impl RefreshStandIn {
             fs::write(&self.fail, "").expect("the failure switch is set");
         } else {
             fs::remove_file(&self.fail).expect("the failure switch is cleared");
+        }
+    }
+
+    fn interrupting(&self, interrupts: bool) {
+        if interrupts {
+            fs::write(&self.interrupt, "").expect("the interruption switch is set");
+        } else {
+            fs::remove_file(&self.interrupt).expect("the interruption switch is cleared");
         }
     }
 
@@ -286,6 +304,26 @@ fn assert_states_change_first(output: &Output, undo: &str) {
     assert!(lines[1].contains("this container"), "{lines:?}");
     assert!(lines[2].starts_with("Undo: "), "{lines:?}");
     assert!(lines[2].contains(undo), "{lines:?}");
+}
+
+/// Checks that `output` failed because the rebuild did, and that it says Azure Double removed the
+/// anchor for the root it just published.
+fn assert_undid_its_anchor(claim: &TrustStoreClaim, output: &Output) {
+    assert_eq!(output.status.code(), Some(1), "{}", text(output));
+    let root = InstallationRoot::load(&claim.state())
+        .expect("the state is readable")
+        .expect("the failed command keeps its installation root");
+    let fingerprint = root.fingerprint().replace(':', "").to_ascii_lowercase();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        format!(
+            "{refresh} extract failed (exit status: 1):\nthe rebuild fails for this test\n\n\
+             Azure Double removed {anchors}/azure-double-root-{fingerprint}.crt. Once {refresh} \
+             extract works, run this command again; it rebuilds the bundle.\n",
+            refresh = system().refresh,
+            anchors = system().anchors,
+        )
+    );
 }
 
 /// The fingerprint in an anchor's name, `azure-double-root-<SHA-256 in hexadecimal>.crt`.
@@ -468,6 +506,146 @@ fn untrust_after_a_failed_rebuild_rebuilds_before_it_succeeds() {
     let again = claim.certificate("untrust");
     assert_eq!(again.status.code(), Some(0));
     assert!(text(&again).contains("Nothing changed"), "{}", text(&again));
+}
+
+#[test]
+fn trust_undoes_its_change_when_the_rebuild_fails() {
+    let claim = TrustStoreClaim::new("trust-fails");
+    let before = trust_stores();
+    let refresh = RefreshStandIn::new(&claim);
+
+    refresh.failing(true);
+    assert_undid_its_anchor(&claim, &claim.certificate("trust"));
+    assert_eq!(refresh.runs(), 1, "trust runs the rebuild once");
+    assert_eq!(anchors(), Vec::<String>::new());
+
+    // No anchor remains, but the bundle might not match, so untrust rebuilds it.
+    refresh.failing(false);
+    let untrust = claim.certificate("untrust");
+    assert_states_change_first(&untrust, "azure-double certificate trust");
+    assert_eq!(text(&untrust).lines().last(), Some(REBUILT));
+    assert_eq!(refresh.runs(), 2, "untrust runs the rebuild");
+    drop(refresh);
+    assert_eq!(changes(&before, &trust_stores()), Vec::<String>::new());
+}
+
+#[test]
+fn rotate_undoes_its_anchor_when_the_rebuild_fails_and_a_retry_finishes() {
+    let claim = TrustStoreClaim::new("rotate-fails");
+    let before = trust_stores();
+    assert_eq!(claim.certificate("trust").status.code(), Some(0));
+    let old_certificate = claim.published_certificate();
+    let refresh = RefreshStandIn::new(&claim);
+
+    refresh.failing(true);
+    assert_undid_its_anchor(&claim, &claim.certificate("rotate"));
+    assert_eq!(refresh.runs(), 1, "rotate runs the rebuild once");
+    assert_ne!(claim.published_certificate(), old_certificate);
+    assert_eq!(anchors(), Vec::<String>::new());
+    assert!(
+        bundle_holds(&old_certificate),
+        "the failed rebuild leaves the old root in the bundle"
+    );
+
+    refresh.failing(false);
+    let retry = claim.certificate("rotate");
+    assert_states_change_first(&retry, "azure-double certificate untrust");
+    assert_eq!(refresh.runs(), 2, "the retry runs the rebuild");
+    assert_eq!(anchors().len(), 1, "{:?}", anchors());
+    assert!(bundle_holds(&claim.published_certificate()));
+    assert!(!bundle_holds(&old_certificate));
+    drop(refresh);
+
+    assert_eq!(claim.certificate("untrust").status.code(), Some(0));
+    assert_eq!(changes(&before, &trust_stores()), Vec::<String>::new());
+}
+
+#[test]
+fn trust_finishes_the_rebuild_that_an_interrupted_trust_left() {
+    let claim = TrustStoreClaim::new("trust-interrupted");
+    let before = trust_stores();
+    let refresh = RefreshStandIn::new(&claim);
+
+    refresh.interrupting(true);
+    let interrupted = claim.certificate("trust");
+    assert_eq!(interrupted.status.signal(), Some(9), "trust is killed");
+    let left = anchors();
+    assert_eq!(left.len(), 1, "the interrupted trust leaves its anchor");
+    let certificate = claim.published_certificate();
+    assert!(!bundle_holds(&certificate), "the bundle isn't rebuilt yet");
+
+    refresh.interrupting(false);
+    let again = claim.certificate("trust");
+    assert_states_change_first(&again, "azure-double certificate untrust");
+    assert_eq!(text(&again).lines().last(), Some(REBUILT));
+    assert_eq!(refresh.runs(), 2, "the next trust runs the rebuild");
+    assert_eq!(anchors(), left);
+    assert!(bundle_holds(&certificate));
+    drop(refresh);
+
+    assert_eq!(claim.certificate("untrust").status.code(), Some(0));
+    assert_eq!(changes(&before, &trust_stores()), Vec::<String>::new());
+}
+
+#[test]
+fn untrust_removes_every_root_azure_double_added() {
+    let claim = TrustStoreClaim::new("two-roots");
+    let before = trust_stores();
+    let certificates = [(); 2].map(|()| {
+        assert_eq!(claim.certificate("trust").status.code(), Some(0));
+        let certificate = claim.published_certificate();
+        fs::remove_dir_all(claim.state()).expect("the installation's state is removable");
+        certificate
+    });
+    let added = anchors();
+    assert_eq!(added.len(), 2, "{added:?}");
+    for certificate in &certificates {
+        assert!(bundle_holds(certificate));
+    }
+
+    let untrust = claim.certificate("untrust");
+    assert_states_change_first(&untrust, "azure-double certificate trust");
+    for anchor in &added {
+        assert!(text(&untrust).contains(anchor), "{}", text(&untrust));
+    }
+    assert_eq!(
+        text(&untrust).lines().last(),
+        Some("Removed 2 Azure Double installation roots from the system trust store.")
+    );
+    assert_eq!(anchors(), Vec::<String>::new());
+    assert_eq!(changes(&before, &trust_stores()), Vec::<String>::new());
+}
+
+#[test]
+fn a_user_other_than_root_changes_no_trust_store() {
+    let claim = TrustStoreClaim::new("not-root");
+    let before = trust_stores();
+    // The user can write the state home, so a command that went on would create a root there.
+    chown(&claim.state_home, Some(65534), Some(65534)).expect("the state home changes owner");
+    for command in ["trust", "untrust", "rotate"] {
+        let output = claim
+            .command(&["certificate", command])
+            .uid(65534)
+            .gid(65534)
+            .output()
+            .expect("azure-double starts as another user");
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        assert_eq!(text(&output), "", "{command}");
+        // An instrumented build adds a line when this user can't write its coverage profile.
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).lines().next(),
+            Some(
+                format!(
+                    "azure-double certificate {command} changes the system trust store, so it \
+                     runs only as the root user."
+                )
+                .as_str()
+            )
+        );
+    }
+    chown(&claim.state_home, Some(0), Some(0)).expect("the state home is root's again");
+    assert!(!claim.state().exists(), "no installation root is created");
+    assert_eq!(changes(&before, &trust_stores()), Vec::<String>::new());
 }
 
 #[test]
