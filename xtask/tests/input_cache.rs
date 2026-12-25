@@ -731,11 +731,14 @@ fn provision_crates(scratch: &Scratch) -> Output {
 }
 
 /// With an input cache, the crates step also installs cargo-deny with the advisory database, and
-/// the portal's packages unless the portal is off. Stand-ins take the place of both installs, which
-/// other tests cover.
+/// the portal's packages unless the portal is off. Stand-ins take the place of the cache restores,
+/// which other tests cover, and of `npm`, so the script's own function chooses the folder.
 #[test]
 fn the_crates_step_installs_the_workspace_tests_needs_from_a_cache() {
-    for (portal, installed) in [("true", "npm\ndeny\nportal\n"), ("false", "deny\n")] {
+    for (portal, installed) in [
+        ("true", "npm\ndeny\nci --prefix portal\n"),
+        ("false", "deny\n"),
+    ] {
         let scratch = Scratch::new("input-cache", &format!("crates-step-{portal}"));
         let sum = pack_tiny(&scratch);
         workspace(&scratch, &sum);
@@ -750,7 +753,7 @@ fn the_crates_step_installs_the_workspace_tests_needs_from_a_cache() {
             .arg(format!(
                 "set -euo pipefail\nsource \"$PROVISION\"\ncache=\"$SCRATCH/cache\"\n\
                  restore_npm() {{ echo npm; }}\nrestore_deny() {{ echo deny; }}\n\
-                 portal_packages() {{ echo portal; }}\nportal={portal}\n\
+                 npm() {{ echo \"$1 $2 $3\"; }}\nportal={portal}\n\
                  provision_packages {commit} {tree} crates\n"
             ))
             .env("PROVISION", root().join(SCRIPT))

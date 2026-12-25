@@ -32,8 +32,20 @@ jobs:
           rustup component add llvm-tools-preview
           cargo install --locked cargo-llvm-cov --version 0.9.4
 
-      - name: Measure Coverage
-        run: cargo llvm-cov --package 'azure-double*' --locked --lcov --output-path target/lcov.info
+      - name: Install the Azure DevOps Client Packages
+        run: bash xtask/ci/prepare.sh devops-client
+
+      - name: Measure the Default Tests
+        run: cargo llvm-cov --package 'azure-double*' --locked --no-report
+
+      # These tests need the Azure CLI, Node.js, and Microsoft Edge, which the runner image has.
+      - name: Measure the Released Client Tests
+        run: >-
+          cargo llvm-cov --package azure-double --locked --features engine --no-report
+          --test main --test devops_node -- client::engine:: released_node_client_scenarios
+
+      - name: Write the Coverage Report
+        run: cargo llvm-cov report --package 'azure-double*' --lcov --output-path target/lcov.info
 
       - name: Upload the Coverage Report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
