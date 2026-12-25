@@ -417,6 +417,10 @@ mod tests {
                 matches!(refused, Err(HostCertificateError::Duplicate { .. })),
                 "{second}: {refused:?}"
             );
+            assert_eq!(
+                refused.unwrap_err().to_string(),
+                format!("host certificate for {GRAPH}: the name is given more than once")
+            );
         }
     }
 }
