@@ -308,6 +308,7 @@ With `--check`, the task writes nothing and fails with one line for each finding
 
 - A table is stale, a pinned service has no page, `docs/services.md` doesn't exist, or a page lacks the two comments around its table.
 - A page has an operations table, but its service has no pin.
+- The table under [Not Emulated](services.md#not-emulated) lists a service under its name in the registry, or `docs/services.md` lacks the `<!-- not-emulated:start -->` and `<!-- not-emulated:end -->` comments around that table. Names match without regard to case or a leading `Azure` or `Microsoft`. The check can't detect a service that is emulated under another registry entry, such as Azure Table storage under Azure Storage.
 - The snapshot has no entry for a pin, or more than one.
 - The snapshot's entry was read at another commit, API version, or set of files than its pin.
 - An operation in the entry comes from a file the pin doesn't list.
