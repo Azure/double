@@ -53,11 +53,13 @@ For the Contoso Expenses sample, the task builds the sample's dev container imag
 
 ## Test coverage
 
-The [Coverage workflow](../.github/workflows/coverage.yml) measures three test runs with `cargo llvm-cov`, combines them into one report, keeps the report as the `coverage` artifact, and sends it to [Coveralls](https://coveralls.io/github/Azure/double), which the badge in the README reads. It measures the crates under `crates/`, and leaves out the factory, the samples, and `xtask`. A failing test fails the job, and so does a report that Coveralls rejects or doesn't receive, but the coverage number doesn't. The job runs on the runner rather than in the offline container that `cargo xtask ci` uses, because it installs its tools and sends the report over the network. The job summary gives the line coverage without Coveralls. The badge shows the last report from `main` that Coveralls accepted.
+The [Coverage workflow](../.github/workflows/coverage.yml) measures four test runs with `cargo llvm-cov`, combines them into one report, keeps the report as the `coverage` artifact, and sends it to [Coveralls](https://coveralls.io/github/Azure/double), which the badge in the README reads. It measures the crates under `crates/`, and leaves out the factory, the samples, and `xtask`. A failing test fails the job, and so does a report that Coveralls rejects or doesn't receive, but the coverage number doesn't. The job runs on the runner rather than in the offline container that `cargo xtask ci` uses, because it installs its tools and sends the report over the network. The job summary gives the line coverage without Coveralls. The badge shows the last report from `main` that Coveralls accepted.
 
 The first run is the crates' default tests, which `cargo xtask ci` also runs. The second run is the tests that send requests from released clients: the [Azure DevOps Node client scenarios](services/azure-devops/evidence.md#run-the-client-tests), the [Git scenarios](../tests/acceptance/azure-devops/README.md), and the [Azure CLI tests](../crates/azure-double/tests/client.rs). They build only with the `engine` feature, because they need the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli), [Node.js](https://nodejs.org/), [Microsoft Edge](https://learn.microsoft.com/en-us/microsoft-edge/), [Git](https://git-scm.com/), and [curl](https://curl.se/). The job uses the versions that the runner image has, and installs the scenarios' locked npm packages, without running their install scripts, through the `devops-client` step of [xtask/ci/prepare.sh](../xtask/ci/prepare.sh). The ignored Azure Pipelines agent tests don't run in this job.
 
 The third run is the tests that set up a client to use Azure Double: the [certificate command tests](local-checks.md#certificate-command-tests) for curl, .NET, and a browser profile, and the [cloud registration tests](../crates/azure-double/tests/cloud_register.rs) for the Azure CLI and Azure PowerShell. They also need the `engine` feature, and they run only on Linux. They use the newest [.NET](https://learn.microsoft.com/en-us/dotnet/) SDK on the runner image, and its [PowerShell](https://learn.microsoft.com/en-us/powershell/) with the `Az.Accounts` module, besides the clients of the second run.
+
+The fourth run is the [`trust_store` tests](local-checks.md#certificate-command-tests), which the trust store job of the CI workflow also runs. The runner builds them with coverage, and Cargo starts the test program through Podman, as root in a new container from the pinned Azure Linux image, with `--network none`. The checkout is mounted read-only, and `target` is mounted writable so that the coverage counters stay after the container is removed.
 
 A process writes its coverage counters when it exits, and a killed process writes none. `cargo llvm-cov` sets `LLVM_PROFILE_FILE`, and when it's set, the [test helper](../crates/azure-double/tests/support/child.rs) that starts Azure Double sends SIGTERM and waits up to 10 seconds for the server to exit before it kills it. Windows has no SIGTERM, so the helper always kills there, and a report measured on Windows misses what those servers ran. Start a server through the helper so that its counters are kept.
 
@@ -82,6 +84,17 @@ cargo llvm-cov report --package 'azure-double*' --open
 ```
 
 The `clean` command removes the counters of earlier runs, which the report would include. To measure only the default tests, skip the first command and the second and third test runs.
+
+The fourth run needs an x86-64 Linux host with Podman. Run these commands before the `report` command:
+
+```bash
+image=$(cat xtask/ci/azure-linux-image)
+podman pull "$image"
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="podman run --rm --network none --volume $PWD:$PWD:ro --volume $PWD/target:$PWD/target --workdir $PWD --env LLVM_PROFILE_FILE $image" \
+  cargo llvm-cov --package azure-double --locked --features trust-store --no-report --test trust_store -- --test-threads=1
+```
+
+After a source change, run the `clean` command and then every run you want in the report. Process IDs start again in each container, so a new counter file can have the name of an old one, and the new counters are then lost.
 
 ## Branch rules
 

@@ -234,8 +234,10 @@ impl Child {
         if !matches!(self.process.try_wait(), Ok(None)) {
             return;
         }
-        let sent = Command::new("kill")
-            .args(["-TERM", &self.process.id().to_string()])
+        // The shell's own `kill`, because the Azure Linux image has no `kill` program.
+        let sent = Command::new("sh")
+            .args(["-c", "kill -TERM \"$0\""])
+            .arg(self.process.id().to_string())
             .status();
         if !sent.is_ok_and(|status| status.success()) {
             return;
