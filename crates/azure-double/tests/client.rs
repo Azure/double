@@ -85,30 +85,90 @@ fn refused(
     .exit_within(Duration::from_secs(10))
 }
 
+/// Runs `azure-double client` with `args`, which it answers without a scenario.
+fn client(args: &[&str]) -> (std::process::ExitStatus, String, String) {
+    Child::spawn(Command::new(BIN).arg("client").args(args)).exit_within(Duration::from_secs(10))
+}
+
 #[test]
 fn requires_explicit_authority_acknowledgment_and_client_arguments() {
-    for args in [
-        vec!["client", "run", "azure-cli", "--", "account", "list"],
-        vec!["client", "run", "azure-cli", "--accept-local-authority"],
-        vec!["client", "run", "unknown"],
-        vec!["client", "run", "azure-cli", "--directory"],
-        vec!["client", "run", "azure-cli", "--unexpected"],
-        vec![
-            "client",
-            "run",
-            "azure-cli",
-            "--accept-local-authority",
-            "--accept-local-authority",
-        ],
+    let required = "Required --accept-local-authority and '-- <az arguments>' \"\"";
+    for (args, problem) in [
+        (&["run", "azure-cli", "--", "account", "list"][..], required),
+        (&["run", "azure-cli", "--accept-local-authority"], required),
+        (&["run", "unknown"], "Expected 'run azure-cli' \"run\""),
+        (
+            &["run", "azure-cli", "--directory"],
+            "Missing option value \"--directory\"",
+        ),
+        (
+            &["run", "azure-cli", "--portal", "--accept-local-authority"],
+            "Missing option value \"--portal\"",
+        ),
+        (
+            &["run", "azure-cli", "--unexpected"],
+            "Unknown or repeated option \"--unexpected\"",
+        ),
+        (
+            &[
+                "run",
+                "azure-cli",
+                "--accept-local-authority",
+                "--accept-local-authority",
+            ],
+            "Unknown or repeated option \"--accept-local-authority\"",
+        ),
+        (
+            &["run", "azure-cli", "--help", "account"],
+            "Unexpected argument \"account\"",
+        ),
     ] {
-        let (status, _, error) =
-            Child::spawn(Command::new(BIN).args(args)).exit_within(Duration::from_secs(10));
+        let (status, output, error) = client(args);
         assert_eq!(status.code(), Some(2), "{error}");
+        assert_eq!(output, "", "{args:?}");
+        assert_eq!(
+            error,
+            format!("{problem}. Run 'azure-double client --help' for usage.\n")
+        );
     }
-    let (status, output, error) = Child::spawn(Command::new(BIN).args(["client", "--help"]))
-        .exit_within(Duration::from_secs(10));
+}
+
+#[test]
+fn help_describes_the_checks_it_turns_off_before_or_after_the_client_is_named() {
+    let (status, help, error) = client(&["--help"]);
     assert!(status.success(), "{error}");
-    assert!(output.contains("authority validation") && output.contains("Certificate verification"));
+    assert!(help.contains("authority validation") && help.contains("Certificate verification"));
+    for args in [
+        &["run", "azure-cli", "--help"][..],
+        &["run", "azure-cli", "--accept-local-authority", "--help"],
+    ] {
+        let (status, output, error) = client(args);
+        assert!(status.success(), "{args:?}: {error}");
+        assert_eq!((output, error), (help.clone(), String::new()), "{args:?}");
+    }
+}
+
+/// On Unix an argument can hold bytes that aren't UTF-8, which no portal URL does.
+#[cfg(unix)]
+#[test]
+fn a_portal_that_isnt_text_is_a_usage_error() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let (status, output, error) = Child::spawn(
+        Command::new(BIN)
+            .args(["client", "run", "azure-cli", "--accept-local-authority"])
+            .arg("--portal")
+            .arg(OsStr::from_bytes(b"http://127.0.0.1:7400/\xFF"))
+            .args(["--", "account", "list"]),
+    )
+    .exit_within(Duration::from_secs(10));
+    assert_eq!(status.code(), Some(2), "{error}");
+    assert_eq!(output, "");
+    assert_eq!(
+        error,
+        "Portal must be text \"--portal\". Run 'azure-double client --help' for usage.\n"
+    );
 }
 
 #[test]
