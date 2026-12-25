@@ -29,10 +29,12 @@
 //! The crate also names `azure-double.localhost`, the suffix of Azure Double's own names, and the
 //! wildcard vault name under it. Each vault at `<vault>.vault.<suffix>` challenges for
 //! `vault.<suffix>`, and the installation leaf's Key Vault name reads the suffix too. `Origins`
-//! carries the profile to every provider. `init` names Resource Manager's service principal in its
-//! seed for the audiences of the profile that `--addressing` chooses, and the cloud name rule of
-//! [cargo xtask lint-content](https://github.com/Azure/double/blob/main/docs/xtask.md#cargo-xtask-lint-content) reads the public cloud's
-//! hosts from [`CloudProfile::public`]. The crate has no dependencies.
+//! carries the profile to every provider. `init` uses the selected profile's application ID and
+//! audiences to seed Resource Manager's service principal. Key Vault accepts that application ID
+//! as the audience for a Resource Manager caller. The cloud name rule of
+//! [cargo xtask lint-content](https://github.com/Azure/double/blob/main/docs/xtask.md#cargo-xtask-lint-content)
+//! reads the public cloud's hosts and application IDs from [`CloudProfile::public`]. The crate has
+//! no dependencies.
 
 use std::error::Error;
 use std::fmt;
@@ -86,6 +88,11 @@ const GRAPH_APP_ID: &str = "00000003-0000-0000-c000-000000000000";
 /// (<https://learn.microsoft.com/en-us/powershell/module/az.keyvault/add-azkeyvaultmanagedstorageaccount>).
 const KEY_VAULT_APP_ID: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 
+/// Resource Manager's application ID, the Windows Azure Service Management API's, an audience a
+/// Resource Manager token may carry beside the URL audiences
+/// (<https://learn.microsoft.com/en-us/azure/dev-box/how-to-configure-intune-conditional-access-policies>).
+const RESOURCE_MANAGER_APP_ID: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+
 /// The identities of one cloud, and the names Azure Double's own cloud serves at.
 ///
 /// Identity fields are the name it registers under, and the audiences and resource and
@@ -122,6 +129,8 @@ pub struct CloudProfile {
     /// Resource Manager's token audiences as the cloud metadata publishes them, the one the Azure
     /// CLI asks for first.
     pub resource_manager_audiences: Vec<String>,
+    /// Resource Manager's application ID audience.
+    pub resource_manager_app_id: &'static str,
     /// Microsoft Graph's resource ID, with its final `/` as the Azure CLI writes it.
     pub graph_resource_id: String,
     /// Microsoft Graph's application ID audience.
@@ -154,6 +163,7 @@ impl CloudProfile {
                 "https://management.core.windows.net/".to_owned(),
                 "https://management.azure.com/".to_owned(),
             ],
+            resource_manager_app_id: RESOURCE_MANAGER_APP_ID,
             graph_resource_id: "https://graph.microsoft.com/".to_owned(),
             graph_app_id: GRAPH_APP_ID,
             key_vault_audience: "https://vault.azure.net".to_owned(),
@@ -184,6 +194,7 @@ impl CloudProfile {
             key_vault_dns_suffix: Some(name("vault")),
             v1_issuer_host: name("sts"),
             resource_manager_audiences: vec![format!("https://{}/", name("management"))],
+            resource_manager_app_id: RESOURCE_MANAGER_APP_ID,
             graph_resource_id: format!("https://{}/", name("graph")),
             graph_app_id: GRAPH_APP_ID,
             key_vault_audience: format!("https://{}", name("vault")),
