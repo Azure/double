@@ -220,6 +220,8 @@ fn load_key(name: &str, path: &Path) -> Result<PrivateKeyDer<'static>, HostCerti
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error as _;
+
     use super::{HostCertificate, HostCertificateError};
     use crate::test_support::{OperatorAuthority, ScratchDirectory};
 
@@ -236,6 +238,13 @@ mod tests {
         let certificate = directory.write("certificate.pem", certificate);
         let key = directory.write("key.pem", key);
         HostCertificate::load(name, &certificate, &key)
+    }
+
+    /// Checks that the message is `problem` followed by the underlying error, which the error also
+    /// returns as its source.
+    fn assert_explains(error: &HostCertificateError, problem: &str) {
+        let source = error.source().expect("the underlying error");
+        assert_eq!(error.to_string(), format!("{problem}: {source}"));
     }
 
     #[test]
@@ -262,6 +271,12 @@ mod tests {
             matches!(refused, Err(HostCertificateError::NotADnsName { .. })),
             "{refused:?}"
         );
+        let error = refused.unwrap_err();
+        assert!(error.source().is_none(), "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            "host certificate for 10.0.0.1: the name is not a DNS name"
+        );
     }
 
     #[test]
@@ -274,6 +289,13 @@ mod tests {
             assert!(
                 matches!(refused, Err(HostCertificateError::LocalName { .. })),
                 "{name}: {refused:?}"
+            );
+            assert_eq!(
+                refused.unwrap_err().to_string(),
+                format!(
+                    "host certificate for {}: only the installation root certifies local names",
+                    name.trim_end_matches('.')
+                )
             );
         }
     }
@@ -304,10 +326,32 @@ mod tests {
             matches!(refused, Err(HostCertificateError::Unreadable { .. })),
             "{refused:?}"
         );
-        let message = refused.unwrap_err().to_string();
+        assert_explains(
+            &refused.unwrap_err(),
+            &format!(
+                "host certificate for {GRAPH}: cannot read {}",
+                directory.path().join("missing.pem").display()
+            ),
+        );
+    }
+
+    #[test]
+    fn refuses_a_key_file_that_does_not_exist() {
+        let directory = ScratchDirectory::new("host-missing-key");
+        let issued = OperatorAuthority::new().issue(&[GRAPH]);
+        let certificate = directory.write("certificate.pem", &issued.certificate);
+        let key = directory.path().join("missing-key.pem");
+        let refused = HostCertificate::load(GRAPH, &certificate, &key);
         assert!(
-            message.contains(GRAPH) && message.contains("missing.pem"),
-            "{message}"
+            matches!(refused, Err(HostCertificateError::Unreadable { .. })),
+            "{refused:?}"
+        );
+        assert_explains(
+            &refused.unwrap_err(),
+            &format!(
+                "host certificate for {GRAPH}: cannot read {}",
+                key.display()
+            ),
         );
     }
 
@@ -320,6 +364,13 @@ mod tests {
             matches!(refused, Err(HostCertificateError::NoCertificate { .. })),
             "{refused:?}"
         );
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            format!(
+                "host certificate for {GRAPH}: {} holds no PEM certificate",
+                directory.path().join("certificate.pem").display()
+            )
+        );
     }
 
     #[test]
@@ -330,6 +381,13 @@ mod tests {
         assert!(
             matches!(refused, Err(HostCertificateError::NoKey { .. })),
             "{refused:?}"
+        );
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            format!(
+                "host certificate for {GRAPH}: {} holds no PEM private key",
+                directory.path().join("key.pem").display()
+            )
         );
     }
 
@@ -342,6 +400,14 @@ mod tests {
         assert!(
             matches!(refused, Err(HostCertificateError::UnsupportedKey { .. })),
             "{refused:?}"
+        );
+        assert_explains(
+            &refused.unwrap_err(),
+            &format!(
+                "host certificate for {GRAPH}: the key in {} is not a supported RSA, ECDSA, or \
+                 Ed25519 key",
+                directory.path().join("key.pem").display()
+            ),
         );
     }
 
@@ -358,6 +424,13 @@ mod tests {
             ),
             "{refused:?}"
         );
+        assert_explains(
+            &refused.unwrap_err(),
+            &format!(
+                "host certificate for {GRAPH}: the certificate in {} cannot be parsed",
+                directory.path().join("certificate.pem").display()
+            ),
+        );
     }
 
     #[test]
@@ -370,6 +443,14 @@ mod tests {
         assert!(
             matches!(refused, Err(HostCertificateError::KeyMismatch { .. })),
             "{refused:?}"
+        );
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            format!(
+                "host certificate for {GRAPH}: the key in {} does not match the certificate in {}",
+                directory.path().join("key.pem").display(),
+                directory.path().join("certificate.pem").display()
+            )
         );
     }
 
@@ -403,6 +484,11 @@ mod tests {
             matches!(refused, Err(HostCertificateError::LocalName { .. })),
             "{refused:?}"
         );
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "host certificate for *.vault.azure-double.localhost: only the installation root \
+             certifies local names"
+        );
     }
 
     /// The local loader accepts the local wildcard that `load` refuses, and like `load` it needs a
@@ -435,6 +521,14 @@ mod tests {
             matches!(refused, Err(HostCertificateError::NameNotCovered { .. })),
             "{refused:?}"
         );
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            format!(
+                "host certificate for *.vault.azure-double.localhost: the certificate in {} does \
+                 not list *.vault.azure-double.localhost in its subject alternative names",
+                directory.path().join("one.pem").display()
+            )
+        );
         for name in [
             "*.localhost",
             "*.vault.localhost",
@@ -445,6 +539,13 @@ mod tests {
             assert!(
                 matches!(refused, Err(HostCertificateError::NonLocalName { .. })),
                 "{name}: {refused:?}"
+            );
+            assert_eq!(
+                refused.unwrap_err().to_string(),
+                format!(
+                    "host certificate for {name}: the name must be localhost or a name under \
+                     {SUFFIX}, the name suffix"
+                )
             );
         }
     }
@@ -459,6 +560,14 @@ mod tests {
         assert!(
             matches!(refused, Err(HostCertificateError::NameNotCovered { .. })),
             "{refused:?}"
+        );
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            format!(
+                "host certificate for {VAULTS}: the certificate in {} does not list {VAULTS} in its \
+                 subject alternative names",
+                directory.path().join("certificate.pem").display()
+            )
         );
     }
 
@@ -478,6 +587,10 @@ mod tests {
                 matches!(refused, Err(HostCertificateError::NotADnsName { .. })),
                 "{name}: {refused:?}"
             );
+            assert_eq!(
+                refused.unwrap_err().to_string(),
+                format!("host certificate for {name}: the name is not a DNS name")
+            );
         }
     }
 
@@ -489,6 +602,14 @@ mod tests {
         assert!(
             matches!(refused, Err(HostCertificateError::NameNotCovered { .. })),
             "{refused:?}"
+        );
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            format!(
+                "host certificate for {GRAPH}: the certificate in {} does not list {GRAPH} in its \
+                 subject alternative names",
+                directory.path().join("certificate.pem").display()
+            )
         );
     }
 }
