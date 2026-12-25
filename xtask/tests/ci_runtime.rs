@@ -108,11 +108,11 @@ fn acceptance(steps: Option<&str>, summary: &str) {
 /// The whole suite through the isolated run. The CI workflow runs it on a push to `main`.
 #[test]
 fn single_runtime_acceptance() {
-    acceptance(None, "all 12 steps passed");
+    acceptance(None, "all 13 steps passed");
 }
 
 /// The isolated run with one quick step. The CI workflow runs it on a pull request, where the
-/// `cargo xtask ci` and `cargo xtask lint` jobs already run the whole suite offline. It still provisions the image,
+/// jobs of `ci-xtask.yml` already run the whole suite offline. It still provisions the image,
 /// starts the offline container, saves the manifest and removes every resource.
 #[test]
 fn quick_runtime_acceptance() {

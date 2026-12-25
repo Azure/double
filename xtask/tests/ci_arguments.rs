@@ -64,13 +64,13 @@ fn ci_runs_only_the_named_steps_and_says_how_many() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{stdout}");
     assert!(
-        stdout.starts_with("Runs 1 of 12 steps.\n==> fmt: cargo fmt --all -- --check\n"),
+        stdout.starts_with("Runs 1 of 13 steps.\n==> fmt: cargo fmt --all -- --check\n"),
         "{stdout}"
     );
     assert!(stdout.ends_with("ok fmt\nthe 1 step passed\n"), "{stdout}");
 }
 
-/// The CI workflow gives each job the groups it runs, so the `ci` and `lint` jobs differ.
+/// The CI workflow gives each job the groups it runs, so no two jobs run the same step.
 #[cfg(unix)]
 #[test]
 fn groups_run_only_the_steps_of_the_named_groups_in_suite_order() {
@@ -83,6 +83,7 @@ fn groups_run_only_the_steps_of_the_named_groups_in_suite_order() {
             "portal, tests",
             vec!["build", "test", "portal-assets", "notices"],
         ),
+        ("factory", vec!["factory-test"]),
         ("portal", vec!["portal-assets"]),
         (
             "lint",
@@ -113,7 +114,7 @@ fn groups_run_only_the_steps_of_the_named_groups_in_suite_order() {
         assert_eq!(ran, steps, "{names}: {stdout}");
         let count = steps.len();
         assert!(
-            stdout.starts_with(&format!("Runs {count} of 12 steps.\n")),
+            stdout.starts_with(&format!("Runs {count} of 13 steps.\n")),
             "{names}: {stdout}"
         );
     }
@@ -129,7 +130,9 @@ fn a_name_that_isnt_a_group_fails_before_any_step_runs() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{names:?}");
         assert!(
-            stderr.contains(&format!("from tests, lint, portal; not '{unknown}'")),
+            stderr.contains(&format!(
+                "from tests, factory, lint, portal; not '{unknown}'"
+            )),
             "{names:?}: {stderr}"
         );
         assert!(!String::from_utf8_lossy(&out.stdout).contains("==> "));
@@ -154,10 +157,10 @@ fn a_plain_run_ignores_the_test_variable_and_runs_every_step() {
             .lines()
             .filter(|line| line.starts_with("==> "))
             .count(),
-        12,
+        13,
         "{stdout}"
     );
-    assert!(stdout.ends_with("all 12 steps passed\n"), "{stdout}");
+    assert!(stdout.ends_with("all 13 steps passed\n"), "{stdout}");
 }
 
 #[cfg(unix)]
@@ -192,7 +195,7 @@ fn an_unknown_step_name_starts_no_isolated_run() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(
-        stderr.contains("from fmt, build, test, clippy, doc, lint-fixtures, lint-map, content, coverage, deny, portal-assets, notices; not 'docs'"),
+        stderr.contains("from fmt, build, test, factory-test, clippy, doc, lint-fixtures, lint-map, content, coverage, deny, portal-assets, notices; not 'docs'"),
         "{stderr}"
     );
     // A run prints its ID first, so empty output means no run started.
