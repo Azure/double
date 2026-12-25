@@ -15,13 +15,14 @@ use crate::support::child;
 use crate::support::instance;
 use std::cell::RefCell;
 use std::fs;
+use std::io::ErrorKind;
 use std::net::{Ipv6Addr, TcpListener, TcpStream};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 #[cfg(target_os = "linux")]
-use std::{collections::HashSet, io, io::ErrorKind, net::IpAddr, path::Path};
+use std::{collections::HashSet, io, net::IpAddr, path::Path};
 
 #[cfg(target_os = "linux")]
 use rustix::io::Errno;
@@ -616,6 +617,57 @@ fn binding_ipv6_loopback_needs_it() {
             "{stderr}"
         );
     }
+}
+
+/// 192.0.2.1 is reserved for documentation (RFC 5737), but a machine can still have it or let a
+/// program listen on an address it lacks. The test first requires that this machine refuses it,
+/// and is skipped when it doesn't.
+#[expect(
+    clippy::print_stderr,
+    reason = "A skipped test says why in its output."
+)]
+#[test]
+fn an_address_this_machine_lacks_is_explained_with_the_bind_option() {
+    match TcpListener::bind(("192.0.2.1", 0)) {
+        Err(error) if error.kind() == ErrorKind::AddrNotAvailable => {}
+        other => {
+            eprintln!("skipped: this machine doesn't report 192.0.2.1 as unavailable: {other:?}");
+            return;
+        }
+    }
+    let (status, stdout, stderr) = run_start(BIN, &["--bind", "192.0.2.1"]);
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert_eq!(stdout, "", "nothing is reported ready");
+    assert!(
+        stderr.starts_with("The Resource Manager listener can't listen on 192.0.2.1: ")
+            && stderr.ends_with(". Choose an address this machine has with --bind.\n"),
+        "{stderr}"
+    );
+}
+
+/// The port may be free on 127.0.0.1, so the message names the address where it's taken.
+#[test]
+fn a_port_in_use_on_a_bind_address_is_explained_with_that_address() {
+    let address = if has_ipv6_loopback() {
+        "::1"
+    } else {
+        "127.0.0.2"
+    };
+    let taken = TcpListener::bind((address, 0)).expect("a free port");
+    let port = taken.local_addr().expect("a bound address").port();
+    let (status, stdout, stderr) = run_start(
+        BIN,
+        &["--bind", address, "--key-vault-port", &port.to_string()],
+    );
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert_eq!(stdout, "", "nothing is reported ready");
+    assert_eq!(
+        stderr,
+        format!(
+            "Port {port} on {address} is already in use, so the Key Vault listener can't start. \
+             Stop the program that uses it, or choose another port with --key-vault-port.\n"
+        )
+    );
 }
 
 #[test]

@@ -181,6 +181,11 @@ fn start_rejects_invalid_arguments_with_its_help() {
             "Unsupported output format \"xml\"",
         ),
         (
+            &["start", "--host-certificate", ""],
+            "Invalid host certificate \"\"",
+        ),
+        (&["start", "--service", ""], "Invalid service name \"\""),
+        (
             &[
                 "start",
                 "--portal-port",
