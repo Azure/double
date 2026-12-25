@@ -115,6 +115,41 @@ fn a_job_needs_the_task_it_runs() {
 }
 
 #[test]
+fn a_job_is_read_by_the_request_id_it_was_queued_with() {
+    let organization = Organization::start();
+    install_task(&organization);
+    let queued = queue(&organization);
+    let show = |request: &str| {
+        organization.instance.run(&[
+            "devops",
+            "job",
+            "show",
+            "--organization",
+            "contoso",
+            "--request-id",
+            request,
+            "--output",
+            "json",
+        ])
+    };
+    for (request, message) in [
+        ("999", "No job request 999 was queued in contoso."),
+        (
+            "first",
+            "The request id is a number that 'devops job queue' returned.",
+        ),
+    ] {
+        let refused = show(request);
+        assert!(!refused.status.success(), "{refused:?}");
+        let error = String::from_utf8_lossy(&refused.stderr);
+        assert!(error.contains(message), "{error}");
+    }
+    let shown = show(&queued["requestId"].to_string());
+    let shown: Value = serde_json::from_slice(&shown.stdout).expect("JSON");
+    assert_eq!(shown["jobId"], queued["jobId"], "{shown}");
+}
+
+#[test]
 fn a_listener_takes_a_queued_job_and_downloads_its_task() {
     let organization = Organization::start();
     let agent = organization.register("agent-one");
@@ -314,9 +349,8 @@ fn a_task_install_refuses_a_bad_package_and_an_installed_version() {
         std::process::id(),
         organization.instance.port("portal")
     ));
-    let install = |base64: String| {
-        std::fs::write(&package, json!({ "base64": base64 }).to_string())
-            .expect("the package is written");
+    let install_document = |document: Value| {
+        std::fs::write(&package, document.to_string()).expect("the package is written");
         let output = organization.instance.run(&[
             "devops",
             "task",
@@ -328,6 +362,11 @@ fn a_task_install_refuses_a_bad_package_and_an_installed_version() {
         ]);
         String::from_utf8_lossy(&output.stderr).into_owned()
     };
+    let install = |base64: String| install_document(json!({ "base64": base64 }));
+    for document in [json!({}), json!({"base64": 1})] {
+        let refused = install_document(document);
+        assert!(refused.contains("must contain base64"), "{refused}");
+    }
     let version = json!({"Major": 2, "Minor": 283, "Patch": 0});
     for manifest in [
         json!({"name": "CmdLine", "version": version}),

@@ -123,7 +123,10 @@ impl Organization {
     }
 
     fn assertion_answer(&self, claims: &Value, key: &CertificateKey, grant: &str) -> Answer {
-        let assertion = key.signed(&json!({"alg": "RS256", "typ": "JWT"}), claims);
+        self.send_assertion(&signed(claims, key), grant)
+    }
+
+    fn send_assertion(&self, assertion: &str, grant: &str) -> Answer {
         let form = format!(
             "grant_type={grant}&client_assertion_type=urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-bearer&client_assertion={assertion}"
         );
@@ -145,6 +148,11 @@ impl Organization {
             token["access_token"].as_str().expect("a token")
         )
     }
+}
+
+/// The JWT with `claims` that a listener signs with `key`.
+fn signed(claims: &Value, key: &CertificateKey) -> String {
+    key.signed(&json!({"alg": "RS256", "typ": "JWT"}), claims)
 }
 
 #[test]
@@ -219,6 +227,53 @@ fn an_agent_registers_in_the_default_pool() {
 }
 
 #[test]
+fn a_registration_without_a_name_and_a_base64_key_adds_no_agent() {
+    let organization = Organization::start();
+    let agents = "_apis/distributedtask/pools/1/agents";
+    let key = json!({"modulus": "AQAB", "exponent": "AQAB"});
+    let named = |key: &Value| json!({"name": "agent-one", "authorization": {"publicKey": key}});
+
+    for body in ["", "{"] {
+        let refused = organization.call("POST", agents, PAT, body.as_bytes());
+        assert_eq!(refused.status, 400, "{body:?}: {}", refused.text());
+        assert!(refused.text().contains("TaskAgent"), "{}", refused.text());
+    }
+    for (body, names) in [
+        (json!([]), "publicKey"),
+        (json!({"name": "agent-one"}), "publicKey"),
+        (named(&json!({"modulus": "AQAB"})), "publicKey"),
+        (named(&json!({"exponent": "AQAB"})), "publicKey"),
+        (
+            named(&json!({"modulus": "not base64", "exponent": "AQAB"})),
+            "publicKey",
+        ),
+        (
+            named(&json!({"modulus": "AQAB", "exponent": "not base64"})),
+            "publicKey",
+        ),
+        (
+            json!({"name": "", "authorization": {"publicKey": key}}),
+            "name",
+        ),
+        (json!({"authorization": {"publicKey": key}}), "name"),
+    ] {
+        let refused = organization.call("POST", agents, PAT, body.to_string().as_bytes());
+        assert_eq!(refused.status, 400, "{body}: {}", refused.text());
+        assert!(refused.text().contains(names), "{body}: {}", refused.text());
+    }
+    let other_pool = organization.call(
+        "POST",
+        "_apis/distributedtask/pools/2/agents",
+        PAT,
+        named(&key).to_string().as_bytes(),
+    );
+    assert_eq!(other_pool.status, 404, "{}", other_pool.text());
+
+    let listed = organization.json("GET", agents, PAT, &Value::Null);
+    assert_eq!(listed["count"], 0, "{listed}");
+}
+
+#[test]
 fn a_listener_token_needs_the_registered_key_and_expires() {
     let organization = Organization::start();
     let agent = organization.register("agent-one");
@@ -247,6 +302,32 @@ fn a_listener_token_needs_the_registered_key_and_expires() {
             "{claim}"
         );
     }
+
+    // Apart from the empty one, each differs in one way from the assertion accepted below.
+    let accepted = signed(&claims, &agent.key);
+    let (unsigned, _signature) = accepted.rsplit_once('.').expect("a signature");
+    let mut unreadable = vec![
+        String::new(),
+        unsigned.to_owned(),
+        format!("{accepted}.e30"),
+        accepted.replacen('.', ".not-json", 1),
+    ];
+    for claim in ["iss", "nbf", "exp"] {
+        let mut missing = claims.clone();
+        missing.as_object_mut().expect("claims").remove(claim);
+        unreadable.push(signed(&missing, &agent.key));
+    }
+    for assertion in unreadable {
+        let refused = organization.send_assertion(&assertion, "client_credentials");
+        assert_eq!(refused.status, 400, "{assertion:?}: {}", refused.text());
+        assert_eq!(
+            refused.json(),
+            json!({"error": "invalid_client"}),
+            "{assertion:?}"
+        );
+    }
+    let answer = organization.send_assertion(&accepted, "client_credentials");
+    assert_eq!(answer.status, 200, "{}", answer.text());
 
     for header in ["", "Bearer not-issued"] {
         let answer = organization.call("GET", pools, header, b"");
