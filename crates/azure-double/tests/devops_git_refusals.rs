@@ -1,5 +1,5 @@
 //! The Git REST requests that the Azure DevOps listener refuses. Each refusal names what is
-//! wrong, and leaves the repository's branches and pushes as they were.
+//! wrong, and leaves the repository's branches, pushes, and pull requests as they were.
 
 use serde_json::{Value, json};
 
@@ -8,6 +8,7 @@ use crate::devops_pipelines::{named_project, project};
 use crate::support::instance::Answer;
 
 const MAIN: &str = "refs/heads/main";
+const TOPIC: &str = "refs/heads/topic";
 const ZERO: &str = "0000000000000000000000000000000000000000";
 const UNKNOWN: &str = "ffffffffffffffffffffffffffffffffffffffff";
 
@@ -54,9 +55,13 @@ impl Repository {
     }
 
     fn post(&self, path: &str, body: &Value) -> Answer {
+        self.send("POST", path, body)
+    }
+
+    fn send(&self, method: &str, path: &str, body: &Value) -> Answer {
         let path = format!("{}/{path}?api-version=7.1", self.path);
         self.organization
-            .call("POST", &path, PAT, body.to_string().as_bytes())
+            .call(method, &path, PAT, body.to_string().as_bytes())
     }
 
     /// The repository's branches, and its pushes with their ref updates.
@@ -228,7 +233,7 @@ fn a_ref_update_that_cannot_apply_changes_no_branch() {
     let (first, head) = (repository.first.as_str(), repository.head.as_str());
     let update = |name: &str, old: &str, new: &str| json!({"name": name, "oldObjectId": old, "newObjectId": new});
 
-    let topic = update("refs/heads/topic", ZERO, head);
+    let topic = update(TOPIC, ZERO, head);
     for updates in [json!([]), json!([topic, topic])] {
         unsupported(
             &repository.post("refs", &updates),
@@ -398,4 +403,113 @@ fn a_file_change_that_cannot_apply_adds_nothing() {
 
     let largest = change("add", "/new.md", text(&large[1..], "rawtext"));
     assert_eq!(largest.status, 201, "{}", largest.text());
+}
+
+/// A repository with a `topic` branch at the head of `main`, ready for a pull request.
+fn with_topic() -> Repository {
+    let repository = Repository::start();
+    let topic = json!([{"name": TOPIC, "oldObjectId": ZERO, "newObjectId": repository.head}]);
+    let created = repository.post("refs", &topic);
+    assert_eq!(created.status, 200, "{}", created.text());
+    assert_eq!(created.json()["value"][0]["success"], true);
+    repository
+}
+
+fn pull_request(title: &str, source: &str, target: &str) -> Value {
+    json!({"title": title, "sourceRefName": source, "targetRefName": target})
+}
+
+#[test]
+fn a_pull_request_needs_a_usable_title_and_two_existing_branches() {
+    let repository = with_topic();
+    let mut described = pull_request("Title", TOPIC, MAIN);
+    described["description"] = json!("d".repeat(16385));
+    for body in [
+        pull_request(" ", TOPIC, MAIN),
+        pull_request(&"t".repeat(4097), TOPIC, MAIN),
+        pull_request("Title", MAIN, MAIN),
+        described,
+    ] {
+        invalid(
+            &repository.post("pullRequests", &body),
+            "A PR needs a nonempty title up to 4096 bytes, an optional description up to 16384 bytes, and distinct source and target branches.",
+        );
+    }
+    let missing = "refs/heads/missing";
+    invalid(
+        &repository.post("pullRequests", &pull_request("Title", missing, MAIN)),
+        "The PR source branch does not exist in this repository.",
+    );
+    invalid(
+        &repository.post("pullRequests", &pull_request("Title", TOPIC, missing)),
+        "The PR target branch does not exist in this repository.",
+    );
+    let listed = repository.get("pullRequests");
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    assert_eq!(listed.json()["value"], json!([]));
+
+    let mut longest = pull_request(&"t".repeat(4096), TOPIC, MAIN);
+    longest["description"] = json!("d".repeat(16384));
+    let created = repository.post("pullRequests", &longest);
+    assert_eq!(created.status, 201, "{}", created.text());
+}
+
+#[test]
+fn a_reviewer_assignment_that_cannot_apply_changes_no_reviewer() {
+    let repository = with_topic();
+    let created = repository.post("pullRequests", &pull_request("Title", TOPIC, MAIN));
+    assert_eq!(created.status, 201, "{}", created.text());
+    let reviewers = format!("pullRequests/{}/reviewers", created.json()["pullRequestId"]);
+    let batch =
+        |count: usize| -> Value { (0..count).map(|n| json!({"id": format!("r{n}")})).collect() };
+    let largest = repository.post(&reviewers, &batch(100));
+    assert_eq!(largest.status, 200, "{}", largest.text());
+    let before = repository.get(&reviewers).json();
+    assert_eq!(before["count"], 100, "{before}");
+
+    for body in [json!([]), json!({"id": "added"}), batch(101)] {
+        invalid(
+            &repository.post(&reviewers, &body),
+            "Reviewer assignment needs 1 to 100 identity references.",
+        );
+    }
+    // Each batch starts with a usable reviewer, which must not be assigned either.
+    let after_one =
+        |refused: Value| repository.post(&reviewers, &json!([{"id": "added"}, refused]));
+    invalid(&after_one(json!("r1")), "A reviewer must be an object.");
+    invalid(
+        &after_one(json!({"displayName": "Avery Green"})),
+        "A reviewer ID is required.",
+    );
+    invalid(
+        &after_one(json!({"id": "a/b"})),
+        "Reviewer IDs must be URL-safe and match the path when supplied.",
+    );
+    unsupported(
+        &after_one(json!({"id": "r1", "isRequired": true})),
+        "Reviewer assignment supports id, displayName, uniqueName and vote only.",
+    );
+    unsupported(
+        &after_one(json!({"id": "r1", "vote": 10})),
+        "Bulk reviewer assignment takes identity references; set votes through the individual reviewer PUT.",
+    );
+    for names in [
+        json!({"id": "r1", "displayName": ""}),
+        json!({"id": "r1", "displayName": 1}),
+        json!({"id": "r1", "uniqueName": 1}),
+    ] {
+        invalid(
+            &after_one(names),
+            "Reviewer displayName and uniqueName must be text; displayName cannot be empty.",
+        );
+    }
+    invalid(
+        &repository.send(
+            "PUT",
+            &format!("{reviewers}/r1"),
+            &json!({"id": "r2", "vote": 10}),
+        ),
+        "Reviewer IDs must be URL-safe and match the path when supplied.",
+    );
+    assert_eq!(repository.get(&reviewers).json(), before);
 }
