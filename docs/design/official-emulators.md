@@ -8,7 +8,7 @@ The person running the factory picks one outcome for each service that has an of
 
 | Outcome | What the factory produces | Workflow |
 |---|---|---|
-| `official` | An integration of the official emulator through its documented controls. The [service catalog](../services.md) lists the released-client surface the emulator lacks. | [Integrate an official emulator or local runtime](../factory/workflows/official-integration.md) |
+| `official` | An integration of the official emulator through its documented controls. The service's page, linked from the [service catalog](../services.md), lists the released-client surface the emulator lacks. | [Integrate an official emulator or local runtime](../factory/workflows/official-integration.md) |
 | `double` | A double with full parity with the service's released client SDKs and REST surface. | [Build one service](../factory/workflows/service-build.md) |
 | `both` | The integration and the double. The person starting Azure Double [picks which one starts](#choose-the-implementation-at-start). | Both workflows, for the same service |
 
