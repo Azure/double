@@ -3,6 +3,8 @@
 //! `azure-double cloud unregister` leaves each client's list of clouds, and its selection, as
 //! it was before. Register reads the endpoints from the running instance, so the test runs it on
 //! ports other than the defaults, and register refuses, changing nothing, when no instance runs.
+//! Each command also changes nothing when its record can't be read or written, register refuses
+//! a second cloud, and unregister leaves what register didn't add.
 //! It also shows that the settings `azure-double cloud settings --output json` prints are all
 //! each released client needs to sign in and read the subscription.
 //!
@@ -611,6 +613,221 @@ fn the_undo_unregister_prints_registers_the_cloud_again() {
     );
     let clouds = homes.azure_cli_clouds();
     assert!(clouds.contains("AzureDouble\tTrue"), "{clouds}");
+}
+
+/// Runs `azure-double` with `args` and checks that it fails and that its message holds each of
+/// `expected`.
+fn assert_refused(homes: &Homes, args: &[&str], expected: &[&str]) {
+    let refused = homes.run(BIN, args, &[]);
+    let message = text(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(1), "{args:?}: {message}");
+    for part in expected {
+        assert!(message.contains(part), "{args:?}, {part:?}: {message}");
+    }
+}
+
+/// Runs `azure-double cloud unregister` and checks that it prints each of `expected`, and
+/// announces no change.
+fn assert_unregister_changes_nothing(homes: &Homes, expected: &[&str]) {
+    let printed = homes.azure_double(&["cloud", "unregister"]);
+    for line in expected {
+        assert!(
+            printed.lines().any(|found| found == *line),
+            "{line}: {printed}"
+        );
+    }
+    assert!(!printed.contains("Change:"), "{printed}");
+}
+
+#[test]
+fn register_refuses_a_second_cloud_until_the_first_is_unregistered() {
+    let homes = Homes::new(&directory("cloud-register-second-cloud"));
+    let first = homes.start();
+    homes.azure_double(&register(first.endpoint("portal")));
+    let clouds_registered = homes.azure_cli_clouds();
+    let environments_registered = homes.azure_powershell_environments();
+    let record = fs::read(homes.record()).expect("register writes its record");
+
+    let second = Instance::start_with(
+        BIN,
+        &[
+            "--addressing",
+            "named",
+            "--name-suffix",
+            "team.localhost",
+            "--resource-manager-origin",
+            "https://management.team.localhost:0",
+            "--authority-origin",
+            "https://login.team.localhost:0",
+            "--graph-origin",
+            "https://graph.team.localhost:0",
+        ],
+        &[("XDG_STATE_HOME", homes.state.as_os_str())],
+    );
+    assert_refused(
+        &homes,
+        &register(second.endpoint("portal")),
+        &[
+            "has the cloud AzureDouble from an earlier azure-double cloud register, so register \
+             changed nothing in it. Run 'azure-double cloud unregister --client azure-cli' first.",
+            "Azure PowerShell has the environment AzureDouble from an earlier azure-double cloud \
+             register, so register changed nothing in it. Run 'azure-double cloud unregister \
+             --client azure-powershell' first.",
+        ],
+    );
+    assert_eq!(homes.azure_cli_clouds(), clouds_registered);
+    assert_eq!(
+        homes.azure_powershell_environments(),
+        environments_registered
+    );
+    assert_eq!(
+        fs::read(homes.record()).expect("the record stays"),
+        record,
+        "the record still describes the first cloud"
+    );
+
+    homes.azure_double(&["cloud", "unregister"]);
+    homes.azure_double(&register(second.endpoint("portal")));
+    let clouds = homes.azure_cli_clouds();
+    assert!(clouds.contains("team.localhost\tTrue"), "{clouds}");
+    let environments = homes.azure_powershell_environments();
+    assert!(
+        environments.split(',').any(|name| name == "team.localhost"),
+        "{environments}"
+    );
+}
+
+#[test]
+fn unregister_changes_nothing_when_register_added_nothing_or_the_cloud_is_gone() {
+    let homes = Homes::new(&directory("cloud-register-nothing-to-remove"));
+    let clouds_before = homes.azure_cli_clouds();
+    let environments_before = homes.azure_powershell_environments();
+    let configuration = homes.azure_cli.display();
+    assert_unregister_changes_nothing(
+        &homes,
+        &[
+            &format!(
+                "azure-double cloud register added no cloud to the Azure CLI configuration in \
+                 {configuration}. Nothing changed."
+            ),
+            "azure-double cloud register added no environment to Azure PowerShell. Nothing \
+             changed.",
+        ],
+    );
+    assert_eq!(homes.azure_cli_clouds(), clouds_before);
+    assert_eq!(homes.azure_powershell_environments(), environments_before);
+
+    // The person removes what register added with each client's own commands.
+    let instance = homes.start();
+    homes.azure_double(&register(instance.endpoint("portal")));
+    homes.checked("az", &["cloud", "set", "--name", "AzureCloud"], &[]);
+    homes.checked("az", &["cloud", "unregister", "--name", "AzureDouble"], &[]);
+    homes.pwsh("Remove-AzEnvironment -Name AzureDouble | Out-Null", &[]);
+    assert_unregister_changes_nothing(
+        &homes,
+        &[
+            "The Azure CLI has no cloud named AzureDouble. Nothing changed.",
+            "Azure PowerShell has no environment named AzureDouble. Nothing changed.",
+        ],
+    );
+    assert!(
+        !homes.record().exists(),
+        "unregister forgets a cloud that's gone"
+    );
+}
+
+#[test]
+fn unregister_leaves_an_existing_cloud_that_is_no_longer_selected() {
+    let homes = Homes::new(&directory("cloud-register-selected-another"));
+    let instance = homes.start();
+    let mut args = register(instance.endpoint("portal"));
+    args.extend(["--client", "azure-cli"]);
+    // Without its record, register finds the cloud as one the person added.
+    homes.azure_double(&args);
+    fs::remove_file(homes.record()).expect("the record is removable");
+    homes.checked("az", &["cloud", "set", "--name", "AzureCloud"], &[]);
+    let selected = homes.azure_double(&args);
+    assert!(
+        selected.contains("Selected the cloud AzureDouble in the Azure CLI."),
+        "{selected}"
+    );
+
+    homes.checked("az", &["cloud", "set", "--name", "AzureChinaCloud"], &[]);
+    let clouds_before = homes.azure_cli_clouds();
+    assert_unregister_changes_nothing(
+        &homes,
+        &[
+            "The Azure CLI no longer selects the cloud AzureDouble, and register didn't add it, \
+             so it stays. Nothing changed.",
+        ],
+    );
+    assert_eq!(homes.azure_cli_clouds(), clouds_before);
+    assert!(!homes.record().exists(), "unregister forgets the cloud");
+}
+
+#[test]
+fn a_record_that_cannot_be_read_or_written_stops_each_command_before_it_changes_anything() {
+    let homes = Homes::new(&directory("cloud-register-unusable-record"));
+    let instance = homes.start();
+    let clouds_before = homes.azure_cli_clouds();
+    let environments_before = homes.azure_powershell_environments();
+    let args = register(instance.endpoint("portal"));
+    // A directory at a file's path stops a read or a write even for root, whom a file's mode
+    // doesn't stop.
+    let temporary = homes.record().with_extension("json.tmp");
+    fs::create_dir_all(homes.record()).expect("the directory is created");
+    assert_refused(
+        &homes,
+        &args,
+        &[
+            "Could not read",
+            "so azure-double cloud register changed nothing.",
+        ],
+    );
+    fs::remove_dir(homes.record()).expect("the directory is removable");
+    fs::create_dir(&temporary).expect("the directory is created");
+    assert_refused(
+        &homes,
+        &args,
+        &[
+            "Could not write",
+            "so azure-double cloud register changed nothing in the Azure CLI.",
+            "so azure-double cloud register changed nothing in Azure PowerShell.",
+        ],
+    );
+    assert_eq!(homes.azure_cli_clouds(), clouds_before);
+    assert_eq!(homes.azure_powershell_environments(), environments_before);
+
+    fs::remove_dir(&temporary).expect("the directory is removable");
+    homes.azure_double(&args);
+    let clouds_registered = homes.azure_cli_clouds();
+    let environments_registered = homes.azure_powershell_environments();
+    fs::create_dir(&temporary).expect("the directory is created");
+    assert_refused(
+        &homes,
+        &["cloud", "unregister"],
+        &[
+            "Could not write",
+            "so azure-double cloud unregister changed nothing in the Azure CLI.",
+            "so azure-double cloud unregister changed nothing in Azure PowerShell.",
+        ],
+    );
+
+    fs::remove_file(homes.record()).expect("the record is removable");
+    fs::create_dir(homes.record()).expect("the directory is created");
+    assert_refused(
+        &homes,
+        &["cloud", "unregister"],
+        &[
+            "Could not read",
+            "so azure-double cloud unregister changed nothing.",
+        ],
+    );
+    assert_eq!(homes.azure_cli_clouds(), clouds_registered);
+    assert_eq!(
+        homes.azure_powershell_environments(),
+        environments_registered
+    );
 }
 
 /// Runs `program` through a stand-in that records the arguments and environment of each run in

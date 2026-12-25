@@ -1,7 +1,8 @@
 //! Shows that `azure-double cloud settings` prints the client settings of the running instance:
 //! the addresses it serves, the identities clients ask for, and each client's own way to use
 //! them, as text or as one JSON document. It reads them from the running instance and changes
-//! nothing, and it names `azure-double start` when no instance answers.
+//! nothing, and it names `azure-double start` when no instance answers. It also shows when
+//! `azure-double cloud register` and `unregister` refuse before they look for a client.
 
 use std::fs;
 use std::path::PathBuf;
@@ -10,6 +11,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::support::canned_server::{answering, answering_json};
 use crate::support::child::Child;
 use crate::support::instance::Instance;
 use crate::support::unseeded;
@@ -61,10 +63,17 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// Runs `azure-double` with `args` and `state` as its state directory.
+/// Runs `azure-double` with `args` and `state` as its state directory. The path has no client on
+/// it, and each client's configuration would be in `state`, so no command can change the clients
+/// on this machine.
 fn azure_double(args: &[&str], state: &PathBuf) -> Output {
     let mut command = unseeded::command(BIN);
-    command.args(args).env("XDG_STATE_HOME", state);
+    command
+        .args(args)
+        .env("XDG_STATE_HOME", state)
+        .env("PATH", state)
+        .env("HOME", state)
+        .env("AZURE_CONFIG_DIR", state);
     let (status, stdout, stderr) = Child::spawn(&mut command).exit_within(Duration::from_secs(60));
     Output {
         status,
@@ -193,6 +202,86 @@ fn settings_change_nothing_and_name_start_when_no_instance_answers() {
         0,
         "settings writes nothing"
     );
+}
+
+/// Runs `register` and `settings` with `portal`, which serves no cloud, and checks that each fails
+/// with a message that holds `why`, says the command did nothing, and names
+/// `azure-double start`.
+fn assert_no_cloud(portal: &str, state: &PathBuf, why: &str) {
+    for (command, unchanged) in [
+        ("register", "so azure-double cloud register changed nothing"),
+        ("settings", "so azure-double cloud settings printed nothing"),
+    ] {
+        let refused = azure_double(&["cloud", command, "--portal", portal], state);
+        let error = text(&refused.stderr);
+        assert_eq!(refused.status.code(), Some(1), "{command}: {error}");
+        assert_eq!(text(&refused.stdout), "", "{command}");
+        for expected in [why, unchanged, "'azure-double start'"] {
+            assert!(error.contains(expected), "{command}, {expected}: {error}");
+        }
+    }
+}
+
+#[test]
+fn a_server_that_is_not_azure_double_gives_no_cloud() {
+    let state = directory("cloud-settings-other-server");
+    assert_no_cloud(
+        &answering("").url(),
+        &state,
+        "accepted the connection but didn't answer as Azure Double does",
+    );
+    for (answer, status) in [
+        (
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            404,
+        ),
+        (
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello",
+            200,
+        ),
+    ] {
+        assert_no_cloud(
+            &answering(answer).url(),
+            &state,
+            &format!("didn't answer as Azure Double's portal does (status {status})"),
+        );
+    }
+    // A report without a cloud.
+    assert_no_cloud(
+        &answering_json("{}").url(),
+        &state,
+        "doesn't run Resource Manager, the authority, and Microsoft Graph, so it serves no cloud",
+    );
+}
+
+#[test]
+fn register_and_unregister_need_a_directory_for_the_record() {
+    let empty = directory("cloud-settings-no-state");
+    let home = if cfg!(windows) {
+        "LOCALAPPDATA"
+    } else {
+        "HOME"
+    };
+    let expected =
+        format!("Neither XDG_STATE_HOME nor {home} is an absolute path, so set one of them.");
+    for command in ["register", "unregister"] {
+        let (status, output, error) = Child::spawn(
+            unseeded::command(BIN)
+                .args(["cloud", command])
+                .env("PATH", &empty)
+                .env("AZURE_CONFIG_DIR", &empty)
+                .env_remove("XDG_STATE_HOME")
+                .env_remove("HOME")
+                .env_remove("LOCALAPPDATA"),
+        )
+        .exit_within(Duration::from_secs(60));
+        assert_eq!(status.code(), Some(1), "{command}: {error}");
+        assert_eq!(output, "", "{command}");
+        assert!(
+            error.contains(&expected),
+            "{command} names the variables to set: {error}"
+        );
+    }
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! The helpers the integration tests share.
 
 pub mod authority;
+pub mod canned_server;
 pub mod child;
 pub mod graph;
 pub mod instance;
