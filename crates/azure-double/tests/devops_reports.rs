@@ -112,7 +112,8 @@ fn a_job_token_reaches_only_its_own_plan_until_it_expires() {
     let job = Running::start();
     let logs = format!("{}/logs", job.plan);
     let other = logs.replace("/plans/", "/plans/0");
-    let answer = job.organization.call("POST", &other, &job.token, b"{}");
+    let log = br#"{"path": "logs/step"}"#;
+    let answer = job.organization.call("POST", &other, &job.token, log);
     assert_eq!(answer.status, 404, "{}", answer.text());
     let sessions = job.organization.call(
         "POST",
@@ -141,6 +142,9 @@ fn a_report_the_service_cannot_store_is_refused() {
         400
     );
     assert_eq!(job.post(&format!("{records}/step/feed"), b"{}"), 400);
+    for body in ["{}", r#"{"path": 1}"#, "null", "[]", "\"text\"", "1"] {
+        assert_eq!(job.post("logs", body.as_bytes()), 400, "{body}");
+    }
     let elsewhere = "timelines/elsewhere/records";
     assert_eq!(job.post(elsewhere, br#"{"value": [{"id": "step"}]}"#), 404);
     let feed = format!("{elsewhere}/step/feed");

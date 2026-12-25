@@ -39,7 +39,8 @@ impl Agents {
         organization: &str,
         agent: u64,
     ) -> Response {
-        let Ok(mut session) = serde_json::from_slice::<Value>(call.request.body()) else {
+        let Ok(mut session) = serde_json::from_slice::<Map<String, Value>>(call.request.body())
+        else {
             return bad_request("The request body must be a TaskAgentSession in JSON.");
         };
         let id = self.update(|db| {
@@ -51,8 +52,8 @@ impl Agents {
             }
             id
         });
-        session["sessionId"] = json!(id);
-        json_response(StatusCode::OK, &session)
+        session.insert("sessionId".into(), json!(id));
+        json_response(StatusCode::OK, &Value::Object(session))
     }
 
     pub(super) fn delete_session(
@@ -168,7 +169,8 @@ impl Agents {
         let Ok(request) = call.param("requestId").unwrap_or_default().parse::<u64>() else {
             return request_missing();
         };
-        let Ok(mut input) = serde_json::from_slice::<Value>(call.request.body()) else {
+        let Ok(mut input) = serde_json::from_slice::<Map<String, Value>>(call.request.body())
+        else {
             return bad_request("The request body must be a TaskAgentJobRequest in JSON.");
         };
         let Ok((_, now)) = service_time(&self.clock) else {
@@ -190,11 +192,11 @@ impl Agents {
                 at.format(&time::format_description::well_known::Rfc3339)
                     .ok()
             });
-        input["requestId"] = json!(request);
-        input["poolId"] = json!(POOL_ID);
-        input["lockedUntil"] = json!(locked);
-        input["reservedAgent"] = json!({ "id": agent });
-        json_response(StatusCode::OK, &input)
+        input.insert("requestId".into(), json!(request));
+        input.insert("poolId".into(), json!(POOL_ID));
+        input.insert("lockedUntil".into(), json!(locked));
+        input.insert("reservedAgent".into(), json!({ "id": agent }));
+        json_response(StatusCode::OK, &Value::Object(input))
     }
 
     pub(super) fn task(&self, call: &Call<'_>, organization: &str) -> Response {
