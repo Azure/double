@@ -687,6 +687,73 @@ fn client_credentials_follow_the_resource_token_version() {
     assert_eq!(current.get("appid"), None);
 }
 
+/// Azure Double answers every client-credentials scope it can't use with AADSTS70011, the error
+/// code reference's code for a scope that isn't valid. The reference lists 700022 for two
+/// resources and 500011 for a resource that isn't in the tenant.
+#[test]
+fn client_credentials_need_one_imported_resources_default_scope() {
+    let server = Server::start();
+    let one_resource = "Use one resource's /.default scope.";
+    for (scope, message) in [
+        ("", one_resource),
+        ("/.default", one_resource),
+        (SCOPE, one_resource),
+        (
+            "api://synthetic/.default https://legacy.example/.default",
+            one_resource,
+        ),
+        (
+            "api://not-imported/.default",
+            "The resource is not imported.",
+        ),
+    ] {
+        let answer = server.token(
+            TENANT,
+            &[
+                ("grant_type", "client_credentials"),
+                ("client_id", CLIENT),
+                ("client_secret", &server.secret),
+                ("scope", scope),
+            ],
+        );
+        assert_eq!(answer.status, 400, "{scope}: {}", answer.body);
+        let body = answer.json();
+        assert_eq!(body["error"], "invalid_scope", "{scope}");
+        assert_eq!(body["error_codes"], json!([70_011]), "{scope}");
+        assert_eq!(body["error_description"], message, "{scope}");
+        no_tokens(&body);
+    }
+}
+
+/// The optional claims reference says `idtyp` is `app` in an app-only token, and that the
+/// resource's application requests it for access tokens.
+#[test]
+fn an_app_token_says_so_when_the_resource_requests_idtyp() {
+    let server = Server::start();
+    let requesting = "57575757-5757-4757-8757-575757575757";
+    let mut document = server.document(requesting);
+    document["applications"][1]["optionalClaims"] = json!({"accessToken":[{"name":"idtyp"}]});
+    server.import(&document);
+    let claims = |tenant: &str| {
+        let answer = server.token(
+            tenant,
+            &[
+                ("grant_type", "client_credentials"),
+                ("client_id", CLIENT),
+                ("client_secret", &server.secret),
+                ("scope", "api://synthetic/.default"),
+            ],
+        );
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        server.signed(
+            answer.json()["access_token"].as_str().expect("access"),
+            &server.discovery(&format!("/{tenant}/v2.0/.well-known/openid-configuration")),
+        )
+    };
+    assert_eq!(claims(requesting)["idtyp"], "app");
+    assert_eq!(claims(TENANT).get("idtyp"), None);
+}
+
 /// The claims challenge guide says clients declare client capabilities in the `claims` parameter
 /// of authorize and token requests, and that a claims challenge such as `acrs` joins that same
 /// object. Azure.Identity declares `CP1` whenever a caller enables continuous access evaluation.
