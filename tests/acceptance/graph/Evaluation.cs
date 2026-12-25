@@ -16,6 +16,14 @@ static class Values
   public static string Test = "";
   public static bool External => Environment.GetEnvironmentVariable("GRAPH_EXTERNAL") == "1";
   static readonly Dictionary<(string Scenario, string Field), string> generated = [];
+  /// The suite's case that a test method checks.
+  public static string ScenarioOf(string method) => method switch
+  {
+    "test_v1_application_user_read" => "read-directory-resources",
+    "test_v1_delegated_profile" => "read-own-profile-over-trusted-https",
+    "test_v1_wrong_issuer_rejected" => "reject-invalid-authentication",
+    _ => method[5..].Replace('_', '-')
+  };
   static int next;
   public static int Next() => ++next;
   public static string Order(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Seed + ":" + value)));

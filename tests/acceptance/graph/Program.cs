@@ -22,6 +22,7 @@ if (args.Length == 2 && args[0] == "--certificates")
   certificates.Root.Dispose(); certificates.Leaf.Dispose();
   return 0;
 }
+if (args is ["--results", var azureResults]) return await AzureRun.Run(azureResults);
 var results = new List<(string id, string outcome, string detail, string test)>();
 var methods = typeof(Scenarios).GetMethods(BindingFlags.Public | BindingFlags.Static)
     .Where(m => m.Name.StartsWith("test_") && (args.Length == 0 || args.Contains(m.Name))).OrderBy(m => Values.Order(m.Name)).ToArray();
@@ -30,13 +31,7 @@ var failed = 0;
 foreach (var method in methods)
 {
   Values.Test = method.Name;
-  Values.Scenario = method.Name switch
-  {
-    "test_v1_application_user_read" => "read-directory-resources",
-    "test_v1_delegated_profile" => "read-own-profile-over-trusted-https",
-    "test_v1_wrong_issuer_rejected" => "reject-invalid-authentication",
-    _ => method.Name[5..].Replace('_', '-')
-  };
+  Values.Scenario = Values.ScenarioOf(method.Name);
   await using var fixture = new Fixture();
   try
   {
@@ -381,7 +376,7 @@ static class Scenarios
       Check(error.Error!.Message == NotFound(absent), "Missing user message differs: " + error.Error.Message);
       var inner = error.Error!.InnerError!;
       Check(inner.ClientRequestId == requestId && inner.RequestId != null && inner.Date != null, "Inner error fields differ");
-      Check(inner.Date == DateTimeOffset.FromUnixTimeSeconds(Now), "Error date differs from the controlled service time");
+      Check(inner.Date == f.ErrorDate(error), "Error date differs from the service's time");
     }
   }
 
@@ -526,17 +521,19 @@ static class Scenarios
 
   static async Task<(string Id, string AppId, string OtherId)> SeedServicePrincipals(Fixture f)
   {
-    var (id, appId) = (Values.Guid("sp-self"), Values.Guid("app-self"));
-    var (otherId, otherAppId) = (Values.Guid("sp-other"), Values.Guid("app-other"));
+    var (id, appId, name) = f.Azure is { Other: var self } ? (self.Id, self.Client, self.Name)
+        : (Values.Guid("sp-self"), Values.Guid("app-self"), Values.Name("sp-self-name"));
+    var (otherId, otherAppId, otherName) = f.Azure is { Reader: var reader } ? (reader.Id, reader.Client, reader.Name)
+        : (Values.Guid("sp-other"), Values.Guid("app-other"), Values.Name("sp-other-name"));
     f.Document["servicePrincipals"] = new JsonArray(
         new JsonObject
         {
-          ["id"] = id, ["appId"] = appId, ["displayName"] = Values.Name("sp-self-name"),
+          ["id"] = id, ["appId"] = appId, ["displayName"] = name,
           ["servicePrincipalType"] = "Application", ["servicePrincipalNames"] = new JsonArray(appId)
         },
         new JsonObject
         {
-          ["id"] = otherId, ["appId"] = otherAppId, ["displayName"] = Values.Name("sp-other-name"),
+          ["id"] = otherId, ["appId"] = otherAppId, ["displayName"] = otherName,
           ["servicePrincipalType"] = "Application", ["servicePrincipalNames"] = new JsonArray(otherAppId)
         });
     await f.Import();

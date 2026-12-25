@@ -387,123 +387,123 @@ behaviors:
         summary: OpenAPI description; Program.cs, including a v1 token test.
         status: Open
         contract: '[OpenAPI description](https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L66-L86), [v1 token](../../../tests/acceptance/graph/Program.cs#L325-L335)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L61-L81), [v1 token](../../../tests/acceptance/graph/Program.cs#L320-L330)'
       - behavior: '`lookup-groups`'
         summary: Graph SDK `GroupsRequestBuilder`; Program.cs.
         status: Open
         contract: '[GroupsRequestBuilder.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Groups/GroupsRequestBuilder.cs)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L88-L109)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L83-L104)'
       - behavior: '`lookup-absent-group`'
         summary: OpenAPI description; Program.cs.
         status: Open
         contract: '[OpenAPI description](https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L111-L121)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L106-L116)'
       - behavior: '`lookup-member-and-guest-users`'
         summary: Graph SDK `UsersRequestBuilder`; Program.cs.
         status: Open
         contract: '[UsersRequestBuilder.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Users/UsersRequestBuilder.cs)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L123-L153)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L118-L148)'
       - behavior: '`read-direct-and-transitive-memberships`'
         summary: OpenAPI description; Program.cs.
         status: Open
         contract: '[OpenAPI description](https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L155-L167)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L150-L162)'
       - behavior: '`check-transitive-group-subset`'
         summary: Graph SDK `CheckMemberGroupsPostResponse`; Program.cs.
         status: Open
         contract: '[CheckMemberGroupsPostResponse.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Users/Item/CheckMemberGroups/CheckMemberGroupsPostResponse.cs)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L169-L185)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L164-L180)'
       - behavior: '`check-no-matching-memberships`'
         summary: OpenAPI description; Program.cs.
         status: Open
         contract: '[OpenAPI description](https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L187-L195)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L182-L190)'
       - behavior: '`get-transitive-group-ids`'
         summary: OpenAPI description; Program.cs.
         status: Open
         contract: '[OpenAPI description](https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L197-L211)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L192-L206)'
       - behavior: '`read-own-group-memberships`'
         summary: Pinned getMemberGroups operation; Program.cs and an HTTP test.
         status: Open
         contract: '[Pinned getMemberGroups operation](https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/27cf2238ad4c0775d467133fb79bc5f6068a9814/api-reference/v1.0/api/directoryobject-getmembergroups.md#http-request) for the delegated call; [Graph 5.99.0 MeRequestBuilder](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Me/MeRequestBuilder.cs) and [GET /me report](https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1681) for the application-only error that the emulator extends to membership forms'
-        assertion: '[Program.cs: delegated](../../../tests/acceptance/graph/Program.cs#L213-L225), [Program.cs: app-only](../../../tests/acceptance/graph/Program.cs#L226-L239), [HTTP: application token without roles](../../../crates/azure-double/tests/graph_service_principals.rs#L540-L605)'
+        assertion: '[Program.cs: delegated](../../../tests/acceptance/graph/Program.cs#L208-L220), [Program.cs: app-only](../../../tests/acceptance/graph/Program.cs#L221-L234), [HTTP: application token without roles](../../../crates/azure-double/tests/graph_service_principals.rs#L540-L605)'
       - behavior: '`follow-collection-continuations`'
         summary: Graph SDK pagination response; Program.cs.
         status: Open
         contract: '[BaseCollectionPaginationCountResponse.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Models/BaseCollectionPaginationCountResponse.cs)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L241-L292)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L236-L287)'
       - behavior: '`read-own-profile-over-trusted-https`'
         summary: Graph SDK `MeRequestBuilder`; Program.cs, including a v1 token test.
         status: Open
         contract: '[MeRequestBuilder.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Me/MeRequestBuilder.cs)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L294-L309), [v1 token](../../../tests/acceptance/graph/Program.cs#L311-L323)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L289-L304), [v1 token](../../../tests/acceptance/graph/Program.cs#L306-L318)'
       - behavior: '`reject-invalid-authentication`'
         summary: OpenAPI description; Program.cs, including a v1 token test.
         status: Open
         contract: '[OpenAPI description](https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L353-L365), [v1 token](../../../tests/acceptance/graph/Program.cs#L337-L351)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L348-L360), [v1 token](../../../tests/acceptance/graph/Program.cs#L332-L346)'
       - behavior: '`read-missing-user-error`'
         summary: Learn troubleshooting article; Program.cs.
         status: Open
         contract: '[Learn troubleshooting article](https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/users-groups-entra-apis/microsoft-graph-api-query-can-not-get-business-to-business-user)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L367-L385)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L362-L380)'
       - behavior: '`reproduce-request-ids-from-seed`'
         summary: '`AZURE_DOUBLE_GRAPH_SEED` and Graph SDK `InnerError`; Program.cs and a unit test.'
         scope: header and body `request-id` match, consecutive errors differ, and two fresh starts with the same seed return the same identifiers
         status: Open
         contract: '[`AZURE_DOUBLE_GRAPH_SEED`](routes.md#local-authentication) and [InnerError.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Models/ODataErrors/InnerError.cs)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L650-L681), [unit: identifiers follow the seed](../../../crates/azure-double/src/graph.rs). Excluded from the acceptance check, which starts one product for the suite; it runs when the suite starts the product itself.'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L647-L678), [unit: identifiers follow the seed](../../../crates/azure-double/src/graph.rs). Excluded from the acceptance check, which starts one product for the suite; it runs when the suite starts the product itself.'
       - behavior: '`read-missing-membership-target`'
         summary: msgraph-sdk-dotnet issue 1435; Program.cs.
         status: Open
         contract: '[msgraph-sdk-dotnet#1435](https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1435)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L403-L408)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L398-L403)'
       - behavior: '`read-default-user-properties`'
         summary: List users query parameters; Program.cs.
         status: Open
         contract: '[List users, optional query parameters](https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0#optional-query-parameters)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L410-L427)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L405-L422)'
       - behavior: '`reject-single-user-properties-on-user-list`'
         summary: List users response; Program.cs.
         status: Open
         contract: '[List users, response](https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0#response)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L429-L440)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L424-L435)'
       - behavior: '`reject-app-only-own-profile`'
         summary: Graph SDK `MeRequestBuilder`; Program.cs.
         status: Open
         contract: '[MeRequestBuilder.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Me/MeRequestBuilder.cs)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L442-L448)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L437-L443)'
       - behavior: '`app-only-own-profile-exact-error`'
         summary: msgraph-sdk-php issue 1163; Program.cs.
         status: Open
         contract: '[msgraph-sdk-php#1163](https://github.com/microsoftgraph/msgraph-sdk-php/issues/1163)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L450-L461)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L445-L456)'
       - behavior: '`injected-throttling-envelope`'
         summary: Kiota `RetryHandler`; Program.cs.
         status: Open
         contract: '[RetryHandler.cs](https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/Middleware/RetryHandler.cs)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L463-L481)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L458-L476)'
       - behavior: '`retry-throttling-and-recover`'
         summary: Kiota `RetryHandler`; Program.cs.
         status: Open
         contract: '[RetryHandler.cs](https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/Middleware/RetryHandler.cs)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L483-L492)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L478-L487)'
       - behavior: '`exhaust-throttling-retries`'
         summary: Kiota `RetryHandler`; Program.cs.
         status: Open
         contract: '[RetryHandler.cs](https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/Middleware/RetryHandler.cs)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L494-L505)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L489-L500)'
       - behavior: '`reflect-shared-tenant-edits`'
         summary: OpenAPI description; Program.cs.
         status: Open
         contract: '[OpenAPI description](https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L507-L524)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L502-L519)'
       - behavior: '`lookup-service-principal-by-name`'
         summary: Pinned properties and the Azure CLI filter; Program.cs and HTTP tests.
         status: Open
         contract: '[Pinned service principal properties](https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/00334ab9285742532d79551798d86e1739121b93/api-reference/v1.0/resources/serviceprincipal.md#properties), [Azure CLI 2.94.1 filter](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/util.py#L19) and [Graph 5.99.0 list builder](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipals/ServicePrincipalsRequestBuilder.cs)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L553-L564), [HTTP: `any`, encoding and no match](../../../crates/azure-double/tests/graph_service_principals.rs#L257-L287)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L550-L561), [HTTP: `any`, encoding and no match](../../../crates/azure-double/tests/graph_service_principals.rs#L257-L287)'
       - behavior: '`filter-service-principals-by-app-id`'
         summary: Pinned properties and list query parameters; HTTP tests.
         scope: the service principal list's `appId eq` filter joined with `or`, a subset of its documented filters; unsupported filters and options answer `501 NotImplemented`
@@ -515,7 +515,7 @@ behaviors:
         scope: page size, filtered total and continuation
         status: Open
         contract: '[Pinned list query parameters](https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/27cf2238ad4c0775d467133fb79bc5f6068a9814/api-reference/v1.0/api/serviceprincipal-list.md#optional-query-parameters) and [Graph 5.99.0 list builder](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipals/ServicePrincipalsRequestBuilder.cs)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L574-L612), [HTTP: count header required](../../../crates/azure-double/tests/graph_service_principals.rs#L308-L332)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L571-L609), [HTTP: count header required](../../../crates/azure-double/tests/graph_service_principals.rs#L308-L332)'
       - behavior: '`project-service-principal-certificates`'
         summary: Pinned list and keyCredential contracts; HTTP tests.
         scope: service principal default and selected certificate projection; the HTTP tests check Azure Double's behavior, not Microsoft's
@@ -532,23 +532,23 @@ behaviors:
         summary: Graph SDK `ServicePrincipalItemRequestBuilder`; Program.cs.
         status: Open
         contract: '[ServicePrincipalItemRequestBuilder.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipals/Item/ServicePrincipalItemRequestBuilder.cs)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L566-L572)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L563-L569)'
       - behavior: '`read-service-principal-by-app-id`'
         summary: Graph SDK `ServicePrincipalsWithAppIdRequestBuilder`; Program.cs and an HTTP test.
         status: Open
         contract: '[ServicePrincipalsWithAppIdRequestBuilder.cs](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipalsWithAppId/ServicePrincipalsWithAppIdRequestBuilder.cs)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L614-L619), [HTTP: both single routes](../../../crates/azure-double/tests/graph_service_principals.rs#L363-L401)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L611-L616), [HTTP: both single routes](../../../crates/azure-double/tests/graph_service_principals.rs#L363-L401)'
       - behavior: '`reject-roleless-other-service-principal`'
         summary: Pinned list permissions; Program.cs and HTTP tests.
         scope: list checks the full filtered result; denying an empty filtered result is an emulator choice
         status: Open
         contract: '[Pinned list permissions](https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/27cf2238ad4c0775d467133fb79bc5f6068a9814/api-reference/v1.0/api/serviceprincipal-list.md#permissions-for-specific-scenarios) and [JSON batching error example](https://learn.microsoft.com/en-us/graph/json-batching#example-json-batch-response)'
-        assertion: '[Program.cs: allow own single read and deny other](../../../tests/acceptance/graph/Program.cs#L621-L634), [HTTP: own, other, empty and mixed result with `$top=1`](../../../crates/azure-double/tests/graph_service_principals.rs#L540-L605)'
+        assertion: '[Program.cs: allow own single read and deny other](../../../tests/acceptance/graph/Program.cs#L618-L631), [HTTP: own, other, empty and mixed result with `$top=1`](../../../crates/azure-double/tests/graph_service_principals.rs#L540-L605)'
       - behavior: '`read-missing-service-principal-app-id`'
         summary: SharePoint Embedded `ApplicationService.ts`; Program.cs.
         status: Open
         contract: '[ApplicationService.ts](https://github.com/microsoft/SharePoint-Embedded-VS-Code-Extension/blob/b93365a6f4cf265bae2c7697689f41d33f9b332e/src/services/Graph/ApplicationService.ts#L806-L813)'
-        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L636-L648)'
+        assertion: '[Program.cs](../../../tests/acceptance/graph/Program.cs#L633-L645)'
 scenarios:
   python-client:
     heading: Scenario

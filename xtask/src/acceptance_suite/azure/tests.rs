@@ -2,13 +2,13 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use super::{
-    Case, Fixture, Names, Program, Results, cli_command, problems, required, test_command,
-    with_group, with_token,
+    Case, Fixture, Names, Program, Results, cli_command, directory_announcement, problems,
+    required, test_command, with_fixture, with_token,
 };
 
 const GROUP: &str = "azure-double-acceptance-00000000000000ab";
 
-/// Runs `with_group` for a queue account with an Azure CLI that `answer` stands in for, and returns
+/// Runs `with_fixture` for a queue account with an Azure CLI that `answer` stands in for, and returns
 /// the result and each command that ran, without its options.
 fn run(
     answer: impl Fn(&str) -> Result<&'static str, &'static str>,
@@ -35,9 +35,9 @@ fn run(
         answer.map(str::to_owned).map_err(str::to_owned)
     };
     let fixture = Fixture::QueueAccount;
-    let result = with_group(
+    let result = with_fixture(
         &mut az,
-        &Names::new(0xab, 0xcd),
+        &Names::new(0xab, 0xcd, 0xef),
         "Test",
         fixture,
         |settings| {
@@ -169,8 +169,8 @@ fn a_test_program_gets_only_the_addresses_and_key_of_its_account() {
             commands.push(command);
             answer
         };
-        let names = Names::new(0xab, 0xcd);
-        let settings = with_group(&mut az, &names, "Test", fixture, |settings| {
+        let names = Names::new(0xab, 0xcd, 0xef);
+        let settings = with_fixture(&mut az, &names, "Test", fixture, |settings| {
             Ok(settings.to_vec())
         })
         .expect("a run");
@@ -260,6 +260,16 @@ fn a_failed_account_still_deletes_the_group() {
             "storage account create",
             "group delete"
         ]
+    );
+}
+
+#[test]
+fn a_graph_run_says_its_name_and_tag_before_it_creates_anything() {
+    let announcement = directory_announcement(&Names::new(0xab, 0xcd, 0xef));
+    assert!(announcement.contains(GROUP), "{announcement}");
+    assert!(
+        announcement.contains("tagged acceptance-run=00000000000000cd,"),
+        "{announcement}"
     );
 }
 
@@ -425,7 +435,7 @@ fn the_azure_cli_sends_no_telemetry_and_checks_for_no_update() {
 
 #[test]
 fn account_names_fit_azure_storage() {
-    let account = Names::new(u64::MAX, 0).account;
+    let account = Names::new(u64::MAX, 0, 0).account;
     assert!((3..=24).contains(&account.len()), "{account}");
     assert!(
         account

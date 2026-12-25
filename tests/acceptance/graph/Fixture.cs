@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Security;
@@ -11,27 +12,31 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Graph;
+using Microsoft.Graph.Models.ODataErrors;
 using User = Microsoft.Graph.Models.User;
 using Microsoft.Kiota.Abstractions.Authentication;
 using Microsoft.Kiota.Http.HttpClientLibrary.Middleware;
 using Microsoft.Kiota.Http.HttpClientLibrary.Middleware.Options;
 
-sealed class Fixture : IAsyncDisposable
+/// What a test runs against: Azure Double, or Microsoft Graph with the objects in `azure`.
+sealed class Fixture(AzureInput? azure = null) : IAsyncDisposable
 {
+  public readonly AzureInput? Azure = azure;
   public readonly string Tenant = Values.Guid("tenant");
-  public readonly string U = Values.Guid("user");
+  public readonly string U = azure?.User ?? Values.Guid("user");
   public readonly string Guest = Values.Guid("guest");
-  public readonly string[] Groups = Enumerable.Range(0, 20).Select(i => Values.Guid("group-" + i)).ToArray();
+  public readonly string[] Groups = azure?.Groups.Select(group => group.Id).ToArray()
+      ?? Enumerable.Range(0, 20).Select(i => Values.Guid("group-" + i)).ToArray();
   public readonly string Before = Values.Name("before");
   public readonly string After = Values.Name("after");
-  public readonly string Shared = Values.Name("shared");
-  public readonly string Reader = Values.Name("reader") + "'s Group";
-  public readonly string Alias = Values.Name("alias");
+  public readonly string Shared = azure?.Groups[0].Name ?? Values.Name("shared");
+  public readonly string Reader = azure?.Groups[2].Name ?? Values.Name("reader") + "'s Group";
+  public readonly string Alias = azure?.Groups[2].Alias ?? Values.Name("alias");
   public readonly string Domain = Values.Name("domain") + ".example.test";
   public string Principal => Values.Record("principal", "member@" + Domain);
   public string GuestPrincipal => Values.Record("guest-principal", "guest_" + Domain + "#EXT#@tenant." + Domain);
   public string OnPremises => Values.Record("on-premises", "localmember@" + Domain);
-  public readonly List<(int Status, string? Retry, long Started, long Completed, string Body)> Attempts = [];
+  public readonly List<(string Method, int Status, string? Retry, long Started, long Completed, string Body)> Attempts = [];
   public readonly List<string> AuthorityRequests = [];
   public readonly System.Collections.Concurrent.ConcurrentQueue<string> Diagnostics = new();
   public JsonObject Document = new();
@@ -97,6 +102,14 @@ sealed class Fixture : IAsyncDisposable
 
   public async Task Start()
   {
+    if (Azure is not null)
+    {
+      Origin = AzureRun.Origin;
+      await Seed();
+      Bearer = Token(appOnly: true);
+      Graph = Client();
+      return;
+    }
     Directory.CreateDirectory(temporary);
     if (Values.External)
     {
@@ -226,6 +239,11 @@ sealed class Fixture : IAsyncDisposable
       string? oid = null, string? tenant = null, string version = "2.0", bool clientClaim = true,
       string[]? roles = null)
   {
+    if (Azure is not null)
+    {
+      Check(appOnly, "Azure issues only the tokens of the run's applications");
+      return roles is null ? Azure.ReaderToken : Azure.OtherToken;
+    }
     var header = B64(JsonSerializer.SerializeToUtf8Bytes(new { alg = "RS256", kid = Values.Name("signing-key") }));
     var claims = new Dictionary<string, object>
     {
@@ -257,7 +275,8 @@ sealed class Fixture : IAsyncDisposable
       AllowAutoRedirect = false,
       SslOptions = new SslClientAuthenticationOptions
       {
-        CertificateChainPolicy = GraphTrustPolicy()
+        // Without a policy, the client trusts the certificates that the system trusts.
+        CertificateChainPolicy = Azure is null ? GraphTrustPolicy() : null
       }
     };
     var observer = new Observer(Attempts, origin) { InnerHandler = transport };
@@ -324,6 +343,8 @@ sealed class Fixture : IAsyncDisposable
 
   public async Task Import()
   {
+    // The run created the objects before the program started. The document still says what a test expects.
+    if (Azure is not null) return;
     using var request = new HttpRequestMessage(HttpMethod.Post, Portal + "api/management/tenants")
     { Content = JsonContent.Create(new { document = Document }) };
     if (version != null) request.Headers.Add("If-Match", version);
@@ -350,6 +371,16 @@ sealed class Fixture : IAsyncDisposable
     using var response = await Http.PutAsJsonAsync(Portal + "api/management/faults/throttle-" + Guid.NewGuid(),
         new { path = "/v1.0/users/" + U, count, retryAfter = seconds });
     Check(response.IsSuccessStatusCode, "Fault setup failed: " + await response.Content.ReadAsStringAsync());
+  }
+
+  /// The date that an error must have: the time at which `StopClock` stopped Azure Double, or on Azure the error's own
+  /// date if it is within a minute of the response's.
+  public DateTimeOffset? ErrorDate(ODataError error)
+  {
+    if (Azure is null) return DateTimeOffset.FromUnixTimeSeconds(Now);
+    var response = DateTimeOffset.Parse(error.ResponseHeaders["Date"].Single(), CultureInfo.InvariantCulture);
+    var date = error.Error?.InnerError?.Date;
+    return (date - response)?.Duration() < TimeSpan.FromMinutes(1) ? date : response;
   }
 
   public async Task<User> Read() => await Graph.Users[U].GetAsync(c => Auth(c.Headers))
@@ -389,17 +420,17 @@ sealed class Fixture : IAsyncDisposable
   }
 
   static string B64(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-  sealed class Observer(List<(int Status, string? Retry, long Started, long Completed, string Body)> attempts,
+  sealed class Observer(List<(string Method, int Status, string? Retry, long Started, long Completed, string Body)> attempts,
       Uri origin) : DelegatingHandler
   {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation)
     {
       Check(request.RequestUri?.GetLeftPart(UriPartial.Authority) == origin.GetLeftPart(UriPartial.Authority),
-          "Graph request leaves the configured localhost HTTPS origin");
+          "Graph request leaves the configured HTTPS origin");
       var started = Stopwatch.GetTimestamp();
       var response = await base.SendAsync(request, cancellation);
       var body = await response.Content.ReadAsStringAsync(cancellation);
-      attempts.Add(((int)response.StatusCode, request.Headers.TryGetValues("Retry-Attempt", out var values) ? values.Single() : null,
+      attempts.Add((request.Method.Method, (int)response.StatusCode, request.Headers.TryGetValues("Retry-Attempt", out var values) ? values.Single() : null,
           started, Stopwatch.GetTimestamp(), body));
       return response;
     }

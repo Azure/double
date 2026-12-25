@@ -11,7 +11,7 @@ use azure_double_guid::Guid;
 
 use super::{Names, TAG};
 
-const GRAPH: &str = "https://graph.microsoft.com/v1.0";
+pub(super) const GRAPH: &str = "https://graph.microsoft.com/v1.0";
 /// How often a request is sent when Microsoft Entra doesn't know a new or deleted object yet.
 pub(super) const ATTEMPTS: usize = 12;
 /// How often a search that doesn't find everything is sent, because Azure can take a while to list
@@ -24,6 +24,8 @@ const PAUSE: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
 /// A kind of object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
+    Group,
+    User,
     ServicePrincipal,
     Application,
 }
@@ -32,6 +34,8 @@ impl Kind {
     /// Its collection in Microsoft Graph.
     fn path(self) -> &'static str {
         match self {
+            Self::Group => "groups",
+            Self::User => "users",
             Self::ServicePrincipal => "servicePrincipals",
             Self::Application => "applications",
         }
@@ -39,8 +43,19 @@ impl Kind {
 
     fn name(self) -> &'static str {
         match self {
+            Self::Group => "group",
+            Self::User => "user",
             Self::ServicePrincipal => "service principal",
             Self::Application => "application",
+        }
+    }
+
+    /// The query for the property that holds the run's tag. Groups and users have no tags.
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Group => "description || ''",
+            Self::User => "jobTitle || ''",
+            Self::ServicePrincipal | Self::Application => "join(' ', tags)",
         }
     }
 }
@@ -51,7 +66,7 @@ pub(super) struct Made {
     /// How many objects of a kind the run creates, and the IDs of those it knows, in the order in
     /// which it deletes the kinds.
     objects: Vec<(Kind, usize, Vec<Guid>)>,
-    /// The subscription's and the tenant's IDs, and what an error shows instead.
+    /// What an error must not show, and what it shows instead.
     private: Vec<(String, &'static str)>,
 }
 
@@ -63,7 +78,7 @@ impl Made {
     }
 
     /// Has errors show `shown` instead of `text`.
-    fn keep_private(&mut self, text: &str, shown: &'static str) {
+    pub(super) fn keep_private(&mut self, text: &str, shown: &'static str) {
         self.private.push((text.to_owned(), shown));
     }
 
@@ -156,8 +171,21 @@ pub(super) fn tag(names: &Names) -> String {
     format!("{TAG}={}", names.run)
 }
 
+/// Creates an object, and returns its ID. The run must have planned it.
+pub(super) fn create(
+    az: &mut impl FnMut(&[&str]) -> Result<String, String>,
+    made: &mut Made,
+    kind: Kind,
+    body: &str,
+) -> Result<String, String> {
+    let url = format!("{GRAPH}/{}", kind.path());
+    let id = az(&post(&url, body, "id"))?;
+    made.add(kind, &id)?;
+    Ok(id)
+}
+
 /// The arguments that send `body` to `url`.
-fn post<'a>(url: &'a str, body: &'a str, query: &'a str) -> [&'a str; 11] {
+pub(super) fn post<'a>(url: &'a str, body: &'a str, query: &'a str) -> [&'a str; 11] {
     [
         "rest", "--method", "post", "--url", url, "--body", body, "--query", query, "--output",
         "tsv",
@@ -212,9 +240,9 @@ fn delete(
         kind.path(),
         names.group
     );
-    let query = "value[].join(' ', [id, join(' ', tags)])";
+    let query = format!("value[].join(' ', [id, {}])", kind.tag());
     let args = [
-        "rest", "--method", "get", "--url", &url, "--query", query, "--output", "tsv",
+        "rest", "--method", "get", "--url", &url, "--query", &query, "--output", "tsv",
     ];
     // Azure can list one new object before another, so an answer can lack some of them.
     for sent in 0..SEARCHES {
