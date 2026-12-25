@@ -41,11 +41,14 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::net::ToSocketAddrs as _;
+use std::net::{ToSocketAddrs as _, UdpSocket};
 use std::os::unix::fs::{PermissionsExt as _, chown};
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::mpsc::{self, TryRecvError};
+use std::thread;
+use std::time::Duration;
 
 use azure_double_tls::InstallationRoot;
 use child::{Child, HANG_LIMIT};
@@ -1111,7 +1114,7 @@ fn status_sends_no_lookup_to_a_dns_server() {
         || panic!("a portal with a port: {portal}"),
         |(_, port)| port.to_owned(),
     );
-    let server = std::net::UdpSocket::bind("127.0.0.1:53").expect("a DNS server port");
+    let server = UdpSocket::bind("127.0.0.1:53").expect("a DNS server port");
     server
         .set_nonblocking(true)
         .expect("the DNS server port doesn't block");
@@ -1539,9 +1542,35 @@ impl<'a> ReadyMachine<'a> {
     }
 }
 
-/// `start` prints its addresses and client settings, the `az cloud register` example included,
-/// without reporting whether the machine is ready: its output is the same on a machine that's
-/// ready for its addressing as on one that isn't, where `status` reports the gaps.
+/// The gaps `status` reports for `start` with the options of `addressing`, from [`ADDRESSINGS`],
+/// on a machine that isn't ready: the installation root isn't trusted, and this container has no
+/// `/etc/nsswitch.conf`, for which `status` assumes that glibc asks DNS first, so it can't tell
+/// how a name the instance serves resolves. Under the default, only the vault names aren't
+/// `localhost`, and the resolver setting closes their gap. Under `named`, each HTTPS service has
+/// a name, and the default addressing closes their gaps.
+fn unready_gaps(addressing: &str) -> Vec<(String, String)> {
+    let localhost = "azure-double start --addressing localhost";
+    let names: &[(&str, &str)] = match addressing {
+        "named" => &[
+            ("management.azure-double.localhost", localhost),
+            ("login.azure-double.localhost", localhost),
+            ("graph.azure-double.localhost", localhost),
+            (DEFAULT_VAULTS, localhost),
+        ],
+        _ => &[(DEFAULT_VAULTS, RESOLVER_SETTING)],
+    };
+    [("root trust", "azure-double certificate trust")]
+        .iter()
+        .chain(names)
+        .map(|&(name, closes)| (name.to_owned(), closes.to_owned()))
+        .collect()
+}
+
+/// `start` prints its addresses and client settings, which include the `az cloud register` and
+/// `az cloud set` commands that point the Azure CLI at it, whether or not the cloud is
+/// registered. It prints nothing about whether the root is trusted, the cloud is registered, or
+/// its names resolve: its output is the same on a machine that's ready for its addressing as on
+/// one that isn't, where `status` reports the gaps.
 #[test]
 fn start_prints_the_same_on_a_ready_machine_as_on_an_unready_one() {
     for (addressing, options) in ADDRESSINGS {
@@ -1551,6 +1580,11 @@ fn start_prints_the_same_on_a_ready_machine_as_on_an_unready_one() {
             let (code, report) = status(&claim, DEFAULT_PORTAL);
             assert_eq!(code, Some(1), "{report}");
             assert_eq!(report["ready"], false, "{report}");
+            assert_eq!(
+                gaps(&report),
+                unready_gaps(addressing),
+                "start {options:?}: {report}"
+            );
         });
         let ready_machine = ReadyMachine::new(&claim, &clients, options);
         let ready = start_until_interrupted(&claim, &clients, options, || {
@@ -1563,6 +1597,13 @@ fn start_prints_the_same_on_a_ready_machine_as_on_an_unready_one() {
         assert_eq!(ready, unready, "start {options:?}");
         let (stdout, stderr) = ready;
         assert_eq!(stderr, "", "start {options:?}");
+        for command in ["\n  az cloud register --name ", "\n  az cloud set --name "] {
+            assert!(
+                stdout.contains(command),
+                "start {options:?} prints `{}` on both machines:\n{stdout}",
+                command.trim()
+            );
+        }
         for step in [
             "trust",
             "status",
@@ -1579,10 +1620,101 @@ fn start_prints_the_same_on_a_ready_machine_as_on_an_unready_one() {
     }
 }
 
+/// A DNS server on this machine that `/etc/resolv.conf` names as the only one while it runs, so a
+/// lookup that glibc sends to DNS stays on this machine, whatever network the container has. It
+/// answers that no such name exists, and records each name it's asked for.
+struct StandInDns {
+    asked: mpsc::Receiver<String>,
+    /// Dropping it stops the server.
+    running: mpsc::Sender<()>,
+    server: thread::JoinHandle<()>,
+    resolver: SystemFile,
+}
+
+impl StandInDns {
+    fn start() -> Self {
+        let socket = UdpSocket::bind("127.0.0.1:53").expect("a DNS server port");
+        socket
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .expect("the DNS server port waits a bounded time");
+        let (running, stopped) = mpsc::channel::<()>();
+        let (ask, asked) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let mut query = [0_u8; 512];
+            while stopped.try_recv() == Err(TryRecvError::Empty) {
+                let Ok((length, client)) = socket.recv_from(&mut query) else {
+                    continue;
+                };
+                let Some((name, answer)) = no_such_name(&query[..length]) else {
+                    continue;
+                };
+                socket
+                    .send_to(&answer, client)
+                    .expect("the stand-in DNS server answers");
+                let _ = ask.send(name);
+            }
+        });
+        let resolver = SystemFile::set(
+            "/etc/resolv.conf",
+            "nameserver 127.0.0.1\noptions timeout:1 attempts:1\n",
+        );
+        Self {
+            asked,
+            running,
+            server,
+            resolver,
+        }
+    }
+
+    /// Stops the server, puts `/etc/resolv.conf` back, and returns each name the server was
+    /// asked for, sorted, once.
+    fn stop(self) -> Vec<String> {
+        let Self {
+            asked,
+            running,
+            server,
+            resolver,
+        } = self;
+        drop(running);
+        server.join().expect("the stand-in DNS server stops");
+        drop(resolver);
+        let mut names: Vec<String> = asked.into_iter().collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+}
+
+/// The name `query`, a DNS query, asks for, and the answer that no such name exists: the query's
+/// header and question, marked as a response with response code 3, NXDOMAIN, and no records.
+fn no_such_name(query: &[u8]) -> Option<(String, Vec<u8>)> {
+    // The name follows the 12-byte header as labels, each after its length, up to a zero length.
+    // The question's type and class follow it.
+    let mut labels = Vec::new();
+    let mut at = 12;
+    loop {
+        let length = usize::from(*query.get(at)?);
+        at += 1;
+        if length == 0 {
+            break;
+        }
+        let label = query.get(at..at + length)?;
+        labels.push(String::from_utf8_lossy(label).to_ascii_lowercase());
+        at += length;
+    }
+    let mut answer = query.get(..at + 4)?.to_vec();
+    // A response, with recursion available and response code 3, and no records of any kind.
+    answer[2] |= 0x80;
+    answer[3] = 0x83;
+    answer[6..12].fill(0);
+    Some((labels.join("."), answer))
+}
+
 /// Everything outside Azure Double's state that `start` could change: every file, link, and
 /// directory under `/etc`, which holds the system trust store and the files that set name
 /// resolution, and in the other trust stores; the clients' configuration and the stand-ins' runs;
-/// and where each served name resolves, under a key that starts with `lookup`.
+/// and where each served name resolves, under a key that starts with `lookup`. A lookup that
+/// glibc sends to DNS goes to the [`StandInDns`] the test runs.
 fn outside_state(clients: &Clients) -> BTreeMap<PathBuf, String> {
     let mut found = snapshot(["/etc"]);
     found.extend(trust_stores());
@@ -1632,15 +1764,31 @@ fn assert_start_changes_nothing(
 
 /// `start` changes no trust store, no client's configuration, and no name's resolution, and runs
 /// neither client, on a machine that's ready for its addressing and on one that isn't, the first
-/// time it runs and creates the installation root, and after.
+/// time it runs and creates the installation root, and after. Each lookup the test sends to DNS
+/// reaches a [`StandInDns`], so none leaves this machine.
 #[test]
 fn start_changes_nothing_outside_its_state() {
+    // This container has no `/etc/nsswitch.conf`, and its glibc then reads the hosts file first,
+    // which answers `localhost`, and asks DNS for each other name.
+    let mut asked: Vec<String> = SERVED_NAMES
+        .into_iter()
+        .filter(|name| *name != "localhost")
+        .map(str::to_owned)
+        .collect();
+    asked.sort();
     for (addressing, options) in ADDRESSINGS {
         let claim = TrustStoreClaim::new(&format!("start-outside-{addressing}"));
         let clients = Clients::new(&claim);
+        let dns = StandInDns::start();
         assert_start_changes_nothing(&claim, &clients, options, "unready");
         let ready = ReadyMachine::new(&claim, &clients, options);
         assert_start_changes_nothing(&claim, &clients, options, "ready");
         drop(ready);
+        assert_eq!(
+            dns.stop(),
+            asked,
+            "start {options:?}: on the unready machine, each lookup the hosts file doesn't \
+             answer reaches the stand-in, and none leaves this machine"
+        );
     }
 }
