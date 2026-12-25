@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
 use super::cloud;
-use super::management::DEFAULT_PORTAL;
+use super::management::{DEFAULT_PORTAL, printable};
 use super::start::HttpsOrigin;
 use crate::environment::Environment;
 
@@ -123,7 +123,7 @@ pub(super) fn run(
     match execute(&options, environment) {
         Ok(code) => Ok(code),
         Err(error) => {
-            writeln!(io::stderr().lock(), "{}", error.escape_debug())?;
+            writeln!(io::stderr().lock(), "{}", printable(&error))?;
             Ok(ExitCode::FAILURE)
         }
     }
