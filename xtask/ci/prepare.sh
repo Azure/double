@@ -11,9 +11,12 @@
 #   portal  Installs the portal's locked npm packages into portal/node_modules. Runs from the
 #           repository root. The tools step runs it unless PORTAL=false, and the portal test
 #           image runs it on its own, so every portal restore follows the same rule.
+#   devops-client  Installs the locked npm packages of the Azure DevOps client scenarios into
+#           tests/clients/azure-devops/node_modules. Runs from the repository root, with
+#           Node.js already installed. The Coverage workflow runs it.
 #
-# The portal step restores from the public npm registry. Set NPM_REGISTRY to restore from
-# another registry, such as a mirror; npm's own registry setting doesn't apply.
+# The portal and devops-client steps restore from the public npm registry. Set NPM_REGISTRY to
+# restore from another registry, such as a mirror; npm's own registry setting doesn't apply.
 #
 # The script runs on x86_64 and aarch64 machines, and downloads the tools for the machine's
 # architecture.
@@ -138,7 +141,7 @@ tools() {
   retry cargo deny fetch db
   cargo fetch --locked
   if [[ $portal == true ]]; then
-    portal_packages
+    npm_packages portal
   fi
   if [[ ${CI_TASK:-} == verus ]]; then
     verus_tools
@@ -169,8 +172,9 @@ verus_tools() {
   retry cargo fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml
 }
 
-portal_packages() {
-  npm ci --prefix portal --registry="${NPM_REGISTRY:-$PUBLIC_NPM_REGISTRY}" \
+# Installs the locked npm packages of the folder $1.
+npm_packages() {
+  npm ci --prefix "$1" --registry="${NPM_REGISTRY:-$PUBLIC_NPM_REGISTRY}" \
     --ignore-scripts --no-audit --no-fund --no-update-notifier
 }
 
@@ -216,15 +220,16 @@ if [[ ${BASH_SOURCE[0]:-$0} != "$0" ]]; then
   return 0
 fi
 if [[ $# == 0 ]]; then
-  echo "Usage: prepare.sh system|tools|musl|portal..." >&2
+  echo "Usage: prepare.sh system|tools|musl|portal|devops-client..." >&2
   exit 2
 fi
 for step in "$@"; do
   case $step in
     system | tools | musl) "$step" ;;
-    portal) portal_packages ;;
+    portal) npm_packages portal ;;
+    devops-client) npm_packages tests/clients/azure-devops ;;
     *)
-      echo "Unknown step $step. Use system, tools, musl, or portal." >&2
+      echo "Unknown step $step. Use system, tools, musl, portal, or devops-client." >&2
       exit 2
       ;;
   esac

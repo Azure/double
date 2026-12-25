@@ -10,13 +10,14 @@ The pinned `typed-rest-client` 3.1.3 resolves a `404` to a null result rather th
 
 ## Run the client tests
 
-To run the project, Git, reads, Entra, evidence, and extension suites, first restore packages with `npm ci --ignore-scripts --no-audit --no-fund` from `tests/clients/azure-devops`. Then run this command from the repository root:
+To run the project, Git, reads, Entra, evidence, and extension suites, run these commands from the repository root. The first one restores the client project's locked packages:
 
 ```bash
+bash xtask/ci/prepare.sh devops-client
 cargo test --locked -p azure-double --features engine --test devops_node
 ```
 
-The project, Git, reads, Entra, evidence, and extension tests share process startup, readiness, cleanup, and SDK setup. Node.js is required, and `AZURE_DOUBLE_BIN` can select an executable when running `npm test` from the client project. By default the feature-gated suite uses a [synthetic VSIX](../../../tests/clients/azure-devops/fixtures/review-tab.vsix) without an external package, and its REST-location scenario uses installed Microsoft Edge or the browser that `PORTAL_BROWSER` names. The ordinary `cargo xtask ci` command does not run this suite. For acceptance evidence, restore dependencies during networked preparation, then run the test with `engine` in its own [acceptance container](../../factory/README.md#acceptance-environment) with external networking disabled. A native test run alone does not establish isolation, and local `202` verification does not resolve the live-service response-code question.
+The project, Git, reads, Entra, evidence, and extension tests share process startup, readiness, cleanup, and SDK setup. Node.js is required, and `AZURE_DOUBLE_BIN` can select an executable when running `npm test` from the client project. By default the feature-gated suite uses a [synthetic VSIX](../../../tests/clients/azure-devops/fixtures/review-tab.vsix) without an external package, and its REST-location scenario uses installed Microsoft Edge or the browser that `PORTAL_BROWSER` names. The ordinary `cargo xtask ci` command does not run this suite. The [Coverage workflow](../../continuous-integration.md#test-coverage) runs it on each pull request and each push to `main`. For acceptance evidence, restore dependencies during networked preparation, then run the test with `engine` in its own [acceptance container](../../factory/README.md#acceptance-environment) with external networking disabled. A native test run alone does not establish isolation, and local `202` verification does not resolve the live-service response-code question.
 
 These local tests don't establish project-name validation, duplicate-name error semantics, real authentication or authorization, provisioning side effects, timing, failed operations, Git transport, pipelines, Marketplace installation, or delivery of review notifications.
 

@@ -469,7 +469,7 @@ fn without_a_step_the_script_prints_its_usage() {
         let stderr = text(&output.stderr);
         assert_eq!(output.status.code(), Some(2), "{stderr}");
         assert!(
-            stderr.contains("Usage: prepare.sh system|tools|musl|portal..."),
+            stderr.contains("Usage: prepare.sh system|tools|musl|portal|devops-client..."),
             "{stderr}"
         );
     }
@@ -645,12 +645,12 @@ fn stand_in_npm(scratch: &Scratch) {
     scratch.stand_in("npm", "printf '%s\\n' \"$@\" > \"$SCRATCH/npm-arguments\"");
 }
 
-/// The `npm` arguments of a portal restore from `registry`.
-fn portal_restore(registry: &str) -> Vec<String> {
+/// The `npm` arguments of a restore of `folder`'s packages from `registry`.
+fn restore(folder: &str, registry: &str) -> Vec<String> {
     [
         "ci",
         "--prefix",
-        "portal",
+        folder,
         &format!("--registry={registry}"),
         "--ignore-scripts",
         "--no-audit",
@@ -661,32 +661,37 @@ fn portal_restore(registry: &str) -> Vec<String> {
     .to_vec()
 }
 
-/// The portal step names its registry to npm: the public npm registry, or
-/// `NPM_REGISTRY` when it is set and not empty.
+/// The portal and devops-client steps name their registry to npm: the public npm
+/// registry, or `NPM_REGISTRY` when it is set and not empty.
 #[test]
-fn the_portal_step_restores_from_the_public_registry_or_npm_registry() {
-    for (variable, expected) in [
-        (None, "https://registry.npmjs.org/"),
-        (Some(""), "https://registry.npmjs.org/"),
-        (
-            Some("https://example.invalid/npm/"),
-            "https://example.invalid/npm/",
-        ),
+fn the_npm_steps_restore_from_the_public_registry_or_npm_registry() {
+    for (step, folder) in [
+        ("portal", "portal"),
+        ("devops-client", "tests/clients/azure-devops"),
     ] {
-        let scratch = Scratch::new("prepare-script", "portal");
-        stand_in_npm(&scratch);
-        let mut command = bash(&scratch);
-        command.args([SCRIPT, "portal"]);
-        if let Some(value) = variable {
-            command.env("NPM_REGISTRY", value);
+        for (variable, expected) in [
+            (None, "https://registry.npmjs.org/"),
+            (Some(""), "https://registry.npmjs.org/"),
+            (
+                Some("https://example.invalid/npm/"),
+                "https://example.invalid/npm/",
+            ),
+        ] {
+            let scratch = Scratch::new("prepare-script", step);
+            stand_in_npm(&scratch);
+            let mut command = bash(&scratch);
+            command.args([SCRIPT, step]);
+            if let Some(value) = variable {
+                command.env("NPM_REGISTRY", value);
+            }
+            let output = command.output().expect("bash runs");
+            assert!(
+                output.status.success(),
+                "the {step} step fails with NPM_REGISTRY {variable:?}: {}",
+                text(&output.stderr)
+            );
+            assert_eq!(scratch.lines("npm-arguments"), restore(folder, expected));
         }
-        let output = command.output().expect("bash runs");
-        assert!(
-            output.status.success(),
-            "the portal step fails with NPM_REGISTRY {variable:?}: {}",
-            text(&output.stderr)
-        );
-        assert_eq!(scratch.lines("npm-arguments"), portal_restore(expected));
     }
 }
 
@@ -695,7 +700,7 @@ fn the_portal_step_restores_from_the_public_registry_or_npm_registry() {
 #[test]
 fn tools_restores_the_portal_packages_through_the_portal_step() {
     for (portal, expected) in [
-        ("true", portal_restore("https://example.invalid/npm/")),
+        ("true", restore("portal", "https://example.invalid/npm/")),
         ("false", Vec::new()),
     ] {
         let scratch = Scratch::new("prepare-script", &format!("tools-portal-{portal}"));
@@ -829,8 +834,9 @@ fn the_restore_check_reads_only_yaml_workflows() {
     );
 }
 
-/// The portal test image and the workflows restore the portal's packages only
-/// through the portal step, so every restore uses the same registry rule.
+/// The portal test image restores the portal's packages through the portal step, and
+/// no workflow's `run` script restores npm packages itself, so these restores use the
+/// registry rule of `prepare.sh`.
 #[test]
 fn every_portal_restore_goes_through_the_portal_step() {
     let containerfile = fs::read_to_string(root().join("portal/Containerfile.test"))
