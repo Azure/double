@@ -37,6 +37,7 @@ mod fault;
 mod flag;
 mod graph_bearer;
 mod graph_membership;
+mod graph_queries;
 mod graph_service_principals;
 mod init;
 mod key_vault_authorization;
