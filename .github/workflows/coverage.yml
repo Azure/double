@@ -46,6 +46,14 @@ jobs:
           --test main --test devops_node --test devops_git
           -- client::engine:: released_node_client_scenarios released_git_scenarios
 
+      # These tests set up curl, .NET, a browser profile, the Azure CLI, and Azure PowerShell to use
+      # Azure Double. They need those clients and Node.js, which the runner image has.
+      - name: Measure the Client Setup Tests
+        run: >-
+          cargo llvm-cov --package azure-double --locked --features engine --no-report
+          --test certificate_env_curl --test certificate_env_dotnet
+          --test certificate_browser_profile --test cloud_register
+
       - name: Write the Coverage Report
         run: cargo llvm-cov report --package 'azure-double*' --lcov --output-path target/lcov.info
 

@@ -51,15 +51,16 @@ const ARM_APP: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
 const SUBSCRIPTION: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const SECRET: &str = "cloud-register-client-secret";
 
-/// Resource Manager's origin: on `localhost`, as under the default addressing, but not on its
-/// default port, so that only the running instance can tell register where it is.
-const RESOURCE_MANAGER: &str = "https://localhost:17401";
-const AUTHORITY: &str = "https://localhost:17402";
-
-const ORIGINS: [(&str, &str); 3] = [
-    ("--resource-manager-origin", RESOURCE_MANAGER),
-    ("--authority-origin", AUTHORITY),
-    ("--graph-origin", "https://localhost:17403"),
+/// The options that put each listener on `localhost`, as under the default addressing, but on a
+/// free port, so that only the running instance can tell register where it is, and tests that
+/// run at the same time don't use the same ports.
+const ORIGINS: [&str; 6] = [
+    "--resource-manager-origin",
+    "https://localhost:0",
+    "--authority-origin",
+    "https://localhost:0",
+    "--graph-origin",
+    "https://localhost:0",
 ];
 
 /// A portal address nothing listens at.
@@ -224,22 +225,33 @@ impl Homes {
 
     /// The environments Azure PowerShell lists, by name.
     fn azure_powershell_environments(&self) -> String {
-        self.pwsh(
-            "(Get-AzEnvironment | Sort-Object Name | ForEach-Object Name) -join ','",
-            &[],
-        )
+        environment_names(&self.pwsh(LIST_ENVIRONMENTS, &[]))
     }
 }
 
-/// Starts Azure Double on the default addressing's origins, with a tenant whose client signs in
+/// Prints each environment name after `environment=`, so that [`environment_names`] can tell the
+/// names from the warnings that PowerShell writes to standard output too.
+const LIST_ENVIRONMENTS: &str =
+    "Get-AzEnvironment | Sort-Object Name | ForEach-Object { \"environment=$($_.Name)\" }";
+
+/// The names in what [`LIST_ENVIRONMENTS`] printed, separated by commas.
+fn environment_names(output: &str) -> String {
+    let names: Vec<&str> = output
+        .lines()
+        .filter_map(|line| line.trim_end().strip_prefix("environment="))
+        .collect();
+    assert!(!names.is_empty(), "no environment in\n{output}");
+    names.join(",")
+}
+
+/// Starts Azure Double on the origins in [`ORIGINS`], with a tenant whose client signs in
 /// with a secret and sees one subscription.
 fn start(homes: &Homes) -> Instance {
-    let mut extra = Vec::new();
-    for (option, origin) in ORIGINS {
-        extra.extend([option, origin]);
-    }
-    let instance =
-        Instance::start_with(BIN, &extra, &[("XDG_STATE_HOME", homes.state.as_os_str())]);
+    let instance = Instance::start_with(
+        BIN,
+        &ORIGINS,
+        &[("XDG_STATE_HOME", homes.state.as_os_str())],
+    );
     let tenant = json!({
         "organization": {"id": TENANT, "displayName": "Contoso",
             "verifiedDomains": [{"name": "contoso.example"}]},
@@ -293,8 +305,14 @@ fn select_other_clouds(homes: &Homes) {
     );
 }
 
-/// Signs each client in through the registered cloud and reads the subscription through it.
-fn read_through_the_registered_cloud(homes: &Homes, root: &str, directories: &str) {
+/// Signs each client in through the registered cloud and reads the subscription through it, from
+/// the Resource Manager endpoint `resource_manager`.
+fn read_through_the_registered_cloud(
+    homes: &Homes,
+    resource_manager: &str,
+    root: &str,
+    directories: &str,
+) {
     // The Azure CLI signs in at the registered authority, then reads the subscription from the
     // registered Resource Manager with a token for the registered audience. Two documented
     // settings in the test's environment, not in any client's code, let it: its bundle setting
@@ -343,7 +361,7 @@ fn read_through_the_registered_cloud(homes: &Homes, root: &str, directories: &st
             "--method",
             "get",
             "--url",
-            &format!("{RESOURCE_MANAGER}/subscriptions/{SUBSCRIPTION}?api-version=2022-12-01"),
+            &format!("{resource_manager}subscriptions/{SUBSCRIPTION}?api-version=2022-12-01"),
             "--query",
             "subscriptionId",
             "--output",
@@ -448,6 +466,7 @@ fn registered_clients_sign_in_through_the_cloud_and_unregister_restores_them() {
         "the Azure CLI uses the registered cloud"
     );
     // The registered endpoints are the ones the instance serves, ports included.
+    let resource_manager = instance.endpoint("resourceManager");
     let endpoints = homes.checked(
         "az",
         &[
@@ -464,11 +483,14 @@ fn registered_clients_sign_in_through_the_cloud_and_unregister_restores_them() {
     );
     assert_eq!(
         endpoints.split_whitespace().collect::<Vec<_>>(),
-        [format!("{RESOURCE_MANAGER}/").as_str(), AUTHORITY],
+        [
+            resource_manager,
+            instance.endpoint("authority").trim_end_matches('/')
+        ],
         "{registered}"
     );
 
-    read_through_the_registered_cloud(&homes, &root, &directories);
+    read_through_the_registered_cloud(&homes, resource_manager, &root, &directories);
 
     let unregistered = homes.azure_double(&["cloud", "unregister"]);
     for line in [
@@ -670,6 +692,23 @@ fn every_client_register_and_unregister_run_gets_the_telemetry_opt_outs() {
             );
         }
     }
+}
+
+#[test]
+fn a_powershell_warning_is_not_read_as_an_environment_name() {
+    let homes = Homes::new(&directory("cloud-register-warning"));
+    let warned = homes.pwsh(
+        &format!("Write-Warning 'A newer version is available.'; {LIST_ENVIRONMENTS}"),
+        &[],
+    );
+    assert!(
+        warned.contains("A newer version is available."),
+        "PowerShell writes the warning to standard output:\n{warned}"
+    );
+    assert_eq!(
+        environment_names(&warned),
+        homes.azure_powershell_environments()
+    );
 }
 
 #[test]
@@ -976,7 +1015,11 @@ fn setting_variables(value: &Value) -> Vec<(String, String)> {
 
 /// Runs the Azure CLI with the settings' environment and commands as the settings give them,
 /// then signs in and reads the subscription.
-fn the_printed_azure_cli_settings_read_the_subscription(homes: &Homes, settings: &Value) {
+fn the_printed_azure_cli_settings_read_the_subscription(
+    homes: &Homes,
+    instance: &Instance,
+    settings: &Value,
+) {
     let mut variables = setting_variables(&settings["environment"]);
     variables.extend(setting_variables(
         &settings["clients"]["azureCli"]["environment"],
@@ -1022,7 +1065,7 @@ fn the_printed_azure_cli_settings_read_the_subscription(homes: &Homes, settings:
     );
     assert_eq!(signed_in.trim(), SUBSCRIPTION);
     let resource_manager = setting(&settings["cloud"]["resourceManager"]);
-    assert_eq!(resource_manager, format!("{RESOURCE_MANAGER}/"));
+    assert_eq!(resource_manager, instance.endpoint("resourceManager"));
     let read = homes.checked(
         "az",
         &[
@@ -1066,7 +1109,7 @@ fn the_printed_settings_alone_configure_each_client_to_read_the_subscription() {
     let exports = homes.azure_double(&trust[1..]);
     let directories = exported(&exports, "SSL_CERT_DIR");
 
-    the_printed_azure_cli_settings_read_the_subscription(&homes, &settings);
+    the_printed_azure_cli_settings_read_the_subscription(&homes, &instance, &settings);
 
     // Azure PowerShell: the environment it adds, the settings' sign-in line with the test's own
     // service principal and no other switch, and the subscription list the settings print.
