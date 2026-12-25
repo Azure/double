@@ -71,6 +71,7 @@ services:
     paths:
       - crates/azure-double/tests/entra.rs
       - crates/azure-double/tests/entra_alias.rs
+      - crates/azure-double/tests/entra_grants.rs
       - crates/azure-double/tests/entra_https_metadata.rs
       - crates/azure-double/tests/entra_instance.rs
       - crates/azure-double/tests/entra_service_time.rs

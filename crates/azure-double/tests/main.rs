@@ -27,6 +27,7 @@ mod devops_scenarios;
 mod directory;
 mod entra;
 mod entra_alias;
+mod entra_grants;
 mod entra_https_metadata;
 mod entra_instance;
 mod entra_service_time;
