@@ -20,6 +20,7 @@ mod client;
 mod cloud_settings;
 mod devops_agents;
 mod devops_extensions;
+mod devops_git_refusals;
 mod devops_jobs;
 mod devops_pipelines;
 mod devops_reports;
