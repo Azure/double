@@ -49,7 +49,7 @@ Set up the subscription once:
 
 1. If you added a file to the suite, run `git add` on it. The run uses only the files that Git tracks, and stops if one of them, or a folder above it, is a symbolic link. Your other local files stay on your machine.
 
-2. If you want to cite the run, commit your change first. The report holds the commit, and says whether tracked files had uncommitted changes.
+2. If you want to cite the run, commit your change first. The report holds the commit, and says whether tracked files had uncommitted changes. The [evidence instructions](../.github/instructions/evidence.md#azure-runs) say when a pull request needs a run, and what to cite.
 
 3. From the repository root, run one of the suites in the table:
 
