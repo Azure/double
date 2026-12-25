@@ -316,6 +316,28 @@ fn assignments_grants_and_names_resolve() {
     );
 }
 
+/// A name that only the application's `identifierUris` holds finds the service principal with the
+/// same `appId`, in any case.
+#[test]
+fn an_applications_identifier_uri_finds_its_service_principal() {
+    let mut document = seed();
+    document["servicePrincipals"][1]["servicePrincipalNames"] = json!([]);
+    let tenant = Directory::new()
+        .import(&document, None)
+        .expect("the seed imports");
+    assert_eq!(
+        tenant
+            .service_principal_by_name("HTTPS://monitor.azure.com")
+            .map(Resource::id),
+        Some(MONITOR_SP)
+    );
+    assert!(
+        tenant
+            .service_principal_by_name("https://vault.azure.net")
+            .is_none()
+    );
+}
+
 #[test]
 fn users_and_groups_get_app_roles_and_one_user_consents() {
     let mut document = seed();
@@ -395,12 +417,53 @@ fn client_secrets_are_kept_for_checks_and_never_shown() {
         "s3cret-value",
         None
     ));
+    assert!(!tenant.verify_client_secret(
+        "3c2d9b57-6f0e-4a1c-8f43-0d5b7c1e9a28",
+        "s3cret-value",
+        None
+    ));
     let shown = &tenant
         .application_by_app_id(CLIENT_APP_ID)
         .expect("the application exists")
         .graph()["passwordCredentials"][0];
     assert_eq!(shown["hint"], "s3c");
     assert!(shown.get("secretText").is_none(), "{shown}");
+}
+
+/// The debug form of a tenant, its resources, and the directory never holds a password or a
+/// client secret, so a log line or a failed assertion can't show one.
+#[test]
+fn debug_forms_leave_out_passwords_and_secrets() {
+    let mut document = seed();
+    document["applications"][0]["passwordCredentials"] = json!([{
+        "keyId": "0b6f0c2e-4d0e-4c55-9f5a-3c1f3e0f6a11",
+        "displayName": "harness",
+        "secretText": "s3cret-value"
+    }]);
+    let directory = Directory::new();
+    let tenant = directory.import(&document, None).expect("the seed imports");
+    let riley = tenant.resource(Collection::Users, RILEY).expect("riley");
+    assert_eq!(
+        riley.document()["passwordProfile"]["password"],
+        "Harness-Pass-1!"
+    );
+    assert_eq!(
+        format!("{riley:?}"),
+        format!(
+            "Resource {{ id: \"{RILEY}\", version: {}, .. }}",
+            riley.version()
+        )
+    );
+    assert_eq!(
+        format!("{tenant:?}"),
+        format!(
+            "Tenant {{ id: \"{TENANT}\", organization: 1, users: 4, groups: 4, applications: 2, servicePrincipals: 3, appRoleAssignments: 2, oauth2PermissionGrants: 1, subscriptions: 0, .. }}"
+        )
+    );
+    let shown = format!("{directory:?}");
+    for secret in ["Harness-Pass-1!", "s3cret-value"] {
+        assert!(!shown.contains(secret), "{shown}");
+    }
 }
 
 /// The shared corpus, `tests/corpus.json`: documents the directory accepts and refuses, each one
