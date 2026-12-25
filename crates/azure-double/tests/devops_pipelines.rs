@@ -7,8 +7,13 @@ use crate::devops_agents::{Organization, PAT};
 
 /// Creates the project `Merge` through the Projects REST API and returns its ID.
 pub(crate) fn project(organization: &Organization) -> String {
+    named_project(organization, "Merge")
+}
+
+/// Creates the project `name` through the Projects REST API and returns its ID.
+pub(crate) fn named_project(organization: &Organization, name: &str) -> String {
     let body = json!({
-        "name": "Merge",
+        "name": name,
         "capabilities": {
             "versioncontrol": {"sourceControlType": "Git"},
             "processTemplate": {"templateTypeId": "6b724908-ef14-45cf-84f8-768b5384da45"},
@@ -32,8 +37,12 @@ pub(crate) fn project(organization: &Organization) -> String {
         &Value::Null,
     );
     let projects = organization.json("GET", "_apis/projects?api-version=7.1", PAT, &Value::Null);
-    projects["value"][0]["id"]
-        .as_str()
+    projects["value"]
+        .as_array()
+        .expect("a list of projects")
+        .iter()
+        .find(|project| project["name"] == name)
+        .and_then(|project| project["id"].as_str())
         .expect("a project ID")
         .to_owned()
 }

@@ -12,16 +12,21 @@ use serde_json::{Value, json};
 const TASK: &str = "d9bafed4-0b18-4f58-968d-86655b4d2ce9";
 const POOL: &str = "_apis/distributedtask/pools/1";
 
+/// A zip holding each path and its contents.
+pub(crate) fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (path, contents) in files {
+        archive
+            .start_file(*path, zip::write::SimpleFileOptions::default())
+            .expect("a zip entry");
+        archive.write_all(contents).expect("the file is written");
+    }
+    archive.finish().expect("a zip").into_inner()
+}
+
 /// A zip holding `manifest` as its task.json.
 fn task_zip(manifest: &Value) -> Vec<u8> {
-    let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    archive
-        .start_file("task.json", zip::write::SimpleFileOptions::default())
-        .expect("a zip entry");
-    archive
-        .write_all(manifest.to_string().as_bytes())
-        .expect("the manifest is written");
-    archive.finish().expect("a zip").into_inner()
+    zip(&[("task.json", manifest.to_string().as_bytes())])
 }
 
 /// Installs a synthetic package with the `CmdLine` 2.283.0 task's id and version.

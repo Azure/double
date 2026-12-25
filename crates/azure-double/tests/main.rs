@@ -19,6 +19,7 @@ mod cli;
 mod client;
 mod cloud_settings;
 mod devops_agents;
+mod devops_extensions;
 mod devops_jobs;
 mod devops_pipelines;
 mod devops_reports;
