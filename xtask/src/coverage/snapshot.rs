@@ -272,6 +272,29 @@ pub(crate) fn file_version(file: &str) -> Option<&str> {
     location(file).map(|location| location.version)
 }
 
+/// The title of the API that `file` specifies, from the folder that holds its `stable` or `preview`
+/// folder: its words apart and capitalized, without a `Microsoft.` prefix, such as `Blob Storage`
+/// for `Microsoft.BlobStorage`.
+pub(crate) fn api_title(file: &str) -> Option<String> {
+    let surface = location(file)?.surface;
+    let folder = surface.rsplit('/').next().unwrap_or(surface);
+    let name = folder.strip_prefix("Microsoft.").unwrap_or(folder);
+    let mut title = String::new();
+    let mut after_lowercase = false;
+    for (index, letter) in name.chars().enumerate() {
+        if index == 0 {
+            title.push(letter.to_ascii_uppercase());
+        } else {
+            if after_lowercase && letter.is_ascii_uppercase() {
+                title.push(' ');
+            }
+            title.push(letter);
+        }
+        after_lowercase = letter.is_ascii_lowercase();
+    }
+    Some(title)
+}
+
 /// The folder names in a contents listing.
 fn folders_in(listing: &str) -> Result<Vec<String>, String> {
     let entries: Value = serde_json::from_str(listing)
@@ -350,6 +373,7 @@ mod tests {
 
     fn pin() -> Pin {
         Pin {
+            service: "Vault".to_owned(),
             short: "vault".to_owned(),
             name: "Vault secrets".to_owned(),
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
@@ -359,6 +383,20 @@ mod tests {
             endpoint_paths: Vec::new(),
             owns: Vec::new(),
         }
+    }
+
+    #[test]
+    fn an_api_title_is_its_folder_in_capitalized_words() {
+        for (folder, title) in [
+            ("Microsoft.Resources/subscriptions", "Subscriptions"),
+            ("data-plane/Secrets", "Secrets"),
+            ("Microsoft.KeyVault/KeyVault", "Key Vault"),
+            ("data-plane/Microsoft.BlobStorage", "Blob Storage"),
+        ] {
+            let file = format!("specification/{folder}/stable/2026-04-06/api.json");
+            assert_eq!(api_title(&file).as_deref(), Some(title), "{file}");
+        }
+        assert_eq!(api_title("specification/api.json"), None);
     }
 
     #[test]

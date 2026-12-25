@@ -1,4 +1,5 @@
 //! Rules for the build, evaluation, acceptance, and published outputs against the locked scenarios.
+use crate::docs::SERVICES;
 use crate::lists::{beside_crate_table, beside_suites};
 use crate::operations::Place;
 use crate::pins;
@@ -769,6 +770,44 @@ fn pin_changes(
     defects
 }
 
+/// A defect when the build changes the services page outside the coverage table, which the check
+/// reads by its markers. Every service shares the page, and `cargo xtask coverage` writes only
+/// the table.
+pub(crate) fn services_page(build: &Value, root: &Path) -> Vec<Defect> {
+    let base = text(build, "base");
+    let commit = text(build, "commit");
+    // `owned` reports a missing commit and a comparison that fails.
+    if !commit_id(base) || !commit_id(commit) {
+        return Vec::new();
+    }
+    let Ok(files) = changed(root, base, commit) else {
+        return Vec::new();
+    };
+    if !files.iter().any(|file| file == SERVICES) {
+        return Vec::new();
+    }
+    let texts = text_at(root, base, SERVICES)
+        .and_then(|before| Ok((before, text_at(root, commit, SERVICES)?)));
+    let detail = match texts {
+        Err(error) => error,
+        Ok((before, after)) => {
+            let around = |page: &Option<String>| {
+                page.as_deref()
+                    .and_then(crate::docs::around_counts)
+                    .map(|(before, after)| (before.to_owned(), after.to_owned()))
+            };
+            match (around(&before), around(&after)) {
+                (Some(before), Some(after)) if before == after => return Vec::new(),
+                (_, None) => {
+                    format!("{SERVICES} doesn't hold one coverage table between its markers")
+                }
+                _ => format!("{SERVICES}: the build changes more than the coverage table"),
+            }
+        }
+    };
+    vec![defect("table-not-owned", detail)]
+}
+
 /// The build changes only the files of the service the scenarios describe, its registered
 /// and declared crate, the `shared` files every service build may change, the crate table of the
 /// architecture page, and its own suites' entries in the lists of suites. With `package`, the
@@ -812,6 +851,7 @@ pub(crate) fn owned(
         Err(error) => return vec![defect("diff-failed", format!("{base}...{commit}: {error}"))],
     };
     let mut defects = pin_changes(root, base, commit, short, &files);
+    let page = files.iter().any(|file| file == SERVICES);
     let provider = registry.provider_crate(short).and_then(|directory| {
         let pattern = format!("crates/{directory}/**");
         if !files.iter().any(|file| registry::matches(&pattern, file)) {
@@ -841,21 +881,30 @@ pub(crate) fn owned(
             .map(|file| defect("path-not-owned", file)),
     );
     if let Some(place) = place {
-        defects.extend(tasks(root, commit, short, place, package));
+        defects.extend(tasks(root, commit, (short, page), place, package));
     }
     defects
 }
 
 /// The defects of the tasks the check runs at the build commit, in `place`: the findings of
-/// `cargo xtask coverage --check` when the service has a `spec` pin there, and, with `package`,
-/// whether the package builds and passes its tests. The tasks run in the working directory, or
+/// `cargo xtask coverage --check` when the service has a `spec` pin there or the build changes the
+/// services `page`, whose table counts every pinned service, and, with `package`, whether the
+/// package builds and passes its tests. The tasks run in the working directory, or
 /// the build image's clone of its `HEAD`, so that directory must be at the build commit.
-fn tasks(root: &Path, commit: &str, short: &str, place: Place, package: bool) -> Vec<Defect> {
+fn tasks(
+    root: &Path,
+    commit: &str,
+    (short, page): (&str, bool),
+    place: Place,
+    package: bool,
+) -> Vec<Defect> {
     let mut defects = Vec::new();
     let coverage = match text_at(root, commit, pins::REGISTRY) {
-        Ok(registry) => registry
-            .as_deref()
-            .is_some_and(|registry| pins::pinned(short, registry)),
+        Ok(registry) => {
+            page || registry
+                .as_deref()
+                .is_some_and(|registry| pins::pinned(short, registry))
+        }
         Err(error) => {
             defects.push(defect("operations-check", error));
             false

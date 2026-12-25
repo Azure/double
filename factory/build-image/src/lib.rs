@@ -174,7 +174,7 @@ pub struct Image {
 /// What a cargo command needs beyond the read-only worktree, the build cache, and no network.
 #[derive(Clone, Debug, Default)]
 pub struct Access {
-    /// The worktree folders, relative to its root, that the command writes.
+    /// The worktree folders and files, relative to its root, that the command writes.
     pub writes: Vec<String>,
     /// Whether the command reaches the network.
     pub network: bool,
@@ -376,7 +376,7 @@ impl Cargo {
     }
 
     /// A `cargo` command, without the engine, that also has `access`: it writes the worktree
-    /// folders that name, and reaches the network when it asks to.
+    /// folders and files that it names, and reaches the network when it asks to.
     #[must_use]
     pub fn with(&self, access: &Access) -> Command {
         self.cargo(false, access)

@@ -1,6 +1,6 @@
 //! `cargo xtask coverage`, which checks a pinned service's routes, covering tests, and the
-//! operations table on its page against its pinned REST specification, and writes the table and
-//! the specification snapshot.
+//! operations table on its page against its pinned REST specification, and writes that table, the
+//! coverage table in `docs/services.md`, and the specification snapshot.
 //!
 //! From the same contract the docs check also runs `cargo xtask lint-content`, the repository's
 //! content rules, on the committed tree. From contract [`PACKAGE_BUILD`] the build-the-fake
@@ -25,7 +25,7 @@ use std::{
 };
 
 /// The comment that starts the operations table.
-const START: &str = "<!-- operations:start -->";
+pub(crate) const START: &str = "<!-- operations:start -->";
 
 /// The comment that ends the operations table.
 const END: &str = "<!-- operations:end -->";
@@ -51,8 +51,8 @@ const HOST_CARGO: &str = "DOUBLE_PROMPTS_HOST_CARGO";
 /// contract.
 const IMAGE_CARGO: &str = "DOUBLE_PROMPTS_BUILD_IMAGE";
 
-/// The folder, relative to the repository root, that the task's write modes change.
-const WRITES: &str = "docs/services";
+/// The folder and the page, relative to the repository root, that the task's write modes change.
+const WRITES: [&str; 2] = ["docs/services", "docs/services.md"];
 
 /// Where `cargo xtask coverage` runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,12 +95,12 @@ fn opted(variable: &str) -> bool {
 
 /// The build-the-fake check's defects from the tasks it runs at the build commit, with one
 /// build image. With `coverage`, a defect for each finding of the coverage task when the step
-/// builds a service with a `spec` pin: a route whose method or path differs from its operation,
-/// an operation without a covering test, a stale table, and the rest. The build fixes them before
-/// the docs step runs. In the build image, the check carries out a finding's remedy that the task
-/// names, refreshing the snapshot or writing the tables, so the build's agent never starts the
-/// image itself. With `package`, a `package-failed` defect when [`PACKAGE`] fails on the
-/// committed tree.
+/// builds a service with a `spec` pin or changes the services page: a route whose method or path
+/// differs from its operation, an operation without a covering test, a stale table, and the rest.
+/// The build fixes them before the docs step runs. In the build image, the check carries out a
+/// finding's remedy that the task names, refreshing the snapshot or writing the tables, so the
+/// build's agent never starts the image itself. With `package`, a `package-failed` defect when
+/// [`PACKAGE`] fails on the committed tree.
 pub(crate) fn build(root: &Path, place: Place, coverage: bool, package: bool) -> Vec<Defect> {
     let task = match Task::new(root, place) {
         Ok(task) => task,
@@ -114,7 +114,7 @@ pub(crate) fn build(root: &Path, place: Place, coverage: bool, package: bool) ->
     };
     let mut defects = Vec::new();
     if coverage {
-        match task.findings().and_then(|found| task.carry_out(found)) {
+        match task.findings(true).and_then(|found| task.carry_out(found)) {
             Ok(found) => defects.extend(
                 found
                     .into_iter()
@@ -129,26 +129,26 @@ pub(crate) fn build(root: &Path, place: Place, coverage: bool, package: bool) ->
     defects
 }
 
-/// The docs check's defects from the repository's own tasks, run with one build image: with
-/// `lint`, a `content-lint` defect when `cargo xtask lint-content` fails on the committed tree,
-/// and, when `page` holds an operations table, a defect for each finding about a service page: a
-/// stale table, a missing page or markers, or a table without a pin. The build-the-fake check
-/// already reports the findings about routes and tests. When the coverage task fails and no line
-/// names a file, such as when it can't read the registry or doesn't build, its output is the
-/// defect, since the task stopped before it checked any page. In the build image, the check
-/// writes a stale table itself.
-pub(crate) fn page(root: &Path, page: &str, place: Place, lint: bool) -> Vec<Defect> {
-    let table = page.contains(START);
-    if !table && !lint {
+/// The docs check's defects from the repository's own tasks, run with one build image: with `lint`,
+/// a `content-lint` defect when `cargo xtask lint-content` fails on the committed tree, and, with
+/// `tables`, when the service's page holds an operations table or the services page holds the
+/// coverage table, in the tree the task reads or at the build's commit, a defect for each finding
+/// about a service page or the services page: a stale table, a missing page or markers, or a
+/// table without a pin. The build-the-fake check already reports the findings about routes and
+/// tests. When the coverage task fails and no line names a file, such as when it can't read the
+/// registry or doesn't build, its output is the defect, since the task stopped before it checked
+/// any page. In the build image, the check writes a stale table itself.
+pub(crate) fn page(root: &Path, tables: bool, place: Place, lint: bool) -> Vec<Defect> {
+    if !tables && !lint {
         return Vec::new();
     }
     let task = match Task::new(root, place) {
         Ok(task) => task,
-        Err(error) if table => return vec![defect("operations-check", error)],
+        Err(error) if tables => return vec![defect("operations-check", error)],
         Err(error) => return vec![defect("content-lint", error)],
     };
-    let mut defects = if table {
-        page_findings(&task)
+    let mut defects = if tables {
+        page_findings(&task, lint)
     } else {
         Vec::new()
     };
@@ -158,9 +158,10 @@ pub(crate) fn page(root: &Path, page: &str, place: Place, lint: bool) -> Vec<Def
     defects
 }
 
-/// The coverage task's findings about a service page, as [`page`] describes them.
-fn page_findings(task: &Task<'_>) -> Vec<Defect> {
-    let found = match task.findings() {
+/// The coverage task's findings about a service page or the services page, as [`page`] describes
+/// them, on the `committed` tree or the worktree.
+fn page_findings(task: &Task<'_>, committed: bool) -> Vec<Defect> {
+    let found = match task.findings(committed) {
         Ok(found) if !found.is_empty() && !found.iter().any(|line| names_a_file(line)) => {
             return vec![defect("operations-check", found.join("\n"))];
         }
@@ -186,12 +187,12 @@ fn names_a_file(line: &str) -> bool {
         .is_some_and(|file| file.contains('/'))
 }
 
-/// Whether a finding is about a service page, which it names first.
+/// Whether a finding is about a service page or the services page, which it names first.
 fn about_a_page(finding: &str) -> bool {
-    finding
-        .split_whitespace()
-        .next()
-        .is_some_and(|file| file.starts_with("docs/services/") && file.ends_with("/README.md"))
+    finding.split_whitespace().next().is_some_and(|file| {
+        file == "docs/services.md"
+            || (file.starts_with("docs/services/") && file.ends_with("/README.md"))
+    })
 }
 
 /// The task's remedy that refreshes the snapshot.
@@ -200,18 +201,19 @@ const REFRESH: &str = "`cargo xtask coverage --refresh`";
 /// The task's remedy that writes the operations tables.
 const WRITE: &str = "`cargo xtask coverage`";
 
-/// What a mode of the task may change: nothing for `--check`, `docs/services` for the write
-/// modes, and the network only for `--refresh`, which reads the pinned specifications.
+/// What a mode of the task may change: nothing for `--check`, and `docs/services` and
+/// `docs/services.md` for the write modes. Only `--refresh`, which reads the pinned
+/// specifications, may use the network.
 fn access(flag: Option<&str>) -> Access {
     match flag {
         Some("--check") => Access::default(),
         Some("--refresh") => Access {
-            writes: vec![WRITES.to_owned()],
+            writes: WRITES.map(str::to_owned).to_vec(),
             network: true,
             committed: false,
         },
         _ => Access {
-            writes: vec![WRITES.to_owned()],
+            writes: WRITES.map(str::to_owned).to_vec(),
             network: false,
             committed: false,
         },
@@ -274,7 +276,12 @@ impl<'a> Task<'a> {
     /// A `cargo` command for the task with `flag`, with the access that mode has in the image,
     /// which the image's provisioning log and standard error record.
     fn command(&self, quiet: bool, flag: Option<&str>) -> Command {
-        let mut command = self.cargo(&access(flag));
+        self.coverage(quiet, flag, &access(flag))
+    }
+
+    /// A `cargo` command for the task with `flag` and `access`.
+    fn coverage(&self, quiet: bool, flag: Option<&str>, access: &Access) -> Command {
+        let mut command = self.cargo(access);
         if quiet {
             command.arg("--quiet");
         }
@@ -371,10 +378,16 @@ impl<'a> Task<'a> {
     }
 
     /// The findings that `cargo xtask coverage --check` prints, one per line, or why it couldn't
-    /// run.
-    fn findings(&self) -> Result<Vec<String>, String> {
+    /// run. With `committed`, the build image runs it in its clone of the committed `HEAD`, as it
+    /// runs the content lint, so a table that [`Task::carry_out`] corrected in the worktree stays
+    /// a finding until it's committed. With the host's cargo it runs in the worktree.
+    fn findings(&self, committed: bool) -> Result<Vec<String>, String> {
+        let access = Access {
+            committed,
+            ..access(Some("--check"))
+        };
         let output = self
-            .command(true, Some("--check"))
+            .coverage(true, Some("--check"), &access)
             .stdin(Stdio::null())
             .output()
             .map_err(|error| format!("cannot run `cargo xtask coverage --check`: {error}"))?;
@@ -446,7 +459,7 @@ fn printed(stdout: &[u8], stderr: &[u8]) -> String {
 fn carried(finding: &str) -> String {
     let done = |task: &str| {
         format!(
-            "The check ran {task} in the build image, which left its changes under `docs/services` in the worktree; commit them."
+            "The check ran {task} in the build image, which left its changes under `docs/services` and in `docs/services.md` in the worktree; commit them."
         )
     };
     for (sentence, task) in [
@@ -466,9 +479,9 @@ fn carried(finding: &str) -> String {
 /// Runs `cargo xtask coverage` with `flag`, `--check`, `--refresh`, or none to write the tables,
 /// in the repository that holds the working directory, in the build image unless
 /// `DOUBLE_PROMPTS_HOST_CARGO=1` opts out, which is an error alongside
-/// `DOUBLE_PROMPTS_BUILD_IMAGE=1`. The write modes may change only `docs/services`, and
-/// only `--refresh`, which reads the pinned specifications, reaches the network. Returns the
-/// task's exit status.
+/// `DOUBLE_PROMPTS_BUILD_IMAGE=1`. The write modes may change only `docs/services` and
+/// `docs/services.md`, and only `--refresh`, which reads the pinned specifications, reaches the
+/// network. Returns the task's exit status.
 pub(crate) fn coverage(flag: Option<&str>) -> Result<ExitCode, String> {
     let task = Task::new(Path::new("."), place(BUILD_IMAGE)?)?;
     let status = task

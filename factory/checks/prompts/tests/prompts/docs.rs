@@ -1,5 +1,6 @@
 //! The service's documentation and Portal screenshots: what the docs step must show.
 use crate::digest::sha256;
+use crate::guides::head;
 use crate::support::{Checked, Tree, WORKFLOW, checked, fixture, repo};
 use serde_json::{Value, json};
 use std::{
@@ -1252,6 +1253,18 @@ pub(crate) fn links_resolve() {
     );
     tree.check(STEP, &fixture(STEP))
         .names("write-service-docs: services-unlinked: docs/services/resource-groups/README.md");
+
+    // The generated coverage table links the page too, but it isn't the service's catalog row.
+    let table = "<!-- coverage:start -->\n| [Resource groups](services/resource-groups/README.md) |\n<!-- coverage:end -->\n";
+    let row = "- [Resource groups](services/resource-groups/README.md)\n";
+    let tree = Tree::new("docs-counted");
+    tree.edit("docs/services.md", row, table);
+    tree.check(STEP, &fixture(STEP))
+        .names("write-service-docs: services-unlinked: docs/services/resource-groups/README.md");
+
+    let tree = Tree::new("docs-counted-and-listed");
+    tree.edit("docs/services.md", row, &format!("{table}{row}"));
+    tree.check(STEP, &fixture(STEP)).passes(STEP);
 }
 
 /// The page links Microsoft's documentation for each operation in scope and names each pinned
@@ -1580,6 +1593,7 @@ pub(crate) fn operations_table_must_be_current() {
     let tree = Tree::new("docs-operations");
     tree.install_engine();
     with_operations_table(&tree);
+    tree.commit_all();
     let work = tree.work();
     tree.check_under(Some("14"), STEP, &fixture(STEP), &[])
         .passes(STEP);
@@ -1598,11 +1612,20 @@ pub(crate) fn operations_table_must_be_current() {
     )
     .unwrap();
     tree.check_under(Some("14"), STEP, &fixture(STEP), &[]).names(
-        "write-service-docs: operations-check: docs/services/resource-groups/README.md has a stale operations table. The check ran `cargo xtask coverage` in the build image, which left its changes under `docs/services` in the worktree; commit them.",
+        "write-service-docs: operations-check: docs/services/resource-groups/README.md has a stale operations table. The check ran `cargo xtask coverage` in the build image, which left its changes under `docs/services` and in `docs/services.md` in the worktree; commit them.",
     );
     assert_eq!(
         fs::read_to_string(work.join("docs/services/specs.json")).unwrap(),
         "[\"coverage\"]\n"
+    );
+
+    fs::write(
+        work.join("findings"),
+        "docs/services.md has a stale coverage table. Run `cargo xtask coverage`.\n",
+    )
+    .unwrap();
+    tree.check_under(Some("14"), STEP, &fixture(STEP), &[]).names(
+        "write-service-docs: operations-check: docs/services.md has a stale coverage table. The check ran `cargo xtask coverage` in the build image, which left its changes under `docs/services` and in `docs/services.md` in the worktree; commit them.",
     );
 
     fs::remove_file(work.join("findings")).unwrap();
@@ -1624,5 +1647,117 @@ pub(crate) fn operations_table_must_be_current() {
     tree.check_under(Some("14"), STEP, &fixture(STEP), &[]).names(
         "write-service-docs: operations-check: The service registry holds more than one YAML document.",
     );
-    crate::image::ran_in_image(&tree, 6, &[3]);
+    crate::image::ran_in_image(&tree, 8, &[3, 5]);
+}
+
+/// A docs step for a service without an operations table can still edit the coverage table in the
+/// services page, so the check runs `cargo xtask coverage --check` there too.
+pub(crate) fn coverage_table_must_be_current_without_an_operations_table() {
+    let tree = Tree::new("docs-coverage");
+    tree.install_engine();
+    let row = "- [Resource groups](services/resource-groups/README.md)\n";
+    let table = "<!-- coverage:start -->\n<!-- coverage:end -->\n";
+    tree.edit("docs/services.md", row, &format!("{table}{row}"));
+    tree.commit_all();
+    tree.check_under(Some("14"), STEP, &fixture(STEP), &[])
+        .passes(STEP);
+
+    fs::write(
+        tree.work().join("findings"),
+        "docs/services.md has a stale coverage table. Run `cargo xtask coverage`.\n",
+    )
+    .unwrap();
+    tree.check_under(Some("14"), STEP, &fixture(STEP), &[]).names(
+        "write-service-docs: operations-check: docs/services.md has a stale coverage table. The check ran `cargo xtask coverage` in the build image, which left its changes under `docs/services` and in `docs/services.md` in the worktree; commit them.",
+    );
+}
+
+/// Each page with a generated table, by a name for its tree: the path, the line before which the
+/// table goes, and the table's markers.
+const TABLES: [(&str, (&str, &str, &str)); 2] = [
+    (
+        "counts",
+        (
+            "docs/services.md",
+            "- [Resource groups](services/resource-groups/README.md)\n",
+            "<!-- coverage:start -->\n<!-- coverage:end -->\n",
+        ),
+    ),
+    (
+        "operations",
+        (
+            "docs/services/resource-groups/README.md",
+            "<!-- coverage-matrix:start -->\n",
+            "<!-- operations:start -->\n<!-- operations:end -->\n",
+        ),
+    ),
+];
+
+/// The docs step can't skip the coverage task by deleting a table that the build's commit holds.
+/// The service's own link stays, so only the coverage task can report the deletion.
+pub(crate) fn a_table_removed_since_the_build_is_still_checked() {
+    for (name, (path, before, table)) in TABLES {
+        let tree = Tree::new(&format!("docs-removed-{name}"));
+        tree.install_engine();
+        tree.edit(path, before, &format!("{table}{before}"));
+        tree.commit_all();
+        let mut build = fixture("build-the-fake");
+        build["commit"] = json!(head(&tree));
+        tree.edit(path, table, "");
+        tree.commit_all();
+        let finding = format!("{path} has no markers.");
+        fs::write(tree.work().join("findings"), format!("{finding}\n")).unwrap();
+        let checked = tree.check_under(
+            Some("14"),
+            STEP,
+            &fixture(STEP),
+            &[("build-the-fake", &build)],
+        );
+        checked.names(&format!("write-service-docs: operations-check: {finding}"));
+    }
+}
+
+/// The check reads the committed tree, so a table that only the docs commit has is checked too,
+/// also when an uncommitted edit removes it from the worktree.
+pub(crate) fn a_table_only_in_the_docs_commit_is_still_checked() {
+    for (name, (path, before, table)) in TABLES {
+        let tree = Tree::new(&format!("docs-committed-{name}"));
+        tree.install_engine();
+        tree.commit_all();
+        let mut build = fixture("build-the-fake");
+        build["commit"] = json!(head(&tree));
+        tree.edit(path, before, &format!("{table}{before}"));
+        tree.commit_all();
+        tree.edit(path, table, "");
+        let finding = format!("{path} has a table without a pin.");
+        fs::write(tree.work().join("findings"), format!("{finding}\n")).unwrap();
+        let checked = tree.check_under(
+            Some("14"),
+            STEP,
+            &fixture(STEP),
+            &[("build-the-fake", &build)],
+        );
+        checked.names(&format!("write-service-docs: operations-check: {finding}"));
+    }
+}
+
+/// With the host's cargo, the coverage task reads the worktree, so a table that only an
+/// uncommitted edit adds is checked too.
+pub(crate) fn a_table_only_in_the_worktree_is_checked_on_the_host() {
+    for (name, (path, before, table)) in TABLES {
+        let tree = Tree::new(&format!("docs-worktree-{name}"));
+        tree.commit_all();
+        let mut build = fixture("build-the-fake");
+        build["commit"] = json!(head(&tree));
+        tree.edit(path, before, &format!("{table}{before}"));
+        let finding = format!("{path} has a table without a pin.");
+        fs::write(tree.work().join("findings"), format!("{finding}\n")).unwrap();
+        let checked = tree.check_under(
+            Some("14"),
+            STEP,
+            &fixture(STEP),
+            &[("build-the-fake", &build)],
+        );
+        checked.names(&format!("write-service-docs: operations-check: {finding}"));
+    }
 }
