@@ -215,6 +215,10 @@ fn arguments() {
         ],
         fixture: Fixture::Vault,
     };
+    const PYTHON: Client = Client {
+        programs: &[Program::Python("run_azure.py")],
+        fixture: Fixture::Directory,
+    };
     let parse = |args: &[&str]| parse(args.iter().map(OsString::from));
     let options = parse(&["graph/python", "--executable", "bin"]).expect("valid");
     assert_eq!(options.suite.name, "graph/python");
@@ -222,6 +226,7 @@ fn arguments() {
     assert_eq!(parse(&["storage"]).expect("valid").target, Target::Build);
     for (suite, client) in [
         ("graph", &DIRECTORY),
+        ("graph/python", &PYTHON),
         ("key-vault", &VAULT),
         ("storage", &QUEUE),
         ("storage/blob", &BLOB),
@@ -244,7 +249,13 @@ fn arguments() {
         &["graph", "--executable"],
         &["graph", "--other", "value"],
         &["graph", "--executable", "a", "--executable", "b"],
-        &["graph/python", "--azure", "Test", "--test-tenant", "tenant"],
+        &[
+            "managed-identity",
+            "--azure",
+            "Test",
+            "--test-tenant",
+            "tenant",
+        ],
         &["storage", "--azure"],
         &["storage", "--azure", "", "--test-tenant", "tenant"],
         &[
