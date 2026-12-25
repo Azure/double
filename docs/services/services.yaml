@@ -162,6 +162,7 @@ services:
       - crates/azure-double/tests/devops_node.rs
       - crates/azure-double/tests/devops_git.rs
       - crates/azure-double/tests/devops_git_refusals.rs
+      - crates/azure-double/tests/devops_policy_refusals.rs
       - crates/azure-double/tests/devops_agents.rs
       - crates/azure-double/tests/devops_extensions.rs
       - crates/azure-double/tests/devops_jobs.rs

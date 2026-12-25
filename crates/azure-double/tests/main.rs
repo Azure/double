@@ -23,6 +23,7 @@ mod devops_extensions;
 mod devops_git_refusals;
 mod devops_jobs;
 mod devops_pipelines;
+mod devops_policy_refusals;
 mod devops_reports;
 mod devops_scenarios;
 mod directory;
