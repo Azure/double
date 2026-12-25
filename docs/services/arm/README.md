@@ -10,7 +10,7 @@ The listener serves the Azure Resource Manager operations that this page describ
 | --- | --- | --- |
 | [Subscriptions_ListLocations](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/list-locations?view=rest-resources-2022-12-01) | `2022-12-01` | `GET /subscriptions/{subscriptionId}/locations` |
 
-[Specification operations](#specification-operations) lists the other subscription and tenant operations. [Differences from Azure](#differences-from-azure) covers the location list, and each other section states the limits of its own operations.
+[Specification operations](#specification-operations) lists the other subscription and tenant operations. [Differences from Azure](#differences-from-azure) covers the location list, [Other differences from Azure](#other-differences-from-azure) covers subscriptions, tenants and resource groups, and each other section states the limits of its own operations.
 
 ## Status labels
 
@@ -773,7 +773,18 @@ $ kill $!
 
 ## Key Vault vaults
 
-The listener serves `PUT`, `GET` and `DELETE` on `/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}` at api-version `2026-05-15`. Resource Manager checks each vault request before Key Vault sees it: first the api-version, where any version other than `2026-05-15` or a repeated one gets Key Vault's `400 UnsupportedApiVersion`, then the token, the authorization point, the subscription and its state, as in steps 2 to 4, 6 and 7 of [Create and read resource groups](#create-and-read-resource-groups), and then the group, where a missing group gets `404 ResourceGroupNotFound`. A request with a valid token and no `api-version` gets Key Vault's `400 UnsupportedApiVersion`, not step 5's answer. The authorization point decides on `Microsoft.KeyVault/vaults/write`, `/read` or `/delete`. Look for `route:vault-create-or-update`, `route:vault-get` and `route:vault-delete` in the request log. [Vaults created through Resource Manager](../key-vault/vaults.md) shows the requests, the answers and their sources. Resource Manager paths that this page doesn't describe answer `501`.
+The listener serves `PUT`, `GET` and `DELETE` on `/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}` at api-version `2026-05-15`. Resource Manager checks each vault request before Key Vault sees it: first the api-version, where any version other than `2026-05-15` or a repeated one gets Key Vault's `400 UnsupportedApiVersion`, then the token, the authorization point, the subscription and its state, as in steps 2 to 4, 6 and 7 of [Create and read resource groups](#create-and-read-resource-groups), and then the group, where a missing group gets `404 ResourceGroupNotFound`. A request with a valid token and no `api-version` gets Key Vault's `400 UnsupportedApiVersion`, not step 5's answer. The authorization point decides on `Microsoft.KeyVault/vaults/write`, `/read` or `/delete`. Look for `route:vault-create-or-update`, `route:vault-get` and `route:vault-delete` in the request log. [Vaults created through Resource Manager](../key-vault/vaults.md) shows the requests, the answers and their sources. Resource Manager paths answer `501` unless this page or a service's page, such as [Event Hubs](../event-hubs/README.md) or [Service Bus](../service-bus/README.md), describes them.
+
+## Other differences from Azure
+
+- Azure RBAC isn't emulated. Any valid Resource Manager token for a tenant can read its subscriptions and manage their resource groups, whatever its role assignments. A provider can add its own [authorizer](../../providers.md#ask-the-authorization-point).
+- The tenant list holds only the token's tenant, not every tenant the account can use.
+- Resource groups accept only the locations `westus` and `westindia`.
+- A delete of a group that holds resources returns `501` instead of deleting them. Delete the resources first, then [delete the group](#delete-resource-groups). [Storage Accounts](../storage/README.md#storage-accounts) says how to delete an account. An [Event Hubs namespace](../event-hubs/README.md#differences-from-azure) can't be deleted, so its group stays until Azure Double stops.
+- A [group delete](#delete-resource-groups) is decided 10 seconds after it starts on the [service clock](../../management.md#service-time), a fixed delay that is Azure Double's own.
+- Resource groups live in memory, so a restart starts with none.
+- A request whose Azure answer isn't published returns `501`, with a message that names the case. The sections on [creating and reading](#create-and-read-resource-groups), [listing](#list-resource-groups) and [deleting](#delete-resource-groups) groups list those requests.
+- Azure CLI 2.94.1 signs in only with `AZURE_CORE_INSTANCE_DISCOVERY=false`, as the [authority's differences](../entra/README.md#differences-from-azure) explain.
 
 ## Scope and evidence
 
