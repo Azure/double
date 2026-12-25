@@ -551,30 +551,6 @@ fn actionable_errors() {
     }
     assert!(failures.is_empty());
 
-    // Input only an HTTP client can send: a value of the wrong kind and an undeclared field.
-    for (body, next_step) in [
-        (r#"{"value":5}"#, "string"),
-        (r#"{"value":"x","colour":"red"}"#, "colour"),
-        ("[1]", "JSON object"),
-    ] {
-        let answer = server.call(
-            "PUT",
-            "/api/management/example/items/alpha",
-            Some("\"2\""),
-            Some(body),
-        );
-        assert_eq!(answer.status, 400, "{body}: {}", answer.text());
-        assert_eq!(answer.json()["error"]["code"], "InvalidInput", "{body}");
-        let message = answer.json()["error"]["message"]
-            .as_str()
-            .map(str::to_owned);
-        assert!(
-            message.is_some_and(|message| message.contains(next_step)),
-            "{body}: {}",
-            answer.text()
-        );
-    }
-
     // A `GET` reads its fields from the query string, so a parameter it doesn't declare is refused.
     let with_faults = Server::start_with(FAULT_BIN);
     for (server, path) in [
@@ -603,6 +579,92 @@ fn actionable_errors() {
     assert_eq!(
         item.json(),
         json!({ "name": "alpha", "value": "green", "tags": ["green"], "etag": "\"2\"" })
+    );
+}
+
+/// A body or a method that an operation doesn't take, which only an HTTP client can send, is refused
+/// with what the path takes, and changes nothing.
+#[test]
+fn a_body_or_method_the_path_does_not_take_is_refused() {
+    let server = Server::start();
+    let answer = server.call(
+        "PUT",
+        "/api/management/example/items/alpha",
+        None,
+        Some(r#"{"value":"blue"}"#),
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+
+    // A value of the wrong kind, an undeclared field, a field the path already gives, and a body
+    // that isn't a JSON object.
+    for (body, next_step) in [
+        (r#"{"value":5}"#, "must be a string, not a number"),
+        (r#"{"value":null}"#, "must be a string, not null"),
+        (r#"{"value":true}"#, "must be a string, not a Boolean"),
+        (r#"{"value":"x","colour":"red"}"#, "colour"),
+        (
+            r#"{"name":"beta","value":"x"}"#,
+            "comes from the path, /api/management/example/items/{name}, so leave it out of the body",
+        ),
+        ("[1]", "JSON object"),
+        (
+            r#"{"value":"#,
+            "Send a JSON object, such as {\"value\":\"text\"}.",
+        ),
+    ] {
+        let answer = server.call(
+            "PUT",
+            "/api/management/example/items/alpha",
+            Some("\"1\""),
+            Some(body),
+        );
+        assert_eq!(answer.status, 400, "{body}: {}", answer.text());
+        assert_eq!(answer.json()["error"]["code"], "InvalidInput", "{body}");
+        let message = answer.json()["error"]["message"]
+            .as_str()
+            .map(str::to_owned);
+        assert!(
+            message.is_some_and(|message| message.contains(next_step)),
+            "{body}: {}",
+            answer.text()
+        );
+    }
+
+    // An operation without body fields says so.
+    let answer = server.call(
+        "DELETE",
+        "/api/management/example/items/alpha",
+        Some("\"1\""),
+        Some(r#"{"value":"x"}"#),
+    );
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    let error = answer.json();
+    assert_eq!(error["error"]["code"], "InvalidInput");
+    let message = error["error"]["message"].as_str().expect("a message");
+    assert!(message.contains("Its body fields are: none."), "{message}");
+
+    // A path that exists answers a method it doesn't have with the methods it does.
+    let answer = server.call("PATCH", "/api/management/example/items/alpha", None, None);
+    assert_eq!(answer.status, 405, "{}", answer.text());
+    let error = answer.json();
+    assert_eq!(error["error"]["code"], "MethodNotAllowed");
+    let message = error["error"]["message"].as_str().expect("a message");
+    let allow = answer
+        .header("allow")
+        .expect("an Allow header")
+        .to_ascii_uppercase();
+    let mut methods = allow.split(", ").collect::<Vec<_>>();
+    methods.sort_unstable();
+    assert_eq!(methods, ["DELETE", "GET", "PUT"]);
+    assert!(
+        message.starts_with(&format!("This path answers {allow} only.")),
+        "{message}"
+    );
+
+    let item = server.call("GET", "/api/management/example/items/alpha", None, None);
+    assert_eq!(
+        item.json(),
+        json!({ "name": "alpha", "value": "blue", "tags": ["blue"], "etag": "\"1\"" })
     );
 }
 

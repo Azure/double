@@ -48,7 +48,55 @@
       "case": "a subscription with only its subscriptionId",
       "pointer": "/subscriptions",
       "value": [{ "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905" }]
-    }  ],
+    },
+    {
+      "case": "a user whose password profile is null",
+      "pointer": "/users/0/passwordProfile",
+      "value": null
+    },
+    {
+      "case": "a user whose password profile has only a password",
+      "pointer": "/users/0/passwordProfile",
+      "value": { "password": "Harness-Pass-1!" }
+    },
+    {
+      "case": "a user whose password is null",
+      "pointer": "/users/0/passwordProfile/password",
+      "value": null
+    },
+    {
+      "case": "a group whose members are null",
+      "pointer": "/groups/0/members@odata.bind",
+      "value": null
+    },
+    {
+      "case": "a service principal as a group member",
+      "pointer": "/groups/0/members@odata.bind/0",
+      "value": "https://graph.microsoft.com/v1.0/servicePrincipals/95e7707b-531a-48ac-a141-60a70f92a794"
+    },
+    {
+      "case": "a client secret without its text",
+      "pointer": "/applications/0/passwordCredentials",
+      "value": [
+        { "keyId": "5d0bb6a1-3c0e-4c8f-9a61-2f1e0b7d4c93", "displayName": "harness", "hint": "Cli" }
+      ]
+    },
+    {
+      "case": "an app role given to a user",
+      "pointer": "/appRoleAssignments/0/principalId",
+      "value": "4d743db0-1f43-4957-a6f2-97959524a0d9"
+    },
+    {
+      "case": "an app role given to a group",
+      "pointer": "/appRoleAssignments/0/principalId",
+      "value": "7c5f1bf7-8021-4327-b7fa-3e9bb7f71241"
+    },
+    {
+      "case": "a delegated permission grant for one user",
+      "pointer": "/oauth2PermissionGrants/0",
+      "value": { "id": "65e694d3-1d54-4ea4-829b-0721298128a3", "clientId": "95e7707b-531a-48ac-a141-60a70f92a794", "consentType": "Principal", "principalId": "4d743db0-1f43-4957-a6f2-97959524a0d9", "resourceId": "2126ea8b-0ada-4b44-ae96-2977bc0cf1ab", "scope": "User.Read" }
+    }
+  ],
   "refused": [
     {
       "pointer": "",
@@ -204,6 +252,254 @@
       "path": "oauth2PermissionGrants[0]",
       "doc": "https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant",
       "starts": "oauth2PermissionGrants[0] has consentType \"Principal\", so it needs principalId: the id of the user who consented."
+    },
+    {
+      "pointer": "/organization/verifiedDomains/0",
+      "value": { "isDefault": true },
+      "path": "organization.verifiedDomains[0]",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/verifieddomain",
+      "starts": "organization.verifiedDomains[0] needs a name: a domain users sign in with, such as \"contoso.example\"."
+    },
+    {
+      "pointer": "/organization/verifiedDomains",
+      "value": [
+        { "name": "contoso.example" },
+        { "name": "CONTOSO.example" }
+      ],
+      "path": "organization.verifiedDomains[1].name",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/verifieddomain",
+      "starts": "organization.verifiedDomains[1].name is \"CONTOSO.example\", which organization.verifiedDomains[0] already has."
+    },
+    {
+      "pointer": "/organization/verifiedDomains",
+      "value": [],
+      "path": "users[0].userPrincipalName",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/user",
+      "starts": "users[0].userPrincipalName is \"alex.admin@contoso.example\", whose domain isn't in organization.verifiedDomains (none)."
+    },
+    {
+      "pointer": "/users/0",
+      "value": { "userPrincipalName": "alex.admin@contoso.example" },
+      "path": "users[0]",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/user",
+      "starts": "users[0] needs an id: the GUID that names it."
+    },
+    {
+      "pointer": "/users/0/id",
+      "value": 5,
+      "path": "users[0].id",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/user",
+      "starts": "users[0].id is 5, which isn't a GUID. Write it as 32 hexadecimal digits in the form 00000000-0000-0000-0000-000000000000."
+    },
+    {
+      "pointer": "/users/0/userPrincipalName",
+      "value": "alex.admin",
+      "path": "users[0]",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/user",
+      "starts": "users[0] needs a userPrincipalName: the name the user signs in with, such as \"alex@contoso.example\"."
+    },
+    {
+      "pointer": "/users/0/userPrincipalName",
+      "value": "alex.admin@fabrikam.example",
+      "path": "users[0].userPrincipalName",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/user",
+      "starts": "users[0].userPrincipalName is \"alex.admin@fabrikam.example\", whose domain isn't in organization.verifiedDomains (contoso.example). Use one of those domains, or add \"fabrikam.example\" to verifiedDomains."
+    },
+    {
+      "pointer": "/users/0/passwordProfile",
+      "value": "Harness-Pass-1!",
+      "path": "users[0].passwordProfile",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/passwordprofile",
+      "starts": "users[0].passwordProfile needs to be an object, such as {\"password\": \"...\""
+    },
+    {
+      "pointer": "/users/3/@azureDouble.homeTenantId",
+      "value": "fabrikam",
+      "path": "users[3].@azureDouble.homeTenantId",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/user",
+      "starts": "users[3].@azureDouble.homeTenantId is \"fabrikam\", which isn't a GUID. Give the id of the guest's home tenant."
+    },
+    {
+      "pointer": "/groups/0/members@odata.bind",
+      "value": "directoryObjects/4d743db0-1f43-4957-a6f2-97959524a0d9",
+      "path": "groups[0].members@odata.bind",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/group-post-members",
+      "starts": "groups[0].members@odata.bind needs to be an array of member URLs, such as [\"directoryObjects/<id>\"]."
+    },
+    {
+      "pointer": "/groups/0/members@odata.bind/0",
+      "value": "https://graph.microsoft.com/v1.0/servicePrincipals/4d743db0-1f43-4957-a6f2-97959524a0d9",
+      "path": "groups[0].members@odata.bind[0]",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/group-post-members",
+      "starts": "groups[0].members@odata.bind[0] names 4d743db0-1f43-4957-a6f2-97959524a0d9, which isn't a service principal in the document."
+    },
+    {
+      "pointer": "/groups/0/members@odata.bind/0",
+      "value": "directoryObjects/7c5f1bf7-8021-4327-b7fa-3e9bb7f71241",
+      "path": "groups[0].members@odata.bind[0]",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/group-post-members",
+      "starts": "groups[0].members@odata.bind[0] names the group itself. A group can't be a member of itself."
+    },
+    {
+      "pointer": "/groups/0/members@odata.bind/1",
+      "value": "directoryObjects/4d743db0-1f43-4957-a6f2-97959524a0d9",
+      "path": "groups[0].members@odata.bind[1]",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/group-post-members",
+      "starts": "groups[0].members@odata.bind[1] names 4d743db0-1f43-4957-a6f2-97959524a0d9 again. List each member once."
+    },
+    {
+      "pointer": "/applications/0/appId",
+      "value": "portal",
+      "path": "applications[0].appId",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/application",
+      "starts": "applications[0].appId is \"portal\", which isn't a GUID. Write it as 32 hexadecimal digits in the form 00000000-0000-0000-0000-000000000000."
+    },
+    {
+      "pointer": "/applications/0",
+      "value": { "id": "db8dae13-5d1c-455d-846d-986e2aa0fc81", "displayName": "Contoso Portal Client" },
+      "path": "applications[0]",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/application",
+      "starts": "applications[0] needs appId: the GUID a client sends as client_id."
+    },
+    {
+      "pointer": "/applications/1/appId",
+      "value": "b3c8a1a1-2c5b-48a4-9964-acb43a12405f",
+      "path": "applications[1].appId",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/application",
+      "starts": "applications[1].appId is b3c8a1a1-2c5b-48a4-9964-acb43a12405f, which applications[0] already has. Give each application its own appId."
+    },
+    {
+      "pointer": "/applications/0/keyCredentials",
+      "value": {},
+      "path": "applications[0].keyCredentials",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/keycredential",
+      "starts": "applications[0].keyCredentials needs to be an array of Graph keyCredential objects."
+    },
+    {
+      "pointer": "/applications/0/passwordCredentials",
+      "value": {},
+      "path": "applications[0].passwordCredentials",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/passwordcredential",
+      "starts": "applications[0].passwordCredentials needs to be an array of Graph passwordCredential objects."
+    },
+    {
+      "pointer": "/applications/0/passwordCredentials",
+      "value": ["Client-Secret-1!"],
+      "path": "applications[0].passwordCredentials[0]",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/passwordcredential",
+      "starts": "applications[0].passwordCredentials[0] needs to be a Graph passwordCredential object, such as {\"keyId\": \"...\""
+    },
+    {
+      "pointer": "/applications/0/passwordCredentials",
+      "value": [
+        { "displayName": "harness", "secretText": "Client-Secret-1!" }
+      ],
+      "path": "applications[0].passwordCredentials[0]",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/passwordcredential",
+      "starts": "applications[0].passwordCredentials[0] needs keyId: a GUID that names the credential."
+    },
+    {
+      "pointer": "/applications/0/passwordCredentials",
+      "value": [
+        { "keyId": "5d0bb6a1-3c0e-4c8f-9a61-2f1e0b7d4c93", "secretText": 7 }
+      ],
+      "path": "applications[0].passwordCredentials[0].secretText",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/passwordcredential",
+      "starts": "applications[0].passwordCredentials[0].secretText needs to be text."
+    },
+    {
+      "pointer": "/applications/0/passwordCredentials",
+      "value": [
+        { "keyId": "5d0bb6a1-3c0e-4c8f-9a61-2f1e0b7d4c93", "secretText": "Client-Secret-1!" },
+        { "keyId": "5d0bb6a1-3c0e-4c8f-9a61-2f1e0b7d4c93", "secretText": "Client-Secret-2!" }
+      ],
+      "path": "applications[0].passwordCredentials[1].keyId",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/passwordcredential",
+      "starts": "applications[0].passwordCredentials[1].keyId is 5d0bb6a1-3c0e-4c8f-9a61-2f1e0b7d4c93, which applications[0].passwordCredentials[0] already has. Give each credential its own keyId."
+    },
+    {
+      "pointer": "/appRoleAssignments/0/id",
+      "value": "a/b",
+      "path": "appRoleAssignments[0].id",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/approleassignment",
+      "starts": "appRoleAssignments[0].id is \"a/b\", which isn't a valid id. An id is text without '/', such as a GUID."
+    },
+    {
+      "pointer": "/appRoleAssignments/0",
+      "value": { "principalId": "95e7707b-531a-48ac-a141-60a70f92a794", "resourceId": "2126ea8b-0ada-4b44-ae96-2977bc0cf1ab", "appRoleId": "df021288-bdef-4463-88db-98f22de89214" },
+      "path": "appRoleAssignments[0]",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/approleassignment",
+      "starts": "appRoleAssignments[0] needs an id: text without '/' that no other"
+    },
+    {
+      "pointer": "/appRoleAssignments/1/id",
+      "value": "d356dbcd-7f12-468b-9250-7d2d191fd1e7",
+      "path": "appRoleAssignments[1].id",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/approleassignment",
+      "starts": "appRoleAssignments[1].id is \"d356dbcd-7f12-468b-9250-7d2d191fd1e7\", which appRoleAssignments[0] already has."
+    },
+    {
+      "pointer": "/appRoleAssignments/0",
+      "value": { "id": "d356dbcd-7f12-468b-9250-7d2d191fd1e7", "resourceId": "2126ea8b-0ada-4b44-ae96-2977bc0cf1ab", "appRoleId": "df021288-bdef-4463-88db-98f22de89214" },
+      "path": "appRoleAssignments[0]",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/approleassignment",
+      "starts": "appRoleAssignments[0] needs principalId: the id of the user, group, or service principal that gets the role."
+    },
+    {
+      "pointer": "/appRoleAssignments/0/principalId",
+      "value": "00000000-0000-0000-0000-000000000000",
+      "path": "appRoleAssignments[0].principalId",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/approleassignment",
+      "starts": "appRoleAssignments[0].principalId is 00000000-0000-0000-0000-000000000000, which isn't a user, group, or service principal in the document."
+    },
+    {
+      "pointer": "/appRoleAssignments/0/appRoleId",
+      "value": "reader",
+      "path": "appRoleAssignments[0].appRoleId",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/approleassignment",
+      "starts": "appRoleAssignments[0].appRoleId is \"reader\", which isn't a GUID. Write it as 32 hexadecimal digits in the form 00000000-0000-0000-0000-000000000000."
+    },
+    {
+      "pointer": "/appRoleAssignments/0",
+      "value": { "id": "d356dbcd-7f12-468b-9250-7d2d191fd1e7", "principalId": "95e7707b-531a-48ac-a141-60a70f92a794", "resourceId": "2126ea8b-0ada-4b44-ae96-2977bc0cf1ab" },
+      "path": "appRoleAssignments[0]",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/approleassignment",
+      "starts": "appRoleAssignments[0] needs appRoleId: the id of one of the resource's appRoles, or 00000000-0000-0000-0000-000000000000 for the default role."
+    },
+    {
+      "pointer": "/oauth2PermissionGrants/0/principalId",
+      "value": "4d743db0-1f43-4957-a6f2-97959524a0d9",
+      "path": "oauth2PermissionGrants[0]",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant",
+      "starts": "oauth2PermissionGrants[0] has consentType \"AllPrincipals\", so its principalId must be null: the grant covers every user."
+    },
+    {
+      "pointer": "/oauth2PermissionGrants/0/consentType",
+      "value": "Everyone",
+      "path": "oauth2PermissionGrants[0].consentType",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant",
+      "starts": "oauth2PermissionGrants[0].consentType is \"Everyone\". Use \"AllPrincipals\", for every user, or \"Principal\", for one user."
+    },
+    {
+      "pointer": "/oauth2PermissionGrants/0",
+      "value": { "id": "65e694d3-1d54-4ea4-829b-0721298128a3", "clientId": "95e7707b-531a-48ac-a141-60a70f92a794", "principalId": null, "resourceId": "2126ea8b-0ada-4b44-ae96-2977bc0cf1ab", "scope": "User.Read" },
+      "path": "oauth2PermissionGrants[0].consentType",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant",
+      "starts": "oauth2PermissionGrants[0].consentType is missing. Use \"AllPrincipals\""
+    },
+    {
+      "pointer": "/oauth2PermissionGrants/0",
+      "value": { "id": "65e694d3-1d54-4ea4-829b-0721298128a3", "clientId": "95e7707b-531a-48ac-a141-60a70f92a794", "consentType": "Principal", "principalId": "7c5f1bf7-8021-4327-b7fa-3e9bb7f71241", "resourceId": "2126ea8b-0ada-4b44-ae96-2977bc0cf1ab", "scope": "User.Read" },
+      "path": "oauth2PermissionGrants[0].principalId",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant",
+      "starts": "oauth2PermissionGrants[0].principalId is 7c5f1bf7-8021-4327-b7fa-3e9bb7f71241, which isn't a user in the document."
+    },
+    {
+      "pointer": "/oauth2PermissionGrants/0",
+      "value": { "id": "65e694d3-1d54-4ea4-829b-0721298128a3", "clientId": "95e7707b-531a-48ac-a141-60a70f92a794", "consentType": "AllPrincipals", "principalId": null, "resourceId": "2126ea8b-0ada-4b44-ae96-2977bc0cf1ab" },
+      "path": "oauth2PermissionGrants[0]",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant",
+      "starts": "oauth2PermissionGrants[0] needs scope: the delegated permissions it grants, separated by spaces"
     },
     {
       "pointer": "/subscriptions",
