@@ -194,9 +194,22 @@ fn request_as(
 fn request_at(
     server: &Instance,
     version: &str,
+    signer: (&str, &hmac::Key),
+    method: &str,
+    path: &str,
+    body: &str,
+) -> Answer {
+    request_with(server, version, signer, method, path, &[], body)
+}
+
+/// Sends a request with the metadata headers `metadata`, which are in the order of their names.
+fn request_with(
+    server: &Instance,
+    version: &str,
     (account, key): (&str, &hmac::Key),
     method: &str,
     path: &str,
+    metadata: &[(&str, &str)],
     body: &str,
 ) -> Answer {
     let length = if body.is_empty() {
@@ -210,23 +223,28 @@ fn request_at(
         .filter_map(|pair| pair.split_once('='))
         .collect();
     fields.sort_unstable();
-    let mut canonical = format!(
-        "{method}\n\n\n{length}\n\n\n\n\n\n\n\n\nx-ms-date:{DATE}\nx-ms-version:{version}\n/{account}{resource}"
-    );
+    let mut canonical = format!("{method}\n\n\n{length}\n\n\n\n\n\n\n\n\nx-ms-date:{DATE}\n");
+    for (name, value) in metadata {
+        writeln!(canonical, "{name}:{value}").expect("writing to a String succeeds");
+    }
+    write!(canonical, "x-ms-version:{version}\n/{account}{resource}")
+        .expect("writing to a String succeeds");
     for (name, value) in fields {
         write!(canonical, "\n{name}:{value}").expect("writing to a String succeeds");
     }
     let tag = hmac::sign(key, canonical.as_bytes());
     let auth = format!("SharedKey {account}:{}", STANDARD.encode(tag.as_ref()));
+    let mut headers = vec![
+        ("x-ms-date", DATE),
+        ("x-ms-version", version),
+        ("Authorization", auth.as_str()),
+    ];
+    headers.extend(metadata);
     send(
         server.port("queue"),
         method,
         path,
-        &[
-            ("x-ms-date", DATE),
-            ("x-ms-version", version),
-            ("Authorization", &auth),
-        ],
+        &headers,
         body.as_bytes(),
     )
 }
@@ -827,4 +845,169 @@ fn query_parameters_are_checked_and_unsupported_requests_are_not_implemented() {
         let answer = send(server.port("queue"), method, path, &[], b"");
         assert_error(&answer, 501, "NotImplemented");
     }
+}
+
+/// Checks a refusal's status, code, and message.
+#[track_caller]
+fn assert_refused(answer: &Answer, status: u16, code: &str, message: &str) {
+    assert_error(answer, status, code);
+    assert_eq!(element(&answer.text(), "Message"), message);
+}
+
+#[track_caller]
+fn assert_invalid(answer: &Answer) {
+    let message = "The Queue Storage request contains invalid input.";
+    assert_refused(answer, 400, "InvalidInput", message);
+}
+
+/// Creating a queue again succeeds only with the metadata it has.
+#[test]
+fn a_queue_is_created_again_only_with_its_own_metadata() {
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    let queue = "/fixtureaccount/work-ready";
+    let metadata = "/fixtureaccount/work-ready?comp=metadata";
+    let put = |path: &str, headers: &[(&str, &str)]| {
+        request_with(&server, VERSION, (ACCOUNT, &key), "PUT", path, headers, "")
+    };
+    let owner = || {
+        let properties = request(&server, &key, "GET", metadata, "");
+        assert_eq!(properties.status, 200, "{}", properties.text());
+        properties.header("x-ms-meta-owner").map(str::to_owned)
+    };
+    let team = [("x-ms-meta-owner", "team")];
+    let other = [("x-ms-meta-owner", "other")];
+    assert_eq!(put(queue, &team).status, 201);
+    assert_eq!(put(queue, &team).status, 204);
+    for different in [&other[..], &[]] {
+        let refused = put(queue, different);
+        let message = "The queue already exists.";
+        assert_refused(&refused, 409, "QueueAlreadyExists", message);
+        assert_eq!(owner().as_deref(), Some("team"));
+    }
+
+    assert_eq!(put(metadata, &other).status, 204);
+    assert_eq!(owner().as_deref(), Some("other"));
+    assert_eq!(put(queue, &other).status, 204);
+    // Metadata that is set replaces all that the queue had.
+    assert_eq!(put(metadata, &[("x-ms-meta-stage", "test")]).status, 204);
+    assert_eq!(owner(), None);
+    assert_eq!(put(metadata, &other).status, 204);
+
+    // A metadata name must be an identifier.
+    let malformed = [("x-ms-meta-1owner", "team")];
+    assert_invalid(&put(metadata, &malformed));
+    assert_eq!(owner().as_deref(), Some("other"));
+    assert_invalid(&put("/fixtureaccount/unready", &malformed));
+    let list = request(&server, &key, "GET", "/fixtureaccount?comp=list", "").text();
+    assert_eq!(
+        element(&list, "Queues"),
+        "<Queue><Name>work-ready</Name></Queue>"
+    );
+}
+
+/// Every operation but creation says that a queue that was never created doesn't exist.
+#[test]
+fn an_operation_on_a_missing_queue_is_refused() {
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    let text = message_body('a', 1);
+    for (method, path, body) in [
+        ("DELETE", "", ""),
+        ("GET", "?comp=metadata", ""),
+        ("PUT", "?comp=metadata", ""),
+        ("POST", "/messages", text.as_str()),
+        ("GET", "/messages", ""),
+        ("GET", "/messages?peekonly=true", ""),
+        ("DELETE", "/messages", ""),
+        ("PUT", "/messages/1?popreceipt=1&visibilitytimeout=0", ""),
+        ("DELETE", "/messages/1?popreceipt=1", ""),
+    ] {
+        let path = format!("/fixtureaccount/work-ready{path}");
+        let refused = request(&server, &key, method, &path, body);
+        let message = "The specified queue does not exist.";
+        assert_refused(&refused, 404, "QueueNotFound", message);
+    }
+}
+
+#[test]
+fn a_queue_name_that_breaks_the_naming_rules_is_refused() {
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    let long = "a".repeat(64);
+    for name in [
+        "Work",
+        "ab",
+        &long,
+        "work--ready",
+        "-work",
+        "work-",
+        "work_ready",
+    ] {
+        let refused = request(&server, &key, "PUT", &format!("/fixtureaccount/{name}"), "");
+        let message = "The queue name is invalid.";
+        assert_refused(&refused, 400, "InvalidResourceName", message);
+    }
+    let list = request(&server, &key, "GET", "/fixtureaccount?comp=list", "").text();
+    assert_eq!(element(&list, "Queues"), "");
+}
+
+/// A request that can't be read, or asks for times that can't hold, changes no message.
+#[test]
+fn invalid_queue_input_is_refused() {
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    let call = |method: &str, path: &str, body: &str| request(&server, &key, method, path, body);
+    let messages = "/fixtureaccount/work-ready/messages";
+    assert_eq!(call("PUT", "/fixtureaccount/work-ready", "").status, 201);
+    for body in [
+        "",
+        "<QueueMessage>",
+        "<Message><MessageText>a</MessageText></Message>",
+        "<QueueMessage></QueueMessage>",
+        "<QueueMessage><MessageText><b>a</b></MessageText></QueueMessage>",
+    ] {
+        assert_invalid(&call("POST", messages, body));
+    }
+    let text = message_body('a', 1);
+    for query in [
+        // A message can't stay hidden until it expires.
+        "messagettl=60&visibilitytimeout=60",
+        // The service clock starts in 2026, so this ends after the last date HTTP can write.
+        "messagettl=253402300799",
+    ] {
+        assert_invalid(&call("POST", &format!("{messages}?{query}"), &text));
+    }
+    let peek = format!("{messages}?peekonly=true");
+    let kept = call("GET", &peek, "").text();
+    assert_eq!(element(&kept, "QueueMessagesList"), "");
+    // A peek doesn't show hidden messages, but the count includes them.
+    let properties = call("GET", "/fixtureaccount/work-ready?comp=metadata", "");
+    let count = properties.header("x-ms-approximate-messages-count");
+    assert_eq!(count, Some("0"));
+
+    let sent = call("POST", &format!("{messages}?messagettl=60"), &text);
+    assert_eq!(sent.status, 201, "{}", sent.text());
+    let document = sent.text();
+    let message = format!("{messages}/{}", element(&document, "MessageId"));
+    let receipt = element(&document, "PopReceipt");
+    for query in ["numofmessages", "numofmessages=1&numofmessages=2"] {
+        assert_invalid(&call("GET", &format!("{messages}?{query}"), ""));
+    }
+    assert_invalid(&call("DELETE", &message, ""));
+    assert_invalid(&call("PUT", &format!("{message}?visibilitytimeout=0"), ""));
+    let update = format!("{message}?popreceipt={receipt}&visibilitytimeout");
+    assert_invalid(&call("PUT", &format!("{update}=60"), &message_body('b', 1)));
+    assert_invalid(&call("PUT", &format!("{update}=0"), "<QueueMessage>"));
+    let refused = call("GET", &format!("{peek}&numofmessages=0"), "");
+    assert_error(&refused, 400, "OutOfRangeQueryParameterValue");
+
+    let unchanged = call("GET", &peek, "").text();
+    assert_eq!(element(&unchanged, "MessageText"), "a");
+    let removed = call("DELETE", &format!("{message}?popreceipt={receipt}"), "");
+    assert_eq!(removed.status, 204, "{}", removed.text());
 }
