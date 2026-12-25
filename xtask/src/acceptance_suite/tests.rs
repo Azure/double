@@ -181,16 +181,29 @@ fn each_checkout_tags_its_own_tools_image() {
 #[test]
 fn arguments() {
     const QUEUE: Client = Client {
-        program: Program::Dotnet("QueueAcceptance.dll"),
+        program: Program::Dotnet {
+            folder: ".",
+            assembly: "QueueAcceptance.dll",
+        },
         fixture: Fixture::QueueAccount,
     };
     const BLOB: Client = Client {
-        program: Program::Dotnet("BlobAcceptance.dll"),
+        program: Program::Dotnet {
+            folder: ".",
+            assembly: "BlobAcceptance.dll",
+        },
         fixture: Fixture::BlobAccount,
     };
     const JAVASCRIPT: Client = Client {
         program: Program::Node("run.mjs"),
         fixture: Fixture::BlobAndQueue,
+    };
+    const VAULT: Client = Client {
+        program: Program::Dotnet {
+            folder: "dotnet",
+            assembly: "KeyVaultAcceptance.dll",
+        },
+        fixture: Fixture::Vault,
     };
     let parse = |args: &[&str]| parse(args.iter().map(OsString::from));
     let options = parse(&["graph/python", "--executable", "bin"]).expect("valid");
@@ -198,6 +211,7 @@ fn arguments() {
     assert_eq!(options.target, Target::Executable("bin".into()));
     assert_eq!(parse(&["storage"]).expect("valid").target, Target::Build);
     for (suite, client) in [
+        ("key-vault", &VAULT),
         ("storage", &QUEUE),
         ("storage/blob", &BLOB),
         ("storage/javascript", &JAVASCRIPT),

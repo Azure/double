@@ -95,7 +95,13 @@ const SUITES: &[Suite] = &[
         product: "key-vault/Product.Containerfile",
         clients: &[client("localhost/key-vault-client", "Client.Containerfile")],
         input: Some(Input::DotnetHarness),
-        azure: None,
+        azure: Some(azure::Client {
+            program: azure::Program::Dotnet {
+                folder: "dotnet",
+                assembly: "KeyVaultAcceptance.dll",
+            },
+            fixture: azure::Fixture::Vault,
+        }),
     },
     Suite {
         name: "managed-identity",
@@ -124,7 +130,10 @@ const SUITES: &[Suite] = &[
         }],
         input: None,
         azure: Some(azure::Client {
-            program: azure::Program::Dotnet("QueueAcceptance.dll"),
+            program: azure::Program::Dotnet {
+                folder: ".",
+                assembly: "QueueAcceptance.dll",
+            },
             fixture: azure::Fixture::QueueAccount,
         }),
     },
@@ -152,7 +161,10 @@ const SUITES: &[Suite] = &[
         }],
         input: None,
         azure: Some(azure::Client {
-            program: azure::Program::Dotnet("BlobAcceptance.dll"),
+            program: azure::Program::Dotnet {
+                folder: ".",
+                assembly: "BlobAcceptance.dll",
+            },
             fixture: azure::Fixture::BlobAccount,
         }),
     },
