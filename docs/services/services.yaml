@@ -88,6 +88,7 @@ services:
       - crates/azure-double/src/graph/**
       - crates/azure-double/tests/graph_bearer.rs
       - crates/azure-double/tests/graph_membership.rs
+      - crates/azure-double/tests/graph_queries.rs
       - crates/azure-double/tests/graph_service_principals.rs
       - docs/services/graph/**
       - tests/acceptance/graph/**
