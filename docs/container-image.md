@@ -135,7 +135,7 @@ The response body includes the provider roster:
     ]
   },
   "status": "ready",
-  "version": "0.1.1"
+  "version": "0.1.1-next.145"
 }
 ```
 
