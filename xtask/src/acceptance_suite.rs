@@ -58,7 +58,7 @@ struct Suite {
     product: &'static str,
     clients: &'static [Client],
     input: Option<Input>,
-    /// The test program that can also run against Azure, if the suite has one.
+    /// The test programs that can also run against Azure, if the suite has any.
     azure: Option<azure::Client>,
 }
 
@@ -96,10 +96,13 @@ const SUITES: &[Suite] = &[
         clients: &[client("localhost/key-vault-client", "Client.Containerfile")],
         input: Some(Input::DotnetHarness),
         azure: Some(azure::Client {
-            program: azure::Program::Dotnet {
-                folder: "dotnet",
-                assembly: "KeyVaultAcceptance.dll",
-            },
+            programs: &[
+                azure::Program::Dotnet {
+                    folder: "dotnet",
+                    assembly: "KeyVaultAcceptance.dll",
+                },
+                azure::Program::Python("run_azure.py"),
+            ],
             fixture: azure::Fixture::Vault,
         }),
     },
@@ -130,10 +133,10 @@ const SUITES: &[Suite] = &[
         }],
         input: None,
         azure: Some(azure::Client {
-            program: azure::Program::Dotnet {
+            programs: &[azure::Program::Dotnet {
                 folder: ".",
                 assembly: "QueueAcceptance.dll",
-            },
+            }],
             fixture: azure::Fixture::QueueAccount,
         }),
     },
@@ -147,7 +150,7 @@ const SUITES: &[Suite] = &[
         }],
         input: None,
         azure: Some(azure::Client {
-            program: azure::Program::Node("run.mjs"),
+            programs: &[azure::Program::Node("run.mjs")],
             fixture: azure::Fixture::BlobAndQueue,
         }),
     },
@@ -161,10 +164,10 @@ const SUITES: &[Suite] = &[
         }],
         input: None,
         azure: Some(azure::Client {
-            program: azure::Program::Dotnet {
+            programs: &[azure::Program::Dotnet {
                 folder: ".",
                 assembly: "BlobAcceptance.dll",
-            },
+            }],
             fixture: azure::Fixture::BlobAccount,
         }),
     },

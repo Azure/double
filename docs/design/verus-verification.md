@@ -60,7 +60,7 @@ An offset past `n` fails. Otherwise the page starts at `start` and contains exac
 
 The decision in [`page`](../../crates/azure-double-keyvault/src/paging.rs) uses the [decoded query values](../services/key-vault/secrets.md). An absent `maxresults` sets a limit of 25 items. A supplied value that fails to parse as an integer from 1 through 25 gives [`BadParameter`](../../crates/azure-double/tests/key_vault_backup.rs#L895-L916). Azure Double uses offset zero if `continuation` is absent or fails to parse as a `usize`.
 
-An offset at or beyond the end gives an empty page without a next offset. Otherwise the page takes the smaller of the limit and the number of remaining items, in order. The offset for `nextLink` exists exactly when items remain after the page. It points to the first remaining item without overflow. The [client test](../../tests/acceptance/key-vault/run.py#L346-L380) checks metadata and follows links for secrets, versions and deleted secrets. Neither paging proof covers link encoding or changes to the collection between requests.
+An offset at or beyond the end gives an empty page without a next offset. Otherwise the page takes the smaller of the limit and the number of remaining items, in order. The offset for `nextLink` exists exactly when items remain after the page. It points to the first remaining item without overflow. The [client test](../../tests/acceptance/key-vault/run.py#L354-L388) checks metadata and follows links for secrets, versions and deleted secrets. Neither paging proof covers link encoding or changes to the collection between requests.
 
 ### GUID parsing
 

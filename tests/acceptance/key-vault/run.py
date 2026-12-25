@@ -58,6 +58,12 @@ def throwaway_certificate():
             certificate.public_bytes(serialization.Encoding.DER))
 
 
+def origin(url):
+    """The endpoint a URL names. Azure writes the default port in some URLs, and that changes nothing."""
+    parsed = urlparse(url)
+    return parsed.scheme, parsed.hostname, parsed.port or {"http": 80, "https": 443}[parsed.scheme]
+
+
 class LocalConnection(HTTPSConnection):
     """Keep the original TLS/SNI hostname; only socket connection selection is local."""
 
@@ -91,9 +97,8 @@ def local_session():
 
 
 class Observe(RequestsTransport):
-    def __init__(self, trust):
-        session = local_session()
-        super().__init__(session=session, session_owner=True, connection_verify=trust)
+    def __init__(self, trust, session=None):
+        super().__init__(session=session or local_session(), session_owner=True, connection_verify=trust)
         self.calls = []
 
     def send(self, request, **kwargs):
@@ -113,7 +118,7 @@ class Observe(RequestsTransport):
         call["retry_after"] = response.headers.get("Retry-After")
         call["empty"] = not response.body()
         if response.body():
-            document = json.loads(response.text())
+            document = self.document(response)
             call["error_body"] = isinstance(document.get("error"), dict)
             if isinstance(document.get("error"), str):
                 call["oauth_error"] = (document["error"], document.get("error_codes"))
@@ -124,6 +129,9 @@ class Observe(RequestsTransport):
                 call["page_count"] = len(items)
                 call["next"] = document.get("nextLink")
         return response
+
+    def document(self, response):
+        return json.loads(response.text())
 
 
 class Cases(unittest.TestCase):
@@ -376,7 +384,7 @@ class Cases(unittest.TestCase):
                 self.assertLessEqual(call["page_count"], 2)
                 self.assertFalse(call["list_values"])
                 if call["next"]:
-                    self.assertEqual(urlparse(call["next"]).netloc, urlparse(self.vault).netloc)
+                    self.assertEqual(origin(call["next"]), origin(self.vault))
             self.assertFalse(calls[-1]["next"])
 
     def soft_delete(self, version):
