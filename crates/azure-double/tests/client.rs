@@ -3,7 +3,7 @@
 use crate::support::child;
 use crate::support::instance;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -45,6 +45,44 @@ impl Drop for Scenario {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).expect("only this test's scenario is removed");
     }
+}
+
+fn start(scenario: &Scenario, state: &Path, origins: &[String; 3]) -> Instance {
+    Instance::start_with(
+        BIN,
+        &[
+            "--seed",
+            scenario
+                .0
+                .join("tenant.json")
+                .to_str()
+                .expect("the test path is UTF-8"),
+            "--resource-manager-origin",
+            &origins[0],
+            "--authority-origin",
+            &origins[1],
+            "--graph-origin",
+            &origins[2],
+        ],
+        &[("XDG_STATE_HOME", state.as_os_str())],
+    )
+}
+
+/// Runs a scenario that is refused before any client starts. No client is on its `PATH`.
+fn refused(
+    scenario: &Scenario,
+    instance: &Instance,
+    state: &Path,
+    options: &[&str],
+) -> (std::process::ExitStatus, String, String) {
+    let args = [options, &["--", "account", "list"]].concat();
+    Child::spawn(
+        scenario
+            .command(instance.endpoint("portal"), &args)
+            .env("XDG_STATE_HOME", state)
+            .env("PATH", scenario.0.join("no-clients")),
+    )
+    .exit_within(Duration::from_secs(10))
 }
 
 #[test]
@@ -144,10 +182,99 @@ fn refuses_a_plain_http_cloud_before_creating_a_profile() {
     assert!(!scenario.0.join("azure-cli").exists());
 }
 
+#[test]
+fn refuses_a_seed_it_cannot_sign_in_with_without_echoing_its_secret() {
+    const SECRET: &str = "do-not-echo-this-secret";
+    let scenario = Scenario::new("unusable-seed");
+    let seed = scenario.0.join("tenant.json");
+    let original: Value = serde_json::from_slice(&fs::read(&seed).unwrap()).unwrap();
+    let credential = &original["applications"][0]["passwordCredentials"][0];
+    let with = |field: &str, value: Value| {
+        let mut credential = credential.clone();
+        credential["secretText"] = SECRET.into();
+        credential[field] = value;
+        credential
+    };
+    let secret = with("secretText", SECRET.into());
+    let second = with("keyId", "99999999-2222-4222-8222-999999999999".into());
+    let one_credential = "The application must contain exactly one password credential.";
+    let usable_text =
+        "The password credential needs nonempty secretText without control characters.";
+    for (credentials, problem) in [
+        (
+            vec![with("keyId", "not-a-guid".into())],
+            "Invalid tenant.json; run 'azure-double directory check' for details.",
+        ),
+        (vec![], one_credential),
+        (vec![secret, second], one_credential),
+        (
+            vec![with("secretText", format!("{SECRET}\n").into())],
+            usable_text,
+        ),
+    ] {
+        let mut document = original.clone();
+        document["applications"][0]["passwordCredentials"] = credentials.into();
+        fs::write(&seed, serde_json::to_vec(&document).unwrap()).unwrap();
+        let (status, output, error) =
+            scenario.run("http://127.0.0.1:9/", &["--", "account", "list"]);
+        assert_eq!(status.code(), Some(1), "{problem}: {error}");
+        assert_eq!(output, "", "{problem}");
+        assert_eq!(error.trim_end(), problem);
+    }
+    assert!(!scenario.0.join("azure-cli").exists());
+}
+
+#[test]
+fn refuses_an_unusable_root_certificate_before_creating_a_profile() {
+    let scenario = Scenario::new("certificate");
+    let state = scenario.0.join("state");
+    let instance = start(
+        &scenario,
+        &state,
+        &[
+            "https://localhost:0",
+            "https://127.0.0.1:0",
+            "https://127.0.0.1:0",
+        ]
+        .map(str::to_owned),
+    );
+    let missing = scenario.0.join("missing.pem");
+    let key = scenario.0.join("key.pem");
+    fs::write(&key, b"-----BEGIN PRIVATE KEY-----\n").unwrap();
+    let text = scenario.0.join("text.pem");
+    fs::write(&text, b"not a certificate").unwrap();
+    for (file, problem) in [
+        (&missing, "The public root certificate can't be read."),
+        (
+            &key,
+            "Invalid public root certificate: it holds a private key",
+        ),
+        (
+            &text,
+            "Invalid public root certificate: it isn't exactly one PEM or DER certificate",
+        ),
+    ] {
+        let file = file.to_str().expect("the test path is UTF-8");
+        let (status, output, error) =
+            refused(&scenario, &instance, &state, &["--certificate", file]);
+        assert_eq!(status.code(), Some(1), "{file}: {error}");
+        assert_eq!(output, "", "{file}");
+        assert_eq!(error.trim_end(), problem, "{file}");
+    }
+    let (status, output, error) = refused(&scenario, &instance, &scenario.0.join("no-root"), &[]);
+    assert_eq!(status.code(), Some(1), "{error}");
+    assert_eq!(output, "");
+    assert_eq!(
+        error.trim_end(),
+        "No existing installation root. Start Azure Double with HTTPS origins, or pass \
+         --certificate with its exported public root."
+    );
+    assert!(!scenario.0.join("azure-cli").exists());
+}
+
 #[cfg(feature = "engine")]
 mod engine {
     use std::net::TcpListener;
-    use std::path::Path;
 
     use tokio_rustls::rustls::pki_types::CertificateDer;
     use tokio_rustls::rustls::pki_types::pem::PemObject as _;
@@ -159,27 +286,6 @@ mod engine {
         format!(
             "https://localhost:{}",
             listener.local_addr().expect("the bound address").port()
-        )
-    }
-
-    fn start(scenario: &Scenario, state: &Path, origins: &[String; 3]) -> Instance {
-        Instance::start_with(
-            BIN,
-            &[
-                "--seed",
-                scenario
-                    .0
-                    .join("tenant.json")
-                    .to_str()
-                    .expect("the test path is UTF-8"),
-                "--resource-manager-origin",
-                &origins[0],
-                "--authority-origin",
-                &origins[1],
-                "--graph-origin",
-                &origins[2],
-            ],
-            &[("XDG_STATE_HOME", state.as_os_str())],
         )
     }
 
