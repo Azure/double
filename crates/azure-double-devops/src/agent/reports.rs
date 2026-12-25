@@ -73,7 +73,8 @@ impl Report {
                 .collect::<Option<_>>()
                 .map(Self::Feed)
                 .ok_or_else(|| bad_request("Each feed line must be a string.")),
-            "logs.create" => Ok(Self::Log(body["path"].clone())),
+            "logs.create" if body["path"].is_string() => Ok(Self::Log(body["path"].clone())),
+            "logs.create" => Err(bad_request("A log needs a string path.")),
             _ if body["name"] == "JobCompleted" => body["result"]
                 .as_str()
                 .map(|result| Self::Completed(result.to_owned()))
