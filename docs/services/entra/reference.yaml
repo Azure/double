@@ -151,9 +151,17 @@ scenarios:
         local_check: 'The test signs the Azure CLI in at the registered authority with this setting in its environment and reads a subscription. It builds only with the `engine` feature and runs outside `cargo xtask ci`: `cargo test --locked -p azure-double --features engine --test cloud_register`. A setting in the test environment, outside the code, so acceptable; it turns off instance discovery and authority validation, as [Instance discovery](README.md#instance-discovery) shows, and [#389](https://github.com/Azure/double/issues/389) reviews it.'
       - scenario: MSAL for Python 1.40.0 (documented options), Azure Identity, MSAL.NET 4.93.0
         summary: None can validate Azure Double's authority.
-        in_full: MSAL for Python 1.40.0 with its documented options, Azure Identity for Python 1.27.1 and Azure Identity for .NET, and MSAL.NET 4.93.0
+        in_full: MSAL for Python 1.40.0 with its documented options, Azure Identity for Python 1.27.1, Azure Identity for JavaScript 4.14.1 and Azure Identity for .NET, and MSAL.NET 4.93.0
         status: gap
         local_check: Gap. None of them can validate Azure Double's authority, as [Differences from Azure](README.md#differences-from-azure) lists. Each asks `login.microsoftonline.com` about the authority and refuses to sign in when that lookup doesn't know it. With no network, Azure Identity for .NET and MSAL.NET go on without validating the authority, and Azure Double doesn't support a sign-in made that way. Each client's only switch around instance discovery is set in the application's code and turns off authority validation too, so Azure Double doesn't ask for it.
+      - scenario: '[Azure Identity for Python 1.27.1 with the printed settings](../../../crates/azure-double/tests/cloud_settings_python.rs)'
+        summary: The client can't validate the authority and lists nothing.
+        status: gap
+        local_check: 'Gap, checked by a test. A client built from the settings `cloud settings` prints, with azure-mgmt-resource-subscriptions 1.0.0, asks `login.microsoftonline.com` about the authority on a machine with only the loopback interface. The request fails, the credential refuses to sign in, and the client lists nothing, as the printed gap says. The test builds only with the `engine` feature and runs outside `cargo xtask ci`, as [Run the checks locally](../../local-checks.md#certificate-command-tests) describes.'
+      - scenario: '[Azure Identity for JavaScript 4.14.1 with the printed settings](../../../crates/azure-double/tests/cloud_settings_javascript.rs)'
+        summary: The client can't validate the authority and lists nothing.
+        status: gap
+        local_check: 'Gap, checked by a test. A client built from the settings `cloud settings` prints, with @azure/arm-resources-subscriptions 2.1.1, asks `login.microsoftonline.com` about the authority on a machine with only the loopback interface. The request fails, the credential refuses to sign in, and the client lists nothing, as the printed gap says. The test builds only with the `engine` feature and runs outside `cargo xtask ci`, as [Run the checks locally](../../local-checks.md#certificate-command-tests) describes.'
   not-implemented:
     heading: Scenario
     items:

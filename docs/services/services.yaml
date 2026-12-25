@@ -42,6 +42,8 @@ shared:
   - crates/azure-double/tests/clients/**
   - crates/azure-double/tests/cloud_register.rs
   - crates/azure-double/tests/cloud_settings.rs
+  - crates/azure-double/tests/cloud_settings_javascript.rs
+  - crates/azure-double/tests/cloud_settings_python.rs
   - crates/azure-double/tests/directory.rs
   - crates/azure-double/tests/fault.rs
   - crates/azure-double/tests/flag.rs

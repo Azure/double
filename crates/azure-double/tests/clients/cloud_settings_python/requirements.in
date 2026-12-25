@@ -1,0 +1,4 @@
+# The released packages the Python snippet of `azure-double cloud settings` names.
+# requirements.txt pins them and their dependencies, with hashes.
+azure-identity==1.27.1
+azure-mgmt-resource-subscriptions==1.0.0

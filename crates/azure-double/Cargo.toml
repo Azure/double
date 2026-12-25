@@ -102,6 +102,14 @@ name = "cloud_register"
 required-features = ["engine"]
 
 [[test]]
+name = "cloud_settings_javascript"
+required-features = ["engine"]
+
+[[test]]
+name = "cloud_settings_python"
+required-features = ["engine"]
+
+[[test]]
 name = "certificate_browser_profile"
 required-features = ["engine"]
 

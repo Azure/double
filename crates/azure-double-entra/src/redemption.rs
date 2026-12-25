@@ -9,7 +9,7 @@ use ring::digest;
 use serde_json::json;
 
 use super::{
-    DirectoryRead, Entra, Grant, TenantRead, assertions, form_body,
+    CLAIMS_ACCEPTED, DirectoryRead, Entra, Grant, TenantRead, assertions, form_body,
     issuance::{TokenVersion, v2_issuer},
     requests_client_info,
     respond::{error, json_response, unknown_client},
@@ -17,16 +17,11 @@ use super::{
     tenancy, text, unsupported_claims, value, versions,
 };
 
-/// The refusal of a request whose `claims` parameter asks for more than client capabilities,
-/// which the authority doesn't evaluate.
+/// The refusal of a request whose `claims` parameter asks for more than client capabilities and
+/// voluntary ID token claims, which the authority doesn't evaluate.
 pub(super) fn claims_refused(fields: &HashMap<String, String>, now: u64) -> Option<Response> {
-    unsupported_claims(value(fields, "claims")).then(|| {
-        error(
-            "unsupported_operation",
-            "The claims parameter may only declare client capabilities.",
-            now,
-        )
-    })
+    unsupported_claims(value(fields, "claims"))
+        .then(|| error("unsupported_operation", CLAIMS_ACCEPTED, now))
 }
 
 impl<D: DirectoryRead> Entra<D> {
