@@ -70,6 +70,31 @@ class AzureReportTests(unittest.TestCase):
                 report = self.run_case(case)
                 self.assertEqual(("failed", detail), (report["outcome"], report["detail"]))
 
+    def test_each_host_runs_its_own_cases_with_its_own_identity(self):
+        names = ["TENANT", "SYSTEM_OBJECT", "SYSTEM_CLIENT", "USER_OBJECT", "USER_CLIENT", "APP_OBJECT", "APP_CLIENT"]
+        settings = {f"MANAGED_IDENTITY_AZURE_{name}": name for name in names}
+        date = {"Date": "Fri, 25 Dec 2026 21:14:34 GMT"}
+        for endpoint, cases, expected in [
+            (None, run_azure.MACHINE_RUNS, (run.APP_SERVICE_ENDPOINT, None, "SYSTEM_OBJECT", "SYSTEM_CLIENT")),
+            ("http://app/token", run_azure.APP_RUNS, ("http://app/token", "header", "APP_OBJECT", "APP_CLIENT")),
+        ]:
+            seen = []
+
+            def case():
+                host = run.Host("test", user_assigned=False)
+                seen.append((run.APP_SERVICE_ENDPOINT, host.header, host.system_object, host.system_client))
+
+            environment = settings | ({"IDENTITY_HEADER": "header"} if endpoint else {})
+            with self.subTest(endpoint), patch.dict("os.environ", environment, clear=True), \
+                    patch.multiple(run, Host=run.Host, PROGRAM=run.PROGRAM, run_child=run.run_child,
+                                   APP_SERVICE_ENDPOINT=run.APP_SERVICE_ENDPOINT,
+                                   call=lambda *_: (200, date, b""), TESTS=dict.fromkeys(cases.values(), case)), \
+                    patch.object(run_azure, "ENDPOINT", endpoint):
+                report = run_azure.report()
+                self.assertEqual(list(cases), [each["id"] for each in report["cases"]])
+                self.assertEqual({"passed"}, {each["outcome"] for each in report["cases"]})
+                self.assertEqual([expected] * 2, seen)
+
 
 if __name__ == "__main__":
     unittest.main()

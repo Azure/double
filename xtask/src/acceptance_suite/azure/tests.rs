@@ -71,28 +71,56 @@ fn working(command: &str) -> Result<&'static str, &'static str> {
 
 /// Other users of the machine can read a command's arguments.
 #[test]
-fn a_graph_request_gets_the_subscriptions_token_on_standard_input() {
-    let mut calls = Vec::new();
-    let args = ["rest", "--url", "https://example", "--subscription", "Test"];
-    let answer = with_token(&args, |args, input| {
-        calls.push((args.join(" "), input.to_owned()));
-        let token = args.contains(&"get-access-token");
-        Ok(if token {
-            "Authorization=Bearer the-token"
-        } else {
-            "done"
-        }
-        .to_owned())
-    });
-    assert_eq!(answer.as_deref(), Ok("done"));
-    let [(token, nothing), (request, header)] = calls.as_slice() else {
-        panic!("two commands, not {calls:?}");
-    };
-    assert!(token.starts_with("account get-access-token --resource-type ms-graph"));
-    assert!(token.ends_with("--subscription Test"), "{token}");
-    assert_eq!(nothing, "");
-    assert_eq!(request, &format!("{} --headers @-", args.join(" ")));
-    assert_eq!(header, "Authorization=Bearer the-token");
+fn a_request_gets_the_subscriptions_token_for_its_service_on_standard_input() {
+    for (url, resource) in [
+        (
+            "https://graph.microsoft.com/v1.0/users",
+            "--resource-type ms-graph",
+        ),
+        (
+            "https://double.scm.azurewebsites.net/api/vfs/site/a",
+            "--resource https://management.azure.com/",
+        ),
+    ] {
+        let mut calls = Vec::new();
+        let args = ["rest", "--url", url, "--subscription", "Test"];
+        let answer = with_token(&args, |args, input| {
+            calls.push((args.join(" "), input.to_owned()));
+            let token = args.contains(&"get-access-token");
+            Ok(if token {
+                "Authorization=Bearer the-token"
+            } else {
+                "done"
+            }
+            .to_owned())
+        });
+        assert_eq!(answer.as_deref(), Ok("done"));
+        let [(token, nothing), (request, header)] = calls.as_slice() else {
+            panic!("two commands, not {calls:?}");
+        };
+        let start = format!("account get-access-token {resource} ");
+        assert!(token.starts_with(&start), "{token}");
+        assert!(token.ends_with("--subscription Test"), "{token}");
+        assert_eq!(nothing, "");
+        assert_eq!(request, &format!("{} --headers @-", args.join(" ")));
+        assert_eq!(header, "Authorization=Bearer the-token");
+    }
+}
+
+#[test]
+fn another_service_gets_no_token() {
+    let args = [
+        "rest",
+        "--url",
+        "https://example/",
+        "--subscription",
+        "Test",
+    ];
+    let answer = with_token(&args, |args, _| panic!("no command, not {args:?}"));
+    assert_eq!(
+        answer.expect_err("refused"),
+        "az rest has no token for https://example/"
+    );
 }
 
 #[test]

@@ -34,6 +34,17 @@ fi
 mkdir "$work/source" "$work/results"
 "#;
 
+/// The part of a script that prints the results. Without them, the script prints the end of its log.
+pub(super) const PRINT: &str = r#"if ! [ -e "$work/results/results.json" ]; then
+  echo "The program wrote no results."
+  exit 1
+fi
+trap - EXIT
+printf 'Results: ' >&3
+cat "$work/results/results.json" >&3
+echo >&3
+"#;
+
 /// Creates the machine, its identities, and a vault that only its system-assigned identity can use.
 /// Returns the settings with which a program checks the identities. `private` and `made` hold what
 /// the run must keep out of errors and delete, also when this fails.
@@ -50,16 +61,7 @@ pub(super) fn create(
     keep_id_private(private, &user_client)?;
     create_network(az, names)?;
     let system_object = create_machine(az, names)?;
-    keep_id_private(private, &system_object)?;
-    let url = format!("{GRAPH}/servicePrincipals/{system_object}?$select=appId");
-    // Microsoft Graph can take a while to show a new service principal.
-    let system_client = retry(
-        az,
-        &[
-            "rest", "--method", "get", "--url", &url, "--query", "appId", "--output", "tsv",
-        ],
-    )?;
-    keep_id_private(private, &system_client)?;
+    let system_client = client_of(az, private, &system_object)?;
     let endpoint = create_vault(az, names, &system_object, made)?;
     Ok(vec![
         ("MANAGED_IDENTITY_AZURE_TENANT", tenant),
@@ -78,6 +80,26 @@ fn keep_id_private(private: &mut entra::Made, id: &str) -> Result<(), &'static s
     }
     private.keep_private(id, "<identity>");
     Ok(())
+}
+
+/// Returns the client ID of a system-assigned identity, whose service principal is `object`, and
+/// keeps both IDs out of errors.
+pub(super) fn client_of(
+    az: &mut impl FnMut(&[&str]) -> Result<String, String>,
+    private: &mut entra::Made,
+    object: &str,
+) -> Result<String, Box<dyn Error>> {
+    keep_id_private(private, object)?;
+    let url = format!("{GRAPH}/servicePrincipals/{object}?$select=appId");
+    // Microsoft Graph can take a while to show a new service principal.
+    let client = retry(
+        az,
+        &[
+            "rest", "--method", "get", "--url", &url, "--query", "appId", "--output", "tsv",
+        ],
+    )?;
+    keep_id_private(private, &client)?;
+    Ok(client)
 }
 
 /// Creates a user-assigned identity, and returns its service principal's ID and its client ID.
@@ -246,11 +268,11 @@ pub(super) fn test(
 }
 
 /// The results in what a script printed.
-fn results(printed: &str) -> Result<Results, Box<dyn Error>> {
+pub(super) fn results(printed: &str) -> Result<Results, Box<dyn Error>> {
     let results = printed
         .lines()
         .find_map(|line| line.strip_prefix(RESULTS))
-        .ok_or_else(|| format!("the test program failed on the virtual machine: {printed}"))?;
+        .ok_or_else(|| format!("the test program failed in Azure: {printed}"))?;
     Ok(serde_json::from_str(results)?)
 }
 
@@ -261,24 +283,49 @@ fn script(
     program: Program,
     settings: &[Setting],
 ) -> Result<String, Box<dyn Error>> {
-    let (folder, build) = match program {
-        Program::Dotnet { folder, .. } => (
-            folder,
+    let mut script = START.to_owned();
+    script.push_str(&files(source, program)?);
+    write!(
+        script,
+        "podman run --rm --init --network host --timeout {TIME_LIMIT} --volume \
+         \"$work/source:/source:ro\" --volume \"$work/results:/results\""
+    )?;
+    for (name, value) in settings {
+        write!(script, " --env {}", quote(&format!("{name}={value}")))?;
+    }
+    let command = quote(&command(program)?);
+    writeln!(script, " {} bash -euc {command}", quote(image))?;
+    script.push_str(PRINT);
+    Ok(script)
+}
+
+/// The command that builds the program from `/source` and runs it.
+pub(super) fn command(program: Program) -> Result<String, &'static str> {
+    let build = match program {
+        Program::Dotnet { .. } => {
             "cp -r /source /build && cd /build && dotnet restore --locked-mode && dotnet publish \
              --no-restore -c Release -o /acceptance"
-                .to_owned(),
-        ),
-        Program::Python { folder, .. } => (
-            folder,
-            format!("cp -r /source /acceptance && {PYTHON_PACKAGES}"),
-        ),
-        Program::Node(_) => return Err("no Node program runs on a virtual machine".into()),
+                .to_owned()
+        }
+        Program::Python { .. } => format!("cp -r /source /acceptance && {PYTHON_PACKAGES}"),
+        Program::Node(_) => return Err("no Node program runs in Azure"),
     };
-    let mut script = START.to_owned();
+    let (start, file) = program.command();
+    Ok(format!(
+        "{build} && {start} /acceptance/{file} --results /results/results.json"
+    ))
+}
+
+/// The part of a script that writes the program's files to `$work/source`.
+pub(super) fn files(source: &Path, program: Program) -> Result<String, Box<dyn Error>> {
+    let (Program::Dotnet { folder, .. } | Program::Python { folder, .. }) = program else {
+        return Err("no Node program runs in Azure".into());
+    };
+    let mut script = String::new();
     let mut files = fs::read_dir(source.join(folder))?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<Result<Vec<_>, _>>()?;
-    // The build on this machine leaves its folders next to the program's files.
+    // The build on this machine adds folders next to the program's files.
     files.retain(|file| file.is_file());
     files.sort();
     for file in files {
@@ -299,26 +346,11 @@ fn script(
             quote(name)
         )?;
     }
-    let (start, file) = program.command();
-    write!(
-        script,
-        "podman run --rm --init --network host --timeout {TIME_LIMIT} --volume \
-         \"$work/source:/source:ro\" --volume \"$work/results:/results\""
-    )?;
-    for (name, value) in settings {
-        write!(script, " --env {}", quote(&format!("{name}={value}")))?;
-    }
-    let command = format!("{build} && {start} /acceptance/{file} --results /results/results.json");
-    writeln!(script, " {} bash -euc {}", quote(image), quote(&command))?;
-    writeln!(script, "trap - EXIT")?;
-    writeln!(script, "printf '{RESULTS}' >&3")?;
-    writeln!(script, "cat \"$work/results/results.json\" >&3")?;
-    writeln!(script, "echo >&3")?;
     Ok(script)
 }
 
 /// Quotes a word for a shell.
-fn quote(word: &str) -> String {
+pub(super) fn quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', r"'\''"))
 }
 

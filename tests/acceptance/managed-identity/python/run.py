@@ -32,6 +32,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -193,6 +194,9 @@ class Host:
         check(entries, f"the request log has a managed identity request at {path}")
         return entries[-1]
 
+    def check_refused_by_header(self, entry):
+        check(entry["answeredBy"] == "identity-header", "the header check answered")
+
     def check_keys_address(self, address):
         check(address.startswith(("http://localhost:", "http://127.0.0.1:")), "the signing keys are published on loopback")
 
@@ -310,7 +314,7 @@ def test_python_app_service_system_assigned():
     result = run_child("app-service", "system", KEY_VAULT + "/.default", header=host.header)
     check(result["ok"], f"the credential returned a token ({result['error']})")
     host.validate(result["token"], host.system_object, host.system_client, KEY_VAULT)
-    entry = host.last_entry("/MSI/token")
+    entry = host.last_entry(urllib.parse.urlsplit(APP_SERVICE_ENDPOINT).path)
     check(entry["method"] == "GET", "the App Service request method is GET")
     check(entry["status"] == 200, "the App Service endpoint answered 200")
     check("api-version=2019-08-01" in entry["query"], "the request names api-version 2019-08-01")
@@ -318,17 +322,15 @@ def test_python_app_service_system_assigned():
 
 def test_python_app_service_wrong_header():
     """A request whose X-IDENTITY-HEADER isn't the host's IDENTITY_HEADER gets no token; the same
-    credential with the host's value then gets one. msal 1.40.0 reads the refusal's JSON body, finds
-    no access_token and returns an error, which azure-identity 1.27.1 raises as
-    CredentialUnavailableError."""
+    credential with the host's value then gets one. App Service answers 403 with an empty body, which
+    msal 1.40.0 reads as JSON, and azure-identity 1.27.1 lets the JSONDecodeError through."""
     host = Host("test_python_app_service_wrong_header", user_assigned=False)
     wrong = run_child("app-service", "system", KEY_VAULT + "/.default", header=host.header + "-wrong")
     check(not wrong["ok"], "the credential returned no token")
-    check(wrong["error"] == "CredentialUnavailableError",
-          f"the credential raised CredentialUnavailableError, not {wrong['error']}")
-    refused = host.last_entry("/MSI/token")
-    check(400 <= refused["status"] < 500, "the endpoint answered a 4xx status")
-    check(refused["answeredBy"] == "identity-header", "the header check answered")
+    check(wrong["error"] == "JSONDecodeError", f"the credential raised JSONDecodeError, not {wrong['error']}")
+    refused = host.last_entry(urllib.parse.urlsplit(APP_SERVICE_ENDPOINT).path)
+    check(refused["status"] == 403, f"the endpoint answered 403, not {refused['status']}")
+    host.check_refused_by_header(refused)
     right = run_child("app-service", "system", KEY_VAULT + "/.default", header=host.header)
     check(right["ok"], f"the same request with the host's IDENTITY_HEADER returned a token ({right['error']})")
     host.validate(right["token"], host.system_object, host.system_client, KEY_VAULT)

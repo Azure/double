@@ -1,7 +1,7 @@
-"""Runs the cases of run.py on an Azure virtual machine. Only the setup differs.
+"""Runs the cases of run.py on an Azure virtual machine or in an App Service app. Only the setup differs.
 
-`cargo xtask acceptance-suite managed-identity --azure` creates the virtual machine and its
-identities, starts this on it, and deletes everything afterward.
+`cargo xtask acceptance-suite managed-identity --azure` creates the virtual machine, the
+app, and their identities, starts this on both, and deletes everything afterward.
 """
 
 import argparse
@@ -19,12 +19,16 @@ from urllib.parse import urlsplit
 import run
 
 LOGIN = "https://login.microsoftonline.com"
-RUNS = {
+MACHINE_RUNS = {
     "python-imds-system-assigned": "test_python_imds_system_assigned",
     "python-imds-user-assigned-client-id": "test_python_imds_user_assigned_client_id",
 }
-APP_SERVICE = "The case needs an App Service app, and the Azure run has a virtual machine."
-SKIPS = {"python-app-service-system-assigned": APP_SERVICE, "python-app-service-wrong-header": APP_SERVICE}
+APP_RUNS = {
+    "python-app-service-system-assigned": "test_python_app_service_system_assigned",
+    "python-app-service-wrong-header": "test_python_app_service_wrong_header",
+}
+# App Service sets this in an app that has an identity, and a virtual machine has no such setting.
+ENDPOINT = os.environ.get("IDENTITY_ENDPOINT")
 
 
 def setting(name):
@@ -44,13 +48,18 @@ class AzureHost(run.Host):
         self.authority = LOGIN
         self.instant = datetime.now(timezone.utc)
         self.tenant = setting("TENANT")
-        self.system_object, self.system_client = setting("SYSTEM_OBJECT"), setting("SYSTEM_CLIENT")
+        self.header = os.environ.get("IDENTITY_HEADER")
+        system = "APP" if ENDPOINT else "SYSTEM"
+        self.system_object, self.system_client = setting(f"{system}_OBJECT"), setting(f"{system}_CLIENT")
         self.user_object, self.user_client = setting("USER_OBJECT"), setting("USER_CLIENT")
 
     def last_entry(self, path):
         entries = [entry for entry in self.requests if entry["path"] == path]
         run.check(entries, f"the client sent a request to {path}")
         return entries[-1]
+
+    def check_refused_by_header(self, entry):
+        """Only Azure Double's request log says what answered."""
 
     def check_keys_address(self, address):
         run.check(address.startswith(LOGIN + "/"), "the authority publishes the signing keys")
@@ -117,14 +126,15 @@ def run_case(identifier, method):
 def report():
     run.Host, run.PROGRAM = AzureHost, Path(__file__).resolve()
     run.run_child = recording(run.run_child)
+    if ENDPOINT:
+        run.APP_SERVICE_ENDPOINT = ENDPOINT
     # Azure's time, from the metadata that validating a token also reads.
     _, headers, _ = run.call("GET", f"{LOGIN}/{setting('TENANT')}/.well-known/openid-configuration")
     return {
         "started": parsedate_to_datetime(headers["Date"]).isoformat(),
         "versions": {name: version(name) for name in ["azure-identity", "msal"]},
-        "cases": [run_case(identifier, method) for identifier, method in RUNS.items()]
-        + [{"id": identifier, "outcome": "skipped", "detail": reason, "tests": [], "responses": []}
-           for identifier, reason in SKIPS.items()],
+        "cases": [run_case(identifier, method)
+                  for identifier, method in (APP_RUNS if ENDPOINT else MACHINE_RUNS).items()],
     }
 
 
