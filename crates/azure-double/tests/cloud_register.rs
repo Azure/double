@@ -4,7 +4,9 @@
 //! it was before. Register reads the endpoints from the running instance, so the test runs it on
 //! ports other than the defaults, and register refuses, changing nothing, when no instance runs.
 //! Each command also changes nothing when its record can't be read or written, register refuses
-//! a second cloud, and unregister leaves what register didn't add.
+//! a second cloud, and unregister leaves what register didn't add. When a client fails, the error
+//! gives the client's message, and the undo it prints, or a second unregister, puts each client
+//! back as it was.
 //! It also shows that the settings `azure-double cloud settings --output json` prints are all
 //! each released client needs to sign in and read the subscription.
 //!
@@ -618,7 +620,18 @@ fn the_undo_unregister_prints_registers_the_cloud_again() {
 /// Runs `azure-double` with `args` and checks that it fails and that its message holds each of
 /// `expected`.
 fn assert_refused(homes: &Homes, args: &[&str], expected: &[&str]) {
-    let refused = homes.run(BIN, args, &[]);
+    assert_failed(&homes.run(BIN, args, &[]), args, expected);
+}
+
+/// The same as [`assert_refused`], with `path` as the `PATH` that `azure-double` finds the
+/// clients on.
+fn assert_refused_on(homes: &Homes, path: &str, args: &[&str], expected: &[&str]) {
+    assert_failed(&homes.run(BIN, args, &[("PATH", path)]), args, expected);
+}
+
+/// Checks that `refused`, a run with `args`, failed and that its message holds each of
+/// `expected`.
+fn assert_failed(refused: &Output, args: &[&str], expected: &[&str]) {
     let message = text(&refused.stderr);
     assert_eq!(refused.status.code(), Some(1), "{args:?}: {message}");
     for part in expected {
@@ -830,9 +843,9 @@ fn a_record_that_cannot_be_read_or_written_stops_each_command_before_it_changes_
     );
 }
 
-/// Runs `program` through a stand-in that records the arguments and environment of each run in
-/// `log`, then runs the program itself.
-fn stand_in(directory: &Path, program: &str, log: &Path) {
+/// Writes a stand-in for `program` in `directory`, which runs the shell script `first`, then the
+/// program itself unless `first` exits. `first` can run the program as `"$real"`.
+fn stand_in(directory: &Path, program: &str, first: &str) {
     let real = Command::new("sh")
         .args(["-c", &format!("command -v {program}")])
         .output()
@@ -840,16 +853,29 @@ fn stand_in(directory: &Path, program: &str, log: &Path) {
     let real = text(&real.stdout);
     let real = real.trim();
     assert!(!real.is_empty(), "{program} is on PATH");
-    let script = directory.join(program);
     executable::write_executable(
-        &script,
-        &format!(
-            "#!/bin/sh\n{{ printf 'program={program}\\n'; printf 'arg=%s\\n' \"$@\"; env; \
-             printf -- '---\\n'; }} >> '{}'\nexec '{real}' \"$@\"\n",
-            log.display()
-        ),
+        &directory.join(program),
+        &format!("#!/bin/sh\nreal='{real}'\n{first}\nexec \"$real\" \"$@\"\n"),
     );
 }
+
+/// The test's `PATH` with `directory` first.
+fn path_with(directory: &Path) -> String {
+    let path = Command::new("sh")
+        .args(["-c", "printf %s \"$PATH\""])
+        .output()
+        .expect("sh runs");
+    format!("{}:{}", directory.display(), text(&path.stdout))
+}
+
+/// A script for [`stand_in`] that runs `action` when the program's arguments hold `command`. The
+/// program itself runs afterward unless `action` exits.
+fn when(command: &str, action: &str) -> String {
+    format!("case \"$*\" in *'{command}'*) {action} ;; esac")
+}
+
+/// What a stand-in does in place of a command that fails.
+const FAIL: &str = "echo 'the stand-in failed' >&2; exit 3";
 
 #[test]
 fn every_client_register_and_unregister_run_gets_the_telemetry_opt_outs() {
@@ -858,13 +884,17 @@ fn every_client_register_and_unregister_run_gets_the_telemetry_opt_outs() {
     fs::create_dir_all(&stand_ins).expect("the stand-in directory is created");
     let log = directory("cloud-register-opt-outs").join("runs.log");
     for program in ["az", "pwsh"] {
-        stand_in(&stand_ins, program, &log);
+        stand_in(
+            &stand_ins,
+            program,
+            &format!(
+                "{{ printf 'program={program}\\n'; printf 'arg=%s\\n' \"$@\"; env; \
+                 printf -- '---\\n'; }} >> '{}'",
+                log.display()
+            ),
+        );
     }
-    let path = Command::new("sh")
-        .args(["-c", "printf %s \"$PATH\""])
-        .output()
-        .expect("sh runs");
-    let path = format!("{}:{}", stand_ins.display(), text(&path.stdout));
+    let path = path_with(&stand_ins);
     let instance = homes.start();
 
     for args in [
@@ -909,6 +939,174 @@ fn every_client_register_and_unregister_run_gets_the_telemetry_opt_outs() {
             );
         }
     }
+}
+
+#[test]
+fn the_undo_a_failed_register_prints_leaves_each_client_as_it_was() {
+    let homes = Homes::new(&directory("cloud-register-client-fails"));
+    let stand_ins = homes.home.join("bin");
+    fs::create_dir(&stand_ins).expect("the stand-in directory is created");
+    let path = path_with(&stand_ins);
+    let clouds_before = homes.azure_cli_clouds();
+    let environments_before = homes.azure_powershell_environments();
+    let instance = homes.start();
+    let add_then_fail = format!("\"$real\" \"$@\" >/dev/null 2>&1; {FAIL}");
+
+    for (command, clouds_left, add, environment_added) in [
+        ("cloud register", clouds_before.clone(), FAIL, false),
+        // Each client has the cloud, though the Azure CLI doesn't have it selected.
+        (
+            "cloud set",
+            format!("{}\nAzureDouble\tFalse\n", clouds_before.trim_end()),
+            add_then_fail.as_str(),
+            true,
+        ),
+    ] {
+        stand_in(&stand_ins, "az", &when(command, FAIL));
+        stand_in(&stand_ins, "pwsh", &when("Add-AzEnvironment", add));
+        assert_refused_on(
+            &homes,
+            &path,
+            &register(instance.endpoint("portal")),
+            &[
+                &format!("az {command} --name AzureDouble"),
+                "failed (exit status: 3):\nthe stand-in failed\nTo remove what register changed, \
+                 run 'azure-double cloud unregister --client azure-cli'.",
+                "Azure PowerShell failed (exit status: 3):\nthe stand-in failed\nTo remove what \
+                 register changed, run 'azure-double cloud unregister --client \
+                 azure-powershell'.",
+            ],
+        );
+        assert_eq!(homes.azure_cli_clouds(), clouds_left, "{command}");
+        let environments_left = homes.azure_powershell_environments();
+        assert_eq!(
+            environments_left
+                .split(',')
+                .any(|name| name == "AzureDouble"),
+            environment_added,
+            "{command}: {environments_left}"
+        );
+
+        for client in ["azure-cli", "azure-powershell"] {
+            homes.azure_double(&["cloud", "unregister", "--client", client]);
+        }
+        assert_eq!(homes.azure_cli_clouds(), clouds_before, "{command}");
+        assert_eq!(
+            homes.azure_powershell_environments(),
+            environments_before,
+            "{command}"
+        );
+        assert!(!homes.record().exists(), "{command}");
+    }
+}
+
+#[test]
+fn unregister_finishes_when_it_runs_again_after_a_client_fails() {
+    let homes = Homes::new(&directory("cloud-unregister-client-fails"));
+    let stand_ins = homes.home.join("bin");
+    fs::create_dir(&stand_ins).expect("the stand-in directory is created");
+    let path = path_with(&stand_ins);
+    // Not the cloud unregister selects when it knows no earlier one.
+    homes.checked("az", &["cloud", "set", "--name", "AzureChinaCloud"], &[]);
+    let clouds_before = homes.azure_cli_clouds();
+    let environments_before = homes.azure_powershell_environments();
+    let instance = homes.start();
+    stand_in(&stand_ins, "pwsh", &when("Remove-AzEnvironment", FAIL));
+
+    for (command, failed, cloud_left) in [
+        (
+            "cloud set",
+            "az cloud set --name AzureChinaCloud",
+            "AzureDouble\tTrue",
+        ),
+        (
+            "cloud unregister",
+            "az cloud unregister --name AzureDouble",
+            "AzureDouble\tFalse",
+        ),
+    ] {
+        homes.azure_double(&register(instance.endpoint("portal")));
+        let environments_registered = homes.azure_powershell_environments();
+        stand_in(&stand_ins, "az", &when(command, FAIL));
+        assert_refused_on(
+            &homes,
+            &path,
+            &["cloud", "unregister"],
+            &[
+                &format!("{failed} failed (exit status: 3):\nthe stand-in failed"),
+                "Azure PowerShell failed (exit status: 3):\nthe stand-in failed",
+            ],
+        );
+        assert!(homes.azure_cli_clouds().contains(cloud_left), "{command}");
+        assert_eq!(
+            homes.azure_powershell_environments(),
+            environments_registered,
+            "{command}"
+        );
+
+        homes.azure_double(&["cloud", "unregister"]);
+        assert_eq!(homes.azure_cli_clouds(), clouds_before, "{command}");
+        assert_eq!(
+            homes.azure_powershell_environments(),
+            environments_before,
+            "{command}"
+        );
+        assert!(!homes.record().exists(), "{command}");
+    }
+}
+
+#[test]
+fn azure_cli_clouds_that_cannot_be_read_stop_each_command_before_it_changes_the_azure_cli() {
+    let homes = Homes::new(&directory("cloud-register-unreadable-client"));
+    let stand_ins = homes.home.join("bin");
+    fs::create_dir(&stand_ins).expect("the stand-in directory is created");
+    let instance = homes.start();
+    let mut args = register(instance.endpoint("portal"));
+    args.extend(["--client", "azure-cli"]);
+
+    let clouds_before = homes.azure_cli_clouds();
+    assert_unreadable_clouds(&homes, &stand_ins, &args);
+    assert_eq!(homes.azure_cli_clouds(), clouds_before);
+    assert!(!homes.record().exists(), "register records nothing");
+
+    homes.azure_double(&args);
+    let clouds_registered = homes.azure_cli_clouds();
+    let record = fs::read(homes.record()).expect("register writes the record");
+    assert_unreadable_clouds(
+        &homes,
+        &stand_ins,
+        &["cloud", "unregister", "--client", "azure-cli"],
+    );
+    assert_eq!(homes.azure_cli_clouds(), clouds_registered);
+    assert_eq!(
+        fs::read(homes.record()).expect("unregister keeps the record"),
+        record
+    );
+}
+
+/// Runs `azure-double` with `args` when `az cloud list` prints no list, when it fails, and when
+/// `az` can't run, and checks that each run fails and says why. `stand_ins` holds the `az` that
+/// each run finds.
+fn assert_unreadable_clouds(homes: &Homes, stand_ins: &Path, args: &[&str]) {
+    for (action, expected) in [
+        (
+            "echo '{}'; exit 0",
+            "az cloud list printed something other than a list:\n{}",
+        ),
+        (
+            FAIL,
+            "az cloud list --output json failed (exit status: 3):\nthe stand-in failed",
+        ),
+    ] {
+        stand_in(stand_ins, "az", &when("cloud list", action));
+        assert_refused_on(homes, &path_with(stand_ins), args, &[expected]);
+    }
+    // With only this directory on the path, the one `az` is a file that can't run.
+    let az = stand_ins.join("az");
+    fs::set_permissions(&az, fs::Permissions::from_mode(0o600)).expect("mode 0600");
+    let path = stand_ins.display().to_string();
+    assert_refused_on(homes, &path, args, &["Could not run az: "]);
+    fs::remove_file(&az).expect("the stand-in is removable");
 }
 
 #[test]
