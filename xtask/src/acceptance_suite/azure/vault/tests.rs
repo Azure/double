@@ -1,11 +1,15 @@
+use super::super::entra::{ATTEMPTS, SEARCHES};
 use super::super::{Fixture, Names, Setting, with_group};
-use super::{ATTEMPTS, SEARCHES};
 
 const GROUP: &str = "azure-double-acceptance-00000000000000ab";
 const VAULT: &str = "double00000000000000ab";
 const TAG: &str = "acceptance-run=00000000000000cd";
 /// The tag of another run, whose objects have the same name.
 const OTHER: &str = "acceptance-run=00000000000000ce";
+/// An object whose creation failed on this side.
+const FOUND_ID: &str = "00000000-0000-0000-0000-000000000003";
+/// An object of someone else.
+const OTHER_ID: &str = "00000000-0000-0000-0000-000000000004";
 
 /// The text by which a test recognizes a command, without the subscription.
 fn text(args: &[&str]) -> String {
@@ -24,11 +28,11 @@ fn working(command: &str) -> String {
         ("account show", "subscription-id tenant-id"),
         (
             "rest --method post --url https://graph.microsoft.com/v1.0/applications",
-            "app-id client-id the-secret",
+            "00000000-0000-0000-0000-000000000002 client-id the-secret",
         ),
         (
             "rest --method post --url https://graph.microsoft.com/v1.0/servicePrincipals",
-            "principal-id",
+            "00000000-0000-0000-0000-000000000001",
         ),
         (
             "keyvault create",
@@ -76,10 +80,10 @@ fn deletions(commands: &[String]) -> Vec<&str> {
 
 const EVERY_DELETION: [&str; 6] = [
     "group",
-    "servicePrincipals/principal-id",
-    "directory/deletedItems/principal-id",
-    "applications/app-id",
-    "directory/deletedItems/app-id",
+    "servicePrincipals/00000000-0000-0000-0000-000000000001",
+    "directory/deletedItems/00000000-0000-0000-0000-000000000001",
+    "applications/00000000-0000-0000-0000-000000000002",
+    "directory/deletedItems/00000000-0000-0000-0000-000000000002",
     "vault",
 ];
 
@@ -117,7 +121,7 @@ fn the_application_gets_one_role_on_the_vault() {
         roles,
         [
             "role assignment create --role Key Vault Secrets Officer --assignee-object-id \
-          principal-id --assignee-principal-type ServicePrincipal --scope \
+          00000000-0000-0000-0000-000000000001 --assignee-principal-type ServicePrincipal --scope \
           /subscriptions/subscription-id/vault --output none"
         ]
     );
@@ -167,11 +171,11 @@ fn objects_whose_creation_failed_are_found_by_name() {
             }
             if command.starts_with("rest --method get") {
                 assert!(
-                    command.contains(&format!("?$filter=displayName eq '{GROUP}'")),
+                    command.contains(&format!("?$filter=startswith(displayName,'{GROUP}')")),
                     "{command}"
                 );
                 let application = command.contains("/applications?");
-                let found = format!("found-id another-tag {TAG}");
+                let found = format!("{FOUND_ID} another-tag {TAG}");
                 return Ok(if application { found } else { String::new() });
             }
             Ok(working(command))
@@ -183,20 +187,26 @@ fn objects_whose_creation_failed_are_found_by_name() {
         deletions(&commands),
         [
             "group",
-            "applications/found-id",
-            "directory/deletedItems/found-id"
+            &format!("applications/{FOUND_ID}"),
+            &format!("directory/deletedItems/{FOUND_ID}")
         ]
+    );
+    assert!(
+        commands
+            .iter()
+            .all(|command| !command.starts_with("keyvault")),
+        "{commands:?}"
     );
 }
 
 /// Only the tag shows that the run created an object, because a name doesn't.
 #[test]
 fn objects_without_the_run_s_tag_are_left_alone() {
-    let other = format!("other-id {OTHER}");
+    let other = format!("{OTHER_ID} {OTHER}");
     for (found, deleted) in [
-        ("other-id".to_owned(), None),
+        (OTHER_ID.to_owned(), None),
         (other.clone(), None),
-        (format!("{other}\nfound-id {TAG}"), Some("found-id")),
+        (format!("{other}\n{FOUND_ID} {TAG}"), Some(FOUND_ID)),
     ] {
         let (result, commands) = run(
             |command| {
@@ -355,7 +365,7 @@ fn a_request_for_a_new_object_is_repeated() {
 fn a_service_principal_that_stays_does_not_keep_the_application() {
     let (result, commands) = run(
         |command| {
-            if command.contains("/servicePrincipals/principal-id") {
+            if command.contains("/servicePrincipals/00000000-0000-0000-0000-000000000001") {
                 return Err("not deleted".to_owned());
             }
             Ok(working(command))
