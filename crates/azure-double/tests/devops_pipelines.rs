@@ -4,6 +4,9 @@
 use serde_json::{Value, json};
 
 use crate::devops_agents::{Organization, PAT};
+use crate::support::instance::Instance;
+
+const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 
 /// Creates the project `Merge` through the Projects REST API and returns its ID.
 pub(crate) fn project(organization: &Organization) -> String {
@@ -99,6 +102,23 @@ fn a_registered_pipeline_is_readable_and_its_name_unique() {
         &organization,
         &create_args("missing"),
         "No project with ID missing",
+    );
+}
+
+/// Only the Azure DevOps listener creates projects, so the refusal says to start it rather than to
+/// create the project.
+#[test]
+fn a_pipeline_without_the_devops_listener_says_how_to_start_it() {
+    let instance = Instance::start(BIN, &[]);
+    let output = instance.run(&create_args("missing"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert!(
+        stderr.contains(
+            "InvalidInput: Start Azure Double with --devops-port before creating a pipeline."
+        ),
+        "{stderr}"
     );
 }
 
