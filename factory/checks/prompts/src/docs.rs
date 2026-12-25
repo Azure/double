@@ -24,6 +24,10 @@ use std::{
 pub(crate) const START: &str = "<!-- coverage-matrix:start -->\n";
 /// The line after the generated coverage matrix in a service page.
 pub(crate) const END: &str = "<!-- coverage-matrix:end -->";
+/// The comment before the generated coverage table in the services page.
+const COUNTS_START: &str = "<!-- coverage:start -->";
+/// The comment after the generated coverage table in the services page.
+const COUNTS_END: &str = "<!-- coverage:end -->";
 
 /// The inputs the step and the matrix read, in the order `--coverage-matrix` names them.
 pub(crate) const INPUTS: [&str; 5] = [
@@ -596,13 +600,23 @@ pub(crate) fn check<'v>(
         defects.extend(crate::operations::page(root, &page, place, lint));
     }
     let services = read(root, "docs/services.md").unwrap_or_default();
-    if !links(&services)
+    if !links(&without_counts(&services))
         .iter()
         .any(|link| resolve("docs", &link.target).as_deref() == Some(doc))
     {
         defects.push(defect("services-unlinked", doc));
     }
     defects
+}
+
+/// The services page without the coverage table that `cargo xtask coverage` writes, whose rows
+/// link every pinned service's page whether or not the catalog has a row for the service.
+fn without_counts(services: &str) -> String {
+    let Some((before, rest)) = services.split_once(COUNTS_START) else {
+        return services.to_owned();
+    };
+    let after = rest.split_once(COUNTS_END).map_or("", |(_, after)| after);
+    format!("{before}{after}")
 }
 
 /// The page's matrix is the generated one, its hash is recorded, and each scenario and

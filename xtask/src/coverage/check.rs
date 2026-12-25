@@ -156,8 +156,8 @@ fn snapshot_findings(pins: &[Pin], specs: &[Spec]) -> Vec<String> {
     findings
 }
 
-/// The finding when the pinned specification doesn't define the route's operation, or defines it
-/// with another method or path.
+/// The finding when the pinned specification doesn't define the route's operation, defines it in
+/// more than one file, or defines it with another method or path.
 fn against_spec(pin: &Pin, spec: &Spec, route: &NamedRoute) -> Option<String> {
     let at = format!("{}:{}", route.file, route.line);
     let Some(operation) = spec
@@ -173,6 +173,20 @@ fn against_spec(pin: &Pin, spec: &Spec, route: &NamedRoute) -> Option<String> {
             &pin.commit[..7]
         ));
     };
+    // The counts are for each file, and an ID alone doesn't say which file's operation it is.
+    let files: Vec<String> = spec
+        .operations
+        .iter()
+        .filter(|other| other.id == operation.id)
+        .map(|other| format!("`{}`", other.file))
+        .collect();
+    if files.len() > 1 {
+        return Some(format!(
+            "{at} names the operation {}, which the pinned files {} all define, so the check can't tell which one the route answers. Set `operation: None`.",
+            route.operation,
+            files.join(" and ")
+        ));
+    }
     let (Some(method), Some(path)) = (&route.method, &route.path) else {
         return Some(format!(
             "{at} names the operation {}, but its method and path aren't written as `Method::<NAME>` and a string, so the check can't compare them with the specification.",
@@ -299,6 +313,7 @@ mod tests {
     fn pin(short: &str) -> Pin {
         Pin {
             short: short.to_owned(),
+            service: short.to_owned(),
             name: format!("{short} spec"),
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "2022-12-01".to_owned(),
@@ -822,6 +837,37 @@ services:
             [
                 "crates/arm/src/lib.rs:3 names the operation Tenants_Get, which arm spec 2022-12-01 at 0123456 doesn't define. Use an operationId from the pinned files.",
                 "crates/graph/src/lib.rs:3 names the operation Groups_List, but no service with a spec pin in docs/services/services.yaml contains the file. Pin the service's specification or set `operation: None`.",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_operation_that_two_pinned_files_define_fails() {
+        let blobs = "specification/stable/2022-12-01/blob.json";
+        let mut pin = pin("arm");
+        pin.files.push(blobs.to_owned());
+        let mut spec = subscriptions();
+        spec.files.push(blobs.to_owned());
+        spec.operations.push(operation("Subscriptions_List", blobs));
+        let routes = [
+            route(
+                "Subscriptions_List",
+                "GET",
+                "/subscriptions",
+                "crates/arm/src/lib.rs",
+            ),
+            route(
+                "Subscriptions_Get",
+                "GET",
+                "/subscriptions/{id}",
+                "crates/arm/src/lib.rs",
+            ),
+        ];
+
+        assert_eq!(
+            findings(&[pin], &[spec], &routes, &markers_for("arm", &routes)),
+            [
+                "crates/arm/src/lib.rs:3 names the operation Subscriptions_List, which the pinned files `specification/stable/2022-12-01/subscriptions.json` and `specification/stable/2022-12-01/blob.json` all define, so the check can't tell which one the route answers. Set `operation: None`."
             ]
         );
     }

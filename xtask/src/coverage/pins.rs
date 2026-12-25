@@ -7,6 +7,8 @@ use yaml_rust2::Yaml;
 pub(crate) struct Pin {
     /// The service's short name, which also names its folder under `docs/services/`.
     pub(crate) short: String,
+    /// The service's name in the registry, such as `Azure Key Vault`.
+    pub(crate) service: String,
     /// The specification's name in the findings and on the page, such as `Key Vault secrets`.
     pub(crate) name: String,
     /// The full commit of Azure/azure-rest-api-specs that the pin reads.
@@ -67,6 +69,7 @@ pub(crate) fn read(registry: &str) -> Result<Vec<Pin>, String> {
             owns.push(format!("crates/{name}/**"));
         }
         pins.push(Pin {
+            service: text(service, "name", &short)?,
             name: field("name")?,
             api_version: field("api_version")?,
             optional_version: list(spec, "optional_version", &short)?,
@@ -164,6 +167,7 @@ services:
 
         assert_eq!(pins.len(), 1);
         assert_eq!(pins[0].short, "vault");
+        assert_eq!(pins[0].service, "Vault");
         assert_eq!(pins[0].name, "Vault secrets");
         assert_eq!(pins[0].api_version, "7.5");
         assert_eq!(

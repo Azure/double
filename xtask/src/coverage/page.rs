@@ -1,17 +1,21 @@
-//! Writes the operations table of a service page.
+//! Writes the operations table of a service page and the coverage table of every pinned service.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use super::pins::Pin;
-use super::snapshot::{Spec, file_version, newer};
+use super::snapshot::{Spec, api_title, file_version, newer};
 use super::sources::Marker;
 
 /// The comment before the generated table.
 pub(crate) const START: &str = "<!-- operations:start -->";
 /// The comment after the generated table.
 pub(crate) const END: &str = "<!-- operations:end -->";
+/// The comment before the generated coverage table.
+pub(crate) const COVERAGE_START: &str = "<!-- coverage:start -->";
+/// The comment after the generated coverage table.
+pub(crate) const COVERAGE_END: &str = "<!-- coverage:end -->";
 /// The specs repository on GitHub.
 const SPECS: &str = "https://github.com/Azure/azure-rest-api-specs";
 /// The path from a service page to the workspace root.
@@ -22,19 +26,7 @@ const ROOT: &str = "../../../";
 /// test markers. When the pinned files carry more than one API version, the sentence counts
 /// each file's operations at its own version and names the surface that serves them.
 pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[Marker]) -> String {
-    let counted = |file: Option<&str>| {
-        let operations: Vec<_> = spec
-            .operations
-            .iter()
-            .filter(|operation| file.is_none_or(|file| operation.file == file))
-            .collect();
-        let implemented = operations
-            .iter()
-            .filter(|operation| named.contains(operation.id.as_str()))
-            .count();
-        (implemented, operations.len())
-    };
-    let (implemented, total) = counted(None);
+    let (implemented, total) = counted(spec, named, None);
     let short = &spec.commit[..7];
     let source = format!(
         "[azure-rest-api-specs at {short}]({SPECS}/tree/{})",
@@ -50,12 +42,12 @@ pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[
             .files
             .iter()
             .map(|file| {
-                let (implemented, total) = counted(Some(file));
+                let (implemented, total) = counted(spec, named, Some(file));
                 let name = file.rsplit('/').next().unwrap_or(file);
                 let version = file_version(file).unwrap_or(&spec.api_version);
                 format!(
                     "{implemented} of {total} operations of `{name}` at {version}{}",
-                    surface(file)
+                    Surface::of(file).map_or("", Surface::phrase)
                 )
             })
             .collect();
@@ -108,14 +100,89 @@ pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[
     text
 }
 
-/// The surface that serves the operations of `file`, as a phrase that follows its version.
-fn surface(file: &str) -> &'static str {
-    if file.contains("/resource-manager/") {
-        " through the Resource Manager"
-    } else if file.contains("/data-plane/") {
-        " on the data plane"
-    } else {
-        ""
+/// How many operations of `spec` the service's routes name, and how many it has, in `file` or in
+/// every file.
+fn counted(spec: &Spec, named: &BTreeSet<&str>, file: Option<&str>) -> (usize, usize) {
+    let mut implemented = 0;
+    let mut total = 0;
+    for operation in &spec.operations {
+        if file.is_none_or(|file| operation.file == file) {
+            total += 1;
+            implemented += usize::from(named.contains(operation.id.as_str()));
+        }
+    }
+    (implemented, total)
+}
+
+/// The coverage table's rows for one pinned service: one for each specification file, with the
+/// count of that file's operations alone.
+pub(crate) fn coverage_rows(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>) -> Vec<[String; 5]> {
+    spec.files
+        .iter()
+        .map(|file| {
+            let (implemented, total) = counted(spec, named, Some(file));
+            [
+                format!("[{}](services/{}/README.md)", pin.service, pin.short),
+                format!(
+                    "[{}]({SPECS}/blob/{}/{file})",
+                    api_title(file).unwrap_or_else(|| file.clone()),
+                    spec.commit
+                ),
+                Surface::of(file).map_or("", Surface::name).to_owned(),
+                file_version(file).unwrap_or(&spec.api_version).to_owned(),
+                format!("{implemented} of {total}"),
+            ]
+        })
+        .collect()
+}
+
+/// The text between the coverage markers: the table with `rows`.
+pub(crate) fn coverage(rows: Vec<[String; 5]>) -> String {
+    crate::pages::table(
+        [
+            "Service",
+            "API",
+            "Surface",
+            "Specification version",
+            "Implemented operations",
+        ],
+        rows,
+    )
+}
+
+/// The surface that serves the operations of a specification file.
+#[derive(Clone, Copy)]
+enum Surface {
+    ResourceManager,
+    DataPlane,
+}
+
+impl Surface {
+    /// The surface of `file`, from its path, or none when the path names neither.
+    fn of(file: &str) -> Option<Self> {
+        if file.contains("/resource-manager/") {
+            Some(Self::ResourceManager)
+        } else if file.contains("/data-plane/") {
+            Some(Self::DataPlane)
+        } else {
+            None
+        }
+    }
+
+    /// The surface's name in the coverage table.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::ResourceManager => "Resource Manager",
+            Self::DataPlane => "Data plane",
+        }
+    }
+
+    /// The surface as a phrase that follows a file's version.
+    const fn phrase(self) -> &'static str {
+        match self {
+            Self::ResourceManager => " through the Resource Manager",
+            Self::DataPlane => " on the data plane",
+        }
     }
 }
 
@@ -132,6 +199,11 @@ fn joined(parts: &[String]) -> String {
 /// The page with `block` between its markers, or `None` when the page lacks either marker.
 pub(crate) fn replace(page: &str, block: &str) -> Option<String> {
     crate::pages::between(page, START, END, block)
+}
+
+/// The page with `block` between its coverage markers, or `None` when it lacks either marker.
+pub(crate) fn replace_coverage(page: &str, block: &str) -> Option<String> {
+    crate::pages::between(page, COVERAGE_START, COVERAGE_END, block)
 }
 
 #[cfg(test)]
@@ -163,6 +235,7 @@ mod tests {
     fn pin() -> Pin {
         Pin {
             short: "vault".to_owned(),
+            service: "Vault".to_owned(),
             name: "Vault secrets".to_owned(),
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "7.5".to_owned(),

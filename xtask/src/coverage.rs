@@ -8,8 +8,9 @@
 //! which the task reads from the Rust sources under each `src` folder in `crates`. A test marks
 //! each operation it sends over HTTP with a `// covers: <service> <OperationId>` comment, which the
 //! task reads from each `tests` folder in `crates`. The task writes each service page's operations
-//! table between its markers, and `--check` fails instead when a table is stale or a route, a
-//! marker, a page, or the snapshot disagrees.
+//! table between its markers, and one table that counts the implemented operations of every pinned
+//! file in `docs/services.md`. `--check` fails instead when a table is stale or a route,
+//! a marker, a page, or the snapshot disagrees.
 
 mod check;
 mod page;
@@ -25,7 +26,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use self::check::{REGISTRY, SNAPSHOT};
-use self::page::{END, START};
+use self::page::{COVERAGE_END, COVERAGE_START, END, START};
 use self::pins::Pin;
 use self::snapshot::Spec;
 use self::sources::{Marker, NamedRoute};
@@ -37,6 +38,8 @@ const USAGE: &str = "Usage: cargo xtask coverage [--check | --refresh] [<root>]"
 const SOURCES: &str = "crates";
 /// The folder that holds a folder for each service's pages.
 const PAGES: &str = "docs/services";
+/// The services page, which counts the implemented operations of every pinned specification file.
+const COVERAGE: &str = "docs/services.md";
 
 /// What the task does with the tables it renders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +87,10 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     findings.extend(missing);
     if mode == Mode::Check {
         findings.extend(stale.iter().map(|(file, _)| {
-            format!("{file} has a stale operations table. Run `cargo xtask coverage`.")
+            format!(
+                "{file} has a stale {}. Run `cargo xtask coverage`.",
+                table_in(file)
+            )
         }));
     }
     if !findings.is_empty() {
@@ -93,26 +99,38 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     let mut out = io::stdout();
     if mode == Mode::Check || stale.is_empty() {
         match pins.len() {
-            1 => writeln!(out, "The operations table of the 1 service is current.")?,
+            1 => writeln!(
+                out,
+                "The operations table of 1 service and the API coverage table are current."
+            )?,
             count => writeln!(
                 out,
-                "The operations tables of {count} services are current."
+                "The operations tables of {count} services and the API coverage table are current."
             )?,
         }
     } else {
         for (file, updated) in &stale {
             write(root, file, updated)?;
-            writeln!(out, "Wrote the operations table in {file}.")?;
+            writeln!(out, "Wrote the {} in {file}.", table_in(file))?;
         }
     }
     Ok(())
 }
 
+/// The name of the table that the task writes in `file`.
+fn table_in(file: &str) -> &'static str {
+    if file == COVERAGE {
+        "coverage table"
+    } else {
+        "operations table"
+    }
+}
+
 /// The pages whose tables changed, each with its new text, and the findings about the pages.
 type Tables = (Vec<(String, String)>, Vec<String>);
 
-/// Each pinned service page whose table differs from the rendered one, with its new text, and a
-/// finding for each page that doesn't exist or lacks the markers.
+/// Each pinned service page, and the services page, whose table differs from the rendered one, with
+/// its new text, and a finding for each page that doesn't exist or lacks the markers.
 fn tables(
     root: &Path,
     pins: &[Pin],
@@ -122,10 +140,19 @@ fn tables(
 ) -> Result<Tables, String> {
     let mut stale = Vec::new();
     let mut findings = Vec::new();
+    let mut rows = Vec::new();
+    let mut unmatched = false;
     for pin in pins {
         let Some(spec) = specs.iter().find(|spec| spec.matches(pin)) else {
+            unmatched = true;
             continue;
         };
+        let named: BTreeSet<&str> = routes
+            .iter()
+            .filter(|route| pin.contains(&route.file))
+            .map(|route| route.operation.as_str())
+            .collect();
+        rows.extend(page::coverage_rows(pin, spec, &named));
         let file = format!("{PAGES}/{}/README.md", pin.short);
         if !root.join(&file).is_file() {
             findings.push(format!(
@@ -134,11 +161,6 @@ fn tables(
             continue;
         }
         let current = read(root, &file)?;
-        let named: BTreeSet<&str> = routes
-            .iter()
-            .filter(|route| pin.contains(&route.file))
-            .map(|route| route.operation.as_str())
-            .collect();
         let own: Vec<Marker> = markers
             .iter()
             .filter(|marker| marker.service == pin.short)
@@ -151,6 +173,24 @@ fn tables(
             Some(updated) if updated != current => stale.push((file, updated)),
             Some(_) => {}
         }
+    }
+    // The check reports a pin without its snapshot entry, and the table would lack its rows.
+    if unmatched {
+        return Ok((stale, findings));
+    }
+    if !root.join(COVERAGE).is_file() {
+        findings.push(format!(
+            "{COVERAGE} doesn't exist. Create it with the `{COVERAGE_START}` and `{COVERAGE_END}` markers."
+        ));
+        return Ok((stale, findings));
+    }
+    let current = read(root, COVERAGE)?;
+    match page::replace_coverage(&current, &page::coverage(rows)) {
+        None => findings.push(format!(
+            "{COVERAGE} has no `{COVERAGE_START}` and `{COVERAGE_END}` markers. Add them where the coverage table belongs."
+        )),
+        Some(updated) if updated != current => stale.push((COVERAGE.to_owned(), updated)),
+        Some(_) => {}
     }
     Ok((stale, findings))
 }

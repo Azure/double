@@ -1252,6 +1252,18 @@ pub(crate) fn links_resolve() {
     );
     tree.check(STEP, &fixture(STEP))
         .names("write-service-docs: services-unlinked: docs/services/resource-groups/README.md");
+
+    // The generated coverage table links the page too, but it isn't the service's catalog row.
+    let table = "<!-- coverage:start -->\n| [Resource groups](services/resource-groups/README.md) |\n<!-- coverage:end -->\n";
+    let row = "- [Resource groups](services/resource-groups/README.md)\n";
+    let tree = Tree::new("docs-counted");
+    tree.edit("docs/services.md", row, table);
+    tree.check(STEP, &fixture(STEP))
+        .names("write-service-docs: services-unlinked: docs/services/resource-groups/README.md");
+
+    let tree = Tree::new("docs-counted-and-listed");
+    tree.edit("docs/services.md", row, &format!("{table}{row}"));
+    tree.check(STEP, &fixture(STEP)).passes(STEP);
 }
 
 /// The page links Microsoft's documentation for each operation in scope and names each pinned
@@ -1484,11 +1496,20 @@ pub(crate) fn operations_table_must_be_current() {
     )
     .unwrap();
     tree.check_under(Some("14"), STEP, &fixture(STEP), &[]).names(
-        "write-service-docs: operations-check: docs/services/resource-groups/README.md has a stale operations table. The check ran `cargo xtask coverage` in the build image, which left its changes under `docs/services` in the worktree; commit them.",
+        "write-service-docs: operations-check: docs/services/resource-groups/README.md has a stale operations table. The check ran `cargo xtask coverage` in the build image, which left its changes under `docs/services` and in `docs/services.md` in the worktree; commit them.",
     );
     assert_eq!(
         fs::read_to_string(work.join("docs/services/specs.json")).unwrap(),
         "[\"coverage\"]\n"
+    );
+
+    fs::write(
+        work.join("findings"),
+        "docs/services.md has a stale coverage table. Run `cargo xtask coverage`.\n",
+    )
+    .unwrap();
+    tree.check_under(Some("14"), STEP, &fixture(STEP), &[]).names(
+        "write-service-docs: operations-check: docs/services.md has a stale coverage table. The check ran `cargo xtask coverage` in the build image, which left its changes under `docs/services` and in `docs/services.md` in the worktree; commit them.",
     );
 
     fs::remove_file(work.join("findings")).unwrap();
@@ -1510,5 +1531,5 @@ pub(crate) fn operations_table_must_be_current() {
     tree.check_under(Some("14"), STEP, &fixture(STEP), &[]).names(
         "write-service-docs: operations-check: The service registry holds more than one YAML document.",
     );
-    crate::image::ran_in_image(&tree, 6, &[3]);
+    crate::image::ran_in_image(&tree, 8, &[3, 5]);
 }

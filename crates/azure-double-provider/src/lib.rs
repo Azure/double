@@ -175,8 +175,9 @@ pub struct Route {
     /// the request and answers an unsupported version itself.
     pub path: &'static str,
     /// The `operationId` in the service's REST specification that the route answers, or `None`
-    /// for a route that answers no operation of such a specification. Several routes can answer
-    /// one operation, such as a path and its trailing-slash alias.
+    /// for a route that answers no operation of such a specification or whose `operationId` more
+    /// than one of the service's pinned files define. Several routes can answer one operation,
+    /// such as a path and its trailing-slash alias.
     pub operation: Option<&'static str>,
 }
 
