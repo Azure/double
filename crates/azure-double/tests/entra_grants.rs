@@ -1,13 +1,13 @@
-//! Exercises the refusals of authorization codes and refresh tokens on the real host, where the
-//! management API changes the tenant between sign-in and redemption.
+//! Exercises the refusals of authorization codes, refresh tokens and sign-out on the real host,
+//! where the management API changes the tenant after sign-in.
 
 use crate::support::authority;
 use crate::support::tenancy;
-use authority::{Answer, no_tokens, parameter, send};
+use authority::{Answer, form, no_tokens, parameter, send};
 use serde_json::{Value, json};
-use tenancy::{CLIENT, HOME, MEMBER, Server};
+use tenancy::{CALLBACK, CLIENT, HOME, HOME_CLIENT_SP, MEMBER, REGISTRATION, Server, session};
 
-/// The endpoints that redeem a grant of the users' tenant: its own and both aliases.
+/// The endpoints that serve a user of the users' tenant: its own and both aliases.
 const ENDPOINTS: [&str; 3] = [HOME, "organizations", "common"];
 
 /// Signs the member in at the users' tenant and returns the authorization code.
@@ -71,6 +71,43 @@ fn change(server: &Server, method: &str, path: &str, body: &Value) {
     assert!(matches!(changed.status, 200 | 204), "{}", changed.body);
 }
 
+/// Puts back the resource that `shown` holds, after its deletion from `path`.
+fn restore(server: &Server, path: &str, shown: &Value) {
+    let path = format!("/api/management/tenants/{HOME}{path}");
+    let body = json!({"resource":shown["resource"]}).to_string();
+    let restored = send(&server.portal, "PUT", &path, &body, &[]);
+    assert_eq!(restored.status, 200, "{}", restored.body);
+}
+
+/// Asks to sign out at `tenant` with `cookie`, and to return to `callback` when there is one.
+fn sign_out<'a>(
+    server: &Server,
+    tenant: &str,
+    cookie: &str,
+    callback: impl Into<Option<&'a str>>,
+) -> Answer {
+    let callback = callback.into().map(|uri| ("post_logout_redirect_uri", uri));
+    let query = form(callback.as_slice());
+    let path = format!("/{tenant}/oauth2/v2.0/logout?{query}");
+    send(&server.authority, "GET", &path, "", &[("Cookie", cookie)])
+}
+
+/// Checks a refused sign-out, which neither redirects the browser nor clears its cookie.
+#[track_caller]
+fn sign_out_refused(answer: &Answer, code: &str, message: &str) {
+    refused(answer, code, message);
+    assert_eq!(answer.header("location"), None);
+    assert_eq!(answer.header("set-cookie"), None);
+}
+
+/// Signs in with the session alone, which works only while the session is live.
+#[track_caller]
+fn resumed(server: &Server, cookie: &str) {
+    let path = Server::authorize(HOME, CLIENT, &[]);
+    let answer = send(&server.authority, "GET", &path, "", &[("Cookie", cookie)]);
+    assert_eq!(answer.status, 302, "{}", answer.body);
+}
+
 #[test]
 fn a_grant_type_that_is_not_implemented_is_refused() {
     let server = Server::start();
@@ -106,8 +143,8 @@ fn a_refresh_for_a_scope_outside_the_grant_is_refused() {
     }
 }
 
-/// A grant is refused while the tenant has no consent for the client, and works again after the
-/// consent returns, so the refusal doesn't use up the code.
+/// A grant and a new sign-in are refused while the tenant has no consent for the client. The grant
+/// works again after the consent returns, so the refusal doesn't use up the code.
 #[test]
 fn a_grant_whose_consent_was_deleted_is_refused() {
     let server = Server::start();
@@ -120,12 +157,15 @@ fn a_grant_whose_consent_was_deleted_is_refused() {
         refused(&server.redeem(tenant, &code, &[]), "invalid_grant", message);
         let refreshed = refresh(&server, tenant, &token, &[]);
         refused(&refreshed, "invalid_grant", message);
+
+        let signed_in = server.sign_in(tenant, CLIENT, &[]);
+        let message = "The delegated grant is not imported. Import consent for this resource.";
+        refused(&signed_in, "unsupported_operation", message);
+        assert_eq!(signed_in.header("location"), None);
+        assert_eq!(signed_in.header("set-cookie"), None);
     }
 
-    let path = format!("/api/management/tenants/{HOME}{consent}");
-    let body = json!({"resource":shown["resource"]}).to_string();
-    let restored = send(&server.portal, "PUT", &path, &body, &[]);
-    assert_eq!(restored.status, 200, "{}", restored.body);
+    restore(&server, consent, &shown);
     granted(&server.redeem(HOME, &code, &[]));
     granted(&refresh(&server, HOME, &token, &[]));
 }
@@ -178,4 +218,72 @@ fn a_grant_whose_tenant_was_deleted_is_refused() {
         refused(&server.redeem(tenant, &code, &[]), error, message);
         refused(&refresh(&server, tenant, &token, &[]), error, message);
     }
+}
+
+#[test]
+fn a_sign_out_without_a_live_session_of_the_tenant_is_refused() {
+    let server = Server::start();
+    let cookie = session(&server.sign_in(HOME, CLIENT, &[]));
+    let renamed = cookie.replace("azure-double-session=", "other=");
+    assert_ne!(renamed, cookie);
+    let message = "Sign-out requires a local test session.";
+    for tenant in ENDPOINTS {
+        for other in ["azure-double-session=synthetic", &renamed] {
+            let answer = sign_out(&server, tenant, other, CALLBACK);
+            sign_out_refused(&answer, "unsupported_operation", message);
+        }
+    }
+    let answer = sign_out(&server, REGISTRATION, &cookie, CALLBACK);
+    sign_out_refused(&answer, "unsupported_operation", message);
+    resumed(&server, &cookie);
+
+    assert_eq!(sign_out(&server, HOME, &cookie, CALLBACK).status, 302);
+    for tenant in ENDPOINTS {
+        let answer = sign_out(&server, tenant, &cookie, CALLBACK);
+        sign_out_refused(&answer, "unsupported_operation", message);
+    }
+}
+
+#[test]
+fn a_sign_out_to_an_unregistered_callback_keeps_the_session() {
+    let server = Server::start();
+    let cookie = session(&server.sign_in(HOME, CLIENT, &[]));
+    for tenant in ENDPOINTS {
+        for callback in [None, Some(""), Some("http://127.0.0.1:5382/unregistered")] {
+            let answer = sign_out(&server, tenant, &cookie, callback);
+            let message = "The sign-out callback is not registered.";
+            sign_out_refused(&answer, "invalid_request", message);
+        }
+    }
+    resumed(&server, &cookie);
+    assert_eq!(sign_out(&server, HOME, &cookie, CALLBACK).status, 302);
+}
+
+/// A session outlives the service principal that admits its application to the tenant. Sign-out is
+/// refused until the principal returns.
+#[test]
+fn a_sign_out_from_an_application_the_tenant_no_longer_holds_is_refused() {
+    let server = Server::start();
+    let cookie = session(&server.sign_in(HOME, CLIENT, &[]));
+    let principal = format!("/servicePrincipals/{HOME_CLIENT_SP}");
+    // The management API deletes a principal only after everything that refers to it.
+    let paths = [
+        "/appRoleAssignments/client-role",
+        "/oauth2PermissionGrants/client-consent",
+        &principal,
+    ];
+    let shown = paths.map(|path| {
+        let (shown, _) = show(&server, path);
+        change(&server, "DELETE", path, &Value::Null);
+        shown
+    });
+    for tenant in ENDPOINTS {
+        let answer = sign_out(&server, tenant, &cookie, CALLBACK);
+        let message = "The session's application is unavailable.";
+        sign_out_refused(&answer, "invalid_request", message);
+    }
+    for (path, shown) in paths.iter().zip(&shown).rev() {
+        restore(&server, path, shown);
+    }
+    assert_eq!(sign_out(&server, HOME, &cookie, CALLBACK).status, 302);
 }
