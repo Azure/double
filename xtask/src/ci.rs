@@ -9,9 +9,12 @@
 //! without building the executable or running a test, so they report sooner
 //! than the whole suite.
 //!
-//! `cargo xtask ci --groups <names>` runs the steps of the named groups, `tests`, `lint` and
-//! `portal`, in `STEPS` order, and a plain run runs every group. The workflow gives each job the
-//! groups it runs, so the `ci` and `lint` jobs don't run the same step.
+//! `cargo xtask ci --groups <names>` runs the steps of the named groups, `tests`, `factory`,
+//! `lint` and `portal`, in `STEPS` order, and a plain run runs every group. The workflow gives each
+//! job the groups it runs, so no two jobs run the same step.
+//!
+//! The `factory-test` step tests the packages whose names match [`FACTORY`], and the `test` step
+//! tests every other package of the workspace, so a new package's tests run without a change here.
 //!
 //! The tests of the isolated run check its containers and cleanup, not the
 //! workspace, so they set `DOUBLE_TEST_CI_STEPS` to a comma-separated list of
@@ -36,8 +39,10 @@ use crate::{cargo, content, workspace_root};
 /// What a step checks. `cargo xtask ci --groups` runs the steps of the groups it names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Group {
-    /// Builds, runs tests and checks generated files.
+    /// Builds, runs the tests outside the factory and checks generated files.
     Tests,
+    /// Runs the factory's tests.
+    Factory,
     /// Checks formatting, lints, documentation and dependencies, without building an
     /// executable or running a test. `cargo xtask lint` runs this group.
     Lint,
@@ -46,11 +51,12 @@ enum Group {
 }
 
 impl Group {
-    const ALL: [Self; 3] = [Self::Tests, Self::Lint, Self::Portal];
+    const ALL: [Self; 4] = [Self::Tests, Self::Factory, Self::Lint, Self::Portal];
 
     const fn name(self) -> &'static str {
         match self {
             Self::Tests => "tests",
+            Self::Factory => "factory",
             Self::Lint => "lint",
             Self::Portal => "portal",
         }
@@ -65,7 +71,10 @@ struct Step {
     group: Group,
 }
 
-const STEPS: [Step; 12] = [
+/// The packages that the `factory-test` step tests and the `test` step leaves out.
+const FACTORY: &str = "factory-*";
+
+const STEPS: [Step; 13] = [
     Step {
         name: "fmt",
         args: &["fmt", "--all", "--", "--check"],
@@ -78,8 +87,13 @@ const STEPS: [Step; 12] = [
     },
     Step {
         name: "test",
-        args: &["test", "--workspace", "--locked"],
+        args: &["test", "--workspace", "--exclude", FACTORY, "--locked"],
         group: Group::Tests,
+    },
+    Step {
+        name: "factory-test",
+        args: &["test", "--package", FACTORY, "--locked"],
+        group: Group::Factory,
     },
     Step {
         name: "clippy",
@@ -282,6 +296,21 @@ fn command(step: &Step) -> Command {
     command
 }
 
+/// The arguments as a person types them in a shell, with quotes around a pattern so that the
+/// shell doesn't expand it.
+fn shown(args: &[&str]) -> String {
+    args.iter()
+        .map(|arg| {
+            if arg.contains('*') {
+                format!("'{arg}'")
+            } else {
+                (*arg).to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn run_steps<'a>(
     steps: impl IntoIterator<Item = &'a Step>,
     report: &mut impl Write,
@@ -290,7 +319,7 @@ fn run_steps<'a>(
     let mut count = 0;
     for step in steps {
         count += 1;
-        writeln!(report, "==> {}: cargo {}", step.name, step.args.join(" "))?;
+        writeln!(report, "==> {}: cargo {}", step.name, shown(step.args))?;
         report.flush()?;
         match command(step).status() {
             Ok(status) if status.success() => writeln!(report, "ok {}", step.name)?,
@@ -338,6 +367,30 @@ mod tests {
 
             assert_eq!(warnings, Some(OsStr::new("deny")), "{}", step.name);
         }
+    }
+
+    /// Cargo's `--package` and `--exclude` with one pattern are opposites, so every package's
+    /// tests run in exactly one of the two steps.
+    #[test]
+    fn the_two_test_steps_split_the_workspace_by_one_pattern() {
+        let args = |name| STEPS.iter().find(|step| step.name == name).unwrap().args;
+
+        assert_eq!(
+            args("test"),
+            ["test", "--workspace", "--exclude", FACTORY, "--locked"]
+        );
+        assert_eq!(
+            args("factory-test"),
+            ["test", "--package", FACTORY, "--locked"]
+        );
+    }
+
+    #[test]
+    fn a_printed_command_quotes_a_pattern() {
+        assert_eq!(
+            shown(&["test", "--package", FACTORY, "--locked"]),
+            "test --package 'factory-*' --locked"
+        );
     }
 
     #[test]
@@ -392,7 +445,7 @@ mod tests {
             assert_eq!(
                 error,
                 format!(
-                    "DOUBLE_TEST_CI_STEPS takes step names separated by commas, from fmt, build, test, clippy, doc, lint-fixtures, lint-map, content, coverage, deny, portal-assets, notices; not '{unknown}'"
+                    "DOUBLE_TEST_CI_STEPS takes step names separated by commas, from fmt, build, test, factory-test, clippy, doc, lint-fixtures, lint-map, content, coverage, deny, portal-assets, notices; not '{unknown}'"
                 )
             );
         }

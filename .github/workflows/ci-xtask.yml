@@ -9,18 +9,19 @@ permissions:
 
 jobs:
   ci:
-    name: cargo xtask ${{ matrix.entry.task }}
+    name: cargo xtask ${{ matrix.entry.command }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         entry:
-          # The groups name the suite's steps that the job runs, so the ci and lint jobs don't run the same step. The
-          # state store proof runs no group. Only the portal group needs Node.js and the portal's
-          # packages.
-          - { task: ci, groups: 'tests,portal' }
-          - { task: lint, groups: 'lint' }
-          - { task: verus, groups: '' }
+          # The groups name the suite's steps that the job runs, so no two jobs run the same step.
+          # Together the jobs run every group. The state store proof runs no group. Only the portal
+          # group needs Node.js and the portal's packages.
+          - { task: ci, command: ci, groups: 'tests,portal' }
+          - { task: factory, command: ci --groups factory, groups: 'factory' }
+          - { task: lint, command: lint, groups: 'lint' }
+          - { task: verus, command: verus, groups: '' }
     env:
       TASK: ${{ matrix.entry.task }}
       CI_GROUPS: ${{ matrix.entry.groups }}
@@ -61,7 +62,7 @@ jobs:
           # timeout would wait 10 seconds before the kill.
           podman rm --force --time 0 "$PREPARE"
 
-      - name: Run cargo xtask ${{ matrix.entry.task }} with external networking disabled
+      - name: Run cargo xtask ${{ matrix.entry.command }} with external networking disabled
         env:
           SUITE: |
             # 192.0.2.1 is reserved for documentation, so no real host answers it.

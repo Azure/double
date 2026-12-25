@@ -32,7 +32,7 @@ jobs:
       DOUBLE_CI_BUILD_JOBS: ${{ matrix.entry.jobs }}
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
-      # The `cargo xtask ci` and `cargo xtask lint` jobs run the whole suite offline on every pull request, so the
+      # The jobs of ci-xtask.yml run the whole suite offline on every pull request, so the
       # acceptance run of a pull request runs one quick step through the isolated run. A push to
       # `main` runs the whole suite through it.
       ACCEPTANCE_TEST: ${{ github.event_name == 'pull_request' && 'quick_runtime_acceptance' || 'single_runtime_acceptance' }}

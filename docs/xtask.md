@@ -206,15 +206,17 @@ The comparison doesn't check a timing against a budget.
 
 To run only the CLI and directory suites, see [Test the CLI](test-cli.md).
 
-This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs), in that order. The [CI workflow](../.github/workflows/ci.yml) runs the [state store proof](#cargo-xtask-verus) in a separate job. To add a check to the standard suite, add a step to `STEPS`. A CI step must run offline, need no container engine, and give the same result on each run. Each step has a group: `tests` for steps that build, run tests or check generated files, `lint` for steps that check the code, the documentation and the dependencies, and `portal` for steps that need Node.js and the portal's locked packages. A plain run runs every group. `cargo xtask ci --groups tests,portal` runs only the steps of the groups it names, in suite order, and the CI workflow gives each job the groups it runs, so the `cargo xtask ci` and `cargo xtask lint` jobs don't run the same step. A name that isn't a group fails the task before it runs a step, and the error lists the groups. Give a step the `lint` group only when it builds no executable, runs no test, and needs neither Node.js nor the portal's packages, because [cargo xtask lint](#cargo-xtask-lint) then runs it too.
+This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs), in that order. The [CI workflow](../.github/workflows/ci.yml) runs the [state store proof](#cargo-xtask-verus) in a separate job. To add a check to the standard suite, add a step to `STEPS`. A CI step must run offline, need no container engine, and give the same result on each run. Each step has a group: `tests` for steps that build, run the tests outside the factory or check generated files, `factory` for the step that runs the factory's tests, `lint` for steps that check the code, the documentation and the dependencies, and `portal` for steps that need Node.js and the portal's locked packages. A plain run runs every group. `cargo xtask ci --groups tests,portal` runs only the steps of the groups it names, in suite order, and the CI workflow gives each job the groups it runs, so no two jobs run the same step. A name that isn't a group fails the task before it runs a step, and the error lists the groups. Give a step the `lint` group only when it builds no executable, runs no test, and needs neither Node.js nor the portal's packages, because [cargo xtask lint](#cargo-xtask-lint) then runs it too.
 
 The `portal-assets` step needs Node.js on `PATH` and the portal's locked packages installed first: run `bash xtask/ci/prepare.sh portal` (or follow the [portal README](../portal/README.md#build-and-open-the-portal)) before the first `cargo xtask ci` run. When Node.js or `portal/node_modules` is missing, that step fails naming the missing prerequisite instead of being skipped.
+
+The `factory-test` step runs the tests of the packages whose names start with `factory-`, and the `test` step runs the tests of every other package in the workspace. A new package's tests run in one of the two without a change to the steps.
 
 The `test` step runs the [concurrent check's engine-free tests](hermetic-runs.md#concurrent-engine-host-check), which need `rustc`, `sh`, `git`, `mkfifo`, `sleep`, and GNU `timeout` with `--kill-after` on `PATH`, and `ps` on hosts other than Linux. On macOS, install GNU `timeout` with Homebrew's `coreutils` package.
 
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
-The suite includes both `portal-assets` and `notices`. When all twelve steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
+The suite includes both `portal-assets` and `notices`. When all thirteen steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
 
 ```console
 $ cargo xtask ci
@@ -488,7 +490,7 @@ The task runs each step with the command that `cargo xtask ci` runs and prints t
 
 `cargo xtask lint --staged` runs only the rules of [cargo xtask lint-content](#cargo-xtask-lint-content), on the files staged for the next commit. It skips the other lint steps. The [pre-commit hook](local-checks.md#pre-commit-hook) runs it.
 
-[Continuous integration](continuous-integration.md) runs this task in its own job, at the same time as the job that runs `cargo xtask ci`.
+[Continuous integration](continuous-integration.md) runs this task in its own job, at the same time as the jobs that run the suite's other groups.
 
 ## cargo xtask lint-content
 
