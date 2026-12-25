@@ -1,5 +1,6 @@
 //! Exercises the CLI as a person or script running the executable.
 
+use crate::support::canned_server::answering_json;
 use crate::support::version;
 use std::process::{Child, Command, Output, Stdio};
 use std::thread;
@@ -296,31 +297,6 @@ fn status_reads_its_options_as_cloud_register_does() {
     }
 }
 
-/// A portal on loopback that answers one request with 200 and `body` as JSON, and its address.
-fn answering_portal(body: String) -> (String, thread::JoinHandle<()>) {
-    use std::io::{Read as _, Write as _};
-    use std::net::TcpListener;
-
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-    let port = listener.local_addr().expect("an address").port();
-    let server = thread::spawn(move || {
-        for stream in listener.incoming().take(1) {
-            let mut stream = stream.expect("a connection");
-            let mut request = [0_u8; 4096];
-            let _ = stream.read(&mut request);
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-                 Connection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream
-                .write_all(response.as_bytes())
-                .expect("the answer is written");
-        }
-    });
-    (format!("http://127.0.0.1:{port}/"), server)
-}
-
 /// A service that answers `/api/status` with 200 and a JSON body that isn't a readiness report,
 /// such as another local service or an older portal, doesn't make the machine ready.
 #[test]
@@ -330,9 +306,8 @@ fn status_needs_a_readiness_report_not_just_json() {
         r#"{"status":"ready","addressing":"localhost"}"#,
         r#"{"status":"ready","addressing":"localhost","endpoints":{"blob":"http://localhost:7406/"}}"#,
     ] {
-        let (portal, server) = answering_portal(body.to_owned());
-        let output = run(&["status", "--portal", &portal, "--output", "json"]);
-        server.join().expect("the server answers once");
+        let server = answering_json(body);
+        let output = run(&["status", "--portal", &server.url(), "--output", "json"]);
         assert_eq!(output.status.code(), Some(1), "{body}");
         let report: serde_json::Value =
             serde_json::from_slice(&output.stdout).expect("a JSON report");
@@ -401,8 +376,8 @@ fn status_connects_to_no_address_a_report_names_off_loopback() {
         .set_nonblocking(true)
         .expect("the listener doesn't block");
     let port = listener.local_addr().expect("an address").port();
-    let (portal, server) = answering_portal(
-        serde_json::json!({
+    let server = answering_json(
+        &serde_json::json!({
             "status": "ready",
             "addressing": "localhost",
             "endpoints": {
@@ -412,8 +387,7 @@ fn status_connects_to_no_address_a_report_names_off_loopback() {
         })
         .to_string(),
     );
-    let (code, report) = status_with_state(&portal, &state);
-    server.join().expect("the server answers once");
+    let (code, report) = status_with_state(&server.url(), &state);
     let connection = listener.accept();
     assert!(
         connection
@@ -440,8 +414,8 @@ fn status_connects_to_no_address_a_report_names_off_loopback() {
 /// so `status` doesn't report the machine ready for it, whatever its scheme.
 #[test]
 fn status_reports_an_endpoint_off_loopback_as_unknown() {
-    let (portal, server) = answering_portal(
-        serde_json::json!({
+    let server = answering_json(
+        &serde_json::json!({
             "status": "ready",
             "addressing": "localhost",
             "endpoints": {
@@ -452,8 +426,7 @@ fn status_reports_an_endpoint_off_loopback_as_unknown() {
         .to_string(),
     );
     let state = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("status-off-loopback-http");
-    let (code, report) = status_with_state(&portal, &state);
-    server.join().expect("the server answers once");
+    let (code, report) = status_with_state(&server.url(), &state);
     assert_eq!(code, Some(1), "{report}");
     assert_eq!(report["ready"], false, "{report}");
     let graph = report["checks"]
