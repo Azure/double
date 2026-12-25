@@ -209,6 +209,10 @@ fn other_field_refusals() -> Vec<(Value, String)> {
     vec![
         (unset(0, "issuer"), format!("{AT}[0] needs issuer")),
         (
+            set(0, "issuer", json!(7)),
+            format!("{AT}[0].issuer needs to be text."),
+        ),
+        (
             set(0, "issuer", long(601)),
             format!("{AT}[0].issuer has 601 characters. It has at most 600."),
         ),
