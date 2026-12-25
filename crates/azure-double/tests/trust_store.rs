@@ -41,7 +41,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::net::{ToSocketAddrs as _, UdpSocket};
+use std::net::{IpAddr, ToSocketAddrs as _, UdpSocket};
 use std::os::unix::fs::{PermissionsExt as _, chown};
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
@@ -916,12 +916,27 @@ impl Drop for SystemFile {
 }
 
 /// `/etc/nsswitch.conf` with only `hosts`, the order in which glibc asks sources for a host.
-/// This container has no such file, so glibc asks DNS first.
+/// This container has no such file, so glibc reads the hosts file first and then asks DNS, the
+/// default order since glibc 2.35.
 struct Nsswitch;
 
 impl Nsswitch {
+    const PATH: &str = "/etc/nsswitch.conf";
+
     fn set(hosts: &str) -> SystemFile {
-        SystemFile::set("/etc/nsswitch.conf", &format!("{hosts}\n"))
+        SystemFile::set(Self::PATH, &format!("{hosts}\n"))
+    }
+
+    /// Removes the file, if any, so glibc asks sources in its default order.
+    fn remove() -> SystemFile {
+        let before = fs::read_to_string(Self::PATH).ok();
+        if before.is_some() {
+            fs::remove_file(Self::PATH).expect("the resolver setting is removed");
+        }
+        SystemFile {
+            path: Self::PATH,
+            before,
+        }
     }
 }
 
@@ -954,6 +969,7 @@ fn status_names_each_served_name_that_does_not_resolve_to_loopback() {
     let portal = instance.endpoint("portal");
     let _trusted = Trusted::new(&claim);
     let hosts = HostsFile::new();
+    let default_order = Nsswitch::remove();
     let endpoints = instance.call("GET", "/api/status", None, None).json()["endpoints"].clone();
     for service in ["blob", "queue", "appConfiguration"] {
         let origin = endpoints[service].as_str().unwrap_or_default();
@@ -983,22 +999,37 @@ fn status_names_each_served_name_that_does_not_resolve_to_loopback() {
     assert_eq!(
         gaps(&unresolved),
         expected,
-        "glibc's default order asks DNS first, so status can't tell how they resolve without a \
-         lookup: {unresolved}"
+        "the hosts file doesn't list them, and glibc's default order then asks DNS, so status \
+         can't tell how they resolve without a lookup: {unresolved}"
     );
 
-    // Hosts-file lines resolve the concrete names once the hosts file comes first, but no line
-    // covers every name under a wildcard.
+    // Hosts-file lines resolve the concrete names, since glibc's default order reads the hosts
+    // file before it asks DNS, but no line covers every name under a wildcard. A lookup of each
+    // shows that order in this container: the stand-in DNS server is never asked.
     hosts.resolve(&concrete.map(str::to_owned));
-    let files_first = Nsswitch::set("hosts: files dns");
+    let dns = StandInDns::start();
+    for name in concrete {
+        let mut addresses: Vec<IpAddr> = (name, 0)
+            .to_socket_addrs()
+            .unwrap_or_else(|error| panic!("{name} resolves: {error}"))
+            .map(|address| address.ip())
+            .collect();
+        addresses.dedup();
+        assert_eq!(addresses, [IpAddr::from([127, 0, 0, 1])], "{name}");
+    }
+    assert_eq!(
+        dns.stop(),
+        Vec::<String>::new(),
+        "without /etc/nsswitch.conf, glibc answers each listed name from the hosts file"
+    );
     let (code, listed) = status(&claim, portal);
     assert_eq!(code, Some(1), "{listed}");
     assert_eq!(
         gaps(&listed),
         [("*.vault.azure-double.localhost".to_owned(), fix)],
-        "{listed}"
+        "status follows glibc's default order: {listed}"
     );
-    drop(files_first);
+    drop(default_order);
 
     let myhostname = Nsswitch::set(RESOLVER_SETTING);
     let (code, resolved) = status(&claim, portal);
@@ -1544,10 +1575,11 @@ impl<'a> ReadyMachine<'a> {
 
 /// The gaps `status` reports for `start` with the options of `addressing`, from [`ADDRESSINGS`],
 /// on a machine that isn't ready: the installation root isn't trusted, and this container has no
-/// `/etc/nsswitch.conf`, for which `status` assumes that glibc asks DNS first, so it can't tell
-/// how a name the instance serves resolves. Under the default, only the vault names aren't
-/// `localhost`, and the resolver setting closes their gap. Under `named`, each HTTPS service has
-/// a name, and the default addressing closes their gaps.
+/// `/etc/nsswitch.conf`, so glibc reads the hosts file, which doesn't list a name the instance
+/// serves, and then asks DNS, and `status` can't tell how such a name resolves without a lookup.
+/// Under the default, only the vault names aren't `localhost`, and the resolver setting closes
+/// their gap. Under `named`, each HTTPS service has a name, and the default addressing closes
+/// their gaps.
 fn unready_gaps(addressing: &str) -> Vec<(String, String)> {
     let localhost = "azure-double start --addressing localhost";
     let names: &[(&str, &str)] = match addressing {
