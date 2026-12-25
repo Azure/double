@@ -76,7 +76,7 @@ With OpenSSL 3.0, the target reports `test result: ok. 5 passed`. The [certifica
 
 ## Certificate command tests
 
-The tests in the following table check the [certificate commands](cli.md#manage-the-installation-root) with programs outside the Rust toolchain, so each one builds only with a feature of `azure-double`. `cargo xtask ci` compiles them for Clippy but doesn't run them. The [Coverage workflow](continuous-integration.md#test-coverage) runs the first three. A test fails, rather than being skipped, when a program it needs is missing.
+The tests in the following table check the [certificate commands](cli.md#manage-the-installation-root) with programs outside the Rust toolchain, so each one builds only with a feature of `azure-double`. `cargo xtask ci` compiles them for Clippy but doesn't run them. The [Coverage workflow](continuous-integration.md#test-coverage) runs all of them. A test fails, rather than being skipped, when a program it needs is missing.
 
 | Test target | Feature | Needs | What it shows |
 |---|---|---|---|

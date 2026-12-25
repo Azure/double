@@ -54,6 +54,22 @@ jobs:
           --test certificate_env_curl --test certificate_env_dotnet
           --test certificate_browser_profile --test cloud_register
 
+      # These tests change the system trust store, so they run as root in a disposable Azure Linux
+      # container without a network. The runner builds them, and Cargo starts the test program
+      # through podman. The container sees the checkout and target at the paths they have on the
+      # runner, so the programs find their files, and the counters are written beside those of the
+      # other runs.
+      - name: Measure the Trust Store Tests
+        timeout-minutes: 30
+        run: |
+          image=$(cat xtask/ci/azure-linux-image)
+          podman pull "$image"
+          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="podman run --rm --network none \
+            --volume $PWD:$PWD:ro --volume $PWD/target:$PWD/target --workdir $PWD \
+            --env LLVM_PROFILE_FILE $image"
+          cargo llvm-cov --package azure-double --locked --features trust-store --no-report \
+            --test trust_store -- --test-threads=1
+
       - name: Write the Coverage Report
         run: cargo llvm-cov report --package 'azure-double*' --lcov --output-path target/lcov.info
 
