@@ -7,13 +7,15 @@
 //! Azure Double serves HTTPS only on Unix and Windows, so these tests run only there.
 #![cfg(any(unix, windows))]
 
-use std::io::{BufRead as _, BufReader, ErrorKind, Read, Write};
+use crate::support::child::Child;
+
+use std::fs;
+use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{self, Child, Command, Stdio};
-use std::sync::{Arc, mpsc};
+use std::process::{self, Command};
+use std::sync::Arc;
 use std::time::Duration;
-use std::{fs, thread};
 
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
@@ -72,18 +74,11 @@ impl Drop for Scratch {
 /// A running instance whose authority serves HTTPS on `localhost`, and whose portal, Microsoft
 /// Graph and Key Vault listeners serve plain HTTP.
 struct Instance {
-    child: Child,
+    _child: Child,
     portal: String,
     authority: String,
     graph: String,
     key_vault: String,
-}
-
-impl Drop for Instance {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
 }
 
 impl Instance {
@@ -109,29 +104,12 @@ impl Instance {
             ])
             .args(extra)
             .env("XDG_STATE_HOME", state.path())
-            .env_remove("AZURE_DOUBLE_GRAPH_AUTHORITY")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+            .env_remove("AZURE_DOUBLE_GRAPH_AUTHORITY");
         if let Some(authority) = graph_authority {
             command.env("AZURE_DOUBLE_GRAPH_AUTHORITY", authority);
         }
-        let mut child = command.spawn().expect("azure-double starts");
-        let stdout = child.stdout.take().expect("standard output is piped");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let mut line = String::new();
-            let read = BufReader::new(stdout).read_line(&mut line).map(|_| line);
-            let _ = sender.send(read);
-        });
-        let line = match receiver.recv_timeout(LIMIT) {
-            Ok(Ok(line)) if !line.is_empty() => line,
-            other => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("the instance printed no first line: {other:?}");
-            }
-        };
+        let mut child = Child::spawn(&mut command);
+        let line = child.line_within(LIMIT);
         let ready: Value = serde_json::from_str(&line).expect("JSON readiness");
         let endpoint = |name: &str| {
             ready["endpoints"][name]
@@ -144,7 +122,7 @@ impl Instance {
             authority: endpoint("authority"),
             graph: http_address(&endpoint("graph")),
             key_vault: http_address(&endpoint("keyVault")),
-            child,
+            _child: child,
         };
         let (status, body) = http(
             &instance.portal,

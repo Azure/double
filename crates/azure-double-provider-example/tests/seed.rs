@@ -3,15 +3,13 @@
 //! and refuses the seed before any listener binds. The other keeps one, and the example provider
 //! serves the authority's listener, so the seed imports but no one can sign in to its tenant.
 
+#[expect(dead_code, reason = "these tests use only part of the process helper")]
+#[path = "../../azure-double/tests/support/child.rs"]
+mod child;
 #[path = "../../azure-double/tests/support/unseeded.rs"]
 mod unseeded;
 
-use std::io::{BufRead, BufReader};
-use std::process::Stdio;
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
-
+use child::{Child, HANG_LIMIT};
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
@@ -34,44 +32,18 @@ const PORTS: [&str; 10] = [
     "--key-vault-port",
     "0",
 ];
-/// Bounds the wait, so a server that starts anyway fails the test instead of stalling the run.
-const HANG_LIMIT: Duration = Duration::from_secs(10);
-const POLL: Duration = Duration::from_millis(10);
 
 #[test]
 fn a_build_without_a_tenant_store_refuses_a_seed() {
-    let mut child = unseeded::command(BIN)
-        .args([
-            "start",
-            "--portal-port",
-            "0",
-            "--resource-manager-port",
-            "0",
-            "--authority-port",
-            "0",
-            "--graph-port",
-            "0",
-            "--key-vault-port",
-            "0",
-            "--seed",
-            "contoso.json",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the example starts");
-    for _ in 0..HANG_LIMIT.as_millis() / POLL.as_millis() {
-        if child.try_wait().expect("the exit status").is_some() {
-            break;
-        }
-        thread::sleep(POLL);
-    }
-    let _ = child.kill();
-    let output = child.wait_with_output().expect("the output");
-    let message = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{message}");
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    let mut child = Child::spawn(
+        unseeded::command(BIN)
+            .arg("start")
+            .args(PORTS)
+            .args(["--seed", "contoso.json"]),
+    );
+    let (status, stdout, message) = child.exit_within(HANG_LIMIT);
+    assert_eq!(status.code(), Some(1), "{message}");
+    assert_eq!(stdout, "");
     assert_eq!(
         message,
         "Azure Double can't import the seed contoso.json: none of the services that start \
@@ -82,43 +54,20 @@ fn a_build_without_a_tenant_store_refuses_a_seed() {
 /// Starts `executable` with `extra` options on free ports, and returns what it prints to standard
 /// output up to and including the first line for which `last` is true, then stops it.
 fn start_output(executable: &str, extra: &[&str], last: impl Fn(&str) -> bool) -> String {
-    let mut child = unseeded::command(executable)
-        .arg("start")
-        .args(PORTS)
-        .args(extra)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("the example starts");
-    let stdout = child.stdout.take().expect("standard output is piped");
-    let (sender, lines) = mpsc::channel();
-    thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            if sender.send(line).is_err() {
-                break;
-            }
-        }
-    });
+    let mut child = Child::spawn(
+        unseeded::command(executable)
+            .arg("start")
+            .args(PORTS)
+            .args(extra),
+    );
     let mut output = String::new();
     loop {
-        match lines.recv_timeout(HANG_LIMIT) {
-            Ok(Ok(line)) => {
-                output.extend([line.as_str(), "\n"]);
-                if last(&line) {
-                    break;
-                }
-            }
-            other => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("the output ended early ({other:?}): {output}");
-            }
+        let line = child.line();
+        output.push_str(&line);
+        if last(line.trim_end_matches('\n')) {
+            return output;
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
-    output
 }
 
 #[test]
