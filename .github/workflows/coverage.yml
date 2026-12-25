@@ -44,37 +44,43 @@ jobs:
       - name: Measure the Default Tests
         run: cargo llvm-cov --package 'azure-double*' --locked --no-report
 
-      # These tests need the Azure CLI, Node.js, Microsoft Edge, Git, and curl, which the runner
-      # image has.
-      - name: Measure the Released Client Tests
-        run: >-
-          cargo llvm-cov --package azure-double --locked --features engine --no-report
-          --test main --test devops_node --test devops_git
-          -- client::engine:: released_node_client_scenarios released_git_scenarios
-
-      # These tests set up curl, .NET, a browser profile, the Azure CLI, and Azure PowerShell to use
-      # Azure Double. They need those clients and Node.js, which the runner image has.
-      - name: Measure the Client Setup Tests
-        run: >-
-          cargo llvm-cov --package azure-double --locked --features engine --no-report
-          --test certificate_env_curl --test certificate_env_dotnet
-          --test certificate_browser_profile --test cloud_register
-
-      # These tests change the system trust store, so they run as root in a disposable Azure Linux
-      # container without a network. The runner builds them, and Cargo starts the test program
-      # through podman. The container sees the checkout and target at the paths they have on the
-      # runner, so the programs find their files, and the counters are written beside those of the
-      # other runs.
-      - name: Measure the Trust Store Tests
+      # The trust store tests run at the same time as the client tests, because they run one by one
+      # and leave most of the runner idle. The three runs enable the same features, so they share one
+      # azure-double, and no run replaces the program that another run's tests start. The Git
+      # scenarios also start a build with other features, which writes an example and not
+      # azure-double.
+      #
+      # The trust store tests change the system trust store, so they run as root in a disposable
+      # Azure Linux container without a network. The runner builds them, and Cargo starts the test
+      # program through podman. The container sees the checkout and target at the paths they have on
+      # the runner, so the programs find their files, and the counters are written beside those of
+      # the other runs.
+      #
+      # The client tests need the Azure CLI, Azure PowerShell, .NET, Node.js, Microsoft Edge, Git,
+      # and curl, which the runner image has. The second client run sets up curl, .NET, a browser
+      # profile, the Azure CLI, and Azure PowerShell to use Azure Double.
+      - name: Measure the Client and Trust Store Tests
         timeout-minutes: 30
         run: |
+          set -o pipefail
+          measure() {
+            cargo llvm-cov --package azure-double --locked --features engine,trust-store --no-report "$@"
+          }
           image=$(cat xtask/ci/azure-linux-image)
           podman pull "$image"
-          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="podman run --rm --network none \
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="podman run --rm --network none \
             --volume $PWD:$PWD:ro --volume $PWD/target:$PWD/target --workdir $PWD \
-            --env LLVM_PROFILE_FILE $image"
-          cargo llvm-cov --package azure-double --locked --features trust-store --no-report \
-            --test trust_store -- --test-threads=1
+            --env LLVM_PROFILE_FILE $image" \
+            measure --test trust_store -- --test-threads=1 2>&1 |
+            sed --unbuffered 's/^/trust store: /' &
+          trust_store=$!
+          failed=0
+          measure --test main --test devops_node --test devops_git \
+            -- client::engine:: released_node_client_scenarios released_git_scenarios || failed=1
+          measure --test certificate_env_curl --test certificate_env_dotnet \
+            --test certificate_browser_profile --test cloud_register || failed=1
+          wait "$trust_store" || failed=1
+          exit "$failed"
 
       - name: Write the Coverage Report
         run: cargo llvm-cov report --package 'azure-double*' --lcov --output-path target/lcov.info
