@@ -204,6 +204,41 @@
       "starts": "applications[0].keyCredentials[0].key isn't an X.509 certificate. Give the public certificate as PEM text (-----BEGIN CERTIFICATE-----) or as its DER bytes in base64."
     },
     {
+      "pointer": "/applications/0/keyCredentials/0",
+      "value": "certificate",
+      "path": "applications[0].keyCredentials[0]",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/keycredential",
+      "starts": "applications[0].keyCredentials[0] needs to be a Graph keyCredential object, such as {\"type\": \"AsymmetricX509Cert\""
+    },
+    {
+      "pointer": "/applications/0/keyCredentials/0/key",
+      "value": null,
+      "path": "applications[0].keyCredentials[0].key",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/keycredential",
+      "starts": "applications[0].keyCredentials[0].key is missing or isn't text. Give the public certificate as PEM text (-----BEGIN CERTIFICATE-----) or as its DER bytes in base64."
+    },
+    {
+      "pointer": "/applications/0/keyCredentials/0/key",
+      "value": "-----BEGIN CERTIFICATE-----\nnot base64!\n-----END CERTIFICATE-----\n",
+      "path": "applications[0].keyCredentials[0].key",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/keycredential",
+      "starts": "applications[0].keyCredentials[0].key has a CERTIFICATE block that isn't valid base64"
+    },
+    {
+      "pointer": "/applications/0/keyCredentials/0/key",
+      "value": "MA==",
+      "path": "applications[0].keyCredentials[0].key",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/keycredential",
+      "starts": "applications[0].keyCredentials[0].key isn't an X.509 certificate. Give the public certificate as PEM text (-----BEGIN CERTIFICATE-----) or as its DER bytes in base64."
+    },
+    {
+      "pointer": "/applications/0/keyCredentials/0/key",
+      "value": "MIU=",
+      "path": "applications[0].keyCredentials[0].key",
+      "doc": "https://learn.microsoft.com/en-us/graph/api/resources/keycredential",
+      "starts": "applications[0].keyCredentials[0].key isn't an X.509 certificate. Give the public certificate as PEM text (-----BEGIN CERTIFICATE-----) or as its DER bytes in base64."
+    },
+    {
       "pointer": "/applications/0/passwordCredentials",
       "value": [
         { "keyId": "not-a-guid", "displayName": "harness", "secretText": "Client-Secret-1!" }
@@ -614,6 +649,101 @@
       "path": "subscriptions[0]",
       "doc": "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
       "starts": "subscriptions[0] has location, which isn't a property of an ARM subscription."
+    },
+    {
+      "pointer": "/subscriptions",
+      "value": {},
+      "path": "subscriptions",
+      "doc": "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+      "starts": "subscriptions needs to be an array of ARM subscription resources"
+    },
+    {
+      "pointer": "/subscriptions",
+      "value": ["3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905"],
+      "path": "subscriptions[0]",
+      "doc": "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+      "starts": "subscriptions[0] needs to be a JSON object: one ARM subscription resource."
+    },
+    {
+      "pointer": "/subscriptions",
+      "value": [
+        { "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "displayName": 42 }
+      ],
+      "path": "subscriptions[0].displayName",
+      "doc": "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+      "starts": "subscriptions[0].displayName is 42, which isn't text."
+    },
+    {
+      "pointer": "/subscriptions",
+      "value": [
+        { "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "authorizationSource": false }
+      ],
+      "path": "subscriptions[0].authorizationSource",
+      "doc": "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+      "starts": "subscriptions[0].authorizationSource is false, which isn't text."
+    },
+    {
+      "pointer": "/subscriptions",
+      "value": [
+        { "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "subscriptionPolicies": "Off" }
+      ],
+      "path": "subscriptions[0].subscriptionPolicies",
+      "doc": "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+      "starts": "subscriptions[0].subscriptionPolicies needs to be an object with locationPlacementId, quotaId, and spendingLimit."
+    },
+    {
+      "pointer": "/subscriptions",
+      "value": [
+        { "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "subscriptionPolicies": { "quotaId": 42 } }
+      ],
+      "path": "subscriptions[0].subscriptionPolicies.quotaId",
+      "doc": "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+      "starts": "subscriptions[0].subscriptionPolicies.quotaId is 42, which isn't text."
+    },
+    {
+      "pointer": "/subscriptions",
+      "value": [
+        { "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "managedByTenants": "784a16c7-f35a-4302-aea4-6f8c3619f42c" }
+      ],
+      "path": "subscriptions[0].managedByTenants",
+      "doc": "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+      "starts": "subscriptions[0].managedByTenants needs to be an array of objects, each with the tenantId of a managing tenant."
+    },
+    {
+      "pointer": "/subscriptions",
+      "value": [
+        { "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "managedByTenants": ["784a16c7-f35a-4302-aea4-6f8c3619f42c"] }
+      ],
+      "path": "subscriptions[0].managedByTenants[0]",
+      "doc": "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+      "starts": "subscriptions[0].managedByTenants[0] needs to be an object with the tenantId of a managing tenant."
+    },
+    {
+      "pointer": "/subscriptions",
+      "value": [
+        { "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "managedByTenants": [{ "displayName": "Contoso" }] }
+      ],
+      "path": "subscriptions[0].managedByTenants[0]",
+      "doc": "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+      "starts": "subscriptions[0].managedByTenants[0] has displayName. A managing tenant has only tenantId."
+    },
+    {
+      "pointer": "/subscriptions",
+      "value": [
+        { "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "managedByTenants": [{}] }
+      ],
+      "path": "subscriptions[0].managedByTenants[0]",
+      "doc": "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+      "starts": "subscriptions[0].managedByTenants[0] needs tenantId: the GUID of the managing tenant."
+    },
+    {
+      "pointer": "/subscriptions",
+      "value": [
+        { "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "tags": ["test"] }
+      ],
+      "path": "subscriptions[0].tags",
+      "doc": "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+      "starts": "subscriptions[0].tags needs to be an object of text values"
     }
   ]
 }
