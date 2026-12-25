@@ -1,6 +1,6 @@
 # Run acceptance suites against Azure
 
-`cargo xtask acceptance-suite <suite> --azure <subscription>` runs an acceptance suite's client tests against Azure instead of Azure Double. A case that passes shows that Azure gives the answer the suite expects from Azure Double. The client calls and the expected answers are the same in both runs, and only the setup differs.
+`cargo xtask acceptance-suite <suite> --azure <subscription> --test-tenant <tenant-id>` runs an acceptance suite's client tests against Azure instead of Azure Double. A case that passes shows that Azure gives the answer the suite expects from Azure Double. The client calls and the expected answers are the same in both runs, and only the setup differs.
 
 Run it yourself, with your own Azure sign-in. Continuous integration doesn't run it and holds no Azure credential.
 
@@ -8,9 +8,10 @@ Run it yourself, with your own Azure sign-in. Continuous integration doesn't run
 
 You need:
 
-- An Azure subscription in which you may create and delete resource groups and storage accounts. Azure can bill the subscription for what a run uses.
+- A Microsoft Entra tenant for tests, never one that holds real people or groups. Every run requires its ID in `--test-tenant`, and creates nothing unless the subscription is in that tenant. The task can't check that the tenant really is for tests.
+- An Azure subscription in that tenant, in which you may create and delete resource groups and storage accounts. Azure can bill the subscription for what a run uses.
 - For the `key-vault` suite, also the right to create and permanently delete key vaults, to assign roles in the subscription, and to create and permanently delete app registrations and service principals in the subscription's Microsoft Entra tenant.
-- For the `graph` suite, instead the right to create and permanently delete users, groups, app registrations, and service principals in the subscription's Microsoft Entra tenant, and to [grant tenant-wide admin consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent) to an application permission of Microsoft Graph. While the suite runs, one of its applications can read the tenant's whole directory, also the people and groups that aren't the run's. Run the `graph` suite only in a tenant for tests, never in one that holds real people or groups.
+- For the `graph` suite, instead the right to create and permanently delete users, groups, app registrations, and service principals in the subscription's Microsoft Entra tenant, and to [grant tenant-wide admin consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent) to an application permission of Microsoft Graph. While the suite runs, one of its applications can read the tenant's whole directory, also the people and groups that aren't the run's.
 - The [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli).
 - [Podman](https://podman.io/docs/installation). On macOS, start its virtual machine with `podman machine start`.
 - Rust, which [rustup](https://rustup.rs/) installs, and a clone of this repository. A run against Azure doesn't need a build of Azure Double. The `key-vault` suite's Python image is for x86-64 only, so on another processor Podman must be able to emulate x86-64.
@@ -23,10 +24,12 @@ Set up the subscription once:
    az login
    ```
 
-2. Find the subscription's name or ID. Use it in place of `<subscription>` in the commands on this page:
+2. Get the ID of your tenant for tests from whoever set it up, or from the **Overview** page of that tenant in the [Microsoft Entra admin center](https://entra.microsoft.com/). Don't take it from the subscription that you plan to use, because a wrong subscription then passes the check. Use it in place of `<tenant-id>` in the commands on this page.
+
+   Then list the subscriptions of that tenant. Use the name or ID of one of them in place of `<subscription>`. If the list is empty, stop: don't use a subscription of another tenant.
 
    ```bash
-   az account list --output table
+   az account list --query "[?tenantId=='<tenant-id>'].{name:name, id:id}" --output table
    ```
 
 3. Check that the suite's resource provider is registered in the subscription. The `graph` suite has none, so skip this step and the next one for it. Replace `<provider>` with `Microsoft.KeyVault` for the `key-vault` suite, or with `Microsoft.Storage` for a storage suite. The command prints `Registered` when it is:
@@ -48,7 +51,7 @@ Set up the subscription once:
 2. From the repository root, run one of the suites in the table:
 
    ```bash
-   cargo xtask acceptance-suite storage/blob --azure "<subscription>"
+   cargo xtask acceptance-suite storage/blob --azure "<subscription>" --test-tenant "<tenant-id>"
    ```
 
    | Suite | Clients | Creates in Azure |

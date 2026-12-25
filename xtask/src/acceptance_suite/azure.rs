@@ -249,7 +249,7 @@ pub(super) fn run(
     work: &Path,
     suite: &Suite,
     client: &Client,
-    subscription: &str,
+    account: &Account<'_>,
     report: &Path,
 ) -> Result<ExitCode, Box<dyn Error>> {
     let source = root.join(ROOT).join(suite.name);
@@ -274,7 +274,7 @@ pub(super) fn run(
     let [name, run, password] = [(); 3].map(|()| RandomState::new().hash_one(std::process::id()));
     let names = Names::new(name, run, password);
     let fixture = client.fixture;
-    with_fixture(&mut azure_cli, &names, subscription, fixture, |settings| {
+    in_test_tenant(&mut azure_cli, &names, account, fixture, |settings| {
         let mut all = Vec::new();
         for (program, folder, image) in &programs {
             all.push(test(folder, image, *program, settings)?);
@@ -305,6 +305,43 @@ pub(super) fn run(
             ExitCode::FAILURE
         })
     })
+}
+
+/// Where a run against Azure creates its resources.
+pub(super) struct Account<'a> {
+    pub(super) subscription: &'a str,
+    /// The tenant for tests that the person who started the run named.
+    pub(super) test_tenant: &'a str,
+}
+
+/// Runs [`with_fixture`] only when the subscription is in the named test tenant, so a run can't
+/// create anything in another tenant by mistake. Errors don't hold the subscription or a tenant ID.
+fn in_test_tenant<T>(
+    az: &mut impl FnMut(&[&str]) -> Result<String, String>,
+    names: &Names,
+    account: &Account<'_>,
+    fixture: Fixture,
+    work: impl FnOnce(&[Setting]) -> Result<T, Box<dyn Error>>,
+) -> Result<T, Box<dyn Error>> {
+    let Account {
+        subscription,
+        test_tenant,
+    } = *account;
+    let tenant = az(&[
+        "account",
+        "show",
+        "--query",
+        "tenantId",
+        "--output",
+        "tsv",
+        "--subscription",
+        subscription,
+    ])
+    .map_err(|error| error.replace(subscription, "<subscription>"))?;
+    if !tenant.eq_ignore_ascii_case(test_tenant) {
+        return Err("the subscription isn't in the tenant that --test-tenant names".into());
+    }
+    with_fixture(az, names, subscription, fixture, work)
 }
 
 /// The cases a suite file requires.

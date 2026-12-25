@@ -2,8 +2,8 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use super::{
-    Case, Fixture, Names, Program, Results, cli_command, directory_announcement, problems,
-    required, test_command, with_fixture, with_token,
+    Account, Case, Fixture, Names, Program, Results, cli_command, directory_announcement,
+    in_test_tenant, problems, required, test_command, with_fixture, with_token,
 };
 
 const GROUP: &str = "azure-double-acceptance-00000000000000ab";
@@ -261,6 +261,63 @@ fn a_failed_account_still_deletes_the_group() {
             "group delete"
         ]
     );
+}
+
+/// Runs `in_test_tenant` for the test tenant `AB`, with a subscription in `tenant`, and returns the
+/// error and each command that ran.
+fn refusal(fixture: Fixture, tenant: Result<&str, &str>) -> (String, Vec<String>) {
+    let mut commands = Vec::new();
+    let mut az = |args: &[&str]| {
+        commands.push(args.join(" "));
+        match args[0] {
+            "account" => tenant.map(str::to_owned).map_err(str::to_owned),
+            _ => Err("stopped".to_owned()),
+        }
+    };
+    let account = Account {
+        subscription: "Test",
+        test_tenant: "AB",
+    };
+    let names = Names::new(0xab, 0xcd, 0xef);
+    let error = in_test_tenant(&mut az, &names, &account, fixture, |_| Ok(()))
+        .expect_err("refused")
+        .to_string();
+    (error, commands)
+}
+
+const SHOW: &str = "account show --query tenantId --output tsv --subscription Test";
+
+#[test]
+fn another_tenant_creates_nothing() {
+    for fixture in [
+        Fixture::QueueAccount,
+        Fixture::BlobAndQueue,
+        Fixture::BlobAccount,
+        Fixture::Vault,
+        Fixture::Directory,
+    ] {
+        for tenant in ["cd", ""] {
+            let (error, commands) = refusal(fixture, Ok(tenant));
+            assert_eq!(
+                error,
+                "the subscription isn't in the tenant that --test-tenant names"
+            );
+            assert_eq!(commands, [SHOW]);
+        }
+    }
+}
+
+#[test]
+fn the_test_tenant_goes_on_to_create_in_any_letter_case() {
+    let (_, commands) = refusal(Fixture::QueueAccount, Ok("ab"));
+    assert!(commands.len() > 1, "{commands:?}");
+}
+
+#[test]
+fn an_unreadable_tenant_creates_nothing_and_hides_the_subscription() {
+    let (error, commands) = refusal(Fixture::Vault, Err("no subscription Test"));
+    assert_eq!(error, "no subscription <subscription>");
+    assert_eq!(commands, [SHOW]);
 }
 
 #[test]
