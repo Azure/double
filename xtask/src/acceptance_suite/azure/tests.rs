@@ -195,7 +195,10 @@ fn each_program_starts_with_its_own_runtime() {
         ),
         (Program::Node("run.mjs"), ["node", "/acceptance/run.mjs"]),
         (
-            Program::Python("run_azure.py"),
+            Program::Python {
+                folder: ".",
+                script: "run_azure.py",
+            },
             ["/acceptance/venv/bin/python", "/acceptance/run_azure.py"],
         ),
     ] {

@@ -11,6 +11,7 @@ You need:
 - A Microsoft Entra tenant for tests, never one that holds real people or groups. Every run requires its ID in `--test-tenant`, and creates nothing unless the subscription is in that tenant. The task can't check that the tenant really is for tests.
 - An Azure subscription in that tenant, in which you may create and delete resource groups and storage accounts. Azure can bill the subscription for what a run uses.
 - For the `key-vault` suite, also the right to create and permanently delete key vaults, to assign roles in the subscription, and to create and permanently delete app registrations and service principals in the subscription's Microsoft Entra tenant.
+- For the `managed-identity` suite, also the right to create and delete virtual machines, virtual networks, and managed identities, to run commands on a virtual machine, to create and permanently delete key vaults, to assign roles in the subscription, and to read service principals in the subscription's Microsoft Entra tenant. The subscription needs a quota of two Dsv4-family vCPUs in East US.
 - For a Graph suite, which is `graph` or `graph/python`, instead the right to create and permanently delete users, groups, app registrations, and service principals in the subscription's Microsoft Entra tenant, and to [grant tenant-wide admin consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent) to an application permission of Microsoft Graph. While such a suite runs, one of its applications can read the tenant's whole directory, also the people and groups that aren't the run's.
 - The [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli).
 - [Podman](https://podman.io/docs/installation). On macOS, start its virtual machine with `podman machine start`.
@@ -32,7 +33,7 @@ Set up the subscription once:
    az account list --query "[?tenantId=='<tenant-id>'].{name:name, id:id}" --output table
    ```
 
-3. Check that the suite's resource provider is registered in the subscription. A Graph suite has none, so skip this step and the next one for it. Replace `<provider>` with `Microsoft.KeyVault` for the `key-vault` suite, or with `Microsoft.Storage` for a storage suite. The command prints `Registered` when it is:
+3. Check that the suite's resource provider is registered in the subscription. A Graph suite has none, so skip this step and the next one for it. Replace `<provider>` with `Microsoft.KeyVault` for the `key-vault` suite, or with `Microsoft.Storage` for a storage suite. The `managed-identity` suite has four, so do this step and the next one for each of `Microsoft.Compute`, `Microsoft.KeyVault`, `Microsoft.ManagedIdentity`, and `Microsoft.Network`. The command prints `Registered` when it is:
 
    ```bash
    az provider show --namespace "<provider>" --query registrationState --output tsv --subscription "<subscription>"
@@ -46,9 +47,11 @@ Set up the subscription once:
 
 ## Run a suite
 
-1. If you want to cite the run, commit your change first. The report holds the commit, and says whether tracked files had uncommitted changes.
+1. If you added a file to the suite, run `git add` on it. The run uses only the files that Git tracks, and stops if one of them, or a folder above it, is a symbolic link. Your other local files stay on your machine.
 
-2. From the repository root, run one of the suites in the table:
+2. If you want to cite the run, commit your change first. The report holds the commit, and says whether tracked files had uncommitted changes.
+
+3. From the repository root, run one of the suites in the table:
 
    ```bash
    cargo xtask acceptance-suite storage/blob --azure "<subscription>" --test-tenant "<tenant-id>"
@@ -59,11 +62,12 @@ Set up the subscription once:
    | `graph` | `Microsoft.Graph` for .NET | 2 users, 20 security groups, 2 Microsoft 365 groups, and 2 app registrations with service principals |
    | `graph/python` | `msgraph-sdk` for Python | The same objects as `graph` |
    | `key-vault` | `Azure.Security.KeyVault.Secrets` for .NET and `azure-keyvault-secrets` for Python | A resource group with one key vault, and an app registration with a service principal |
+   | `managed-identity` | `Azure.Identity` and `Azure.Security.KeyVault.Secrets` for .NET, and `azure-identity` for Python | A resource group with one virtual machine, its disk and network, a user-assigned managed identity, and one key vault |
    | `storage` | `Azure.Storage.Queues` for .NET | A resource group with one storage account |
    | `storage/blob` | `Azure.Storage.Blobs` for .NET | A resource group with one storage account |
    | `storage/javascript` | `@azure/storage-blob` and `@azure/storage-queue` for Node.js | A resource group with one storage account |
 
-3. Read the result. The task prints a line for each case and then the path of the report. This run is shortened, and `<checkout>` replaces the path of the repository:
+4. Read the result. The task prints a line for each case and then the path of the report. This run is shortened, and `<checkout>` replaces the path of the repository:
 
    ```console
    ...
@@ -94,7 +98,7 @@ The report is `target/acceptance-suite/<suite>/azure-report.json`, with a `/` in
 - the commit, and whether tracked files had uncommitted changes
 - the region, if the run had a resource group
 - the date from one of Azure's answers before the first case, and the client versions
-- each case's outcome, with the status and error code of each response to the case's own calls
+- each case's outcome, with the status and error code of each response to the case's own calls (the Python cases of the `managed-identity` suite have only the status)
 
 It leaves out the requests that wait for the account, vault, or directory objects, empty the vault between tests, wait for Azure to purge a secret, or read Azure's clock. For the .NET Key Vault cases, it also leaves out Azure's refusals to set or restore a secret whose name was just purged. It doesn't hold the subscription, the tenant, the name of the account or vault, or the key or secret.
 
@@ -128,11 +132,15 @@ A Graph suite needs no resource group. All it creates is in the tenant. For the 
 
 For the `key-vault` suite, the group holds a key vault instead of a storage account. The task also creates an app registration with the group's name, with a client secret, and its service principal. The service principal gets one role, `Key Vault Secrets Officer`, on that vault only. Azure keeps a deleted vault and a deleted app registration for a time, so the task deletes both permanently after it deletes the group.
 
+For the `managed-identity` suite, the group holds a Linux virtual machine, because only a program inside Azure can reach the endpoint that gives out a managed identity's tokens. The machine has a system-assigned and a user-assigned identity. It has no public IP address, so nothing on the internet can connect to it. The group also holds a key vault, and only the system-assigned identity gets a role on it, `Key Vault Secrets Officer`. The task deletes the vault permanently after it deletes the group. Azure deletes the identities' service principals with the identities.
+
 For a Graph suite, the task creates objects whose names start with `azure-double-acceptance-` and 16 random hexadecimal digits. The two users are disabled, so nobody can sign in as them. The groups have at most one member each, a user or another group of the run. One application gets the Microsoft Graph permission `Directory.Read.All`, and the other gets no permission. The test program can't change the directory. Microsoft Entra ID keeps a deleted object for a time, so the task deletes each object, and then deletes it permanently. It deletes the applications first.
 
 A Graph run signs in only as applications. Some cases of the `graph` suite use a signed-in user's token on Azure Double, and on Azure they use the token of the application that can read the directory. A pass in such a case doesn't show what Azure answers to a signed-in user.
 
 The test program runs in a container, in the .NET SDK, Node.js, or Python image that the suite's Containerfile pins. It gets the account's addresses and key in environment variables, and no other credential. For the `key-vault` suite, it gets the vault's address, the tenant's ID, and the application's ID and secret instead. For a Graph suite, it gets the tenant's ID, the IDs and names of the run's objects, and the two applications' secrets. Your Azure CLI sign-in stays outside the container, so the program can use only the temporary account, vault, or applications. The task doesn't print or save a key or a secret. The `key-vault` suite has a .NET and a Python program, which run one after the other on the same vault and share one report.
+
+The programs of the `managed-identity` suite run on the virtual machine instead, one after the other, in the same pinned images. The task sends each program's source to the machine through Azure Resource Manager, and the machine downloads Podman, the image, and the packages from the internet. A program gets the tenant's ID, the vault's address, and the IDs of the two identities. It gets no secret, and the machine never gets your Azure CLI sign-in. The cases for App Service need an App Service app, so the run skips them.
 
 The task passes the subscription to every Azure CLI command, so it doesn't use the CLI's default subscription. It creates users, groups, and app registrations in the tenant of the subscription you pass. It turns off the CLI's telemetry and version check for those commands.
 
@@ -148,7 +156,7 @@ When you stop the task with Ctrl+C, it can't delete what it created. After a Gra
    az group list --query "[?starts_with(name, 'azure-double-acceptance-')].name" --output tsv --subscription "<subscription>"
    ```
 
-   An empty list doesn't mean that a `key-vault` run left nothing. Its application and deleted vault can outlast the group, so also follow steps 4 and 5.
+   An empty list doesn't mean that a `key-vault` or `managed-identity` run left nothing. A deleted vault can outlast the group, and so can the application of a `key-vault` run, so also follow the steps for that suite.
 
 2. Check that no other run is using the group. A run that hasn't ended has a group in this list too.
 
@@ -162,7 +170,7 @@ When you stop the task with Ctrl+C, it can't delete what it created. After a Gra
 
    If you don't know the group's name, leave the applications and the deleted vaults alone, and ask an administrator of the tenant to find out whose they are. A name that you find in a list can be another run's.
 
-5. After a `key-vault` run, also purge the vault. Its name is `double` and the 16 digits at the end of the group's name. List the deleted vaults that are left:
+5. After a `key-vault` or `managed-identity` run, also purge the vault. Its name is `double` and the 16 digits at the end of the group's name. List the deleted vaults that are left:
 
    ```bash
    az keyvault list-deleted --resource-type vault --query "[?starts_with(name, 'double')].name" --output tsv --subscription "<subscription>"
@@ -180,7 +188,7 @@ When you stop the task with Ctrl+C, it can't delete what it created. After a Gra
    2. Delete each object that has the run's tag, applications first, because one of them can read the whole directory. The tag is a value of `tags` in an application's **Manifest**, a group's description, or a user's job title. If an object's tag differs or you can't see it, leave the object alone, and ask an administrator of the tenant about it.
    3. On **Deleted applications**, **Deleted groups**, and **Deleted users**, permanently delete the objects that you just deleted. Leave everything else there alone. If the run had already deleted some of its objects, Microsoft Entra ID [permanently deletes those after 30 days](https://learn.microsoft.com/en-us/entra/architecture/recover-from-deletions).
 
-The task also exits with status 1 and prints the group's name when it can't delete the group, or can't tell whether it created it. It tags the group with a random value of its own. When creating the group fails, it deletes a group of that name only if the group has that tag. The same is true for a `key-vault` run's application, service principal, and vault, and for everything a Graph run creates. The tag is in a user's job title and a group's description, because users and groups have no tags.
+The task also exits with status 1 and prints the group's name when it can't delete the group, or can't tell whether it created it. It tags the group with a random value of its own. When creating the group fails, it deletes a group of that name only if the group has that tag. The same is true for a `key-vault` run's application, service principal, and vault, for a `managed-identity` run's vault, and for everything a Graph run creates. The tag is in a user's job title and a group's description, because users and groups have no tags.
 
 ## Fix common errors
 
