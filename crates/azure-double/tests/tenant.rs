@@ -418,6 +418,50 @@ fn changes_are_conditional_and_refusals_say_what_to_do() {
     assert_eq!(still.header("etag"), Some(new_etag.as_str()));
 }
 
+/// A read that names a tenant or a resource the directory doesn't hold is refused with the command
+/// that lists what it does hold. A read that names an unknown collection is refused with the
+/// collections to use.
+#[test]
+fn reads_of_what_the_directory_lacks_say_where_to_look() {
+    const MISSING: &str = "5c1e7f20-9a3b-4e6d-8f12-7b4c0d9e2a61";
+    let server = Instance::start(BIN, &[]);
+    let output = server.run(&["tenant", "import", "--document", &seed()]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+
+    let no_tenant = format!(
+        "Tenant {MISSING} doesn't exist. Run 'azure-double tenant list' to see the tenants, or create it with 'azure-double tenant import --document <file>'."
+    );
+    for (path, status, code, message) in [
+        (MISSING.to_owned(), 404, "NotFound", no_tenant.clone()),
+        (format!("{MISSING}/users"), 404, "NotFound", no_tenant),
+        (
+            format!("{TENANT}/devices"),
+            400,
+            "InvalidInput",
+            "'devices' isn't a collection. Use one of organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, and subscriptions.".to_owned(),
+        ),
+        (
+            format!("{TENANT}/users/{MISSING}"),
+            404,
+            "NotFound",
+            format!(
+                "User {MISSING} doesn't exist in tenant {TENANT}. Run 'azure-double tenant resource list --tenant {TENANT} --collection users' to see the users."
+            ),
+        ),
+    ] {
+        let refused = server.call(
+            "GET",
+            &format!("/api/management/tenants/{path}"),
+            None,
+            None,
+        );
+        assert_eq!(refused.status, status, "{path}: {}", refused.text());
+        let error = &refused.json()["error"];
+        assert_eq!(error["code"], code, "{path}");
+        assert_eq!(error["message"], message, "{path}");
+    }
+}
+
 /// A member written as Microsoft Graph's documented `https://graph.microsoft.com/v1.0/...` URL or
 /// as a URL on the local Microsoft Graph listener reads back as a relative `directoryObjects/<id>`
 /// reference, so `tenant show` and `tenant resource show` hand back no URL that leaves the machine,
