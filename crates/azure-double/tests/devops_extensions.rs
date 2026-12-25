@@ -5,7 +5,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use crate::devops_agents::Organization;
+use crate::devops_agents::{Organization, PAT};
 use crate::devops_jobs::zip;
 use crate::devops_pipelines::named_project;
 use crate::support::instance::{Answer, Instance};
@@ -231,6 +231,45 @@ fn a_file_that_is_not_installed_says_what_is_missing() {
         assert_eq!(refused.status, 404, "{path}: {}", refused.text());
         assert_eq!(refused.json(), *expected, "{path}");
     }
+}
+
+/// A project can have the name `_extensions`. Nine reads of the Git REST API then also match a
+/// route for extension files. The REST API's routes are declared first, so they still answer.
+/// This test makes one of those reads for each of the three routes for extension files.
+#[test]
+fn a_project_named_extensions_keeps_its_git_reads() {
+    let organization = Organization::start();
+    named_project(&organization, "_extensions");
+    let create = |path: &str, body: &Value| {
+        let path = format!("{path}?api-version=7.1");
+        let created = organization.call("POST", &path, PAT, body.to_string().as_bytes());
+        assert_eq!(created.status, 201, "{path}: {}", created.text());
+        created.json()
+    };
+    let read = |path: &str| {
+        let path = format!("{path}?api-version=7.1");
+        organization.json("GET", &path, PAT, &Value::Null)
+    };
+    let repositories = "_extensions/_apis/git/repositories";
+    let id = create(repositories, &json!({"name": "review"}))["id"].clone();
+    let repository = format!("{repositories}/{}", id.as_str().expect("an ID"));
+    let file = json!({
+        "changeType": "add",
+        "item": {"path": "/README.md"},
+        "newContent": {"content": "text\n", "contentType": "rawtext"},
+    });
+    let push = json!({
+        "refUpdates": [{"name": "refs/heads/main", "oldObjectId": "0".repeat(40)}],
+        "commits": [{"comment": "Add a file", "changes": [file]}],
+    });
+    let pushed = create(&format!("{repository}/pushes"), &push);
+    let commit = pushed["refUpdates"][0]["newObjectId"].clone();
+    let commit_path = format!("{repository}/commits/{}", commit.as_str().expect("an ID"));
+
+    assert_eq!(read(&repository)["id"], id);
+    let refs = read(&format!("{repository}/refs"));
+    assert_eq!(refs["value"][0]["objectId"], commit, "{refs}");
+    assert_eq!(read(&commit_path)["commitId"], commit);
 }
 
 /// A feature starts off, and setting it changes what the portal reads for its own project only.

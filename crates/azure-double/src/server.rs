@@ -45,7 +45,6 @@ mod stop;
 use azure_double_provider::authority::{normalize_name, target_name};
 use hosts::{choose, refused_by};
 use respond::Served;
-use routes::Routes;
 use stop::Stop;
 
 use crate::management::Catalog;
@@ -308,8 +307,7 @@ async fn serve(
     }
     let mut stop = Stop::register()?;
     let hosts: Vec<Host> = served.iter().map(|&(host, ..)| host).collect();
-    let served = Arc::new(Served::new(
-        Routes::new(providers),
+    let served = Served::new(
         catalog,
         origins(served)
             .with_cloud(cloud)
@@ -318,7 +316,9 @@ async fn serve(
         providers.to_vec(),
         services,
         identity_header,
-    ));
+    )
+    .map_err(|problem| io::Error::new(io::ErrorKind::InvalidInput, problem))?;
+    let served = Arc::new(served);
     ready(served.origins(), &addresses)?;
     // Readiness doesn't wait for work a provider starts here.
     for provider in providers {

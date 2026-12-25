@@ -23,6 +23,7 @@ use crate::cli;
 use crate::faults::FaultName;
 use crate::management::Catalog;
 use crate::requests::{Answerer, Arrival, CORRELATION_ID, Ending, Requests};
+use crate::router::Router;
 
 /// How much more of a body over its limit the server reads and discards before the 413. A
 /// client that sends its whole body before it reads the answer then gets the 413; closing the
@@ -34,6 +35,8 @@ pub(super) struct Served {
     /// The routes, providers, catalog, origins, authorization point, resource index and Resource
     /// Manager checks that each provider call uses, which a dispatched call shares.
     dispatcher: Arc<Dispatcher>,
+    /// Finds the operation in the dispatcher's catalog that a management request is for.
+    management: Router,
     requests: Arc<Requests>,
     /// The reader of the host's clocks, which dates and times each request for the log.
     clock: SystemClock,
@@ -43,17 +46,22 @@ pub(super) struct Served {
 }
 
 impl Served {
+    /// Reads the routes of `providers` and the operations in `catalog`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message that names a route or operation whose path the server can't match.
     pub(super) fn new(
-        routes: Routes,
         catalog: Catalog,
         origins: Origins,
         providers: Vec<Arc<dyn Provider>>,
         services: Services,
         identity_header: Option<String>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, String> {
+        let management = catalog.router()?;
+        Ok(Self {
             dispatcher: Arc::new(Dispatcher {
-                routes,
+                routes: Routes::new(&providers)?,
                 providers,
                 catalog,
                 origins: Arc::new(origins),
@@ -61,11 +69,12 @@ impl Served {
                 resources: services.resources,
                 admission: services.admission,
             }),
+            management,
             requests: services.requests,
             clock: SystemClock::new(),
             service_clock: services.service_clock,
             identity_header,
-        }
+        })
     }
 
     pub(super) fn origins(&self) -> &Origins {
@@ -140,8 +149,8 @@ impl Served {
         request: Request<Incoming>,
     ) -> (Response<Full<Bytes>>, Answerer) {
         if host == Host::Portal && manage::is_management(request.uri().path()) {
-            let response =
-                manage::respond(&self.dispatcher.catalog, &self.dispatcher.origins, request).await;
+            let (catalog, origins) = (&self.dispatcher.catalog, &self.dispatcher.origins);
+            let response = manage::respond(catalog, &self.management, origins, request).await;
             return (response, Answerer::Management);
         }
         let intercepted = self.dispatcher.intercept(
