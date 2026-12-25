@@ -38,11 +38,13 @@ jobs:
       - name: Measure the Default Tests
         run: cargo llvm-cov --package 'azure-double*' --locked --no-report
 
-      # These tests need the Azure CLI, Node.js, and Microsoft Edge, which the runner image has.
+      # These tests need the Azure CLI, Node.js, Microsoft Edge, Git, and curl, which the runner
+      # image has.
       - name: Measure the Released Client Tests
         run: >-
           cargo llvm-cov --package azure-double --locked --features engine --no-report
-          --test main --test devops_node -- client::engine:: released_node_client_scenarios
+          --test main --test devops_node --test devops_git
+          -- client::engine:: released_node_client_scenarios released_git_scenarios
 
       - name: Write the Coverage Report
         run: cargo llvm-cov report --package 'azure-double*' --lcov --output-path target/lcov.info

@@ -13,6 +13,8 @@ use std::process::{Command, Output};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
+/// The Git release the scenarios target, unless `DEVOPS_GIT_VERSION` names another one.
+const GIT_VERSION: &str = "2.98.0";
 const MARKER: &str = "azure-double-local";
 const ZERO: &str = "0000000000000000000000000000000000000000";
 const MAIN: &str = "refs/heads/main";
@@ -115,7 +117,11 @@ impl Fixture {
             rest: String::new(),
         };
         let output = fixture.git(None, None, &["--version"]);
-        assert_eq!(success(&output), b"git version 2.98.0\n");
+        let version = std::env::var("DEVOPS_GIT_VERSION").unwrap_or_else(|_| GIT_VERSION.into());
+        assert_eq!(
+            String::from_utf8_lossy(success(&output)),
+            format!("git version {version}\n")
+        );
         fixture.api(
             "POST",
             "_apis/projects",
@@ -248,6 +254,9 @@ impl Fixture {
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_NO_LAZY_FETCH", "1")
             .env("LC_ALL", "C")
+            // This date, in 2100, is later than any date the server uses, so Git reports every
+            // local commit before the server's commits.
+            .env("GIT_COMMITTER_DATE", "@4102444800 +0000")
             .current_dir(directory.map_or_else(|| self.home.clone(), |name| self.home.join(name)))
             .args([
                 "-c",
@@ -522,7 +531,9 @@ fn test_fetch_after_many_commits_sends_only_new_objects() {
     let f = Fixture::new("incremental");
     let mut tip = f.push(MAIN, ZERO, "/base.txt", "add", "shared base\n");
     success(&f.clone(Auth::Header(""), &[]));
-    for index in 1..=25 {
+    // Git compresses a request larger than 1024 bytes. Its first request reports 16 commits and
+    // stays below that size. Its second reports 32 and exceeds it.
+    for index in 1..=60 {
         success(&f.local(&[
             "-c",
             "user.name=Fixture Author",
@@ -533,6 +544,8 @@ fn test_fetch_after_many_commits_sends_only_new_objects() {
             "-m",
             &format!("Local {index}"),
         ]));
+    }
+    for index in 1..=25 {
         tip = f.push(
             MAIN,
             &tip,
@@ -1140,6 +1153,103 @@ fn test_push_request_accepts_gzip_and_refuses_oversized_bodies() {
     assert_eq!(rest(&f, "refs")["count"], 2);
 }
 
+/// The scenarios `--test` runs by name and `--list` prints.
+const SCENARIOS: &[(&str, fn())] = &[
+    (
+        "test_clone_by_name_from_rest_state",
+        test_clone_by_name_from_rest_state,
+    ),
+    (
+        "test_clone_filter_full_pack_fallback",
+        test_clone_filter_full_pack_fallback,
+    ),
+    (
+        "test_fetch_updated_branch_from_rest_push",
+        test_fetch_updated_branch_from_rest_push,
+    ),
+    (
+        "test_fetch_reachable_non_tip_commit",
+        test_fetch_reachable_non_tip_commit,
+    ),
+    (
+        "test_fetch_pull_request_merge_with_both_parents",
+        test_fetch_pull_request_merge_with_both_parents,
+    ),
+    (
+        "test_clone_many_branches_with_gzip_request",
+        test_clone_many_branches_with_gzip_request,
+    ),
+    (
+        "test_fetch_after_many_commits_sends_only_new_objects",
+        test_fetch_after_many_commits_sends_only_new_objects,
+    ),
+    (
+        "test_fetch_restored_file_sends_no_known_blob",
+        test_fetch_restored_file_sends_no_known_blob,
+    ),
+    (
+        "test_fetch_with_chunked_request",
+        test_fetch_with_chunked_request,
+    ),
+    (
+        "test_clone_after_refused_nested_branches",
+        test_clone_after_refused_nested_branches,
+    ),
+    (
+        "test_clone_with_bearer_header",
+        test_clone_with_bearer_header,
+    ),
+    (
+        "test_clone_after_basic_challenge",
+        test_clone_after_basic_challenge,
+    ),
+    (
+        "test_clone_rejects_wrong_basic_password",
+        test_clone_rejects_wrong_basic_password,
+    ),
+    (
+        "test_clone_missing_repository",
+        test_clone_missing_repository,
+    ),
+    ("test_clone_missing_project", test_clone_missing_project),
+    (
+        "test_push_new_branch_with_several_commits",
+        test_push_new_branch_with_several_commits,
+    ),
+    (
+        "test_push_refuses_nested_branches",
+        test_push_refuses_nested_branches,
+    ),
+    (
+        "test_push_fast_forward_then_force",
+        test_push_fast_forward_then_force,
+    ),
+    (
+        "test_push_merge_then_delete_branches",
+        test_push_merge_then_delete_branches,
+    ),
+    (
+        "test_push_to_pull_request_source_adds_iteration",
+        test_push_to_pull_request_source_adds_iteration,
+    ),
+    (
+        "test_push_refuses_what_the_store_cannot_hold",
+        test_push_refuses_what_the_store_cannot_hold,
+    ),
+    (
+        "test_push_streams_a_large_pack_after_the_probe",
+        test_push_streams_a_large_pack_after_the_probe,
+    ),
+    (
+        "test_atomic_push_after_the_branch_moves",
+        test_atomic_push_after_the_branch_moves,
+    ),
+    (
+        "test_push_request_accepts_gzip_and_refuses_oversized_bodies",
+        test_push_request_accepts_gzip_and_refuses_oversized_bodies,
+    ),
+];
+
 fn main() {
     if let Some(value) = std::env::var_os("DEVOPS_ASKPASS") {
         let prompt = std::env::args().nth(1).expect("Git credential prompt");
@@ -1165,55 +1275,18 @@ fn main() {
     }
     let mut args = std::env::args().skip(1);
     match (args.next().as_deref(), args.next()) {
-        (Some("--test"), Some(name)) => match name.as_str() {
-            "test_clone_by_name_from_rest_state" => test_clone_by_name_from_rest_state(),
-            "test_clone_filter_full_pack_fallback" => test_clone_filter_full_pack_fallback(),
-            "test_fetch_updated_branch_from_rest_push" => {
-                test_fetch_updated_branch_from_rest_push();
+        (Some("--list"), None) => {
+            for (name, _) in SCENARIOS {
+                writeln!(io::stdout().lock(), "{name}").expect("list the scenarios");
             }
-            "test_fetch_reachable_non_tip_commit" => test_fetch_reachable_non_tip_commit(),
-            "test_fetch_pull_request_merge_with_both_parents" => {
-                test_fetch_pull_request_merge_with_both_parents();
-            }
-            "test_clone_many_branches_with_gzip_request" => {
-                test_clone_many_branches_with_gzip_request();
-            }
-            "test_fetch_after_many_commits_sends_only_new_objects" => {
-                test_fetch_after_many_commits_sends_only_new_objects();
-            }
-            "test_fetch_restored_file_sends_no_known_blob" => {
-                test_fetch_restored_file_sends_no_known_blob();
-            }
-            "test_fetch_with_chunked_request" => test_fetch_with_chunked_request(),
-            "test_clone_after_refused_nested_branches" => {
-                test_clone_after_refused_nested_branches();
-            }
-            "test_clone_with_bearer_header" => test_clone_with_bearer_header(),
-            "test_clone_after_basic_challenge" => test_clone_after_basic_challenge(),
-            "test_clone_rejects_wrong_basic_password" => test_clone_rejects_wrong_basic_password(),
-            "test_clone_missing_repository" => test_clone_missing_repository(),
-            "test_clone_missing_project" => test_clone_missing_project(),
-            "test_push_new_branch_with_several_commits" => {
-                test_push_new_branch_with_several_commits();
-            }
-            "test_push_refuses_nested_branches" => test_push_refuses_nested_branches(),
-            "test_push_fast_forward_then_force" => test_push_fast_forward_then_force(),
-            "test_push_merge_then_delete_branches" => test_push_merge_then_delete_branches(),
-            "test_push_to_pull_request_source_adds_iteration" => {
-                test_push_to_pull_request_source_adds_iteration();
-            }
-            "test_push_refuses_what_the_store_cannot_hold" => {
-                test_push_refuses_what_the_store_cannot_hold();
-            }
-            "test_push_streams_a_large_pack_after_the_probe" => {
-                test_push_streams_a_large_pack_after_the_probe();
-            }
-            "test_atomic_push_after_the_branch_moves" => test_atomic_push_after_the_branch_moves(),
-            "test_push_request_accepts_gzip_and_refuses_oversized_bodies" => {
-                test_push_request_accepts_gzip_and_refuses_oversized_bodies();
-            }
-            _ => panic!("Unknown Git acceptance test: {name}"),
-        },
-        _ => panic!("Use --test with a named Git acceptance test"),
+        }
+        (Some("--test"), Some(name)) => {
+            let (_, scenario) = SCENARIOS
+                .iter()
+                .find(|(listed, _)| *listed == name)
+                .unwrap_or_else(|| panic!("Unknown Git acceptance test: {name}"));
+            scenario();
+        }
+        _ => panic!("Use --list, or --test with a named Git acceptance test"),
     }
 }

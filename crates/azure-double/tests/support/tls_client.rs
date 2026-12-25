@@ -49,8 +49,9 @@ impl Drop for StateHome {
     }
 }
 
-/// The installation root in `state`, as `azure-double certificate export` prints it.
-pub fn export_root(bin: &str, state: &StateHome) -> CertificateDer<'static> {
+/// Writes the installation root in `state`, as `azure-double certificate export` prints it, to a
+/// file in the same directory, and returns the file's path.
+pub fn export_root_file(bin: &str, state: &StateHome) -> PathBuf {
     let (name, value) = state.variable();
     let output = unseeded::command(bin)
         .args(["certificate", "export"])
@@ -62,7 +63,15 @@ pub fn export_root(bin: &str, state: &StateHome) -> CertificateDer<'static> {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    CertificateDer::from_pem_slice(&output.stdout).expect("the export is one PEM certificate")
+    let root = state.path().join("root.pem");
+    fs::write(&root, output.stdout).expect("the root certificate is written");
+    root
+}
+
+/// The installation root in `state`, read from the file that [`export_root_file`] writes.
+pub fn export_root(bin: &str, state: &StateHome) -> CertificateDer<'static> {
+    CertificateDer::from_pem_file(export_root_file(bin, state))
+        .expect("the export is one PEM certificate")
 }
 
 /// A TLS client configuration that trusts only `root`.
