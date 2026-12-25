@@ -3,8 +3,9 @@
 //!
 //! A person runs this with their own Azure CLI sign-in. Each run creates a resource group with a
 //! random name, passes the settings that the suite's [`Fixture`] needs to the test program, and
-//! deletes the group when the program ends, whatever its result. An account's key stays in this
-//! process and the program's environment, and the program gets no other credential.
+//! deletes the group when the program ends, whatever its result. An account's key or a temporary
+//! application's secret stays in this process and the program's environment, and the program gets no
+//! other credential.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -20,6 +21,8 @@ use serde::{Deserialize, Serialize};
 use super::{DOTNET_SDK, ENGINE, ROOT, Suite, copy_tree, dotnet, mount, pinned_image, stream};
 use crate::version;
 
+mod vault;
+
 const CLI: &str = if cfg!(windows) { "az.cmd" } else { "az" };
 /// The settings that keep the Azure CLI from sending telemetry or checking for a newer version.
 const CLI_OPT_OUTS: [(&str, &str); 2] = [
@@ -28,7 +31,8 @@ const CLI_OPT_OUTS: [(&str, &str); 2] = [
 ];
 const REGION: &str = "eastus";
 /// How many seconds the test program may run, so a program that hangs doesn't keep the resource
-/// group. It waits up to 5 minutes for the account, and up to 2 minutes for each deadline.
+/// group. It waits up to 5 minutes for a storage account or 10 minutes for a vault, and up to 2
+/// minutes for each deadline.
 const TIME_LIMIT: &str = "1800";
 
 /// The tag that marks a resource group with the run that created it. Azure reserves tag names that
@@ -49,8 +53,11 @@ pub(super) struct Client {
 /// pins for its language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Program {
-    /// The assembly of a .NET project.
-    Dotnet(&'static str),
+    /// The assembly of a .NET project, and the project's folder in the suite.
+    Dotnet {
+        folder: &'static str,
+        assembly: &'static str,
+    },
     /// The script of a Node package.
     Node(&'static str),
 }
@@ -59,7 +66,7 @@ impl Program {
     /// The repository of the image it runs in.
     pub(super) fn repository(self) -> &'static str {
         match self {
-            Self::Dotnet(_) => DOTNET_SDK,
+            Self::Dotnet { .. } => DOTNET_SDK,
             Self::Node(_) => NODE,
         }
     }
@@ -72,10 +79,10 @@ impl Program {
         containerfile: &str,
     ) -> Result<String, Box<dyn Error>> {
         let image = match self {
-            Self::Dotnet(_) => {
+            Self::Dotnet { folder, .. } => {
                 dotnet(
                     source,
-                    source,
+                    &source.join(folder),
                     output,
                     "dotnet publish --no-restore -c Release -o /output",
                 )?;
@@ -102,7 +109,7 @@ impl Program {
     /// The program that starts it, and its file.
     fn command(self) -> (&'static str, &'static str) {
         match self {
-            Self::Dotnet(assembly) => ("dotnet", assembly),
+            Self::Dotnet { assembly, .. } => ("dotnet", assembly),
             Self::Node(script) => ("node", script),
         }
     }
@@ -117,6 +124,18 @@ pub(super) enum Fixture {
     BlobAccount,
     /// A storage account that exists, with its Blob and Queue Storage addresses and key.
     BlobAndQueue,
+    /// A key vault that may not exist everywhere yet, with an application that can use its secrets.
+    Vault,
+}
+
+impl Fixture {
+    /// The resource provider that creates it.
+    fn provider(self) -> &'static str {
+        match self {
+            Self::QueueAccount | Self::BlobAccount | Self::BlobAndQueue => "Microsoft.Storage",
+            Self::Vault => "Microsoft.KeyVault",
+        }
+    }
 }
 
 /// An environment variable of the test program.
@@ -132,8 +151,8 @@ struct Names {
 }
 
 impl Names {
-    /// Storage account names are unique across Azure, and have 3 to 24 lowercase letters and
-    /// digits.
+    /// Storage account and key vault names are unique across Azure. An account's name has 3 to 24
+    /// lowercase letters and digits, and a vault's name can also be that.
     fn new(random: u64, run: u64) -> Self {
         Self {
             group: format!("azure-double-acceptance-{random:016x}"),
@@ -160,7 +179,7 @@ struct Case {
     responses: Vec<String>,
 }
 
-/// What a run leaves behind. It holds no subscription, account, or key.
+/// What a run leaves behind. It holds no subscription, tenant, account, vault, key, or secret.
 #[derive(Serialize)]
 struct Report<'a> {
     suite: &'a str,
@@ -258,11 +277,60 @@ fn problems(required: &[String], cases: &[Case]) -> Vec<String> {
     problems
 }
 
-/// Runs the Azure CLI. Its arguments never hold an account's key.
+/// Runs the Azure CLI. Its arguments never hold an account's key, a secret, or a token.
+///
+/// `az rest` signs in to Microsoft Graph for the tenant of the CLI's default subscription, whatever
+/// `--subscription` says, so it could create an application in the wrong tenant. It gets a token
+/// for the subscription's own tenant instead.
 fn azure_cli(args: &[&str]) -> Result<String, String> {
+    with_token(args, cli_output)
+}
+
+/// Passes `args` to `cli`. An `az rest` command also gets a token on its standard input, because
+/// other users of the machine can read arguments.
+fn with_token(
+    args: &[&str],
+    mut cli: impl FnMut(&[&str], &str) -> Result<String, String>,
+) -> Result<String, String> {
+    if args.first() != Some(&"rest") {
+        return cli(args, "");
+    }
+    let subscription = args
+        .iter()
+        .skip_while(|arg| **arg != "--subscription")
+        .nth(1)
+        .ok_or("az rest needs a subscription")?;
+    let header = cli(
+        &[
+            "account",
+            "get-access-token",
+            "--resource-type",
+            "ms-graph",
+            "--query",
+            "join('', ['Authorization=Bearer ', accessToken])",
+            "--output",
+            "tsv",
+            "--subscription",
+            subscription,
+        ],
+        "",
+    )?;
+    cli(&[args, &["--headers", "@-"]].concat(), &header)
+}
+
+/// Runs the Azure CLI with `input` on its standard input, and returns what it prints.
+fn cli_output(args: &[&str], input: &str) -> Result<String, String> {
     let output = cli_command(args)
-        .output()
-        .map_err(|error| format!("could not start {CLI}: {error}"))?;
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(input.as_bytes())?;
+            }
+            child.wait_with_output()
+        })
+        .map_err(|error| format!("could not run {CLI}: {error}"))?;
     if !output.status.success() {
         return Err(format!(
             "{CLI} {} failed: {}",
@@ -277,14 +345,14 @@ fn azure_cli(args: &[&str]) -> Result<String, String> {
 
 fn cli_command(args: &[&str]) -> Command {
     let mut command = Command::new(CLI);
-    command.envs(CLI_OPT_OUTS).stdin(Stdio::null()).args(args);
+    command.envs(CLI_OPT_OUTS).stdin(Stdio::piped()).args(args);
     command
 }
 
 /// Creates a resource group and what `fixture` needs in it, passes the test program's settings to
 /// `work`, and deletes the group. Returns what `work` returned, or one error that holds what failed
-/// and says when the group is still there. Errors don't hold `subscription`, because people paste
-/// them into issues.
+/// and says when the group is still there. Errors don't hold `subscription`, or the IDs that a
+/// vault's setup reads, because people paste them into issues.
 ///
 /// The group must not exist before the run, and the run tags the group it creates, so the group it
 /// deletes is one it created.
@@ -300,13 +368,14 @@ fn with_group<T>(
         az(&[args, &["--subscription", subscription]].concat())
             .map_err(|error| error.replace(subscription, "<subscription>"))
     };
-    // Without the registration, creating the account fails with an error that says the subscription
+    let provider = fixture.provider();
+    // Without the registration, creating a resource fails with an error that says the subscription
     // doesn't exist. Registering changes the subscription for good, so that is left to its owner.
     let state = az(&[
         "provider",
         "show",
         "--namespace",
-        "Microsoft.Storage",
+        provider,
         "--query",
         "registrationState",
         "--output",
@@ -314,9 +383,8 @@ fn with_group<T>(
     ])?;
     if state != "Registered" {
         return Err(format!(
-            "The subscription's Microsoft.Storage registration state is {state:?}. Register it \
-             with: az provider register --namespace Microsoft.Storage --wait --subscription \
-             <subscription>"
+            "The subscription's {provider} registration state is {state:?}. Register it with: az \
+             provider register --namespace {provider} --wait --subscription <subscription>"
         )
         .into());
     }
@@ -330,6 +398,15 @@ fn with_group<T>(
         "Creating the resource group {group}, which this run deletes when it ends. If you stop the \
          run, delete the group with: az group delete --name {group} --subscription <subscription>"
     )?;
+    if fixture == Fixture::Vault {
+        writeln!(
+            io::stderr(),
+            "The run also creates the application {group} in the subscription's Microsoft Entra \
+             tenant, and the key vault {}. If you stop the run, delete the application's app \
+             registration permanently, and purge the vault after you delete the group.",
+            names.account
+        )?;
+    }
     let created = az(&[
         "group",
         "create",
@@ -343,6 +420,7 @@ fn with_group<T>(
         "none",
     ]);
     let made = created.is_ok();
+    let mut vault = vault::Made::default();
     let result = created
         .map_err(Into::into)
         .and_then(|_| match fixture {
@@ -366,14 +444,22 @@ fn with_group<T>(
                     ("STORAGE_AZURE_KEY", key),
                 ])
             }
+            Fixture::Vault => vault::create(&mut az, names, &mut vault),
         })
         .and_then(|settings| work(&settings));
-    let removed = remove(&mut az, names, made);
-    match (result, removed) {
-        (result, Ok(())) => result,
-        (Ok(_), Err(left)) => Err(left.into()),
-        (Err(error), Err(left)) => Err(format!("{error}\n{left}").into()),
+    let mut errors: Vec<_> = [
+        remove(&mut az, names, made),
+        vault::remove(&mut az, names, &vault),
+    ]
+    .into_iter()
+    .filter_map(Result::err)
+    .collect();
+    match result {
+        Ok(value) if errors.is_empty() => return Ok(value),
+        Ok(_) => {}
+        Err(error) => errors.insert(0, error.to_string()),
     }
+    Err(vault.hide(&errors.join("\n")).into())
 }
 
 /// Creates a storage account, and returns the answer to `query` about it and its key.

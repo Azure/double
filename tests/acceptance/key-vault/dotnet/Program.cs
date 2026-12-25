@@ -24,10 +24,16 @@ if (args.Length is 1 or 2 && args[0] is "issuer" or "issuer-oidc")
   await Task.Delay(Timeout.Infinite);
   return;
 }
-if (args.Length != 1) throw new ArgumentException("Supply one named test or issuer.");
+if (args is ["--results", var results])
+{
+  await Tests.RunOnAzure(results);
+  return;
+}
+if (args.Length != 1) throw new ArgumentException("Supply one named test, issuer, or --results and a path.");
 try
 {
   if (args[0] == "test_certificate_trace") await Tests.TestCertificateTrace();
+  else if (args[0] == "test_azure_case_answers") await Tests.TestAzureCaseAnswers();
   else await Tests.Run(args[0]);
 }
 catch (Exception error)
@@ -45,6 +51,17 @@ static partial class Tests
   internal static readonly List<(int Status, string? RetryAfter, bool DisclosesValue)> FaultResponses = [];
   internal static readonly List<(Uri Uri, string Method, bool Authenticated, int Status, string? Challenge)> Responses = [];
   internal static readonly List<(int Status, bool Envelope)> ErrorResponses = [];
+  internal static readonly List<(string Path, string? Scope)> TokenRequests = [];
+
+  // The tests that run with every API version.
+  static readonly Dictionary<string, Func<SecretClient, Task>> VersionedTests = new()
+  {
+    [nameof(test_secret_version_lifecycle_stable)] = test_secret_version_lifecycle_stable,
+    [nameof(test_soft_delete_lifecycle_stable)] = test_soft_delete_lifecycle_stable,
+    [nameof(test_backup_restore_stable)] = test_backup_restore_stable,
+    [nameof(test_dotnet_enumerate_secret_pages)] = test_dotnet_enumerate_secret_pages
+  };
+
   internal static void Check(bool condition, string message)
   {
     if (!condition) throw new InvalidOperationException(message);
@@ -102,26 +119,10 @@ static partial class Tests
     options.Transport = new HttpClientTransport(http);
     options.Retry.MaxRetries = 3;
     var client = new SecretClient(new Uri(server.Vault), credential, options);
-    if (test is "test_secret_version_lifecycle_stable" or "test_soft_delete_lifecycle_stable"
-        or "test_backup_restore_stable" or "test_dotnet_enumerate_secret_pages")
+    if (VersionedTests.TryGetValue(test, out var versioned))
     {
-      foreach (var version in new[] { SecretClientOptions.ServiceVersion.V7_4,
-          SecretClientOptions.ServiceVersion.V7_5, SecretClientOptions.ServiceVersion.V2026_04_01 })
-      {
-        await Reset(client);
-        var versionOptions = new SecretClientOptions(version)
-        {
-          Transport = new HttpClientTransport(http)
-        };
-        var versionClient = new SecretClient(new Uri(server.Vault), credential, versionOptions);
-        switch (test)
-        {
-          case "test_secret_version_lifecycle_stable": await test_secret_version_lifecycle_stable(versionClient); break;
-          case "test_soft_delete_lifecycle_stable": await test_soft_delete_lifecycle_stable(versionClient); break;
-          case "test_backup_restore_stable": await test_backup_restore_stable(versionClient); break;
-          case "test_dotnet_enumerate_secret_pages": await test_dotnet_enumerate_secret_pages(versionClient); break;
-        }
-      }
+      await EachVersion(client, version => new SecretClient(new Uri(server.Vault), credential,
+          new SecretClientOptions(version) { Transport = new HttpClientTransport(http) }), versioned);
       Console.WriteLine($"{test}: passed");
       return;
     }
@@ -130,7 +131,8 @@ static partial class Tests
       case "test_dotnet_get_outside_secret_validity_window":
         await test_dotnet_get_outside_secret_validity_window(client); break;
       case "test_dotnet_https_bearer_challenge":
-        await test_dotnet_https_bearer_challenge(client, server, issuer); break;
+        await test_dotnet_https_bearer_challenge(client, VaultAudience(server),
+            $"{issuer.MetadataOrigin}{Authority.Tenant}"); break;
       case "test_dotnet_default_challenge_verification_needs_a_subdomain_host":
         await test_dotnet_default_challenge_verification_needs_a_subdomain_host(server, credential, http); break;
       case "test_dotnet_missing_secret_client_error":
@@ -173,6 +175,18 @@ static partial class Tests
     Console.WriteLine($"{test}: passed");
   }
 
+  // `client` empties the vault before each version, and `create` returns a client for that version.
+  static async Task EachVersion(SecretClient client,
+      Func<SecretClientOptions.ServiceVersion, SecretClient> create, Func<SecretClient, Task> test)
+  {
+    foreach (var version in new[] { SecretClientOptions.ServiceVersion.V7_4,
+        SecretClientOptions.ServiceVersion.V7_5, SecretClientOptions.ServiceVersion.V2026_04_01 })
+    {
+      await Reset(client);
+      await test(create(version));
+    }
+  }
+
   static async Task<(KeyVaultSecret First, KeyVaultSecret Second)> Seed(SecretClient client)
   {
     var firstResponse = await client.SetSecretAsync(new KeyVaultSecret("sample-secret", "synthetic-one")
@@ -189,23 +203,32 @@ static partial class Tests
     var second = secondResponse.Value;
     foreach (var response in new[] { firstResponse, secondResponse })
     {
+      var earliest = EarliestTime(response.GetRawResponse());
       var attributes = JsonNode.Parse(response.GetRawResponse().Content.ToString())!["attributes"];
       Check(attributes?["created"] is JsonValue created && created.TryGetValue<long>(out var creationTime)
-          && creationTime >= Authority.Time && creationTime <= Authority.Time + 60
+          && creationTime >= earliest && creationTime <= earliest + 60
           && attributes?["updated"] is JsonValue updated && updated.TryGetValue<long>(out var updateTime)
-          && updateTime >= Authority.Time && updateTime <= Authority.Time + 60
-          && IsLocal(response.Value.Id)
+          && updateTime >= earliest && updateTime <= earliest + 60
+          && IsServiceUrl(response.Value.Id)
           && response.Value.Id.GetLeftPart(UriPartial.Authority) == client.VaultUri.GetLeftPart(UriPartial.Authority)
           && response.Value.Properties.Name == "sample-secret",
-          "Generated identities stay local and dates use the shared service clock.");
+          "Generated identities stay at the service and dates use its clock.");
     }
 
     Check(first.Properties.Version != second.Properties.Version, "Sets create distinct versions.");
     return (first, second);
   }
 
-  internal static bool IsLocal(Uri uri) =>
-      uri.IsLoopback || uri.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
+  // Whether a URL stays on this machine or, in an Azure run, at the temporary vault.
+  internal static bool IsServiceUrl(Uri uri) => azureVault is { } vault
+      ? uri.GetLeftPart(UriPartial.Authority) == vault.GetLeftPart(UriPartial.Authority)
+      : uri.IsLoopback || uri.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
+
+  // The start of the minute in which the service must have handled a request. Azure's clock isn't the clock of
+  // this machine, so an Azure run reads it from the response.
+  static long EarliestTime(Response response) => azureVault is null
+      ? Authority.Time
+      : response.Headers.Date!.Value.ToUnixTimeSeconds() - 30;
 
   static async Task test_secret_version_lifecycle_stable(SecretClient client)
   {
@@ -239,16 +262,24 @@ static partial class Tests
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
       Tests.Requests.Add(request.RequestUri!);
+      if (request.RequestUri!.AbsolutePath.EndsWith("/oauth2/v2.0/token", StringComparison.Ordinal))
+      {
+        var form = await request.Content!.ReadAsStringAsync(cancellationToken);
+        TokenRequests.Add((request.RequestUri.AbsolutePath, form.Split('&')
+            .Where(field => field.StartsWith("scope=", StringComparison.Ordinal))
+            .Select(field => WebUtility.UrlDecode(field[6..]).Split(' ')[0]).SingleOrDefault()));
+      }
       var response = await base.SendAsync(request, cancellationToken);
       Responses.Add((request.RequestUri!, request.Method.Method,
           request.Headers.Contains("Authorization"), (int)response.StatusCode,
           response.Headers.TryGetValues("WWW-Authenticate", out var challenges) ? string.Join(", ", challenges) : null));
+      if (request.RequestUri.Host == azureVault?.Host)
+        Answers.Add($"{request.Method} {(int)response.StatusCode} {await ErrorCode(response)}".TrimEnd());
       if ((int)response.StatusCode is 401 or 403)
       {
-        var document = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         // An OAuth token error sets `error` to a string; a Key Vault error sets it to an object.
         ErrorResponses.Add(((int)response.StatusCode,
-            document?["error"] is JsonObject error
+            await Error(response) is { } error
             && error["code"] is JsonValue code && code.TryGetValue<string>(out _)
             && error["message"] is JsonValue message && message.TryGetValue<string>(out _)));
       }
@@ -270,9 +301,9 @@ static partial class Tests
     Check(deleted.GetRawResponse().Status == 200, "Delete returns 200.");
     await deleted.WaitForCompletionAsync(new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);
     var representation = (await client.GetDeletedSecretAsync("sample-secret")).Value;
-    Check(representation.RecoveryId is not null && IsLocal(representation.RecoveryId)
+    Check(representation.RecoveryId is not null && IsServiceUrl(representation.RecoveryId)
         && representation.DeletedOn.HasValue && representation.ScheduledPurgeDate > representation.DeletedOn,
-        "Deletion returns local recovery metadata and ordered dates.");
+        "Deletion returns recovery metadata at the service and ordered dates.");
     foreach (var original in new[] { first, second })
       await ExpectStatus(() => client.GetSecretAsync(original.Name, original.Properties.Version), 404);
     var names = new List<string>();
@@ -316,6 +347,7 @@ static partial class Tests
     await (await client.StartDeleteSecretAsync("sample-secret")).WaitForCompletionAsync(
         new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);
     Check((await client.PurgeDeletedSecretAsync("sample-secret")).Status == 204, "Purge returns 204.");
+    await WaitForPurge(client, "sample-secret");
     Check((await client.RestoreSecretBackupAsync(backup.Value)).GetRawResponse().Status == 200, "Restore returns 200.");
     foreach (var original in new[] { first, second })
     {
@@ -364,7 +396,7 @@ static partial class Tests
     var read = await client.GetSecretAsync("sample-secret");
     Check(read.GetRawResponse().Status == 200 && read.Value.Value == "synthetic-local",
         "The local HTTPS read returns 200 with the configured value.");
-    Check(Requests.All(IsLocal), "All client requests stay on local origins.");
+    Check(Requests.All(IsServiceUrl), "All client requests stay on local origins.");
     using var untrusted = new HttpClient();
     try { await untrusted.GetAsync(server.Vault); throw new InvalidOperationException("Untrusted TLS succeeded."); }
     catch (HttpRequestException) { }

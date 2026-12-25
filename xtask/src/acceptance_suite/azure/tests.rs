@@ -3,6 +3,7 @@ use std::path::Path;
 
 use super::{
     Case, Fixture, Names, Program, cli_command, problems, required, test_command, with_group,
+    with_token,
 };
 
 const GROUP: &str = "azure-double-acceptance-00000000000000ab";
@@ -66,6 +67,43 @@ fn working(command: &str) -> Result<&'static str, &'static str> {
         "storage account keys list" => "key",
         _ => "",
     })
+}
+
+/// Other users of the machine can read a command's arguments.
+#[test]
+fn a_graph_request_gets_the_subscriptions_token_on_standard_input() {
+    let mut calls = Vec::new();
+    let args = ["rest", "--url", "https://example", "--subscription", "Test"];
+    let answer = with_token(&args, |args, input| {
+        calls.push((args.join(" "), input.to_owned()));
+        let token = args.contains(&"get-access-token");
+        Ok(if token {
+            "Authorization=Bearer the-token"
+        } else {
+            "done"
+        }
+        .to_owned())
+    });
+    assert_eq!(answer.as_deref(), Ok("done"));
+    let [(token, nothing), (request, header)] = calls.as_slice() else {
+        panic!("two commands, not {calls:?}");
+    };
+    assert!(token.starts_with("account get-access-token --resource-type ms-graph"));
+    assert!(token.ends_with("--subscription Test"), "{token}");
+    assert_eq!(nothing, "");
+    assert_eq!(request, &format!("{} --headers @-", args.join(" ")));
+    assert_eq!(header, "Authorization=Bearer the-token");
+}
+
+#[test]
+fn another_command_gets_no_token() {
+    let mut calls = Vec::new();
+    let answer = with_token(&["group", "exists"], |args, input| {
+        calls.push((args.join(" "), input.to_owned()));
+        Ok(String::new())
+    });
+    assert_eq!(answer, Ok(String::new()));
+    assert_eq!(calls, [("group exists".to_owned(), String::new())]);
 }
 
 const EVERY_COMMAND: [&str; 6] = [
@@ -149,7 +187,10 @@ fn a_test_program_gets_only_the_addresses_and_key_of_its_account() {
 fn each_program_starts_with_its_own_runtime() {
     for (program, start) in [
         (
-            Program::Dotnet("Test.dll"),
+            Program::Dotnet {
+                folder: ".",
+                assembly: "Test.dll",
+            },
             ["dotnet", "/acceptance/Test.dll"],
         ),
         (Program::Node("run.mjs"), ["node", "/acceptance/run.mjs"]),
@@ -409,7 +450,10 @@ fn the_test_program_gets_its_settings_outside_its_arguments_and_a_time_limit() {
         Path::new("in"),
         Path::new("out"),
         "sdk",
-        Program::Dotnet("Test.dll"),
+        Program::Dotnet {
+            folder: ".",
+            assembly: "Test.dll",
+        },
         &settings,
     );
     assert!(
