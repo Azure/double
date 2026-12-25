@@ -53,5 +53,6 @@ mod seed;
 mod start;
 mod storage;
 mod tenant;
+mod tenant_refusals;
 mod time;
 mod version;

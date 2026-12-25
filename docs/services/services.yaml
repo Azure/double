@@ -58,6 +58,7 @@ shared:
   - crates/azure-double/tests/start/**
   - crates/azure-double/tests/support/**
   - crates/azure-double/tests/tenant.rs
+  - crates/azure-double/tests/tenant_refusals.rs
   - crates/azure-double/tests/time.rs
   - crates/azure-double/tests/trust_store.rs
   - crates/azure-double/tests/version.rs
