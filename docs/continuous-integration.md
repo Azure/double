@@ -70,7 +70,7 @@ The workflow sends Coveralls this data:
 - The repository and branch names, the pull request number, the commit that started the run, the run, attempt, and job identifiers, a link to the run, and the time.
 - The job's read-only token.
 
-The workflow downloads the [Coveralls reporter](https://github.com/coverallsapp/coverage-reporter) at a pinned version and checks its SHA-256 before it runs, so the program that reads the token changes only when a commit changes the version and checksum in the workflow.
+The workflow downloads the [Coveralls reporter](https://github.com/coverallsapp/coverage-reporter) and the released `cargo llvm-cov` program at pinned versions, and checks the SHA-256 of each before it runs. The program that reads the token, and the one that measures the coverage, change only when a commit changes the version and checksum in the workflow.
 
 To measure it on your machine, install [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov), the Azure CLI, Node.js, Microsoft Edge, Git, and curl. On Linux, the third run also needs the .NET 10 SDK or later, and PowerShell with the `Az.Accounts` module. To use another Chromium browser instead of Edge, set `PORTAL_BROWSER` to its executable. Then run these commands from the repository root:
 
