@@ -19,7 +19,7 @@
 //!   usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 53` to every step, the official-integration
+//!   The service-build workflow passes `--contract 54` to every step, the official-integration
 //!   workflow `--contract 52`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
@@ -304,6 +304,8 @@
 //!   steps commit on it. Under the `both` outcome build-protocol-crates reads
 //!   `--input integrate-before-double FILE` and starts from that result's `commit` instead of the
 //!   target base.
+//!   From contract 54, the build may remove its own service from the table under Not Emulated in
+//!   `docs/services.md`. A run on a contract before 54 that does fails `table-not-owned`.
 //!   With the `service` input, select-scope records the outcome the request's `Outcome:` line names
 //!   for a service with an official implementation, or holds the run until the request names one
 //!   clearly; without it, select-scope records only what a workflow from before outcomes routes.
@@ -511,7 +513,7 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
     "package-record-missing",
 ];
 
-/// The newest step contract this check knows, [`crates::REGISTERED`]. Contract 19 adds
+/// The newest step contract this check knows, [`late::NOT_EMULATED`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
@@ -527,9 +529,10 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// names the evaluation's own output, contract 51, [`late::REPAIRS_ROUTE_FROM`], returns an
 /// evaluation that records a repair for the builder to the build and carries its follow-ups to
 /// the published result, contract 52, [`official::COMMITTED`], takes the official
-/// integration only as a commit, and contract 53, [`crates::REGISTERED`], records where each
-/// protocol is implemented in the protocol registry.
-const CURRENT: u8 = crates::REGISTERED;
+/// integration only as a commit, contract 53, [`crates::REGISTERED`], records where each
+/// protocol is implemented in the protocol registry, and contract 54, [`late::NOT_EMULATED`],
+/// lets a build remove its own service from the services that aren't emulated.
+const CURRENT: u8 = late::NOT_EMULATED;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
@@ -1313,7 +1316,13 @@ fn build_the_fake<'v>(
             builds_package(output, contract, input, draft),
         ));
         if registered {
-            defects.extend(late::services_page(output, &workflow::root(workflow)));
+            defects.extend(late::services_page(
+                output,
+                input("write-and-validate-scenarios"),
+                &registry,
+                &workflow::root(workflow),
+                contract,
+            ));
         }
         if contract >= credentials::FROM {
             defects.extend(credentials::sourced(output, &workflow::root(workflow)));

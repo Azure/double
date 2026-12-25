@@ -419,6 +419,7 @@ dependencies = [
 name = "azure-double-service-registry"
 version = "0.1.0"
 dependencies = [
+ "azure-double-markdown",
  "yaml-rust2",
 ]
 

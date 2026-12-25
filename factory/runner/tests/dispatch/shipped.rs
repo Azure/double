@@ -995,6 +995,87 @@ fn leaves_out_the_package_build(prompt: &str, package: bool) {
     assert_eq!(prompt.contains(without), !package, "{prompt}");
 }
 
+/// What step 2 of the build prompt says before the services page, from contract 25.
+const OWNED_FILES: &str = "\
+    Change only the service's registered `paths`, its registered `provider_crate` if it meets \
+    the rule in the [service-build workflow \
+    guide](../../../docs/factory/workflows/service-build.md), the shared files in the \
+    `shared` list in `docs/services/services.yaml`, the crate table in \
+    `docs/architecture.md`, the service's own entry and record in the portal's service \
+    catalog, and, for step 7, the service's own `spec` pin in `docs/services/services.yaml` \
+    and its own entry in `docs/services/specs.json`. The check reports `path-not-owned` for \
+    changes outside those paths, and `pin-not-owned` for a change to another service's entry \
+    or to anything else in those two files.";
+
+/// What step 2 then says from contract 25 to 53.
+const COVERAGE_TABLE_ONLY: &str = "\
+    On the services page, `docs/services.md`, change only the generated table between the \
+    `<!-- coverage:start -->` and `<!-- coverage:end -->` lines, or the check reports \
+    `table-not-owned`. If the build needs such a change, stop and describe it in your \
+    output's `documentation` instead of making it.";
+
+/// What step 2 then says from contract 54.
+const COVERAGE_TABLE_AND_OWN_ENTRY: &str = "\
+    On the services page, `docs/services.md`, make only two changes: update the generated \
+    table between the `<!-- coverage:start -->` and `<!-- coverage:end -->` lines, and remove \
+    the service's own entry under Not Emulated as step 8 says. The check reports \
+    `table-not-owned` for any other change to that page. If the build needs any other \
+    change, stop and describe it in your output's `documentation` instead of making it.";
+
+/// What step 8 adds from contract 54.
+const REMOVE_OWN_ENTRY: &str = "\
+    Remove the service from the table under Not Emulated in `docs/services.md`, if the table \
+    lists it under its name in the registry, in any case and with or without a leading \
+    `Azure` or `Microsoft`, and remove its row if no other service is left in it. Leave the \
+    other entries as they are. If the table lists the service under another name, leave that \
+    entry too, and name it in your output's `documentation`.";
+
+/// The build prompt tells a build to remove its own service from the services that aren't
+/// emulated, and a build run pinned to contract 25 or 53 keeps its earlier instruction, because
+/// its check refuses that removal.
+pub(crate) fn build_removes_its_not_emulated_entry_from_contract_54() {
+    for (run, contract, page, removal) in [
+        (
+            "shipped-build-removes-entry",
+            None,
+            COVERAGE_TABLE_AND_OWN_ENTRY,
+            Some(REMOVE_OWN_ENTRY),
+        ),
+        (
+            "shipped-build-keeps-entry",
+            Some("53"),
+            COVERAGE_TABLE_ONLY,
+            None,
+        ),
+        (
+            "shipped-build-keeps-entry-25",
+            Some("25"),
+            COVERAGE_TABLE_ONLY,
+            None,
+        ),
+    ] {
+        let scratch = Scratch::new(run);
+        let (prompt, _) = build_prompt(&scratch, run, "Rowan", contract);
+        let lines = |of: fn(&str) -> bool| -> Vec<&str> {
+            prompt
+                .lines()
+                .map(str::trim)
+                .filter(|line| of(line))
+                .collect()
+        };
+        assert_eq!(
+            lines(|line| line.starts_with("2. Change only") || line.contains("table-not-owned")),
+            [format!("2. {OWNED_FILES} {page}")],
+            "{run}"
+        );
+        assert_eq!(
+            lines(|line| line.contains("table under Not Emulated")),
+            Vec::from_iter(removal),
+            "{run}"
+        );
+    }
+}
+
 /// A build agent whose definition grants no `shell`, and a build run pinned to a contract before
 /// 20, get none of the build prompt's draft check section.
 pub(crate) fn build_without_a_shell_or_before_contract_20_gets_no_draft_check() {
