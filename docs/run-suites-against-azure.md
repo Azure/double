@@ -2,7 +2,7 @@
 
 `cargo xtask acceptance-suite <suite> --azure <subscription> --test-tenant <tenant-id>` runs an acceptance suite's client tests against Azure instead of Azure Double. A case that passes shows that Azure gives the answer the suite expects from Azure Double. The expected answers are the same in both runs, and a run against Azure skips a case when Azure's rule is unresolved or when no run recorded Azure's answer. The setup and a few waits differ, and in Azure the Event Hubs suite repeats a canceled send up to four times.
 
-Run it yourself, with your own Azure sign-in. Continuous integration doesn't run it and holds no Azure credential.
+Run it yourself, with your own Azure sign-in. First get the authorization that the [evidence instructions](../.github/instructions/evidence.md#azure-runs) require, because a working sign-in isn't enough. Continuous integration doesn't run it and holds no Azure credential.
 
 ## Before you begin
 
@@ -50,7 +50,7 @@ Set up the subscription once:
 
 1. If you added a file to the suite, run `git add` on it. The run uses only the files that Git tracks, and stops if one of them, or a folder above it, is a symbolic link. Your other local files stay on your machine.
 
-2. If you want to cite the run, commit your change first. The report holds the commit, and says whether tracked files had uncommitted changes.
+2. If you want to cite the run, commit your change first. The report holds the commit, and says whether tracked files had uncommitted changes. The [evidence instructions](../.github/instructions/evidence.md#azure-runs) say what to cite, and what to say about a case that you didn't check.
 
 3. From the repository root, run one of the suites in the table:
 

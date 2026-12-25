@@ -14,6 +14,7 @@
 
 <!-- Describe the checks performed, including the result of `cargo xtask ci`. -->
 <!-- Give the contribution review's result and the commit it reviewed. Say whether a person or only an agent saw the change work end to end. -->
+<!-- For acceptance cases, report the Azure checks that https://github.com/Azure/double/blob/main/.github/instructions/evidence.md#azure-runs asks for. To run a suite against Azure, follow https://github.com/Azure/double/blob/main/docs/run-suites-against-azure.md. -->
 <!-- For a service a factory workflow built, paste the output of `runner summary` for each run, and run the evidence check in factory/checks/evidence for each. -->
 
 ## Checklist
