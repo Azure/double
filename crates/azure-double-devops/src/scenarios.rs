@@ -258,6 +258,12 @@ impl Scenarios {
                 "Scenario import only creates fixtures. Leave out --if-match and use a new repository or pull request ID.",
             ));
         }
+        // Only the listener creates projects, so without it no project ID could be right.
+        if call.origins.get(Host::DevOps).is_none() {
+            return Err(ManagementError::invalid_input(
+                "Start Azure Double with --devops-port before importing a fixture.",
+            ));
+        }
         let organization = call.text("organization").unwrap_or_default();
         if !identifier(organization) {
             return Err(ManagementError::invalid_input(
@@ -270,11 +276,6 @@ impl Scenarios {
                 "Create the project with the Core REST API before importing its local PR fixture.",
             )
         })?;
-        if call.origins.get(Host::DevOps).is_none() {
-            return Err(ManagementError::invalid_input(
-                "Start Azure Double with --devops-port before importing a fixture.",
-            ));
-        }
         let input: Input =
             serde_json::from_value(call.input["scenario"].clone()).map_err(|why| {
                 ManagementError::invalid_input(format!("Invalid local PR fixture: {why}"))

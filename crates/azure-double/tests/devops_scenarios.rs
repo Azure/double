@@ -10,6 +10,7 @@ use crate::devops_agents::{Organization, PAT};
 use crate::devops_pipelines::project;
 use crate::support::instance::{Answer, Instance};
 
+const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 const REPOSITORY: &str = "20000000-0000-4000-8000-000000000001";
 const REVIEWER: &str = "30000000-0000-4000-8000-000000000001";
 
@@ -120,6 +121,19 @@ fn an_import_needs_a_url_safe_organization_and_an_existing_project() {
         404,
         "NotFound",
         "Create the project with the Core REST API before importing its local PR fixture.",
+    );
+}
+
+/// Only the Azure DevOps listener creates projects, so the refusal says to start it rather than to
+/// create the project.
+#[test]
+fn an_import_without_the_devops_listener_says_how_to_start_it() {
+    let instance = Instance::start(BIN, &[]);
+    assert_refused(
+        &import(&instance, &format!("contoso/{REPOSITORY}"), &sample()),
+        400,
+        "InvalidInput",
+        "Start Azure Double with --devops-port before importing a fixture.",
     );
 }
 
