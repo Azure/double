@@ -18,8 +18,9 @@
 //! [`Guid`] converts to and from `u128`, and the crate has no dependencies. The directory import
 //! reads tenant, object, and key IDs with it, the request log reads correlation IDs with it, the
 //! monitor writes correlation IDs and the Activity Log's event and fallback correlation IDs with it,
-//! the Azure DevOps pull request list reads `searchCriteria.repositoryId` with it, and `Randomness`
-//! in `azure-double-ambient` generates values of its type. Test fixtures and the `xtask` benchmark
+//! the Azure DevOps pull request list reads `searchCriteria.repositoryId` with it, `xtask` reads the
+//! IDs of the Microsoft Entra objects that an Azure run creates with it, and `Randomness` in
+//! `azure-double-ambient` generates values of its type. Test fixtures and the `xtask` benchmark
 //! write a few fixed GUIDs as literal text.
 
 use std::error::Error;

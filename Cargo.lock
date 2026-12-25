@@ -2439,6 +2439,7 @@ version = "0.1.0"
 dependencies = [
  "azure-double-cloud",
  "azure-double-flags",
+ "azure-double-guid",
  "azure-double-markdown",
  "azure-double-service-registry",
  "flate2",

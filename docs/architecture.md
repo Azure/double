@@ -99,6 +99,7 @@ graph LR
     ambient -- "generates values of the GUID type in" --> guid
     directory -- "reads tenant and object GUIDs with" --> guid
     server -- "reads correlation GUIDs with" --> guid
+    xtask -- "reads the IDs of Microsoft Entra objects with" --> guid
     policy -- "applies to" --> guid
     flags -- "keeps whether each flag is on in" --> state
     xtask -- "checks the flag declaration and the reads in the code with" --> flags

@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use super::{DOTNET_SDK, ENGINE, ROOT, Suite, copy_tree, dotnet, mount, pinned_image, stream};
 use crate::version;
 
+mod entra;
 mod vault;
 
 const CLI: &str = if cfg!(windows) { "az.cmd" } else { "az" };
@@ -464,7 +465,7 @@ fn with_group<T>(
         "none",
     ]);
     let made = created.is_ok();
-    let mut vault = vault::Made::default();
+    let (mut objects, mut vault) = (entra::Made::default(), vault::Made::default());
     let result = created
         .map_err(Into::into)
         .and_then(|_| match fixture {
@@ -488,12 +489,13 @@ fn with_group<T>(
                     ("STORAGE_AZURE_KEY", key),
                 ])
             }
-            Fixture::Vault => vault::create(&mut az, names, &mut vault),
+            Fixture::Vault => vault::create(&mut az, names, &mut objects, &mut vault),
         })
         .and_then(|settings| work(&settings));
     let mut errors: Vec<_> = [
         remove(&mut az, names, made),
-        vault::remove(&mut az, names, &vault),
+        objects.remove(&mut az, names),
+        vault::remove(&mut az, names, vault),
     ]
     .into_iter()
     .filter_map(Result::err)
@@ -503,7 +505,7 @@ fn with_group<T>(
         Ok(_) => {}
         Err(error) => errors.insert(0, error.to_string()),
     }
-    Err(vault.hide(&errors.join("\n")).into())
+    Err(objects.hide(&errors.join("\n")).into())
 }
 
 /// Creates a storage account, and returns the answer to `query` about it and its key.
