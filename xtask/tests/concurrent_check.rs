@@ -54,13 +54,13 @@ Run inspection: 3c4d /double-1-accept 2026-12-18 double-1 none
 fn the_step_lines_keep_the_count_each_step_name_and_the_summary() {
     let log = "\
 Run ID: double-1
-Runs 2 of 12 steps.
+Runs 2 of 13 steps.
 ==> fmt: cargo fmt --all -- --check
 ok fmt
   ==> build: cargo build
 ==> Doc: cargo doc
 ==> doc: cargo doc --workspace --no-deps
-Runs many of 12 steps.
+Runs many of 13 steps.
 all 2 steps passed!
 all 2 steps passed
 ";
@@ -68,7 +68,7 @@ all 2 steps passed
     let failing = log.replace("all 2 steps passed\n", "1 of 2 steps failed: doc\n");
     assert_eq!(
         concurrent::steps(&failing),
-        ["Runs 2 of 12 steps.", "==> fmt", "==> doc"]
+        ["Runs 2 of 13 steps.", "==> fmt", "==> doc"]
     );
     let extra = log.replace("ok fmt", "==> lint-map: cargo xtask lint-map");
     assert_eq!(concurrent::steps(&extra)[2], "==> lint-map");
