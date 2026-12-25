@@ -181,28 +181,31 @@ fn each_checkout_tags_its_own_tools_image() {
 #[test]
 fn arguments() {
     const QUEUE: Client = Client {
-        program: Program::Dotnet {
+        programs: &[Program::Dotnet {
             folder: ".",
             assembly: "QueueAcceptance.dll",
-        },
+        }],
         fixture: Fixture::QueueAccount,
     };
     const BLOB: Client = Client {
-        program: Program::Dotnet {
+        programs: &[Program::Dotnet {
             folder: ".",
             assembly: "BlobAcceptance.dll",
-        },
+        }],
         fixture: Fixture::BlobAccount,
     };
     const JAVASCRIPT: Client = Client {
-        program: Program::Node("run.mjs"),
+        programs: &[Program::Node("run.mjs")],
         fixture: Fixture::BlobAndQueue,
     };
     const VAULT: Client = Client {
-        program: Program::Dotnet {
-            folder: "dotnet",
-            assembly: "KeyVaultAcceptance.dll",
-        },
+        programs: &[
+            Program::Dotnet {
+                folder: "dotnet",
+                assembly: "KeyVaultAcceptance.dll",
+            },
+            Program::Python("run_azure.py"),
+        ],
         fixture: Fixture::Vault,
     };
     let parse = |args: &[&str]| parse(args.iter().map(OsString::from));
@@ -265,9 +268,11 @@ fn a_program_for_azure_runs_in_an_image_its_containerfile_pins() {
             .join(suite.name)
             .join("Client.Containerfile");
         let text = fs::read_to_string(path).expect("the Containerfile");
-        let image = pinned_image(&text, client.program.repository()).expect(suite.name);
-        assert!(image.contains("@sha256:"), "{}: {image}", suite.name);
-        programs += 1;
+        for program in client.programs {
+            let image = pinned_image(&text, program.repository()).expect(suite.name);
+            assert!(image.contains("@sha256:"), "{}: {image}", suite.name);
+            programs += 1;
+        }
     }
     assert!(programs > 0, "no suite runs against Azure");
 }

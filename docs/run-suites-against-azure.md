@@ -12,7 +12,7 @@ You need:
 - For the `key-vault` suite, also the right to create and permanently delete key vaults, to assign roles in the subscription, and to create and permanently delete app registrations and service principals in the subscription's Microsoft Entra tenant.
 - The [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli).
 - [Podman](https://podman.io/docs/installation). On macOS, start its virtual machine with `podman machine start`.
-- Rust, which [rustup](https://rustup.rs/) installs, and a clone of this repository. A run against Azure needs neither an x86-64 processor nor a build of Azure Double.
+- Rust, which [rustup](https://rustup.rs/) installs, and a clone of this repository. A run against Azure doesn't need a build of Azure Double. The `key-vault` suite's Python image is for x86-64 only, so on another processor Podman must be able to emulate x86-64.
 
 Set up the subscription once:
 
@@ -52,7 +52,7 @@ Set up the subscription once:
 
    | Suite | Clients | Creates in Azure |
    |---|---|---|
-   | `key-vault` | `Azure.Security.KeyVault.Secrets` for .NET | A resource group with one key vault, and an app registration with a service principal |
+   | `key-vault` | `Azure.Security.KeyVault.Secrets` for .NET and `azure-keyvault-secrets` for Python | A resource group with one key vault, and an app registration with a service principal |
    | `storage` | `Azure.Storage.Queues` for .NET | A resource group with one storage account |
    | `storage/blob` | `Azure.Storage.Blobs` for .NET | A resource group with one storage account |
    | `storage/javascript` | `@azure/storage-blob` and `@azure/storage-queue` for Node.js | A resource group with one storage account |
@@ -83,13 +83,13 @@ Each case has one of three outcomes:
 
 The task exits with status 0 when every case that the suite's `suite.toml` requires passed or was skipped, at least one case passed, and everything that the run created is deleted. Otherwise it exits with status 1.
 
-The report is `target/acceptance-suite/<suite>/azure-report.json`, with a `/` in the suite's name written as `-`. The next `--azure` run of the same suite deletes it at the start, and writes a new one only if the test program finishes. Copy a report that you want to keep. The report holds:
+The report is `target/acceptance-suite/<suite>/azure-report.json`, with a `/` in the suite's name written as `-`. The next `--azure` run of the same suite deletes it at the start, and writes a new one only if every test program of the suite finishes. Copy a report that you want to keep. The report holds:
 
 - the commit, and whether tracked files had uncommitted changes
 - the region, the date from one of Azure's answers before the first case, and the client versions
 - each case's outcome, with the status and error code of each response to the case's own calls
 
-It leaves out the requests that wait for the account or vault, empty the vault between tests, wait for Azure to purge a secret, or read Azure's clock. It also leaves out Azure's refusals to set or restore a secret whose name was just purged. It doesn't hold the subscription, the tenant, the name of the account or vault, or the key or secret.
+It leaves out the requests that wait for the account or vault, empty the vault between tests, wait for Azure to purge a secret, or read Azure's clock. For the .NET Key Vault cases, it also leaves out Azure's refusals to set or restore a secret whose name was just purged. It doesn't hold the subscription, the tenant, the name of the account or vault, or the key or secret.
 
 When a case fails, first find out which side is wrong. Azure's answer can show that the expected answer is wrong, and then Azure Double can have the same error.
 
@@ -121,11 +121,11 @@ The resource group is in East US. Its name is `azure-double-acceptance-` and 16 
 
 For the `key-vault` suite, the group holds a key vault instead of a storage account. The task also creates an app registration with the group's name, with a client secret, and its service principal. The service principal gets one role, `Key Vault Secrets Officer`, on that vault only. Azure keeps a deleted vault and a deleted app registration for a time, so the task deletes both permanently after it deletes the group.
 
-The test program runs in a container, in the .NET SDK or Node.js image that the suite's Containerfile pins. It gets the account's addresses and key in environment variables, and no other credential. For the `key-vault` suite, it gets the vault's address, the tenant's ID, and the application's ID and secret instead. Your Azure CLI sign-in stays outside the container, so the program can use only the temporary account or vault. The task doesn't print or save the key or the secret.
+The test program runs in a container, in the .NET SDK, Node.js, or Python image that the suite's Containerfile pins. It gets the account's addresses and key in environment variables, and no other credential. For the `key-vault` suite, it gets the vault's address, the tenant's ID, and the application's ID and secret instead. Your Azure CLI sign-in stays outside the container, so the program can use only the temporary account or vault. The task doesn't print or save the key or the secret. The `key-vault` suite has a .NET and a Python program, which run one after the other on the same vault and share one report.
 
 The task passes the subscription to every Azure CLI command, so it doesn't use the CLI's default subscription. It creates the app registration in the tenant of the subscription you pass. It turns off the CLI's telemetry and version check for those commands.
 
-A case that waits for a time limit, such as a message's expiration, fails if the wait takes more than two minutes. The task stops a test program that runs for more than 30 minutes.
+A case that waits for a time limit, such as a message's expiration, fails if the wait takes more than two minutes. The task stops each test program that runs for more than 30 minutes.
 
 ## Clean up after an interrupted run
 

@@ -2,8 +2,8 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use super::{
-    Case, Fixture, Names, Program, cli_command, problems, required, test_command, with_group,
-    with_token,
+    Case, Fixture, Names, Program, Results, cli_command, problems, required, test_command,
+    with_group, with_token,
 };
 
 const GROUP: &str = "azure-double-acceptance-00000000000000ab";
@@ -194,6 +194,10 @@ fn each_program_starts_with_its_own_runtime() {
             ["dotnet", "/acceptance/Test.dll"],
         ),
         (Program::Node("run.mjs"), ["node", "/acceptance/run.mjs"]),
+        (
+            Program::Python("run_azure.py"),
+            ["/acceptance/venv/bin/python", "/acceptance/run_azure.py"],
+        ),
     ] {
         let command = test_command(Path::new("in"), Path::new("out"), "image", program, &[]);
         let args: Vec<_> = command
@@ -203,6 +207,31 @@ fn each_program_starts_with_its_own_runtime() {
         assert_eq!(args[1..3], start);
         assert_eq!(args[3..], ["--results", "/results/results.json"]);
     }
+}
+
+#[test]
+fn a_suites_programs_share_one_report() {
+    let results = |started: &str, client: &str, id: &str| -> Results {
+        serde_json::from_value(serde_json::json!({
+            "started": started,
+            "versions": { client: "1.0.0" },
+            "cases": [{"id": id, "outcome": "passed", "detail": "", "tests": [], "responses": []}],
+        }))
+        .expect("results")
+    };
+    let joined = Results::join([
+        results("first", "dotnet-client", "dotnet-case"),
+        results("second", "python-client", "python-case"),
+    ])
+    .expect("two programs");
+    assert_eq!(joined.started, "first");
+    assert_eq!(
+        joined.versions.keys().collect::<Vec<_>>(),
+        ["dotnet-client", "python-client"]
+    );
+    let required = ["dotnet-case", "python-case"].map(str::to_owned);
+    assert_eq!(problems(&required, &joined.cases), Vec::<String>::new());
+    assert!(Results::join([]).is_none());
 }
 
 #[test]

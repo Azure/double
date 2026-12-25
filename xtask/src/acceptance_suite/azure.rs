@@ -35,17 +35,26 @@ const REGION: &str = "eastus";
 /// minutes for each deadline.
 const TIME_LIMIT: &str = "1800";
 
-/// The tag that marks a resource group with the run that created it. Azure reserves tag names that
-/// start with `azure`.
+/// The tag that marks a resource group, application, service principal, or vault with the run that
+/// created it. Azure reserves tag names that start with `azure`.
 const TAG: &str = "acceptance-run";
 
 /// The repository of the image that Node programs run in.
 const NODE: &str = "/azurelinux/base/nodejs:";
 
-/// A suite's test program that can also run against Azure.
+/// The repository of the image that Python programs run in.
+const PYTHON: &str = "/azurelinux/base/python:";
+
+/// Installs a Python program's locked packages at the path from which the program later uses them.
+const PYTHON_PACKAGES: &str = "python3 -m venv /acceptance/venv && /acceptance/venv/bin/python -m \
+                               pip install --quiet --require-hashes -r \
+                               /acceptance/requirements-lock.txt";
+
+/// A suite's test programs that can also run against Azure, one after the other.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Client {
-    pub(super) program: Program,
+    /// Each program reports its own cases, and together they report every case the suite requires.
+    pub(super) programs: &'static [Program],
     pub(super) fixture: Fixture,
 }
 
@@ -60,6 +69,8 @@ pub(super) enum Program {
     },
     /// The script of a Node package.
     Node(&'static str),
+    /// A Python script, which `requirements-lock.txt` next to it locks the packages of.
+    Python(&'static str),
 }
 
 impl Program {
@@ -68,6 +79,7 @@ impl Program {
         match self {
             Self::Dotnet { .. } => DOTNET_SDK,
             Self::Node(_) => NODE,
+            Self::Python(_) => PYTHON,
         }
     }
 
@@ -102,6 +114,18 @@ impl Program {
                 )?;
                 image
             }
+            Self::Python(_) => {
+                let image = pinned_image(containerfile, self.repository())
+                    .ok_or("the Containerfile names no Python image")?;
+                copy_tree(source, output)?;
+                stream(
+                    Command::new(ENGINE)
+                        .args(["run", "--rm", "--volume"])
+                        .arg(mount(output, "/acceptance"))
+                        .args([image, "bash", "-euc", PYTHON_PACKAGES]),
+                )?;
+                image
+            }
         };
         Ok(image.to_owned())
     }
@@ -111,6 +135,7 @@ impl Program {
         match self {
             Self::Dotnet { assembly, .. } => ("dotnet", assembly),
             Self::Node(script) => ("node", script),
+            Self::Python(script) => ("/acceptance/venv/bin/python", script),
         }
     }
 }
@@ -145,8 +170,8 @@ type Setting = (&'static str, String);
 struct Names {
     group: String,
     account: String,
-    /// The value of the group's [`TAG`]. It is random on its own, so a group that only has this
-    /// run's name doesn't match.
+    /// The value of [`TAG`]. It is random on its own, so something that only has this run's name
+    /// doesn't match.
     run: String,
 }
 
@@ -162,12 +187,23 @@ impl Names {
     }
 }
 
-/// The file the test program writes.
+/// The file a test program writes.
 #[derive(Deserialize)]
 struct Results {
     started: String,
     versions: BTreeMap<String, String>,
     cases: Vec<Case>,
+}
+
+impl Results {
+    /// The results of a suite's programs as one, which started when the first program did.
+    fn join(all: impl IntoIterator<Item = Self>) -> Option<Self> {
+        all.into_iter().reduce(|mut joined, next| {
+            joined.versions.extend(next.versions);
+            joined.cases.extend(next.cases);
+            joined
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -209,9 +245,13 @@ pub(super) fn run(
     // Everything that can fail without Azure comes before the first resource.
     let copy = work.join("source");
     copy_tree(&source, &copy)?;
-    let built = work.join("program");
     let containerfile = fs::read_to_string(source.join("Client.Containerfile"))?;
-    let image = client.program.build(&copy, &built, &containerfile)?;
+    let mut programs = Vec::new();
+    for (index, program) in client.programs.iter().enumerate() {
+        let folder = work.join(format!("program-{index}"));
+        let image = program.build(&copy, &folder.join("built"), &containerfile)?;
+        programs.push((*program, folder, image));
+    }
 
     #[expect(
         clippy::disallowed_methods,
@@ -221,7 +261,11 @@ pub(super) fn run(
     let names = Names::new(name, run);
     let fixture = client.fixture;
     with_group(&mut azure_cli, &names, subscription, fixture, |settings| {
-        let results = test(work, &built, &image, client.program, settings)?;
+        let mut all = Vec::new();
+        for (program, folder, image) in &programs {
+            all.push(test(folder, image, *program, settings)?);
+        }
+        let results = Results::join(all).ok_or("the suite has no program for Azure")?;
         let text = serde_json::to_string_pretty(&Report {
             suite: suite.name,
             commit: &commit,
@@ -547,15 +591,20 @@ fn remove(
 
 /// Runs the test program in the image it was built in, and reads the results it writes.
 fn test(
-    work: &Path,
-    built: &Path,
+    folder: &Path,
     image: &str,
     program: Program,
     settings: &[Setting],
 ) -> Result<Results, Box<dyn Error>> {
-    let output = work.join("results");
+    let output = folder.join("results");
     fs::create_dir_all(&output)?;
-    stream(&mut test_command(built, &output, image, program, settings))?;
+    stream(&mut test_command(
+        &folder.join("built"),
+        &output,
+        image,
+        program,
+        settings,
+    ))?;
     Ok(serde_json::from_str(&fs::read_to_string(
         output.join("results.json"),
     )?)?)

@@ -23,13 +23,12 @@ static partial class Tests
 
   sealed record AzureCase(string Id, string Test, Func<AzureClients, Task>? Run, string? Skipped);
 
-  const string DotnetOnly = "The Azure run starts only the .NET client.";
   const string OwnTokens = "The case signs its own tokens, and Azure accepts only the tokens it issues.";
   const string OwnCertificates = "The case signs in at Azure Double with a certificate that Azure Double issued.";
 
-  // Every case the suite requires. The challenge case comes first, because the client remembers a vault's
-  // challenge for the life of the process, and the case needs a request that has none yet. The vault is new, so
-  // that case needs no reset.
+  // Every .NET case the suite requires. run_azure.py has the Python cases. The challenge case comes first, because
+  // the client remembers a vault's challenge for the life of the process, and the case needs a request that has
+  // none yet. The vault is new, so that case needs no reset.
   static readonly AzureCase[] AzureCases =
   [
     Runs("https-bearer-challenge", "Scenarios.cs::test_dotnet_https_bearer_challenge",
@@ -53,7 +52,7 @@ static partial class Tests
     Skips("retry-read-without-mutation", "Program.cs::test_dotnet_retries_transient_reads",
         "The case makes the vault fail on demand, and Azure can't be told to fail."),
     Skips("dotnet-refuses-http-authentication", "Program.cs::test_dotnet_refuses_http_authentication",
-        "The case needs a vault that also answers plain HTTP, and Azure Key Vault answers only HTTPS."),
+        "The case calls the portal of Azure Double over plain HTTP."),
     Skips("purge-protection-preserves-recovery", "Scenarios.cs::test_dotnet_purge_protection_preserves_recovery",
         "The run can't purge a vault that has purge protection, so the vault would outlive the run."),
     Skips("https-authority-metadata", "Scenarios.cs::test_https_authority_certificate",
@@ -64,14 +63,6 @@ static partial class Tests
         OwnCertificates),
     Skips("unregistered-certificate-refused", "Certificates.cs::test_dotnet_unregistered_certificate",
         OwnCertificates),
-    Skips("python-latest-property-update", "", DotnetOnly),
-    Skips("python-enumerate-secret-pages", "", DotnetOnly),
-    Skips("python-retry-read-without-mutation", "", DotnetOnly),
-    Skips("python-https-and-http-authentication", "", DotnetOnly),
-    Skips("python-unsupported-api-version-error", "", DotnetOnly),
-    Skips("python-unconfigured-vault-name", "", DotnetOnly),
-    Skips("python-wildcard-vault-name", "", DotnetOnly),
-    Skips("python-certificate-needs-instance-discovery", "", DotnetOnly),
   ];
 
   static AzureCase Runs(string id, string test, Func<AzureClients, Task> run) => new(id, test, run, null);
