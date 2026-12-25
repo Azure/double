@@ -10,7 +10,7 @@ The Azure DevOps provider serves the [Pipelines](https://learn.microsoft.com/en-
 azure-double devops pipeline create --organization contoso --project-id 1738bcbe-0bb4-46d5-a2b8-c420b779897e --name Validate
 ```
 
-The command returns the pipeline's `id`. IDs count up from `1` in each organization. Registering a second pipeline with the same name in a project returns `409`.
+The command needs the [Azure DevOps listener](projects.md), for example from `azure-double start --devops-port 0`. Without the listener, the command returns `400`. With it, the command returns the pipeline's `id`. IDs count up from `1` in each organization. Registering a second pipeline with the same name in a project returns `409`.
 
 ## Read a Pipeline
 

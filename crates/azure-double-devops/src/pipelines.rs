@@ -215,6 +215,12 @@ impl Pipelines {
         if name.is_empty() {
             return Err(ManagementError::invalid_input("Give the pipeline a name."));
         }
+        // Only the listener creates projects, so without it no project ID could be right.
+        if call.origins.get(Host::DevOps).is_none() {
+            return Err(ManagementError::invalid_input(
+                "Start Azure Double with --devops-port before creating a pipeline.",
+            ));
+        }
         if projects.metadata(organization, project).is_none() {
             return Err(ManagementError::not_found(format!(
                 "No project with ID {project} exists in {organization}. Create it through the Projects REST API first."
