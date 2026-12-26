@@ -430,13 +430,13 @@ behaviors:
       - behavior: '⚠️ Preview regions: `southeastasia3` is listed and `saudiarabiaeast` is not'
         summary: The newest recording has only the first; the regions page has both.
         status: tested
-        implementation: Implemented as recorded. No source settles whether a preview region counts as public, so no acceptance test checks either region
+        implementation: Implemented as recorded. A test through a running instance checks both regions. No source settles whether a preview region counts as public, so no acceptance test does
         source: '[Azure regions list](https://learn.microsoft.com/en-us/azure/reliability/regions-list)'
         released_client: None
       - behavior: ⚠️ `swedencentral` and `taiwannorth` have an empty `pairedRegion`
         summary: Their pairs, `swedensouth` and `taiwannorthwest`, are not in the list.
         status: tested
-        implementation: Implemented as an empty `pairedRegion`. The recording has both pairs. The regions page names them without listing them as regions, so Azure Double removes them, and no acceptance test checks these two values
+        implementation: Implemented as an empty `pairedRegion`. The recording has both pairs. The regions page names them without listing them as regions, so Azure Double removes them. A test through a running instance checks both values, and no acceptance test does
         source: '[Azure regions list](https://learn.microsoft.com/en-us/azure/reliability/regions-list)'
         released_client: None
       - behavior: ⚠️ Location list refused with the subscription read's answers
