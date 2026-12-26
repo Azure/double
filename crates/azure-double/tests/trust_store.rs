@@ -923,6 +923,45 @@ impl Nsswitch {
 }
 
 #[test]
+fn status_repairs_a_queue_name_that_resolves_outside_its_bind() {
+    const NAME: &str = "queue.azure-double.localhost";
+    let claim = TrustStoreClaim::new("status-queue-bind");
+    let instance = start(
+        &claim,
+        &[
+            "--queue-origin",
+            "https://queue.azure-double.localhost:0",
+            "--bind",
+            "127.0.0.2",
+        ],
+    );
+    let _trusted = Trusted::new(&claim);
+    let _order = Nsswitch::set(RESOLVER_SETTING);
+    let hosts = HostsFile::new();
+    hosts.resolve(&[NAME.to_owned()]);
+    let portal = instance.endpoint("portal");
+    let (code, before) = status(&claim, portal);
+    assert_eq!(code, Some(1), "{before}");
+    assert_eq!(before["ready"], false, "{before}");
+    let name = checks(&before)
+        .iter()
+        .find(|check| check["name"] == NAME)
+        .expect("a Queue name check");
+    assert_eq!(name["state"], "gap", "{before}");
+    assert_eq!(name["remove"], NAME, "{before}");
+    assert_eq!(name["removeAddresses"], serde_json::json!(["127.0.0.1"]));
+    let repair = name["hostsLine"]
+        .as_str()
+        .expect("a replacement hosts line");
+    assert_eq!(repair, "127.0.0.2 queue.azure-double.localhost");
+
+    let _replacement = SystemFile::set(HostsFile::PATH, &format!("{}\n{repair}\n", hosts.0));
+    let (code, after) = status(&claim, portal);
+    assert_eq!(code, Some(0), "{after}");
+    assert_eq!(after["ready"], true, "{after}");
+}
+
+#[test]
 fn status_names_each_served_name_that_does_not_resolve_to_loopback() {
     let claim = TrustStoreClaim::new("status-named");
     // A port option serves a service at 127.0.0.1, so each service gets an origin under the name

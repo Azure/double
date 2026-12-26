@@ -53,6 +53,7 @@ const LOCALHOST: &str = "azure-double start --addressing localhost";
 /// loopback, as RFC 6761 reserves them.
 const RESOLVER_SETTING: &str = "hosts: files myhostname";
 const RESOLVER_FILE: &str = "/etc/nsswitch.conf";
+const FILES_FIRST: &str = "in the hosts line, put files first and return when files succeeds";
 const VAULTS_DOCS: &str =
     "https://github.com/Azure/double/blob/main/docs/services/key-vault/vaults.md";
 
@@ -114,11 +115,26 @@ enum Remedy {
     Run(String),
     /// [`RESOLVER_SETTING`], which only the machine's owner can set. It's Linux-only.
     Resolver,
-    /// A hosts-file line for each vault name, on Windows and macOS, which have no resolver
-    /// setting that resolves every name under `localhost` to loopback.
-    HostsLine { line: String, file: &'static str },
+    /// Let the hosts file answer first on Linux.
+    FilesFirst,
+    /// A hosts-file line, with vault-specific guidance for the default vault names.
+    HostsLine {
+        line: String,
+        file: &'static str,
+        vaults: bool,
+    },
     /// Removing what maps `name` to an address other than loopback, such as a line in `file`.
     Unmap { name: String, file: &'static str },
+    /// Remove conflicting hosts-file entries, adding a replacement if none of the existing
+    /// entries use an address the listener serves. Also fix the Linux resolver order when
+    /// it would skip the corrected entries.
+    FixHostsEntries {
+        name: String,
+        addresses: Vec<IpAddr>,
+        replacement: Option<String>,
+        file: &'static str,
+        files_first: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,7 +171,9 @@ struct Check {
     detail: String,
     remedy: Option<Remedy>,
     /// The addresses a name check found.
-    addresses: Option<Vec<String>>,
+    addresses: Option<Vec<IpAddr>>,
+    /// A local resolver other than the hosts file that can end the lookup.
+    resolver: Option<String>,
 }
 
 impl Check {
@@ -166,6 +184,7 @@ impl Check {
             detail,
             remedy,
             addresses: None,
+            resolver: None,
         }
     }
 
@@ -182,7 +201,7 @@ impl Check {
     }
 
     fn with_addresses(mut self, addresses: &[IpAddr]) -> Self {
-        self.addresses = Some(addresses.iter().map(ToString::to_string).collect());
+        self.addresses = Some(addresses.to_vec());
         self
     }
 
@@ -199,14 +218,38 @@ impl Check {
                 check["file"] = json!(RESOLVER_FILE);
                 check["docs"] = json!(VAULTS_DOCS);
             }
-            Some(Remedy::HostsLine { line, file }) => {
+            Some(Remedy::FilesFirst) => {
+                check["setting"] = json!(FILES_FIRST);
+                check["file"] = json!(RESOLVER_FILE);
+            }
+            Some(Remedy::HostsLine { line, file, vaults }) => {
                 check["hostsLine"] = json!(line);
                 check["file"] = json!(file);
-                check["docs"] = json!(VAULTS_DOCS);
+                if *vaults {
+                    check["docs"] = json!(VAULTS_DOCS);
+                }
             }
             Some(Remedy::Unmap { name, file }) => {
                 check["remove"] = json!(name);
                 check["file"] = json!(file);
+            }
+            Some(Remedy::FixHostsEntries {
+                name,
+                addresses,
+                replacement,
+                file,
+                files_first,
+            }) => {
+                check["remove"] = json!(name);
+                check["removeAddresses"] = json!(addresses);
+                if let Some(line) = replacement {
+                    check["hostsLine"] = json!(line);
+                }
+                check["file"] = json!(file);
+                if *files_first {
+                    check["setting"] = json!(FILES_FIRST);
+                    check["resolverFile"] = json!(RESOLVER_FILE);
+                }
             }
             None => {}
         }
@@ -234,6 +277,7 @@ pub(super) fn run(
     environment: &Environment,
     platform: Platform,
 ) -> io::Result<ExitCode> {
+    let hosts = Host::ALL;
     let url = request.portal.as_deref().unwrap_or(DEFAULT_PORTAL);
     let (instance, report) = instance(url);
     let mut checks = vec![instance];
@@ -253,38 +297,15 @@ pub(super) fn run(
         root_trust(environment, platform)
     });
     if let Some(report) = &report {
-        if https {
-            checks.extend(served_certificates(environment, report));
-        }
-        checks.extend(unknown_endpoints(&report.endpoints));
-        checks.extend(off_machine_addresses(&report.endpoints));
-        checks.extend(localhost_checks(report, Host::ALL));
-        let fix = start_remedy(if report.named { LOCALHOST } else { START }, url);
-        let vaults = vault_host(&report.cloud, "*");
         let sources = NameSources::read(platform, environment);
-        let file = hosts_file(platform);
-        checks.extend(
-            served_names(&report.endpoints, Some(&vaults))
-                .into_iter()
-                .map(|name| {
-                    // Under the default, vault names stay under `vault.azure-double.localhost`
-                    // whatever the listeners' addresses, so no Azure Double command closes the
-                    // gap.
-                    if name == vaults && !report.named {
-                        name_check(
-                            &name,
-                            &sources,
-                            &vault_remedy(platform, &report.cloud),
-                            &|listed| Remedy::Unmap {
-                                name: listed.to_owned(),
-                                file,
-                            },
-                        )
-                    } else {
-                        name_check(&name, &sources, &fix, &|_| fix.clone())
-                    }
-                }),
-        );
+        let names = name_checks(report, &sources, hosts, url);
+        if https {
+            checks.extend(served_certificates(environment, report, hosts, &names));
+        }
+        checks.extend(unknown_endpoints(&report.endpoints, hosts));
+        checks.extend(off_machine_addresses(&report.endpoints));
+        checks.extend(localhost_checks(report, hosts));
+        checks.extend(names);
     }
     let ready = checks.iter().all(|check| check.state.passes());
     let mut stdout = io::stdout().lock();
@@ -325,8 +346,152 @@ fn vault_remedy(platform: Platform, cloud: &CloudProfile) -> Remedy {
         Platform::Windows | Platform::MacOs => Remedy::HostsLine {
             line: format!("127.0.0.1 {}", vault_host(cloud, VAULT_NAME)),
             file: hosts_file(platform),
+            vaults: true,
         },
     }
+}
+
+fn name_checks(report: &Report, sources: &NameSources, hosts: &[Host], url: &str) -> Vec<Check> {
+    let fix = start_remedy(if report.named { LOCALHOST } else { START }, url);
+    let vaults = vault_host(&report.cloud, "*");
+    let file = hosts_file(sources.platform);
+    let unmap = |listed: &str| Remedy::Unmap {
+        name: listed.to_owned(),
+        file,
+    };
+    served_names(&report.endpoints, Some(&vaults), hosts)
+        .into_iter()
+        .map(|(host, name)| {
+            if name == vaults && !report.named {
+                name_check(
+                    &name,
+                    sources,
+                    &vault_remedy(sources.platform, &report.cloud),
+                    &unmap,
+                )
+            } else if crate::cli::start::is_opt_in(host)
+                && let Some(binds) = report.binds.get(host.name())
+            {
+                dedicated_name_check(&name, sources, binds)
+            } else {
+                name_check(&name, sources, &fix, &|_| fix.clone())
+            }
+        })
+        .collect()
+}
+
+fn dedicated_name_check(name: &str, sources: &NameSources, binds: &Value) -> Check {
+    let addresses = bind_addresses(Some(binds));
+    let Some(address) = addresses
+        .iter()
+        .copied()
+        .map(reached_at)
+        .find(|ip| on_machine(*ip))
+    else {
+        return Check::unknown(
+            name,
+            format!("The instance reports no loopback bind address for {name}."),
+            None,
+        );
+    };
+    let file = hosts_file(sources.platform);
+    let line = format!("{address} {name}");
+    let remedy = Remedy::HostsLine {
+        line: line.clone(),
+        file,
+        vaults: false,
+    };
+    let bound = |ip: &IpAddr| ip.is_loopback() && accepts_address(&addresses, *ip);
+    let (has_mapping, conflicts) = hosts_conflicts(sources, name, bound);
+    let conflicting = !conflicts.is_empty();
+    let fix_entries = |listed: &str, files_first| Remedy::FixHostsEntries {
+        name: listed.to_owned(),
+        addresses: conflicts.clone(),
+        replacement: (!has_mapping).then(|| format!("{address} {listed}")),
+        file,
+        files_first,
+    };
+    let hosts_remedy = |listed: &str| fix_entries(listed, false);
+    let mut check = name_check(name, sources, &remedy, &hosts_remedy);
+    if matches!(check.remedy, Some(Remedy::HostsLine { .. })) {
+        if check.state == State::Gap && sources.platform == Platform::Linux {
+            if conflicting {
+                check.remedy = Some(fix_entries(name, true));
+            } else if has_mapping {
+                check.remedy = Some(Remedy::FilesFirst);
+            }
+        } else if has_mapping {
+            check.remedy = None;
+        }
+    }
+    if check.state == State::Ready
+        && let Some(found) = &check.addresses
+    {
+        let outside: Vec<_> = found.iter().copied().filter(|ip| !bound(ip)).collect();
+        if outside.is_empty() {
+            return check;
+        }
+        let mut detail = format!(
+            "{name} resolves to {}, outside the listener's bind addresses.",
+            listed(&outside)
+        );
+        let fix = if let Some(source) = check.resolver {
+            use std::fmt::Write as _;
+            write!(detail, " {source} can answer instead of the hosts file.")
+                .expect("writing to a string");
+            if conflicting {
+                if has_mapping {
+                    write!(
+                        detail,
+                        " Remove any hosts-file entry for {name} outside the listener's bind \
+                         addresses."
+                    )
+                    .expect("writing to a string");
+                } else {
+                    write!(
+                        detail,
+                        " Replace any hosts-file entry for {name} outside the listener's bind \
+                         addresses with '{line}'."
+                    )
+                    .expect("writing to a string");
+                }
+                fix_entries(name, true)
+            } else {
+                if !has_mapping {
+                    write!(detail, " Add '{line}' to {file}.").expect("writing to a string");
+                }
+                Remedy::FilesFirst
+            }
+        } else {
+            hosts_remedy(name)
+        };
+        return Check::gap(name, detail, fix).with_addresses(found);
+    }
+    check
+}
+
+fn hosts_conflicts(
+    sources: &NameSources,
+    name: &str,
+    bound: impl Fn(&IpAddr) -> bool,
+) -> (bool, Vec<IpAddr>) {
+    let mut has_mapping = false;
+    let mut conflicts = Vec::new();
+    for (_, ip) in sources
+        .hosts
+        .iter()
+        .flatten()
+        .filter(|(listed, _)| listed.eq_ignore_ascii_case(name))
+    {
+        if bound(ip) {
+            has_mapping = true;
+        } else {
+            conflicts.push(*ip);
+        }
+    }
+    conflicts.sort_unstable();
+    conflicts.dedup();
+    (has_mapping, conflicts)
 }
 
 fn accepts_address(binds: &[IpAddr], address: IpAddr) -> bool {
@@ -509,12 +674,12 @@ fn is_origin(origin: &str) -> bool {
 
 /// An unknown check for each host in `endpoints` that this `azure-double` doesn't know, as a
 /// newer Azure Double may run, since `status` can't tell what a client needs to reach it.
-fn unknown_endpoints(endpoints: &Value) -> Vec<Check> {
+fn unknown_endpoints(endpoints: &Value, hosts: &[Host]) -> Vec<Check> {
     endpoints
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(host, _)| !Host::ALL.iter().any(|known| known.name() == host.as_str()))
+        .filter(|(host, _)| !hosts.iter().any(|known| known.name() == host.as_str()))
         .map(|(host, origin)| {
             Check::unknown(
                 host,
@@ -584,16 +749,47 @@ fn to_text(checks: &[Check]) -> String {
                 format!("Set: {RESOLVER_SETTING} in {RESOLVER_FILE}"),
                 format!("See: {VAULTS_DOCS}"),
             ],
-            Some(Remedy::HostsLine { line, file }) => vec![
+            Some(Remedy::FilesFirst) => {
+                vec![format!("Set: {FILES_FIRST} in {RESOLVER_FILE}")]
+            }
+            Some(Remedy::HostsLine {
+                line,
+                file,
+                vaults: true,
+            }) => vec![
                 format!(
                     "Add: {line} to {file}, one line for each vault, as the resolver setting \
                      that covers every vault name is Linux-only"
                 ),
                 format!("See: {VAULTS_DOCS}"),
             ],
+            Some(Remedy::HostsLine {
+                line,
+                file,
+                vaults: false,
+            }) => vec![format!("Add: {line} to {file}")],
             Some(Remedy::Unmap { name, file }) => vec![format!(
                 "Remove: what maps {name} to another address, such as a line in {file}"
             )],
+            Some(Remedy::FixHostsEntries {
+                name,
+                addresses,
+                replacement,
+                file,
+                files_first,
+            }) => {
+                let mut lines = vec![format!(
+                    "Remove: entries in {file} that map {name} to {}",
+                    listed(addresses)
+                )];
+                if let Some(line) = replacement {
+                    lines.push(format!("Add: {line} to {file}"));
+                }
+                if *files_first {
+                    lines.push(format!("Set: {FILES_FIRST} in {RESOLVER_FILE}"));
+                }
+                lines
+            }
             None => Vec::new(),
         };
         lines.extend(remedy.into_iter().map(|line| format!("            {line}")));
@@ -684,17 +880,21 @@ fn trust_check(platform: Platform, trust: RootTrust) -> Check {
 /// only the installation root refuse. It sends each listener the name a client sends: its
 /// origin's name, a name under a wildcard, and under the default a vault name to the Key Vault
 /// listener. `None` when there's no installation root, which the root trust check reports.
-fn served_certificates(environment: &Environment, report: &Report) -> Option<Check> {
+fn served_certificates(
+    environment: &Environment,
+    report: &Report,
+    hosts: &[Host],
+    names: &[Check],
+) -> Option<Check> {
     let root = InstallationRoot::load(&state_directory(environment)?).ok()??;
     let mut targets = Vec::new();
-    let mut add = |name: String, port: u16, binds| {
-        let addresses = connect_addresses(&name, port, binds);
+    let mut add = |name: String, port: u16, addresses| {
         let target = (name, port, addresses);
         if !targets.contains(&target) {
             targets.push(target);
         }
     };
-    for host in Host::ALL {
+    for host in hosts {
         let Some(origin) = report.endpoints[host.name()].as_str() else {
             continue;
         };
@@ -703,9 +903,18 @@ fn served_certificates(environment: &Environment, report: &Report) -> Option<Che
             continue;
         }
         let binds = report.binds.get(host.name());
-        add(server_name(name), port, binds);
+        let sni = server_name(name);
+        let addresses = if crate::cli::start::is_opt_in(*host) {
+            resolved_probe(name, port, binds, names)
+        } else {
+            None
+        };
+        let addresses = addresses.or_else(|| connect_addresses(&sni, port, binds));
+        add(sni, port, addresses);
         if *host == Host::KeyVault && name.eq_ignore_ascii_case("localhost") {
-            add(vault_host(&report.cloud, WILDCARD_LABEL), port, binds);
+            let vault = vault_host(&report.cloud, WILDCARD_LABEL);
+            let addresses = connect_addresses(&vault, port, binds);
+            add(vault, port, addresses);
         }
     }
     let mut verified = Vec::new();
@@ -754,6 +963,31 @@ fn served_certificates(environment: &Environment, report: &Report) -> Option<Che
     })
 }
 
+/// Named probes can leave the standard loopback addresses only after the name check
+/// confirms the hosts-file addresses and the listener serves them all.
+fn resolved_probe(
+    name: &str,
+    port: u16,
+    binds: Option<&Value>,
+    names: &[Check],
+) -> Option<Vec<SocketAddr>> {
+    let binds = bind_addresses(Some(binds?));
+    let check = names.iter().find(|check| {
+        check.name == name && check.state == State::Ready && check.resolver.is_none()
+    })?;
+    let addresses = check.addresses.as_deref()?;
+    (!addresses.is_empty()
+        && addresses
+            .iter()
+            .all(|&ip| on_machine(ip) && accepts_address(&binds, ip)))
+    .then(|| {
+        addresses
+            .iter()
+            .map(|&ip| SocketAddr::new(ip, port))
+            .collect()
+    })
+}
+
 /// The server name a client sends for `name`, an origin's name: the address without brackets,
 /// a name under a wildcard with [`WILDCARD_LABEL`] in place of its `*`, or the name itself.
 fn server_name(name: &str) -> String {
@@ -799,24 +1033,28 @@ fn connect_addresses(name: &str, port: u16, binds: Option<&Value>) -> Option<Vec
 /// Each name in `endpoints`, the running hosts' origins from `/api/status`, that a client must
 /// resolve, in the order `start` lists the hosts. `localhost` and IP addresses need no lookup.
 /// When Key Vault runs, `vaults`, the vault names, follows its origin's name.
-fn served_names(endpoints: &Value, vaults: Option<&str>) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    let mut add = |name: &str| {
-        if !names.iter().any(|served| served == name) {
-            names.push(name.to_owned());
+fn served_names(endpoints: &Value, vaults: Option<&str>, hosts: &[Host]) -> Vec<(Host, String)> {
+    let mut names: Vec<(Host, String)> = Vec::new();
+    let mut add = |host: Host, name: &str| {
+        if let Some((previous, _)) = names.iter_mut().find(|(_, served)| served == name) {
+            if crate::cli::start::is_opt_in(host) {
+                *previous = host;
+            }
+        } else {
+            names.push((host, name.to_owned()));
         }
     };
-    for host in Host::ALL {
+    for host in hosts {
         let Some(origin) = endpoints[host.name()].as_str() else {
             continue;
         };
         let (_, name, _) = origin_parts(origin);
         let address = origin_address(name).is_some();
         if !(name.eq_ignore_ascii_case("localhost") || address) {
-            add(name);
+            add(*host, name);
         }
         if let (Host::KeyVault, Some(vaults)) = (host, vaults) {
-            add(vaults);
+            add(*host, vaults);
         }
     }
     names
@@ -1351,7 +1589,7 @@ fn nsswitch_check(
         .iter()
         .find(|source| **source != "files")
         .unwrap_or(&found[0]);
-    Check::ready(
+    let mut check = Check::ready(
         name,
         format!(
             "{name} resolves to loopback on this machine: a lookup in {order} ends with \
@@ -1362,7 +1600,9 @@ fn nsswitch_check(
     .with_addresses(&[
         IpAddr::V4(Ipv4Addr::LOCALHOST),
         IpAddr::V6(Ipv6Addr::LOCALHOST),
-    ])
+    ]);
+    check.resolver = Some((*source).to_owned());
+    check
 }
 
 #[cfg(test)]
@@ -1398,6 +1638,255 @@ mod tests {
     const DEFAULT_VAULTS: &str = "*.vault.azure-double.localhost";
 
     #[test]
+    fn name_checks_keep_an_opt_in_listener_when_its_name_does_not_resolve() {
+        let name = "queue.azure-double.localhost";
+        let report = Report {
+            named: false,
+            endpoints: json!({"queue": format!("https://{name}:12345/")}),
+            binds: json!({"queue": ["127.0.0.2"]}),
+            cloud: CloudProfile::public(),
+        };
+        let check = |hosts, order| {
+            let sources = NameSources::from_files(Platform::Linux, Ok(hosts), Ok(Some(order)));
+            let checks = name_checks(&report, &sources, Host::ALL, DEFAULT_PORTAL);
+            assert_eq!(checks.len(), 1);
+            checks[0].to_json()
+        };
+        let missing = check(String::new(), "hosts: files");
+        assert_eq!(missing["hostsLine"], format!("127.0.0.2 {name}"));
+        assert!(missing.get("command").is_none(), "{missing}");
+        assert!(missing.get("docs").is_none(), "{missing}");
+        let elsewhere = check(format!("192.0.2.1 {name}"), "hosts: files");
+        assert_eq!(elsewhere["remove"], name);
+        assert_eq!(elsewhere["hostsLine"], format!("127.0.0.2 {name}"));
+        assert!(elsewhere.get("command").is_none(), "{elsewhere}");
+        let wrong_loopback = check(format!("127.0.0.1 {name}"), "hosts: files");
+        assert_eq!(wrong_loopback["state"], "gap");
+        assert_eq!(wrong_loopback["remove"], name);
+        let replacement = wrong_loopback["hostsLine"]
+            .as_str()
+            .expect("replacement line");
+        assert_eq!(replacement, format!("127.0.0.2 {name}"));
+        assert_eq!(
+            check(replacement.to_owned(), "hosts: files")["state"],
+            "ready"
+        );
+        let mapped = check(format!("127.0.0.2 {name}"), "hosts: files myhostname");
+        assert_eq!(mapped["state"], "ready");
+        let dns_first = check(format!("127.0.0.2 {name}"), "hosts: dns files");
+        assert_eq!(dns_first["state"], "unknown");
+        assert!(dns_first.get("hostsLine").is_none(), "{dns_first}");
+        let skipped = check(format!("127.0.0.2 {name}"), "hosts: myhostname files");
+        assert_eq!(skipped["state"], "gap", "{skipped}");
+        assert!(
+            skipped["setting"]
+                .as_str()
+                .is_some_and(|setting| setting.contains("put files first")),
+            "{skipped}"
+        );
+        assert_eq!(skipped["file"], RESOLVER_FILE, "{skipped}");
+        assert!(skipped.get("hostsLine").is_none(), "{skipped}");
+        assert!(skipped.get("docs").is_none(), "{skipped}");
+        let continued = check(
+            format!("127.0.0.2 {name}"),
+            "hosts: files [SUCCESS=continue] myhostname",
+        );
+        assert_eq!(continued["state"], "gap", "{continued}");
+        assert_eq!(continued["setting"], FILES_FIRST, "{continued}");
+        assert_eq!(
+            check(
+                format!("127.0.0.2 {name}"),
+                "hosts: files [SUCCESS=return] myhostname",
+            )["state"],
+            "ready"
+        );
+        let absent = check(String::new(), "hosts: myhostname files");
+        assert!(
+            absent["detail"].as_str().is_some_and(|detail| {
+                detail.contains(&format!("Add '127.0.0.2 {name}' to /etc/hosts."))
+            }),
+            "{absent}"
+        );
+        let conflicting = check(format!("127.0.0.1 {name}"), "hosts: myhostname files");
+        assert!(
+            conflicting["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains("Replace any hosts-file entry")),
+            "{conflicting}"
+        );
+        assert_eq!(conflicting["remove"], name, "{conflicting}");
+        assert_eq!(conflicting["removeAddresses"], json!(["127.0.0.1"]));
+        assert_eq!(conflicting["hostsLine"], format!("127.0.0.2 {name}"));
+        assert_eq!(conflicting["file"], "/etc/hosts");
+        assert_eq!(conflicting["setting"], FILES_FIRST);
+        assert_eq!(conflicting["resolverFile"], RESOLVER_FILE);
+        let mixed = check(
+            format!("127.0.0.1 {name}\n127.0.0.2 {name}"),
+            "hosts: files myhostname",
+        );
+        assert_eq!(mixed["state"], "gap", "{mixed}");
+        assert_eq!(mixed["addresses"], json!(["127.0.0.1", "127.0.0.2"]));
+        assert_eq!(mixed["remove"], name, "{mixed}");
+        assert!(mixed.get("hostsLine").is_none(), "{mixed}");
+    }
+
+    #[test]
+    fn a_dedicated_listener_must_serve_the_address_an_ipv4_client_uses() {
+        let name = "queue.azure-double.localhost";
+        let binds = json!(["::1"]);
+        let sources = linux(Some("hosts: myhostname"), "");
+        let check = dedicated_name_check(name, &sources, &binds).to_json();
+        assert_eq!(check["state"], "gap", "{check}");
+        assert!(
+            check["detail"].as_str().unwrap().contains("127.0.0.1"),
+            "{check}"
+        );
+        assert_eq!(check["setting"], FILES_FIRST);
+        let hosts = format!("::1 {name}");
+        let corrected = linux(Some("hosts: files myhostname"), &hosts);
+        assert_eq!(
+            dedicated_name_check(name, &corrected, &binds).state,
+            State::Ready
+        );
+    }
+
+    #[test]
+    fn an_ipv6_only_listener_cannot_serve_an_ipv4_mapped_hosts_entry() {
+        let name = "queue.azure-double.localhost";
+        let binds = json!(["::"]);
+        let mapped = format!("::ffff:127.0.0.1 {name}");
+        let sources = linux(Some("hosts: files myhostname"), &mapped);
+        let check = dedicated_name_check(name, &sources, &binds).to_json();
+        assert_eq!(check["state"], "gap", "{check}");
+        assert_eq!(check["removeAddresses"], json!(["::ffff:127.0.0.1"]));
+        let replacement = format!("::1 {name}");
+        assert_eq!(check["hostsLine"], replacement, "{check}");
+        let fixed = linux(Some("hosts: files myhostname"), &replacement);
+        assert_eq!(
+            dedicated_name_check(name, &fixed, &binds).state,
+            State::Ready
+        );
+    }
+
+    #[test]
+    fn the_resolver_must_keep_an_existing_working_hosts_mapping() {
+        let name = "queue.azure-double.localhost";
+        let binds = json!(["127.0.0.2"]);
+        let hosts = format!("127.0.0.2 {name}");
+        let mut sources = linux(
+            Some("hosts: files [SUCCESS=continue] resolve [UNAVAIL=return]"),
+            &hosts,
+        );
+        sources.resolved = false;
+        let check = dedicated_name_check(name, &sources, &binds).to_json();
+        assert_eq!(check["state"], "gap", "{check}");
+        assert_eq!(check["setting"], FILES_FIRST, "{check}");
+        assert_eq!(check["file"], RESOLVER_FILE);
+        assert!(check.get("hostsLine").is_none(), "{check}");
+        let fixed = linux(
+            Some("hosts: files [SUCCESS=return] resolve [UNAVAIL=return]"),
+            &hosts,
+        );
+        assert_eq!(
+            dedicated_name_check(name, &fixed, &binds).state,
+            State::Ready
+        );
+    }
+
+    #[test]
+    fn fixing_a_skipped_mixed_hosts_mapping_requires_both_changes() {
+        let name = "queue.azure-double.localhost";
+        let binds = json!(["127.0.0.2"]);
+        let wrong = format!("127.0.0.1 {name}");
+        let correct = format!("127.0.0.2 {name}");
+        let mixed = format!("{wrong}\n{correct}");
+        let check = |order, hosts| {
+            let mut sources = linux(Some(order), hosts);
+            sources.resolved = false;
+            dedicated_name_check(name, &sources, &binds)
+        };
+        let skips = "hosts: files [SUCCESS=continue] resolve [UNAVAIL=return]";
+        let keeps = "hosts: files [SUCCESS=return] resolve [UNAVAIL=return]";
+        let initial = check(skips, &mixed);
+        let report = initial.to_json();
+        assert_eq!(report["state"], "gap", "{report}");
+        assert_eq!(report["remove"], name, "{report}");
+        assert_eq!(report["removeAddresses"], json!(["127.0.0.1"]));
+        assert_eq!(report["file"], "/etc/hosts");
+        assert_eq!(report["setting"], FILES_FIRST);
+        assert_eq!(report["resolverFile"], RESOLVER_FILE);
+        assert!(report.get("hostsLine").is_none(), "{report}");
+        let text = to_text(&[initial]);
+        assert!(
+            text.contains(&format!(
+                "Remove: entries in /etc/hosts that map {name} to 127.0.0.1"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("Set: {FILES_FIRST} in {RESOLVER_FILE}")),
+            "{text}"
+        );
+        assert_eq!(check(keeps, &mixed).state, State::Gap);
+        assert_eq!(check(skips, &correct).state, State::Gap);
+        assert_eq!(check(keeps, &correct).state, State::Ready);
+        let missing = check(skips, &wrong).to_json();
+        assert_eq!(missing["remove"], name, "{missing}");
+        assert_eq!(missing["hostsLine"], correct, "{missing}");
+        assert_eq!(missing["setting"], FILES_FIRST, "{missing}");
+        let mut sources = linux(Some(skips), &mixed);
+        sources.resolved = false;
+        let reversed = dedicated_name_check(name, &sources, &json!(["127.0.0.1"])).to_json();
+        assert_eq!(reversed["removeAddresses"], json!(["127.0.0.2"]));
+    }
+
+    #[test]
+    fn a_named_certificate_probe_uses_only_confirmed_addresses() {
+        let name = "queue.azure-double.localhost";
+        let binds = json!(["0.0.0.0", "::1"]);
+        let probe = |hosts, order| {
+            let sources = linux(Some(order), hosts);
+            let check = dedicated_name_check(name, &sources, &binds);
+            resolved_probe(name, 7443, Some(&binds), &[check])
+        };
+        let mapped = "127.0.0.2 queue.azure-double.localhost";
+        assert_eq!(
+            probe(mapped, "hosts: files myhostname"),
+            Some(vec!["127.0.0.2:7443".parse().expect("an address")])
+        );
+        assert_eq!(probe(mapped, "hosts: dns files"), None);
+        assert_eq!(probe(mapped, "hosts: myhostname files"), None);
+        assert_eq!(
+            probe(
+                "127.0.0.2 queue.azure-double.localhost\n192.0.2.1 queue.azure-double.localhost",
+                "hosts: files"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn the_text_report_explains_how_to_replace_a_wrong_hosts_entry() {
+        let name = "queue.azure-double.localhost";
+        let sources = NameSources::from_files(
+            Platform::Linux,
+            Ok(format!("127.0.0.1 {name}")),
+            Ok(Some("hosts: files")),
+        );
+        let binds = json!(["127.0.0.2"]);
+        let check = dedicated_name_check(name, &sources, &binds);
+        let output = to_text(&[check]);
+        assert!(
+            output.contains(&format!("Remove: entries in /etc/hosts that map {name}")),
+            "{output}"
+        );
+        assert!(
+            output.contains(&format!("Add: 127.0.0.2 {name} to /etc/hosts")),
+            "{output}"
+        );
+    }
+
+    #[test]
     fn only_names_other_than_localhost_and_addresses_are_checked() {
         let endpoints = json!({
             "portal": "http://127.0.0.1:7400/",
@@ -1409,16 +1898,19 @@ mod tests {
         });
         let team = CloudProfile::azure_double("team.localhost").expect("a valid suffix");
         let vaults = vault_host(&team, "*");
-        let named = ["management.team.localhost", "*.vault.team.localhost"];
-        assert_eq!(served_names(&endpoints, Some(&vaults)), named);
+        let named = [
+            (Host::DevOps, "management.team.localhost".to_owned()),
+            (Host::KeyVault, "*.vault.team.localhost".to_owned()),
+        ];
+        assert_eq!(served_names(&endpoints, Some(&vaults), Host::ALL), named);
         assert_eq!(
-            served_names(&endpoints, None),
+            served_names(&endpoints, None, Host::ALL),
             named,
             "the wildcard Key Vault origin gives the same name as the vault names"
         );
         assert_eq!(
-            served_names(&Value::Null, Some(&vaults)),
-            Vec::<String>::new()
+            served_names(&Value::Null, Some(&vaults), Host::ALL),
+            Vec::new()
         );
 
         let default = json!({
@@ -1426,8 +1918,12 @@ mod tests {
             "keyVault": "https://localhost:7404/",
         });
         assert_eq!(
-            served_names(&default, Some(&vault_host(&CloudProfile::public(), "*"))),
-            [DEFAULT_VAULTS],
+            served_names(
+                &default,
+                Some(&vault_host(&CloudProfile::public(), "*")),
+                Host::ALL
+            ),
+            [(Host::KeyVault, DEFAULT_VAULTS.to_owned())],
             "under the default, vault names are under vault.azure-double.localhost"
         );
     }
@@ -1511,10 +2007,14 @@ mod tests {
 
     #[test]
     fn a_host_this_azure_double_does_not_know_is_unknown() {
-        let checks = unknown_endpoints(&json!({
-            "portal": "http://127.0.0.1:7400/",
-            "futureService": "https://localhost:7499/",
-        }));
+        let checks = unknown_endpoints(
+            &json!({
+                "portal": "http://127.0.0.1:7400/",
+                "queue": "https://localhost:7406/",
+                "futureService": "https://localhost:7499/",
+            }),
+            Host::ALL,
+        );
         assert_eq!(checks.len(), 1);
         assert_eq!(checks[0].name, "futureService");
         assert_eq!(checks[0].state, State::Unknown);
@@ -1601,7 +2101,7 @@ mod tests {
         assert_eq!(ready.state, State::Ready, "{}", ready.detail);
         assert_eq!(
             ready.addresses,
-            Some(vec!["127.0.0.1".to_owned(), "::1".to_owned()])
+            Some(vec![Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()])
         );
         assert_eq!(
             vault_check(&linux(
@@ -1689,7 +2189,10 @@ mod tests {
         );
         assert_eq!(elsewhere.state, State::Gap);
         assert_eq!(elsewhere.remedy, Some(fix.clone()));
-        assert_eq!(elsewhere.addresses, Some(vec!["10.0.0.1".to_owned()]));
+        assert_eq!(
+            elsewhere.addresses,
+            Some(vec![Ipv4Addr::new(10, 0, 0, 1).into()])
+        );
     }
 
     /// A source that finds a name ends the lookup only when the action after `SUCCESS` is
@@ -2025,6 +2528,7 @@ mod tests {
             Remedy::HostsLine {
                 line: "127.0.0.1 <vault-name>.vault.azure-double.localhost".to_owned(),
                 file: "/etc/hosts",
+                vaults: true,
             }
         );
     }
