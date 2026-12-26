@@ -1,6 +1,6 @@
 [package]
 name = "azure-double"
-version = "0.1.1"
+version = "0.1.1-next.152"
 description = "Local test doubles for Azure applications"
 edition.workspace = true
 rust-version.workspace = true
