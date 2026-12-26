@@ -276,8 +276,8 @@ pub(super) fn run(
     request: &Request,
     environment: &Environment,
     platform: Platform,
+    hosts: &[Host],
 ) -> io::Result<ExitCode> {
-    let hosts = Host::ALL;
     let url = request.portal.as_deref().unwrap_or(DEFAULT_PORTAL);
     let (instance, report) = instance(url);
     let mut checks = vec![instance];
@@ -369,7 +369,7 @@ fn name_checks(report: &Report, sources: &NameSources, hosts: &[Host], url: &str
                     &vault_remedy(sources.platform, &report.cloud),
                     &unmap,
                 )
-            } else if crate::cli::start::is_opt_in(host)
+            } else if host.is_dedicated()
                 && let Some(binds) = report.binds.get(host.name())
             {
                 dedicated_name_check(&name, sources, binds)
@@ -904,7 +904,7 @@ fn served_certificates(
         }
         let binds = report.binds.get(host.name());
         let sni = server_name(name);
-        let addresses = if crate::cli::start::is_opt_in(*host) {
+        let addresses = if host.is_dedicated() {
             resolved_probe(name, port, binds, names)
         } else {
             None
@@ -1037,7 +1037,7 @@ fn served_names(endpoints: &Value, vaults: Option<&str>, hosts: &[Host]) -> Vec<
     let mut names: Vec<(Host, String)> = Vec::new();
     let mut add = |host: Host, name: &str| {
         if let Some((previous, _)) = names.iter_mut().find(|(_, served)| served == name) {
-            if crate::cli::start::is_opt_in(host) {
+            if host.is_dedicated() {
                 *previous = host;
             }
         } else {
@@ -1639,16 +1639,16 @@ mod tests {
 
     #[test]
     fn name_checks_keep_an_opt_in_listener_when_its_name_does_not_resolve() {
-        let name = "queue.azure-double.localhost";
+        let name = "example.azure-double.localhost";
         let report = Report {
             named: false,
-            endpoints: json!({"queue": format!("https://{name}:12345/")}),
-            binds: json!({"queue": ["127.0.0.2"]}),
+            endpoints: json!({"example": format!("https://{name}:12345/")}),
+            binds: json!({"example": ["127.0.0.2"]}),
             cloud: CloudProfile::public(),
         };
         let check = |hosts, order| {
             let sources = NameSources::from_files(Platform::Linux, Ok(hosts), Ok(Some(order)));
-            let checks = name_checks(&report, &sources, Host::ALL, DEFAULT_PORTAL);
+            let checks = name_checks(&report, &sources, &[Host::Named("example")], DEFAULT_PORTAL);
             assert_eq!(checks.len(), 1);
             checks[0].to_json()
         };
@@ -2010,10 +2010,10 @@ mod tests {
         let checks = unknown_endpoints(
             &json!({
                 "portal": "http://127.0.0.1:7400/",
-                "queue": "https://localhost:7406/",
+                "example": "https://localhost:7409/",
                 "futureService": "https://localhost:7499/",
             }),
-            Host::ALL,
+            &[Host::Portal, Host::Named("example")],
         );
         assert_eq!(checks.len(), 1);
         assert_eq!(checks[0].name, "futureService");

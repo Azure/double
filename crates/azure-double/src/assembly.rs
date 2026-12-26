@@ -13,7 +13,7 @@ use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::{ADMISSION, Provider, Standard};
 
 use crate::flags::FeatureFlags;
-use crate::management::Catalog;
+use crate::management::{Catalog, LISTENERS, Listeners};
 use crate::requests::Requests;
 use crate::server::Services as Core;
 use crate::service::Services;
@@ -63,13 +63,16 @@ impl Assembly {
         selection: &[&str],
         listening: bool,
     ) -> Result<Self, String> {
-        let requests = Arc::new(Requests::default());
+        let endpoints = registry.endpoints().map_err(|error| error.to_string())?;
+        let listeners = Listeners::declared(endpoints);
+        let requests = Arc::new(Requests::default().with_listeners(listeners.clone()));
         let capture: Arc<dyn Capture> = Arc::clone(&requests) as Arc<dyn Capture>;
         let flags = Flags::new();
         let resources = Resources::default();
         let platform = Handles::new()
             .with(&CAPTURE, capture)
             .with(&FEATURE_FLAGS, flags.clone())
+            .with(&LISTENERS, listeners.clone())
             .with(&RESOURCES, resources.clone());
         let platform = if listening {
             platform.with(&LISTENING, ())
@@ -96,7 +99,9 @@ impl Assembly {
                 Arc::new(Services::new(roster.clone())) as Arc<dyn Provider>,
             ])
             .collect();
-        let catalog = Catalog::new(&providers)?.with_roster(roster);
+        let catalog = Catalog::new(&providers)?
+            .with_roster(roster)
+            .with_listeners(listeners);
         let services = Core {
             service_clock: clock,
             requests,

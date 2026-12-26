@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use azure_double_provider::authority::listener_host;
-use azure_double_provider::registry::{Registry, Roster};
+use azure_double_provider::registry::{Endpoint, Registry, Roster};
 use azure_double_provider::{Host, Origins, usage_error};
 use azure_double_tls::{
     HostCertificate, HostResolver, InstallationRoot, is_local_dns_name, is_local_wildcard_name,
@@ -58,8 +58,8 @@ struct Service {
     port: Option<u16>,
 }
 
-/// The listeners `start` runs, in the order it reports them.
-const SERVICES: [Service; 9] = [
+/// The listeners supplied by the platform, in the order `start` reports them.
+const PLATFORM: [Service; 5] = [
     Service {
         host: Host::Portal,
         label: "Portal",
@@ -100,47 +100,33 @@ const SERVICES: [Service; 9] = [
         origin: Some("--key-vault-origin"),
         port: Some(7404),
     },
-    Service {
-        host: Host::DevOps,
-        label: "Azure DevOps",
-        listener: "Azure DevOps",
-        option: "--devops-port",
-        origin: Some("--devops-origin"),
-        port: None,
-    },
-    Service {
-        host: Host::Blob,
-        label: "Azure Blob Storage",
-        listener: "Blob Storage",
-        option: "--blob-port",
-        origin: Some("--blob-origin"),
-        port: None,
-    },
-    Service {
-        host: Host::Queue,
-        label: "Azure Queue Storage",
-        listener: "Queue Storage",
-        option: "--queue-port",
-        origin: Some("--queue-origin"),
-        port: None,
-    },
-    Service {
-        host: Host::AppConfiguration,
-        label: "Azure App Configuration",
-        listener: "App Configuration",
-        option: "--app-configuration-port",
-        origin: Some("--app-configuration-origin"),
-        port: None,
-    },
 ];
 
-const HELP_COMMAND: &str = "azure-double start --help";
-
-pub(super) fn is_opt_in(host: Host) -> bool {
-    SERVICES
-        .iter()
-        .any(|service| service.host == host && service.port.is_none())
+fn inventory(endpoints: &[Endpoint]) -> Result<Vec<Service>, String> {
+    let mut services = PLATFORM.to_vec();
+    for endpoint in endpoints {
+        if let Some(option) = [endpoint.port_option, endpoint.origin_option]
+            .into_iter()
+            .find(|option| StartOption::parse(OsStr::new(option), &PLATFORM).is_some())
+        {
+            return Err(format!(
+                "The listener '{}' uses the reserved start option {option}.",
+                endpoint.host.name()
+            ));
+        }
+        services.push(Service {
+            host: endpoint.host,
+            label: endpoint.label,
+            listener: endpoint.listener,
+            option: endpoint.port_option,
+            origin: Some(endpoint.origin_option),
+            port: None,
+        });
+    }
+    Ok(services)
 }
+
+const HELP_COMMAND: &str = "azure-double start --help";
 
 /// An option `start` takes, each followed by a value.
 #[derive(Clone, Copy)]
@@ -358,7 +344,18 @@ pub(super) fn run(
     registry: Registry,
     environment: &Environment,
 ) -> io::Result<ExitCode> {
-    let plan = match parse(args, SERVICES.to_vec()).and_then(plan) {
+    let inventory = match registry
+        .endpoints()
+        .map_err(|error| error.to_string())
+        .and_then(inventory)
+    {
+        Ok(inventory) => inventory,
+        Err(message) => {
+            writeln!(io::stderr().lock(), "{message}")?;
+            return Ok(ExitCode::FAILURE);
+        }
+    };
+    let plan = match parse(args, inventory).and_then(plan) {
         Ok(plan) => plan,
         Err(exit) => return exit,
     };
@@ -980,4 +977,33 @@ fn load_resolver(state: &Path, plan: &Plan) -> Result<Resolver, Box<dyn Error>> 
 /// The message that explains why HTTPS can't start.
 fn https_problem(error: impl Display) -> String {
     format!("Azure Double can't serve HTTPS: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_declared_listener_cannot_override_a_platform_option() {
+        for (port_option, origin_option, reserved) in [
+            ("--portal-port", "--example-origin", "--portal-port"),
+            (
+                "--example-port",
+                "--managed-identity-origin",
+                "--managed-identity-origin",
+            ),
+        ] {
+            let problem = inventory(&[Endpoint {
+                host: Host::Named("example"),
+                label: "Example",
+                listener: "example",
+                port_option,
+                origin_option,
+            }])
+            .err()
+            .expect("the platform option is reserved");
+            assert!(problem.contains("'example'"), "{problem}");
+            assert!(problem.contains(reserved), "{problem}");
+        }
+    }
 }

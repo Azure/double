@@ -150,6 +150,20 @@ fn a_management_route_of_a_service_that_was_not_started_answers_not_started() {
 }
 
 #[test]
+fn a_provider_listener_can_bind_without_selecting_its_service() {
+    let server = Instance::start(BIN, &["--service", "key-vault", "--queue-port", "0"]);
+    let answer = send(server.port("queue"), "GET", "/account/queue", &[], &[]);
+
+    assert_eq!(answer.status, 503, "{}", answer.text());
+    let reply = answer.json();
+    assert_eq!(reply["error"]["code"], "ServiceNotStarted");
+    let message = reply["error"]["message"]
+        .as_str()
+        .expect("an error message");
+    assert!(message.contains("--service storage"), "{message}");
+}
+
+#[test]
 fn mail_selection_starts_mail_and_the_platform_services() {
     let server = Instance::start(BIN, &["--service", "mail"]);
 

@@ -40,7 +40,7 @@ use std::process::ExitCode;
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint};
 use azure_double_provider::{
     APP_SERVICE_TOKEN_PATH, BODY_LIMIT, Bytes, Call, CommandGroup, Host, IMDS_TOKEN_PATH, Manage,
     ManagementError, Operation, Provider, Reply, Response, Route, usage_error,
@@ -55,6 +55,8 @@ mod stored;
 mod token;
 
 const ECHO_WORD: &str = "echo-word";
+const EXAMPLE_LISTENER: Host = Host::Named("example");
+const LISTENER: &str = "listener";
 const ECHO_BODY: &str = "echo-body";
 const ECHO_LARGE_BODY: &str = "echo-large-body";
 /// The body limit of the route and the management operation that declare a larger one.
@@ -115,6 +117,13 @@ impl Example {
             },
         )
         .needs(&CLOCK)
+        .endpoints(&[Endpoint {
+            host: EXAMPLE_LISTENER,
+            label: "Example",
+            listener: "example",
+            port_option: "--example-port",
+            origin_option: "--example-origin",
+        }])
         .hosts(&[
             Host::Portal,
             Host::ResourceManager,
@@ -140,6 +149,12 @@ impl Example {
 impl Provider for Example {
     fn routes(&self) -> Vec<Route> {
         [
+            (
+                LISTENER,
+                EXAMPLE_LISTENER,
+                Method::GET,
+                "/example/v1.0/listener",
+            ),
             (
                 ECHO_WORD,
                 Host::Portal,
@@ -224,6 +239,7 @@ impl Provider for Example {
 
     fn handle(&self, call: &Call<'_>) -> Response {
         let body = match call.route {
+            LISTENER => Bytes::from_static(b"example"),
             ECHO_WORD => {
                 let word = call.param("word").expect("the route captures {word}");
                 Bytes::copy_from_slice(word.as_bytes())
@@ -307,14 +323,10 @@ fn resource_group_put() -> Route {
 
 /// Answers with the origin of each running host, keyed by the host's name.
 fn origins(call: &Call<'_>) -> Response {
-    let origins: Map<String, Value> = Host::ALL
+    let origins: Map<String, Value> = call
+        .origins
         .iter()
-        .filter_map(|host| {
-            Some((
-                host.name().to_owned(),
-                Value::from(call.origins.get(*host)?),
-            ))
-        })
+        .map(|(host, origin)| (host.name().to_owned(), Value::from(origin)))
         .collect();
     items::json_response(StatusCode::OK, &Value::Object(origins))
 }

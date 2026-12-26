@@ -200,8 +200,8 @@ fn literal_matches(first: &str, second: &str, any_case: bool) -> bool {
 /// Azure service at its own endpoint, so each service has its own listener, and a route is served
 /// only for its host. HTTPS services whose origins give the same port share one listener, which
 /// sends each request to the host whose name the request targets. `azure-double start` runs every
-/// host but [`Host::ManagedIdentity`], [`Host::DevOps`], [`Host::Blob`], [`Host::Queue`] and
-/// [`Host::AppConfiguration`], which require an explicit listener option;
+/// platform listener except [`Host::ManagedIdentity`]. Managed identity and provider-declared
+/// endpoints require an explicit listener option;
 /// `azure-double portal start` runs only [`Host::Portal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -243,6 +243,8 @@ pub enum Host {
     /// App Service request's `X-IDENTITY-HEADER` header carries the `IDENTITY_HEADER` secret and
     /// that an IMDS request carries the `Metadata: true` header.
     ManagedIdentity,
+    /// An endpoint declared by a provider under its own name.
+    Named(&'static str),
 }
 
 /// The path of the IMDS token endpoint, which Microsoft documents at
@@ -254,7 +256,7 @@ pub const IMDS_TOKEN_PATH: &str = "/metadata/identity/oauth2/token";
 pub const APP_SERVICE_TOKEN_PATH: &str = "/MSI/token";
 
 impl Host {
-    /// Every host, in the order `azure-double start` lists their endpoints.
+    /// The built-in host names, in their reporting order. Provider declarations can add more.
     pub const ALL: &'static [Self] = &[
         Self::Portal,
         Self::ResourceManager,
@@ -283,16 +285,39 @@ impl Host {
             Self::Queue => "queue",
             Self::AppConfiguration => "appConfiguration",
             Self::ManagedIdentity => "managedIdentity",
+            Self::Named(name) => name,
         }
     }
 
-    /// The host that [`Host::name`] names `name`, ignoring ASCII letter case, or `None`.
+    /// The built-in host that [`Host::name`] names `name`, ignoring ASCII letter case, or `None`.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL
             .iter()
             .copied()
             .find(|host| host.name().eq_ignore_ascii_case(name))
+    }
+
+    /// Platform hosts and declared built-in listeners in reporting order, followed by the
+    /// declared named listeners.
+    pub fn including(declared: impl Iterator<Item = Self> + Clone) -> impl Iterator<Item = Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .filter({
+                let declared = declared.clone();
+                move |host| !host.is_dedicated() || declared.clone().any(|entry| entry == *host)
+            })
+            .chain(declared.filter(|host| matches!(host, Self::Named(_))))
+    }
+
+    /// Whether one provider must declare this endpoint before serving routes on it.
+    #[must_use]
+    pub const fn is_dedicated(self) -> bool {
+        matches!(
+            self,
+            Self::DevOps | Self::Blob | Self::Queue | Self::AppConfiguration | Self::Named(_)
+        )
     }
 }
 
@@ -444,6 +469,13 @@ impl Origins {
             .iter()
             .find(|(running, _)| *running == host)
             .map(|(_, origin)| origin.as_str())
+    }
+
+    /// Every bound host and its advertised origin.
+    pub fn iter(&self) -> impl Iterator<Item = (Host, &str)> {
+        self.entries
+            .iter()
+            .map(|(host, origin)| (*host, origin.as_str()))
     }
 
     /// Each host, with each name it's reached at, that the listener serving `host` serves: every

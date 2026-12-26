@@ -25,7 +25,7 @@ The steps for adding a provider to the `azure-double` executable are:
 3. In `crates/azure-double/Cargo.toml`, add the new crate as a dependency.
 4. In the new crate, write a `declaration()` function that returns a [declaration](registry.md#declare-a-service): the service's name, what it needs, what it offers, the hosts it serves, and how to build it. In the crate's `Cargo.toml`, add `[package.metadata.azure-double]` with `provider = true`, and in `crates/azure-double/Cargo.toml` add a path dependency on the crate. The `azure-double` build reads that key from each path dependency and calls `declaration()`, so no source file lists the provider.
 5. Run `cargo run --locked -p azure-double -- --help`. If the provider has a command group, the help lists it after `portal`, and it lists the provider's management commands under `Management commands`.
-6. Run `cargo run --locked -p azure-double -- start` and send a request to one of the provider's routes at the endpoint that the startup banner lists for the route's host. The provider's response comes back.
+6. Run `cargo run --locked -p azure-double -- start`. If the route uses a dedicated listener, add its port or HTTPS origin option. For the example executable, run `cargo run --locked -p azure-double-provider-example -- start --example-port 0`. Send a request to the origin that the startup banner lists for the route's host.
 
 The [example provider's route list](../crates/azure-double-provider-example/src/lib.rs#L109) and [management declarations](../crates/azure-double-provider-example/src/manage.rs) show how a provider registers routes, a command group, and management operations. Its executable, [`azure-double-example`](../crates/azure-double-provider-example/src/main.rs), uses the same `azure_double::run` entry point as `azure-double`. The [contract tests](../crates/azure-double-provider-example/tests/contract.rs) and [start tests](../crates/azure-double-provider-example/tests/start.rs) exercise the example over HTTP and on the command line. The `azure-double` executable doesn't include it.
 
@@ -51,6 +51,16 @@ A *host* is one service that `azure-double start` serves. Every host but the man
 `Host::KeyVault` selects the Key Vault service listener. Its reported address identifies the service listener, not an individual vault. A provider can read the original request's `Host` header through `call.request.headers()`.
 
 An *origin* is the scheme, host, and port advertised to clients. For example, the Resource Manager listener can advertise `http://localhost:7401/` while its socket binds to `127.0.0.1:7401`. Build response URLs, such as a discovery document's token endpoint or a list's next-page link, from `call.origins` rather than the request's `Host` header. `call.origins.get(host)` returns the advertised origin with the actual port, or `None` if the host isn't running.
+
+### Declare a listener
+
+When a released client uses a separate data-plane endpoint, declare an opt-in listener in its provider crate with [`Declaration::endpoints`](registry.md#declare-a-service). Choose an unused `Host::Named("example")` and use the same host in the provider's routes. Give its `Endpoint` a label, a listener name, a `--example-port` option, and a `--example-origin` option. The [example provider](../crates/azure-double-provider-example/src/lib.rs) declares one and its [startup test](../crates/azure-double-provider-example/tests/start.rs) calls it. Add the endpoint to the provider crate without editing the shared server or command-line files.
+
+The server adds the options to `azure-double start --help`, binds the listener only when you give one of its options, and reports the bound origin in readiness and `/api/status`. The [status command](cli.md#check-readiness) checks declared endpoints alongside platform endpoints. `azure-double request list --host example` filters by the listener, and `azure-double fault set --host example` answers its requests. The port option accepts `0` for an operating-system-assigned port. The origin option uses the same local name and certificate rules as other HTTPS listeners.
+
+The registry rejects duplicate host names or options before a service starts. Start also refuses options that the platform already uses. A dedicated endpoint accepts routes only from its declaring provider. Use a host the provider declares or declare a listener with an unused host name. Use `.hosts()` for routes that share a platform host, such as Resource Manager.
+
+If your custom executable declares a provider with `.hosts(&[Host::Blob])`, move `Host::Blob` into an `Endpoint` in `.endpoints(&[...])` with the label and the existing `--blob-port` and `--blob-origin` options. Do the same for `Host::Queue`, `Host::DevOps`, and `Host::AppConfiguration` if your provider serves them. Leave shared platform hosts in `.hosts()` and keep the route hosts unchanged. The registry rejects dedicated hosts declared only through `.hosts()`, even when their listeners are off.
 
 ### Call another host
 

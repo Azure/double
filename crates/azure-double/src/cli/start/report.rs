@@ -284,13 +284,9 @@ fn app_service_settings(origin: &str, secret: &str) -> [(&'static str, String); 
 /// Each running host's origin by the host's name, such as `resourceManager`, as `start --output
 /// json` and the portal's `/api/status` report them in `endpoints`.
 pub(crate) fn endpoints(origins: &Origins) -> Map<String, Value> {
-    Host::ALL
+    origins
         .iter()
-        .filter_map(|&host| {
-            origins
-                .get(host)
-                .map(|origin| (host.name().to_owned(), Value::from(origin)))
-        })
+        .map(|(host, origin)| (host.name().to_owned(), Value::from(origin)))
         .collect()
 }
 
@@ -450,7 +446,7 @@ mod tests {
             tenants: Vec::new(),
             sign_in: seed::SignIn::Running,
         };
-        banner(origins, &super::super::SERVICES, None, &unseeded)
+        banner(origins, &super::super::PLATFORM, None, &unseeded)
     }
 
     fn origins(key_vault: &str) -> Origins {
