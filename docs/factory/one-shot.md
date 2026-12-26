@@ -113,7 +113,7 @@ The agent runs these commands for you. Run them yourself only when you want to d
    ```shell
    cargo build --locked -p factory-runner -p factory-prompts-check -p factory-acceptance-check
    mkdir ../factory-bin
-   cp target/debug/runner target/debug/prompts target/debug/acceptance target/debug/copilot-dispatch ../factory-bin/
+   cp target/debug/runner target/debug/prompts target/debug/acceptance target/debug/agent-dispatch ../factory-bin/
    export PATH="$(cd ../factory-bin && pwd):$PATH"
    ```
 
@@ -130,16 +130,16 @@ The agent runs these commands for you. Run them yourself only when you want to d
    git -C ../factory-work rev-parse HEAD > ../inputs/target-base.txt
    ```
 
-4. From the working directory, start the run. Replace `MODEL` with a Copilot model name, which [`copilot-dispatch`](copilot-dispatch.md#run-it) passes to Copilot. `--allow-all` lets Copilot work without asking for permission, so use it only where you accept that.
+4. From the working directory, start the run. Replace `MODEL` with a Copilot model name, which [`agent-dispatch copilot`](agent-dispatch/copilot.md#run-it) passes to Copilot. `--allow-all` lets Copilot work without asking for permission, so use it only where you accept that.
 
    ```shell
    cd ../factory-work
-   runner run --state ../factory-state --run my-feature-1 --workflow factory/workflows/service-build.yaml --budget 1000 --workdir "$PWD" --input service=../inputs/service.txt --input use-case=../inputs/use-case.md --input target-base=../inputs/target-base.txt --input versions=../inputs/versions.txt --input references=../inputs/references.json -- copilot-dispatch --model MODEL --allow-all
+   runner run --state ../factory-state --run my-feature-1 --workflow factory/workflows/service-build.yaml --budget 1000 --workdir "$PWD" --input service=../inputs/service.txt --input use-case=../inputs/use-case.md --input target-base=../inputs/target-base.txt --input versions=../inputs/versions.txt --input references=../inputs/references.json -- agent-dispatch copilot --model MODEL --allow-all
    ```
 
    For a run that integrates an official implementation, add `--input package-decisions=../inputs/package-decisions.json --input test-decisions=../inputs/test-decisions.json` before `--`.
 
-`--budget` caps the run's spending in units. The example allows 1000, more than the workflow's default, for the reason [the service build's budget](copilot-dispatch.md#the-service-builds-budget) gives.
+`--budget` caps the run's spending in units. The example allows 1000, more than the workflow's default, for the reason [the service build's budget](agent-dispatch/copilot.md#the-service-builds-budget) gives.
 
 The run stops when it completes, blocks, or fails. `runner status --state ../factory-state --run my-feature-1` shows where it is, and [blocked runs and the run record](../../factory/runner/README.md#blocked-runs-and-the-run-record) says what each block needs. A run you changed by hand is no longer unattended. Say so in the pull request description, and record each commit you made with `runner act --state ../factory-state --run my-feature-1 --by WHO --action WHAT --reason WHY --commit COMMIT`. When the commit replaces one you recorded before, add `--supersedes` with the earlier commit.
 
@@ -180,7 +180,7 @@ The example run failed at `build-the-fake` after the step used its attempt limit
 
 The code it built registers the released agent and runs the script step. It merged as the four pull requests in [Publish the result as a stack](#publish-the-result-as-a-stack), after review findings were fixed by hand. Before those fixes, the run's five released-agent tests passed on one arm64 Mac, with the commits replayed onto `main`. The merged tests passed on arm64 Linux and fail on macOS. CI skips them, and the factory's acceptance step never ran. The step failed because the service's registered paths had no acceptance folder ([#565](https://github.com/Azure/double/issues/565)). The run also found two other factory defects: a check that matches a generated value inside unrelated text ([#566](https://github.com/Azure/double/issues/566)), and failures on an arm64 Mac ([#567](https://github.com/Azure/double/issues/567)).
 
-The block below is an excerpt of `runner summary` for the run. It leaves out the three `runner act` commands and the matching list of actions after the run ended. Those actions replayed the run's commits onto `main`. The [run's account on #394](https://github.com/Azure/double/issues/394#issuecomment-7934453746) has the full summary.
+The block below is an excerpt of `runner summary` for the run. It leaves out the three `runner act` commands and the matching list of actions after the run ended. Those actions replayed the run's commits onto `main`. The run's dispatch program was named `copilot-dispatch`, and it did what `agent-dispatch copilot` does. The [run's account on #394](https://github.com/Azure/double/issues/394#issuecomment-7934453746) has the full summary.
 
 ```markdown
 ### Workflow run `azure-devops-agent-1`

@@ -30,7 +30,7 @@ The `official-integration` and `integrate-before-double` steps are call steps: t
 
 A run keeps the workflow it started with. A run whose workflow passes select-scope no build request routes by `official_implementation` alone: a scope with an official implementation goes to official integration and any other scope to the double. The `prompts` check accepts only a scope that route honors, with no outcome or, for an official implementation, `official`, and otherwise names `factory/workflows/service-build.yaml` as the workflow for a new run.
 
-**Budget:** A run started without `--budget` gets 200 units. [The service build's budget](../copilot-dispatch.md#the-service-builds-budget) says what a unit costs and how to change the budget.
+**Budget:** A run started without `--budget` gets 200 units. [The service build's budget](../agent-dispatch/copilot.md#the-service-builds-budget) says what a unit costs and how to change the budget.
 
 **Return:** A coverage report and tested change for the selected scope, or the specific evidence or input still needed. The [service diagram](../README.md#building-a-service) shows the same sequence.
 
