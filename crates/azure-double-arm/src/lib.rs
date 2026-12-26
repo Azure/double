@@ -19,10 +19,12 @@ use azure_double_ambient::ServiceClock;
 use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, DIRECTORY, Directory, Tenant};
 use azure_double_provider::cloud::PIPELINE_CLOUD_NAME;
-use azure_double_provider::http::{self, Method, StatusCode};
+use azure_double_provider::http::{self, StatusCode};
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::resources::{RESOURCES, Resources};
-use azure_double_provider::{ADMISSION, Admission, Call, Host, Origins, Provider, Response, Route};
+use azure_double_provider::{
+    ADMISSION, Admission, Call, Host, Origins, Provider, Response, Route, routes,
+};
 use serde_json::{Map, Value, json};
 
 /// Declares the Resource Manager provider.
@@ -108,55 +110,65 @@ impl ResourceManager {
 
 impl Provider for ResourceManager {
     fn routes(&self) -> Vec<Route> {
-        let mut routes = routes();
-        routes.extend(resource_groups::routes());
+        let mut routes = ReadRoute::routes();
+        routes.extend(resource_groups::GroupRoute::routes());
         routes
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        match call.route {
-            "subscriptions" => return list_subscriptions(call, &self.directory, &self.clock),
-            "subscription" => return get_subscription(call, &self.directory, &self.clock),
-            "locations" => {
-                return list_locations(call, &self.directory, &self.clock, &self.locations);
-            }
-            "tenants" => return list_tenants(call, &self.directory, &self.clock),
-            _ => {}
-        }
-        if call.route != "metadata" {
+        let Some(route) = ReadRoute::of(call) else {
             return self
                 .groups
                 .handle(call, &self.directory, &self.clock, &self.resources);
+        };
+        match route {
+            ReadRoute::Metadata => get_metadata(call),
+            ReadRoute::Subscriptions => list_subscriptions(call, &self.directory, &self.clock),
+            ReadRoute::Subscription { subscriptionId } => {
+                get_subscription(call, subscriptionId, &self.directory, &self.clock)
+            }
+            ReadRoute::Locations { subscriptionId } => list_locations(
+                call,
+                subscriptionId,
+                &self.directory,
+                &self.clock,
+                &self.locations,
+            ),
+            ReadRoute::Tenants => list_tenants(call, &self.directory, &self.clock),
         }
-        let query = call.request.uri().query().unwrap_or_default();
-        let versions: Vec<&str> = query
-            .split('&')
-            .filter(|field| field.split('=').next() == Some("api-version"))
-            .collect();
-        let shape: Option<fn(Value) -> Value> = match versions.as_slice() {
-            ["api-version=2022-09-01"] => Some(std::convert::identity),
-            ["api-version=2019-05-01"] => Some(cloud_list),
-            _ => None,
-        };
-        let (status, body) = match shape.map(|shape| metadata(call.origins).map(shape)) {
-            None => (
-                StatusCode::BAD_REQUEST,
-                json!({"error": {
-                    "code": "UnsupportedApiVersion",
-                    "message": "Azure Double requires api-version=2022-09-01 or api-version=2019-05-01 exactly once for GET /metadata/endpoints."
-                }}),
-            ),
-            Some(Some(document)) => (StatusCode::OK, document),
-            Some(None) => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({"error": {
-                    "code": "ServiceUnavailable",
-                    "message": "Azure Double needs complete local service addresses for GET /metadata/endpoints."
-                }}),
-            ),
-        };
-        json_response(status, &body)
     }
+}
+
+/// `GET /metadata/endpoints`: the cloud metadata as the requested api-version gives it.
+fn get_metadata(call: &Call<'_>) -> Response {
+    let query = call.request.uri().query().unwrap_or_default();
+    let versions: Vec<&str> = query
+        .split('&')
+        .filter(|field| field.split('=').next() == Some("api-version"))
+        .collect();
+    let shape: Option<fn(Value) -> Value> = match versions.as_slice() {
+        ["api-version=2022-09-01"] => Some(std::convert::identity),
+        ["api-version=2019-05-01"] => Some(cloud_list),
+        _ => None,
+    };
+    let (status, body) = match shape.map(|shape| metadata(call.origins).map(shape)) {
+        None => (
+            StatusCode::BAD_REQUEST,
+            json!({"error": {
+                "code": "UnsupportedApiVersion",
+                "message": "Azure Double requires api-version=2022-09-01 or api-version=2019-05-01 exactly once for GET /metadata/endpoints."
+            }}),
+        ),
+        Some(Some(document)) => (StatusCode::OK, document),
+        Some(None) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": {
+                "code": "ServiceUnavailable",
+                "message": "Azure Double needs complete local service addresses for GET /metadata/endpoints."
+            }}),
+        ),
+    };
+    json_response(status, &body)
 }
 
 /// The cloud metadata: the running listeners' addresses, and the cloud profile's name and
@@ -242,8 +254,13 @@ fn list_subscriptions(call: &Call<'_>, directory: &Directory, clock: &ServiceClo
 /// and challenge follow a response quoted on Microsoft Q&A. The `common` challenge for a
 /// subscription no tenant holds and the answer to a repeated api-version are Azure Double's own
 /// rules.
-fn get_subscription(call: &Call<'_>, directory: &Directory, clock: &ServiceClock) -> Response {
-    match find_subscription(call, directory, clock, VERSIONS) {
+fn get_subscription(
+    call: &Call<'_>,
+    id: &str,
+    directory: &Directory,
+    clock: &ServiceClock,
+) -> Response {
+    match find_subscription(call, id, directory, clock, VERSIONS) {
         Ok((subscription, version)) => json_response(StatusCode::OK, &shape(subscription, version)),
         Err(refused) => refused,
     }
@@ -257,11 +274,12 @@ fn get_subscription(call: &Call<'_>, directory: &Directory, clock: &ServiceClock
 /// no extended location.
 fn list_locations(
     call: &Call<'_>,
+    id: &str,
     directory: &Directory,
     clock: &ServiceClock,
     locations: &locations::Locations,
 ) -> Response {
-    match find_subscription(call, directory, clock, LOCATION_VERSIONS) {
+    match find_subscription(call, id, directory, clock, LOCATION_VERSIONS) {
         Ok((subscription, _)) => {
             let id = subscription["subscriptionId"].as_str().unwrap_or_default();
             json_response(StatusCode::OK, &locations.list(id))
@@ -270,16 +288,16 @@ fn list_locations(
     }
 }
 
-/// The stored subscription that the request's path names, and the api-version the request sends,
-/// or the refusal that [`get_subscription`] describes. `supported` lists the api-versions the
-/// operation accepts.
+/// The stored subscription with the path's `id`, and the api-version the request sends, or the
+/// refusal that [`get_subscription`] describes. `supported` lists the api-versions the operation
+/// accepts.
 fn find_subscription(
     call: &Call<'_>,
+    id: &str,
     directory: &Directory,
     clock: &ServiceClock,
     supported: &[&'static str],
 ) -> Result<(Map<String, Value>, &'static str), Response> {
-    let id = call.param("subscriptionId").unwrap_or_default();
     // An unauthenticated challenge names the tenant that holds the subscription, so a client can
     // sign in to it; when no tenant holds it the challenge names `common`.
     let owner = || holder(directory, id).unwrap_or_else(|| "common".to_owned());
@@ -603,46 +621,22 @@ fn invariant(seconds: u64) -> String {
     )
 }
 
-/// The metadata route, the three subscription routes and the tenant route, with the operation each
-/// answers.
-fn routes() -> Vec<Route> {
-    vec![
-        Route {
-            id: "metadata",
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/metadata/endpoints",
-            operation: None,
-        },
-        Route {
-            id: "subscriptions",
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions",
-            operation: Some("Subscriptions_List"),
-        },
-        Route {
-            id: "subscription",
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}",
-            operation: Some("Subscriptions_Get"),
-        },
-        Route {
-            id: "locations",
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/locations",
-            operation: Some("Subscriptions_ListLocations"),
-        },
-        Route {
-            id: "tenants",
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/tenants",
-            operation: Some("Tenants_List"),
-        },
-    ]
+routes! {
+    /// A read of the cloud metadata, of the subscriptions, of a subscription's regions or of the
+    /// tenants, with the operation that each route answers.
+    #[derive(Clone, Copy, Debug)]
+    enum ReadRoute<'a> on ResourceManager {
+        #[route(GET, "/metadata/endpoints")]
+        Metadata = "metadata",
+        #[route(GET, "/subscriptions", operation = "Subscriptions_List")]
+        Subscriptions = "subscriptions",
+        #[route(GET, "/subscriptions/{subscriptionId}", operation = "Subscriptions_Get")]
+        Subscription { subscriptionId } = "subscription",
+        #[route(GET, "/subscriptions/{subscriptionId}/locations", operation = "Subscriptions_ListLocations")]
+        Locations { subscriptionId } = "locations",
+        #[route(GET, "/tenants", operation = "Tenants_List")]
+        Tenants = "tenants",
+    }
 }
 
 #[cfg(test)]
@@ -662,7 +656,7 @@ mod tests {
     /// specification, and the metadata route, which no specification defines, names none.
     #[test]
     fn each_route_names_the_operation_it_answers() {
-        let named: Vec<(&str, Option<&str>)> = super::routes()
+        let named: Vec<(&str, Option<&str>)> = super::ReadRoute::routes()
             .iter()
             .map(|route| (route.path, route.operation))
             .collect();
