@@ -23,7 +23,7 @@ path = "tests/support/with_directory.rs"
 
 [dependencies]
 azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
-azure-double = { version = "0.1.1", path = "../azure-double" }
+azure-double = { version = "0.1.1-next.153", path = "../azure-double" }
 azure-double-directory = { version = "0.1.0", path = "../azure-double-directory" }
 azure-double-monitor = { version = "0.1.0", path = "../azure-double-monitor" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
