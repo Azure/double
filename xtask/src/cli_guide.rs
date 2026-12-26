@@ -108,6 +108,10 @@ const TASKS: &[[&str; 2]] = &[
         r"[Check readiness](#check-readiness)",
     ],
     [
+        r"Set a machine up for the default addressing or for Azure Double's own cloud, and undo it",
+        r"[Use the default addressing](start-azure-double.md#use-the-default-addressing) or [use Azure Double's own cloud](start-azure-double.md#use-azure-doubles-own-cloud)",
+    ],
+    [
         r"Read help, the version, or an error from a script",
         r"[Read CLI output](cli-output.md)",
     ],
