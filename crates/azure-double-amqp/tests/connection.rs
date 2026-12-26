@@ -1,0 +1,1564 @@
+//! Drives `serve` over an in-memory stream the way an AMQP 1.0 client does, frame by frame.
+
+use std::sync::mpsc;
+use std::time::Duration;
+
+use azure_double_amqp::types::definitions::{
+    AmqpError, Error, ErrorCondition, Handle, LinkError, ReceiverSettleMode, Role,
+    SenderSettleMode, SessionError,
+};
+use azure_double_amqp::types::messaging::annotations::OwnedKey;
+use azure_double_amqp::types::messaging::{
+    Accepted, AmqpValue, ApplicationProperties, Data, DeliveryState, Header, MessageAnnotations,
+    MessageId, Outcome, Properties, Rejected, Source, Target, TargetArchetype,
+};
+use azure_double_amqp::types::performatives::{
+    Attach, Begin, ChannelMax, Close, Detach, Disposition, End, Flow, MaxFrameSize, Open,
+    Performative, Transfer,
+};
+use azure_double_amqp::types::primitives::{Binary, OrderedMap, SimpleValue, Symbol, Value};
+use azure_double_amqp::types::sasl::{SaslCode, SaslInit, SaslMechanisms, SaslOutcome};
+use azure_double_amqp::{
+    Delivery, Handler, Link, Message, Outgoing, PutToken, Settings, Status, serve,
+};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
+
+const AMQP: [u8; 8] = *b"AMQP\x00\x01\x00\x00";
+const SASL: [u8; 8] = *b"AMQP\x03\x01\x00\x00";
+const LOCK_TOKEN: [u8; 16] = [0x5a; 16];
+const REFUSED: &str = "refused.servicebus.example";
+
+/// A queue that keeps the bare messages it receives and refuses every settlement as lock-lost,
+/// so a test sees the outcome the service decides rather than the one the client proposed. It
+/// refuses a connection to [`REFUSED`] and a message in a format other than 0, and gives out the
+/// messages that a test sends to `later`.
+struct Queue {
+    events: mpsc::Sender<String>,
+    stored: Vec<Vec<u8>>,
+    later: mpsc::Receiver<Vec<u8>>,
+}
+
+impl Handler for Queue {
+    fn open(&mut self, hostname: Option<&str>) -> Result<(), Error> {
+        self.events
+            .send(format!("open {}", hostname.unwrap_or("-")))
+            .expect("the test reads the events");
+        if hostname == Some(REFUSED) {
+            let description = Some("The namespace doesn't exist.".to_owned());
+            return Err(Error::new(AmqpError::NotFound, description, None));
+        }
+        Ok(())
+    }
+
+    fn put_token(&mut self, token: PutToken) -> Status {
+        self.events
+            .send(format!(
+                "put-token {} {} {}",
+                token.audience, token.token_type, token.token
+            ))
+            .expect("the test reads the events");
+        if token.token == "good" {
+            Status::new(200, "OK")
+        } else {
+            Status::new(401, "Unauthorized")
+        }
+    }
+
+    fn attach(&mut self, link: &Link) -> Result<(), Error> {
+        if link.address.as_deref() == Some("/missing") {
+            return Err(Error::new(
+                AmqpError::NotFound,
+                Some("The queue doesn't exist.".to_owned()),
+                None,
+            ));
+        }
+        if !link.filters.is_empty() {
+            return Err(Error::new(
+                AmqpError::NotImplemented,
+                Some(format!("Filters: {}.", link.filters.join(", "))),
+                None,
+            ));
+        }
+        Ok(())
+    }
+
+    fn transfer(&mut self, _link: &Link, message: Message) -> Outcome {
+        if message.format != 0 {
+            let description = Some(format!("Format {:#x}.", message.format));
+            let error = Error::new(AmqpError::NotImplemented, description, None);
+            return Outcome::Rejected(Rejected { error: Some(error) });
+        }
+        self.stored.push(message.bare().to_vec());
+        Outcome::Accepted(Accepted {})
+    }
+
+    fn fetch(&mut self, _link: &Link, credit: u32) -> Vec<Delivery> {
+        self.stored.extend(self.later.try_iter());
+        let count = self.stored.len().min(credit as usize);
+        let deliver = |bare| {
+            let mut annotations = OrderedMap::new();
+            annotations.insert(
+                OwnedKey::Symbol(Symbol::from("x-opt-sequence-number")),
+                Value::Long(1),
+            );
+            let message = Outgoing::new(Header::default(), bare)
+                .with_annotations(MessageAnnotations(annotations));
+            Delivery::new(LOCK_TOKEN.to_vec(), message)
+        };
+        self.stored.drain(..count).map(deliver).collect()
+    }
+
+    fn settle(&mut self, _link: &Link, tag: &[u8], outcome: Outcome) -> Outcome {
+        self.events
+            .send(format!("settle {} {}", tag.len(), outcome.is_accepted()))
+            .expect("the test reads the events");
+        let error = Error::new(lock_lost(), None, None);
+        Outcome::Rejected(Rejected { error: Some(error) })
+    }
+
+    fn detach(&mut self, link: &Link) {
+        self.events
+            .send(format!("detach {}", link.address.as_deref().unwrap_or("-")))
+            .expect("the test reads the events");
+    }
+}
+
+fn lock_lost() -> ErrorCondition {
+    ErrorCondition::Custom(Symbol::from("com.microsoft:message-lock-lost"))
+}
+
+struct Client {
+    stream: DuplexStream,
+}
+
+impl Client {
+    async fn write(&mut self, bytes: &[u8]) {
+        self.stream
+            .write_all(bytes)
+            .await
+            .expect("the server reads the client\'s bytes");
+    }
+
+    async fn header(&mut self) -> [u8; 8] {
+        let mut header = [0; 8];
+        self.stream
+            .read_exact(&mut header)
+            .await
+            .expect("the server sends a frame");
+        header
+    }
+
+    /// Reads one frame: its type, channel, and body.
+    async fn frame(&mut self) -> (u8, u16, Vec<u8>) {
+        let mut head = [0; 8];
+        self.stream
+            .read_exact(&mut head)
+            .await
+            .expect("the server sends a frame");
+        let size = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        assert_eq!(head[4], 2, "Azure Double writes no extended header");
+        let mut body = vec![0; size - 8];
+        self.stream
+            .read_exact(&mut body)
+            .await
+            .expect("the server sends a frame");
+        (head[5], u16::from_be_bytes([head[6], head[7]]), body)
+    }
+
+    async fn send_frame(&mut self, kind: u8, channel: u16, body: &[u8]) {
+        let mut frame = u32::try_from(body.len() + 8)
+            .expect("the frame fits a 32-bit size")
+            .to_be_bytes()
+            .to_vec();
+        frame.extend_from_slice(&[2, kind]);
+        frame.extend_from_slice(&channel.to_be_bytes());
+        frame.extend_from_slice(body);
+        self.write(&frame).await;
+    }
+
+    async fn send(&mut self, channel: u16, performative: Performative, payload: &[u8]) {
+        let mut body = serde_amqp::to_vec(&performative).expect("the value encodes");
+        body.extend_from_slice(payload);
+        self.send_frame(0, channel, &body).await;
+    }
+
+    /// Reads the next performative that isn't an empty frame, with its channel and payload.
+    async fn receive(&mut self) -> (u16, Performative, Vec<u8>) {
+        loop {
+            let (kind, channel, body) = self.frame().await;
+            assert_eq!(kind, 0);
+            if body.is_empty() {
+                continue;
+            }
+            let performative: Performative =
+                serde_amqp::from_slice(&body).expect("the server\'s frame decodes");
+            let length = serde_amqp::to_vec(&performative)
+                .expect("the value encodes")
+                .len();
+            return (channel, performative, body[length..].to_vec());
+        }
+    }
+
+    async fn sasl(&mut self, mechanism: &str) -> SaslOutcome {
+        self.write(&SASL).await;
+        assert_eq!(self.header().await, SASL);
+        let (kind, _, body) = self.frame().await;
+        assert_eq!(kind, 1);
+        let mechanisms: SaslMechanisms =
+            serde_amqp::from_slice(&body).expect("the server\'s frame decodes");
+        assert_eq!(
+            mechanisms.sasl_server_mechanisms.0,
+            [Symbol::from("MSSBCBS"), Symbol::from("ANONYMOUS")]
+        );
+        let init = SaslInit {
+            mechanism: Symbol::from(mechanism),
+            initial_response: None,
+            hostname: None,
+        };
+        self.send_frame(1, 0, &serde_amqp::to_vec(&init).expect("the value encodes"))
+            .await;
+        let (kind, _, body) = self.frame().await;
+        assert_eq!(kind, 1);
+        serde_amqp::from_slice(&body).expect("the server\'s frame decodes")
+    }
+
+    /// Signs in to the connection and sends an open that names `hostname`.
+    async fn send_open(&mut self, hostname: &str, max_frame_size: u32, idle_time_out: Option<u32>) {
+        assert_eq!(self.sasl("MSSBCBS").await.code, SaslCode::Ok);
+        self.write(&AMQP).await;
+        assert_eq!(self.header().await, AMQP);
+        let open = Open {
+            container_id: "client".to_owned(),
+            hostname: Some(hostname.to_owned()),
+            max_frame_size: MaxFrameSize(max_frame_size),
+            channel_max: ChannelMax::default(),
+            idle_time_out,
+            outgoing_locales: None,
+            incoming_locales: None,
+            offered_capabilities: None,
+            desired_capabilities: None,
+            properties: None,
+        };
+        self.send(0, Performative::Open(open), &[]).await;
+        let (_, performative, _) = self.receive().await;
+        assert!(matches!(performative, Performative::Open(open) if open.container_id == "double"));
+    }
+
+    async fn open(&mut self, max_frame_size: u32, idle_time_out: Option<u32>) {
+        self.send_open("ns.servicebus.example", max_frame_size, idle_time_out)
+            .await;
+        self.begin().await;
+    }
+
+    /// Begins a session on channel 0.
+    async fn begin(&mut self) {
+        self.send(0, begin(), &[]).await;
+        let (channel, performative, _) = self.receive().await;
+        assert_eq!(channel, 0);
+        assert!(
+            matches!(performative, Performative::Begin(begin) if begin.remote_channel == Some(0))
+        );
+    }
+
+    async fn attach(&mut self, handle: u32, role: Role, address: &str) -> Attach {
+        let source = Source {
+            address: Some(address.to_owned()),
+            ..Source::default()
+        };
+        self.attach_source(handle, role, address, source).await
+    }
+
+    async fn attach_source(
+        &mut self,
+        handle: u32,
+        role: Role,
+        address: &str,
+        source: Source,
+    ) -> Attach {
+        self.attach_limited(handle, role, address, source, None)
+            .await
+    }
+
+    /// Attaches a link whose attach states `max_message_size`.
+    async fn attach_limited(
+        &mut self,
+        handle: u32,
+        role: Role,
+        address: &str,
+        source: Source,
+        max_message_size: Option<u64>,
+    ) -> Attach {
+        let target = Target {
+            address: Some(address.to_owned()),
+            ..Target::default()
+        };
+        let attach = Attach {
+            name: format!("link-{handle}"),
+            handle: Handle(handle),
+            role: role.clone(),
+            snd_settle_mode: SenderSettleMode::Unsettled,
+            rcv_settle_mode: ReceiverSettleMode::First,
+            source: Some(Box::new(source)),
+            target: Some(Box::new(TargetArchetype::Target(target))),
+            unsettled: None,
+            incomplete_unsettled: false,
+            initial_delivery_count: (role == Role::Sender).then_some(0),
+            max_message_size,
+            offered_capabilities: None,
+            desired_capabilities: None,
+            properties: None,
+        };
+        self.send(0, Performative::Attach(attach), &[]).await;
+        let (_, Performative::Attach(reply), _) = self.receive().await else {
+            panic!("the reply to an attach is an attach");
+        };
+        reply
+    }
+
+    async fn credit(&mut self, handle: u32, credit: u32, drain: bool) {
+        self.flow(Flow {
+            drain,
+            ..flow(handle, credit)
+        })
+        .await;
+    }
+
+    async fn flow(&mut self, flow: Flow) {
+        self.send(0, Performative::Flow(flow), &[]).await;
+    }
+
+    /// Attaches a link that sends to `/q`, and takes the credit for it.
+    async fn attach_sender(&mut self, handle: u32) {
+        self.attach(handle, Role::Sender, "/q").await;
+        assert!(matches!(self.receive().await.1, Performative::Flow(_)));
+    }
+
+    /// Sends `count` messages on the link with `handle`, and takes their outcomes.
+    async fn store(&mut self, handle: u32, count: u32) {
+        for id in 0..count {
+            self.transfer(handle, id, &data(1), false).await;
+            assert!(matches!(
+                self.receive().await.1,
+                Performative::Disposition(_)
+            ));
+        }
+    }
+
+    /// Reads a transfer, and gives its delivery ID and whether more of the delivery follows.
+    async fn delivery(&mut self) -> (Option<u32>, bool) {
+        let (_, Performative::Transfer(transfer), _) = self.receive().await else {
+            panic!("a transfer")
+        };
+        (transfer.delivery_id, transfer.more)
+    }
+
+    /// Checks that the server has nothing to send, by asking for a session flow and getting only
+    /// that.
+    async fn expect_nothing(&mut self, next_incoming_id: u32, incoming_window: u32) {
+        self.flow(Flow {
+            next_incoming_id: Some(next_incoming_id),
+            incoming_window,
+            handle: None,
+            delivery_count: None,
+            link_credit: None,
+            echo: true,
+            ..flow(0, 0)
+        })
+        .await;
+        assert!(
+            matches!(self.receive().await.1, Performative::Flow(flow) if flow.handle.is_none())
+        );
+    }
+
+    async fn settle(&mut self, first: u32, last: u32, settled: bool, state: Option<DeliveryState>) {
+        let disposition = Disposition {
+            role: Role::Receiver,
+            first,
+            last: Some(last),
+            settled,
+            state,
+            batchable: false,
+        };
+        self.send(0, Performative::Disposition(disposition), &[])
+            .await;
+    }
+
+    async fn detach(&mut self, handle: u32) {
+        let detach = Detach {
+            handle: Handle(handle),
+            closed: true,
+            error: None,
+        };
+        self.send(0, Performative::Detach(detach), &[]).await;
+    }
+
+    /// Checks that the server detaches the link with `handle` because of `condition`.
+    async fn expect_detach(&mut self, handle: u32, condition: impl Into<ErrorCondition>) {
+        let (_, Performative::Detach(detach), _) = self.receive().await else {
+            panic!("a detach")
+        };
+        assert_eq!((detach.handle, detach.closed), (Handle(handle), true));
+        assert_eq!(detach.error.expect("an error").condition, condition.into());
+    }
+
+    /// Checks that the server closes the connection with `condition`.
+    async fn expect_close(&mut self, condition: impl Into<ErrorCondition>) {
+        let (_, Performative::Close(close), _) = self.receive().await else {
+            panic!("a close")
+        };
+        assert_eq!(close.error.expect("an error").condition, condition.into());
+    }
+
+    async fn transfer(&mut self, handle: u32, delivery_id: u32, payload: &[u8], more: bool) {
+        let transfer = Transfer {
+            handle: Handle(handle),
+            delivery_id: Some(delivery_id),
+            delivery_tag: Some(Binary::from(vec![1])),
+            message_format: Some(0),
+            settled: Some(false),
+            more,
+            rcv_settle_mode: None,
+            state: None,
+            resume: false,
+            aborted: false,
+            batchable: false,
+        };
+        self.send(0, Performative::Transfer(transfer), payload)
+            .await;
+    }
+}
+
+fn begin() -> Performative {
+    Performative::Begin(Begin {
+        remote_channel: None,
+        next_outgoing_id: 1,
+        incoming_window: u32::MAX,
+        outgoing_window: u32::MAX,
+        handle_max: Handle::default(),
+        offered_capabilities: None,
+        desired_capabilities: None,
+        properties: None,
+    })
+}
+
+fn flow(handle: u32, credit: u32) -> Flow {
+    Flow {
+        next_incoming_id: Some(0),
+        incoming_window: u32::MAX,
+        next_outgoing_id: 1,
+        outgoing_window: u32::MAX,
+        handle: Some(Handle(handle)),
+        delivery_count: Some(0),
+        link_credit: Some(credit),
+        available: None,
+        drain: false,
+        echo: false,
+        properties: None,
+    }
+}
+
+/// A message whose body is `size` bytes.
+fn data(size: usize) -> Vec<u8> {
+    serde_amqp::to_vec(&Data(Binary::from(vec![b'w'; size]))).expect("the value encodes")
+}
+
+fn run(test: impl AsyncFnOnce(Client, mpsc::Receiver<String>)) {
+    run_with(settings(), test);
+}
+
+fn run_with(settings: Settings, test: impl AsyncFnOnce(Client, mpsc::Receiver<String>)) {
+    run_queue(settings, mpsc::channel().1, test);
+}
+
+fn run_queue(
+    settings: Settings,
+    later: mpsc::Receiver<Vec<u8>>,
+    test: impl AsyncFnOnce(Client, mpsc::Receiver<String>),
+) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("the runtime starts");
+    runtime.block_on(async {
+        let (client, server) = tokio::io::duplex(1 << 20);
+        let (events, received) = mpsc::channel();
+        let queue = Queue {
+            events,
+            stored: Vec::new(),
+            later,
+        };
+        let serving = tokio::spawn(serve(server, queue, settings));
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            test(Client { stream: client }, received),
+        )
+        .await
+        .expect("the server answers");
+        tokio::time::timeout(Duration::from_secs(5), serving)
+            .await
+            .expect("the server finishes")
+            .expect("the server task completes");
+    });
+}
+
+fn message_payload() -> Vec<u8> {
+    let properties = Properties {
+        message_id: Some(MessageId::String("m-1".to_owned())),
+        ..Properties::default()
+    };
+    let mut application = OrderedMap::new();
+    application.insert("color".to_owned(), SimpleValue::String("blue".to_owned()));
+    let mut payload = serde_amqp::to_vec(&properties).expect("the value encodes");
+    payload.extend(
+        serde_amqp::to_vec(&ApplicationProperties(application)).expect("the value encodes"),
+    );
+    payload.extend(
+        serde_amqp::to_vec(&Data(Binary::from(vec![b'w'; 1500]))).expect("the value encodes"),
+    );
+    payload
+}
+
+fn put_token_payload(token: &str) -> Vec<u8> {
+    cbs_payload("put-token", Some("jwt"), token)
+}
+
+fn cbs_payload(operation: &str, token_type: Option<&str>, token: &str) -> Vec<u8> {
+    let properties = Properties {
+        message_id: Some(MessageId::Ulong(9)),
+        reply_to: Some("cbs-reply".to_owned()),
+        ..Properties::default()
+    };
+    let mut application = OrderedMap::new();
+    for (name, value) in [
+        ("operation", Some(operation)),
+        ("type", token_type),
+        ("name", Some("sb://ns.servicebus.example/q")),
+    ] {
+        let Some(value) = value else { continue };
+        application.insert(name.to_owned(), SimpleValue::String(value.to_owned()));
+    }
+    let mut payload = serde_amqp::to_vec(&properties).expect("the value encodes");
+    payload.extend(
+        serde_amqp::to_vec(&ApplicationProperties(application)).expect("the value encodes"),
+    );
+    payload.extend(serde_amqp::to_vec(&AmqpValue(token.to_owned())).expect("the value encodes"));
+    payload
+}
+
+async fn close(client: &mut Client) {
+    client
+        .send(0, Performative::End(End { error: None }), &[])
+        .await;
+    assert!(matches!(client.receive().await.1, Performative::End(_)));
+    client
+        .send(0, Performative::Close(Close { error: None }), &[])
+        .await;
+    assert!(matches!(
+        client.receive().await.1,
+        Performative::Close(Close { error: None })
+    ));
+}
+
+/// Attaches the $cbs request and reply links, and checks that a put-token gets its answer on the
+/// reply link.
+async fn sign_in(client: &mut Client, events: &mpsc::Receiver<String>) {
+    let requests = client.attach(0, Role::Sender, "$cbs").await;
+    assert_eq!(requests.role, Role::Receiver);
+    assert!(
+        matches!(client.receive().await.1, Performative::Flow(flow) if flow.link_credit == Some(100))
+    );
+    assert_eq!(
+        client.attach(1, Role::Receiver, "$cbs").await.role,
+        Role::Sender
+    );
+    client.credit(1, 1, false).await;
+    client
+        .transfer(0, 0, &put_token_payload("good"), false)
+        .await;
+    let (_, Performative::Disposition(accepted), _) = client.receive().await else {
+        panic!("a disposition")
+    };
+    assert_eq!(accepted.state, Some(DeliveryState::Accepted(Accepted {})));
+    assert_eq!(
+        events.recv().expect("the queue sees the put-token"),
+        "put-token sb://ns.servicebus.example/q jwt good"
+    );
+    let (_, Performative::Transfer(reply), payload) = client.receive().await else {
+        panic!("a reply")
+    };
+    assert_eq!(reply.handle, Handle(1));
+    let reply = Message::decode(&payload).expect("the reply decodes");
+    assert_eq!(
+        reply
+            .properties
+            .expect("the reply has properties")
+            .correlation_id,
+        Some(MessageId::Ulong(9))
+    );
+    let status = reply
+        .application_properties
+        .expect("the reply has a status");
+    assert_eq!(status.0.get("status-code"), Some(&SimpleValue::Int(200)));
+}
+
+#[test]
+fn a_client_signs_in_sends_receives_and_settles() {
+    run(async |mut client, events| {
+        client.open(512, None).await;
+        assert_eq!(events.recv().unwrap(), "open ns.servicebus.example");
+
+        sign_in(&mut client, &events).await;
+
+        // A message in more than one frame, which the queue keeps.
+        assert_eq!(
+            client.attach(2, Role::Sender, "/q").await.role,
+            Role::Receiver
+        );
+        assert!(matches!(client.receive().await.1, Performative::Flow(_)));
+        let payload = message_payload();
+        let (first, second) = payload.split_at(800);
+        client.transfer(2, 1, first, true).await;
+        client.transfer(2, 1, second, false).await;
+        let (_, Performative::Disposition(stored), _) = client.receive().await else {
+            panic!("a disposition")
+        };
+        assert_eq!((stored.first, stored.settled), (1, true));
+
+        // The message back, split for the client's 512-byte frames, with a 16-byte tag and a
+        // header whose delivery count is present though it's 0.
+        client.attach(3, Role::Receiver, "/q").await;
+        client.credit(3, 1, false).await;
+        let mut received = Vec::new();
+        loop {
+            let (_, Performative::Transfer(transfer), payload) = client.receive().await else {
+                panic!("a transfer")
+            };
+            assert_eq!(transfer.delivery_tag.as_deref(), Some(&LOCK_TOKEN.to_vec()));
+            assert_eq!(transfer.settled, Some(false));
+            received.extend(payload);
+            if !transfer.more {
+                break;
+            }
+        }
+        assert_eq!(
+            &received[..16],
+            [
+                0x00, 0x53, 0x70, 0xc0, 11, 5, 0x42, 0x50, 4, 0x40, 0x42, 0x70, 0, 0, 0, 0
+            ]
+        );
+        let message = Message::decode(&received).unwrap();
+        assert_eq!(message.bare(), payload);
+        assert!(message.annotations.is_some());
+
+        // The client proposes accepted, and the service decides.
+        let disposition = Disposition {
+            role: Role::Receiver,
+            first: 1,
+            last: None,
+            settled: false,
+            state: Some(DeliveryState::Accepted(Accepted {})),
+            batchable: false,
+        };
+        client
+            .send(0, Performative::Disposition(disposition), &[])
+            .await;
+        let (_, Performative::Disposition(decided), _) = client.receive().await else {
+            panic!("a disposition")
+        };
+        assert_eq!(events.recv().unwrap(), "settle 16 true");
+        assert_eq!(
+            (decided.role, decided.first, decided.settled),
+            (Role::Sender, 1, true)
+        );
+        let Some(DeliveryState::Rejected(Rejected { error: Some(error) })) = decided.state else {
+            panic!("rejected")
+        };
+        assert_eq!(error.condition, lock_lost());
+
+        // Detaching a link tells the service, and so does ending the session for the rest.
+        client.detach(3).await;
+        assert!(matches!(client.receive().await.1, Performative::Detach(detach) if detach.closed));
+        assert_eq!(events.recv().unwrap(), "detach /q");
+        close(&mut client).await;
+        assert_eq!(events.recv().unwrap(), "detach /q");
+    });
+}
+
+#[test]
+fn an_attach_reply_leaves_out_the_max_message_size_without_one() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        let reply = client.attach(0, Role::Sender, "/q").await;
+        assert_eq!(reply.max_message_size, None);
+        assert!(matches!(client.receive().await.1, Performative::Flow(_)));
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn an_attach_reply_states_the_max_message_size_the_settings_give() {
+    run_with(
+        settings().with_max_message_size(262_144),
+        async |mut client, _events| {
+            client.open(65536, None).await;
+            let sending = client.attach(0, Role::Sender, "/q").await;
+            assert_eq!(sending.max_message_size, Some(262_144));
+            assert!(matches!(client.receive().await.1, Performative::Flow(_)));
+            let receiving = client.attach(1, Role::Receiver, "/q").await;
+            assert_eq!(receiving.max_message_size, Some(262_144));
+            close(&mut client).await;
+        },
+    );
+}
+
+#[test]
+fn a_refused_attach_is_answered_and_detached_with_the_error() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        let reply = client.attach(0, Role::Receiver, "/missing").await;
+        assert_eq!(reply.source, None);
+        let (_, Performative::Detach(detach), _) = client.receive().await else {
+            panic!("a detach")
+        };
+        assert!(detach.closed);
+        assert_eq!(
+            detach.error.unwrap().description.as_deref(),
+            Some("The queue doesn't exist.")
+        );
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_service_sees_the_filters_of_a_receiving_link() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        let mut filters = OrderedMap::new();
+        filters.insert(Symbol::from("com.microsoft:session-filter"), Value::Null);
+        let source = Source {
+            address: Some("/q".to_owned()),
+            filter: Some(filters),
+            ..Source::default()
+        };
+        let reply = client.attach_source(0, Role::Receiver, "/q", source).await;
+        assert_eq!(reply.source, None);
+        let (_, Performative::Detach(detach), _) = client.receive().await else {
+            panic!("a detach")
+        };
+        let error = detach.error.unwrap();
+        assert_eq!(error.condition, AmqpError::NotImplemented.into());
+        assert_eq!(
+            error.description.as_deref(),
+            Some("Filters: com.microsoft:session-filter.")
+        );
+
+        // An empty set, which a client can send with an ordinary receiver, has no filters.
+        let source = Source {
+            address: Some("/q".to_owned()),
+            filter: Some(OrderedMap::new()),
+            ..Source::default()
+        };
+        let reply = client.attach_source(1, Role::Receiver, "/q", source).await;
+        assert!(reply.source.is_some());
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_drained_link_without_messages_uses_up_its_credit() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach(0, Role::Receiver, "/q").await;
+        client.credit(0, 5, true).await;
+        let (_, Performative::Flow(flow), _) = client.receive().await else {
+            panic!("a flow")
+        };
+        assert_eq!(
+            (flow.delivery_count, flow.link_credit, flow.drain),
+            (Some(5), Some(0), true)
+        );
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn an_idle_time_out_gets_empty_frames() {
+    run(async |mut client, _events| {
+        client.open(65536, Some(100)).await;
+        assert_eq!(client.frame().await, (0, 0, Vec::new()));
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_mechanism_that_is_not_offered_fails_authentication() {
+    run(async |mut client, _events| {
+        assert_eq!(client.sasl("PLAIN").await.code, SaslCode::Auth);
+    });
+}
+
+#[test]
+fn a_connection_without_sasl_gets_the_sasl_header_and_ends() {
+    run(async |mut client, _events| {
+        client.write(&AMQP).await;
+        assert_eq!(client.header().await, SASL);
+        let mut rest = Vec::new();
+        client.stream.read_to_end(&mut rest).await.unwrap();
+        assert_eq!(rest, []);
+    });
+}
+
+fn settings() -> Settings {
+    Settings::new("double", &["MSSBCBS", "ANONYMOUS"])
+}
+
+const ACCEPTED: Option<DeliveryState> = Some(DeliveryState::Accepted(Accepted {}));
+
+#[test]
+fn a_connection_that_the_service_refuses_closes_with_its_error() {
+    run(async |mut client, _events| {
+        client.send_open(REFUSED, 65536, None).await;
+        client.expect_close(AmqpError::NotFound).await;
+    });
+}
+
+#[test]
+fn a_second_open_closes_the_connection() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        let open = Open {
+            container_id: "client".to_owned(),
+            hostname: None,
+            max_frame_size: MaxFrameSize(65536),
+            channel_max: ChannelMax::default(),
+            idle_time_out: None,
+            outgoing_locales: None,
+            incoming_locales: None,
+            offered_capabilities: None,
+            desired_capabilities: None,
+            properties: None,
+        };
+        client.send(0, Performative::Open(open), &[]).await;
+        client.expect_close(AmqpError::IllegalState).await;
+    });
+}
+
+#[test]
+fn a_frame_of_nested_descriptors_closes_the_connection() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.send_frame(0, 0, &vec![0x00; 60_000]).await;
+        client.expect_close(AmqpError::DecodeError).await;
+    });
+}
+
+#[test]
+fn a_message_with_a_key_without_a_value_is_rejected() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach_sender(0).await;
+        // Message annotations whose map holds one item.
+        let mut payload = vec![0x00, 0x53, 0x72, 0xc1, 2, 1, 0x40];
+        payload.extend(data(1));
+        client.transfer(0, 0, &payload, false).await;
+        let (_, Performative::Disposition(refused), _) = client.receive().await else {
+            panic!("a disposition")
+        };
+        let Some(DeliveryState::Rejected(Rejected { error: Some(error) })) = refused.state else {
+            panic!("rejected")
+        };
+        assert_eq!(error.condition, AmqpError::DecodeError.into());
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_message_whose_body_section_has_another_type_is_rejected_and_not_stored() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach_sender(0).await;
+        // A data section with a string, and a sequence section with binary.
+        for (id, payload) in [
+            (0, [0x00, 0x53, 0x75, 0xa1, 1, b'x']),
+            (1, [0x00, 0x53, 0x76, 0xa0, 1, b'x']),
+        ] {
+            client.transfer(0, id, &payload, false).await;
+            let (_, Performative::Disposition(refused), _) = client.receive().await else {
+                panic!("a disposition")
+            };
+            let Some(DeliveryState::Rejected(Rejected { error: Some(error) })) = refused.state
+            else {
+                panic!("rejected")
+            };
+            assert_eq!(error.condition, AmqpError::DecodeError.into());
+        }
+        client.attach(1, Role::Receiver, "/q").await;
+        client.credit(1, 5, false).await;
+        client.expect_nothing(0, u32::MAX).await;
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_flow_on_a_handle_without_a_link_ends_the_session() {
+    run(async |mut client, events| {
+        client.open(65536, None).await;
+        client.attach(0, Role::Receiver, "/q").await;
+        client.credit(7, 1, false).await;
+        let (_, Performative::End(end), _) = client.receive().await else {
+            panic!("an end")
+        };
+        assert_eq!(
+            end.error.unwrap().condition,
+            SessionError::UnattachedHandle.into()
+        );
+        assert_eq!(events.recv().unwrap(), "open ns.servicebus.example");
+        assert_eq!(events.recv().unwrap(), "detach /q");
+
+        // The client sent this before it could see the end, so it changes nothing.
+        client.credit(0, 1, false).await;
+        // The client's end gets no second answer and frees the channel.
+        client
+            .send(0, Performative::End(End { error: None }), &[])
+            .await;
+        client.begin().await;
+        client.attach_sender(0).await;
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_begin_on_a_channel_whose_end_waits_for_an_answer_closes_the_connection() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.credit(7, 1, false).await;
+        assert!(matches!(client.receive().await.1, Performative::End(_)));
+        client.send(0, begin(), &[]).await;
+        client.expect_close(AmqpError::IllegalState).await;
+    });
+}
+
+#[test]
+fn a_flow_on_a_link_that_the_service_refused_is_ignored_until_the_client_detaches() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach(0, Role::Receiver, "/missing").await;
+        client.expect_detach(0, AmqpError::NotFound).await;
+        // A client gives credit before it can see the detach.
+        client.credit(0, 1, false).await;
+        client.expect_nothing(0, u32::MAX).await;
+
+        client.detach(0).await;
+        client.credit(0, 1, false).await;
+        let (_, Performative::End(end), _) = client.receive().await else {
+            panic!("an end")
+        };
+        assert_eq!(
+            end.error.unwrap().condition,
+            SessionError::UnattachedHandle.into()
+        );
+        client
+            .send(0, Performative::Close(Close { error: None }), &[])
+            .await;
+        assert!(matches!(client.receive().await.1, Performative::Close(_)));
+    });
+}
+
+#[test]
+fn a_message_over_the_receivers_max_message_size_is_sent() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach_sender(0).await;
+        for (id, size) in [(0, 10), (1, 5000), (2, 20)] {
+            client.transfer(0, id, &data(size), false).await;
+            let performative = client.receive().await.1;
+            assert!(matches!(performative, Performative::Disposition(_)));
+        }
+
+        // Azure sends the large message too, and keeps the link.
+        let source = Source {
+            address: Some("/q".to_owned()),
+            ..Source::default()
+        };
+        client
+            .attach_limited(1, Role::Receiver, "/q", source, Some(1000))
+            .await;
+        client.credit(1, 5, false).await;
+        for (id, size) in [(0, 10), (1, 5000), (2, 20)] {
+            let (_, Performative::Transfer(transfer), payload) = client.receive().await else {
+                panic!("a transfer")
+            };
+            assert_eq!(transfer.delivery_id, Some(id));
+            assert_eq!(Message::decode(&payload).unwrap().bare(), data(size));
+        }
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_transfer_or_detach_on_a_handle_without_a_link_ends_only_its_session() {
+    for detach in [false, true] {
+        run(async |mut client, _events| {
+            client.open(65536, None).await;
+            if detach {
+                client.detach(7).await;
+            } else {
+                client.transfer(7, 0, &data(1), false).await;
+            }
+            let (_, Performative::End(end), _) = client.receive().await else {
+                panic!("an end")
+            };
+            assert_eq!(
+                end.error.unwrap().condition,
+                SessionError::UnattachedHandle.into()
+            );
+            client
+                .send(0, Performative::End(End { error: None }), &[])
+                .await;
+            client.begin().await;
+            client.attach_sender(0).await;
+            client.transfer(0, 0, &data(1), false).await;
+            assert!(matches!(
+                client.receive().await.1,
+                Performative::Disposition(_)
+            ));
+            close(&mut client).await;
+        });
+    }
+}
+
+#[test]
+fn a_transfer_on_a_link_that_sends_to_the_client_closes_the_connection() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach(0, Role::Receiver, "/q").await;
+        client.transfer(0, 0, &data(1), false).await;
+        client.expect_close(AmqpError::IllegalState).await;
+    });
+}
+
+#[test]
+fn an_attach_on_a_handle_in_use_closes_the_connection() {
+    run(async |mut client, events| {
+        client.open(65536, None).await;
+        client.attach(0, Role::Receiver, "/q").await;
+        let attach = Attach {
+            name: "another".to_owned(),
+            handle: Handle(0),
+            role: Role::Receiver,
+            snd_settle_mode: SenderSettleMode::Unsettled,
+            rcv_settle_mode: ReceiverSettleMode::First,
+            source: None,
+            target: None,
+            unsettled: None,
+            incomplete_unsettled: false,
+            initial_delivery_count: None,
+            max_message_size: None,
+            offered_capabilities: None,
+            desired_capabilities: None,
+            properties: None,
+        };
+        client.send(0, Performative::Attach(attach), &[]).await;
+        client.expect_close(SessionError::HandleInUse).await;
+        assert_eq!(events.recv().unwrap(), "open ns.servicebus.example");
+        assert_eq!(events.recv().unwrap(), "detach /q");
+    });
+}
+
+#[test]
+fn a_message_over_the_max_message_size_detaches_its_link() {
+    // The encoding of a body of `size` bytes, up to 255, takes 5 bytes more.
+    let settings = settings().with_max_message_size(205);
+    run_with(settings, async |mut client, events| {
+        client.open(65536, None).await;
+        client.attach_sender(0).await;
+        let largest = data(200);
+        client.transfer(0, 0, &largest[..100], true).await;
+        client.transfer(0, 0, &largest[100..], false).await;
+        let (_, Performative::Disposition(stored), _) = client.receive().await else {
+            panic!("a disposition")
+        };
+        assert_eq!(stored.state, ACCEPTED);
+
+        let larger = data(201);
+        client.transfer(0, 1, &larger[..100], true).await;
+        client.transfer(0, 1, &larger[100..], true).await;
+        // The client sent this one before it could see the detach.
+        client.transfer(0, 1, &larger, false).await;
+        let (_, Performative::Detach(detach), _) = client.receive().await else {
+            panic!("a detach")
+        };
+        assert!(detach.closed);
+        assert_eq!(
+            detach.error.unwrap().condition,
+            LinkError::MessageSizeExceeded.into()
+        );
+        assert_eq!(events.recv().unwrap(), "open ns.servicebus.example");
+        assert_eq!(events.recv().unwrap(), "detach /q");
+
+        // The client's detach gets no second answer and frees the handle.
+        client.detach(0).await;
+        client.attach_sender(0).await;
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_max_message_size_of_zero_is_no_limit() {
+    run_with(
+        settings().with_max_message_size(0),
+        async |mut client, _events| {
+            client.open(65536, None).await;
+            client.attach_sender(0).await;
+            client.store(0, 1).await;
+            close(&mut client).await;
+        },
+    );
+}
+
+/// The transfer that ends the delivery `id` on handle 0 without its message.
+fn aborted(id: u32) -> Transfer {
+    Transfer {
+        handle: Handle(0),
+        delivery_id: Some(id),
+        delivery_tag: None,
+        message_format: None,
+        settled: None,
+        more: false,
+        rcv_settle_mode: None,
+        state: None,
+        resume: false,
+        aborted: true,
+        batchable: false,
+    }
+}
+
+#[test]
+fn an_aborted_transfer_is_forgotten() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach_sender(0).await;
+        client.transfer(0, 0, &data(9)[..5], true).await;
+        client
+            .send(0, Performative::Transfer(aborted(0)), &[])
+            .await;
+        client.transfer(0, 1, &data(1), false).await;
+        let (_, Performative::Disposition(stored), _) = client.receive().await else {
+            panic!("a disposition")
+        };
+        assert_eq!((stored.first, stored.state), (1, ACCEPTED));
+        client.attach(1, Role::Receiver, "/q").await;
+        client.credit(1, 5, false).await;
+        assert_eq!(client.delivery().await, (Some(0), false));
+        client.expect_nothing(1, u32::MAX).await;
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_service_sees_the_message_format_of_the_first_transfer() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach_sender(0).await;
+        let first = Transfer {
+            delivery_tag: Some(Binary::from(vec![1])),
+            message_format: Some(0x8001_3700),
+            more: true,
+            aborted: false,
+            ..aborted(0)
+        };
+        let last = Transfer {
+            aborted: false,
+            ..aborted(0)
+        };
+        let payload = data(9);
+        client
+            .send(0, Performative::Transfer(first), &payload[..5])
+            .await;
+        client
+            .send(0, Performative::Transfer(last), &payload[5..])
+            .await;
+        let (_, Performative::Disposition(refused), _) = client.receive().await else {
+            panic!("a disposition")
+        };
+        let Some(DeliveryState::Rejected(Rejected { error: Some(error) })) = refused.state else {
+            panic!("a rejection")
+        };
+        assert_eq!(error.description.as_deref(), Some("Format 0x80013700."));
+        client.transfer(0, 1, &data(1), false).await;
+        let (_, Performative::Disposition(stored), _) = client.receive().await else {
+            panic!("a disposition")
+        };
+        assert_eq!((stored.first, stored.state), (1, ACCEPTED));
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn aborted_transfers_get_more_credit_too() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach_sender(0).await;
+        for id in 0..50 {
+            client
+                .send(0, Performative::Transfer(aborted(id)), &[])
+                .await;
+        }
+        let (_, Performative::Flow(renewed), _) = client.receive().await else {
+            panic!("a flow")
+        };
+        assert_eq!(
+            (renewed.delivery_count, renewed.link_credit),
+            (Some(50), Some(100))
+        );
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_client_that_sends_gets_more_credit_before_it_runs_out() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach_sender(0).await;
+        client.store(0, 50).await;
+        let (_, Performative::Flow(renewed), _) = client.receive().await else {
+            panic!("a flow")
+        };
+        assert_eq!(
+            (renewed.delivery_count, renewed.link_credit),
+            (Some(50), Some(100))
+        );
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn credit_counts_from_what_the_client_has_seen() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach_sender(0).await;
+        client.store(0, 4).await;
+        client.attach(1, Role::Receiver, "/q").await;
+        client.credit(1, 2, false).await;
+        assert_eq!(client.delivery().await, (Some(0), false));
+        assert_eq!(client.delivery().await, (Some(1), false));
+        // The client sent these before it saw a delivery. The first allows none that aren't on
+        // their way, and the second allows one more.
+        client.credit(1, 1, false).await;
+        client.expect_nothing(2, u32::MAX).await;
+        client.credit(1, 3, false).await;
+        assert_eq!(client.delivery().await, (Some(2), false));
+        client.expect_nothing(3, u32::MAX).await;
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_drain_without_credit_gets_its_answer() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach(0, Role::Receiver, "/q").await;
+        client.credit(0, 0, true).await;
+        let (_, Performative::Flow(flow), _) = client.receive().await else {
+            panic!("a flow")
+        };
+        assert_eq!(
+            (flow.delivery_count, flow.link_credit, flow.drain),
+            (Some(0), Some(0), true)
+        );
+        client.expect_nothing(0, u32::MAX).await;
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_session_window_limits_the_transfers() {
+    run(async |mut client, _events| {
+        client.open(512, None).await;
+        client.attach_sender(0).await;
+        client.transfer(0, 0, &data(200), false).await;
+        client.transfer(0, 1, &data(1200)[..300], true).await;
+        client.transfer(0, 1, &data(1200)[300..], false).await;
+        for _ in 0..2 {
+            assert!(matches!(
+                client.receive().await.1,
+                Performative::Disposition(_)
+            ));
+        }
+        client.attach(1, Role::Receiver, "/q").await;
+
+        // Credit for more than the two messages, and a window for two frames: the first message
+        // and the start of the second.
+        client
+            .flow(Flow {
+                incoming_window: 2,
+                drain: true,
+                ..flow(1, 5)
+            })
+            .await;
+        assert_eq!(client.delivery().await, (Some(0), false));
+        assert_eq!(client.delivery().await, (Some(1), true));
+        client.expect_nothing(2, 0).await;
+
+        // The rest of the second message, and then the answer to the drain.
+        client.expect_nothing(2, 10).await;
+        while client.delivery().await.1 {}
+        let (_, Performative::Flow(drained), _) = client.receive().await else {
+            panic!("a flow")
+        };
+        assert_eq!(
+            (drained.delivery_count, drained.link_credit, drained.drain),
+            (Some(5), Some(0), true)
+        );
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_drain_with_a_window_below_its_credit_gets_its_answer() {
+    for stored in [0, 1] {
+        run(async |mut client, _events| {
+            client.open(65536, None).await;
+            client.attach_sender(0).await;
+            client.store(0, stored).await;
+            client.attach(1, Role::Receiver, "/q").await;
+            let drain = |incoming_window| Flow {
+                incoming_window,
+                drain: true,
+                ..flow(1, 5)
+            };
+            // Without a window, the server doesn't ask the service, so it can't answer yet.
+            client.flow(drain(0)).await;
+            client.expect_nothing(0, 0).await;
+            client.flow(drain(3)).await;
+            for id in 0..stored {
+                assert_eq!(client.delivery().await, (Some(id), false));
+            }
+            let (_, Performative::Flow(drained), _) = client.receive().await else {
+                panic!("a flow")
+            };
+            assert_eq!(
+                (drained.delivery_count, drained.link_credit, drained.drain),
+                (Some(5), Some(0), true)
+            );
+            close(&mut client).await;
+        });
+    }
+}
+
+#[test]
+fn a_flow_without_a_delivery_count_counts_from_the_first() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach_sender(0).await;
+        client.store(0, 2).await;
+        client.attach(1, Role::Receiver, "/q").await;
+        let first = || Flow {
+            delivery_count: None,
+            ..flow(1, 1)
+        };
+        client.flow(first()).await;
+        assert_eq!(client.delivery().await, (Some(0), false));
+        client.flow(first()).await;
+        client.expect_nothing(1, u32::MAX).await;
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_disposition_settles_every_delivery_in_its_range() {
+    run(async |mut client, events| {
+        client.open(65536, None).await;
+        client.attach_sender(0).await;
+        client.store(0, 3).await;
+        client.attach(1, Role::Receiver, "/q").await;
+        client.credit(1, 3, false).await;
+        for id in 0..3 {
+            assert_eq!(client.delivery().await, (Some(id), false));
+        }
+        client.settle(0, 1, false, ACCEPTED).await;
+        for id in 0..2 {
+            let (_, Performative::Disposition(decided), _) = client.receive().await else {
+                panic!("a disposition")
+            };
+            assert_eq!((decided.first, decided.settled), (id, true));
+        }
+        assert_eq!(events.try_iter().count(), 3);
+
+        // The client settles what the service already settled, which changes nothing.
+        client.settle(0, 1, true, None).await;
+        client.expect_nothing(3, u32::MAX).await;
+        assert_eq!(events.try_iter().count(), 0);
+
+        // Settling the third without an outcome isn't implemented.
+        client.settle(2, 2, true, None).await;
+        client.expect_close(AmqpError::NotImplemented).await;
+    });
+}
+
+#[test]
+fn a_disposition_range_can_pass_the_largest_id() {
+    run(async |mut client, events| {
+        client.open(65536, None).await;
+        client.attach_sender(0).await;
+        client.store(0, 3).await;
+        client.attach(1, Role::Receiver, "/q").await;
+        client.credit(1, 3, false).await;
+        for id in 0..3 {
+            assert_eq!(client.delivery().await, (Some(id), false));
+        }
+        client.settle(u32::MAX - 1, 1, false, ACCEPTED).await;
+        for id in 0..2 {
+            let (_, Performative::Disposition(decided), _) = client.receive().await else {
+                panic!("a disposition")
+            };
+            assert_eq!((decided.first, decided.settled), (id, true));
+        }
+        client.expect_nothing(3, u32::MAX).await;
+        // The open and the two settlements.
+        assert_eq!(events.try_iter().count(), 3);
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_disposition_whose_last_is_before_its_first_closes_the_connection() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        // These IDs wrap around, so the range is in order, though it has no deliveries.
+        client.settle(u32::MAX, 1, true, ACCEPTED).await;
+        client.expect_nothing(0, u32::MAX).await;
+        client.settle(5, 3, true, ACCEPTED).await;
+        client.expect_close(AmqpError::InvalidField).await;
+    });
+}
+
+#[test]
+fn a_cbs_request_gets_the_status_of_its_failure() {
+    run(async |mut client, events| {
+        client.open(65536, None).await;
+        assert_eq!(events.recv().unwrap(), "open ns.servicebus.example");
+        sign_in(&mut client, &events).await;
+        client.credit(1, 5, false).await;
+        for (id, payload, expected) in [
+            (1, put_token_payload("bad"), 401),
+            (2, cbs_payload("put-token", None, "good"), 400),
+        ] {
+            client.transfer(0, id, &payload, false).await;
+            let (_, Performative::Disposition(accepted), _) = client.receive().await else {
+                panic!("a disposition")
+            };
+            assert_eq!(accepted.state, ACCEPTED);
+            let (_, Performative::Transfer(_), payload) = client.receive().await else {
+                panic!("a reply")
+            };
+            let reply = Message::decode(&payload).unwrap();
+            let status = reply.application_properties.unwrap();
+            assert_eq!(
+                status.0.get("status-code"),
+                Some(&SimpleValue::Int(expected))
+            );
+        }
+        let payload = cbs_payload("delete-token", Some("jwt"), "good");
+        client.transfer(0, 3, &payload, false).await;
+        let (_, Performative::Disposition(refused), _) = client.receive().await else {
+            panic!("a disposition")
+        };
+        let Some(DeliveryState::Rejected(Rejected { error: Some(error) })) = refused.state else {
+            panic!("rejected")
+        };
+        assert_eq!(error.condition, AmqpError::NotImplemented.into());
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_cbs_link_can_drain_the_largest_credit() {
+    run(async |mut client, events| {
+        client.open(65536, None).await;
+        assert_eq!(events.recv().unwrap(), "open ns.servicebus.example");
+        sign_in(&mut client, &events).await;
+        let (seen, whole) = (1, u32::MAX);
+        client
+            .flow(Flow {
+                delivery_count: Some(seen),
+                drain: true,
+                ..flow(1, whole - seen)
+            })
+            .await;
+        let (_, Performative::Flow(drained), _) = client.receive().await else {
+            panic!("a flow")
+        };
+        assert_eq!(
+            (drained.delivery_count, drained.link_credit),
+            (Some(whole), Some(0))
+        );
+        client.expect_nothing(1, u32::MAX).await;
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_cbs_link_without_credit_detaches_when_too_many_replies_wait() {
+    run(async |mut client, events| {
+        client.open(65536, None).await;
+        assert_eq!(events.recv().unwrap(), "open ns.servicebus.example");
+        sign_in(&mut client, &events).await;
+        for id in 1..=1001 {
+            client
+                .transfer(0, id, &put_token_payload("good"), false)
+                .await;
+            loop {
+                match client.receive().await.1 {
+                    Performative::Disposition(_) => break,
+                    Performative::Flow(_) => {}
+                    other => panic!("{other:?}"),
+                }
+            }
+        }
+        let detach = loop {
+            match client.receive().await.1 {
+                Performative::Detach(detach) => break detach,
+                Performative::Flow(_) => {}
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(detach.handle, Handle(1));
+        assert_eq!(
+            detach.error.unwrap().condition,
+            AmqpError::ResourceLimitExceeded.into()
+        );
+        close(&mut client).await;
+    });
+}
+
+/// Attaches a link that receives, and checks that a message stored after the server found none
+/// arrives once `signal` ran.
+fn receives_later(settings: Settings, signal: impl FnOnce()) {
+    let (store, later) = mpsc::channel();
+    run_queue(settings, later, async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach(0, Role::Receiver, "/q").await;
+        client.credit(0, 1, false).await;
+        client.expect_nothing(0, u32::MAX).await;
+        // The server waits for something to happen before the message is there.
+        tokio::task::yield_now().await;
+        store.send(data(1)).expect("the queue takes the message");
+        signal();
+        assert_eq!(client.delivery().await, (Some(0), false));
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_change_signal_sends_what_the_service_has() {
+    let (signal, changes) = tokio::sync::watch::channel(());
+    receives_later(settings().with_changes(changes), || {
+        signal.send(()).unwrap();
+    });
+}
+
+#[test]
+fn a_recheck_sends_what_the_service_has() {
+    receives_later(settings().with_recheck(Duration::from_millis(20)), || {});
+}

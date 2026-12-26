@@ -1,0 +1,25 @@
+[package]
+name = "azure-double-amqp"
+version = "0.1.0"
+description = "The AMQP 1.0 protocol that services speak on a stream listener."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[package.metadata.azure-double]
+protocol = "amqp"
+
+[dependencies]
+# The AMQP 1.0 types and performatives and their encoding. Writing the type system's encoder and
+# decoder and every performative here would be thousands of lines of protocol code.
+fe2o3-amqp-types = "0.18.0"
+serde_amqp = "0.18.0"
+tokio = { workspace = true, features = ["io-util", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "rt", "sync", "time"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,1088 @@
+//! One connection's state, section 2.4 to section 2.8 of the AMQP 1.0 transport specification and
+//! section 5.3 of the security specification: the SASL exchange, the connection, its sessions and
+//! links, and the transfers and dispositions on them.
+//!
+//! The state takes what arrived and collects the bytes to write, so it reads and writes no socket
+//! itself.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::time::Duration;
+
+use fe2o3_amqp_types::definitions::{
+    AmqpError, ConnectionError, Error, Handle, LinkError, ReceiverSettleMode, Role,
+    SenderSettleMode, SessionError,
+};
+use fe2o3_amqp_types::messaging::{DeliveryState, Outcome, Rejected, TargetArchetype};
+use fe2o3_amqp_types::performatives::{
+    Attach, Begin, ChannelMax, Close, Detach, Disposition, End, Flow, MaxFrameSize, Open,
+    Performative, Transfer,
+};
+use fe2o3_amqp_types::primitives::{Array, Binary, Symbol};
+use fe2o3_amqp_types::sasl::{SaslCode, SaslInit, SaslMechanisms, SaslOutcome};
+
+use crate::frame::{self, AMQP_HEADER, Input, Kind, SASL_HEADER};
+use crate::message::{Message, Outgoing};
+use crate::{Delivery, Direction, Handler, Link, cbs, encoding};
+
+/// The largest frame that Azure Double reads, which it states in its open.
+pub(crate) const MAX_FRAME_SIZE: u32 = 256 * 1024;
+
+/// The smallest maximum frame size a peer may state, section 2.7.1.
+const MIN_MAX_FRAME_SIZE: u32 = 512;
+
+/// The credit that Azure Double gives a client's sending link, and gives again when half is used.
+const LINK_CREDIT: u32 = 100;
+
+/// How many `$cbs` replies may wait for a client to give credit for them.
+const MAX_REPLIES: usize = 1000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    SaslHeader,
+    SaslInit,
+    AmqpHeader,
+    Open,
+    Opened,
+    Done,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Node {
+    Service,
+    CbsRequests,
+    CbsReplies,
+}
+
+#[derive(Debug)]
+struct LinkState {
+    link: Link,
+    node: Node,
+    delivery_count: u32,
+    credit: u32,
+    drain: bool,
+    /// The target address of a `$cbs` reply link, which a request names as its reply-to.
+    reply_address: Option<String>,
+    replies: VecDeque<Outgoing>,
+}
+
+#[derive(Debug)]
+struct Partial {
+    delivery_id: u32,
+    format: u32,
+    settled: bool,
+    payload: Vec<u8>,
+}
+
+#[derive(Debug, Default)]
+struct Session {
+    next_delivery_id: u32,
+    next_outgoing_id: u32,
+    next_incoming_id: u32,
+    /// How many transfer frames the client takes before its next flow.
+    window: u32,
+    /// The transfer frames that wait for the client's window, each with its link's handle.
+    waiting: VecDeque<(u32, Vec<u8>)>,
+    links: BTreeMap<u32, LinkState>,
+    /// The deliveries Azure Double sent unsettled, by delivery ID, with the link and tag.
+    unsettled: BTreeMap<u32, (Link, Vec<u8>)>,
+    /// Transfers that span frames and haven't ended, by link handle.
+    partial: BTreeMap<u32, Partial>,
+    /// The handles of the links that Azure Double refused or detached with an error, whose
+    /// transfers and flows it ignores until the client detaches them too.
+    detached: BTreeSet<u32>,
+}
+
+impl Session {
+    /// Collects the transfer frames that the client's window has room for.
+    fn send_waiting(&mut self, output: &mut Vec<u8>) {
+        while self.window > 0
+            && let Some((_, frame)) = self.waiting.pop_front()
+        {
+            output.extend(frame);
+            self.window -= 1;
+            self.next_outgoing_id = self.next_outgoing_id.wrapping_add(1);
+        }
+    }
+
+    /// Forgets the link with `handle`, and the parts of its messages in both directions.
+    fn remove_link(&mut self, handle: u32) -> Option<LinkState> {
+        self.partial.remove(&handle);
+        self.waiting.retain(|(waiting, _)| *waiting != handle);
+        self.links.remove(&handle)
+    }
+}
+
+/// What is left of `limit`, which the client counted from `seen`, now that the count is `sent`.
+/// Nothing is left when more was sent than the limit allows, which happens when the client lowers
+/// it while deliveries are on their way.
+const fn remaining(seen: u32, limit: u32, sent: u32) -> u32 {
+    limit.saturating_sub(sent.wrapping_sub(seen))
+}
+
+/// The state of one connection that a client opened.
+#[derive(Debug)]
+pub(crate) struct Connection<H> {
+    handler: H,
+    container_id: String,
+    mechanisms: Vec<String>,
+    max_message_size: Option<u64>,
+    phase: Phase,
+    output: Vec<u8>,
+    remote_max_frame_size: u32,
+    remote_idle_time_out: Option<Duration>,
+    sessions: BTreeMap<u16, Session>,
+    /// The channels of the sessions that Azure Double ended with an error, whose frames it ignores
+    /// until the client ends them too.
+    ended: BTreeSet<u16>,
+}
+
+fn send(output: &mut Vec<u8>, channel: u16, performative: &Performative, payload: &[u8]) {
+    let mut body =
+        serde_amqp::to_vec(performative).expect("a performative this crate builds always encodes");
+    body.extend_from_slice(payload);
+    output.extend(frame::encode(Kind::Amqp, channel, &body));
+}
+
+fn encode_transfer(transfer: &Transfer) -> Vec<u8> {
+    serde_amqp::to_vec(&Performative::Transfer(transfer.clone()))
+        .expect("a transfer always encodes")
+}
+
+/// The attach that answers the client's, with the source or the target left out when the link
+/// is refused, so the client expects the detach that follows, and with the largest message the
+/// service accepts, when the settings give one.
+fn attach_reply(
+    attach: Attach,
+    direction: Direction,
+    refused: bool,
+    max_message_size: Option<u64>,
+) -> Attach {
+    Attach {
+        name: attach.name,
+        handle: attach.handle,
+        role: opposite(direction),
+        snd_settle_mode: attach.snd_settle_mode,
+        rcv_settle_mode: match direction {
+            Direction::FromClient => ReceiverSettleMode::First,
+            Direction::ToClient => attach.rcv_settle_mode,
+        },
+        source: if refused && direction == Direction::ToClient {
+            None
+        } else {
+            attach.source
+        },
+        target: if refused && direction == Direction::FromClient {
+            None
+        } else {
+            attach.target
+        },
+        unsettled: None,
+        incomplete_unsettled: false,
+        initial_delivery_count: (direction == Direction::ToClient).then_some(0),
+        max_message_size,
+        offered_capabilities: None,
+        desired_capabilities: None,
+        properties: None,
+    }
+}
+
+const fn opposite(direction: Direction) -> Role {
+    match direction {
+        Direction::FromClient => Role::Receiver,
+        Direction::ToClient => Role::Sender,
+    }
+}
+
+fn link_flow(session: &Session, state: &LinkState, echo: bool) -> Performative {
+    Performative::Flow(Flow {
+        next_incoming_id: Some(session.next_incoming_id),
+        incoming_window: u32::MAX,
+        next_outgoing_id: session.next_outgoing_id,
+        outgoing_window: u32::MAX,
+        handle: Some(Handle(state.link.handle)),
+        delivery_count: Some(state.delivery_count),
+        link_credit: Some(state.credit),
+        available: None,
+        drain: state.drain,
+        echo,
+        properties: None,
+    })
+}
+
+/// The target address of an attach from the client.
+fn target_address(attach: &Attach) -> Option<String> {
+    attach.target.as_deref().and_then(|target| match target {
+        TargetArchetype::Target(target) => target.address.clone(),
+        #[expect(
+            unreachable_patterns,
+            reason = "a coordinator target exists only with the transaction feature of fe2o3-amqp-types"
+        )]
+        _ => None,
+    })
+}
+
+fn rejected(
+    condition: impl Into<fe2o3_amqp_types::definitions::ErrorCondition>,
+    description: String,
+) -> Outcome {
+    Outcome::Rejected(Rejected {
+        error: Some(Error::new(condition, Some(description), None)),
+    })
+}
+
+impl<H: Handler> Connection<H> {
+    pub(crate) const fn new(
+        handler: H,
+        container_id: String,
+        mechanisms: Vec<String>,
+        max_message_size: Option<u64>,
+    ) -> Self {
+        Self {
+            handler,
+            container_id,
+            mechanisms,
+            max_message_size,
+            phase: Phase::SaslHeader,
+            output: Vec::new(),
+            remote_max_frame_size: MIN_MAX_FRAME_SIZE,
+            remote_idle_time_out: None,
+            sessions: BTreeMap::new(),
+            ended: BTreeSet::new(),
+        }
+    }
+
+    /// Whether the next input is a protocol header rather than a frame.
+    pub(crate) fn expects_header(&self) -> bool {
+        matches!(self.phase, Phase::SaslHeader | Phase::AmqpHeader)
+    }
+
+    /// Whether the connection has ended, once the collected bytes are written.
+    pub(crate) fn is_done(&self) -> bool {
+        self.phase == Phase::Done
+    }
+
+    /// How often to send an empty frame, so the client's idle timeout doesn't close the connection.
+    pub(crate) fn heartbeat(&self) -> Option<Duration> {
+        self.remote_idle_time_out.map(|idle| idle / 2)
+    }
+
+    /// The bytes to write, which the connection forgets.
+    pub(crate) fn take_output(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.output)
+    }
+
+    /// Collects an empty frame.
+    pub(crate) fn send_heartbeat(&mut self) {
+        if self.phase == Phase::Opened {
+            self.output.extend(frame::encode(Kind::Amqp, 0, &[]));
+        }
+    }
+
+    /// Takes one header or frame from the client.
+    pub(crate) fn input(&mut self, input: Input) {
+        match (self.phase, input) {
+            (Phase::SaslHeader, Input::Header(header)) => {
+                self.output.extend_from_slice(&SASL_HEADER);
+                if header == SASL_HEADER {
+                    let mechanisms = SaslMechanisms {
+                        sasl_server_mechanisms: Array(
+                            self.mechanisms
+                                .iter()
+                                .map(|name| Symbol::from(name.as_str()))
+                                .collect(),
+                        ),
+                    };
+                    self.send_sasl(
+                        &serde_amqp::to_vec(&mechanisms).expect("symbols always encode"),
+                    );
+                    self.phase = Phase::SaslInit;
+                } else {
+                    self.phase = Phase::Done;
+                }
+            }
+            (Phase::SaslInit, Input::Frame(frame)) if frame.kind == Kind::Sasl => {
+                let init = encoding::value_len(&frame.body, 0)
+                    .ok()
+                    .and_then(|length| serde_amqp::from_slice(&frame.body[..length]).ok());
+                let code = match init {
+                    Some(SaslInit { mechanism, .. }) if self.mechanisms.contains(&mechanism.0) => {
+                        SaslCode::Ok
+                    }
+                    _ => SaslCode::Auth,
+                };
+                self.phase = if code == SaslCode::Ok {
+                    Phase::AmqpHeader
+                } else {
+                    Phase::Done
+                };
+                let outcome = SaslOutcome {
+                    code,
+                    additional_data: None,
+                };
+                self.send_sasl(&serde_amqp::to_vec(&outcome).expect("an outcome always encodes"));
+            }
+            (Phase::AmqpHeader, Input::Header(header)) => {
+                self.output.extend_from_slice(&AMQP_HEADER);
+                self.phase = if header == AMQP_HEADER {
+                    Phase::Open
+                } else {
+                    Phase::Done
+                };
+            }
+            (Phase::Open | Phase::Opened, Input::Frame(frame)) if frame.kind == Kind::Amqp => {
+                if !frame.body.is_empty() {
+                    self.frame(frame.channel, &frame.body);
+                }
+            }
+            (Phase::Done, _) => {}
+            _ => {
+                self.framing_error(
+                    "The frame or header isn't the one the connection expects next.",
+                );
+            }
+        }
+    }
+
+    /// Ends the connection because its bytes break the framing rules.
+    pub(crate) fn framing_error(&mut self, description: &str) {
+        if self.phase == Phase::Opened {
+            self.close(Some(Error::new(
+                ConnectionError::FramingError,
+                Some(description.to_owned()),
+                None,
+            )));
+        } else {
+            self.phase = Phase::Done;
+        }
+    }
+
+    /// Ends the connection because the client went away, and detaches every link.
+    pub(crate) fn ended(&mut self) {
+        self.detach_all();
+        self.phase = Phase::Done;
+    }
+
+    fn send_sasl(&mut self, body: &[u8]) {
+        self.output.extend(frame::encode(Kind::Sasl, 0, body));
+    }
+
+    fn close(&mut self, error: Option<Error>) {
+        self.detach_all();
+        send(
+            &mut self.output,
+            0,
+            &Performative::Close(Close { error }),
+            &[],
+        );
+        self.phase = Phase::Done;
+    }
+
+    fn detach_all(&mut self) {
+        for session in std::mem::take(&mut self.sessions).into_values() {
+            self.detach_links(session);
+        }
+    }
+
+    fn detach_links(&mut self, session: Session) {
+        for state in session.links.into_values() {
+            if state.node == Node::Service {
+                self.handler.detach(&state.link);
+            }
+        }
+    }
+
+    fn frame(&mut self, channel: u16, body: &[u8]) {
+        let decoded = encoding::value_len(body, 0).and_then(|length| {
+            serde_amqp::from_slice::<Performative>(&body[..length])
+                .map(|performative| (performative, &body[length..]))
+                .map_err(|error| encoding::DecodeError(error.to_string()))
+        });
+        let (performative, payload) = match decoded {
+            Ok(decoded) => decoded,
+            Err(error) => {
+                let error = Error::new(
+                    AmqpError::DecodeError,
+                    Some(format!("The performative doesn't decode: {error}")),
+                    None,
+                );
+                return self.close(Some(error));
+            }
+        };
+        match (self.phase, performative) {
+            (Phase::Open, Performative::Open(open)) => self.open(&open),
+            (Phase::Opened, Performative::Open(_)) => self.close(Some(Error::new(
+                AmqpError::IllegalState,
+                Some("The connection is already open.".to_owned()),
+                None,
+            ))),
+            (Phase::Opened, Performative::Close(_)) => self.close(None),
+            (Phase::Opened, Performative::Begin(begin)) => self.begin(channel, &begin),
+            (Phase::Opened, performative) if self.ended.contains(&channel) => {
+                if matches!(performative, Performative::End(_)) {
+                    self.ended.remove(&channel);
+                }
+            }
+            (Phase::Opened, performative) => {
+                if !self.sessions.contains_key(&channel) {
+                    let description = format!("The channel {channel} has no session.");
+                    return self.close(Some(Error::new(
+                        ConnectionError::FramingError,
+                        Some(description),
+                        None,
+                    )));
+                }
+                match performative {
+                    Performative::Attach(attach) => self.attach(channel, attach),
+                    Performative::Flow(flow) => self.flow(channel, &flow),
+                    Performative::Transfer(transfer) => self.transfer(channel, &transfer, payload),
+                    Performative::Disposition(disposition) => {
+                        self.disposition(channel, &disposition);
+                    }
+                    Performative::Detach(detach) => self.detach(channel, &detach),
+                    Performative::End(_) => self.end(channel),
+                    Performative::Open(_) | Performative::Begin(_) | Performative::Close(_) => {
+                        unreachable!("the outer match handles these")
+                    }
+                }
+            }
+            _ => self.close(Some(Error::new(
+                AmqpError::IllegalState,
+                Some("The connection must open before anything else.".to_owned()),
+                None,
+            ))),
+        }
+    }
+
+    fn open(&mut self, open: &Open) {
+        self.remote_max_frame_size = open.max_frame_size.0.max(MIN_MAX_FRAME_SIZE);
+        self.remote_idle_time_out = open
+            .idle_time_out
+            .filter(|idle| *idle > 0)
+            .map(|idle| Duration::from_millis(u64::from(idle)));
+        let ours = Open {
+            container_id: self.container_id.clone(),
+            hostname: None,
+            max_frame_size: MaxFrameSize(MAX_FRAME_SIZE),
+            channel_max: ChannelMax::default(),
+            idle_time_out: None,
+            outgoing_locales: None,
+            incoming_locales: None,
+            offered_capabilities: None,
+            desired_capabilities: None,
+            properties: None,
+        };
+        send(&mut self.output, 0, &Performative::Open(ours), &[]);
+        self.phase = Phase::Opened;
+        if let Err(error) = self.handler.open(open.hostname.as_deref()) {
+            self.close(Some(error));
+        }
+    }
+
+    fn begin(&mut self, channel: u16, begin: &Begin) {
+        if begin.remote_channel.is_some()
+            || self.sessions.contains_key(&channel)
+            || self.ended.contains(&channel)
+        {
+            let description =
+                format!("The channel {channel} already has a session, or the begin answers one.");
+            return self.close(Some(Error::new(
+                AmqpError::IllegalState,
+                Some(description),
+                None,
+            )));
+        }
+        let session = Session {
+            next_incoming_id: begin.next_outgoing_id,
+            window: begin.incoming_window,
+            ..Session::default()
+        };
+        let ours = Begin {
+            remote_channel: Some(channel),
+            next_outgoing_id: session.next_outgoing_id,
+            incoming_window: u32::MAX,
+            outgoing_window: u32::MAX,
+            handle_max: Handle::default(),
+            offered_capabilities: None,
+            desired_capabilities: None,
+            properties: None,
+        };
+        send(&mut self.output, channel, &Performative::Begin(ours), &[]);
+        self.sessions.insert(channel, session);
+    }
+
+    fn attach(&mut self, channel: u16, attach: Attach) {
+        let session = self
+            .sessions
+            .get_mut(&channel)
+            .expect("the caller checked the channel");
+        let direction = match attach.role {
+            Role::Sender => Direction::FromClient,
+            Role::Receiver => Direction::ToClient,
+        };
+        let target_address = target_address(&attach);
+        let address = match direction {
+            Direction::FromClient => target_address.clone(),
+            Direction::ToClient => attach
+                .source
+                .as_ref()
+                .and_then(|source| source.address.clone()),
+        };
+        let filters = match direction {
+            Direction::FromClient => Vec::new(),
+            Direction::ToClient => attach
+                .source
+                .iter()
+                .filter_map(|source| source.filter.as_ref())
+                .flat_map(|filters| filters.keys())
+                .map(|name| name.0.clone())
+                .collect(),
+        };
+        let link = Link {
+            channel,
+            handle: attach.handle.0,
+            name: attach.name.clone(),
+            direction,
+            address,
+            settled_on_send: attach.snd_settle_mode == SenderSettleMode::Settled,
+            filters,
+        };
+        let node = match (link.address.as_deref(), direction) {
+            (Some(cbs::NODE), Direction::FromClient) => Node::CbsRequests,
+            (Some(cbs::NODE), Direction::ToClient) => Node::CbsReplies,
+            _ => Node::Service,
+        };
+        if session.links.contains_key(&link.handle) || session.detached.contains(&link.handle) {
+            let description = format!("The handle {} is in use.", link.handle);
+            let error = Error::new(SessionError::HandleInUse, Some(description), None);
+            return self.close(Some(error));
+        }
+        let result = if node == Node::Service {
+            self.handler.attach(&link)
+        } else {
+            Ok(())
+        };
+        let refused = result.is_err();
+        let initial_delivery_count = attach.initial_delivery_count;
+        let reply = attach_reply(attach, direction, refused, self.max_message_size);
+        send(&mut self.output, channel, &Performative::Attach(reply), &[]);
+        if let Err(error) = result {
+            session.detached.insert(link.handle);
+            let detach = Detach {
+                handle: Handle(link.handle),
+                closed: true,
+                error: Some(error),
+            };
+            return send(
+                &mut self.output,
+                channel,
+                &Performative::Detach(detach),
+                &[],
+            );
+        }
+        let state = LinkState {
+            node,
+            delivery_count: match direction {
+                Direction::FromClient => initial_delivery_count.unwrap_or(0),
+                Direction::ToClient => 0,
+            },
+            credit: match direction {
+                Direction::FromClient => LINK_CREDIT,
+                Direction::ToClient => 0,
+            },
+            drain: false,
+            reply_address: target_address,
+            replies: VecDeque::new(),
+            link,
+        };
+        if direction == Direction::FromClient {
+            send(
+                &mut self.output,
+                channel,
+                &link_flow(session, &state, false),
+                &[],
+            );
+        }
+        session.links.insert(state.link.handle, state);
+    }
+
+    fn flow(&mut self, channel: u16, flow: &Flow) {
+        let session = self
+            .sessions
+            .get_mut(&channel)
+            .expect("the caller checked the channel");
+        if let Some(Handle(handle)) = flow.handle
+            && !session.links.contains_key(&handle)
+            && !session.detached.contains(&handle)
+        {
+            return self.end_without_link(channel, handle);
+        }
+        // The field is left out only before the client knows the first ID, which is 0.
+        session.window = remaining(
+            flow.next_incoming_id.unwrap_or(0),
+            flow.incoming_window,
+            session.next_outgoing_id,
+        );
+        let Some(Handle(handle)) = flow.handle else {
+            if flow.echo {
+                let ours = Flow {
+                    next_incoming_id: Some(session.next_incoming_id),
+                    incoming_window: u32::MAX,
+                    next_outgoing_id: session.next_outgoing_id,
+                    outgoing_window: u32::MAX,
+                    handle: None,
+                    delivery_count: None,
+                    link_credit: None,
+                    available: None,
+                    drain: false,
+                    echo: false,
+                    properties: None,
+                };
+                send(&mut self.output, channel, &Performative::Flow(ours), &[]);
+            }
+            return;
+        };
+        let Some(state) = session.links.get_mut(&handle) else {
+            return;
+        };
+        if state.link.direction == Direction::ToClient {
+            // The field is left out only before the client knows the first count, which is 0.
+            let delivery_count = flow.delivery_count.unwrap_or(0);
+            state.credit = remaining(
+                delivery_count,
+                flow.link_credit.unwrap_or(0),
+                state.delivery_count,
+            );
+            state.drain = flow.drain;
+        }
+        if flow.echo {
+            let state = &session.links[&handle];
+            send(
+                &mut self.output,
+                channel,
+                &link_flow(session, state, false),
+                &[],
+            );
+        }
+    }
+
+    fn transfer(&mut self, channel: u16, transfer: &Transfer, payload: &[u8]) {
+        let session = self
+            .sessions
+            .get_mut(&channel)
+            .expect("the caller checked the channel");
+        session.next_incoming_id = session.next_incoming_id.wrapping_add(1);
+        let handle = transfer.handle.0;
+        if session.detached.contains(&handle) {
+            return;
+        }
+        if !session.links.contains_key(&handle) {
+            return self.end_without_link(channel, handle);
+        }
+        let Some(state) = session
+            .links
+            .get_mut(&handle)
+            .filter(|state| state.link.direction == Direction::FromClient)
+        else {
+            let description = format!("The handle {handle} isn't a link that receives transfers.");
+            return self.close(Some(Error::new(
+                AmqpError::IllegalState,
+                Some(description),
+                None,
+            )));
+        };
+        let partial = session.partial.entry(handle).or_insert_with(|| Partial {
+            delivery_id: transfer.delivery_id.unwrap_or(0),
+            format: transfer.message_format.unwrap_or(0),
+            settled: false,
+            payload: Vec::new(),
+        });
+        partial.settled |= transfer.settled.unwrap_or(false);
+        let size = (partial.payload.len() + payload.len()) as u64;
+        if let Some(limit) = self.max_message_size
+            && limit > 0
+            && size > limit
+            && !transfer.aborted
+        {
+            let description = format!("The message is larger than the link's {limit} bytes.");
+            let error = Error::new(LinkError::MessageSizeExceeded, Some(description), None);
+            return self.detach_with(channel, handle, error);
+        }
+        partial.payload.extend_from_slice(payload);
+        if transfer.more && !transfer.aborted {
+            return;
+        }
+        let partial = session
+            .partial
+            .remove(&handle)
+            .expect("the transfer added it");
+        state.delivery_count = state.delivery_count.wrapping_add(1);
+        state.credit = state.credit.saturating_sub(1);
+        if transfer.aborted {
+            return self.renew_credit(channel, handle);
+        }
+        let mut reply = None;
+        let outcome = match Message::decode(&partial.payload) {
+            Err(error) => rejected(AmqpError::DecodeError, error.0),
+            Ok(message) if state.node == Node::CbsRequests => match cbs::put_token(&message) {
+                Ok(token) => {
+                    let status = self.handler.put_token(token);
+                    reply = Some(cbs::reply(&message, &status));
+                    Outcome::Accepted(fe2o3_amqp_types::messaging::Accepted {})
+                }
+                Err(cbs::Refusal::Malformed(description)) => {
+                    reply = Some(cbs::reply(&message, &cbs::Status::new(400, description)));
+                    Outcome::Accepted(fe2o3_amqp_types::messaging::Accepted {})
+                }
+                Err(cbs::Refusal::Operation(name)) => rejected(
+                    AmqpError::NotImplemented,
+                    format!("The $cbs node has no operation {name}."),
+                ),
+            },
+            Ok(mut message) => {
+                message.format = partial.format;
+                self.handler.transfer(&state.link, message)
+            }
+        };
+        if !partial.settled {
+            let disposition = Disposition {
+                role: Role::Receiver,
+                first: partial.delivery_id,
+                last: None,
+                settled: true,
+                state: Some(DeliveryState::from(outcome)),
+                batchable: false,
+            };
+            send(
+                &mut self.output,
+                channel,
+                &Performative::Disposition(disposition),
+                &[],
+            );
+        }
+        self.renew_credit(channel, handle);
+        if let Some(reply) = reply {
+            self.route_reply(channel, reply);
+        }
+    }
+
+    /// Gives the client more credit to send on the link with `handle` once half of it is used.
+    fn renew_credit(&mut self, channel: u16, handle: u32) {
+        let session = self
+            .sessions
+            .get_mut(&channel)
+            .expect("the caller checked the channel");
+        let state = session
+            .links
+            .get_mut(&handle)
+            .expect("the caller checked the link");
+        if state.credit <= LINK_CREDIT / 2 {
+            state.credit = LINK_CREDIT;
+            let state = &session.links[&handle];
+            send(
+                &mut self.output,
+                channel,
+                &link_flow(session, state, false),
+                &[],
+            );
+        }
+    }
+
+    /// Queues a `$cbs` reply on the reply link that the request names, or on the session's reply
+    /// link. Detaches the link when [`MAX_REPLIES`] already wait for the client's credit.
+    fn route_reply(&mut self, channel: u16, reply: Outgoing) {
+        let to = Message::decode(&reply.bare)
+            .ok()
+            .and_then(|message| message.properties)
+            .and_then(|properties| properties.to);
+        let named = self.sessions.iter().find_map(|(session_channel, session)| {
+            session
+                .links
+                .values()
+                .find(|state| {
+                    state.node == Node::CbsReplies && to.is_some() && state.reply_address == to
+                })
+                .map(|state| (*session_channel, state.link.handle))
+        });
+        let fallback = || {
+            self.sessions.get(&channel).and_then(|session| {
+                session
+                    .links
+                    .values()
+                    .find(|state| state.node == Node::CbsReplies)
+                    .map(|state| (channel, state.link.handle))
+            })
+        };
+        let Some((reply_channel, handle)) = named.or_else(fallback) else {
+            return;
+        };
+        if let Some(state) = self
+            .sessions
+            .get_mut(&reply_channel)
+            .and_then(|session| session.links.get_mut(&handle))
+        {
+            if state.replies.len() < MAX_REPLIES {
+                return state.replies.push_back(reply);
+            }
+            let description = format!("{MAX_REPLIES} replies already wait for the link's credit.");
+            let error = Error::new(AmqpError::ResourceLimitExceeded, Some(description), None);
+            self.detach_with(reply_channel, handle, error);
+        }
+    }
+
+    fn disposition(&mut self, channel: u16, disposition: &Disposition) {
+        if disposition.role != Role::Receiver {
+            return;
+        }
+        let session = self
+            .sessions
+            .get_mut(&channel)
+            .expect("the caller checked the channel");
+        let first = disposition.first;
+        let last = disposition.last.unwrap_or(first);
+        // Delivery IDs are serial numbers, so the ones after the largest start again from 0.
+        if last.wrapping_sub(first) > u32::MAX / 2 {
+            let description = format!("The disposition's last, {last}, is before its {first}.");
+            let error = Error::new(AmqpError::InvalidField, Some(description), None);
+            return self.close(Some(error));
+        }
+        let range = |ids| session.unsettled.range(ids).map(|(id, _)| *id);
+        let ids: Vec<u32> = if first <= last {
+            range(first..=last).collect()
+        } else {
+            range(first..=u32::MAX).chain(range(0..=last)).collect()
+        };
+        let outcome = match &disposition.state {
+            Some(DeliveryState::Accepted(accepted)) => Outcome::Accepted(accepted.clone()),
+            Some(DeliveryState::Rejected(rejected)) => Outcome::Rejected(rejected.clone()),
+            Some(DeliveryState::Released(released)) => Outcome::Released(released.clone()),
+            Some(DeliveryState::Modified(modified)) => Outcome::Modified(modified.clone()),
+            _ if disposition.settled && !ids.is_empty() => {
+                let error = Error::new(
+                    AmqpError::NotImplemented,
+                    Some("Azure Double settles a delivery only with an outcome.".to_owned()),
+                    None,
+                );
+                return self.close(Some(error));
+            }
+            _ => return,
+        };
+        for id in ids {
+            let (link, tag) = session.unsettled.remove(&id).expect("the range found it");
+            let decided = self.handler.settle(&link, &tag, outcome.clone());
+            if !disposition.settled {
+                let reply = Disposition {
+                    role: Role::Sender,
+                    first: id,
+                    last: None,
+                    settled: true,
+                    state: Some(DeliveryState::from(decided)),
+                    batchable: false,
+                };
+                send(
+                    &mut self.output,
+                    channel,
+                    &Performative::Disposition(reply),
+                    &[],
+                );
+            }
+        }
+    }
+
+    fn detach(&mut self, channel: u16, detach: &Detach) {
+        let session = self
+            .sessions
+            .get_mut(&channel)
+            .expect("the caller checked the channel");
+        if session.detached.remove(&detach.handle.0) {
+            return;
+        }
+        let Some(state) = session.remove_link(detach.handle.0) else {
+            return self.end_without_link(channel, detach.handle.0);
+        };
+        if state.node == Node::Service {
+            self.handler.detach(&state.link);
+        }
+        let reply = Detach {
+            handle: detach.handle.clone(),
+            closed: detach.closed,
+            error: None,
+        };
+        send(&mut self.output, channel, &Performative::Detach(reply), &[]);
+    }
+
+    /// Detaches the link with `handle` because of `error`.
+    fn detach_with(&mut self, channel: u16, handle: u32, error: Error) {
+        let Some(session) = self.sessions.get_mut(&channel) else {
+            return;
+        };
+        let Some(state) = session.remove_link(handle) else {
+            return;
+        };
+        session.detached.insert(handle);
+        if state.node == Node::Service {
+            self.handler.detach(&state.link);
+        }
+        let detach = Detach {
+            handle: Handle(handle),
+            closed: true,
+            error: Some(error),
+        };
+        send(
+            &mut self.output,
+            channel,
+            &Performative::Detach(detach),
+            &[],
+        );
+    }
+
+    fn end(&mut self, channel: u16) {
+        let session = self
+            .sessions
+            .remove(&channel)
+            .expect("the caller checked the channel");
+        self.detach_links(session);
+        send(
+            &mut self.output,
+            channel,
+            &Performative::End(End { error: None }),
+            &[],
+        );
+    }
+
+    /// Ends the session on `channel`, whose client sent a frame for a link on `handle`, which has
+    /// none.
+    fn end_without_link(&mut self, channel: u16, handle: u32) {
+        let description = format!("The handle {handle} has no link.");
+        let error = Error::new(SessionError::UnattachedHandle, Some(description), None);
+        let session = self
+            .sessions
+            .remove(&channel)
+            .expect("the caller checked the channel");
+        self.detach_links(session);
+        self.ended.insert(channel);
+        let end = End { error: Some(error) };
+        send(&mut self.output, channel, &Performative::End(end), &[]);
+    }
+
+    /// Sends what each link that sends to the client has credit for, and the client's window has
+    /// room for: the `$cbs` replies, and the deliveries that the handler has.
+    pub(crate) fn pump(&mut self) {
+        if self.phase != Phase::Opened {
+            return;
+        }
+        for (channel, session) in &mut self.sessions {
+            session.send_waiting(&mut self.output);
+            let handles: Vec<u32> = session.links.keys().copied().collect();
+            for handle in handles {
+                let state = session.links.get_mut(&handle).expect("the link is there");
+                if state.link.direction != Direction::ToClient {
+                    continue;
+                }
+                // Each delivery takes at least one frame, so asking for no more than the window has
+                // room for keeps the rest with the service, where another client can get them.
+                let room = if session.waiting.is_empty() {
+                    state.credit.min(session.window)
+                } else {
+                    0
+                };
+                let credit = state.credit;
+                let mut deliveries = Vec::new();
+                if state.node == Node::CbsReplies {
+                    let count = state.replies.len().min(room as usize);
+                    let sent = state.delivery_count;
+                    for (index, reply) in (0_u32..).zip(state.replies.drain(..count)) {
+                        let tag = sent.wrapping_add(index);
+                        deliveries.push(Delivery::new(tag.to_be_bytes().to_vec(), reply));
+                    }
+                } else if room > 0 {
+                    deliveries = self.handler.fetch(&state.link, room);
+                    deliveries.truncate(room as usize);
+                }
+                // More may wait only when the window allowed less than the credit, and all that it
+                // allowed is used. A window of 0 can't tell, so a drain then waits for the window.
+                let limited = room < credit && deliveries.len() == room as usize;
+                let settled = state.node == Node::CbsReplies || state.link.settled_on_send;
+                for delivery in deliveries {
+                    let id = session.next_delivery_id;
+                    session.next_delivery_id = id.wrapping_add(1);
+                    state.delivery_count = state.delivery_count.wrapping_add(1);
+                    state.credit -= 1;
+                    let payload = delivery
+                        .message
+                        .encode()
+                        .expect("message annotations always encode");
+                    let transfer = Transfer {
+                        handle: Handle(handle),
+                        delivery_id: Some(id),
+                        delivery_tag: Some(Binary::from(delivery.tag.clone())),
+                        message_format: Some(0),
+                        settled: Some(settled),
+                        more: false,
+                        rcv_settle_mode: None,
+                        state: None,
+                        resume: false,
+                        aborted: false,
+                        batchable: false,
+                    };
+                    session.waiting.extend(
+                        transfer_frames(self.remote_max_frame_size, *channel, transfer, &payload)
+                            .into_iter()
+                            .map(|frame| (handle, frame)),
+                    );
+                    if !settled {
+                        let unsettled = (state.link.clone(), delivery.tag);
+                        session.unsettled.insert(id, unsettled);
+                    }
+                }
+                session.send_waiting(&mut self.output);
+                let state = session.links.get_mut(&handle).expect("the link is there");
+                if state.drain && !limited && session.waiting.is_empty() {
+                    state.delivery_count = state.delivery_count.wrapping_add(state.credit);
+                    state.credit = 0;
+                    let state = &session.links[&handle];
+                    send(
+                        &mut self.output,
+                        *channel,
+                        &link_flow(session, state, false),
+                        &[],
+                    );
+                    if let Some(state) = session.links.get_mut(&handle) {
+                        state.drain = false;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The frames of one delivery, as many as the client's maximum frame size needs.
+fn transfer_frames(
+    max_frame_size: u32,
+    channel: u16,
+    transfer: Transfer,
+    payload: &[u8],
+) -> Vec<Vec<u8>> {
+    let room = max_frame_size as usize - 8;
+    let last = encode_transfer(&transfer);
+    let more = encode_transfer(&Transfer {
+        more: true,
+        ..transfer
+    });
+    let mut frames = Vec::new();
+    let mut rest = payload;
+    while last.len() + rest.len() > room {
+        let (now, later) = rest.split_at(room - more.len());
+        frames.push(frame::encode(
+            Kind::Amqp,
+            channel,
+            &[more.as_slice(), now].concat(),
+        ));
+        rest = later;
+    }
+    frames.push(frame::encode(
+        Kind::Amqp,
+        channel,
+        &[last.as_slice(), rest].concat(),
+    ));
+    frames
+}
