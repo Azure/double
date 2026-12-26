@@ -24,7 +24,9 @@ use serde_json::Value;
 /// [service page](../../docs/services/arm/README.md) lists them. A test checks each pair against
 /// that page.
 const SERVED: &[(&str, &str)] = &[
+    ("Microsoft.Resources/resourceGroups", "2025-04-01"),
     ("Microsoft.Resources/resourceGroups", "2024-11-01"),
+    ("Microsoft.Resources/resourceGroups", "2022-09-01"),
     ("Microsoft.KeyVault/vaults", "2026-05-15"),
 ];
 
@@ -182,7 +184,9 @@ mod tests {
     #[test]
     fn served_types_at_served_versions_and_deployments_pass() {
         let declared = pairs(&[
+            ("Microsoft.Resources/resourceGroups", "2025-04-01"),
             ("Microsoft.Resources/resourceGroups", "2024-11-01"),
+            ("Microsoft.Resources/resourceGroups", "2022-09-01"),
             (DEPLOYMENT, "2025-04-01"),
             ("microsoft.keyvault/vaults", "2026-05-15"),
         ]);
