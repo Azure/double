@@ -453,6 +453,26 @@ const TESTS: &[harness::Test] = &[
         late::earlier_contract_checks_cited_files_without_a_package_record,
     ),
     (
+        "unfinished_package_run_is_not_a_failed_build",
+        late::unfinished_package_run_is_not_a_failed_build,
+    ),
+    (
+        "package_record_of_another_image_is_unfinished",
+        late::package_record_of_another_image_is_unfinished,
+    ),
+    (
+        "finished_evaluation_keeps_its_failures",
+        late::finished_evaluation_keeps_its_failures,
+    ),
+    (
+        "earlier_contract_judges_an_unfinished_evaluation",
+        late::earlier_contract_judges_an_unfinished_evaluation,
+    ),
+    (
+        "a_run_pinned_to_38_keeps_its_evaluation_verdict",
+        late::a_run_pinned_to_38_keeps_its_evaluation_verdict,
+    ),
+    (
         "acceptance_accepts_the_evaluated_image",
         late::acceptance_accepts_the_evaluated_image,
     ),
@@ -1266,6 +1286,22 @@ const TESTS: &[harness::Test] = &[
     (
         "pinned_run_gets_its_contract_instructions",
         walk::pinned_run_gets_its_contract_instructions,
+    ),
+    (
+        "unfinished_evaluation_asks_the_evaluation_again",
+        walk::unfinished_evaluation_asks_the_evaluation_again,
+    ),
+    (
+        "app_configuration_evaluation_resumes_on_its_build",
+        walk::app_configuration_evaluation_resumes_on_its_build,
+    ),
+    (
+        "finished_evaluation_with_a_defect_returns_to_the_build",
+        walk::finished_evaluation_with_a_defect_returns_to_the_build,
+    ),
+    (
+        "pinned_run_returns_an_unfinished_evaluation_to_the_build",
+        walk::pinned_run_returns_an_unfinished_evaluation_to_the_build,
     ),
     (
         "both_outcome_builds_the_double_after_the_emulator",

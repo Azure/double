@@ -282,7 +282,8 @@ pub(crate) fn judge(expected: &str, actual: &str) -> ExitCode {
 
 /// A check program, run as `listed listed <expected> <actual>`: exits 0 when the file `expected`,
 /// read from the working directory, has the same bytes as `actual`, 3 when `actual` holds an
-/// empty `items` list, as a check that finds only a list missing, and 1 otherwise.
+/// empty `items` list, as a check that finds only a list missing, 4 when `actual` sets
+/// `unfinished`, as a check that finds the step's own work didn't finish, and 1 otherwise.
 pub(crate) fn listed(expected: &str, actual: &str) -> ExitCode {
     let output = fs::read(actual).unwrap();
     if fs::read(expected).unwrap() == output {
@@ -292,6 +293,10 @@ pub(crate) fn listed(expected: &str, actual: &str) -> ExitCode {
     if value["items"].as_array().is_some_and(Vec::is_empty) {
         println!("`{actual}` lists no items");
         return ExitCode::from(3);
+    }
+    if value["unfinished"] == true {
+        println!("`{actual}` reports work that didn't finish");
+        return ExitCode::from(4);
     }
     println!("`{actual}` differs from `{expected}`");
     ExitCode::FAILURE

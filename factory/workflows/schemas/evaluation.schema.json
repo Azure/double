@@ -13,7 +13,7 @@
       "properties": {
         "command": { "$ref": "common.schema.json#/$defs/text" },
         "record": {
-          "description": "The log this evaluation's own package command wrote, a file under the run's folder.",
+          "description": "The record this evaluation's own package command left, a file under the run's folder. From contract 43 it is the JSON written when the command exited, with its exit status as `exit` and the digest of the image it built as `image`; a record without `exit` says the package run didn't finish.",
           "$ref": "common.schema.json#/$defs/artifact"
         },
         "result": { "enum": ["passed", "failed"] },

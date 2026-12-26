@@ -280,7 +280,7 @@ impl Run {
             }
             if let Some(pending) = self.record.pending.clone() {
                 if let Some(kept) = pending.checking.clone() {
-                    self.finish(&pending, Some(kept.output), kept.spent, None)?;
+                    self.finish(&pending, Some(kept.output), kept.spent, None, false)?;
                     continue;
                 }
                 let step = self.step(&pending.step)?;
@@ -620,7 +620,7 @@ impl Run {
         let (stdout, failure) = outcome(&argv, self.spawn(&argv, None, limit(step)?));
         let output = self.retain_output(pending, &stdout)?;
         let failure = failure.map(|detail| (argv, detail));
-        self.finish(pending, Some(output), pending.reserved, failure)
+        self.finish(pending, Some(output), pending.reserved, failure, false)
     }
 
     /// The step's next result number. It numbers the step's next dispatch directory and is the

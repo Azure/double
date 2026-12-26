@@ -13,7 +13,7 @@
 //!   described under contract 10. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 38` to every step, and the version-update
+//!   The service-build workflow passes `--contract 43` to every step, and the version-update
 //!   workflow `--contract 22`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -82,6 +82,15 @@
 //!   runner asks the build once for the list that describes its committed work instead of
 //!   counting a failed attempt. A run that started under an earlier contract exits 1 for that
 //!   output.
+//!
+//!   From contract 43, the check-and-repair output's `package.record` is the JSON record its
+//!   own package run wrote when it exited, `{"exit": STATUS, "image": DIGEST}`. An evaluation
+//!   whose record is missing, older than the attempt, not that JSON, without an integer `exit`,
+//!   or with exit 0 and an image other than `package.image` didn't finish: the check reports
+//!   `evaluation-unfinished` and exits 4, and judges none of the package and scenario results,
+//!   so the runner asks the evaluation again instead of sending the build back. A finished
+//!   record with a non-zero `exit` fails `package-failed`. A run that started under an earlier
+//!   contract judges every result and exits 1.
 //!
 //!   From contract 9, a step that routes back accepts a question result: the output
 //!   `copilot-dispatch` writes when the agent's reply ends by asking the operator a question,
@@ -360,15 +369,17 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 /// check holds the official result's cases, reference answers, and exact numbers.
 pub(crate) const ROUTING: u8 = 22;
 
-/// The newest step contract this check knows, [`credentials::FROM`]. Contract 19 adds
+/// The newest step contract this check knows, [`late::UNFINISHED_FROM`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
 /// the evaluation to name the record of its own package run, contract 27 has the build-the-fake
 /// check build the package and run its tests itself, contract 28 routes a scope client that
-/// sends no requests from discovery back to scope, and contract 38 fails a build that reads
-/// the process environment or holds a credential constant.
-const CURRENT: u8 = credentials::FROM;
+/// sends no requests from discovery back to scope, contract 38 fails a build that reads the
+/// process environment or holds a credential constant, and contract 43,
+/// [`late::UNFINISHED_FROM`], reports an evaluation whose package run didn't finish as
+/// unfinished rather than as failures.
+const CURRENT: u8 = late::UNFINISHED_FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -1221,15 +1232,21 @@ fn register_service(scope: &Path, crates: &Path) -> Result<ExitCode, String> {
 
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status:
 /// 3 when a `scenarios-unlisted` defect says that only the list describing committed work is
-/// missing, otherwise 1.
+/// missing, 4 when an `evaluation-unfinished` defect says the evaluation's own package run didn't
+/// finish, otherwise 1.
 fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
     if defects.is_empty() {
         let _ = writeln!(io::stdout().lock(), "{passed}");
         return ExitCode::SUCCESS;
     }
-    let unlisted = defects
-        .iter()
-        .any(|found| found.code == "scenarios-unlisted");
+    let found = |code: &str| defects.iter().any(|defect| defect.code == code);
+    let status = if found("scenarios-unlisted") {
+        ExitCode::from(3)
+    } else if found("evaluation-unfinished") {
+        ExitCode::from(4)
+    } else {
+        ExitCode::FAILURE
+    };
     let mut stderr = io::stderr().lock();
     for found in defects.into_iter().collect::<BTreeSet<_>>() {
         // Indenting the later lines of a detail keeps them with their finding when the factory
@@ -1237,11 +1254,7 @@ fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
         let detail = found.detail.replace('\n', "\n  ");
         let _ = writeln!(stderr, "{step}: {}: {detail}", found.code);
     }
-    if unlisted {
-        ExitCode::from(3)
-    } else {
-        ExitCode::FAILURE
-    }
+    status
 }
 
 fn main() -> ExitCode {

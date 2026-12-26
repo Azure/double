@@ -244,7 +244,10 @@ fn move_client_runs(value: &mut Value, run: &str) {
 }
 
 /// The evaluating agent's and the client test's part: writes, under the order's run, each file
-/// the scripted evaluation or client test cites, and cites it there.
+/// the scripted evaluation or client test cites, and cites it there. The evaluation's package
+/// record is that of a run that exited 0 and built the evaluation's image, unless the scripted
+/// output's `stand_in_record` gives the record's text, or the JSON it holds, or is `null` for a run
+/// that left no record; the key is removed.
 fn retain_evidence(order: &Value, output: &mut Value) {
     let (Some(output_path), Some(run)) = (order["output"].as_str(), order["run"].as_str()) else {
         return;
@@ -270,21 +273,29 @@ fn retain_evidence(order: &Value, output: &mut Value) {
     if step != "check-and-repair" || !output.is_object() {
         return;
     }
-    let write = |cited: &mut Value| {
+    let write = |cited: &mut Value, text: Option<String>| {
         if let Some(path) = cited.as_str() {
             let path = path.replacen("runs/check/", &run, 1);
-            let file = state.join(&path);
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, "{}").unwrap();
+            if let Some(text) = text {
+                let file = state.join(&path);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, text).unwrap();
+            }
             *cited = Value::String(path);
         }
     };
     if let Some(scenarios) = output["scenarios"].as_array_mut() {
         for entry in scenarios {
-            write(&mut entry["artifact"]);
+            write(&mut entry["artifact"], Some("{}".to_owned()));
         }
     }
-    write(&mut output["package"]["record"]);
+    let gate = match output.as_object_mut().unwrap().remove("stand_in_record") {
+        None => Some(json!({ "exit": 0, "image": output["package"]["image"] }).to_string()),
+        Some(Value::Null) => None,
+        Some(Value::String(text)) => Some(text),
+        Some(record) => Some(record.to_string()),
+    };
+    write(&mut output["package"]["record"], gate);
 }
 
 pub(crate) fn dispatch(script: &str, order: &str, follows_list: bool) -> ExitCode {

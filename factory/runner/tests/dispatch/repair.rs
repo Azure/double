@@ -934,3 +934,169 @@ pub(crate) fn interrupted_answer_is_not_asked_again() {
         [true, false, false]
     );
 }
+
+/// A build step and an evaluation step whose check exits 4 when the output sets `unfinished`.
+/// The evaluation opts in to retrying itself for unfinished work and has two attempts; its
+/// other failures send the work back to build.
+const EVALUATED: &str = r#"
+name: flow
+inputs: [scope]
+required_checks: [scenarios]
+start: build
+steps:
+  - id: build
+    kind: agent
+    agent: Rowan
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, diff, --no-index, --quiet, build.json, "{output}"]
+    transitions: { success: evaluate, failure: build }
+    limits: { attempts: 3, minutes: 5, spending: 5 }
+    after_interruption: { mode: rerun }
+  - id: evaluate
+    kind: agent
+    agent: Ellis
+    inputs: [build]
+    retry_unfinished: true
+    output_schema: result.schema.json
+    validation: [listed, listed, review.json, "{output}"]
+    checks: [scenarios]
+    transitions: { success: complete, failure: build }
+    limits: { attempts: 2, minutes: 5, spending: 5 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// An evaluation output whose own work didn't finish.
+const UNFINISHED: &str = "{\"unfinished\": true}\n";
+
+/// A scratch run of `workflow`, set up as `listed_in` sets one up, with the evaluation's
+/// expected output.
+fn evaluated_in(test: &str, workflow: &str) -> Scratch {
+    let scratch = listed_in(test, workflow);
+    fs::write(scratch.work.join("review.json"), REVIEW).unwrap();
+    scratch
+}
+
+/// An evaluation whose check exits 4 for unfinished work is dispatched again as its own step,
+/// not sent back to build, and the repair names the unfinished status.
+pub(crate) fn unfinished_evaluation_retries_its_own_step() {
+    let scratch = evaluated_in("unfinished", EVALUATED);
+    scratch.answers(&json!({
+        "build": [{ "output": BUILD, "spent": 1 }, { "output": BUILD, "spent": 1 }],
+        "evaluate": [
+            { "output": UNFINISHED, "spent": 1 },
+            { "output": REVIEW, "spent": 1 },
+        ],
+    }));
+    let out = scratch.start("unfinished", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["build", "evaluate", "evaluate"]
+    );
+    let repairs = &scratch.dispatches()[2]["repairs"];
+    assert!(
+        repairs[0]["actual"]
+            .as_str()
+            .unwrap()
+            .contains("exited with status 4"),
+        "{repairs}"
+    );
+}
+
+/// Retrying unfinished work counts against the evaluation's own attempts: when every attempt
+/// is unfinished, the run blocks on the evaluation's limit without going back to build.
+pub(crate) fn unfinished_retries_count_against_the_steps_attempts() {
+    let scratch = evaluated_in("unfinished-limit", EVALUATED);
+    let unfinished = json!({ "output": UNFINISHED, "spent": 1 });
+    scratch.answers(&json!({
+        "build": [{ "output": BUILD, "spent": 1 }, { "output": BUILD, "spent": 1 }],
+        "evaluate": [unfinished, unfinished, { "output": REVIEW, "spent": 1 }],
+    }));
+    let out = scratch.start("unfinished-limit", "20");
+    let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{shown}");
+    let last: Value = serde_json::from_str(text(&out.stdout).lines().last().unwrap()).unwrap();
+    assert_eq!(
+        (&last["blocked"]["step"], &last["blocked"]["cause"]),
+        (&json!("evaluate"), &json!("attempts")),
+        "{shown}"
+    );
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["build", "evaluate", "evaluate"]
+    );
+}
+
+/// Without `retry_unfinished`, status 4 is an ordinary failure that takes the failure
+/// transition back to build.
+pub(crate) fn status_four_without_opting_in_takes_the_failure_transition() {
+    let workflow = EVALUATED.replace("    retry_unfinished: true\n", "");
+    assert_ne!(workflow, EVALUATED);
+    let scratch = evaluated_in("unfinished-not-opted-in", &workflow);
+    scratch.answers(&json!({
+        "build": [{ "output": BUILD, "spent": 1 }, { "output": BUILD, "spent": 1 }],
+        "evaluate": [
+            { "output": UNFINISHED, "spent": 1 },
+            { "output": REVIEW, "spent": 1 },
+        ],
+    }));
+    let out = scratch.start("unfinished-not-opted-in", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["build", "evaluate", "build", "evaluate"]
+    );
+}
+
+/// An evaluation answer that waits two seconds for a shared slot and then works past the
+/// evaluation's limit, which the tests shorten to five seconds, so the runner stops it with no
+/// output and no exit status.
+fn stopped_at_its_limit() -> Value {
+    json!({ "slot": [2000], "work": 30000, "output": REVIEW, "spent": 1 })
+}
+
+/// An evaluation that the runner stops at its time limit, while its package run still waits,
+/// didn't finish either: a step with `retry_unfinished` is dispatched again as its own step,
+/// counted against its own attempts, and the repair says why the attempt stopped.
+pub(crate) fn evaluation_stopped_at_its_limit_retries_its_own_step() {
+    let scratch = evaluated_in("stopped-at-limit", EVALUATED);
+    scratch.minute("1");
+    scratch.answers(&json!({
+        "build": [{ "output": BUILD, "spent": 1 }, { "output": BUILD, "spent": 1 }],
+        "evaluate": [stopped_at_its_limit(), { "output": REVIEW, "spent": 1 }],
+    }));
+    let out = scratch.start("stopped-at-limit", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["build", "evaluate", "evaluate"]
+    );
+    let repairs = &scratch.dispatches()[2]["repairs"];
+    assert!(
+        repairs[0]["actual"]
+            .as_str()
+            .unwrap()
+            .contains("5 minute limit"),
+        "{repairs}"
+    );
+}
+
+/// Without `retry_unfinished`, an evaluation stopped at its time limit takes the failure
+/// transition back to build, as any failed attempt does.
+pub(crate) fn evaluation_stopped_at_its_limit_without_opting_in_returns_to_build() {
+    let workflow = EVALUATED.replace("    retry_unfinished: true\n", "");
+    assert_ne!(workflow, EVALUATED);
+    let scratch = evaluated_in("stopped-not-opted-in", &workflow);
+    scratch.minute("1");
+    scratch.answers(&json!({
+        "build": [{ "output": BUILD, "spent": 1 }, { "output": BUILD, "spent": 1 }],
+        "evaluate": [stopped_at_its_limit(), { "output": REVIEW, "spent": 1 }],
+    }));
+    let out = scratch.start("stopped-not-opted-in", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["build", "evaluate", "build", "evaluate"]
+    );
+}

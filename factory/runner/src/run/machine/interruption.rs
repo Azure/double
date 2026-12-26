@@ -62,7 +62,7 @@ impl Run {
         match verified {
             Some(Some((true, stdout))) => {
                 let output = self.retain_output(&pending, &stdout)?;
-                return self.finish(&pending, Some(output), charge, None);
+                return self.finish(&pending, Some(output), charge, None, false);
             }
             Some(None) => {
                 self.record.budget.settle(pending.reserved, charge);

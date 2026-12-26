@@ -320,6 +320,26 @@ const TESTS: &[harness::Test] = &[
         repair::second_missing_list_fails_the_attempt,
     ),
     (
+        "unfinished_evaluation_retries_its_own_step",
+        repair::unfinished_evaluation_retries_its_own_step,
+    ),
+    (
+        "unfinished_retries_count_against_the_steps_attempts",
+        repair::unfinished_retries_count_against_the_steps_attempts,
+    ),
+    (
+        "status_four_without_opting_in_takes_the_failure_transition",
+        repair::status_four_without_opting_in_takes_the_failure_transition,
+    ),
+    (
+        "evaluation_stopped_at_its_limit_retries_its_own_step",
+        repair::evaluation_stopped_at_its_limit_retries_its_own_step,
+    ),
+    (
+        "evaluation_stopped_at_its_limit_without_opting_in_returns_to_build",
+        repair::evaluation_stopped_at_its_limit_without_opting_in_returns_to_build,
+    ),
+    (
         "resumed_attempt_on_earlier_commits_is_asked_again",
         repair::resumed_attempt_on_earlier_commits_is_asked_again,
     ),

@@ -8,8 +8,8 @@ use crate::{
     questions::{DECLINED, asked, declined_question},
     rerun::prior,
     support::{
-        CONTRACT, Tree, WORKFLOW, authorized, both_scope, checked, fixture, official_scope, repo,
-        scenario,
+        CONTRACT, PREVIOUS, Tree, WORKFLOW, authorized, both_scope, checked, fixture,
+        official_scope, repo, scenario,
     },
 };
 use serde_json::{Map, Value, json};
@@ -2383,4 +2383,130 @@ pub(crate) fn both_outcome_keeps_a_partial_emulator() {
         handed.iter().any(|entry| entry["item"] == unserved),
         "{given}"
     );
+}
+
+/// The steps before the evaluation in a walk of the default outcome.
+const TO_BUILD: [&str; 5] = [
+    "select-scope",
+    "discover-behavior",
+    "write-and-validate-scenarios",
+    "build-protocol-crates",
+    "build-the-fake",
+];
+
+/// The fixture evaluation as an attempt reports it when its package run never finished, as the
+/// App Configuration run's did: the package failed and every scenario is `error`, with
+/// `record` as the stand-in's package record, `null` for none.
+fn unrun_evaluation(record: Value) -> Value {
+    let mut evaluation = fixture("check-and-repair");
+    evaluation["package"]["result"] = json!("failed");
+    for entry in evaluation["scenarios"].as_array_mut().unwrap() {
+        entry["result"] = json!("error");
+    }
+    evaluation["stand_in_record"] = record;
+    evaluation
+}
+
+/// The steps a walk of the default outcome takes, with `evaluations` attempts of the
+/// evaluation, each after one build, and the build taken `builds` times.
+fn walked(builds: usize, evaluations: usize) -> Vec<&'static str> {
+    let mut steps = TO_BUILD.to_vec();
+    for build in 0..builds {
+        if build > 0 {
+            steps.push("build-the-fake");
+        }
+        steps.push("check-and-repair");
+    }
+    let retries = evaluations.saturating_sub(builds);
+    steps.extend(std::iter::repeat_n("check-and-repair", retries));
+    steps.extend(["write-service-docs", "publish-results"]);
+    steps
+}
+
+/// An evaluation whose package run was still waiting for an engine slot, and one whose package
+/// run was stopped before it exited, each ask the evaluation again on the same build instead of
+/// sending the run back to build-the-fake, and the evaluation that finishes completes the run.
+/// The evaluation's prompt tells the agent to wait for its package run.
+pub(crate) fn unfinished_evaluation_asks_the_evaluation_again() {
+    let queued = unrun_evaluation(Value::Null);
+    let abandoned = unrun_evaluation(json!({
+        "command": "cargo test --locked -p resource-groups",
+        "started": "2026-12-20T14:12:03Z"
+    }));
+    let answers = [(
+        "check-and-repair",
+        vec![queued, abandoned, fixture("check-and-repair")],
+    )];
+    let walk = Walk::new("walk-unfinished", &fixture("references"), &answers);
+    let out = checked(&walk.run("rg-unfinished"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    assert_eq!(walk.steps(), walked(1, 3));
+    let prompt = rendered(&walk, "check-and-repair");
+    for told in [
+        "an hour or more for an engine slot",
+        "`FACTORY_RUNNER_WAITS`",
+        "Never end your turn or return your output while the package command is waiting",
+        "leave `exit` out of `package.record`",
+    ] {
+        assert!(prompt.contains(told), "`{told}` isn't in:\n{prompt}");
+    }
+}
+
+/// The App Configuration run's build passed its check, and its evaluation ended while the
+/// package run still waited for an engine slot: it cited the waiting gate's log as its record,
+/// reported the package failed with the build's image, and every scenario as `error`. A run in
+/// that state takes the evaluation next, on the build it has, not build-the-fake.
+pub(crate) fn app_configuration_evaluation_resumes_on_its_build() {
+    let mut waiting = unrun_evaluation(json!("14:31:46Z waiting: position 3 of 13\n"));
+    waiting["package"]["image"] = json!(format!("sha256:{}", "7".repeat(64)));
+    let answers = [(
+        "check-and-repair",
+        vec![waiting, fixture("check-and-repair")],
+    )];
+    let walk = Walk::new("walk-app-configuration", &fixture("references"), &answers);
+    let out = checked(&walk.run("ac-3"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    assert_eq!(walk.steps(), walked(1, 2));
+}
+
+/// An evaluation whose package run finished and found a scenario failing still sends the run
+/// back to build-the-fake.
+pub(crate) fn finished_evaluation_with_a_defect_returns_to_the_build() {
+    let mut failed = fixture("check-and-repair");
+    scenario(&mut failed, "rg-delete")["result"] = json!("failed");
+    let answers = [(
+        "check-and-repair",
+        vec![failed, fixture("check-and-repair")],
+    )];
+    let walk = Walk::new("walk-evaluated-defect", &fixture("references"), &answers);
+    let out = checked(&walk.run("rg-defect"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    assert_eq!(walk.steps(), walked(2, 2));
+}
+
+/// A run pinned to the contract before unfinished evaluations are told apart keeps its route:
+/// an evaluation whose package run left no record goes back to build-the-fake, and its prompt
+/// has none of the newer contract's instructions about waiting for the package run.
+pub(crate) fn pinned_run_returns_an_unfinished_evaluation_to_the_build() {
+    let answers = [(
+        "check-and-repair",
+        vec![unrun_evaluation(Value::Null), fixture("check-and-repair")],
+    )];
+    let walk = Walk::new("walk-unfinished-pinned", &fixture("references"), &answers);
+    let workflow = walk.tree.work().join(WORKFLOW);
+    let current = fs::read_to_string(&workflow).unwrap();
+    let pinned = current.replace(
+        &format!("--contract, \"{CONTRACT}\""),
+        &format!("--contract, \"{PREVIOUS}\""),
+    );
+    if pinned != current {
+        fs::write(&workflow, &pinned).unwrap();
+        walk.start_builds_at(&commit_all(&walk.tree.work(), "Pin the earlier contract"));
+    }
+    let out = checked(&walk.run("rg-pinned-unfinished"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    assert_eq!(walk.steps(), walked(2, 2));
+    let prompt = rendered(&walk, "check-and-repair");
+    assert!(!prompt.contains("engine slot"), "{prompt}");
+    assert!(!prompt.contains("{contract"), "{prompt}");
 }

@@ -46,7 +46,7 @@ const DOCS: &str = "factory/fixtures/prompts/service-build/docs";
 pub(crate) const ROUTING: &str = "22";
 
 /// The step contract the production workflow passes, as `--contract` takes it.
-pub(crate) const CONTRACT: &str = "38";
+pub(crate) const CONTRACT: &str = "43";
 
 /// The step contract from which discovery asks scope about a dependency library in scope that
 /// sends no requests, and scope may drop it.
@@ -54,6 +54,9 @@ pub(crate) const CLIENT_ROUTE: &str = "28";
 
 /// The last step contract before [`CLIENT_ROUTE`], whose runs keep the verdicts they had.
 pub(crate) const BEFORE_CLIENT_ROUTE: &str = "27";
+
+/// The contract before the one that tells an evaluation that didn't run from a failing build.
+pub(crate) const PREVIOUS: &str = "28";
 
 /// The workflow file, relative to the copy's root, as the production workflow names it.
 pub(crate) const WORKFLOW: &str = "factory/workflows/service-build.yaml";
@@ -147,6 +150,17 @@ impl Checked {
     /// Asserts the check failed with a defect line that starts with `prefix`.
     pub(crate) fn names(&self, prefix: &str) {
         assert_eq!(self.code, Some(1), "expected defects: {}", self.stderr);
+        assert!(
+            self.stderr.lines().any(|line| line.starts_with(prefix)),
+            "no defect starting `{prefix}` in:\n{}",
+            self.stderr
+        );
+    }
+
+    /// Asserts the check found the evaluation unfinished, exiting 4, with a defect line that
+    /// starts with `prefix`.
+    pub(crate) fn unfinished(&self, prefix: &str) {
+        assert_eq!(self.code, Some(4), "expected unfinished: {}", self.stderr);
         assert!(
             self.stderr.lines().any(|line| line.starts_with(prefix)),
             "no defect starting `{prefix}` in:\n{}",

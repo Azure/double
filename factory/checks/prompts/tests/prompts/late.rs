@@ -1,5 +1,5 @@
 //! Build, evaluation, acceptance, and published outputs: what the last four steps must show.
-use crate::support::{CONTRACT, Checked, Tree, fixture, scenario};
+use crate::support::{CONTRACT, Checked, PREVIOUS, Tree, fixture, scenario};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -47,18 +47,38 @@ fn pending() -> Value {
     json!({ "pending": { "step": "check-and-repair", "prompt": PROMPT }, "results": [] })
 }
 
-/// The fixture evaluation citing this run's files, each last modified at `seconds`.
+/// The fixture evaluation citing this run's files, each last modified at `seconds`, with the
+/// record of a package run that exited 0 and built the image the evaluation reports.
 fn evaluated(tree: &Tree, seconds: u64) -> Value {
+    let evaluation = fixture("check-and-repair");
+    let gate = json!({ "exit": 0, "image": evaluation["package"]["image"] });
+    evaluated_with(tree, seconds, Some(&gate.to_string()))
+}
+
+/// The fixture evaluation as [`evaluated`] writes it, with `gate` as the text of its package
+/// record, or with no record file written when `gate` is `None`.
+fn evaluated_with(tree: &Tree, seconds: u64, gate: Option<&str>) -> Value {
     let mut evaluation = fixture("check-and-repair");
     for entry in evaluation["scenarios"].as_array_mut().unwrap() {
         let cited = format!("{EVIDENCE}/{}.json", entry["id"].as_str().unwrap());
         retain(tree, &cited, "{}", seconds);
         entry["artifact"] = json!(cited);
     }
-    let log = format!("{EVIDENCE}/package.log");
-    retain(tree, &log, "built", seconds);
-    evaluation["package"]["record"] = json!(log);
+    let record = format!("{EVIDENCE}/package.json");
+    if let Some(gate) = gate {
+        retain(tree, &record, gate, seconds);
+    }
+    evaluation["package"]["record"] = json!(record);
     evaluation
+}
+
+/// The evaluation an attempt reports when its package run never finished, as the App
+/// Configuration run's did: the package failed and every scenario is `error`.
+fn reported_unrun(evaluation: &mut Value) {
+    evaluation["package"]["result"] = json!("failed");
+    for entry in evaluation["scenarios"].as_array_mut().unwrap() {
+        entry["result"] = json!("error");
+    }
 }
 
 /// An agent that ran nothing still reports passes and cites evaluation files it never wrote,
@@ -68,11 +88,11 @@ pub(crate) fn hollow_evaluation_is_named() {
     let mut hollow = fixture("check-and-repair");
     hollow["package"].as_object_mut().unwrap().remove("record");
     let refused = check_in_run(&tree, &hollow, &pending());
-    refused.names(
+    refused.unfinished(
         "check-and-repair: evaluation-file-missing: rg-create-or-update: \
          runs/check/evaluation/rg-create-or-update.json",
     );
-    refused.names("check-and-repair: package-record-missing: ");
+    refused.unfinished("check-and-repair: package-record-missing: ");
 
     // A file another run wrote is not this run's evaluation.
     let mut borrowed = evaluated(&tree, DURING);
@@ -89,11 +109,11 @@ pub(crate) fn evaluation_from_before_the_attempt_is_named() {
     let tree = Tree::new("earlier");
     let stale = evaluated(&tree, BEFORE);
     let refused = check_in_run(&tree, &stale, &pending());
-    refused.names(&format!(
+    refused.unfinished(&format!(
         "check-and-repair: evaluation-file-stale: rg-delete: {EVIDENCE}/rg-delete.json"
     ));
-    refused.names(&format!(
-        "check-and-repair: package-record-stale: {EVIDENCE}/package.log"
+    refused.unfinished(&format!(
+        "check-and-repair: package-record-stale: {EVIDENCE}/package.json"
     ));
 }
 
@@ -114,7 +134,7 @@ fn recorded() -> Value {
 pub(crate) fn recorded_evaluation_from_before_its_attempt_is_named() {
     let tree = Tree::new("recorded-stale");
     let stale = evaluated(&tree, BEFORE);
-    check_in_run(&tree, &stale, &recorded()).names(&format!(
+    check_in_run(&tree, &stale, &recorded()).unfinished(&format!(
         "check-and-repair: evaluation-file-stale: rg-delete: {EVIDENCE}/rg-delete.json"
     ));
 }
@@ -128,6 +148,110 @@ pub(crate) fn recorded_evaluation_is_not_held_to_a_later_attempt() {
     let mut record = recorded();
     record["pending"] = json!({ "step": "check-and-repair", "prompt": later });
     check_in_run(&tree, &evaluation, &record).passes("check-and-repair");
+}
+
+/// A package run that hasn't finished leaves no record of its exit: one still waiting for an
+/// engine slot wrote nothing, one stopped before it exited left a record without `exit`, and
+/// the App Configuration run's waiting gate left only its queue log. Each is an evaluation that
+/// didn't run, not a failing build: the check exits 4 and names it, and reports none of the
+/// scenario or package results the attempt wrote.
+pub(crate) fn unfinished_package_run_is_not_a_failed_build() {
+    let tree = Tree::new("unfinished");
+    let started = json!({ "command": "cargo test --locked", "started": "2026-12-20T14:12:03Z" });
+    for (gate, also) in [
+        (None, "package-record-missing"),
+        (Some(started.to_string()), "evaluation-unfinished"),
+        (
+            Some("14:31:46Z waiting: position 3 of 13\n".to_owned()),
+            "evaluation-unfinished",
+        ),
+    ] {
+        let mut evaluation = evaluated_with(&tree, DURING, gate.as_deref());
+        reported_unrun(&mut evaluation);
+        let refused = check_in_run(&tree, &evaluation, &pending());
+        refused.unfinished("check-and-repair: evaluation-unfinished: ");
+        refused.unfinished(&format!("check-and-repair: {also}: "));
+        for judged in ["package-failed", "scenario-failed", "scenario-unevaluated"] {
+            assert!(
+                !refused.stderr.contains(judged),
+                "an unrun evaluation is judged:\n{}",
+                refused.stderr
+            );
+        }
+    }
+}
+
+/// A record that says the package run exited 0 but built another image, such as the build's,
+/// isn't this evaluation's run of the image it reports.
+pub(crate) fn package_record_of_another_image_is_unfinished() {
+    let tree = Tree::new("other-image");
+    let other = format!("sha256:{}", "0".repeat(64));
+    let gate = json!({ "exit": 0, "image": other });
+    let evaluation = evaluated_with(&tree, DURING, Some(&gate.to_string()));
+    check_in_run(&tree, &evaluation, &pending())
+        .unfinished("check-and-repair: evaluation-unfinished: ");
+}
+
+/// An evaluation whose package run finished fails as it always did: a scenario that ran and
+/// failed, or a package run that exited with a failure, is the build's defect.
+pub(crate) fn finished_evaluation_keeps_its_failures() {
+    let tree = Tree::new("finished-failures");
+    let mut failed = evaluated(&tree, DURING);
+    scenario(&mut failed, "rg-delete")["result"] = json!("failed");
+    let refused = check_in_run(&tree, &failed, &pending());
+    refused.names("check-and-repair: scenario-failed: rg-delete: failed");
+    assert!(
+        !refused.stderr.contains("evaluation-unfinished"),
+        "{}",
+        refused.stderr
+    );
+
+    let gate = json!({ "exit": 101 });
+    let broken = evaluated_with(&tree, DURING, Some(&gate.to_string()));
+    let refused = check_in_run(&tree, &broken, &pending());
+    refused.names("check-and-repair: package-failed: ");
+    assert!(
+        !refused.stderr.contains("evaluation-unfinished"),
+        "{}",
+        refused.stderr
+    );
+}
+
+/// A run pinned before the contract that tells an unfinished evaluation apart is checked as it
+/// was: the package and every scenario fail, and the check exits 1, which sends the run back to
+/// the build.
+pub(crate) fn earlier_contract_judges_an_unfinished_evaluation() {
+    let tree = Tree::new("unfinished-earlier");
+    let mut evaluation = evaluated_with(&tree, DURING, Some("14:31:46Z waiting\n"));
+    reported_unrun(&mut evaluation);
+    let refused = check_in_run_under(PREVIOUS, &tree, &evaluation, &pending());
+    refused.names("check-and-repair: package-failed: ");
+    refused.names("check-and-repair: scenario-failed: rg-delete: error");
+    assert!(
+        !refused.stderr.contains("evaluation-unfinished"),
+        "{}",
+        refused.stderr
+    );
+}
+
+/// Main's service-build workflow pins its runs to contract 38, and the JSON reading of
+/// `package.record` starts at contract 43, so a run pinned to 38 keeps the verdict main gave it.
+/// An evaluation whose record is its package command's log, as main's contract 38 prompt asks
+/// for, passes under 38 with no `evaluation-unfinished`, and under 43 the same record shows no
+/// finished run.
+pub(crate) fn a_run_pinned_to_38_keeps_its_evaluation_verdict() {
+    let tree = Tree::new("unfinished-pinned-38");
+    let log = "running 2 tests\ntest result: ok. 2 passed; 0 failed\n";
+    let evaluation = evaluated_with(&tree, DURING, Some(log));
+    let pinned = check_in_run_under("38", &tree, &evaluation, &pending());
+    assert!(
+        !pinned.stderr.contains("evaluation-unfinished"),
+        "{}",
+        pinned.stderr
+    );
+    pinned.passes("check-and-repair");
+    check_in_run_under("43", &tree, &evaluation, &pending())
+        .unfinished("check-and-repair: evaluation-unfinished: ");
 }
 
 /// A run pinned before contract 26 isn't asked for `package.record`, but the files its
