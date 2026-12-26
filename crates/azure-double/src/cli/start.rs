@@ -136,6 +136,12 @@ const SERVICES: [Service; 9] = [
 
 const HELP_COMMAND: &str = "azure-double start --help";
 
+pub(super) fn is_opt_in(host: Host) -> bool {
+    SERVICES
+        .iter()
+        .any(|service| service.host == host && service.port.is_none())
+}
+
 /// An option `start` takes, each followed by a value.
 #[derive(Clone, Copy)]
 enum StartOption {
