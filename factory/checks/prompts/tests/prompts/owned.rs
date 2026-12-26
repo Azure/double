@@ -395,6 +395,143 @@ pub(crate) fn a_build_cannot_change_the_shared_list() {
     }
 }
 
+/// The repository's architecture page, with `row` last in its crate table and `after` at its end.
+pub(crate) fn architecture(row: &str, after: &str) -> String {
+    let page = fs::read_to_string(repo().join("docs/architecture.md")).unwrap();
+    let listed = page.replace(TABLE_END, &format!("{row}{TABLE_END}"));
+    assert_eq!(listed.matches(TABLE_END).count(), 1);
+    format!("{listed}\n{after}\n")
+}
+
+const TABLE_END: &str = "<!-- crates:end -->";
+
+/// A build may change the crate table of the architecture page, so a crate it adds or describes
+/// again can have its row. The page's other text isn't its own, and neither is the page when the
+/// build takes the table's markers away.
+pub(crate) fn a_build_changes_only_the_crate_table_of_the_architecture_page() {
+    const PAGE: &str = "docs/architecture.md";
+    let tree = Tree::new("owned-crate-table");
+    history(&tree, &within());
+    write(&tree, PAGE, &architecture("", "After."));
+    let base = commit(&tree.work(), "Add the crate table");
+
+    let row = "| `new` | [crates/new](../crates/new) | New. |\n";
+    write(&tree, PAGE, &architecture(row, "After."));
+    let listed = commit(&tree.work(), "List a crate");
+    check_under(&tree, &base, &listed, "graph", UNBUILT, &[]).passes("build-the-fake");
+
+    for (page, change) in [
+        (architecture(row, "Something else."), "Change the text"),
+        (
+            architecture(row, "After.").replace(TABLE_END, ""),
+            "Remove a marker",
+        ),
+    ] {
+        write(&tree, PAGE, &page);
+        let changed = commit(&tree.work(), change);
+        refuses(
+            &check_under(&tree, &base, &changed, "graph", UNBUILT, &[]),
+            PAGE,
+        );
+    }
+}
+
+/// A repair keeps the suite that check-and-repair committed and its entries in the lists of
+/// suites. The build owns no other part of those lists, so another service's entry isn't its own.
+pub(crate) fn a_build_changes_only_its_own_suites_in_the_lists_of_suites() {
+    const TASK: &str = "xtask/src/acceptance_suite.rs";
+    const WORKFLOW: &str = ".github/workflows/ci-acceptance.yml";
+    let read = |path: &str| fs::read_to_string(repo().join(path)).unwrap();
+    let insert = |text: &str, before: &str, entry: &str| {
+        assert_eq!(text.matches(before).count(), 1);
+        text.replace(before, &format!("{entry}{before}"))
+    };
+    let task = |text: &str, suite: &str| {
+        let entry = format!(
+            "    Suite {{\n        name: \"{suite}\",\n        product: \"{suite}/Product.Containerfile\",\n        \
+             clients: &[],\n        input: None,\n        azure: None,\n    }},\n"
+        );
+        insert(text, "    Suite {\n        name: \"graph\",\n", &entry)
+    };
+    let matrix = |text: &str, suite: &str| {
+        let entry = format!("          - {{ suite: {suite} }}\n");
+        insert(text, "          - { suite: graph }\n", &entry)
+    };
+    let tree = Tree::new("owned-suites");
+    history(&tree, &within());
+    let (tasks, workflow) = (read(TASK), read(WORKFLOW));
+    write(&tree, TASK, &tasks);
+    write(&tree, WORKFLOW, &workflow);
+    let base = commit(&tree.work(), "Add the lists of suites");
+
+    write(&tree, "tests/acceptance/graph/new/suite.toml", "name = 1\n");
+    write(&tree, TASK, &task(&tasks, "graph/new"));
+    write(&tree, WORKFLOW, &matrix(&workflow, "graph/new"));
+    commit(&tree.work(), "Add the suite");
+    write(&tree, "crates/azure-double/src/graph.rs", "repaired\n");
+    let repaired = commit(&tree.work(), "Repair the build");
+    check_under(&tree, &base, &repaired, "graph", UNBUILT, &[]).passes("build-the-fake");
+
+    let (task_added, row_added) = (task(&tasks, "graph/new"), matrix(&workflow, "graph/new"));
+    let within_task = |old: &str, new: &str| {
+        let at = task_added.find("name: \"graph/new\"").unwrap();
+        let (before, entry) = task_added.split_at(at);
+        assert!(entry.contains(old));
+        format!("{before}{}", entry.replacen(old, new, 1))
+    };
+    let own_row = "{ suite: graph/new }";
+    for (path, own, others) in [
+        (
+            TASK,
+            &task_added,
+            vec![
+                task(&tasks, "key-vault/new"),
+                task(&tasks, "graph/../key-vault"),
+                format!("{task_added}// More.\n"),
+                within_task(
+                    "        azure: None,\n",
+                    "        azure: None,\n    }, Suite {\n        name: \"key-vault/new\",\n",
+                ),
+                within_task(
+                    "        azure: None,\n",
+                    "        azure: None }, Suite { name: \"key-vault/new\",\n",
+                ),
+                within_task(
+                    "        azure: None,\n",
+                    "        azure: None }]; fn more() {} const MORE: &[Suite] = &[Suite {\n",
+                ),
+                within_task("        input: None,\n", "        input: None, // }\n"),
+                tasks.replace(
+                    "const SUITES: ",
+                    "    Suite {\n        name: \"graph/new\",\n    },\nconst SUITES: ",
+                ),
+            ],
+        ),
+        (
+            WORKFLOW,
+            &row_added,
+            vec![
+                matrix(&workflow, "key-vault/new"),
+                matrix(&workflow, "graph/../key-vault"),
+                format!("{row_added}# More.\n"),
+                row_added.replace(own_row, "{ suite: graph/new, os: other }"),
+                row_added.replace(own_row, "{ suite: graph/new } # More."),
+                format!("{workflow}          - {own_row}\n"),
+            ],
+        ),
+    ] {
+        for text in others {
+            write(&tree, path, &text);
+            let changed = commit(&tree.work(), "Change more of a list");
+            refuses(
+                &check_under(&tree, &base, &changed, "graph", UNBUILT, &[]),
+                path,
+            );
+        }
+        write(&tree, path, own);
+    }
+}
+
 /// A build changes only Graph's own files and the shared files.
 fn within() -> Vec<&'static str> {
     CHANGED

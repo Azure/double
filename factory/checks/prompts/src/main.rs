@@ -23,9 +23,12 @@
 //!   service the scenarios describe, or matches a shared path: a file any service build may
 //!   change. From contract 25 the shared paths are the registry's `shared` list and `--shared`
 //!   is refused; an earlier contract reads each `--shared PATH`. A path is a repository-relative
-//!   file, or a directory followed by `/**`. Contract 4
-//!   also requires select-scope to list the Portal pages the build adds in `portal_pages`, and
-//!   discover-behavior to list each client's documentation pages in `documentation`.
+//!   file, or a directory followed by `/**`. The commit may also change the crate table of
+//!   `docs/architecture.md`, and nothing else on that page, and the entries of the service's own
+//!   suites in `xtask/src/acceptance_suite.rs` and `.github/workflows/ci-acceptance.yml`.
+//!   Contract 4 also requires select-scope to list the Portal pages the build adds in
+//!   `portal_pages`, and discover-behavior to list each client's documentation pages in
+//!   `documentation`.
 //!
 //!   From contract 5, discover-behavior records each credential form the pinned clients send in
 //!   `credential_forms`, and the scenarios send each form or list it as unsupported. From
@@ -290,6 +293,7 @@ mod external;
 mod forms;
 mod late;
 mod listeners;
+mod lists;
 mod markdown;
 mod numbers;
 mod official;

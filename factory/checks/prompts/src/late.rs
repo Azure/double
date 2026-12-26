@@ -1,4 +1,5 @@
 //! Rules for the build, evaluation, acceptance, and published outputs against the locked scenarios.
+use crate::lists::{beside_crate_table, beside_suites};
 use crate::operations::Place;
 use crate::pins;
 use crate::record::Attempt;
@@ -769,8 +770,9 @@ fn pin_changes(
 }
 
 /// The build changes only the files of the service the scenarios describe, its registered
-/// and declared crate, and the `shared` files every service build may change. With `package`,
-/// the check also builds the package and runs its tests at the build commit, in `place`.
+/// and declared crate, the `shared` files every service build may change, the crate table of the
+/// architecture page, and its own suites' entries in the lists of suites. With `package`, the
+/// check also builds the package and runs its tests at the build commit, in `place`.
 pub(crate) fn owned(
     build: &Value,
     scenarios: Option<&Value>,
@@ -796,12 +798,20 @@ pub(crate) fn owned(
     let Some(short) = registry.serving(service) else {
         return vec![defect("service-unregistered", service)];
     };
-    let files = match changed(root, base, commit) {
+    let occupied = registry.paths(short);
+    let files = match changed(root, base, commit)
+        .and_then(|files| beside_crate_table(root, base, commit, files))
+        .and_then(|files| {
+            beside_suites(root, base, commit, files, |file| {
+                occupied
+                    .iter()
+                    .any(|pattern| registry::matches(pattern, file))
+            })
+        }) {
         Ok(files) => files,
         Err(error) => return vec![defect("diff-failed", format!("{base}...{commit}: {error}"))],
     };
     let mut defects = pin_changes(root, base, commit, short, &files);
-    let occupied = registry.paths(short);
     let provider = registry.provider_crate(short).and_then(|directory| {
         let pattern = format!("crates/{directory}/**");
         if !files.iter().any(|file| registry::matches(&pattern, file)) {

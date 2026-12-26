@@ -705,6 +705,10 @@ const TESTS: &[harness::Test] = &[
         protocols::protocol_served_outside_the_server_needs_no_listener,
     ),
     (
+        "protocol_crate_adds_its_row_to_the_crate_table",
+        protocols::protocol_crate_adds_its_row_to_the_crate_table,
+    ),
+    (
         "protocol_crate_report_matches_the_commit",
         protocols::protocol_crate_report_matches_the_commit,
     ),
@@ -1042,6 +1046,14 @@ const TESTS: &[harness::Test] = &[
     (
         "shared_argument_is_refused_from_contract_25",
         owned::shared_argument_is_refused_from_contract_25,
+    ),
+    (
+        "a_build_changes_only_the_crate_table_of_the_architecture_page",
+        owned::a_build_changes_only_the_crate_table_of_the_architecture_page,
+    ),
+    (
+        "a_build_changes_only_its_own_suites_in_the_lists_of_suites",
+        owned::a_build_changes_only_its_own_suites_in_the_lists_of_suites,
     ),
     (
         "a_build_cannot_change_the_shared_list",

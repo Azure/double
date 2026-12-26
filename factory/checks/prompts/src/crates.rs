@@ -32,6 +32,7 @@
 use crate::{
     Defect, defect,
     late::{changed, commit_id, git, manifest_at},
+    lists::beside_crate_table,
     run::on_path,
     scope::{items, protocol, text},
 };
@@ -858,10 +859,12 @@ fn reused(root: &Path, base: &str, crates: &[&Value], members: &BTreeSet<String>
     defects
 }
 
-/// A defect for each file `commit` changes since `base` outside the `granted` crates and the
-/// workspace's `Cargo.toml` and `Cargo.lock`.
+/// A defect for each file `commit` changes since `base` outside the `granted` crates, the
+/// workspace's `Cargo.toml` and `Cargo.lock`, and the crate table of the architecture page.
 fn owned(root: &Path, base: &str, commit: &str, granted: &[&Value]) -> Vec<Defect> {
-    match changed(root, base, commit) {
+    match changed(root, base, commit)
+        .and_then(|files| beside_crate_table(root, base, commit, files))
+    {
         Ok(files) => files
             .into_iter()
             .filter(|file| {
