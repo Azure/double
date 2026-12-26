@@ -19,6 +19,7 @@ const FILES: &[&str] = &[
     "factory/workflows/service-build.yaml",
     "factory/schemas/pack.schema.json",
     "docs/services/services.yaml",
+    "factory/protocols.yaml",
 ];
 
 /// Directories the build check reads, copied whole, relative to the repository root.
@@ -244,7 +245,7 @@ pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
     let crates = scratch.root.join("crates.json");
     fs::write(
         &crates,
-        json!({ "base": base, "commit": base, "crates": [] }).to_string(),
+        json!({ "base": base, "commit": base, "protocols": [] }).to_string(),
     )
     .unwrap();
     let registration = scratch.root.join("registration.json");
@@ -383,7 +384,7 @@ steps:
     ];
     let binary = prompts_binary();
     scratch.use_checks(binary.parent().unwrap());
-    let output = json!({ "base": base, "commit": base, "crates": [] }).to_string();
+    let output = json!({ "base": base, "commit": base, "protocols": [] }).to_string();
     let answer = json!({ "output": output, "spent": 1 });
     scratch.answers(&json!({ step: [answer, answer, answer] }));
     let mut args = ["--workflow", "flow.yaml", "--budget", "20"]

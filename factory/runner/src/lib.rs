@@ -13,7 +13,6 @@ pub mod pointer;
 mod runs_report;
 mod schema {
     pub(crate) mod workflow;
-    pub(crate) mod yaml;
 }
 mod run {
     pub(crate) mod clock;

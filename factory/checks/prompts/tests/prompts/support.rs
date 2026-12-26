@@ -27,6 +27,7 @@ const FILES: &[&str] = &[
     "docs/design/ambient-conditions.md",
     "docs/design/principles.md",
     "docs/services/services.yaml",
+    "factory/protocols.yaml",
     "factory/plugin.json",
     "deny.toml",
 ];
@@ -46,7 +47,14 @@ const DOCS: &str = "factory/fixtures/prompts/service-build/docs";
 pub(crate) const ROUTING: &str = "22";
 
 /// The step contract the production workflow passes, as `--contract` takes it.
-pub(crate) const CONTRACT: &str = "38";
+pub(crate) const CONTRACT: &str = "40";
+
+/// The step contract from which build-protocol-crates names its protocols and the protocol
+/// registry records where each is implemented.
+pub(crate) const REGISTERED: &str = "40";
+
+/// The last step contract before [`REGISTERED`], whose runs list protocol crates.
+pub(crate) const BEFORE_REGISTERED: &str = "39";
 
 /// The step contract from which discovery asks scope about a dependency library in scope that
 /// sends no requests, and scope may drop it.

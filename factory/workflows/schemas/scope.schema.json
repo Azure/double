@@ -45,7 +45,7 @@
             "$ref": "common.schema.json#/$defs/text"
           },
           "served_in": {
-            "description": "The repository file, outside the emulator's server, that already answers this operation in its protocol, such as portal/pages/devops.js, the portal page that answers the Azure DevOps extension SDK's XDM messages between browser frames. Only an operation in a protocol other than HTTP has it. When every operation this service answers in a protocol has it, the server doesn't speak that protocol, and the build-protocol-crates step builds no crate for it.",
+            "description": "Before contract 40 only: the repository file, outside the emulator's server, that already answers this operation in its protocol, such as portal/pages/devops.js, the portal page that answers the Azure DevOps extension SDK's XDM messages between browser frames. Only an operation in a protocol other than HTTP has it. When every operation this service answers in a protocol has it, the server doesn't speak that protocol, and the build-protocol-crates step builds no crate for it. From contract 40 the protocol registry, factory/protocols.yaml, records how each protocol is implemented, and the check rejects served_in.",
             "$ref": "common.schema.json#/$defs/text"
           }
         },

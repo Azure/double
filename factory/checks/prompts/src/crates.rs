@@ -5,12 +5,12 @@
 //! one crate for each of those protocols and no other, and changes only those crates, the
 //! workspace lockfile, and the workspace manifest as far as enrolling them takes. Without the
 //! discovery that shows which protocols the operations use, nothing else is checked. A crate
-//! serves a protocol when its manifest says so under `[package.metadata.azure-double]`. A
-//! protocol the emulator's server doesn't speak needs no crate: every scope operation this
-//! service answers in it sets `served_in` to the file outside the server that answers it, such as
-//! a portal page that answers messages between browser frames. Each such file exists at the start
-//! outside `crates/`. A run whose operations all use HTTP or such a protocol returns the start
-//! unchanged.
+//! serves a protocol when its manifest says so under `[package.metadata.azure-double]`. Before
+//! [`REGISTERED`], a protocol the emulator's server doesn't speak needs no crate: every scope
+//! operation this service answers in it sets `served_in` to the file outside the server that
+//! answers it, such as a portal page that answers messages between browser frames. Each such
+//! file exists at the start outside `crates/`. A run whose operations all use HTTP or such a
+//! protocol returns the start unchanged.
 //!
 //! The checks that read Git run first: the step starts from the target base and returns a
 //! commit that descends from it, leaves the service worktree at that commit with nothing
@@ -29,9 +29,21 @@
 //! declares decides and no code or configuration from the commit or the worktree runs; every
 //! listed crate is a workspace member; and it is the only member that declares its protocol.
 //! The service build then starts from that commit and returns one that contains it.
+//!
+//! From [`REGISTERED`] the step lists protocols instead of crates, and the protocol registry,
+//! [`PATH`], says which code implements each one: a crate under `crates/` for a protocol that
+//! runs in the server, a module under `portal/protocols/` for one that runs in a portal page, or
+//! `built-in` for HTTP. The registry is valid at the start and the returned commit and keeps
+//! every entry it has at the start. Each listed protocol has an entry at the returned commit; an
+//! `existing` one already has it at the start, and a `new` one adds it with an implementation
+//! the start doesn't have. The step changes only the registry and the implementations of the
+//! protocols it lists, and each registered crate is a package and a workspace member, but no
+//! crate manifest declares its protocol. The registry replaces `served_in`: every protocol other
+//! than HTTP that discovery finds has an implementation, in the server or in the portal.
 use crate::{
     Defect, defect,
     late::{changed, commit_id, git, manifest_at},
+    protocols::{PATH, Protocols, Runtime},
     run::on_path,
     scope::{items, protocol, text},
 };
@@ -50,6 +62,10 @@ const WORKSPACE: &[&str] = &["Cargo.toml", "Cargo.lock"];
 /// The root of the repository this check was built from, whose dependency policy applies.
 const TRUSTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 
+/// The contract from which the step names the protocols it implemented in `protocols`, and the
+/// protocol registry records each implementation, instead of a list of `crates`.
+pub(crate) const REGISTERED: u8 = 40;
+
 /// The protocols other than HTTP that the discovered operations use.
 fn used(discovery: &Value) -> BTreeSet<String> {
     items(&discovery["contract"], "operations")
@@ -66,7 +82,7 @@ fn answered(scope: &Value) -> impl Iterator<Item = &Value> {
         .filter(|operation| text(operation, "provided_by").trim().is_empty())
 }
 
-/// Whether a file outside the emulator's server answers `name`: the scope gives operations this
+/// Before [`REGISTERED`], whether a file outside the emulator's server answers `name`: the scope gives operations this
 /// service answers in that protocol, and each sets `served_in` to that file.
 pub(crate) fn served_outside(scope: &Value, name: &str) -> bool {
     let mut answered = answered(scope)
@@ -76,7 +92,7 @@ pub(crate) fn served_outside(scope: &Value, name: &str) -> bool {
         && answered.all(|operation| !text(operation, "served_in").trim().is_empty())
 }
 
-/// A defect for each `served_in` that isn't a file at `base` outside `crates/`, where the
+/// Before [`REGISTERED`], a defect for each `served_in` that isn't a file at `base` outside `crates/`, where the
 /// emulator's server lives, so a protocol is left without a crate only for a file that answers
 /// it. The path is relative to the repository root with no empty, `.` or `..` segment, so no
 /// spelling of a path under `crates/` escapes the prefix test.
@@ -109,8 +125,28 @@ fn located(root: &Path, base: &str, scope: &Value) -> Vec<Defect> {
         .collect()
 }
 
+/// From [`REGISTERED`], a defect for each scope operation that sets `served_in`, which the scope
+/// schema still accepts for a run on an earlier contract: the protocol registry records how each
+/// protocol is implemented instead.
+pub(crate) fn retired(scope: &Value) -> Vec<Defect> {
+    items(scope, "operations")
+        .iter()
+        .enumerate()
+        .filter(|(_, operation)| operation.get("served_in").is_some())
+        .map(|(index, _)| {
+            defect(
+                "schema-invalid",
+                format!(
+                    "/operations/{index}/served_in: the protocol registry, {PATH}, replaces \
+                     `served_in` from contract {REGISTERED}; leave it out"
+                ),
+            )
+        })
+        .collect()
+}
+
 /// The protocols that need a crate: each protocol [`used`] gives, except one that is
-/// [`served_outside`] the emulator's server when the step has a scope.
+/// [`served_outside`] the emulator's server when the step has a scope before [`REGISTERED`].
 fn needed(discovery: &Value, scope: Option<&Value>) -> BTreeSet<String> {
     used(discovery)
         .into_iter()
@@ -528,10 +564,10 @@ fn policy(copy: &Path, commit: &str) -> Vec<Defect> {
     }
 }
 
-/// The listed crates the step may change: one per protocol that [`needed`] gives. Defects for a
-/// protocol listed twice, a needed protocol without a crate, and an entry for a protocol no
-/// discovered operation uses or a file outside the server answers, whose directory grants no
-/// paths.
+/// The listed entries the step may change: one per protocol that [`needed`] gives. Defects for a
+/// protocol listed twice, a needed protocol without an entry, and an entry for a protocol no
+/// discovered operation uses or, before [`REGISTERED`], a file outside the server answers, which
+/// grants no paths.
 fn selected<'v>(
     listed: &'v [Value],
     discovery: &Value,
@@ -547,11 +583,11 @@ fn selected<'v>(
         if count > 1 {
             defects.push(defect(
                 "protocol-crate-duplicate",
-                format!("{name}: {count} entries; list the one crate that serves it"),
+                format!("{name}: {count} entries; list the protocol once"),
             ));
         }
     }
-    // Only a crate for a needed protocol is the step's to change; another entry's directory
+    // Only an entry for a protocol discovery needs is the step's to change; another entry
     // grants no paths.
     let used = used(discovery);
     let needed = needed(discovery, scope);
@@ -560,8 +596,8 @@ fn selected<'v>(
             defects.push(defect(
                 "protocol-crate-missing",
                 format!(
-                    "{name}: build its shared crate in this step; a missing protocol crate never \
-                     stops the build"
+                    "{name}: implement it in this step, or list its existing implementation; a \
+                     missing protocol implementation never stops the build"
                 ),
             ));
         }
@@ -573,11 +609,16 @@ fn selected<'v>(
         } else {
             "no discovered operation uses it"
         };
+        let speaks = if scope.is_some() {
+            " and the server speaks"
+        } else {
+            ""
+        };
         defects.push(defect(
             "protocol-crate-unneeded",
             format!(
-                "{name}: {reason}; list only the crates for the protocols other than HTTP that \
-                 discovery found and the server speaks"
+                "{name}: {reason}; list only the protocols other than HTTP that discovery \
+                 found{speaks}"
             ),
         ));
     }
@@ -633,13 +674,16 @@ fn followed(crates: &[&Value], scope: &Value) -> Vec<Defect> {
             (!wanted.is_empty() && given != wanted).then(|| {
                 let given: Vec<&str> = given.into_iter().collect();
                 let wanted: Vec<&str> = wanted.into_iter().collect();
+                let built = match text(entry, "crate") {
+                    "" => "its implementation".to_owned(),
+                    path => path.to_owned(),
+                };
                 defect(
                     "protocol-crate-contract",
                     format!(
-                        "{name}: {} follows {}; build it from the public contract the scope \
-                         gives for {name}, {}, and record exactly those URLs in its `contract` \
-                         and `contracts`",
-                        text(entry, "crate"),
+                        "{name}: {built} follows {}; build it from the public contract the \
+                         scope gives for {name}, {}, and record exactly those URLs in its \
+                         `contract` and `contracts`",
                         given.join(" and "),
                         wanted.join(" and ")
                     ),
@@ -649,11 +693,53 @@ fn followed(crates: &[&Value], scope: &Value) -> Vec<Defect> {
         .collect()
 }
 
+/// The field that lists the step's protocols under a contract: `protocols` from
+/// [`REGISTERED`], `crates` before it. Defects when the output leaves it out or gives the other
+/// one, which the schema accepts under either contract.
+pub(crate) fn shaped(output: &Value, registered: bool) -> Vec<Defect> {
+    let (wanted, other) = if registered {
+        ("protocols", "crates")
+    } else {
+        ("crates", "protocols")
+    };
+    let mut defects = Vec::new();
+    if output.get(wanted).is_none() {
+        defects.push(defect(
+            "evidence-missing",
+            format!("/: missing property `{wanted}`"),
+        ));
+    }
+    if output.get(other).is_some() {
+        defects.push(defect(
+            "schema-invalid",
+            format!(
+                "/{other}: this run's contract lists the protocols in `{wanted}`; `protocols` \
+                 replaces `crates` from contract {REGISTERED}"
+            ),
+        ));
+    }
+    defects
+}
+
+/// The paths the step may change for its protocols and the defects in what it reports about
+/// them, before Cargo runs: from [`REGISTERED`], each listed protocol's implementation that the
+/// registry records at `commit`; before it, each listed crate.
+struct Granted {
+    /// The files and directories the step may change, beside the workspace files.
+    paths: Vec<String>,
+    /// The crates the workspace manifest may enroll.
+    enrolls: Vec<String>,
+    /// The crates that must be workspace members at `commit`.
+    members: Vec<String>,
+}
+
 /// The build-protocol-crates rules, for the repository at `root`, with the target base the step
 /// started from when the workflow passes it, and, from contract 16, the scope whose public
-/// contracts the crates follow. Cargo runs only for a report with no other defect,
-/// whose commit starts where it should, sits checked out with nothing uncommitted, and changes only the crates that serve the
-/// needed protocols and the workspace files.
+/// contracts the implementations follow. From [`REGISTERED`], when `registered`, the step names
+/// its protocols in `protocols` and the protocol registry at `commit` records where each is
+/// implemented. Cargo runs only for a report with no other defect, whose commit starts where it
+/// should, sits checked out with nothing uncommitted, and changes only the implementations of
+/// the needed protocols and the workspace files.
 pub(crate) fn built(
     output: &Value,
     discovery: Option<&Value>,
@@ -661,15 +747,19 @@ pub(crate) fn built(
     scope: Option<&Value>,
     root: &Path,
     draft: bool,
+    registered: bool,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
     let discovery = match discovered(discovery) {
         Ok(discovery) => discovery,
         Err(missing) => return vec![missing],
     };
-    let crates = selected(items(output, "crates"), discovery, scope, &mut defects);
+    let field = if registered { "protocols" } else { "crates" };
+    // From the registry's contract, `served_in` no longer exempts a protocol.
+    let served = scope.filter(|_| !registered);
+    let listed = selected(items(output, field), discovery, served, &mut defects);
     if let Some(scope) = scope {
-        defects.extend(followed(&crates, scope));
+        defects.extend(followed(&listed, scope));
     }
     let base = text(output, "base");
     let commit = text(output, "commit");
@@ -685,34 +775,39 @@ pub(crate) fn built(
             format!("the workflow passes no target base, so {base} can't be verified"),
         )),
     }
-    if let Some(scope) = scope {
+    if let Some(scope) = served {
         defects.extend(located(root, base, scope));
     }
-    if base != commit && needed(discovery, scope).is_empty() {
+    if base != commit && needed(discovery, served).is_empty() {
         defects.push(defect(
             "commit-changed",
             format!(
-                "no protocol the discovered operations use needs a crate, so return the base \
-                 {base} as `commit`, not {commit}"
+                "no protocol the discovered operations use needs an implementation, so return \
+                 the base {base} as `commit`, not {commit}"
             ),
         ));
     }
     defects.extend(checked_out(root, commit));
-    let granted = associated(root, base, &crates, &mut defects);
-    defects.extend(owned(root, base, commit, &granted));
-    defects.extend(enrolling(root, base, commit, &granted));
-    defects.extend(declared(root, commit, &crates));
-    if base == commit && crates.is_empty() {
+    let granted = granted(root, base, commit, &listed, registered, &mut defects);
+    // The registry is the step's to change only for a protocol it lists.
+    let registry: &[&str] = if registered && !listed.is_empty() {
+        &[PATH]
+    } else {
+        &[]
+    };
+    defects.extend(owned(root, base, commit, &granted.paths, registry));
+    defects.extend(enrolling(root, base, commit, &granted.enrolls));
+    if base == commit && listed.is_empty() {
         return defects;
     }
-    let dependencies: Vec<&Value> = crates
+    let dependencies: Vec<&Value> = listed
         .iter()
         .flat_map(|entry| items(entry, "dependencies"))
         .collect();
     defects.extend(reported(root, base, commit, &dependencies));
     // Cargo runs only for a report with no defect at all, so the base is the verified target
-    // base, the commit stays in scope, and the crate list names each protocol once. A draft
-    // check stops here, before the first Cargo step.
+    // base, the commit stays in scope, and the list names each protocol once. A draft check
+    // stops here, before the first Cargo step.
     if draft || !defects.is_empty() {
         return defects;
     }
@@ -725,7 +820,11 @@ pub(crate) fn built(
         Ok(members) => members,
         Err(error) => return vec![defect("protocol-crate-manifest", error)],
     };
-    defects.extend(reused(root, base, &crates, &before));
+    // From [`REGISTERED`] the registry, not a crate's manifest, records which code implements a
+    // protocol, and it lists each protocol once.
+    if !registered {
+        defects.extend(reused(root, base, &listed, &before));
+    }
     if !defects.is_empty() {
         return defects;
     }
@@ -741,12 +840,231 @@ pub(crate) fn built(
         Err(error) => return vec![defect("protocol-crate-manifest", error)],
     };
     defects.extend(kept(base, commit, &before, &after));
-    defects.extend(enrolled(commit, &crates, &after));
-    defects.extend(alone(root, commit, &crates, &after));
+    defects.extend(enrolled(commit, &granted.members, &after));
+    if !registered {
+        defects.extend(alone(root, commit, &listed, &after));
+    }
     // The dependency policy runs Cargo on the whole workspace, so it runs last, for a commit
     // whose members already check out.
     if defects.is_empty() && base != commit {
         defects.extend(policy(&copy.0, commit));
+    }
+    defects
+}
+
+/// The paths the step may change for the `listed` protocols, with the defects found on the way:
+/// from [`REGISTERED`], when `registered`, each implementation the protocol registry records at
+/// `commit`, a crate among them having a package manifest there; before it, each listed crate,
+/// declared as its protocol's crate.
+fn granted(
+    root: &Path,
+    base: &str,
+    commit: &str,
+    listed: &[&Value],
+    registered: bool,
+    defects: &mut Vec<Defect>,
+) -> Granted {
+    if registered {
+        let paths = implemented(root, base, commit, listed, defects);
+        let crates: Vec<String> = paths.iter().filter(|path| shared(path)).cloned().collect();
+        defects.extend(packaged(root, commit, &crates));
+        Granted {
+            paths,
+            enrolls: crates.clone(),
+            members: crates,
+        }
+    } else {
+        let paths: Vec<String> = associated(root, base, listed, defects)
+            .iter()
+            .map(|entry| text(entry, "crate").trim_end_matches('/').to_owned())
+            .collect();
+        defects.extend(declared(root, commit, listed));
+        Granted {
+            enrolls: paths.clone(),
+            paths,
+            members: listed
+                .iter()
+                .map(|entry| text(entry, "crate").trim_end_matches('/').to_owned())
+                .collect(),
+        }
+    }
+}
+
+/// Whether `path` is a file or directory at `commit`.
+fn tracked(root: &Path, commit: &str, path: &str) -> bool {
+    git(root, &["cat-file", "-t", &format!("{commit}:{path}")])
+        .is_ok_and(|kind| matches!(kind.trim_ascii(), b"blob" | b"tree"))
+}
+
+/// From [`REGISTERED`]: the implementations of the `listed` protocols that the step may change,
+/// as the protocol registry records them at `commit`. The registry is valid at `base` and
+/// `commit`, keeps every entry it has at `base`, and adds only the protocols listed as `new`,
+/// even when no protocol is listed.
+/// Each listed protocol has an entry at `commit`; an `existing` one already has it at `base` and
+/// a `new` one doesn't, and its implementation is new code; and its implementation is a file or
+/// directory at `commit`. Defects for
+/// the others.
+fn implemented(
+    root: &Path,
+    base: &str,
+    commit: &str,
+    listed: &[&Value],
+    defects: &mut Vec<Defect>,
+) -> Vec<String> {
+    let read = |at: &str| {
+        Protocols::at(root, at).map_err(|error| defect("protocol-registry-invalid", error))
+    };
+    let (before, after) = match (read(base), read(commit)) {
+        (Ok(before), Ok(after)) => (before, after),
+        (Err(invalid), _) | (_, Err(invalid)) => {
+            defects.push(invalid);
+            return Vec::new();
+        }
+    };
+    let Some(after) = after else {
+        defects.push(defect(
+            "protocol-registry-invalid",
+            format!(
+                "{PATH} doesn't exist at {commit}; keep the protocol registry and register each \
+                 protocol you list there"
+            ),
+        ));
+        return Vec::new();
+    };
+    defects.extend(registry_changes(
+        before.as_ref(),
+        &after,
+        listed,
+        base,
+        commit,
+    ));
+    let known = |name: &str| before.as_ref().and_then(|before| before.get(name));
+    let mut granted = Vec::new();
+    for entry in listed {
+        let name = protocol(entry);
+        let Some(found) = after.get(name) else {
+            defects.push(defect(
+                "protocol-unregistered",
+                format!(
+                    "{name}: {PATH} has no entry for it at {commit}; add its entry and its \
+                     implementation in this commit"
+                ),
+            ));
+            continue;
+        };
+        let path = found.implementation.as_str();
+        match (text(entry, "origin") == "new", known(name).is_some()) {
+            (true, true) => {
+                defects.push(defect(
+                    "protocol-crate-origin",
+                    format!(
+                        "{name}: {PATH} registers it at {base}; list it as `existing` and reuse \
+                         {path}"
+                    ),
+                ));
+                continue;
+            }
+            (false, false) => {
+                defects.push(defect(
+                    "protocol-crate-origin",
+                    format!(
+                        "{name}: {PATH} doesn't register it at {base}; implement it, register it, \
+                         and list it as `new`"
+                    ),
+                ));
+                continue;
+            }
+            _ => {}
+        }
+        if found.built_in() {
+            continue;
+        }
+        if known(name).is_none() && tracked(root, base, path) {
+            defects.push(defect(
+                "protocol-crate-origin",
+                format!(
+                    "{name}: {path} already exists at {base}; implement a new protocol in new \
+                     code"
+                ),
+            ));
+        } else if known(name).is_none() && found.runtime == Runtime::Server && !shared(path) {
+            defects.push(defect(
+                "protocol-crate-unbuilt",
+                format!(
+                    "{name}: {path} isn't a crate directory `crates/<name>`; build a new \
+                     protocol that runs in the server as its own crate"
+                ),
+            ));
+        } else if tracked(root, commit, path) {
+            granted.push(path.to_owned());
+        } else {
+            defects.push(defect(
+                "protocol-implementation-missing",
+                format!("{name}: {path}, its implementation in {PATH}, doesn't exist at {commit}"),
+            ));
+        }
+    }
+    granted
+}
+
+/// A `protocol-registry-changed` defect for each entry the registry has at `base` that it changes
+/// or drops by `commit`, and for each entry it adds that the `listed` protocols don't name as
+/// `new`.
+fn registry_changes(
+    before: Option<&Protocols>,
+    after: &Protocols,
+    listed: &[&Value],
+    base: &str,
+    commit: &str,
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    for old in before.iter().flat_map(|before| before.all()) {
+        if after.get(&old.name) != Some(old) {
+            defects.push(defect(
+                "protocol-registry-changed",
+                format!(
+                    "{}: {PATH} changes or drops its entry between {base} and {commit}; keep \
+                     every registered protocol as it is",
+                    old.name
+                ),
+            ));
+        }
+    }
+    let new: BTreeSet<&str> = listed
+        .iter()
+        .filter(|entry| text(entry, "origin") == "new")
+        .map(|entry| protocol(entry))
+        .collect();
+    for added in after
+        .all()
+        .iter()
+        .filter(|added| before.and_then(|before| before.get(&added.name)).is_none())
+    {
+        if !new.contains(added.name.as_str()) {
+            defects.push(defect(
+                "protocol-registry-changed",
+                format!(
+                    "{}: {PATH} adds it at {commit}, but the report doesn't list it as `new`",
+                    added.name
+                ),
+            ));
+        }
+    }
+    defects
+}
+
+/// A defect for each crate directory that has no package manifest at `commit`.
+fn packaged(root: &Path, commit: &str, crates: &[String]) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    for directory in crates {
+        match package_at(root, commit, directory) {
+            Ok(Some(_)) => {}
+            Ok(None) => defects.push(defect(
+                "protocol-crate-unbuilt",
+                format!("{directory} has no package manifest at {commit}"),
+            )),
+            Err(error) => defects.push(defect("protocol-crate-manifest", error)),
+        }
     }
     defects
 }
@@ -858,17 +1176,20 @@ fn reused(root: &Path, base: &str, crates: &[&Value], members: &BTreeSet<String>
     defects
 }
 
-/// A defect for each file `commit` changes since `base` outside the `granted` crates and the
-/// workspace's `Cargo.toml` and `Cargo.lock`.
-fn owned(root: &Path, base: &str, commit: &str, granted: &[&Value]) -> Vec<Defect> {
+/// A defect for each file `commit` changes since `base` outside the `granted` files and
+/// directories, the workspace's `Cargo.toml` and `Cargo.lock`, and the `also` files.
+fn owned(root: &Path, base: &str, commit: &str, granted: &[String], also: &[&str]) -> Vec<Defect> {
     match changed(root, base, commit) {
         Ok(files) => files
             .into_iter()
             .filter(|file| {
                 !WORKSPACE.contains(&file.as_str())
-                    && !granted.iter().any(|entry| {
-                        file.strip_prefix(text(entry, "crate"))
-                            .is_some_and(|rest| rest.starts_with('/'))
+                    && !also.contains(&file.as_str())
+                    && !granted.iter().any(|path| {
+                        file == path
+                            || file
+                                .strip_prefix(path.as_str())
+                                .is_some_and(|rest| rest.starts_with('/'))
                     })
             })
             .map(|file| defect("path-not-owned", file))
@@ -907,7 +1228,7 @@ fn settings(mut manifest: toml::Table) -> toml::Table {
 /// crates needs: it may add a granted crate's directory to `members` and drop one from
 /// `exclude`, and nothing else. Every other member and exclusion, and every other setting, stays
 /// as it is at `base`. Read from Git, before Cargo runs.
-fn enrolling(root: &Path, base: &str, commit: &str, granted: &[&Value]) -> Vec<Defect> {
+fn enrolling(root: &Path, base: &str, commit: &str, granted: &[String]) -> Vec<Defect> {
     let (before, after) = match (
         manifest_at(root, base, "Cargo.toml"),
         manifest_at(root, commit, "Cargo.toml"),
@@ -920,10 +1241,7 @@ fn enrolling(root: &Path, base: &str, commit: &str, granted: &[&Value]) -> Vec<D
     if before == after {
         return Vec::new();
     }
-    let listed: BTreeSet<String> = granted
-        .iter()
-        .map(|entry| text(entry, "crate").trim_end_matches('/').to_owned())
-        .collect();
+    let listed: BTreeSet<String> = granted.iter().cloned().collect();
     let (members, enrolled) = (entries(&before, "members"), entries(&after, "members"));
     let (excluded, still) = (entries(&before, "exclude"), entries(&after, "exclude"));
     let unlisted = |entry: &&String| !listed.contains(*entry);
@@ -991,11 +1309,10 @@ fn declared(root: &Path, commit: &str, crates: &[&Value]) -> Vec<Defect> {
 
 /// A defect for each listed crate Cargo doesn't count among the workspace's `members` at
 /// `commit`.
-fn enrolled(commit: &str, crates: &[&Value], members: &BTreeSet<String>) -> Vec<Defect> {
+fn enrolled(commit: &str, crates: &[String], members: &BTreeSet<String>) -> Vec<Defect> {
     crates
         .iter()
-        .map(|entry| text(entry, "crate"))
-        .filter(|directory| !members.contains(directory.trim_end_matches('/')))
+        .filter(|directory| !members.contains(directory.as_str()))
         .map(|directory| {
             defect(
                 "protocol-crate-outside-workspace",

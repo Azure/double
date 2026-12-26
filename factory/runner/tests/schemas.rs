@@ -109,6 +109,12 @@ fn every_schema_accepts_a_passing_output() {
         &serde_json::from_slice(&bytes).unwrap(),
     );
     covered.insert("app-inventory.schema.json".to_owned());
+    let registry = fs::read_to_string(repo().join("factory/protocols.yaml")).unwrap();
+    accepted(
+        "protocols.schema.json",
+        &factory_schemas::yaml::parse(&registry).unwrap(),
+    );
+    covered.insert("protocols.schema.json".to_owned());
 
     let all: BTreeSet<String> = fs::read_dir(workflows().join("schemas"))
         .unwrap()

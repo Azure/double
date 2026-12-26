@@ -2,22 +2,26 @@
 //! released client expects it: on the protocol's standard port, under the service's own name, and
 //! over TLS with the development certificate when the client requires it, and either way when TLS
 //! is optional. The check validates
-//! those records against discovery; acceptance exercises the product itself. A protocol with no default network
-//! port, such as a local command, needs no listener, and neither does a protocol the emulator's
-//! server doesn't speak, because every operation the service answers in it sets `served_in`. A scenario whose tests need privileges, such
+//! those records against discovery; acceptance exercises the product itself. From contract 40 a
+//! protocol needs a listener exactly when its entry in the protocol registry,
+//! `factory/protocols.yaml`, requires one; before it, a protocol with no default network port,
+//! such as a local command, needs none, and neither does a protocol the emulator's server
+//! doesn't speak, because every operation the service answers in it sets `served_in`. A scenario whose tests need privileges, such
 //! as mounting a file system, records the runner that has them; acceptance doesn't select a
 //! runner from that record.
 use crate::{
     Defect,
     crates::served_outside,
     defect,
+    late::commit_id,
+    protocols::{PATH, Protocols},
     registry::Registry,
     scope::{items, matching, protocol, text},
     transports,
 };
 use azure_double_cloud::{DEFAULT_SUFFIX, dns_name};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
 
 /// The discovered operations that the implemented build scenarios cover, each with the build
 /// scenario's entry. A scenario covers scope operations by name; each this service answers is
@@ -64,19 +68,40 @@ fn covered<'v>(
     found
 }
 
-/// A defect for each protocol other than HTTP an implemented scenario speaks without a listener,
-/// unless the protocol is [`served_outside`] the emulator's server, or every transport the clients list for it has no default network port, such as a local
-/// command; a listener on a port no served transport of its protocol lists, which a protocol
-/// whose clients list no port can never pass, under a name outside the service's, or whose TLS
-/// setting differs from every served transport on that port; and for each scenario over a
-/// mounted file system or a block device that names no runner. A transport `left_out` names
-/// isn't served.
+/// The protocol registry at the build's `commit`, or the defect that says why it can't be read:
+/// none for a malformed commit ID, which the schema reports, so Git is never given one.
+fn registered_at(root: &Path, commit: &str) -> Result<Protocols, Option<Defect>> {
+    if !commit_id(commit) {
+        return Err(None);
+    }
+    match Protocols::at(root, commit) {
+        Ok(Some(protocols)) => Ok(protocols),
+        Ok(None) => Err(Some(defect(
+            "protocol-registry-invalid",
+            format!("{PATH} doesn't exist at {commit}"),
+        ))),
+        Err(error) => Err(Some(defect("protocol-registry-invalid", error))),
+    }
+}
+
+/// A defect for each protocol other than HTTP an implemented scenario speaks without a listener:
+/// from contract 40, when `registered` gives the repository and the build's commit, each one
+/// whose entry in the protocol registry at that commit requires a `listener`, with a
+/// `protocol-registry-invalid` defect when that registry is missing or invalid and a
+/// `protocol-unregistered` defect for a protocol it doesn't list; before it, each one unless the
+/// protocol is [`served_outside`] the emulator's server, or every transport the clients list for
+/// it has no default network port, such as a local command. Also a listener on a port no served transport of its protocol lists, which
+/// a protocol whose clients list no port can never pass, under a name outside the service's, or
+/// whose TLS setting differs from every served transport on that port; and for each scenario
+/// over a mounted file system or a block device that names no runner. A transport `left_out`
+/// names isn't served.
 pub(crate) fn addressed(
     build: &Value,
     scenarios: Option<&Value>,
     scope: &Value,
     discovery: Option<&Value>,
     registry: &Registry,
+    registered: Option<(&Path, &str)>,
 ) -> Vec<Defect> {
     let (Some(scenarios), Some(discovery)) = (scenarios, discovery) else {
         return Vec::new();
@@ -86,20 +111,50 @@ pub(crate) fn addressed(
     let spoken: BTreeSet<&str> = covered
         .iter()
         .map(|(_, operation)| protocol(operation))
-        .filter(|spoken| *spoken != "http" && !served_outside(scope, spoken))
+        .filter(|spoken| {
+            *spoken != "http" && (registered.is_some() || !served_outside(scope, spoken))
+        })
         .collect();
+    // From contract 40 the registry decides which protocols need a listener. A build whose
+    // registry can't be read is reported once, and its spoken protocols are left unchecked.
+    let mut unread = false;
+    let protocols = match registered {
+        Some((root, commit)) if !spoken.is_empty() => match registered_at(root, commit) {
+            Ok(protocols) => Some(protocols),
+            Err(invalid) => {
+                defects.extend(invalid);
+                unread = true;
+                None
+            }
+        },
+        _ => None,
+    };
     let transports = transports::served(discovery);
     let listeners = items(build, "listeners");
-    for wanted in &spoken {
-        let listed: Vec<&&Value> = transports
-            .iter()
-            .filter(|transport| text(transport, "protocol") == *wanted)
-            .collect();
-        let portless = !listed.is_empty()
-            && listed
+    for wanted in spoken.iter().filter(|_| !unread) {
+        let needs = if let Some(protocols) = &protocols {
+            let Some(entry) = protocols.get(wanted) else {
+                defects.push(defect(
+                    "protocol-unregistered",
+                    format!(
+                        "{wanted}: an implemented scenario speaks it and {PATH} has no entry for \
+                         it at the build's commit"
+                    ),
+                ));
+                continue;
+            };
+            entry.listens()
+        } else {
+            let listed: Vec<&&Value> = transports
                 .iter()
-                .all(|transport| items(transport, "ports").is_empty());
-        if !portless
+                .filter(|transport| text(transport, "protocol") == *wanted)
+                .collect();
+            listed.is_empty()
+                || !listed
+                    .iter()
+                    .all(|transport| items(transport, "ports").is_empty())
+        };
+        if needs
             && !listeners
                 .iter()
                 .any(|listener| text(listener, "protocol") == *wanted)
