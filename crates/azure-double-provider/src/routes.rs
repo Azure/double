@@ -2,10 +2,12 @@
 
 /// Declares a provider's routes on one host as an enum with a variant for each route.
 ///
-/// The macro writes the enum and two functions on it. `routes()` returns the list for
+/// The macro writes the enum and three functions on it. `routes()` returns the list for
 /// [`Provider::routes`](crate::Provider::routes). `of(call)` returns the variant of the route that
-/// the server matched, or `None` for a route outside the enum. Write each `match` on the enum
-/// without a `_` branch, so the provider doesn't compile while a route has no handler.
+/// the server matched, or `None` for a route outside the enum. `id()` returns a variant's
+/// [`Route::id`](crate::Route::id), such as for
+/// [`Provider::body_limit`](crate::Provider::body_limit). Write each `match` on the enum without a
+/// `_` branch, so the provider doesn't compile while a route has no handler.
 ///
 /// The word after `on` is a variant of [`Host`](crate::Host). Each `#[route]` gives a method and a
 /// path that the variant answers, and the text after `=` is their [`Route::id`](crate::Route::id).
@@ -116,6 +118,14 @@ macro_rules! routes {
                 match call.route {
                     $($id => Some(Self::$variant $({ $($field: call.param(stringify!($field))?),+ })?),)+
                     _ => None,
+                }
+            }
+
+            /// The ID of this route.
+            #[must_use]
+            $vis const fn id(&self) -> &'static str {
+                match self {
+                    $(Self::$variant { .. } => $id,)+
                 }
             }
         }
