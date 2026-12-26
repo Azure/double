@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::{HeaderValue, Method, StatusCode};
-use azure_double_provider::{Bytes, Call, Host, Request, Response, Route, resources};
+use azure_double_provider::{Bytes, Call, Host, Request, Response, resources, routes};
 use azure_double_state::{Precondition, PreconditionFailed, Store, Version};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -14,8 +14,7 @@ use md5::{Digest as _, Md5};
 
 use super::accounts::Accounts;
 use super::wire::{
-    self, Metadata, Query, element, empty, error, parameter, set_header, set_metadata, valid_name,
-    xml,
+    self, Metadata, Query, element, empty, error, set_header, set_metadata, valid_name, xml,
 };
 
 pub(super) const API_VERSION: &str = "2026-10-06";
@@ -28,113 +27,140 @@ const DEFAULT_CONTENT_TYPE: &str = "application/octet-stream";
 /// Starts a marker that carries its name percent-encoded.
 const ENCODED_MARKER: &str = "encoded:";
 
-/// The routes of a blob whose name holds this many path segments at most. A blob name may hold
-/// `/`, which clients send unescaped, and a route segment captures no `/`.
-const BLOB_ROUTES: [(&str, &str); 4] = [
-    ("blob", "/{account}/{container}/{blob}"),
-    ("blob-2", "/{account}/{container}/{blob1}/{blob}"),
-    ("blob-3", "/{account}/{container}/{blob1}/{blob2}/{blob}"),
-    (
-        "blob-4",
-        "/{account}/{container}/{blob1}/{blob2}/{blob3}/{blob}",
-    ),
-];
+routes! {
+    /// A request for an account's containers, for one container, or for a blob. A route is a method
+    /// and a path, and [`operation`] reads the query to select the operation.
+    ///
+    /// A blob name may hold `/`, which clients send unescaped, and a route segment captures no `/`.
+    /// So `Blob`, `Blob2`, `Blob3`, and `Blob4` match a name of one to four path segments.
+    ///
+    /// No operation here uses POST. The POST routes make one, such as a blob batch, a blob query,
+    /// or a user delegation key request, answer as not emulated instead of as a method not allowed.
+    #[derive(Clone, Copy, Debug)]
+    pub(super) enum BlobRoute<'a> on Blob {
+        #[route(GET, "/{account}", operation = "Service_ListContainersSegment")]
+        Containers { account } = "containers",
+        #[route(GET, "/{account}/")]
+        ContainersSlash { account } = "containers-slash",
+        #[route(PUT, "/{account}/{container}", operation = "Container_Create")]
+        #[route(DELETE, "/{account}/{container}", operation = "Container_Delete")]
+        #[route(GET, "/{account}/{container}", operation = "Container_ListBlobFlatSegment")]
+        Container { account, container } = "container",
+        #[route(PUT, "/{account}/{container}/{blob}", operation = "BlockBlob_Upload")]
+        #[route(GET, "/{account}/{container}/{blob}", operation = "Blob_Download")]
+        #[route(HEAD, "/{account}/{container}/{blob}", operation = "Blob_GetProperties")]
+        #[route(DELETE, "/{account}/{container}/{blob}", operation = "Blob_Delete")]
+        #[route(POST, "/{account}/{container}/{blob}")]
+        Blob { account, container, blob } = "blob",
+        #[route(POST, "/{account}")]
+        ContainersPost { account } = "containers-post",
+        #[route(POST, "/{account}/")]
+        ContainersPostSlash { account } = "containers-post-slash",
+        #[route(POST, "/{account}/{container}")]
+        ContainerPost { account, container } = "container-post",
+        #[route(POST, "/{account}/{container}/{blob1}/{blob}")]
+        #[route(PUT, "/{account}/{container}/{blob1}/{blob}")]
+        #[route(GET, "/{account}/{container}/{blob1}/{blob}")]
+        #[route(HEAD, "/{account}/{container}/{blob1}/{blob}")]
+        #[route(DELETE, "/{account}/{container}/{blob1}/{blob}")]
+        Blob2 { account, container, blob1, blob } = "blob-2",
+        #[route(POST, "/{account}/{container}/{blob1}/{blob2}/{blob}")]
+        #[route(PUT, "/{account}/{container}/{blob1}/{blob2}/{blob}")]
+        #[route(GET, "/{account}/{container}/{blob1}/{blob2}/{blob}")]
+        #[route(HEAD, "/{account}/{container}/{blob1}/{blob2}/{blob}")]
+        #[route(DELETE, "/{account}/{container}/{blob1}/{blob2}/{blob}")]
+        Blob3 { account, container, blob1, blob2, blob } = "blob-3",
+        #[route(POST, "/{account}/{container}/{blob1}/{blob2}/{blob3}/{blob}")]
+        #[route(PUT, "/{account}/{container}/{blob1}/{blob2}/{blob3}/{blob}")]
+        #[route(GET, "/{account}/{container}/{blob1}/{blob2}/{blob3}/{blob}")]
+        #[route(HEAD, "/{account}/{container}/{blob1}/{blob2}/{blob3}/{blob}")]
+        #[route(DELETE, "/{account}/{container}/{blob1}/{blob2}/{blob3}/{blob}")]
+        Blob4 { account, container, blob1, blob2, blob3, blob } = "blob-4",
+    }
+}
 
-pub(super) fn routes() -> Vec<Route> {
-    // The router matches paths and methods; the handler selects the query-based overload.
-    let mut routes = vec![
-        Route {
-            id: "containers",
-            host: Host::Blob,
-            method: Method::GET,
-            path: "/{account}",
-            operation: Some("Service_ListContainersSegment"),
+/// The action that `route`, `method`, and `query` select and the query parameters it accepts
+/// besides `timeout`, or `None` when Azure Double doesn't emulate the request.
+fn operation(
+    route: BlobRoute<'_>,
+    method: &Method,
+    query: &Query,
+) -> Option<(&'static str, &'static [&'static str])> {
+    let (action, restype, component, parameters): (_, _, _, &'static [&'static str]) = match route {
+        BlobRoute::Containers { .. } | BlobRoute::ContainersSlash { .. } => (
+            "list-containers",
+            None,
+            Some("list"),
+            &["comp", "prefix", "marker", "maxresults"],
+        ),
+        BlobRoute::Container { .. } => match *method {
+            Method::PUT => ("create-container", Some("container"), None, &["restype"]),
+            Method::DELETE => ("delete-container", Some("container"), None, &["restype"]),
+            Method::GET => (
+                "list-blobs",
+                Some("container"),
+                Some("list"),
+                &["restype", "comp", "prefix", "marker", "maxresults"],
+            ),
+            _ => return None,
         },
-        Route {
-            id: "containers-slash",
-            host: Host::Blob,
-            method: Method::GET,
-            path: "/{account}/",
-            operation: None,
+        BlobRoute::Blob { .. }
+        | BlobRoute::Blob2 { .. }
+        | BlobRoute::Blob3 { .. }
+        | BlobRoute::Blob4 { .. } => match *method {
+            Method::PUT => ("upload", None, None, &[]),
+            Method::GET => ("download", None, None, &[]),
+            Method::HEAD => ("properties", None, None, &[]),
+            Method::DELETE => ("delete-blob", None, None, &[]),
+            _ => return None,
         },
-        Route {
-            id: "container",
-            host: Host::Blob,
-            method: Method::PUT,
-            path: "/{account}/{container}",
-            operation: Some("Container_Create"),
-        },
-        Route {
-            id: "container",
-            host: Host::Blob,
-            method: Method::DELETE,
-            path: "/{account}/{container}",
-            operation: Some("Container_Delete"),
-        },
-        Route {
-            id: "container",
-            host: Host::Blob,
-            method: Method::GET,
-            path: "/{account}/{container}",
-            operation: Some("Container_ListBlobFlatSegment"),
-        },
-        Route {
-            id: "blob",
-            host: Host::Blob,
-            method: Method::PUT,
-            path: "/{account}/{container}/{blob}",
-            operation: Some("BlockBlob_Upload"),
-        },
-        Route {
-            id: "blob",
-            host: Host::Blob,
-            method: Method::GET,
-            path: "/{account}/{container}/{blob}",
-            operation: Some("Blob_Download"),
-        },
-        Route {
-            id: "blob",
-            host: Host::Blob,
-            method: Method::HEAD,
-            path: "/{account}/{container}/{blob}",
-            operation: Some("Blob_GetProperties"),
-        },
-        Route {
-            id: "blob",
-            host: Host::Blob,
-            method: Method::DELETE,
-            path: "/{account}/{container}/{blob}",
-            operation: Some("Blob_Delete"),
-        },
-    ];
-    // No operation here uses POST. These routes make one, such as a blob batch, a blob query, or
-    // a user delegation key request, answer as not emulated instead of as a method not allowed.
-    let posted = [
-        ("containers-post", "/{account}"),
-        ("containers-post-slash", "/{account}/"),
-        ("container-post", "/{account}/{container}"),
-    ];
-    for (id, path) in posted.into_iter().chain(BLOB_ROUTES) {
-        routes.push(Route {
-            id,
-            host: Host::Blob,
-            method: Method::POST,
-            path,
-            operation: None,
-        });
-    }
-    for (id, path) in &BLOB_ROUTES[1..] {
-        for method in [Method::PUT, Method::GET, Method::HEAD, Method::DELETE] {
-            routes.push(Route {
-                id,
-                host: Host::Blob,
-                method,
-                path,
-                operation: None,
-            });
-        }
-    }
-    routes
+        BlobRoute::ContainersPost { .. }
+        | BlobRoute::ContainersPostSlash { .. }
+        | BlobRoute::ContainerPost { .. } => return None,
+    };
+    let selected = query.get("restype").map(String::as_str) == restype
+        && query.get("comp").map(String::as_str) == component;
+    selected.then_some((action, parameters))
+}
+
+/// The account, the container, and the blob name that `route` captured, percent-decoded. A part
+/// that the route doesn't have is empty.
+fn captured(route: BlobRoute<'_>) -> [String; 3] {
+    let (account, container, blob): (_, _, &[&str]) = match route {
+        BlobRoute::Containers { account }
+        | BlobRoute::ContainersSlash { account }
+        | BlobRoute::ContainersPost { account }
+        | BlobRoute::ContainersPostSlash { account } => (account, "", &[]),
+        BlobRoute::Container { account, container }
+        | BlobRoute::ContainerPost { account, container } => (account, container, &[]),
+        BlobRoute::Blob {
+            account,
+            container,
+            blob,
+        } => (account, container, &[blob]),
+        BlobRoute::Blob2 {
+            account,
+            container,
+            blob1,
+            blob,
+        } => (account, container, &[blob1, blob]),
+        BlobRoute::Blob3 {
+            account,
+            container,
+            blob1,
+            blob2,
+            blob,
+        } => (account, container, &[blob1, blob2, blob]),
+        BlobRoute::Blob4 {
+            account,
+            container,
+            blob1,
+            blob2,
+            blob3,
+            blob,
+        } => (account, container, &[blob1, blob2, blob3, blob]),
+    };
+    [account, container, &blob.join("/")].map(resources::decode)
 }
 
 pub(super) struct Blobs {
@@ -178,8 +204,8 @@ impl Blobs {
         }
     }
 
-    pub(super) fn handle(&self, call: &Call<'_>) -> Response {
-        let mut response = self.answer(call);
+    pub(super) fn handle(&self, call: &Call<'_>, route: BlobRoute<'_>) -> Response {
+        let mut response = self.answer(call, route);
         // A HEAD answer carries no body, so its error has no Content-Type either: the released
         // client reads the error code from `x-ms-error-code` only when the response names no
         // content type, and otherwise parses the empty body
@@ -194,43 +220,18 @@ impl Blobs {
         response
     }
 
-    fn answer(&self, call: &Call<'_>) -> Response {
+    fn answer(&self, call: &Call<'_>, route: BlobRoute<'_>) -> Response {
         let request = call.request;
         let Some(query) = wire::query(request) else {
             return not_modeled(request);
         };
-        let restype = query.get("restype").map(String::as_str);
-        let component = query.get("comp").map(String::as_str);
-        let blob_route = BLOB_ROUTES.iter().any(|(id, _)| *id == call.route);
-        let (action, parameters): (&str, &[&str]) =
-            match (call.route, request.method(), restype, component) {
-                ("containers" | "containers-slash", _, None, Some("list")) => (
-                    "list-containers",
-                    &["comp", "prefix", "marker", "maxresults"],
-                ),
-                ("container", &Method::PUT, Some("container"), None) => {
-                    ("create-container", &["restype"])
-                }
-                ("container", &Method::DELETE, Some("container"), None) => {
-                    ("delete-container", &["restype"])
-                }
-                ("container", &Method::GET, Some("container"), Some("list")) => (
-                    "list-blobs",
-                    &["restype", "comp", "prefix", "marker", "maxresults"],
-                ),
-                (_, method, None, None) if blob_route => match *method {
-                    Method::PUT => ("upload", &[]),
-                    Method::GET => ("download", &[]),
-                    Method::HEAD => ("properties", &[]),
-                    Method::DELETE => ("delete-blob", &[]),
-                    _ => return not_modeled(request),
-                },
-                _ => return not_modeled(request),
-            };
+        let Some((action, parameters)) = operation(route, request.method(), &query) else {
+            return not_modeled(request);
+        };
         if wire::shared_access_signature(request, &query) {
             return not_modeled(request);
         }
-        let account = parameter(call, "account");
+        let [account, name, blob] = captured(route);
         if let Some(refused) = self
             .accounts
             .authorize(call, Host::Blob, action, &account, &query)
@@ -260,7 +261,7 @@ impl Blobs {
         let control = |text: &str| text.chars().any(char::is_control);
         if query.get("prefix").is_some_and(|prefix| control(prefix))
             || query.get("marker").is_some_and(|marker| !listable(marker))
-            || blob_route && control(&blob_name(call))
+            || control(&blob)
         {
             return not_modeled(request);
         }
@@ -273,7 +274,6 @@ impl Blobs {
         if action == "list-containers" {
             return self.list_containers(call, &account, &query);
         }
-        let name = parameter(call, "container");
         if !valid_name(&name) {
             return error(
                 StatusCode::BAD_REQUEST,
@@ -286,7 +286,7 @@ impl Blobs {
             "create-container" => self.create_container(&container),
             "delete-container" => self.delete_container(&container),
             "list-blobs" => self.list_blobs(call, &container, &query),
-            _ => self.blob(call, action, &container, &blob_name(call)),
+            _ => self.blob(call, action, &container, &blob),
         }
     }
 
@@ -700,16 +700,6 @@ fn read(blob: &Blob, version: Version, download: bool) -> Response {
     set_header(&mut response, "accept-ranges", "bytes");
     set_metadata(&mut response, &blob.metadata);
     response
-}
-
-/// The blob name a blob route captured: its segments, decoded, joined with `/`.
-fn blob_name(call: &Call<'_>) -> String {
-    call.params
-        .iter()
-        .filter(|(name, _)| name.starts_with("blob"))
-        .map(|(name, _)| parameter(call, name))
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 /// The opaque entity tag of a stored version, unquoted as listings write it.

@@ -4,14 +4,12 @@ use std::fmt::Write as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use azure_double_ambient::{Progress, Randomness, ServiceClock};
-use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::{Call, Host, Request, Response, Route, secret};
+use azure_double_provider::http::StatusCode;
+use azure_double_provider::{Call, Host, Request, Response, resources, routes, secret};
 use azure_double_state::{Precondition, Store};
 
 use super::accounts::Accounts;
-use super::wire::{
-    self, Metadata, Query, element, empty, error, parameter, set_header, valid_name, xml,
-};
+use super::wire::{self, Metadata, Query, element, empty, error, set_header, valid_name, xml};
 
 const WEEK: u64 = 7 * 24 * 60 * 60;
 const LAST_HTTP_DATE: Duration = Duration::from_secs(253_402_300_799);
@@ -21,109 +19,99 @@ pub(super) const API_VERSIONS: [&str; 2] = ["2026-04-06", "2026-10-06"];
 /// The largest message text, in UTF-8 bytes, that Put Message and Update Message accept.
 const MESSAGE_LIMIT: usize = 64 * 1024;
 
-pub(super) fn routes() -> Vec<Route> {
-    // The router matches paths and methods; the handler selects the query-based overload.
-    let mut routes = vec![
-        Route {
-            id: "list",
-            host: Host::Queue,
-            method: Method::GET,
-            path: "/{account}",
-            operation: Some("Service_GetQueues"),
-        },
-        Route {
-            id: "list-slash",
-            host: Host::Queue,
-            method: Method::GET,
-            path: "/{account}/",
-            operation: None,
-        },
-        Route {
-            id: "create",
-            host: Host::Queue,
-            method: Method::PUT,
-            path: "/{account}/{queue}",
-            operation: Some("Queue_Create"),
-        },
-        Route {
-            id: "set-metadata",
-            host: Host::Queue,
-            method: Method::PUT,
-            path: "/{account}/{queue}",
-            operation: Some("Queue_SetMetadata"),
-        },
-        Route {
-            id: "properties",
-            host: Host::Queue,
-            method: Method::GET,
-            path: "/{account}/{queue}",
-            operation: Some("Queue_GetProperties"),
-        },
-        Route {
-            id: "delete",
-            host: Host::Queue,
-            method: Method::DELETE,
-            path: "/{account}/{queue}",
-            operation: Some("Queue_Delete"),
-        },
-        Route {
-            id: "send",
-            host: Host::Queue,
-            method: Method::POST,
-            path: "/{account}/{queue}/messages",
-            operation: Some("Queue_SendMessage"),
-        },
-        Route {
-            id: "receive",
-            host: Host::Queue,
-            method: Method::GET,
-            path: "/{account}/{queue}/messages",
-            operation: Some("Queue_ReceiveMessages"),
-        },
-        Route {
-            id: "peek",
-            host: Host::Queue,
-            method: Method::GET,
-            path: "/{account}/{queue}/messages",
-            operation: Some("Queue_PeekMessages"),
-        },
-        Route {
-            id: "clear",
-            host: Host::Queue,
-            method: Method::DELETE,
-            path: "/{account}/{queue}/messages",
-            operation: Some("Queue_Clear"),
-        },
-        Route {
-            id: "update",
-            host: Host::Queue,
-            method: Method::PUT,
-            path: "/{account}/{queue}/messages/{message}",
-            operation: Some("Queue_UpdateMessage"),
-        },
-        Route {
-            id: "remove",
-            host: Host::Queue,
-            method: Method::DELETE,
-            path: "/{account}/{queue}/messages/{message}",
-            operation: Some("Queue_DeleteMessage"),
-        },
-    ];
-    // No operation here uses POST. These routes make one, such as a user delegation key request,
-    // answer as not emulated instead of as a method not allowed.
-    for (id, path) in [
-        ("list-post", "/{account}"),
-        ("list-post-slash", "/{account}/"),
-    ] {
-        routes.push(Route {
-            id,
-            host: Host::Queue,
-            method: Method::POST,
-            path,
-            operation: None,
-        });
+routes! {
+    /// A request for an account's queues, for one queue, or for its messages. A route is a method
+    /// and a path. Where the query selects the operation, as `comp=metadata` does, one variant
+    /// answers several operations, and [`operation`] tells them apart.
+    #[derive(Clone, Copy, Debug)]
+    pub(super) enum QueueRoute<'a> on Queue {
+        #[route(GET, "/{account}", operation = "Service_GetQueues")]
+        List { account } = "list",
+        #[route(GET, "/{account}/")]
+        ListSlash { account } = "list-slash",
+        #[route(PUT, "/{account}/{queue}", operation = "Queue_Create")]
+        #[route(PUT, "/{account}/{queue}", operation = "Queue_SetMetadata")]
+        Create { account, queue } = "create",
+        #[route(GET, "/{account}/{queue}", operation = "Queue_GetProperties")]
+        Properties { account, queue } = "properties",
+        #[route(DELETE, "/{account}/{queue}", operation = "Queue_Delete")]
+        Delete { account, queue } = "delete",
+        #[route(POST, "/{account}/{queue}/messages", operation = "Queue_SendMessage")]
+        Send { account, queue } = "send",
+        #[route(GET, "/{account}/{queue}/messages", operation = "Queue_ReceiveMessages")]
+        #[route(GET, "/{account}/{queue}/messages", operation = "Queue_PeekMessages")]
+        Receive { account, queue } = "receive",
+        #[route(DELETE, "/{account}/{queue}/messages", operation = "Queue_Clear")]
+        Clear { account, queue } = "clear",
+        #[route(PUT, "/{account}/{queue}/messages/{message}", operation = "Queue_UpdateMessage")]
+        Update { account, queue, message } = "update",
+        #[route(DELETE, "/{account}/{queue}/messages/{message}", operation = "Queue_DeleteMessage")]
+        Remove { account, queue, message } = "remove",
+        // Azure Double emulates no POST operation on an account's own path. These two routes answer
+        // a POST there, such as a user delegation key request, as not emulated instead of as a
+        // method not allowed.
+        #[route(POST, "/{account}")]
+        ListPost { account } = "list-post",
+        #[route(POST, "/{account}/")]
+        ListPostSlash { account } = "list-post-slash",
     }
-    routes
+}
+
+/// The action that `route` and `query` select and the query parameters it accepts besides
+/// `timeout`, or `None` when Azure Double doesn't emulate the request.
+fn operation(
+    route: QueueRoute<'_>,
+    query: &Query,
+) -> Option<(&'static str, &'static [&'static str])> {
+    let component = query.get("comp").map(String::as_str);
+    let peek = query.get("peekonly").is_some_and(|peek| peek == "true");
+    let (action, required, parameters): (_, _, &'static [&'static str]) = match route {
+        QueueRoute::List { .. } | QueueRoute::ListSlash { .. } => {
+            ("list", Some("list"), &["comp", "prefix"])
+        }
+        QueueRoute::Create { .. } if component == Some("metadata") => {
+            ("set-metadata", component, &["comp"])
+        }
+        QueueRoute::Create { .. } => ("create", None, &[]),
+        QueueRoute::Properties { .. } => ("properties", Some("metadata"), &["comp"]),
+        QueueRoute::Delete { .. } => ("delete", None, &[]),
+        QueueRoute::Send { .. } => ("send", None, &["messagettl", "visibilitytimeout"]),
+        QueueRoute::Receive { .. } if peek => ("peek", None, &["numofmessages", "peekonly"]),
+        QueueRoute::Receive { .. } => ("receive", None, &["numofmessages", "visibilitytimeout"]),
+        QueueRoute::Clear { .. } => ("clear", None, &[]),
+        QueueRoute::Update { .. } => ("update", None, &["popreceipt", "visibilitytimeout"]),
+        QueueRoute::Remove { .. } => ("remove", None, &["popreceipt"]),
+        QueueRoute::ListPost { .. } | QueueRoute::ListPostSlash { .. } => return None,
+    };
+    (component == required).then_some((action, parameters))
+}
+
+/// The account, the queue, and the message that `route` captured, percent-decoded. A part that the
+/// route doesn't have is empty.
+fn captured(route: QueueRoute<'_>) -> [String; 3] {
+    let parts = match route {
+        QueueRoute::List { account }
+        | QueueRoute::ListSlash { account }
+        | QueueRoute::ListPost { account }
+        | QueueRoute::ListPostSlash { account } => [account, "", ""],
+        QueueRoute::Create { account, queue }
+        | QueueRoute::Properties { account, queue }
+        | QueueRoute::Delete { account, queue }
+        | QueueRoute::Send { account, queue }
+        | QueueRoute::Receive { account, queue }
+        | QueueRoute::Clear { account, queue } => [account, queue, ""],
+        QueueRoute::Update {
+            account,
+            queue,
+            message,
+        }
+        | QueueRoute::Remove {
+            account,
+            queue,
+            message,
+        } => [account, queue, message],
+    };
+    parts.map(resources::decode)
 }
 
 pub(super) struct Queues {
@@ -181,26 +169,17 @@ impl Queues {
         }
     }
 
-    pub(super) fn handle(&self, call: &Call<'_>) -> Response {
+    pub(super) fn handle(&self, call: &Call<'_>, route: QueueRoute<'_>) -> Response {
         let Some(query) = wire::query(call.request) else {
             return invalid_input();
         };
-        let component = query.get("comp").map(String::as_str);
-        let action = match (call.route, component) {
-            ("list" | "list-slash", Some("list")) => "list",
-            ("create", Some("metadata")) => "set-metadata",
-            ("properties", Some("metadata")) => "properties",
-            ("receive", None) if query.get("peekonly").is_some_and(|peek| peek == "true") => "peek",
-            (
-                action @ ("create" | "delete" | "send" | "receive" | "clear" | "update" | "remove"),
-                None,
-            ) => action,
-            _ => return not_modeled(call.request),
+        let Some((action, parameters)) = operation(route, &query) else {
+            return not_modeled(call.request);
         };
         if wire::shared_access_signature(call.request, &query) {
             return not_modeled(call.request);
         }
-        let account = parameter(call, "account");
+        let [account, name, message] = captured(route);
         let clock = self.clock.progress();
         if let Some(refused) = self
             .accounts
@@ -209,16 +188,6 @@ impl Queues {
             return refused;
         }
 
-        let parameters: &[&str] = match action {
-            "list" => &["comp", "prefix"],
-            "set-metadata" | "properties" => &["comp"],
-            "send" => &["messagettl", "visibilitytimeout"],
-            "receive" => &["numofmessages", "visibilitytimeout"],
-            "peek" => &["numofmessages", "peekonly"],
-            "update" => &["popreceipt", "visibilitytimeout"],
-            "remove" => &["popreceipt"],
-            _ => &[],
-        };
         if !API_VERSIONS.contains(&wire::header(call.request.headers(), "x-ms-version")) {
             return error(
                 StatusCode::NOT_IMPLEMENTED,
@@ -239,7 +208,6 @@ impl Queues {
         if action == "list" {
             return self.list(&account, &query);
         }
-        let name = parameter(call, "queue");
         if !valid_name(&name) {
             return error(
                 StatusCode::BAD_REQUEST,
@@ -247,7 +215,14 @@ impl Queues {
                 "The queue name is invalid.",
             );
         }
-        self.queue(call, &format!("{account}/{name}"), action, &query, &clock)
+        self.queue(
+            call,
+            &format!("{account}/{name}"),
+            action,
+            &message,
+            &query,
+            &clock,
+        )
     }
 
     fn queue(
@@ -255,6 +230,7 @@ impl Queues {
         call: &Call<'_>,
         name: &str,
         action: &str,
+        message: &str,
         query: &Query,
         clock: &Progress,
     ) -> Response {
@@ -285,12 +261,9 @@ impl Queues {
                 queue.messages.clear();
                 Ok(empty(StatusCode::NO_CONTENT))
             }),
-            "update" | "remove" => {
-                let id = parameter(call, "message");
-                self.change(name, |queue| {
-                    queue.change_message(call, action, &id, query, clock)
-                })
-            }
+            "update" | "remove" => self.change(name, |queue| {
+                queue.change_message(call, action, message, query, clock)
+            }),
             _ => not_modeled(call.request),
         }
     }

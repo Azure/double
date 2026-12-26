@@ -6,11 +6,11 @@
 use std::sync::{Arc, Weak};
 
 use azure_double_provider::Access;
-use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::http::StatusCode;
 use azure_double_provider::resources::{self, Admission, Holdings, Resources};
 use azure_double_provider::{
-    Ask, Call, Decision, Host, Origins, Plane, Principal, Refusal, Request, Response, Route, Stage,
-    Verdict, response, secret,
+    Ask, Call, Decision, Host, Origins, Plane, Principal, Refusal, Request, Response, Stage,
+    Verdict, response, routes, secret,
 };
 use azure_double_state::{Precondition, Store, Version};
 use base64::Engine as _;
@@ -18,10 +18,6 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 
 use super::wire::{self, Account, Query};
-
-pub(super) const NAME_CHECK: &str = "storage-account-check-name";
-pub(super) const CREATE: &str = "storage-account-create";
-pub(super) const KEY_LIST: &str = "storage-account-key-list";
 
 /// The `api-version` that Azure CLI 2.94.1 and `Azure.ResourceManager.Storage` 1.9.0 send.
 const API_VERSION: &str = "2026-09-01";
@@ -39,44 +35,29 @@ const SKUS: [&str; 6] = [
 /// The bytes in each generated key, which Azure Storage also uses: 512 bits.
 const KEY_BYTES: usize = 64;
 
-/// The Resource Manager routes of a storage account. They name no operation: the Storage
-/// resource-manager specification repeats operation IDs of the Queue Storage specification, such as
-/// `Queue_Create`, so coverage, which matches by ID, can't pin both.
-pub(super) fn routes() -> [Route; 3] {
-    [
-        Route {
-            id: NAME_CHECK,
-            host: Host::ResourceManager,
-            method: Method::POST,
-            path: "/subscriptions/{subscriptionId}/providers/Microsoft.Storage/checkNameAvailability",
-            operation: None,
-        },
-        Route {
-            id: CREATE,
-            host: Host::ResourceManager,
-            method: Method::PUT,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}",
-            operation: None,
-        },
-        Route {
-            id: KEY_LIST,
-            host: Host::ResourceManager,
-            method: Method::POST,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}/listKeys",
-            operation: None,
-        },
-    ]
+routes! {
+    /// A request for storage accounts on Resource Manager. The routes name no operation: the Storage
+    /// resource-manager specification repeats operation IDs of the Queue Storage specification, such
+    /// as `Queue_Create`, so coverage, which matches by ID, can't pin both.
+    #[derive(Clone, Copy, Debug)]
+    pub(super) enum AccountRoute<'a> on ResourceManager {
+        #[route(POST, "/subscriptions/{subscriptionId}/providers/Microsoft.Storage/checkNameAvailability")]
+        CheckName { subscriptionId } = "storage-account-check-name",
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}")]
+        Create { subscriptionId, resourceGroupName, accountName } = "storage-account-create",
+        #[route(POST, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}/listKeys")]
+        KeyList { subscriptionId, resourceGroupName, accountName } = "storage-account-key-list",
+    }
 }
 
 /// The checks Resource Manager runs before [`Accounts::handle`] answers `route`.
-pub(super) fn access(route: &str) -> Option<Access> {
+pub(super) fn access(route: AccountRoute<'_>) -> Access {
     let action = match route {
-        NAME_CHECK => "Microsoft.Storage/checkNameAvailability/read",
-        CREATE => "Microsoft.Storage/storageAccounts/write",
-        KEY_LIST => "Microsoft.Storage/storageAccounts/listKeys/action",
-        _ => return None,
+        AccountRoute::CheckName { .. } => "Microsoft.Storage/checkNameAvailability/read",
+        AccountRoute::Create { .. } => "Microsoft.Storage/storageAccounts/write",
+        AccountRoute::KeyList { .. } => "Microsoft.Storage/storageAccounts/listKeys/action",
     };
-    Some(Access {
+    Access {
         action,
         api_versions: &[API_VERSION],
         unsupported_version: |_| {
@@ -88,7 +69,7 @@ pub(super) fn access(route: &str) -> Option<Access> {
                 ),
             )
         },
-    })
+    }
 }
 
 #[derive(Clone)]
@@ -204,13 +185,16 @@ impl Accounts {
     }
 
     /// Answers a request that passed the checks [`access`] declares.
-    pub(super) fn handle(&self, call: &Call<'_>) -> Response {
+    pub(super) fn handle(&self, call: &Call<'_>, route: AccountRoute<'_>) -> Response {
         let path = call.request.uri().path();
-        let name = call.param("accountName").unwrap_or_default();
-        match call.route {
-            NAME_CHECK => self.check_name(call.request.body()),
-            CREATE => self.create(path, name, call.request.body(), call.origins),
-            _ => self.keys(path.rsplit_once('/').map_or(path, |(id, _)| id), name),
+        match route {
+            AccountRoute::CheckName { .. } => self.check_name(call.request.body()),
+            AccountRoute::Create {
+                accountName: name, ..
+            } => self.create(path, name, call.request.body(), call.origins),
+            AccountRoute::KeyList {
+                accountName: name, ..
+            } => self.keys(path.rsplit_once('/').map_or(path, |(id, _)| id), name),
         }
     }
 

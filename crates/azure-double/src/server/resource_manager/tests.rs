@@ -82,8 +82,8 @@ impl Provider for Widgets {
         .collect()
     }
 
-    fn access(&self, route: &str) -> Option<Access> {
-        let action = match route {
+    fn access(&self, call: &Call<'_>) -> Option<Access> {
+        let action = match call.route {
             "widget-put" => "Microsoft.Example/widgets/write",
             "widget-get" => "Microsoft.Example/widgets/read",
             "widget-delete" => "Microsoft.Example/widgets/delete",

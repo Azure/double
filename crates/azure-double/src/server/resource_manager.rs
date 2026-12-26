@@ -58,7 +58,7 @@ impl Dispatcher {
     ) -> Response {
         let gate = Gate::new(Arc::clone(&self.authorizer)).with_resources(self.resources.clone());
         let call = Call::new(id, params, request, &self.origins, &gate).with_resource_manager(self);
-        let Some(access) = provider.access(id) else {
+        let Some(access) = provider.access(&call) else {
             return provider.handle(&call);
         };
         let Some(admission) = &self.admission else {

@@ -74,11 +74,11 @@ pub trait Provider: Send + Sync {
     /// Answers a request that matched one of this provider's routes.
     fn handle(&self, call: &Call<'_>) -> Response;
 
-    /// The [`Access`] the route whose [`Route::id`] is `route` declares, which puts it behind
-    /// Resource Manager's checks: the server runs them before [`Provider::handle`], answers a
-    /// request that fails one without calling it, and sets [`Call::admitted`] for one that
-    /// passes. The default declares none, so each route keeps its own checks.
-    fn access(&self, _route: &str) -> Option<Access> {
+    /// The [`Access`] that the route `call` matched declares, which puts it behind Resource
+    /// Manager's checks: the server runs them before [`Provider::handle`], answers a request that
+    /// fails one without calling it, and sets [`Call::admitted`] for one that passes. The default
+    /// declares none, so each route keeps its own checks.
+    fn access(&self, _call: &Call<'_>) -> Option<Access> {
         None
     }
 
