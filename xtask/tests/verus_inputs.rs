@@ -296,3 +296,57 @@ fn links_a_source_that_only_a_production_binary_compiles() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
 }
+
+#[test]
+fn a_binary_that_a_default_build_skips_is_not_production() {
+    let pair = Scratch::pair("binary-required-features");
+    pair.write("crates/proof-sample/src/copy.rs", &pair.read(SAMPLE));
+    pair.write(
+        "crates/proof-sample/src/main.rs",
+        "//! Runs the sample.\n\nmod copy;\n\nfn main() {}\n",
+    );
+    pair.write(
+        PINS,
+        &pair
+            .read(PINS)
+            .replace("proof-sample/src/lib.rs", "proof-sample/src/copy.rs")
+            .replace(SAMPLE_TARGET, "sample_tool::copy::larger"),
+    );
+    pair.write(
+        SAMPLE_PROOF,
+        &pair
+            .read(SAMPLE_PROOF)
+            .replace("../src/lib.rs", "../src/copy.rs"),
+    );
+    // Cargo lists the binary, but a default build skips it: no default feature enables `tool`.
+    let manifest = "crates/proof-sample/Cargo.toml";
+    let features = "[features]\ntool = []\n";
+    pair.write(
+        manifest,
+        &format!(
+            "{}\n{features}\n[[bin]]\nname = \"sample-tool\"\npath = \"src/main.rs\"\nrequired-features = [\"tool\"]\n",
+            pair.read(manifest)
+        ),
+    );
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(
+            "crates/proof-sample/src/copy.rs is a module of proof-sample only through binary sample-tool, whose required-features [\"tool\"] the default features don't name"
+        ),
+        "{stderr}"
+    );
+
+    // A default feature that enables `tool` through another feature makes it a production binary.
+    pair.write(
+        manifest,
+        &pair.read(manifest).replace(
+            features,
+            "[features]\ndefault = [\"all\"]\nall = [\"tool\"]\ntool = []\n",
+        ),
+    );
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
+}
