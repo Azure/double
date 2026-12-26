@@ -93,6 +93,12 @@ fn an_enum_whose_paths_capture_nothing_takes_no_lifetime() {
 }
 
 #[test]
+fn a_variant_gives_its_id() {
+    assert_eq!(Widgets::All.id(), "widget-all");
+    assert_eq!(Widgets::Count { color: "red" }.id(), "widget-count");
+}
+
+#[test]
 fn the_fields_are_the_captures_of_every_path_in_order() {
     let cases: [(&[&str], &[&str], bool); 10] = [
         (&["/a"], &[], true),
