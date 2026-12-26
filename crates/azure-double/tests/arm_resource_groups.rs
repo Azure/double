@@ -1,6 +1,7 @@
 //! Resource Manager's resource groups, through a running instance: a token from the instance's
 //! own sign-in authority creates and reads the groups of a subscription its tenant holds, and a
-//! request that fails a gateway check changes nothing.
+//! request that fails a gateway check changes nothing. The Key Vault vault routes declare access,
+//! so the last tests show a vault request getting the same checks, in the same order.
 //!
 //! The operations are `ResourceGroups_CreateOrUpdate`, `ResourceGroups_Get`,
 //! `ResourceGroups_CheckExistence` and `ResourceGroups_List` from
@@ -104,6 +105,11 @@ impl Server {
 
     /// A Resource Manager token for the client, issued by the instance's authority.
     fn token(&self) -> String {
+        self.token_for("https://management.azure.com/.default")
+    }
+
+    /// A token for `scope` for the client, issued by the instance's authority.
+    fn token_for(&self, scope: &str) -> String {
         let issued = send(
             self.instance.endpoint("authority"),
             "POST",
@@ -112,7 +118,7 @@ impl Server {
                 ("grant_type", "client_credentials"),
                 ("client_id", CLIENT),
                 ("client_secret", &self.secret),
-                ("scope", "https://management.azure.com/.default"),
+                ("scope", scope),
             ]),
             &[],
         );
@@ -1035,10 +1041,13 @@ fn a_finished_delete_stays_finished_when_the_clock_moves_back() {
     assert_eq!(again.status, 201, "{}", again.body);
 }
 
-/// The vault `name` in the group `group` of the first subscription.
-fn vault(group: &str, name: &str) -> String {
+/// The one api-version the Key Vault vault routes serve.
+const VAULT_VERSION: &str = "2026-05-15";
+
+/// The vault `name` in the group `group` of `subscription`, at [`VAULT_VERSION`].
+fn vault(subscription: &str, group: &str, name: &str) -> String {
     format!(
-        "/subscriptions/{FIRST}/resourceGroups/{group}/providers/Microsoft.KeyVault/vaults/{name}?api-version=2026-05-15"
+        "/subscriptions/{subscription}/resourceGroups/{group}/providers/Microsoft.KeyVault/vaults/{name}?api-version={VAULT_VERSION}"
     )
 }
 
@@ -1055,7 +1064,7 @@ fn a_group_that_holds_a_vault_is_not_deleted() {
     let path = group(FIRST, "demo-group");
     let created = server.send("PUT", &path, &json!({"location": "westus"}), Some(&token));
     assert_eq!(created.status, 201, "{}", created.body);
-    let vault = vault("Demo%2DGroup", "held-vault");
+    let vault = vault(FIRST, "Demo%2DGroup", "held-vault");
     let made = server.send("PUT", &vault, &vault_body(), Some(&token));
     assert_eq!(made.status, 201, "{}", made.body);
 
@@ -1100,7 +1109,7 @@ fn a_vault_put_into_a_group_being_deleted_is_refused() {
         .to_owned();
 
     for name in ["draining", "DRAINING"] {
-        let vault = vault(name, "late-vault");
+        let vault = vault(FIRST, name, "late-vault");
         let refused = server.send("PUT", &vault, &vault_body(), Some(&token));
         assert_eq!(refused.status, 409, "{}", refused.body);
         assert_eq!(refused.header("x-ms-failure-cause"), Some("gateway"));
@@ -1202,13 +1211,18 @@ mod publish {
     impl Authorizer for Allows {
         fn decide(&self, _ask: Ask<'_>) -> Decision {
             Decision::Allow {
-                principal: Principal::verified(
-                    "44444444-4444-4444-8444-444444444444".to_owned(),
-                    Some(TENANT.to_owned()),
-                ),
+                principal: caller(),
                 reason: Reason::Provider,
             }
         }
+    }
+
+    /// The principal of the tenant every request runs as.
+    fn caller() -> Principal {
+        Principal::verified(
+            "44444444-4444-4444-8444-444444444444".to_owned(),
+            Some(TENANT.to_owned()),
+        )
     }
 
     thread_local! {
@@ -1231,7 +1245,7 @@ mod publish {
 
     /// Runs the armed step at the end of the gate's admission of a write. It registers after the
     /// resource groups, so the gate has already asked them: the write is admitted, and the step
-    /// runs before the provider publishes.
+    /// runs before Resource Manager's remaining checks and before the provider publishes.
     struct Admitted;
 
     impl Scopes for Admitted {
@@ -1279,7 +1293,9 @@ mod publish {
         }
 
         /// Sends `method` to `path` with `body` on `route` of `provider`, through the gate of the
-        /// instance's resource index.
+        /// instance's resource index. A route that declares access, such as a vault's, first
+        /// passes Resource Manager's checks, as the server runs them, with [`caller`] as the
+        /// caller of a dispatched call, so the request needs no token.
         fn send(
             &self,
             provider: &dyn Provider,
@@ -1303,7 +1319,21 @@ mod publish {
                 (Host::KeyVault, "https://keys.localhost:7404/".to_owned()),
             ]);
             let gate = Gate::new(Arc::new(Allows)).with_resources(self.resources.clone());
-            provider.handle(&Call::new(route, params, &request, &origins, &gate))
+            let call = Call::new(route, params, &request, &origins, &gate);
+            let Some(access) = provider.access(route) else {
+                return provider.handle(&call);
+            };
+            let template = provider
+                .routes()
+                .into_iter()
+                .find(|declared| declared.id == route)
+                .expect("the provider declares the route")
+                .path;
+            let admission = self.arm.admission();
+            match admission.admit(&call, &access, template, Some(caller())) {
+                Ok(principal) => provider.handle(&call.with_admitted(principal)),
+                Err(refused) => refused,
+            }
         }
 
         fn group(&self, route: &'static str, method: Method) -> Response {
@@ -2087,4 +2117,222 @@ mod publish {
             StatusCode::OK
         );
     }
+}
+
+/// Resource Manager's answer for the missing group `name`.
+fn group_not_found(name: &str) -> Value {
+    json!({"error": {"code": "ResourceGroupNotFound",
+        "message": format!("Resource group '{name}' could not be found.")}})
+}
+
+/// A vault `PUT`, `GET` or `DELETE` in a group that doesn't exist is Resource Manager's `404
+/// ResourceGroupNotFound`, and the `PUT` creates no vault: once the group exists, the vault is
+/// still missing.
+#[test]
+fn a_vault_request_into_a_missing_group_answers_404_and_creates_nothing() {
+    let server = Server::start();
+    let token = server.token();
+    let path = vault(FIRST, "absent", "held-vault");
+    for (method, body) in [
+        ("PUT", vault_body()),
+        ("GET", Value::Null),
+        ("DELETE", Value::Null),
+    ] {
+        let answer = server.send(method, &path, &body, Some(&token));
+        assert_eq!(answer.status, 404, "{method}: {}", answer.body);
+        assert_eq!(
+            answer.header("x-ms-failure-cause"),
+            Some("gateway"),
+            "{method}"
+        );
+        assert_eq!(answer.json(), group_not_found("absent"), "{method}");
+    }
+    let created = server.send(
+        "PUT",
+        &group(FIRST, "absent"),
+        &json!({"location": "westus"}),
+        Some(&token),
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+    let read = server.send("GET", &path, &Value::Null, Some(&token));
+    assert_eq!(
+        read.status, 404,
+        "the refused PUT created no vault: {}",
+        read.body
+    );
+    assert_ne!(read.json()["error"]["code"], "ResourceGroupNotFound");
+}
+
+/// The standard authorization point keeps a refused token's verdict, so a vault request without
+/// a token gets Resource Manager's `401` and challenge, the same whether the group exists or not:
+/// it learns nothing about the group. Without a token for a subscription no tenant holds, the
+/// answer is Azure Double's `501`.
+#[test]
+fn a_refused_vault_caller_gets_the_same_answer_whether_the_group_exists() {
+    let server = Server::start();
+    let token = server.token();
+    let created = server.send(
+        "PUT",
+        &group(FIRST, "present"),
+        &json!({"location": "westus"}),
+        Some(&token),
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+    for name in ["present", "absent"] {
+        let answer = server.send("PUT", &vault(FIRST, name, "v"), &vault_body(), None);
+        assert_eq!(answer.status, 401, "{name}: {}", answer.body);
+        assert_eq!(
+            answer.json(),
+            json!({"error": {"code": "AuthenticationFailed",
+                "message": "Authentication failed. The 'Authorization' header is missing."}}),
+            "{name}"
+        );
+        assert!(
+            answer
+                .header("www-authenticate")
+                .is_some_and(|challenge| challenge.starts_with("Bearer ")),
+            "{name}: {:?}",
+            answer.headers
+        );
+    }
+    let unknown = server.send("GET", &vault(UNKNOWN, "g", "v"), &Value::Null, None);
+    assert_not_emulated(
+        &unknown,
+        "without a token for a subscription that no tenant holds",
+    );
+}
+
+/// An api-version the vault routes don't serve, or a repeated one, is Key Vault's `400
+/// UnsupportedApiVersion` before any token check, so a request without a token or with a
+/// malformed one gets it too. With no api-version and no usable token, the answer is Azure
+/// Double's `501`, as for a resource group.
+#[test]
+fn a_vault_api_version_is_checked_before_the_token() {
+    let server = Server::start();
+    let path = vault(FIRST, "g", "v");
+    let unsupported = json!({"error": {"code": "UnsupportedApiVersion",
+        "message": "Azure Double requires api-version=2026-05-15 exactly once for Microsoft.KeyVault/vaults."}});
+    for target in [
+        path.replace(VAULT_VERSION, "2015-06-01"),
+        format!("{path}&api-version={VAULT_VERSION}"),
+    ] {
+        for token in [None, Some("not-a-token")] {
+            let answer = server.send("GET", &target, &Value::Null, token);
+            assert_eq!(answer.status, 400, "{target} {token:?}: {}", answer.body);
+            assert_eq!(answer.json(), unsupported, "{target} {token:?}");
+        }
+    }
+    let bare = path.split_once('?').expect("a query").0;
+    let neither = server.send("GET", bare, &Value::Null, None);
+    assert_not_emulated(&neither, "when both the token and the api-version fail");
+}
+
+/// An expired token is Resource Manager's `401 ExpiredAuthenticationToken` with a challenge for a
+/// vault request, as for a resource group.
+#[test]
+fn an_expired_token_gets_resource_managers_answer_for_a_vault() {
+    let server = Server::start();
+    let token = server.token();
+    let created = server.send(
+        "PUT",
+        &group(FIRST, "late"),
+        &json!({"location": "westus"}),
+        Some(&token),
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+    let payload = token.split('.').nth(1).expect("a JWS payload");
+    let claims: Value = serde_json::from_slice(&decode(payload)).expect("claims");
+    let exp = claims["exp"].as_i64().expect("an exp claim");
+    server.set_time(&instant(exp + 3600));
+
+    let expired = server.send(
+        "PUT",
+        &vault(FIRST, "late", "v"),
+        &vault_body(),
+        Some(&token),
+    );
+    assert_eq!(expired.status, 401, "{}", expired.body);
+    assert_eq!(expired.header("x-ms-failure-cause"), Some("gateway"));
+    assert_eq!(
+        expired.json()["error"]["code"],
+        "ExpiredAuthenticationToken"
+    );
+    assert!(
+        expired.header("www-authenticate").is_some(),
+        "{:?}",
+        expired.headers
+    );
+}
+
+/// A token that fails the check other than by expiring is Azure Double's `501` for a vault
+/// request: a malformed token, and a token whose audience is Resource Manager's application ID,
+/// which the resource group routes don't accept either.
+#[test]
+fn a_token_that_fails_otherwise_gets_501_for_a_vault() {
+    let server = Server::start();
+    let token = server.token();
+    let created = server.send(
+        "PUT",
+        &group(FIRST, "g"),
+        &json!({"location": "westus"}),
+        Some(&token),
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+    let application = server.token_for(&format!("{ARM_APP}/.default"));
+    for token in ["not-a-token", application.as_str()] {
+        let answer = server.send("GET", &vault(FIRST, "g", "v"), &Value::Null, Some(token));
+        assert_not_emulated(
+            &answer,
+            "with a token that fails the check other than by expiring",
+        );
+    }
+}
+
+/// A token from a tenant that doesn't hold the subscription, when another tenant holds it, is
+/// Resource Manager's `401 InvalidAuthenticationTokenTenant` for a vault request.
+#[test]
+fn a_token_from_another_tenant_gets_resource_managers_answer_for_a_vault() {
+    let server = Server::start();
+    let token = server.token();
+    let answer = server.send("GET", &vault(FOREIGN, "g", "v"), &Value::Null, Some(&token));
+    assert_eq!(answer.status, 401, "{}", answer.body);
+    assert_eq!(
+        answer.json()["error"]["code"],
+        "InvalidAuthenticationTokenTenant"
+    );
+    assert!(
+        answer.header("www-authenticate").is_some(),
+        "{:?}",
+        answer.headers
+    );
+}
+
+/// A vault write in a `Disabled` subscription is Azure's `409 ReadOnlyDisabledSubscription`, and
+/// a read there passes on to the group check. A write in a `Warned` subscription and any request
+/// in a `Deleted` one are Azure Double's `501`, as for a resource group.
+#[test]
+fn a_vault_request_follows_the_subscription_state() {
+    let server = Server::start();
+    let token = server.token();
+    let read_only = json!({"error": {"code": "ReadOnlyDisabledSubscription", "message": format!(
+        "The subscription '{DISABLED}' is disabled and therefore marked as read only. You \
+         cannot perform any write actions on this subscription until it is re-enabled.")}});
+    for (method, body) in [("PUT", vault_body()), ("DELETE", Value::Null)] {
+        let answer = server.send(method, &vault(DISABLED, "g", "v"), &body, Some(&token));
+        assert_eq!(answer.status, 409, "{method}: {}", answer.body);
+        assert_eq!(answer.json(), read_only, "{method}");
+    }
+    let read = server.send(
+        "GET",
+        &vault(DISABLED, "g", "v"),
+        &Value::Null,
+        Some(&token),
+    );
+    assert_eq!(read.status, 404, "{}", read.body);
+    assert_eq!(read.json(), group_not_found("g"));
+
+    let warned = server.send("PUT", &vault(WARNED, "g", "v"), &vault_body(), Some(&token));
+    assert_not_emulated(&warned, "in a subscription in the Warned state");
+    let gone = server.send("GET", &vault(GONE, "g", "v"), &Value::Null, Some(&token));
+    assert_not_emulated(&gone, "in a subscription in the Deleted state");
 }

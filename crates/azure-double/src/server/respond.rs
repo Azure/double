@@ -133,6 +133,33 @@ impl Served {
         }
     }
 
+    /// The managed identity listener's answer to a token request without the header its endpoint
+    /// requires, or `None` for any other request.
+    fn identity_refusal<B>(
+        &self,
+        host: Host,
+        request: &Request<B>,
+    ) -> Option<(Response<Full<Bytes>>, Answerer)> {
+        if host != Host::ManagedIdentity {
+            return None;
+        }
+        let path = request.uri().path();
+        if path == APP_SERVICE_TOKEN_PATH
+            && !carries_secret(request.headers(), self.identity_header.as_deref())
+        {
+            return Some((identity_header_refused(), Answerer::IdentityHeader));
+        }
+        if path == IMDS_TOKEN_PATH
+            && request
+                .headers()
+                .get("metadata")
+                .is_none_or(|value| value.as_bytes() != b"true")
+        {
+            return Some((metadata_header_missing(), Answerer::MetadataHeader));
+        }
+        None
+    }
+
     /// Answers a request that arrived on the listener for `host`, and says what answered it.
     async fn answer(
         &self,
@@ -159,24 +186,11 @@ impl Served {
                 .map_or(Answerer::Interceptor, |name| Answerer::Fault(name.0));
             return (intercepted.map(Full::new), by);
         }
-        if host == Host::ManagedIdentity
-            && request.uri().path() == APP_SERVICE_TOKEN_PATH
-            && !carries_secret(request.headers(), self.identity_header.as_deref())
-        {
+        if let Some(refused) = self.identity_refusal(host, &request) {
             discard(request.into_body()).await;
-            return (identity_header_refused(), Answerer::IdentityHeader);
+            return refused;
         }
-        if host == Host::ManagedIdentity
-            && request.uri().path() == IMDS_TOKEN_PATH
-            && request
-                .headers()
-                .get("metadata")
-                .is_none_or(|value| value.as_bytes() != b"true")
-        {
-            discard(request.into_body()).await;
-            return (metadata_header_missing(), Answerer::MetadataHeader);
-        }
-        let (provider, id, params) =
+        let (provider, id, template, params) =
             match self
                 .dispatcher
                 .routes
@@ -185,8 +199,9 @@ impl Served {
                 Found::Route {
                     provider,
                     id,
+                    template,
                     params,
-                } => (provider, id, params),
+                } => (provider, id, template, params),
                 Found::OtherMethods(methods) => {
                     let response = answer_unread(request, full(method_not_allowed(&methods))).await;
                     return (response, Answerer::Unrouted);
@@ -231,7 +246,7 @@ impl Served {
         let dispatcher = Arc::clone(&self.dispatcher);
         // A provider may call another host, even this server's, while it answers, so it runs on
         // the blocking pool and the server's thread keeps serving.
-        let run = move || dispatcher.call(&*provider, id, &params, &request, None);
+        let run = move || dispatcher.call(&*provider, id, template, &params, &request, None);
         let handled = tokio::task::spawn_blocking(run).await;
         let response = match handled {
             Ok(response) => response.map(Full::new),

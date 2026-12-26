@@ -12,10 +12,6 @@ use serde_json::{Value, json};
 
 use crate::{KeyVault, authority};
 
-/// The application ID of Azure Resource Manager, an audience its tokens may carry beside the cloud
-/// profile's Resource Manager audiences.
-const RESOURCE_MANAGER_APPLICATION: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
-
 pub(crate) fn challenge(vault: &KeyVault, call: &Call<'_>, configuration: &Value) -> Response {
     let origin = configuration["authority"]
         .as_str()
@@ -152,29 +148,6 @@ fn validate(vault: &KeyVault, call: &Call<'_>, configuration: &Value, now: i64) 
         authority: configuration["authority"]
             .as_str()
             .or_else(|| call.origins.get(Host::Authority))?,
-    };
-    verify(vault, call, &expected, now)
-}
-
-/// The caller of a Resource Manager request, when its bearer token is one the sign-in authority
-/// Azure Double runs issued for the Resource Manager, to a user or service principal of a tenant
-/// the directory holds.
-pub(crate) fn resource_manager_caller(
-    vault: &KeyVault,
-    call: &Call<'_>,
-    now: i64,
-) -> Option<Caller> {
-    let origin = call.origins.get(Host::ResourceManager)?;
-    let mut audiences = call.origins.cloud().accepted_resource_manager_audiences();
-    audiences.extend([
-        origin,
-        origin.trim_end_matches('/'),
-        RESOURCE_MANAGER_APPLICATION,
-    ]);
-    let expected = Expected {
-        tenant: None,
-        audiences: &audiences,
-        authority: call.origins.get(Host::Authority)?,
     };
     verify(vault, call, &expected, now)
 }

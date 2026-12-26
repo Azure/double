@@ -494,9 +494,27 @@ The next table lists the [list of clouds](#the-list-of-clouds). The [HTTP tests]
 | Cloud metadata at `2019-05-01`: the cloud, then the same cloud as `AzureStack` | The Azure CLI documents the list; Azure CLI 2.94.1 exercised it. | tested | [Details](reference.yaml#L639) |
 <!-- table:coverage-3:end -->
 
+The next table lists the answers Resource Manager gives on the [Key Vault vault routes](#key-vault-vaults) before Key Vault reads the request, in the order [Answers and their sources](../key-vault/vaults.md#answers-and-their-sources) gives. The [resource-group tests](../../../crates/azure-double/tests/arm_resource_groups.rs) check each row over HTTP, except the scope row, which the [dispatch tests](../../../crates/azure-double/src/server/resource_manager/tests.rs) check in-process. Each row links to the request each client sends and the answer it gets, from one run of Azure CLI 2.94.1, Azure.ResourceManager.KeyVault 1.5.0 with Azure.ResourceManager 1.14.0 and Azure.Identity 1.21.0, and azure-mgmt-keyvault 14.1.0, the version Azure CLI 2.94.1 bundles, against one instance in an offline Azure Linux 4 container. No automated test runs those clients. Azure CLI runs through `azure-double client run azure-cli`, and `az rest` sends each of its requests. The details also say which clients can't send each request and why.
+
+<!-- table:coverage-4:start -->
+| Behavior | Summary | Status | Details |
+| --- | --- | --- | --- |
+| Missing resource group | `404 ResourceGroupNotFound`; no vault is created. | tested | [Details](reference.yaml#L649) |
+| ⚠️ No token for a known subscription | `401 AuthenticationFailed` with a challenge. | tested | [Details](reference.yaml#L656) |
+| ⚠️ No token for an unknown subscription | Azure Double's `501`. | not supported | [Details](reference.yaml#L663) |
+| ⚠️ Expired token | `401 ExpiredAuthenticationToken` with a challenge. | tested | [Details](reference.yaml#L670) |
+| ⚠️ Other refused token | Azure Double's `501`. | not supported | [Details](reference.yaml#L677) |
+| ⚠️ Token from a different tenant | `401 InvalidAuthenticationTokenTenant` with a challenge. | tested | [Details](reference.yaml#L684) |
+| ⚠️ Unsupported or repeated api-version | `400 UnsupportedApiVersion` before the token check. | tested | [Details](reference.yaml#L691) |
+| ⚠️ Missing api-version with a refused token | Azure Double's `501`. | not supported | [Details](reference.yaml#L698) |
+| Write in a disabled subscription | `409 ReadOnlyDisabledSubscription`. | tested | [Details](reference.yaml#L705) |
+| Read in a disabled subscription | The request reaches the resource group check. | tested | [Details](reference.yaml#L712) |
+| Resource ID at the authorization point | Built from the template and decoded captures. | tested in-process | [Details](reference.yaml#L719) |
+<!-- table:coverage-4:end -->
+
 ## Key Vault vaults
 
-The listener serves `PUT`, `GET` and `DELETE` on `/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}` at api-version `2026-05-15`. Each request needs a bearer token from the local authority for the Resource Manager, from the tenant that owns the subscription. Look for `route:vault-create-or-update`, `route:vault-get` and `route:vault-delete` in the request log. [Vaults created through Resource Manager](../key-vault/vaults.md) shows the requests, the answers and their sources. Other Resource Manager paths, except the [resource-group operations](#create-and-read-resource-groups), answer `501`.
+The listener serves `PUT`, `GET` and `DELETE` on `/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}` at api-version `2026-05-15`. Resource Manager checks each vault request before Key Vault sees it: first the api-version, where any version other than `2026-05-15` or a repeated one gets Key Vault's `400 UnsupportedApiVersion`, then the token, the authorization point, the subscription and its state, as in steps 2 to 4, 6 and 7 of [Create and read resource groups](#create-and-read-resource-groups), and then the group, where a missing group gets `404 ResourceGroupNotFound`. A request with a valid token and no `api-version` gets Key Vault's `400 UnsupportedApiVersion`, not step 5's answer. The authorization point decides on `Microsoft.KeyVault/vaults/write`, `/read` or `/delete`. Look for `route:vault-create-or-update`, `route:vault-get` and `route:vault-delete` in the request log. [Vaults created through Resource Manager](../key-vault/vaults.md) shows the requests, the answers and their sources. Other Resource Manager paths, except the [resource-group operations](#create-and-read-resource-groups), answer `501`.
 
 ## Scope and evidence
 
