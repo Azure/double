@@ -747,6 +747,33 @@ fn certificate_names_lists_the_names_each_addressing_serves() {
     );
 }
 
+/// An option of `certificate names` without a value, or with one it doesn't take, is a usage error
+/// that names the option or the value.
+#[test]
+fn certificate_names_refuses_an_option_without_a_usable_value() {
+    for (options, problem) in [
+        (
+            &["--addressing"][..],
+            "Missing a value for \"--addressing\"",
+        ),
+        (&["--name-suffix"], "Missing a value for \"--name-suffix\""),
+        (&["--output"], "Missing a value for \"--output\""),
+        (
+            &["--addressing", "nowhere"],
+            "Invalid addressing \"nowhere\"",
+        ),
+        (&["--output", "yaml"], "Unsupported output format \"yaml\""),
+    ] {
+        let output = run(&[&["certificate", "names"], options].concat());
+        assert_eq!(output.status.code(), Some(2), "{options:?}");
+        assert_eq!(
+            output.stderr,
+            format!("{problem}. Run 'azure-double certificate --help' for usage.\n")
+        );
+        assert_eq!(output.stdout, "", "{options:?}");
+    }
+}
+
 #[test]
 fn an_addressing_or_name_suffix_that_cant_be_served_is_refused() {
     let ports = [
