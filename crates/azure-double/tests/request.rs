@@ -3,11 +3,17 @@
 //! `GET /api/management/requests` shows the newest entries. `start --request-log <path>` also
 //! appends each entry to a file as one line of JSON.
 
+#[cfg(unix)]
+use crate::support::child::{Child, HANG_LIMIT};
 use crate::support::instance;
 use crate::support::unseeded;
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
+#[cfg(unix)]
+use std::fs::OpenOptions;
+#[cfg(unix)]
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -851,6 +857,70 @@ fn a_request_log_that_cannot_be_opened_stops_start() {
         "{}",
         String::from_utf8_lossy(&help.stdout)
     );
+}
+
+/// When the file `--request-log` names can't be written any more, Azure Double warns once on
+/// standard error, stops writing the file, and keeps answering requests and listing them. The file
+/// here is a named pipe, because a write to one fails once nothing reads it.
+#[cfg(unix)]
+#[test]
+fn a_request_log_that_cannot_be_written_warns_once_and_keeps_the_list() {
+    let path = scratch("unwritable");
+    let _ = fs::remove_file(&path);
+    let made = Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .expect("mkfifo starts");
+    assert!(made.success(), "mkfifo: {made}");
+    // Another process reads the pipe. Were it open in this one, a process that another test starts
+    // at the same moment could hold a copy of it, and the writes below would succeed.
+    let mut reader = Child::spawn(Command::new("head").args(["-n", "1"]).arg(&path));
+
+    let server = Instance::start(BIN, &["--request-log", path.to_str().expect("UTF-8 path")]);
+    assert_eq!(server.send("graph", "GET", "/written", &[]).status, 501);
+    let entry: Value = serde_json::from_str(&reader.line()).expect("the entry is JSON");
+    assert_eq!(entry["path"], "/written", "{entry}");
+    let (status, _, errors) = reader.exit_within(HANG_LIMIT);
+    assert!(status.success(), "{errors}");
+
+    for path in ["/first-failure", "/after-failure"] {
+        assert_eq!(server.send("graph", "GET", path, &[]).status, 501, "{path}");
+    }
+
+    // The pipe can be written again, but its first line is the test's, not a later request's.
+    // Opening it to read and write doesn't wait for another process to open it.
+    let mut pipe = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .expect("the pipe opens");
+    assert_eq!(server.send("graph", "GET", "/writable", &[]).status, 501);
+    pipe.write_all(b"from the test\n")
+        .expect("the pipe is writable");
+    let mut line = String::new();
+    BufReader::new(pipe)
+        .read_line(&mut line)
+        .expect("the line is readable");
+    assert_eq!(line, "from the test\n");
+
+    let entries = list(&server, "?host=graph");
+    assert_eq!(
+        paths(&entries),
+        ["/written", "/first-failure", "/after-failure", "/writable"]
+    );
+    let errors = server.stop();
+    let warnings: Vec<_> = errors
+        .lines()
+        .filter(|line| line.contains("request log"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{errors}");
+    assert!(
+        warnings[0].starts_with(
+            "warning: the request log file can't be written, so it stops recording here; the API still lists requests: "
+        ),
+        "{errors}"
+    );
+    let _ = fs::remove_file(&path);
 }
 
 fn paths(entries: &[Value]) -> Vec<&str> {
