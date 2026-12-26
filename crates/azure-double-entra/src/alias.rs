@@ -23,6 +23,7 @@ use super::{
     redemption::claims_refused,
     refused_request,
     respond::{coded_error, unknown_client},
+    routes::SignIn,
     tenancy, text, value,
 };
 
@@ -33,7 +34,12 @@ impl<D: DirectoryRead> Entra<D> {
     ///
     /// Each tenant signs with its own key, so each key's `issuer` is that tenant's exact issuer,
     /// which the access token page says a validator matches exactly.
-    pub(super) fn alias(&self, call: &Call<'_>, alias: &str) -> Result<Response, String> {
+    pub(super) fn alias(
+        &self,
+        call: &Call<'_>,
+        route: SignIn<'_>,
+        alias: &str,
+    ) -> Result<Response, String> {
         let now = self.now();
         if !metadata::covers_directory(alias) {
             return Ok(error(
@@ -42,17 +48,16 @@ impl<D: DirectoryRead> Entra<D> {
                 now,
             ));
         }
-        let versioned = call.request.uri().path().contains("/v2.0/");
         let origin = call
             .origins
             .get(Host::Authority)
             .ok_or("The authority origin is unavailable.")?;
-        match call.route {
-            "discovery" => Ok(json_response(
+        match route {
+            SignIn::Discovery { .. } => Ok(json_response(
                 StatusCode::OK,
                 &metadata::v2(origin, alias, &v2_issuer(origin, metadata::TENANT_TEMPLATE)),
             )),
-            "keys" if versioned => {
+            SignIn::Keys { .. } => {
                 let mut keys = Vec::new();
                 for tenant in self.directory.tenants() {
                     let id = text(tenant.graph(), "id");
@@ -64,10 +69,14 @@ impl<D: DirectoryRead> Entra<D> {
                 }
                 Ok(json_response(StatusCode::OK, &json!({"keys":keys})))
             }
-            "authorize" => self.alias_authorize(call, now),
-            "token" => self.alias_token(call, now),
-            "logout" => self.alias_logout(call, now),
-            _ => Ok(error(
+            SignIn::Authorize { .. } => self.alias_authorize(call, now),
+            SignIn::Token { .. } => self.alias_token(call, now),
+            SignIn::Logout { .. } => self.alias_logout(call, now),
+            SignIn::DiscoveryV1 { .. }
+            | SignIn::KeysV1 { .. }
+            | SignIn::AuthorizeV1 { .. }
+            | SignIn::TokenV1 { .. }
+            | SignIn::Instance => Ok(error(
                 "unsupported_operation",
                 "Only the v2.0 endpoints of common and organizations are supported.",
                 now,
