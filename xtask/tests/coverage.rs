@@ -47,6 +47,9 @@ const TEST: &str = "// covers: vault SetSecret\n#[test]\nfn sets_a_secret() {}\n
 
 const PAGE: &str = "# Vault\n\n<!-- operations:start -->\n<!-- operations:end -->\n\nAfter.\n";
 
+const SUMMARY: &str =
+    "# Coverage\n\n<!-- coverage:start -->\n<!-- coverage:end -->\n\nAfter the counts.\n";
+
 /// A small workspace in a folder that this test created, removed when dropped.
 struct Scratch {
     dir: PathBuf,
@@ -72,6 +75,7 @@ impl Scratch {
         scratch.write("crates/vault-provider/src/lib.rs", ROUTES);
         scratch.write("crates/server/tests/vault.rs", TEST);
         scratch.write("docs/services/vault/README.md", PAGE);
+        scratch.write("docs/services.md", SUMMARY);
         scratch
     }
 
@@ -144,7 +148,7 @@ fn the_task_writes_the_table_and_the_check_then_passes() {
     assert!(checked.status.success(), "{}", stderr(&checked));
     assert_eq!(
         String::from_utf8_lossy(&checked.stdout),
-        "The operations table of the 1 service is current.\n"
+        "The operations table of 1 service and the API coverage table are current.\n"
     );
 }
 
@@ -184,9 +188,10 @@ fn the_check_fails_on_a_stale_table_and_writes_nothing() {
     assert_eq!(checked.status.code(), Some(1));
     assert_eq!(
         stderr(&checked),
-        "docs/services/vault/README.md has a stale operations table. Run `cargo xtask coverage`.\n"
+        "docs/services/vault/README.md has a stale operations table. Run `cargo xtask coverage`.\ndocs/services.md has a stale coverage table. Run `cargo xtask coverage`.\n"
     );
     assert_eq!(scratch.read("docs/services/vault/README.md"), PAGE);
+    assert_eq!(scratch.read("docs/services.md"), SUMMARY);
 }
 
 #[test]
@@ -208,6 +213,73 @@ fn the_check_fails_on_a_route_without_a_covering_test() {
 }
 
 #[test]
+fn the_task_writes_the_counts_of_each_pinned_file() {
+    let scratch = Scratch::new("counts");
+    let secrets = "specification/vault/stable/7.5/secrets.json";
+    let data = "specification/vault/data-plane/Secrets/stable/7.5/secrets.json";
+    let vaults =
+        "specification/vault/resource-manager/Contoso.Vault/stable/2026-05-15/openapi.json";
+    scratch.write(
+        "docs/services/services.yaml",
+        &REGISTRY.replace(secrets, &format!("{data}\n        - {vaults}")),
+    );
+    let mut snapshot: serde_json::Value =
+        serde_json::from_str(&SNAPSHOT.replace(secrets, data)).expect("JSON");
+    let spec = &mut snapshot["services"][0];
+    spec["files"] = serde_json::json!([data, vaults]);
+    spec["operations"]
+        .as_array_mut()
+        .expect("a list")
+        .push(serde_json::json!({
+            "file": vaults, "id": "Vaults_Get", "line": 3, "method": "GET", "path": "/vaults/{name}"
+        }));
+    scratch.write("docs/services/specs.json", &snapshot.to_string());
+
+    let written = scratch.coverage(&[]);
+
+    assert!(written.status.success(), "{}", stderr(&written));
+    assert_eq!(
+        scratch.read("docs/services.md"),
+        "# Coverage\n\n<!-- coverage:start -->\n\
+         | Service | API | Surface | Specification version | Implemented operations |\n\
+         |---|---|---|---|---|\n\
+         | [Vault](services/vault/README.md) | [Secrets](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/data-plane/Secrets/stable/7.5/secrets.json) | Data plane | 7.5 | 1 of 2 |\n\
+         | [Vault](services/vault/README.md) | [Contoso.Vault](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/resource-manager/Contoso.Vault/stable/2026-05-15/openapi.json) | Resource Manager | 2026-05-15 | 0 of 1 |\n\
+         <!-- coverage:end -->\n\nAfter the counts.\n"
+    );
+    let checked = scratch.coverage(&["--check"]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
+}
+
+#[test]
+fn the_check_fails_on_stale_counts() {
+    let scratch = Scratch::written("stale-counts");
+    let page = scratch.read("docs/services.md");
+    scratch.write("docs/services.md", &page.replace("1 of 2", "2 of 2"));
+
+    assert_eq!(
+        failed_check(&scratch),
+        "docs/services.md has a stale coverage table. Run `cargo xtask coverage`.\n"
+    );
+}
+
+#[test]
+fn a_missing_coverage_page_or_marker_is_refused() {
+    let scratch = Scratch::written("counts-page");
+    scratch.write("docs/services.md", "# Coverage\n");
+    assert_eq!(
+        failed_check(&scratch),
+        "docs/services.md has no `<!-- coverage:start -->` and `<!-- coverage:end -->` markers. Add them where the coverage table belongs.\n"
+    );
+
+    fs::remove_file(scratch.dir.join("docs/services.md")).expect("the page is removed");
+    assert_eq!(
+        failed_check(&scratch),
+        "docs/services.md doesn't exist. Create it with the `<!-- coverage:start -->` and `<!-- coverage:end -->` markers.\n"
+    );
+}
+
+#[test]
 fn a_page_without_markers_is_refused() {
     let scratch = Scratch::new("markers");
     scratch.write("docs/services/vault/README.md", "# Vault\n");
@@ -223,7 +295,7 @@ fn a_page_without_markers_is_refused() {
 
 #[test]
 fn a_pinned_service_without_a_page_is_refused() {
-    let scratch = Scratch::new("no-page");
+    let scratch = Scratch::written("no-page");
     fs::remove_file(scratch.dir.join("docs/services/vault/README.md"))
         .expect("the page is removed");
 
@@ -325,7 +397,7 @@ fn an_operation_from_a_file_the_pin_doesnt_list_is_refused() {
 
     assert_eq!(
         failed_check(&scratch),
-        "docs/services/specs.json gives the operation GetSecret of vault from specification/vault/stable/7.5/keys.json, which the spec pin of vault doesn't list. Run `cargo xtask coverage --refresh`.\ndocs/services/vault/README.md has a stale operations table. Run `cargo xtask coverage`.\n"
+        "docs/services/specs.json gives the operation GetSecret of vault from specification/vault/stable/7.5/keys.json, which the spec pin of vault doesn't list. Run `cargo xtask coverage --refresh`.\ndocs/services/vault/README.md has a stale operations table. Run `cargo xtask coverage`.\ndocs/services.md has a stale coverage table. Run `cargo xtask coverage`.\n"
     );
 }
 

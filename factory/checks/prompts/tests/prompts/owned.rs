@@ -38,7 +38,6 @@ const NOT_OWNED: &[&str] = &[
     "crates/azure-double/src/server/respond.rs",
     "crates/azure-double/src/server/routes.rs",
     "docs/architecture.md",
-    "docs/services.md",
 ];
 
 /// The build-the-fake output the Graph run returned, with the container paths in its test notes
@@ -584,6 +583,7 @@ pub(crate) fn split_trailers_fail() {
         "Cargo.lock",
         "crates/azure-double/Cargo.toml",
         "crates/azure-double/src/main.rs",
+        "docs/services.md",
     ];
     validate_shared(&tree, &build, &build, "17", "graph", &[], &pinned).passes("build-the-fake");
 }
@@ -801,7 +801,8 @@ pub(crate) fn build_within_its_service_files_passes() {
 
 /// A provider that declares a management operation changes the routes `azure-double management`
 /// lists, so its build updates the route list the management test asserts and the reference page
-/// generated from it, and the workflow's check accepts both.
+/// generated from it, and the workflow's check accepts both. A build that implements a pinned
+/// operation changes the count on the services page, which the check accepts too.
 pub(crate) fn build_may_change_the_management_reference() {
     let tree = Tree::new("owned-management");
     let (base, head) = history(
@@ -810,6 +811,7 @@ pub(crate) fn build_may_change_the_management_reference() {
             "crates/azure-double/src/graph.rs",
             "crates/azure-double/tests/management.rs",
             "docs/management-reference.md",
+            "docs/services.md",
         ],
     );
     let mut build = recorded();

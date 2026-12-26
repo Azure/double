@@ -21,9 +21,10 @@
 #
 # `shared` lists the files that every service build may change, in the same path form: the files
 # that belong to no one service. The service-build workflow's build-the-fake check reads it from
-# contract 25. It holds the shared program and manifest files, the generated management page, and
-# the test files no single service owns: the command line, the certificate and trust commands,
-# the management API, the tests that cover several services, and the test support code.
+# contract 25. It holds the shared program and manifest files, the generated management page,
+# the services page, which holds the generated coverage table, and the test files no single
+# service owns: the command line, the certificate and trust commands, the management API, the
+# tests that cover several services, and the test support code.
 # `cargo xtask lint-content` checks that each file under crates/azure-double/tests/ matches the
 # `paths` of exactly one service or `shared`.
 shared:
@@ -64,6 +65,7 @@ shared:
   - crates/azure-double/tests/trust_store.rs
   - crates/azure-double/tests/version.rs
   - docs/management-reference.md
+  - docs/services.md
 services:
   - short: entra
     name: Microsoft Entra ID
