@@ -20,10 +20,10 @@ use azure_double_directory::Collection;
 use azure_double_provider::authority::target_name;
 use azure_double_provider::resources::{self, Admission, Holdings, Resources};
 use azure_double_provider::{
-    Ask, Bytes, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Route, Stage,
-    Verdict,
+    Ask, Bytes, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Stage, Verdict,
     cloud::CloudProfile,
-    http::{HeaderValue, Method, StatusCode, header::CONTENT_TYPE},
+    http::{HeaderValue, StatusCode, header::CONTENT_TYPE},
+    routes,
 };
 use azure_double_state::{Precondition, Store, Version, Versioned};
 use serde_json::{Map, Value, json};
@@ -153,41 +153,27 @@ impl Answer {
     }
 }
 
-/// The Resource Manager routes of a vault, each naming its operation in the Key Vault
-/// resource-manager specification that `docs/services/services.yaml` pins at 2026-05-15.
-pub(crate) fn routes() -> Vec<Route> {
-    vec![
-        Route {
-            id: "vault-create-or-update",
-            host: Host::ResourceManager,
-            method: Method::PUT,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
-            operation: Some("Vaults_CreateOrUpdate"),
-        },
-        Route {
-            id: "vault-get",
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
-            operation: Some("Vaults_Get"),
-        },
-        Route {
-            id: "vault-delete",
-            host: Host::ResourceManager,
-            method: Method::DELETE,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
-            operation: Some("Vaults_Delete"),
-        },
-    ]
+routes! {
+    /// A request for a vault on the Resource Manager. Each route names its operation in the Key
+    /// Vault resource-manager specification that `docs/services/services.yaml` pins at 2026-05-15.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum VaultRoute<'a> on ResourceManager {
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}", operation = "Vaults_CreateOrUpdate")]
+        CreateOrUpdate { subscriptionId, resourceGroupName, vaultName } = "vault-create-or-update",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}", operation = "Vaults_Get")]
+        Get { subscriptionId, resourceGroupName, vaultName } = "vault-get",
+        #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}", operation = "Vaults_Delete")]
+        Delete { subscriptionId, resourceGroupName, vaultName } = "vault-delete",
+    }
 }
 
 /// Answers a vault request on the Resource Manager. The caller needs a token for the Resource
 /// Manager from a tenant that owns the subscription, at the one supported api-version.
-pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
-    let action = match call.route {
-        "vault-create-or-update" => "Microsoft.KeyVault/vaults/write",
-        "vault-delete" => "Microsoft.KeyVault/vaults/delete",
-        _ => "Microsoft.KeyVault/vaults/read",
+pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>, route: VaultRoute<'_>) -> Response {
+    let action = match route {
+        VaultRoute::CreateOrUpdate { .. } => "Microsoft.KeyVault/vaults/write",
+        VaultRoute::Get { .. } => "Microsoft.KeyVault/vaults/read",
+        VaultRoute::Delete { .. } => "Microsoft.KeyVault/vaults/delete",
     };
     let verdict = match authentication::resource_manager_caller(vault, call, vault.now()) {
         Some(caller) => Verdict::Accepted(Principal::verified(
@@ -224,9 +210,21 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
         )
         .response();
     }
-    let subscription = call.param("subscriptionId").unwrap_or_default();
-    let group = call.param("resourceGroupName").unwrap_or_default();
-    let name = call.param("vaultName").unwrap_or_default();
+    let (VaultRoute::CreateOrUpdate {
+        subscriptionId: subscription,
+        resourceGroupName: group,
+        vaultName: name,
+    }
+    | VaultRoute::Get {
+        subscriptionId: subscription,
+        resourceGroupName: group,
+        vaultName: name,
+    }
+    | VaultRoute::Delete {
+        subscriptionId: subscription,
+        resourceGroupName: group,
+        vaultName: name,
+    }) = route;
     let tenant = principal
         .tenant_id
         .as_deref()
@@ -246,8 +244,8 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
     };
     let id =
         format!("/subscriptions/{subscription}/resourceGroups/{group}/providers/{TYPE}/{name}");
-    let answer = match *call.request.method() {
-        Method::PUT => match put(
+    let answer = match route {
+        VaultRoute::CreateOrUpdate { .. } => match put(
             vault,
             call.origins,
             &id,
@@ -258,8 +256,8 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
             Ok(answer) => answer,
             Err(refused) => return refused,
         },
-        Method::DELETE => delete(vault, &id, name),
-        _ => get(vault, &id, name),
+        VaultRoute::Get { .. } => get(vault, &id, name),
+        VaultRoute::Delete { .. } => delete(vault, &id, name),
     };
     answer.response()
 }
@@ -1244,7 +1242,8 @@ mod tests {
     /// group, with no declaration besides the routes.
     #[test]
     fn the_vault_routes_serve_the_vault_type_in_a_resource_group() {
-        let types = ResourceTypes::new(&[("key-vault", super::routes())]).expect("one service");
+        let types =
+            ResourceTypes::new(&[("key-vault", super::VaultRoute::routes())]).expect("one service");
         let served = types
             .served()
             .map(|entry| {

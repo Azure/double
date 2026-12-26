@@ -10,6 +10,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use serde_json::{Value, json};
 
+use crate::routing::SecretRoute;
 use crate::{KeyVault, authority};
 
 /// The application ID of Azure Resource Manager, an audience its tokens may carry beside the cloud
@@ -40,29 +41,25 @@ pub(crate) fn challenge(vault: &KeyVault, call: &Call<'_>, configuration: &Value
     response
 }
 
-/// Key Vault's own checks of a request: the bearer token first, then the route's permission, then
-/// the caller's grants, in the order the vault has always run them.
+/// Key Vault's own checks of a request: the bearer token first, then whether the caller's grants
+/// hold the route's permission.
 ///
-/// It returns the action it judged, which is the permission's name or, for a route no permission
-/// covers, the route, and what the checks concluded as a [`Verdict`]. The caller answers as the
-/// authorization point decides.
-pub(crate) fn judge<'a>(
+/// It returns the action it judged, which is the permission's name, and what the checks concluded
+/// as a [`Verdict`]. The caller answers as the authorization point decides.
+pub(crate) fn judge(
     vault: &KeyVault,
-    call: &Call<'a>,
+    call: &Call<'_>,
+    route: SecretRoute<'_>,
     configuration: &Value,
     now: i64,
-) -> (&'a str, Verdict) {
-    let permission = permission_for(call.route);
-    let action = permission.unwrap_or(call.route);
-    let unauthenticated = || {
-        let response = challenge(vault, call, configuration);
-        refused(configuration, response, Stage::Authentication)
-    };
+) -> (&'static str, Verdict) {
+    let action = permission_for(route);
     let Some(caller) = validate(vault, call, configuration, now) else {
-        return (action, unauthenticated());
-    };
-    let Some(permission) = permission else {
-        return (action, unauthenticated());
+        let response = challenge(vault, call, configuration);
+        return (
+            action,
+            refused(configuration, response, Stage::Authentication),
+        );
     };
     // Object IDs are GUIDs, so a grant matches the caller's object ID in any letter case.
     let allowed = configuration["grants"].as_object().is_some_and(|grants| {
@@ -72,7 +69,7 @@ pub(crate) fn judge<'a>(
                     && permissions.as_array().is_some_and(|permissions| {
                         permissions
                             .iter()
-                            .any(|value| value.as_str() == Some(permission))
+                            .any(|value| value.as_str() == Some(action))
                     })
             })
         })
@@ -103,20 +100,22 @@ fn refused(configuration: &Value, response: Response, stage: Stage) -> Verdict {
     })
 }
 
-/// The permission that a vault grant names for `route`, or `None` for a route no permission
-/// covers.
-fn permission_for(route: &str) -> Option<&'static str> {
-    Some(match route {
-        "set-secret" | "update-secret" => "set",
-        "get-secret" | "get-secret-version" | "get-deleted" => "get",
-        "list-secrets" | "list-secret-versions" | "list-deleted" => "list",
-        "delete-secret" => "delete",
-        "recover-secret" => "recover",
-        "purge-secret" => "purge",
-        "backup-secret" => "backup",
-        "restore-secret" => "restore",
-        _ => return None,
-    })
+/// The permission that a vault grant names for `route`.
+fn permission_for(route: SecretRoute<'_>) -> &'static str {
+    match route {
+        SecretRoute::Set { .. }
+        | SecretRoute::Update { .. }
+        | SecretRoute::UpdateVersion { .. } => "set",
+        SecretRoute::Get { .. }
+        | SecretRoute::GetVersion { .. }
+        | SecretRoute::GetDeleted { .. } => "get",
+        SecretRoute::List | SecretRoute::ListVersions { .. } | SecretRoute::ListDeleted => "list",
+        SecretRoute::Delete { .. } => "delete",
+        SecretRoute::Recover { .. } => "recover",
+        SecretRoute::Purge { .. } => "purge",
+        SecretRoute::Backup { .. } => "backup",
+        SecretRoute::Restore => "restore",
+    }
 }
 
 /// The caller that a valid bearer token names.
