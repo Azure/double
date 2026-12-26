@@ -71,7 +71,7 @@ pub(crate) fn put_token(message: &Message) -> Result<PutToken, Refusal> {
         .ok_or(Refusal::Malformed(
             "The request has no application properties.",
         ))?;
-    match text(properties, "operation") {
+    match message.operation() {
         Some("put-token") => {}
         Some(other) => return Err(Refusal::Operation(other.to_owned())),
         None => {

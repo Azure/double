@@ -8,7 +8,11 @@
 //! empty frames often enough for the client's idle timeout. It also answers claims-based
 //! authorization on the `$cbs` node, the way the
 //! [Service Bus AMQP protocol guide](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-protocol-guide#claims-based-authorization)
-//! describes it, where a client puts a token after a SASL exchange without credentials.
+//! describes it, where a client puts a token after a SASL exchange without credentials. It carries
+//! requests and responses on request-response nodes such as an entity's `$management` node, the way
+//! [AMQP request/response messaging](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response)
+//! describes them: the service answers each request, and the connection sends the response on the
+//! link that the request's reply-to names.
 //!
 //! The server does the TLS handshake before it gives a connection to a provider, so the stream
 //! carries the protocol from its first header. A client that asks for TLS inside the connection,
@@ -17,13 +21,15 @@
 //!
 //! What a service does is outside the protocol: the service implements [`Handler`], which decides
 //! whether to accept a connection, a token, or a link, stores the messages that clients send,
-//! chooses the messages and delivery tags it sends, and decides the outcome of each settlement.
+//! chooses the messages and delivery tags it sends, decides the outcome of each settlement, and
+//! answers the requests on request-response nodes.
 
 mod cbs;
 mod connection;
 mod encoding;
 mod frame;
 mod message;
+mod request;
 
 use std::future::{pending, poll_fn};
 use std::pin::{Pin, pin};
@@ -41,6 +47,7 @@ use types::messaging::Outcome;
 pub use cbs::{PutToken, Status};
 pub use encoding::DecodeError;
 pub use message::{Message, Outgoing};
+pub use request::Response;
 
 use connection::Connection;
 use frame::Reader;
@@ -135,7 +142,11 @@ pub trait Handler: Send {
     fn put_token(&mut self, token: PutToken) -> Status;
 
     /// The client attached `link` to a node other than `$cbs`. An error refuses the link: the
-    /// connection detaches it with the error.
+    /// connection detaches it with the error. A link to or from a request-response node, whose
+    /// address is `$management` or ends with `/$management` in any letter case, with or without a
+    /// trailing slash, carries requests to
+    /// [`request`](Handler::request) or their responses, and is never given to
+    /// [`transfer`](Handler::transfer) or [`fetch`](Handler::fetch).
     ///
     /// # Errors
     ///
@@ -156,6 +167,33 @@ pub trait Handler: Send {
 
     /// The client sent `message` on `link`. The outcome settles the delivery.
     fn transfer(&mut self, link: &Link, message: Message) -> Outcome;
+
+    /// The client sent `request` on `link`, a link to a request-response node. The response goes,
+    /// correlated by the request's message ID, to the client's link from the node whose target
+    /// address the request names as its reply-to, or, for a request that names none, to the only
+    /// link from the node in its session. That link always attaches with the sender settle mode
+    /// `settled`, whatever mode the client asks for, and the response is sent settled, so the client
+    /// never settles it. The connection rejects a request without such a link, and
+    /// one whose link has no room for another reply, before this call, so neither takes effect. An
+    /// error rejects the request's delivery instead of answering it. A service that answers no
+    /// requests refuses the links in [`attach`](Handler::attach); without that, every request is
+    /// rejected as not implemented.
+    ///
+    /// # Errors
+    ///
+    /// The error to reject the request's delivery with.
+    fn request(&mut self, link: &Link, request: &Message) -> Result<Response, Error> {
+        let _ = request;
+        let description = format!(
+            "The node {} answers no requests.",
+            link.address.as_deref().unwrap_or_default()
+        );
+        Err(Error::new(
+            types::definitions::AmqpError::NotImplemented,
+            Some(description),
+            None,
+        ))
+    }
 
     /// The client has credit, and room in its session's window, for up to `credit` messages on
     /// `link`. The connection sends the deliveries returned, and calls again when the client gives
