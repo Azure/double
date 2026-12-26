@@ -18,6 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         entry:
+          - { suite: arm }
           - { suite: graph }
           - { suite: graph/python }
           - { suite: key-vault }

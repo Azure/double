@@ -30,6 +30,7 @@ const ROOT: &str = "tests/acceptance";
 const TOOLS: &str = "localhost/acceptance-check-tools";
 /// The directory of the .NET program that makes the test certificates, under `tests/acceptance`.
 const CERTIFICATE_PROGRAM: &str = "graph";
+const LOCATIONS: &str = "docs/services/arm/public-locations.json";
 /// The variable in which the operator approves the tools image of a suite with addresses.
 const APPROVAL: &str = "ACCEPTANCE_TOOLS_IMAGE";
 
@@ -40,6 +41,8 @@ enum Input {
     Certificates,
     /// The compiled .NET test program in `dotnet`.
     DotnetHarness,
+    /// The recorded regions the location tests compare with, at their path in the repository.
+    RecordedLocations,
 }
 
 /// An image a suite's clients run in.
@@ -73,6 +76,16 @@ const fn client(image: &'static str, containerfile: &'static str) -> Client {
 /// Every directory under `tests/acceptance` that holds a `suite.toml`. A test fails when one is
 /// missing here, or is missing from the CI job and isn't listed in the tests as waiting.
 const SUITES: &[Suite] = &[
+    Suite {
+        name: "arm",
+        product: "arm/Product.Containerfile",
+        clients: &[
+            client("localhost/arm-locations-sdk-client", "Sdk.Containerfile"),
+            client("localhost/arm-locations-cli-client", "Cli.Containerfile"),
+        ],
+        input: Some(Input::RecordedLocations),
+        azure: None,
+    },
     Suite {
         name: "graph",
         product: "graph/Product.Containerfile",
@@ -306,6 +319,11 @@ fn build_and_check(
         Some(Input::Certificates) => make_certificates(&context)?,
         Some(Input::DotnetHarness) => {
             build_harness(&context, &context.join(ROOT).join(suite.name))?;
+        }
+        Some(Input::RecordedLocations) => {
+            let recorded = context.join(LOCATIONS);
+            fs::create_dir_all(recorded.with_file_name(""))?;
+            fs::copy(root.join(LOCATIONS), recorded)?;
         }
         None => {}
     }

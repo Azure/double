@@ -240,7 +240,10 @@ fn arguments() {
         &["storage", "--azure", "Test", "--executable", "a"],
     ] {
         let error = parse(invalid).err().expect("refused");
-        assert!(error.contains("Suites: graph, graph/python"), "{error}");
+        assert!(
+            error.contains("Suites: arm, graph, graph/python"),
+            "{error}"
+        );
     }
 }
 
