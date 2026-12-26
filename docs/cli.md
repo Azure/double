@@ -39,7 +39,7 @@ See [Check a tenant document](check-tenant-document.md) for a sample document an
 
 ## Create a Seed for the Azure CLI
 
-Run `azure-double init` to create `.double/tenant.json`, a minimal fictional tenant with an application password credential, the application's and Resource Manager's service principals, and one subscription called `Contoso Test`. The credentials are public test data for Azure Double only. The command starts no services and changes no client profile or certificate store. It prints the path as `{"seed": "<path>"}`.
+Run `azure-double init` to create `.double/tenant.json`, a small fictional tenant with an application password credential, service principals for the application, Resource Manager, and Microsoft Graph, one subscription called `Contoso Test`, the users Alex Example and Blake Example, and the group Operators, which has Alex as its one member. The application may read users and group memberships through Microsoft Graph. The credentials are public test data for Azure Double only. The command starts no services and changes no client profile or certificate store. It prints the path as `{"seed": "<path>"}`.
 
 ```shell
 azure-double init
@@ -51,7 +51,7 @@ Pass `--directory <directory>` to write somewhere else. The directory's parent m
 
 The Azure CLI signs in only over HTTPS. The `start` command above serves Resource Manager and the sign-in authority over HTTPS at `localhost`, with a certificate from the [installation root](manage-installation-root.md). [Sign in with the Azure CLI](services/arm/README.md#sign-in-with-the-azure-cli) describes the client configuration. Use the seed's values in place of that page's fictional ones: tenant `11111111-1111-4111-8111-111111111111`, application ID `33333333-3333-4333-8333-333333333333`, and password `not-a-real-secret`.
 
-`init` names Resource Manager's service principal for each audience that the cloud publishes, with and without its final `/`, so a token for any of them signs in. The [`--addressing` and `--name-suffix` options](start-azure-double.md#choose-the-addressing) choose the cloud, as they do for `start`. By default, the names are the public cloud's audiences, such as `https://management.core.windows.net/`. To start Azure Double's own cloud, initialize with the options that you pass to `start`:
+`init` names Resource Manager's service principal for each audience that the cloud publishes, with and without its final `/`, so a token for any of them signs in. The [`--addressing` and `--name-suffix` options](start-azure-double.md#choose-the-addressing) choose the cloud, as they do for `start`. By default, the names are the public cloud's audiences, such as `https://management.core.windows.net/`. It names Microsoft Graph's service principal the same way, and also for the address where `start` serves Graph by default, such as `https://localhost:7403/`, because the Azure CLI [asks for a token for that address](services/graph/README.md#accept-the-azure-clis-graph-token). If you change the address with `--graph-port` or `--graph-origin`, change that address in the seed, both with and without its final `/`, or `az ad` fails with "The resource is not imported." To start Azure Double's own cloud, initialize with the options that you pass to `start`:
 
 ```shell
 azure-double init --addressing named
@@ -75,6 +75,7 @@ From another terminal in the same directory, run:
 
 ```shell
 azure-double client run azure-cli --accept-local-authority -- account list --output table
+azure-double client run azure-cli --accept-local-authority -- ad user list --output table
 ```
 
 The runner reads the seed's one application and plaintext password credential, discovers the running cloud through its portal, and reuses `cloud register` in a private `.double/azure-cli` profile. It clears that profile's sign-in cache with `az account clear` before each login, so a restarted instance's signing keys can't invalidate a reused token. It forwards the arguments after `--` to the released Azure CLI, retaining its output and numeric exit code. Standard input is closed. Your existing Azure profile and extensions are untouched, and telemetry and update checks are disabled in the child processes.

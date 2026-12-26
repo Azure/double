@@ -34,6 +34,7 @@ const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
 const SECRET: &str = "synthetic-client-secret";
 const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 const RESOURCE_MANAGER_APPLICATION: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+const GRAPH_APPLICATION: &str = "00000003-0000-0000-c000-000000000000";
 /// Key Vault's audience in the public cloud.
 const PUBLIC_VAULTS: &str = "https://vault.azure.net";
 /// Key Vault's audience in Azure Double's own cloud at `team.localhost`.
@@ -46,7 +47,19 @@ const ISSUED: &str = "2030-01-02T03:04:05Z";
 fn each_addressing_serves_its_names_over_https_with_its_profile() {
     let state = StateHome::new("addressing-defaults");
 
-    let server = Server::start(&state, &["--portal-port", "0", "--key-vault-port", "0"]);
+    let (path, seed) = initialize(&state, &[], "localhost");
+    let server = Server::start(
+        &state,
+        &[
+            "--portal-port",
+            "0",
+            "--key-vault-port",
+            "0",
+            "--seed",
+            &path,
+        ],
+    );
+    server.stop_clock_at(ISSUED);
     let endpoints = &server.ready["endpoints"];
     assert_eq!(endpoints["resourceManager"], "https://localhost:7401/");
     assert_eq!(endpoints["authority"], "https://localhost:7402/");
@@ -58,14 +71,19 @@ fn each_addressing_serves_its_names_over_https_with_its_profile() {
         metadata["authentication"]["audiences"][0], "https://management.core.windows.net/",
         "{metadata}"
     );
+    reads_the_seeded_directory(&trusts_root, &seed, "localhost");
     drop(server);
 
     for suffix in ["azure-double.localhost", "other.localhost"] {
-        let mut args = vec!["--addressing", "named", "--portal-port", "0"];
+        let mut addressing = vec!["--addressing", "named"];
         if suffix != "azure-double.localhost" {
-            args.extend(["--name-suffix", suffix]);
+            addressing.extend(["--name-suffix", suffix]);
         }
+        let (path, seed) = initialize(&state, &addressing, suffix);
+        let mut args = addressing;
+        args.extend(["--portal-port", "0", "--seed", &path]);
         let server = Server::start(&state, &args);
+        server.stop_clock_at(ISSUED);
         let endpoints = &server.ready["endpoints"];
         for (endpoint, service, port) in [
             ("resourceManager", "management", 7401),
@@ -107,35 +125,8 @@ fn each_addressing_serves_its_names_over_https_with_its_profile() {
         ] {
             reaches(&trusts_root, &name, port);
         }
-        name_the_vault(&server, "contoso");
-        let (status, head, _) = exchange_at(
-            &trusts_root,
-            &format!("contoso.vault.{suffix}"),
-            7404,
-            "/secrets/greeting?api-version=7.5",
-        );
-        assert_eq!(status, 401, "{head}");
-        assert!(
-            head.contains(&format!(
-                r#"resource="https://vault.{suffix}:7404", scope="https://vault.{suffix}:7404/.default""#
-            )),
-            "a vault under {suffix} challenges for vault.{suffix}: {head}"
-        );
-        let (status, head, body) = exchange_at(
-            &trusts_root,
-            &format!("fabrikam.vault.{suffix}"),
-            7404,
-            "/secrets/greeting?api-version=7.5",
-        );
-        assert_eq!(status, 421, "{head}");
-        assert_eq!(
-            String::from_utf8_lossy(&body),
-            format!(
-                "Misdirected request: this listener doesn't serve fabrikam.vault.{suffix}. \
-                 It serves contoso.vault.{suffix}.\n"
-            ),
-            "only the configured vault answers under {suffix}"
-        );
+        reads_the_seeded_directory(&trusts_root, &seed, &format!("graph.{suffix}"));
+        challenges_only_for_its_vault(&trusts_root, &server, suffix);
     }
 }
 
@@ -461,7 +452,9 @@ fn a_scope_without_a_resource_asks_the_clouds_graph_on_sign_in_and_refresh() {
 /// The seed `azure-double init` writes for an addressing names Resource Manager's service
 /// principal under each audience the cloud metadata publishes there, with and without its final
 /// `/`, in the metadata's order. The seed's application gets a token for each audience, as the
-/// Azure CLI asks for it, and lists the seed's subscription with it.
+/// Azure CLI asks for it, and lists the seed's subscription with it. The seed names Microsoft
+/// Graph's service principal under each audience Graph accepts in that cloud, and under the
+/// address Graph listens at by default, with and without its final `/`.
 #[test]
 fn an_initialized_seed_signs_in_for_each_audience_its_cloud_publishes() {
     let state = StateHome::new("addressing-initialized-seed");
@@ -527,6 +520,25 @@ fn an_initialized_seed_signs_in_for_each_audience_its_cloud_publishes() {
         assert_eq!(
             principal["servicePrincipalNames"],
             json!(names),
+            "{management}"
+        );
+        let (resource, origin) = if management == "localhost" {
+            ("https://graph.microsoft.com", "https://localhost:7403")
+        } else {
+            (
+                "https://graph.team.localhost",
+                "https://graph.team.localhost:7403",
+            )
+        };
+        assert_eq!(
+            graph_principal(&seed)["servicePrincipalNames"],
+            json!([
+                GRAPH_APPLICATION,
+                format!("{resource}/"),
+                resource,
+                format!("{origin}/"),
+                origin,
+            ]),
             "{management}"
         );
         for audience in audiences {
@@ -955,8 +967,8 @@ fn handshake_at(
     Ok(())
 }
 
-/// Imports a tenant and configures the vault through `server`'s portal with the management
-/// commands, naming it `vault_name`, the one name the vault answers under its wildcard origin.
+/// Configures the vault of the seed's tenant through `server`'s portal with the management
+/// command, naming it `vault_name`, the one name the vault answers under its wildcard origin.
 /// The vault's authority must be at `localhost` or `127.0.0.1`, so it's the authority listener's
 /// port at `localhost`; a request without a token never reaches it.
 fn name_the_vault(server: &Server, vault_name: &str) {
@@ -964,15 +976,6 @@ fn name_the_vault(server: &Server, vault_name: &str) {
         .as_str()
         .expect("a portal address");
     let authority = "https://localhost:7402/";
-    let tenant = json!({"organization": {"id": TENANT}}).to_string();
-    stdout(&run(&[
-        "tenant",
-        "import",
-        "--document",
-        &tenant,
-        "--portal",
-        portal,
-    ]));
     let vault = json!({
         "tenant": TENANT,
         "authority": authority,
@@ -1188,6 +1191,104 @@ fn initialize(state: &StateHome, addressing: &[&str], management: &str) -> (Stri
     let seed = serde_json::from_slice(&std::fs::read(&path).expect("the seed exists"))
         .expect("the seed is JSON");
     (path, seed)
+}
+
+/// Names a vault, and checks that the default Key Vault port under `suffix` challenges a request
+/// to it and refuses one to another vault's name.
+fn challenges_only_for_its_vault(trusts_root: &Arc<ClientConfig>, server: &Server, suffix: &str) {
+    name_the_vault(server, "contoso");
+    let (status, head, _) = exchange_at(
+        trusts_root,
+        &format!("contoso.vault.{suffix}"),
+        7404,
+        "/secrets/greeting?api-version=7.5",
+    );
+    assert_eq!(status, 401, "{head}");
+    assert!(
+        head.contains(&format!(
+            r#"resource="https://vault.{suffix}:7404", scope="https://vault.{suffix}:7404/.default""#
+        )),
+        "a vault under {suffix} challenges for vault.{suffix}: {head}"
+    );
+    let (status, head, body) = exchange_at(
+        trusts_root,
+        &format!("fabrikam.vault.{suffix}"),
+        7404,
+        "/secrets/greeting?api-version=7.5",
+    );
+    assert_eq!(status, 421, "{head}");
+    assert_eq!(
+        String::from_utf8_lossy(&body),
+        format!(
+            "Misdirected request: this listener doesn't serve fabrikam.vault.{suffix}. \
+             It serves contoso.vault.{suffix}.\n"
+        ),
+        "only the configured vault answers under {suffix}"
+    );
+}
+
+/// Microsoft Graph's service principal in a seed that `azure-double init` wrote.
+fn graph_principal(seed: &Value) -> &Value {
+    seed["servicePrincipals"]
+        .as_array()
+        .expect("service principals")
+        .iter()
+        .find(|principal| principal["appId"] == GRAPH_APPLICATION)
+        .expect("Microsoft Graph's service principal")
+}
+
+/// Sends the requests of `az ad user list`, `az ad group list`, and `az ad group member check` as
+/// the seed's application, to the default ports with Graph at `graph`. The Azure CLI asks for a
+/// token for the Graph address that its cloud registers, so the seed must name that address.
+fn reads_the_seeded_directory(trusts_root: &Arc<ClientConfig>, seed: &Value, graph: &str) {
+    let application = &seed["applications"][0];
+    let credential = (
+        seed["organization"]["id"].as_str().expect("a tenant ID"),
+        application["appId"].as_str().expect("an application ID"),
+        application["passwordCredentials"][0]["secretText"]
+            .as_str()
+            .expect("a password"),
+    );
+    // The CLI registers the address with its final `/`, then appends `/.default`.
+    let resource = format!("https://{graph}:7403/");
+    let bearer = token_as(trusts_root, 7402, credential, &resource);
+    let answer = |method: &str, path: &str, body: &[u8]| {
+        let (status, head, body) = request_at(
+            trusts_root,
+            graph,
+            7403,
+            method,
+            path,
+            &[
+                ("Accept", "application/json"),
+                ("Authorization", &bearer),
+                ("Content-Type", "application/json"),
+            ],
+            body,
+        );
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(status, 200, "{graph}{path}: {head}\n{body}");
+        serde_json::from_str::<Value>(&body).expect("Graph's answer is JSON")
+    };
+    let users = answer("GET", "/v1.0/users", b"");
+    let ids: Vec<&Value> = users["value"]
+        .as_array()
+        .expect("users")
+        .iter()
+        .map(|user| &user["id"])
+        .collect();
+    assert_eq!(ids, [&seed["users"][0]["id"], &seed["users"][1]["id"]]);
+    let groups = answer("GET", "/v1.0/groups", b"");
+    assert_eq!(groups["value"].as_array().map(Vec::len), Some(1));
+    let group = groups["value"][0]["id"].as_str().expect("a group ID");
+    assert_eq!(group, seed["groups"][0]["id"]);
+    let check = json!({"groupIds": [group]}).to_string();
+    for (user, memberships) in ids.into_iter().zip([json!([group]), json!([])]) {
+        let user = user.as_str().expect("a user ID");
+        let path = format!("/v1.0/directoryObjects/{user}/checkMemberGroups");
+        let checked = answer("POST", &path, check.as_bytes());
+        assert_eq!(checked["value"], memberships, "{user}");
+    }
 }
 
 /// The subscriptions the Resource Manager at `host`:`port` lists for `bearer`.
