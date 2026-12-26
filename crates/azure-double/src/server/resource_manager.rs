@@ -4,6 +4,7 @@
 //! the call as before.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use azure_double_provider::http::header::IF_MATCH;
 use azure_double_provider::http::{HeaderMap, Method, Request, StatusCode};
@@ -84,6 +85,20 @@ impl Dispatcher {
             .find_map(|provider| provider.intercept(host, method, path, headers))
     }
 
+    /// How long the first provider, in order, that holds a request for `host` holds it, such as
+    /// a latency fault rule, for a request from a listener and a dispatched one alike.
+    pub(super) fn delay(
+        &self,
+        host: Host,
+        method: &Method,
+        path: &str,
+        headers: &HeaderMap,
+    ) -> Option<Duration> {
+        self.providers
+            .iter()
+            .find_map(|provider| provider.delay(host, method, path, headers))
+    }
+
     /// The answer to a request for `host` that no route serves, for a request from a listener and
     /// a dispatched one alike: `503 ServiceNotStarted` when no running service serves `host` and
     /// one that isn't running declares it, and otherwise `501 NotImplemented`.
@@ -107,6 +122,16 @@ impl ResourceManager for Dispatcher {
             return invalid(&dispatch.method, dispatch.path_and_query);
         };
         let path = request.uri().path();
+        if let Some(wait) = self.delay(
+            Host::ResourceManager,
+            request.method(),
+            path,
+            request.headers(),
+        ) {
+            // A dispatch runs on the thread of the provider that asked for it, never on a
+            // listener's, and holds no lock, so dispatches held at the same time wait side by side.
+            std::thread::sleep(wait);
+        }
         let intercepted = self.intercept(
             Host::ResourceManager,
             request.method(),

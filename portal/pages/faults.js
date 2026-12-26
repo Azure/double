@@ -1,7 +1,8 @@
 // The Faults page: rules that make a service answer the next matching requests with an error, such
-// as Microsoft Graph's 429 Too Many Requests. Every action runs a declared fault operation,
-// and the form shows the command that makes the same change. A refused request changes a rule's
-// version, so Edit and Delete read the rule again first. Edit fills in every input the rule has,
+// as Microsoft Graph's 429 Too Many Requests, or hold them for a delay before the service answers
+// as usual. Every action runs a declared fault operation,
+// and the form shows the command that makes the same change. A request the rule answers or holds
+// changes its version, so Edit and Delete read the rule again first. Edit fills in every input the rule has,
 // so saving keeps what the form doesn't change. A rule whose JSON holds an integer outside the safe
 // range still lists and deletes, because neither shows nor sends that value, but Edit refuses it so
 // saving can't round it.
@@ -29,7 +30,9 @@ const FIELDS = {
   body: ["Answer body (JSON)", () => json(), "Optional for Microsoft Graph's 429, which has a documented body. Required otherwise."],
   header: ["Answer headers (JSON)", () => json(),
     "Optional. Header names with text values, such as {\"x-ms-ratelimit-remaining-subscription-reads\": \"0\"}."],
-  count: ["Requests to refuse", () => text("numeric"), "How many matching requests the rule answers before requests go through again."],
+  latencyMs: ["Delay (milliseconds)", () => text("numeric"),
+    "Optional. 1 to 60000. Holds each matching request this long, then the service answers as usual. Leave the answer inputs empty."],
+  count: ["Requests to match", () => text("numeric"), "How many matching requests the rule answers or holds before requests go through again."],
   retryAfter: ["Retry after (seconds)", () => text("numeric"), "Optional. The Retry-After value each answer carries."],
 };
 
@@ -104,10 +107,10 @@ void start([SET, LIST, SHOW, DELETE], "No fault service installed", "This instan
   const reload = async () => {
     const listed = await call(find(LIST), {}, undefined, { omitInexact: true });
     rules.replaceChildren(listed.length === 0
-      ? empty("No fault rules", "Set a rule above to make a service answer matching requests with an error, such as Microsoft Graph's 429 Too Many Requests.")
+      ? empty("No fault rules", "Set a rule above to make a service answer matching requests with an error, such as Microsoft Graph's 429 Too Many Requests, or to slow them down.")
       : table("Fault rules", ["Name", "Service", "Method", "Path", "Caller", "Answer", "Requests left", "Retry after", "Actions"],
         listed.map((rule) => [rule.name, rule.host, rule.method ?? "Any", h("code", {}, rule.path), rule.principal ?? "Any",
-          String(rule.status ?? 429), `${rule.remaining} of ${rule.count}`,
+          rule.latencyMs === undefined ? String(rule.status ?? 429) : `Delay ${rule.latencyMs} ms`, `${rule.remaining} of ${rule.count}`,
           rule.retryAfter === undefined ? "None" : `${rule.retryAfter} s`, actions(rule.name)])));
     return listed;
   };

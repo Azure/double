@@ -701,13 +701,14 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `status` | integer | The HTTP status code the rule answers with, from 400 to 599. Without it, 429 Too Many Requests. |
 | `body` | object | The JSON object the rule answers with. Without it, the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
 | `header` | object | Headers the answer carries, each a name with a text value, such as x-ms-ratelimit-remaining-subscription-reads with 0. Every answer has Content-Type application/json unless a header here replaces it. Retry-After has its own field, retryAfter (--retry-after). |
-| `count` | integer | How many matching requests the rule answers. |
-| `remaining` | integer | How many more matching requests the rule answers. |
+| `latencyMs` | integer | How long, from 1 to 60000 milliseconds, the rule holds each matching request before it reaches the routes, which answer as usual. A rule with a latency never answers, so it names no status, body, header, or retryAfter. |
+| `count` | integer | How many matching requests the rule answers or holds. |
+| `remaining` | integer | How many more matching requests the rule answers or holds. |
 | `retryAfter` | integer | The number of seconds the answer's Retry-After header asks the client to wait. Without it, the answer has no Retry-After header. |
 
 ## `azure-double fault show`
 
-Show one fault rule and how many more requests it answers.
+Show one fault rule and how many more requests it answers or holds.
 
 - Request: `GET /api/management/faults/{name}`
 - Changes state: no
@@ -728,13 +729,14 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | `status` | integer | The HTTP status code the rule answers with, from 400 to 599. Without it, 429 Too Many Requests. |
 | `body` | object | The JSON object the rule answers with. Without it, the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
 | `header` | object | Headers the answer carries, each a name with a text value, such as x-ms-ratelimit-remaining-subscription-reads with 0. Every answer has Content-Type application/json unless a header here replaces it. Retry-After has its own field, retryAfter (--retry-after). |
-| `count` | integer | How many matching requests the rule answers. |
-| `remaining` | integer | How many more matching requests the rule answers. |
+| `latencyMs` | integer | How long, from 1 to 60000 milliseconds, the rule holds each matching request before it reaches the routes, which answer as usual. A rule with a latency never answers, so it names no status, body, header, or retryAfter. |
+| `count` | integer | How many matching requests the rule answers or holds. |
+| `remaining` | integer | How many more matching requests the rule answers or holds. |
 | `retryAfter` | integer | The number of seconds the answer's Retry-After header asks the client to wait. Without it, the answer has no Retry-After header. |
 
 ## `azure-double fault set`
 
-Answer the next requests on a path with an error, or change such a rule at the version you read.
+Answer the next requests on a path with an error, or hold them for a latency, or change such a rule at the version you read.
 
 - Request: `PUT /api/management/faults/{name}`
 - Changes state: yes
@@ -749,7 +751,8 @@ Answer the next requests on a path with an error, or change such a rule at the v
 | `--status <integer>` | `status` | body | integer | no | The HTTP status code the rule answers with, from 400 to 599. Without it, 429 Too Many Requests. |
 | `--body <file>` | `body` | body | object | no | The JSON object the rule answers with. Without it, the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
 | `--header <name=value>` | `header` | body | object | no | Headers the answer carries, each a name with a text value, such as x-ms-ratelimit-remaining-subscription-reads with 0. Every answer has Content-Type application/json unless a header here replaces it. Retry-After has its own field, retryAfter (--retry-after). |
-| `--count <integer>` | `count` | body | integer | yes | How many matching requests the rule answers. |
+| `--latency-ms <integer>` | `latencyMs` | body | integer | no | How long, from 1 to 60000 milliseconds, the rule holds each matching request before it reaches the routes, which answer as usual. A rule with a latency never answers, so it names no status, body, header, or retryAfter. |
+| `--count <integer>` | `count` | body | integer | yes | How many matching requests the rule answers or holds. |
 | `--retry-after <integer>` | `retryAfter` | body | integer | no | The number of seconds the answer's Retry-After header asks the client to wait. Without it, the answer has no Retry-After header. |
 
 Returns one JSON object with these fields, and its `etag` if it has a version:
@@ -764,8 +767,9 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | `status` | integer | The HTTP status code the rule answers with, from 400 to 599. Without it, 429 Too Many Requests. |
 | `body` | object | The JSON object the rule answers with. Without it, the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
 | `header` | object | Headers the answer carries, each a name with a text value, such as x-ms-ratelimit-remaining-subscription-reads with 0. Every answer has Content-Type application/json unless a header here replaces it. Retry-After has its own field, retryAfter (--retry-after). |
-| `count` | integer | How many matching requests the rule answers. |
-| `remaining` | integer | How many more matching requests the rule answers. |
+| `latencyMs` | integer | How long, from 1 to 60000 milliseconds, the rule holds each matching request before it reaches the routes, which answer as usual. A rule with a latency never answers, so it names no status, body, header, or retryAfter. |
+| `count` | integer | How many matching requests the rule answers or holds. |
+| `remaining` | integer | How many more matching requests the rule answers or holds. |
 | `retryAfter` | integer | The number of seconds the answer's Retry-After header asks the client to wait. Without it, the answer has no Retry-After header. |
 
 ## `azure-double fault delete`

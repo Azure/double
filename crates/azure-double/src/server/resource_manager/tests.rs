@@ -9,7 +9,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use azure_double_ambient::ServiceClock;
+use azure_double_ambient::{ServiceClock, SystemClock};
 use azure_double_arm::ResourceManager as Arm;
 use azure_double_directory::Directory;
 use azure_double_provider::cloud::CloudProfile;
@@ -18,11 +18,12 @@ use azure_double_provider::registry::{Built, Declaration, Handles, Registry};
 use azure_double_provider::resources::{Resources, Scopes, is_under};
 use azure_double_provider::response::json;
 use azure_double_provider::{
-    Access, Admission, Ask, Authorizer, Bytes, Call, Decision, Dispatch, Host, Plane, Principal,
-    Provider, Reason, Refusal, Response, Route, Standard, Verdict,
+    Access, Admission, Ask, Authorizer, Bytes, Call, Decision, Dispatch, Host, Manage, Origins,
+    Plane, Principal, Provider, Reason, Refusal, Response, Route, Standard, Verdict,
 };
 use serde_json::{Value, json as value};
 
+use crate::Faults;
 use crate::management::Catalog;
 use crate::requests::Requests;
 use crate::server::{Listener, Services, Transport, run};
@@ -289,6 +290,8 @@ struct Server {
     manager: SocketAddr,
     authority: SocketAddr,
     widgets: Arc<Widgets>,
+    /// The instance's fault rules, which the Resource Manager listener and every dispatch pass.
+    faults: Arc<Faults>,
     clock: ServiceClock,
 }
 
@@ -324,8 +327,10 @@ impl Server {
             .expect("the tenant imports");
         let resources = Resources::default();
         let widgets = Arc::new(Widgets::default());
+        let faults = Arc::new(Faults::default());
         let mut providers: Vec<Arc<dyn Provider>> = vec![
             Arc::new(Faulty),
+            Arc::clone(&faults) as Arc<dyn Provider>,
             Arc::clone(&widgets) as Arc<dyn Provider>,
             Arc::new(Gadgets),
             Arc::new(Relay(Host::ResourceManager)),
@@ -338,9 +343,15 @@ impl Server {
             admission = Some(arm.admission());
             providers.insert(1, Arc::new(arm));
         }
-        let catalog = Catalog::new(&providers).expect("the providers declare no operations");
+        let catalog = Catalog::new(&providers).expect("the providers' operations are valid");
         Self::serving(
-            providers, catalog, widgets, authorizer, admission, resources, clock,
+            providers,
+            catalog,
+            (widgets, faults),
+            authorizer,
+            admission,
+            resources,
+            clock,
         )
     }
 
@@ -369,7 +380,7 @@ impl Server {
         Self::serving(
             providers,
             catalog,
-            Arc::new(Widgets::default()),
+            (Arc::new(Widgets::default()), Arc::new(Faults::default())),
             Arc::new(Standard),
             None,
             Resources::default(),
@@ -380,11 +391,11 @@ impl Server {
     /// Starts the listeners for `providers`, `catalog` and `authorizer`, with `admission` as
     /// Resource Manager's checks when the Resource Manager service runs, `resources` as the
     /// instance's resource index, with the scope of [`CLOSING`] in it, and `clock` as the service
-    /// clock.
+    /// clock. The tests read the widget type and the fault rules in `(widgets, faults)`.
     fn serving(
         providers: Vec<Arc<dyn Provider>>,
         catalog: Catalog,
-        widgets: Arc<Widgets>,
+        (widgets, faults): (Arc<Widgets>, Arc<Faults>),
         authorizer: Arc<dyn Authorizer>,
         admission: Option<Arc<dyn Admission>>,
         resources: Resources,
@@ -430,6 +441,7 @@ impl Server {
             manager,
             authority,
             widgets,
+            faults,
             clock,
         }
     }
@@ -923,4 +935,92 @@ fn a_dispatch_that_cant_form_a_request_gets_400_invalid_dispatch() {
         )}})
     );
     assert_eq!(server.handled(), 0);
+}
+
+/// A latency rule on the Resource Manager host holds each write a provider dispatches in-process
+/// that it matches for its delay, and then the write reaches its route, which answers as it always
+/// does. Writes it holds at the same time wait side by side, so a test can check that independent
+/// writes overlap. Once the rule's count runs out, a dispatched write doesn't wait.
+#[test]
+fn a_latency_rule_holds_dispatched_writes_side_by_side() {
+    const DELAY: Duration = Duration::from_millis(1_000);
+    let server = Server::start(Arc::new(LetsRefusalsThrough));
+    server.create_group("g");
+    let input = serde_json::Map::from_iter([
+        ("name".to_owned(), value!("slow-widgets")),
+        ("host".to_owned(), value!("resourceManager")),
+        ("method".to_owned(), value!("PUT")),
+        (
+            "path".to_owned(),
+            value!("/subscriptions/*/resourceGroups/*/providers/Microsoft.Example/widgets/*"),
+        ),
+        ("latencyMs".to_owned(), value!(1_000)),
+        ("count".to_owned(), value!(2)),
+    ]);
+    server
+        .faults
+        .manage(&Manage {
+            operation: "fault-set",
+            input: &input,
+            if_match: None,
+            origins: &Origins::default(),
+        })
+        .expect("the latency rule is set");
+
+    let clock = SystemClock::new();
+    let put = |name: &str| {
+        let path = widget(
+            SUBSCRIPTION,
+            "g",
+            name,
+            &format!("?api-version={WIDGET_VERSION}"),
+        );
+        let sent = clock.now().monotonic;
+        let answer = server.dispatch("PUT", &path, r#"{"size":1}"#, None);
+        (answer, sent, clock.now().monotonic)
+    };
+    let started = clock.now().monotonic;
+    let writes: Vec<(Answer, Duration, Duration)> = thread::scope(|scope| {
+        let writes: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|name| scope.spawn(move || put(name)))
+            .collect();
+        writes
+            .into_iter()
+            .map(|write| write.join().expect("no panic"))
+            .collect()
+    });
+    let total = clock.now().monotonic.saturating_sub(started);
+    for (answer, sent, read) in &writes {
+        assert!(
+            read.saturating_sub(*sent) >= DELAY,
+            "each write waits: {:?}",
+            read.saturating_sub(*sent)
+        );
+        assert_eq!(answer.status, 201, "{}", answer.body);
+        assert_eq!(
+            answer.json(),
+            value!({"route": "widget-put", "admitted": CALLER, "ifMatch": null,
+                "body": r#"{"size":1}"#})
+        );
+    }
+    let first_read = writes.iter().map(|(_, _, read)| *read).min();
+    let last_read = writes.iter().map(|(_, _, read)| *read).max();
+    let spread = last_read
+        .zip(first_read)
+        .map(|(last, first)| last.saturating_sub(first));
+    assert!(
+        spread < Some(DELAY),
+        "the answers arrive together, not one delay apart: {spread:?}"
+    );
+    assert!(total < DELAY * 2, "the waits run side by side: {total:?}");
+    assert_eq!(server.handled(), 2);
+
+    let (after, sent, read) = put("c");
+    assert!(
+        read.saturating_sub(sent) < DELAY,
+        "a spent rule holds nothing: {:?}",
+        read.saturating_sub(sent)
+    );
+    assert_eq!(after.status, 201, "{}", after.body);
 }

@@ -74,6 +74,16 @@ impl Provider for Shared {
         self.0.intercept(host, method, path, headers)
     }
 
+    fn delay(
+        &self,
+        host: Host,
+        method: &http::Method,
+        path: &str,
+        headers: &http::HeaderMap,
+    ) -> Option<std::time::Duration> {
+        self.0.delay(host, method, path, headers)
+    }
+
     fn serving(&self, hosts: &[Host]) {
         self.0.serving(hosts);
     }

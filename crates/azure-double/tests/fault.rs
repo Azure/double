@@ -994,3 +994,309 @@ fn headers_are_name_value_pairs_on_the_command_line() {
     let listed = server.call("GET", "/api/management/faults", None, None);
     assert_eq!(listed.json(), json!([]), "{}", listed.text());
 }
+
+/// The delay the latency tests set: long enough that a request it holds can't finish within it by
+/// chance, and short enough to keep the tests quick.
+const LATENCY: Duration = Duration::from_millis(1_500);
+
+/// A path on the authority listener that answers the same document each time.
+const DISCOVERY: &str = "/organizations/v2.0/.well-known/openid-configuration";
+
+/// Sends `GET path` to the listener on `port`, and returns the answer with the times, on the
+/// host's monotonic clock, at which the request was sent and its answer read.
+fn timed(port: u16, path: &str) -> (Answer, Duration, Duration) {
+    let clock = azure_double_ambient::SystemClock::new();
+    let sent = clock.now().monotonic;
+    let answer = send(port, "GET", path, &[], b"");
+    (answer, sent, clock.now().monotonic)
+}
+
+/// A latency rule never answers: it holds each matching request for its delay and then lets the
+/// route answer, as many requests as its count. Requests it holds at the same time each wait the
+/// delay, and their waits overlap. Requests on other paths never wait, and once the count runs
+/// out, matching requests don't either.
+#[test]
+fn a_latency_rule_holds_matching_requests_and_then_the_route_answers() {
+    let server = Instance::start(BIN, &[]);
+    let authority = server.port("authority");
+    let (expected, sent, read) = timed(authority, DISCOVERY);
+    assert_eq!(expected.status, 200, "{}", expected.text());
+    assert!(
+        read.saturating_sub(sent) < LATENCY,
+        "{:?}",
+        read.saturating_sub(sent)
+    );
+
+    let output = server.run(&[
+        "fault",
+        "set",
+        "--name",
+        "slow-discovery",
+        "--host",
+        "authority",
+        "--method",
+        "GET",
+        "--path",
+        "/*/v2.0/.well-known/openid-configuration",
+        "--latency-ms",
+        "1500",
+        "--count",
+        "3",
+        "--output",
+        "json",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let created: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(
+        without_etag(created),
+        json!({
+            "name": "slow-discovery",
+            "host": "authority",
+            "method": "GET",
+            "path": "/*/v2.0/.well-known/openid-configuration",
+            "latencyMs": 1500,
+            "count": 3,
+            "remaining": 3,
+        })
+    );
+
+    let (_, sent, read) = timed(authority, "/organizations/discovery/instance");
+    assert!(
+        read.saturating_sub(sent) < LATENCY,
+        "another path waits: {:?}",
+        read.saturating_sub(sent)
+    );
+    let shown = server.call("GET", "/api/management/faults/slow-discovery", None, None);
+    assert_eq!(shown.json()["remaining"], 3, "{}", shown.text());
+
+    let (held, sent, read) = timed(authority, DISCOVERY);
+    assert!(
+        read.saturating_sub(sent) >= LATENCY,
+        "the request waits: {:?}",
+        read.saturating_sub(sent)
+    );
+    assert_eq!(held.status, expected.status, "{}", held.text());
+    assert_eq!(held.json(), expected.json());
+
+    let clock = azure_double_ambient::SystemClock::new();
+    let started = clock.now().monotonic;
+    let intervals: Vec<(Answer, Duration, Duration)> = thread::scope(|scope| {
+        let requests: Vec<_> = (0..2)
+            .map(|_| scope.spawn(move || timed(authority, DISCOVERY)))
+            .collect();
+        requests
+            .into_iter()
+            .map(|request| request.join().expect("no panic"))
+            .collect()
+    });
+    let total = clock.now().monotonic.saturating_sub(started);
+    for (answer, sent, read) in &intervals {
+        assert!(
+            read.saturating_sub(*sent) >= LATENCY,
+            "each request waits: {:?}",
+            read.saturating_sub(*sent)
+        );
+        assert_eq!(answer.status, expected.status, "{}", answer.text());
+        assert_eq!(answer.json(), expected.json());
+    }
+    let first_read = intervals.iter().map(|(_, _, read)| *read).min();
+    let last_read = intervals.iter().map(|(_, _, read)| *read).max();
+    let spread = last_read
+        .zip(first_read)
+        .map(|(last, first)| last.saturating_sub(first));
+    assert!(
+        spread < Some(LATENCY),
+        "the answers arrive together, not one delay apart: {spread:?}"
+    );
+    assert!(total < LATENCY * 2, "the waits run side by side: {total:?}");
+
+    let (after, sent, read) = timed(authority, DISCOVERY);
+    assert!(
+        read.saturating_sub(sent) < LATENCY,
+        "a spent rule holds nothing: {:?}",
+        read.saturating_sub(sent)
+    );
+    assert_eq!(after.json(), expected.json());
+    let shown = server.call("GET", "/api/management/faults/slow-discovery", None, None);
+    assert_eq!(shown.json()["remaining"], 0, "{}", shown.text());
+}
+
+/// A rule either holds requests or answers them with an error, so a latency rule that names any
+/// part of an answer is refused, as is a latency outside 1 to 60000 milliseconds. Nothing is
+/// stored.
+#[test]
+fn a_latency_rule_with_an_answer_or_out_of_range_is_refused() {
+    let server = Instance::start(BIN, &[]);
+    for (name, body, expected) in [
+        (
+            "with-status",
+            json!({ "path": "/v1.0/users", "latencyMs": 100, "status": 503, "count": 1 }),
+            "can't name --latency-ms with --status",
+        ),
+        (
+            "with-body",
+            json!({ "path": "/v1.0/users", "latencyMs": 100, "body": {}, "count": 1 }),
+            "can't name --latency-ms with --body",
+        ),
+        (
+            "with-header",
+            json!({ "path": "/v1.0/users", "latencyMs": 100, "header": { "x-ms-a": "1" }, "count": 1 }),
+            "can't name --latency-ms with --header",
+        ),
+        (
+            "with-retry",
+            json!({ "path": "/v1.0/users", "latencyMs": 100, "retryAfter": 1, "count": 1 }),
+            "can't name --latency-ms with --retry-after",
+        ),
+        (
+            "zero",
+            json!({ "path": "/v1.0/users", "latencyMs": 0, "count": 1 }),
+            "from 1 to 60000",
+        ),
+        (
+            "too-long",
+            json!({ "path": "/v1.0/users", "latencyMs": 60_001, "count": 1 }),
+            "from 1 to 60000",
+        ),
+    ] {
+        let answer = server.call(
+            "PUT",
+            &format!("/api/management/faults/{name}"),
+            None,
+            Some(&body.to_string()),
+        );
+        assert_eq!(answer.status, 400, "{name}: {}", answer.text());
+        assert_eq!(answer.json()["error"]["code"], "InvalidInput", "{name}");
+        let message = answer.json()["error"]["message"]
+            .as_str()
+            .expect("a message")
+            .to_owned();
+        assert!(message.contains(expected), "{name}: {message}");
+    }
+    let output = server.run(&[
+        "fault",
+        "set",
+        "--name",
+        "both",
+        "--path",
+        "/v1.0/users",
+        "--latency-ms",
+        "100",
+        "--status",
+        "503",
+        "--count",
+        "1",
+    ]);
+    assert_ne!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("can't name --latency-ms with --status"),
+        "{}",
+        stderr(&output)
+    );
+    let listed = server.call("GET", "/api/management/faults", None, None);
+    assert_eq!(listed.json(), json!([]), "{}", listed.text());
+}
+
+/// The shortest and the longest latency a rule takes, 1 and 60000 milliseconds, are stored as
+/// given, from the command line and from the management API alike.
+#[test]
+fn a_latency_rule_takes_1_to_60000_milliseconds() {
+    let server = Instance::start(BIN, &[]);
+    let output = server.run(&[
+        "fault",
+        "set",
+        "--name",
+        "shortest",
+        "--path",
+        "/v1.0/users",
+        "--latency-ms",
+        "1",
+        "--count",
+        "1",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let body = json!({ "path": "/v1.0/groups", "latencyMs": 60_000, "count": 1 });
+    let answer = server.call(
+        "PUT",
+        "/api/management/faults/longest",
+        None,
+        Some(&body.to_string()),
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+
+    let listed = server.call("GET", "/api/management/faults", None, None);
+    let latencies: Vec<(Value, Value)> = listed
+        .json()
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|rule| (rule["name"].clone(), rule["latencyMs"].clone()))
+        .collect();
+    assert_eq!(
+        latencies,
+        [
+            (json!("longest"), json!(60_000)),
+            (json!("shortest"), json!(1))
+        ],
+        "{}",
+        listed.text()
+    );
+}
+
+/// When a latency rule and an error rule both match a request, each spends one of its count: the
+/// request waits the delay and then gets the error rule's answer. The delay is host time, so it
+/// holds the request just as long while the service clock is stopped.
+#[test]
+fn a_request_both_kinds_of_rule_match_waits_and_then_gets_the_error() {
+    let server = Instance::start(BIN, &[]);
+    let authority = server.port("authority");
+    let stopped = server.run(&["time", "stop"]);
+    assert_eq!(stopped.status.code(), Some(0), "{}", stderr(&stopped));
+    let path = "/*/v2.0/.well-known/openid-configuration";
+    for (name, body) in [
+        (
+            "slow-discovery",
+            json!({ "host": "authority", "path": path, "latencyMs": 1_500, "count": 2 }),
+        ),
+        (
+            "discovery-unavailable",
+            json!({ "host": "authority", "path": path, "status": 503,
+                "body": { "error": "temporarily_unavailable" }, "count": 1 }),
+        ),
+    ] {
+        let answer = server.call(
+            "PUT",
+            &format!("/api/management/faults/{name}"),
+            None,
+            Some(&body.to_string()),
+        );
+        assert_eq!(answer.status, 200, "{name}: {}", answer.text());
+    }
+
+    let (refused, sent, read) = timed(authority, DISCOVERY);
+    assert!(
+        read.saturating_sub(sent) >= LATENCY,
+        "the request waits before the error: {:?}",
+        read.saturating_sub(sent)
+    );
+    assert_eq!(refused.status, 503, "{}", refused.text());
+    assert_eq!(
+        refused.json(),
+        json!({ "error": "temporarily_unavailable" })
+    );
+    let remaining = |name: &str| {
+        let shown = server.call("GET", &format!("/api/management/faults/{name}"), None, None);
+        shown.json()["remaining"].clone()
+    };
+    assert_eq!(remaining("slow-discovery"), 1);
+    assert_eq!(remaining("discovery-unavailable"), 0);
+
+    let (held, sent, read) = timed(authority, DISCOVERY);
+    assert!(
+        read.saturating_sub(sent) >= LATENCY,
+        "the request waits with the clock stopped: {:?}",
+        read.saturating_sub(sent)
+    );
+    assert_eq!(held.status, 200, "{}", held.text());
+    assert_eq!(remaining("slow-discovery"), 0);
+}
