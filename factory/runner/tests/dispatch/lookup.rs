@@ -1,7 +1,10 @@
 //! The runner finds each program a run starts the way the platform does. `revalidate` records
 //! the file it found for each step's check and then runs it, so these tests read the lookup
 //! from the record.
-use crate::support::{BUILD, Scratch, text};
+use crate::{
+    executable_copy::copy_executable,
+    support::{BUILD, Scratch, text},
+};
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -55,7 +58,7 @@ fn judge() -> String {
 fn place(dir: &Path) -> PathBuf {
     fs::create_dir_all(dir).unwrap();
     let copy = dir.join(judge());
-    fs::copy(env::current_exe().unwrap(), &copy).unwrap();
+    copy_executable(&env::current_exe().unwrap(), &copy);
     copy
 }
 

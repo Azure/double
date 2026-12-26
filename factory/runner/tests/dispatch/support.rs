@@ -1,4 +1,5 @@
 //! A private run directory and helpers that drive `runner` as a separate process.
+use crate::executable_copy::copy_executable;
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
@@ -167,15 +168,16 @@ impl Scratch {
         let this = env::current_exe().unwrap();
         let name = format!("judge{}", env::consts::EXE_SUFFIX);
         let folders = (self.root.join("old"), self.root.join("new"));
-        for dir in [&folders.0, &folders.1] {
+        // The extra bytes go into a file that never runs, because a program that this process has
+        // open for writing can't start on Linux.
+        let newer = self.root.join("newer-judge");
+        fs::copy(&this, &newer).unwrap();
+        let mut file = fs::OpenOptions::new().append(true).open(&newer).unwrap();
+        std::io::Write::write_all(&mut file, b"a newer check").unwrap();
+        for (from, dir) in [(&this, &folders.0), (&newer, &folders.1)] {
             fs::create_dir_all(dir).unwrap();
-            fs::copy(&this, dir.join(&name)).unwrap();
+            copy_executable(from, &dir.join(&name));
         }
-        let mut new = fs::OpenOptions::new()
-            .append(true)
-            .open(folders.1.join(&name))
-            .unwrap();
-        std::io::Write::write_all(&mut new, b"a newer check").unwrap();
         folders
     }
 

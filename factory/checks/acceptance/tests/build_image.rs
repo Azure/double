@@ -26,6 +26,8 @@ use serde_json::Value;
 mod engine;
 #[path = "../../../../xtask/tests/support/executable.rs"]
 mod executable;
+#[path = "../../../../xtask/tests/support/executable_copy.rs"]
+mod executable_copy;
 
 use engine::{
     ABSENT, BASH, BREAK, BROKEN, CHECKED, EDIT, ENGINE, FAIL_CREATED, FAIL_RM, LABEL, LABELS,
@@ -191,7 +193,7 @@ impl StandIns {
         let exe = env::current_exe().unwrap();
         for name in ["podman", "cargo"] {
             let stand_in = dir.join(name).with_extension(env::consts::EXE_EXTENSION);
-            fs::copy(&exe, stand_in).unwrap();
+            executable_copy::copy_executable(&exe, &stand_in);
         }
         let mut path = vec![dir.clone()];
         path.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));

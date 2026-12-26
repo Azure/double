@@ -2,6 +2,7 @@
 //! now a different file blocks the run instead of judging the step, until `runner pin` accepts
 //! the file found now.
 use crate::{
+    executable_copy::copy_executable,
     revalidate::{JUDGED, sha256},
     support::{BUILD, PLAN, Scratch, start_args, text},
 };
@@ -287,7 +288,7 @@ pub(crate) fn run_keeps_work_that_finished_while_its_check_changed() {
     let mut runner = scratch.spawn("pin-run", "20");
     scratch.wait_while_running(&mut runner, "started");
     let pinned = judge_in(&scratch.root.join("old"));
-    fs::copy(judge_in(&scratch.root.join("new")), &pinned).unwrap();
+    copy_executable(&judge_in(&scratch.root.join("new")), &pinned);
     scratch.release();
     let out = runner.wait_with_output().unwrap();
     let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
