@@ -147,8 +147,8 @@ impl Agents {
         )
     }
 
-    pub(super) fn list_agents(&self, call: &Call<'_>, organization: &str) -> Response {
-        if call.param("poolId") != Some("1") {
+    pub(super) fn list_agents(&self, call: &Call<'_>, organization: &str, pool: &str) -> Response {
+        if pool != "1" {
             return pool_missing();
         }
         let name = match decoded_query(call, "agentName") {
@@ -173,8 +173,8 @@ impl Agents {
         )
     }
 
-    pub(super) fn add_agent(&self, call: &Call<'_>, organization: &str) -> Response {
-        if call.param("poolId") != Some("1") {
+    pub(super) fn add_agent(&self, call: &Call<'_>, organization: &str, pool: &str) -> Response {
+        if pool != "1" {
             return pool_missing();
         }
         let Ok(input) = serde_json::from_slice::<Value>(call.request.body()) else {

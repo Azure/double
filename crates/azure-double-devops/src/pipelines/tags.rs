@@ -3,40 +3,12 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::{Call, Host, Response, Route};
+use azure_double_provider::Response;
+use azure_double_provider::http::StatusCode;
 use serde_json::json;
 
 use super::{Pipelines, number};
 use crate::protocol::{area_locations, error, json_response};
-
-pub(super) fn routes() -> impl Iterator<Item = Route> {
-    [
-        (
-            "devops.pipelines.buildLocations",
-            Method::OPTIONS,
-            "/{organization}/_apis/build",
-        ),
-        (
-            "devops.pipelines.tags.list",
-            Method::GET,
-            "/{organization}/{projectId}/_apis/build/builds/{buildId}/tags",
-        ),
-        (
-            "devops.pipelines.tags.add",
-            Method::PUT,
-            "/{organization}/{projectId}/_apis/build/builds/{buildId}/tags/{tag}",
-        ),
-    ]
-    .into_iter()
-    .map(|(id, method, path)| Route {
-        id,
-        method,
-        path,
-        operation: None,
-        host: Host::DevOps,
-    })
-}
 
 /// The location of Tags - Add Build Tag and Tags - Get Build Tags.
 pub(super) fn locations() -> Response {
@@ -53,11 +25,9 @@ pub(super) fn locations() -> Response {
 
 impl Pipelines {
     /// Answers Tags - Get Build Tags.
-    pub(super) fn list_tags(&self, call: &Call<'_>, organization: &str) -> Response {
-        let project = call.param("projectId").expect("the route captures it");
-        let build = number(call, "buildId");
+    pub(super) fn list_tags(&self, organization: &str, project: &str, build: &str) -> Response {
         self.read(organization, |org| {
-            build
+            number(build)
                 .and_then(|build| org.runs.get(&build))
                 .filter(|run| run.project == project)
                 .map_or_else(build_missing, |run| tags_json(&run.tags))
@@ -65,12 +35,16 @@ impl Pipelines {
     }
 
     /// Answers Tags - Add Build Tag.
-    pub(super) fn add_tag(&self, call: &Call<'_>, organization: &str) -> Response {
-        let project = call.param("projectId").expect("the route captures it");
-        let Some(build) = number(call, "buildId") else {
+    pub(super) fn add_tag(
+        &self,
+        organization: &str,
+        project: &str,
+        build: &str,
+        tag: &str,
+    ) -> Response {
+        let Some(build) = number(build) else {
             return build_missing();
         };
-        let tag = call.param("tag").expect("the route captures it");
         let tag = match percent_encoding::percent_decode_str(tag).decode_utf8() {
             Ok(tag) if !tag.trim().is_empty() => Cow::into_owned(tag),
             _ => {
