@@ -248,5 +248,5 @@ steps:
     output_schema: schemas/service-result.schema.json
     validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, publish-results, --output, "{output}", --contract, "38", --input, discover-behavior, "{input:discover-behavior}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, run-acceptance, "{input:run-acceptance}", --input, integrate-before-double, "{input:integrate-before-double}"]
     transitions: { success: complete, failure: publish-results }
-    limits: { attempts: 2, minutes: 30, spending: 5 }
+    limits: { attempts: 2, minutes: 30, spending: 15 }
     after_interruption: { mode: rerun }
