@@ -13,6 +13,20 @@
     },
     "date": { "type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
     "count": { "type": "integer", "minimum": 0 },
+    "follow_ups": {
+      "description": "Work the build can't do within its allowed paths and tools, such as a change another step makes, a benchmark on dedicated hardware, a maintainer's decision, or a change outside the build's allowed paths. A follow-up doesn't send the run back; the pull request carries it.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "reason", "source"],
+        "properties": {
+          "item": { "$ref": "#/$defs/text" },
+          "reason": { "description": "Why the build can't do it.", "$ref": "#/$defs/text" },
+          "source": { "description": "The file or `https://` URL that asks for it.", "$ref": "#/$defs/text" }
+        }
+      }
+    },
     "evidence_question": {
       "description": "Information the build or the scenarios need and an earlier step should have produced, such as how the service treats an empty list or a paging token.",
       "type": "object",

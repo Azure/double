@@ -720,6 +720,34 @@ pub(crate) fn pinned_build_skips_listeners_and_runners() {
     assert!(prompt.contains("Return one JSON object"), "{prompt}");
 }
 
+/// A run pinned to the contract 38 workflow, whose publish-results check takes no
+/// `--input check-and-repair`, still publishes when the newer check judges it: contract 38
+/// neither reads the evaluation there nor asks the publish prompt for its follow-ups.
+pub(crate) fn pinned_38_publishes_without_the_evaluation() {
+    let walk = Walk::new("walk-contract-38", &fixture("references"), &[]);
+    let workflow = walk.tree.work().join(WORKFLOW);
+    let current = fs::read_to_string(&workflow).unwrap();
+    let evaluation =
+        "--input, check-and-repair, \"{input:check-and-repair}\", --input, discover-behavior";
+    assert_eq!(current.matches(evaluation).count(), 1, "{current}");
+    let pinned = pinned_to(&current, 38).replace(evaluation, "--input, discover-behavior");
+    fs::write(&workflow, &pinned).unwrap();
+    walk.start_builds_at(&commit_all(
+        &walk.tree.work(),
+        "Pin the contract 38 workflow",
+    ));
+    let out = checked(&walk.run("rg-38"));
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    let orders = walk.orders();
+    let publish = orders
+        .iter()
+        .find(|order| order["step"] == "publish-results")
+        .unwrap();
+    let prompt = fs::read_to_string(publish["prompt"].as_str().unwrap()).unwrap();
+    assert!(!prompt.contains("{contract"), "{prompt}");
+    assert!(!prompt.contains("follow_ups"), "{prompt}");
+}
+
 /// A run pinned to a workflow without the protocol crate step dispatches the newer build prompt
 /// with the instruction to start from the target base and record it, and without the
 /// instructions that need the protocol crates.

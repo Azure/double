@@ -325,6 +325,138 @@ pub(crate) fn failed_scenario_fails_the_evaluation() {
         .names("check-and-repair: scenario-failed: rg-create-or-update");
 }
 
+/// From contract 41 an evaluation that records a repair fails, so the run returns to the build
+/// with it instead of passing to acceptance with a repair no step reads. Runs on contracts 28
+/// and 38 keep their verdict.
+pub(crate) fn recorded_repair_fails_the_evaluation() {
+    let tree = Tree::new("repair-open");
+    let step = "check-and-repair";
+    let mut evaluation = fixture(step);
+    evaluation["repairs"] = json!([{
+        "defect": "the listener starts only when an environment variable is set",
+        "role": "Rowan",
+        "evidence": "runs/check/evaluation/rg-create-or-update.json"
+    }]);
+    tree.check(step, &evaluation).names(
+        "check-and-repair: repair-open: Rowan: the listener starts only when an environment \
+         variable is set (evidence: runs/check/evaluation/rg-create-or-update.json)",
+    );
+    for pinned in ["28", "38"] {
+        tree.check_under(Some(pinned), step, &evaluation, &[])
+            .passes(step);
+    }
+}
+
+/// From contract 41 only a repair for the builder, whom the runner sends every failed evaluation
+/// to, fails the evaluation, whether its role names the builder's agent, its step, or the
+/// builder. A repair for another role would loop on a build that can't make it,
+/// so it passes, and the published result must carry it as its own follow-up, with the repair's
+/// defect as the item and its evidence as the source.
+pub(crate) fn repair_for_another_role_becomes_a_follow_up() {
+    let tree = Tree::new("repair-follow-up");
+    let step = "check-and-repair";
+    let mut evaluation = fixture(step);
+    let defect = "the expected status contradicts the cited specification";
+    evaluation["repairs"] = json!([{
+        "defect": defect,
+        "role": "scenario review",
+        "evidence": "runs/check/evaluation/rg-create-or-update.json"
+    }]);
+    tree.check(step, &evaluation).passes(step);
+
+    let publish = "publish-results";
+    let inputs = [(step, &evaluation)];
+    tree.check_with(publish, &fixture(publish), &inputs)
+        .names("publish-results: follow-up-dropped: the expected status contradicts");
+    tree.check_under(Some("38"), publish, &fixture(publish), &inputs)
+        .passes(publish);
+    let mut result = fixture(publish);
+    result["follow_ups"] = json!([{
+        "item": defect,
+        "reason": "Only scenario review changes a locked expected result.",
+        "source": "runs/check/evaluation/rg-create-or-update.json"
+    }]);
+    tree.check_with(publish, &result, &inputs).passes(publish);
+    result["follow_ups"][0]["source"] = json!("runs/check/evaluation/rg-delete.json");
+    tree.check_with(publish, &result, &inputs)
+        .names("publish-results: follow-up-dropped: the expected status contradicts");
+
+    let mut twice = evaluation.clone();
+    let mut second = twice["repairs"][0].clone();
+    second["evidence"] = json!("runs/check/evaluation/rg-delete.json");
+    twice["repairs"].as_array_mut().unwrap().push(second);
+    let inputs = [(step, &twice)];
+    result["follow_ups"][0]["source"] = json!("runs/check/evaluation/rg-create-or-update.json");
+    tree.check_with(publish, &result, &inputs)
+        .names("publish-results: follow-up-dropped: the expected status contradicts");
+    let mut other = result["follow_ups"][0].clone();
+    other["source"] = json!("runs/check/evaluation/rg-delete.json");
+    let mut both = result.clone();
+    both["follow_ups"].as_array_mut().unwrap().push(other);
+    tree.check_with(publish, &both, &inputs).passes(publish);
+
+    let mut same = evaluation.clone();
+    let repeated = same["repairs"][0].clone();
+    same["repairs"].as_array_mut().unwrap().push(repeated);
+    let inputs = [(step, &same)];
+    tree.check_with(publish, &result, &inputs)
+        .names("publish-results: follow-up-dropped: the expected status contradicts");
+    let mut copies = result.clone();
+    let copy = copies["follow_ups"][0].clone();
+    copies["follow_ups"].as_array_mut().unwrap().push(copy);
+    tree.check_with(publish, &copies, &inputs).passes(publish);
+
+    for role in ["rowan", "the builder", "build-the-fake"] {
+        evaluation["repairs"][0]["role"] = json!(role);
+        tree.check(step, &evaluation).names(&format!(
+            "check-and-repair: repair-open: {role}: the expected status"
+        ));
+        let inputs = [(step, &evaluation)];
+        tree.check_with(publish, &fixture(publish), &inputs)
+            .passes(publish);
+    }
+}
+
+/// Work the build can't do is a follow-up: it doesn't fail the evaluation, and the
+/// published result carries it to the pull request.
+pub(crate) fn follow_up_reaches_the_published_result() {
+    let tree = Tree::new("follow-ups");
+    let follow_up = json!({
+        "item": "Compare startup with cargo xtask bench on an idle machine",
+        "reason": "No factory step runs on dedicated hardware.",
+        "source": ".github/instructions/code.instructions.md"
+    });
+    let mut evaluation = fixture("check-and-repair");
+    evaluation["follow_ups"] = json!([follow_up]);
+    tree.check("check-and-repair", &evaluation)
+        .passes("check-and-repair");
+
+    let step = "publish-results";
+    let inputs = [("check-and-repair", &evaluation)];
+    tree.check_with(step, &fixture(step), &inputs)
+        .names("publish-results: follow-up-dropped: Compare startup with cargo xtask bench");
+    let mut result = fixture(step);
+    result["follow_ups"] = json!([follow_up]);
+    tree.check_with(step, &result, &inputs).passes(step);
+    result["follow_ups"][0]["reason"] = json!("Not needed.");
+    tree.check_with(step, &result, &inputs)
+        .names("publish-results: follow-up-dropped: Compare startup with cargo xtask bench");
+    tree.check_under(Some("28"), step, &fixture(step), &inputs)
+        .passes(step);
+    for pinned in ["28", "38"] {
+        tree.check_lacking(
+            Some(pinned),
+            step,
+            &fixture(step),
+            &[],
+            &["check-and-repair"],
+        )
+        .passes(step);
+    }
+    tree.check_lacking(Some("41"), step, &fixture(step), &[], &["check-and-repair"])
+        .names("publish-results: input-missing: check-and-repair");
+}
+
 /// The evaluation runs the locked scenarios, and the suite excludes an open one, so a result
 /// for an open scenario is reported without failing the evaluation.
 pub(crate) fn open_scenario_result_is_not_a_failure() {

@@ -54,6 +54,10 @@
       }
     },
     "gaps": { "$ref": "common.schema.json#/$defs/texts" },
+    "follow_ups": {
+      "description": "Each follow-up the evaluation recorded, which the pull request lists for its reviewers. From contract 41 the check fails a result that leaves one out.",
+      "$ref": "common.schema.json#/$defs/follow_ups"
+    },
     "gap": {
       "description": "True when the build returns the evidence or input still needed instead of a fully tested change.",
       "type": "boolean"

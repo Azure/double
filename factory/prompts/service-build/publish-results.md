@@ -24,6 +24,7 @@ You are Sage. This step records the build's checked results for the caller. It r
 3. For each scenario, record whether it is required, its acceptance outcome (`open` when it wasn't run), its evidence level (`implemented` or `released-client passed`; `reference-compared` only with an Azure reference result), and whether it is Azure-validated.
 4. Build `azure_validated_open` from `{input:write-and-validate-scenarios}`, not the acceptance report or your `outcomes` list. Include each scenario ID whose `azure_validated` isn't `true`, even if the scenario wasn't run offline or appears in `excluded`. An offline pass or exclusion doesn't establish Azure validation.
 5. List excluded cases with reasons, and every gap: open cases, missing recordings, unresolved client paths, and each `unresolved` item from `{input:build-the-fake}`, with the requirement, its open scenarios, and the evidence that would settle it. Set `gap` to `true` when the caller still needs evidence or input before the change is complete.
+   - {contract:41}Copy each entry of `follow_ups` from `{input:check-and-repair}` into `follow_ups` unchanged: work the build can't do, such as a change another step makes or a benchmark on dedicated hardware. Add a follow-up for each of its `repairs` whose `role` isn't Rowan, with the repair's `defect` as the `item`, the role that would make it in the `reason`, and its `evidence` as the `source`, one follow-up for each repair. The check fails a result that leaves one out.
    <!-- if input integrate-before-double -->
    Under the `both` outcome, copy `{input:integrate-before-double}` unchanged into `official`, so the caller reads the official side's coverage beside the double's. The counts, outcomes, and gaps above stay the double's. Without that input, leave `official` out.
    <!-- end if -->
@@ -37,6 +38,7 @@ You are Sage. This step records the build's checked results for the caller. It r
    - The exact verification commands with their results, including the acceptance counts from `{input:run-acceptance}`.
    - The base it builds on, `{input:target-base}`.
    - The service's documentation page and its Portal screenshots from `{input:write-service-docs}`, which the change includes. Link the page by its repository path.
+   - {contract:41}Each follow-up from `{input:check-and-repair}`: the work the build can't do, why, and the source that asks for it, so a reviewer or maintainer can take it up.
 
    Don't add a workflow run section. When the run ends, the operator appends the output of `runner summary`: the exact command that started the run and each that resumed it, its terminal state, and each action taken after it ended, with its commit.
 

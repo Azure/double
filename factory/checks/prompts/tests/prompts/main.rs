@@ -413,6 +413,18 @@ const TESTS: &[harness::Test] = &[
         late::failed_scenario_fails_the_evaluation,
     ),
     (
+        "repair_for_another_role_becomes_a_follow_up",
+        late::repair_for_another_role_becomes_a_follow_up,
+    ),
+    (
+        "recorded_repair_fails_the_evaluation",
+        late::recorded_repair_fails_the_evaluation,
+    ),
+    (
+        "follow_up_reaches_the_published_result",
+        late::follow_up_reaches_the_published_result,
+    ),
+    (
         "open_scenario_result_is_not_a_failure",
         late::open_scenario_result_is_not_a_failure,
     ),
@@ -1258,6 +1270,10 @@ const TESTS: &[harness::Test] = &[
     (
         "pinned_build_starts_from_the_target_base",
         walk::pinned_build_starts_from_the_target_base,
+    ),
+    (
+        "pinned_38_publishes_without_the_evaluation",
+        walk::pinned_38_publishes_without_the_evaluation,
     ),
     (
         "pinned_build_skips_listeners_and_runners",
