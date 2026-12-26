@@ -1320,7 +1320,7 @@ mod publish {
             ]);
             let gate = Gate::new(Arc::new(Allows)).with_resources(self.resources.clone());
             let call = Call::new(route, params, &request, &origins, &gate);
-            let Some(access) = provider.access(route) else {
+            let Some(access) = provider.access(&call) else {
                 return provider.handle(&call);
             };
             let template = provider
