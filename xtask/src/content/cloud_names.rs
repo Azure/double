@@ -9,18 +9,25 @@
 //! issuer host, and the instance discovery host. The cloud profile crate holds them, so this rule
 //! keeps no list.
 //!
-//! Test code sets up names of its own, so the rule skips each item under `#[cfg(test)]` and each
-//! module file that a `#[cfg(test)] mod` declaration names. A module file is found from the file
-//! that declares it, so only the full check runs the rule.
+//! Test code sets up names of its own, so the rule skips each item behind a `cfg` condition that
+//! is false outside tests, such as `#[cfg(test)]`, and each module file that only test code
+//! loads, as [`crate::rust_modules`] reads the declarations. Each declaration counts for the file it
+//! loads, which a `path` attribute, on it or on an inline module around it, can name. A file that
+//! another declaration the rule reads may load is read, and so is a Cargo target's root, which
+//! production compiles whatever loads it. A declaration whose file can't be told keeps every file it
+//! may load read. A file outside `src` that only test code loads is test code too, so a declaration
+//! in it loads only test code, and a declaration outside test code keeps each file it loads read.
+//! A module file is found from the file that declares it, so only the full check runs the rule.
 
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
 use azure_double_cloud::{CloudProfile, MSAL_DISCOVERY_HOST};
-use proc_macro2::{Delimiter, Literal, TokenStream, TokenTree};
+use proc_macro2::{Literal, TokenStream};
 
 use super::Finding;
+use crate::rust_modules::{Build, File, Item, Module, module_folder, walk};
 
 /// The cloud profile crate, which writes the public cloud's names down.
 const PROFILES: &str = "crates/azure-double-cloud/";
@@ -38,38 +45,436 @@ pub(super) fn applies(path: &str) -> bool {
             .is_some_and(|extension| extension == "rs")
 }
 
+/// Whether `path` is a crate's manifest, which tells the rule the crate's target roots.
+pub(super) fn is_manifest(path: &str) -> bool {
+    !path.starts_with(PROFILES)
+        && path
+            .strip_prefix("crates/")
+            .and_then(|path| path.split_once('/'))
+            .is_some_and(|(_, file)| file == "Cargo.toml")
+}
+
+/// Whether `path` is a crate's Rust file outside `src`, such as a build script, whose module
+/// declarations the rule follows when production code compiles it.
+pub(super) fn is_outside_source(path: &str) -> bool {
+    !path.starts_with(PROFILES)
+        && path
+            .strip_prefix("crates/")
+            .and_then(|path| path.split_once('/'))
+            .is_some_and(|(_, file)| !file.starts_with("src/"))
+        && Path::new(path)
+            .extension()
+            .is_some_and(|extension| extension == "rs")
+}
+
 /// Checks the product code in `sources`, which maps each file the rule reads to its text.
-pub(super) fn check(sources: &BTreeMap<String, String>) -> Vec<Finding> {
+/// `manifests` maps each crate's `Cargo.toml` to its text, and `outside` maps each crate's Rust
+/// file outside `src` to its text.
+pub(super) fn check(
+    sources: &BTreeMap<String, String>,
+    manifests: &BTreeMap<String, String>,
+    outside: &BTreeMap<String, String>,
+) -> Vec<Finding> {
     let hosts = public_hosts();
     let mut findings = Vec::new();
-    let mut test_modules = Vec::new();
+    let mut declarations = Vec::new();
+    let (roots, mut untold) = targets(sources, outside, manifests);
     for (path, text) in sources {
-        let mut scan = Scan {
-            path,
-            hosts: &hosts,
-            findings: Vec::new(),
-            test_modules: Vec::new(),
+        let tokens = match TokenStream::from_str(text) {
+            Ok(tokens) => tokens,
+            Err(error) => {
+                findings.push(Finding::error(
+                    path,
+                    error.span().start().line,
+                    "The cloud name rule can't read this file as Rust tokens.",
+                ));
+                continue;
+            }
         };
-        match TokenStream::from_str(text) {
-            Ok(tokens) => scan.items(tokens, &module_folder(path)),
-            Err(error) => scan.findings.push(Finding::error(
-                path,
-                error.span().start().line,
-                "The cloud name rule can't read this file as Rust tokens.",
-            )),
-        }
-        findings.extend(scan.findings);
-        test_modules.extend(scan.test_modules);
+        walk(tokens, &mut |item| match item {
+            Item::Literal(literal) => findings.extend(finding(path, &hosts, literal)),
+            Item::Module(module) => declarations.push((path.as_str(), module)),
+        });
     }
-    findings.retain(|finding| {
-        !test_modules.iter().any(|module| {
-            finding
-                .path
-                .strip_prefix(module.as_str())
-                .is_some_and(|rest| rest == ".rs" || rest.starts_with('/'))
-        })
-    });
+    // Modules can leave `src` and come back, so the rule follows each declaration outside a
+    // test-only item, from every file under `src` and every root outside it, into each file outside
+    // `src` it may load, and reads that file's declarations in turn. Whether a file is test code is
+    // settled afterwards, over files in `src` and outside it alike.
+    let mut queue: Vec<&str> = roots
+        .iter()
+        .filter_map(|root| outside.get_key_value(root))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    let mut followed: BTreeSet<&str> = queue.iter().copied().collect();
+    for (path, module) in &declarations {
+        follow(outside, &roots, path, module, &mut followed, &mut queue);
+    }
+    while let Some(path) = queue.pop() {
+        let Ok(tokens) = TokenStream::from_str(&outside[path]) else {
+            untold.insert(crate_of(path).to_owned());
+            continue;
+        };
+        let mut found = Vec::new();
+        walk(tokens, &mut |item| {
+            if let Item::Module(module) = item {
+                found.push(module);
+            }
+        });
+        for module in found {
+            follow(outside, &roots, path, &module, &mut followed, &mut queue);
+            declarations.push((path, module));
+        }
+    }
+    let test = test_files(sources, outside, &roots, &untold, &declarations);
+    findings.retain(|finding| !test.contains(&finding.path));
     findings
+}
+
+/// Queues each file in `outside` that `module`, declared in `from` outside a test-only item, may
+/// load and that the rule hasn't followed yet.
+fn follow<'a>(
+    outside: &'a BTreeMap<String, String>,
+    roots: &BTreeSet<String>,
+    from: &str,
+    module: &Module,
+    followed: &mut BTreeSet<&'a str>,
+    queue: &mut Vec<&'a str>,
+) {
+    if module.build == Build::Test {
+        return;
+    }
+    let loaded = loads(from, module, roots.contains(from), true);
+    for file in loaded.iter().flat_map(|loaded| &loaded.files) {
+        if let Some((file, _)) = outside.get_key_value(file)
+            && followed.insert(file)
+        {
+            queue.push(file);
+        }
+    }
+}
+
+/// The files a declaration may load, as the compiler finds them.
+struct Loads {
+    /// Every file the declaration may load.
+    files: Vec<String>,
+    /// The files among them that a `path` attribute names.
+    paths: Vec<String>,
+    /// The folder of the module's own declared modules, when its file is settled and found by name.
+    folder: Option<String>,
+    /// Whether the declaration loads one settled file, or one of a pair found by name.
+    settled: bool,
+}
+
+/// The files that only test code compiles, in `src` or outside it. A file is test code when a
+/// test-only declaration loads it or the module whose folder holds it, every declaration that may
+/// load it is test code, and it isn't a Cargo target's root. A declaration in a test file is test
+/// code, so test code carries through files outside `src`, and a production declaration anywhere
+/// keeps a file production. A declaration whose file can't be told, or a crate whose targets can't
+/// be told, keeps each file in its crate, so the rule reads them.
+fn test_files(
+    sources: &BTreeMap<String, String>,
+    outside: &BTreeMap<String, String>,
+    roots: &BTreeSet<String>,
+    untold: &BTreeSet<String>,
+    declarations: &[(&str, Module)],
+) -> BTreeSet<String> {
+    // A file that a `path` attribute may load can hold module declarations relative to its own
+    // folder or to the folder named for it, so the rule considers both.
+    let path_loaded: BTreeSet<String> = declarations
+        .iter()
+        .filter_map(|(from, module)| loads(from, module, roots.contains(*from), false))
+        .flat_map(|found| found.paths)
+        .collect();
+    let loads: Vec<(&str, &Module, Option<Loads>)> = declarations
+        .iter()
+        .map(|(from, module)| {
+            (
+                *from,
+                module,
+                loads(
+                    from,
+                    module,
+                    roots.contains(*from),
+                    path_loaded.contains(*from),
+                ),
+            )
+        })
+        .collect();
+    let mut test = BTreeSet::new();
+    loop {
+        let test_code =
+            |from: &str, module: &Module| module.build == Build::Test || test.contains(from);
+        let mut unknown: BTreeSet<&str> = loads
+            .iter()
+            .filter(|(from, module, found)| found.is_none() && !test_code(from, module))
+            .map(|(from, _, _)| crate_of(from))
+            .collect();
+        unknown.extend(untold.iter().map(String::as_str));
+        let next: BTreeSet<String> = sources
+            .keys()
+            .chain(outside.keys())
+            .filter(|file| !unknown.contains(crate_of(file)) && !roots.contains(*file))
+            .filter(|file| {
+                let mut covered = false;
+                for (from, module, found) in &loads {
+                    let Some(found) = found else { continue };
+                    let named = found.files.iter().any(|loaded| loaded == *file);
+                    if !test_code(from, module) {
+                        if named {
+                            return false;
+                        }
+                    } else if found.settled {
+                        covered |= named
+                            || found.folder.as_ref().is_some_and(|folder| {
+                                file.strip_prefix(folder.as_str())
+                                    .is_some_and(|rest| rest.starts_with('/'))
+                            });
+                    }
+                }
+                covered
+            })
+            .cloned()
+            .collect();
+        if next == test {
+            return test;
+        }
+        test = next;
+    }
+}
+
+/// The crate folder that holds `file`, such as `crates/a`.
+fn crate_of(file: &str) -> &str {
+    file.match_indices('/')
+        .nth(1)
+        .map_or(file, |(index, _)| &file[..index])
+}
+
+/// The files that `module`, declared in `from`, may load, or `None` when a `path` value can't be
+/// read or leaves the repository. When `root`, `from` is a Cargo target's root. When `path_loaded`,
+/// `from` itself was loaded by a `path` attribute, so its declared modules may be in either of two
+/// folders.
+fn loads(from: &str, module: &Module, root: bool, path_loaded: bool) -> Option<Loads> {
+    let file = Path::new(from);
+    let parent = file.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut folders = vec![module_folder(file, root)];
+    if path_loaded {
+        folders.push(module_folder(file, true));
+        folders.dedup();
+    }
+    let (name, inline) = module.path.split_last()?;
+    // The folders of the inline modules around the declaration, as the compiler finds them. An
+    // inline module's own modules are in the folder named for it, or the folder its `path`
+    // attribute names: relative to the declaring file's folder for the outermost inline module,
+    // even in a file that isn't a root or `mod.rs`, and to the folder of the inline module around
+    // it for any other.
+    let mut dirs = folders;
+    let mut unsettled = false;
+    for (depth, (inline_name, named)) in inline.iter().zip(&module.inline).enumerate() {
+        let start = if depth == 0 {
+            vec![parent.clone()]
+        } else {
+            dirs.clone()
+        };
+        let by_name = dirs.iter().map(|dir| dir.join(inline_name));
+        let by_path = |paths: &[String]| -> Vec<PathBuf> {
+            start
+                .iter()
+                .flat_map(|dir| paths.iter().map(move |path| dir.join(path)))
+                .collect()
+        };
+        dirs = match named {
+            File::Named => by_name.collect(),
+            File::Path(path) => by_path(std::slice::from_ref(path)),
+            File::Unsettled(paths) => {
+                unsettled = true;
+                by_name.chain(by_path(paths.as_deref()?)).collect()
+            }
+        };
+        dirs.sort();
+        dirs.dedup();
+    }
+    let settled = dirs.len() == 1 && !unsettled;
+    let named: Vec<String> = dirs
+        .iter()
+        .map(|dir| normal(&dir.join(name)))
+        .collect::<Option<_>>()?;
+    let by_name = || {
+        named
+            .iter()
+            .flat_map(|base| [format!("{base}.rs"), format!("{base}/mod.rs")])
+            .collect::<Vec<_>>()
+    };
+    // A `path` outside inline modules is relative to the declaring file's folder, and inside them,
+    // to the folder of the inline module.
+    let bases = if inline.is_empty() {
+        std::slice::from_ref(&parent)
+    } else {
+        dirs.as_slice()
+    };
+    let resolve = |paths: &[String]| -> Option<Vec<String>> {
+        bases
+            .iter()
+            .flat_map(|base| paths.iter().map(move |path| normal(&base.join(path))))
+            .collect()
+    };
+    Some(match &module.file {
+        File::Named => Loads {
+            files: by_name(),
+            paths: Vec::new(),
+            folder: settled.then(|| named[0].clone()),
+            settled,
+        },
+        File::Path(path) => {
+            let paths = resolve(std::slice::from_ref(path))?;
+            Loads {
+                files: paths.clone(),
+                paths,
+                folder: None,
+                settled: bases.len() == 1 && !unsettled,
+            }
+        }
+        File::Unsettled(paths) => {
+            let paths = resolve(paths.as_deref()?)?;
+            let mut files = by_name();
+            files.extend(paths.iter().cloned());
+            Loads {
+                files,
+                paths,
+                folder: None,
+                settled: false,
+            }
+        }
+    })
+}
+
+/// The roots of each crate's Cargo targets among `sources` and `outside`, which production builds
+/// compile whatever loads them, and the crates whose targets can't be told. Cargo finds a crate's
+/// `src/lib.rs`, `src/main.rs`, each file in `src/bin`, each `main.rs` one folder below it, and
+/// `build.rs` itself, and the crate's manifest in `manifests` may name a library, binary or build
+/// script root. A root that the manifest names for a target replaces the one Cargo would find for
+/// it: a `[lib]` `path` replaces `src/lib.rs`, a `[[bin]]` `path` replaces the binary of the same
+/// name, `src/main.rs` for the package's own name, and a `build` value replaces `build.rs`. A
+/// manifest that doesn't parse, names a root that can't be read, or turns off Cargo's own search
+/// for targets leaves its crate's targets untold.
+fn targets(
+    sources: &BTreeMap<String, String>,
+    outside: &BTreeMap<String, String>,
+    manifests: &BTreeMap<String, String>,
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut roots: BTreeSet<String> = sources
+        .keys()
+        .chain(outside.keys())
+        .filter(|path| {
+            let Some(rest) = path.strip_prefix(crate_of(path)) else {
+                return false;
+            };
+            if rest == "/build.rs" {
+                return true;
+            }
+            match rest
+                .strip_prefix("/src/")
+                .map(|source| (source, source.strip_prefix("bin/")))
+            {
+                Some((_, Some(bin))) => bin
+                    .split_once('/')
+                    .is_none_or(|(_, rest)| rest == "main.rs"),
+                Some((source, None)) => source == "lib.rs" || source == "main.rs",
+                None => false,
+            }
+        })
+        .cloned()
+        .collect();
+    let mut untold = BTreeSet::new();
+    let crates: BTreeSet<&str> = sources
+        .keys()
+        .chain(outside.keys())
+        .map(|path| crate_of(path))
+        .collect();
+    for krate in crates {
+        let Some(text) = manifests.get(&format!("{krate}/Cargo.toml")) else {
+            continue;
+        };
+        match named_roots(krate, text) {
+            Some((named, replaced)) => {
+                roots.retain(|root| !replaced.contains(root));
+                roots.extend(named);
+            }
+            None => {
+                untold.insert(krate.to_owned());
+            }
+        }
+    }
+    (roots, untold)
+}
+
+/// The target roots that the manifest `text` of the crate in `krate` names, and the roots Cargo
+/// would find that they replace, or `None` when they can't be told.
+fn named_roots(krate: &str, text: &str) -> Option<(Vec<String>, BTreeSet<String>)> {
+    let manifest: toml::Table = toml::from_str(text).ok()?;
+    let package = manifest.get("package").and_then(toml::Value::as_table);
+    let searches = ["autolib", "autobins"].iter().all(|key| {
+        package
+            .and_then(|package| package.get(*key))
+            .is_none_or(|value| value.as_bool() != Some(false))
+    });
+    if !searches {
+        return None;
+    }
+    let at = |path: &str| normal(&Path::new(krate).join(path));
+    let mut paths = Vec::new();
+    let mut replaced = BTreeSet::new();
+    if let Some(path) = manifest.get("lib").and_then(|lib| lib.get("path")) {
+        paths.push(at(path.as_str()?)?);
+        replaced.insert(format!("{krate}/src/lib.rs"));
+    }
+    match package.and_then(|package| package.get("build")) {
+        Some(toml::Value::Boolean(true)) | None => {}
+        Some(toml::Value::Boolean(false)) => {
+            replaced.insert(format!("{krate}/build.rs"));
+        }
+        Some(build) => {
+            paths.push(at(build.as_str()?)?);
+            replaced.insert(format!("{krate}/build.rs"));
+        }
+    }
+    let name = package.and_then(|package| package.get("name"));
+    if let Some(bins) = manifest.get("bin") {
+        for bin in bins.as_array()? {
+            let Some(path) = bin.get("path") else {
+                continue;
+            };
+            paths.push(at(path.as_str()?)?);
+            let Some(bin) = bin.get("name") else {
+                continue;
+            };
+            let bin = bin.as_str()?;
+            replaced.insert(format!("{krate}/src/bin/{bin}.rs"));
+            replaced.insert(format!("{krate}/src/bin/{bin}/main.rs"));
+            if name.and_then(toml::Value::as_str) == Some(bin) {
+                replaced.insert(format!("{krate}/src/main.rs"));
+            }
+        }
+    }
+    for path in &paths {
+        replaced.remove(path);
+    }
+    Some((paths, replaced))
+}
+
+/// `path` with `.` and `..` resolved, written with `/`, or `None` when it leaves the repository.
+fn normal(path: &Path) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    Some(parts.join("/"))
 }
 
 /// The public cloud's hosts, as the public profile names them.
@@ -93,140 +498,18 @@ fn public_hosts() -> Vec<String> {
     hosts
 }
 
-/// The folder that holds the files of the modules `path` declares: a crate root's or `mod.rs`'s
-/// own folder, and for any other file, the folder named for it.
-fn module_folder(path: &str) -> String {
-    let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
-    match file {
-        "lib.rs" | "main.rs" | "mod.rs" => folder.to_owned(),
-        _ => format!("{folder}/{}", file.trim_end_matches(".rs")),
-    }
+/// A finding when `literal`, in the file at `path`, names a public cloud host.
+fn finding(path: &str, hosts: &[String], literal: &Literal) -> Option<Finding> {
+    let text = literal.to_string().to_ascii_lowercase();
+    let host = hosts.iter().find(|host| names(&text, host))?;
+    Some(Finding::error(
+        path,
+        literal.span().start().line,
+        format!(
+            "This literal names the public cloud host {host}. Read the name from the cloud profile Azure Double runs under."
+        ),
+    ))
 }
-
-/// What the rule finds in one file.
-struct Scan<'s> {
-    path: &'s str,
-    hosts: &'s [String],
-    findings: Vec<Finding>,
-    /// Each module that a `#[cfg(test)] mod <name>;` declaration names, as its folder and name
-    /// without an extension.
-    test_modules: Vec<String>,
-}
-
-impl Scan<'_> {
-    /// Reads the items in `tokens`, whose module files are in `folder`.
-    fn items(&mut self, tokens: TokenStream, folder: &str) {
-        let mut tokens = tokens.into_iter().peekable();
-        let mut after_mod = false;
-        let mut module = None;
-        while let Some(token) = tokens.next() {
-            match token {
-                TokenTree::Punct(punct) if punct.as_char() == '#' => {
-                    let inner = tokens.next_if(|token| is_punct(token, '!')).is_some();
-                    let Some(TokenTree::Group(attribute)) = tokens.next() else {
-                        continue;
-                    };
-                    match attribute_name(&attribute.stream()).as_deref() {
-                        Some("doc") => {}
-                        Some("cfg") if test_only(&attribute.stream()) => {
-                            if inner {
-                                return;
-                            }
-                            self.skip_item(&mut tokens, folder);
-                        }
-                        _ => self.items(attribute.stream(), folder),
-                    }
-                }
-                TokenTree::Ident(ident) => {
-                    module = after_mod.then(|| ident.to_string());
-                    after_mod = ident == "mod";
-                }
-                TokenTree::Group(group) => {
-                    // An inline module's own modules are in the folder named for it.
-                    let inner = match module.take() {
-                        Some(name) if group.delimiter() == Delimiter::Brace => {
-                            format!("{folder}/{name}")
-                        }
-                        _ => folder.to_owned(),
-                    };
-                    after_mod = false;
-                    self.items(group.stream(), &inner);
-                }
-                TokenTree::Literal(literal) => {
-                    (after_mod, module) = (false, None);
-                    self.literal(&literal);
-                }
-                TokenTree::Punct(_) => (after_mod, module) = (false, None),
-            }
-        }
-    }
-
-    /// Skips the item after a `#[cfg(test)]` attribute, through its body or its final `;`, and
-    /// records the module file a `mod <name>;` declaration names.
-    fn skip_item(&mut self, tokens: &mut impl Iterator<Item = TokenTree>, folder: &str) {
-        let mut after_mod = false;
-        let mut name = None;
-        for token in tokens {
-            match token {
-                TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => return,
-                TokenTree::Punct(punct) if punct.as_char() == ';' => {
-                    if let Some(name) = name {
-                        self.test_modules.push(format!("{folder}/{name}"));
-                    }
-                    return;
-                }
-                TokenTree::Ident(ident) => {
-                    if after_mod {
-                        name = Some(ident.to_string());
-                    }
-                    after_mod = ident == "mod";
-                }
-                _ => after_mod = false,
-            }
-        }
-    }
-
-    /// Adds a finding when `literal` names a public cloud host.
-    fn literal(&mut self, literal: &Literal) {
-        let text = literal.to_string().to_ascii_lowercase();
-        if let Some(host) = self.hosts.iter().find(|host| names(&text, host)) {
-            self.findings.push(Finding::error(
-                self.path,
-                literal.span().start().line,
-                format!(
-                    "This literal names the public cloud host {host}. Read the name from the cloud profile Azure Double runs under."
-                ),
-            ));
-        }
-    }
-}
-
-/// Whether `token` is the punctuation `character`.
-fn is_punct(token: &TokenTree, character: char) -> bool {
-    matches!(token, TokenTree::Punct(punct) if punct.as_char() == character)
-}
-
-/// The name of the attribute whose tokens inside the brackets are `tokens`.
-fn attribute_name(tokens: &TokenStream) -> Option<String> {
-    match tokens.clone().into_iter().next() {
-        Some(TokenTree::Ident(ident)) => Some(ident.to_string()),
-        _ => None,
-    }
-}
-
-/// Whether the attribute is `cfg(test)`, which leaves its item out of every build but a test's.
-fn test_only(tokens: &TokenStream) -> bool {
-    let Some(TokenTree::Group(condition)) = tokens.clone().into_iter().nth(1) else {
-        return false;
-    };
-    let condition: Vec<String> = condition
-        .stream()
-        .into_iter()
-        .map(|token| token.to_string())
-        .collect();
-    condition == ["test"]
-}
-
 /// Whether lowercase `text` names `host`, or a name under it, as a whole name: not as part of a
 /// longer label, and not with more labels after it, though an absolute name's final `.` counts.
 fn names(text: &str, host: &str) -> bool {
@@ -253,7 +536,10 @@ mod tests {
             .iter()
             .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
             .collect();
-        check(&sources).iter().map(ToString::to_string).collect()
+        check(&sources, &BTreeMap::new(), &BTreeMap::new())
+            .iter()
+            .map(ToString::to_string)
+            .collect()
     }
 
     fn message(path: &str, line: usize, host: &str) -> String {
@@ -349,5 +635,148 @@ mod tests {
                 message("crates/a/src/tests.rs", 1, "management.azure.com"),
             ]
         );
+    }
+
+    #[test]
+    fn a_file_that_a_production_declaration_compiles_is_product_code() {
+        let root = "#[cfg(all(test))]\nmod shared;\n#[cfg(not(test))]\nmod shared;\n";
+        let product = "const HOST: &str = \"management.azure.com\";\n";
+
+        assert_eq!(
+            messages(&[
+                ("crates/a/src/lib.rs", root),
+                ("crates/a/src/shared.rs", product),
+            ]),
+            [message("crates/a/src/shared.rs", 1, "management.azure.com")]
+        );
+    }
+
+    /// The files in `files` that hold a finding, each with the same public host literal.
+    fn reported(files: &[(&str, &str)]) -> Vec<String> {
+        reported_with(files, &[])
+    }
+
+    /// The files in `files` that hold a finding, each with the same public host literal, when each
+    /// crate's manifest in `manifests` names its targets.
+    fn reported_with(files: &[(&str, &str)], manifests: &[(&str, &str)]) -> Vec<String> {
+        let product = "const HOST: &str = \"management.azure.com\";\n";
+        let sources: BTreeMap<String, String> = files
+            .iter()
+            .map(|(path, text)| {
+                let text = if text.is_empty() { product } else { text };
+                ((*path).to_owned(), text.to_owned())
+            })
+            .collect();
+        let manifests: BTreeMap<String, String> = manifests
+            .iter()
+            .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
+            .collect();
+        check(&sources, &manifests, &BTreeMap::new())
+            .into_iter()
+            .map(|finding| finding.path)
+            .collect()
+    }
+
+    #[test]
+    fn a_declaration_counts_for_the_file_it_loads() {
+        // A `path` names the file, also when a `cfg_attr` that production applies sets it, and
+        // inside an inline module it is relative to that module's folder.
+        let root = "#[cfg_attr(not(test), cfg(test))]\n#[path = \"fixtures.rs\"]\nmod shared;\n\
+                    #[path = \"shared.rs\"]\nmod product;\n#[cfg(test)]\n\
+                    #[cfg_attr(not(test), path = \"./data/../checks.rs\")]\nmod checks;\n\
+                    mod inner {\n    #[cfg(test)]\n    #[path = \"cases.rs\"]\n    mod cases;\n}\n";
+        assert_eq!(
+            reported(&[
+                ("crates/a/src/lib.rs", root),
+                ("crates/a/src/shared.rs", ""),
+                ("crates/a/src/fixtures.rs", ""),
+                ("crates/a/src/product.rs", ""),
+                ("crates/a/src/checks.rs", ""),
+                ("crates/a/src/inner/cases.rs", ""),
+            ]),
+            ["crates/a/src/product.rs", "crates/a/src/shared.rs"]
+        );
+    }
+
+    #[test]
+    fn a_crate_whose_targets_cant_be_told_keeps_each_file_read() {
+        // A manifest that doesn't parse, turns off Cargo's own search for targets, or names a root
+        // outside the repository leaves the crate's roots untold, so no file in it is test code.
+        let files = [
+            ("crates/a/src/lib.rs", "#[cfg(test)]\nmod tests;\n"),
+            ("crates/a/src/tests.rs", ""),
+        ];
+        let package = "[package]\nname = \"a\"\n";
+        for manifest in [
+            "[package\n".to_owned(),
+            format!("{package}autobins = false\n"),
+            format!("{package}autolib = false\n"),
+            format!("{package}\n[lib]\npath = \"../../../lib.rs\"\n"),
+            format!("{package}\n[[bin]]\nname = \"b\"\npath = 1\n"),
+        ] {
+            assert_eq!(
+                reported_with(&files, &[("crates/a/Cargo.toml", &manifest)]),
+                ["crates/a/src/tests.rs"],
+                "{manifest}"
+            );
+        }
+        assert_eq!(
+            reported_with(&files, &[("crates/a/Cargo.toml", package)]),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_file_that_only_test_code_declares_is_test_code() {
+        // A declaration in a test file is test code, and the folder of a test module that its name
+        // finds holds test code, but a file that a test `path` loads keeps its own modules read.
+        let root =
+            "#[cfg(test)]\nmod tests;\n#[cfg(test)]\n#[path = \"support.rs\"]\nmod fixtures;\n";
+        assert_eq!(
+            reported(&[
+                ("crates/a/src/lib.rs", root),
+                ("crates/a/src/tests.rs", "mod helpers;\n"),
+                ("crates/a/src/tests/helpers.rs", ""),
+                ("crates/a/src/tests/stray.rs", ""),
+                ("crates/a/src/support.rs", "mod data;\n"),
+                ("crates/a/src/data.rs", ""),
+                ("crates/a/src/support/data.rs", ""),
+            ]),
+            ["crates/a/src/data.rs", "crates/a/src/support/data.rs"]
+        );
+    }
+
+    #[test]
+    fn a_declaration_whose_file_is_unsettled_keeps_each_candidate_read() {
+        // A `path` that only some builds apply may load either file.
+        let root = "#[cfg(test)]\nmod shared;\n#[cfg(test)]\nmod product;\n\
+                    #[cfg_attr(feature = \"live\", path = \"shared.rs\")]\nmod product;\n";
+        assert_eq!(
+            reported(&[
+                ("crates/a/src/lib.rs", root),
+                ("crates/a/src/shared.rs", ""),
+                ("crates/a/src/product.rs", ""),
+            ]),
+            ["crates/a/src/product.rs", "crates/a/src/shared.rs"]
+        );
+        // A `path` the rule can't resolve may load any file, so the crate's files are all read,
+        // while another crate's test files stay skipped.
+        for path in [
+            "concat!(\"x\", \".rs\")",
+            "\"../../../../x.rs\"",
+            "\"/x.rs\"",
+        ] {
+            let root = format!("#[cfg(test)]\nmod tests;\n#[path = {path}]\nmod other;\n");
+            assert_eq!(
+                reported(&[
+                    ("crates/a/src/lib.rs", &root),
+                    ("crates/a/src/tests.rs", ""),
+                    ("crates/b/src/lib.rs", "#[cfg(test)]\nmod tests;\n"),
+                    ("crates/b/src/tests.rs", ""),
+                ]),
+                ["crates/a/src/tests.rs"],
+                "{path}"
+            );
+        }
     }
 }

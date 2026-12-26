@@ -3,3 +3,11 @@ version = "0.2026.12.13.c2ee748"
 x86-linux-sha256 = "89abcab3d7c28414c3f6b8a438e67a5d1f45d4432e67a6f565130be60d76e865"
 rust = "1.100.1"
 z3 = "4.16.0"
+
+# Each proof package builds a production source and verifies the listed executable functions.
+[[proofs]]
+manifest = "crates/azure-double-state/verus/Cargo.toml"
+package = "azure-double-state-proof"
+production = "azure-double-state"
+source = "crates/azure-double-state/src/lib.rs"
+functions = ["azure_double_state::Precondition::check"]

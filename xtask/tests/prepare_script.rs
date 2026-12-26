@@ -79,6 +79,7 @@ fn bash(scratch: &Scratch) -> Command {
         .env("HOME", scratch.path("home"))
         .env("CARGO_HOME", scratch.path("cargo-home"))
         .env("SCRATCH", &scratch.0)
+        .env("XTASK", env!("CARGO_BIN_EXE_xtask"))
         .env("PORTAL", "false");
     command
 }
@@ -117,8 +118,8 @@ fn stand_in_uname(scratch: &Scratch, arch: &str) {
 /// the URL it fetches to `urls` and writes a program that succeeds, so the
 /// downloaded `rustup-init` runs; `sha256sum` logs the lines it checks to
 /// `checked` and accepts them; `tar` unpacks nothing; `sleep` logs its argument
-/// to `sleeps`. `cargo` logs each call to `cargo-calls`, and
-/// `cargo deny fetch db` fails until it has failed `failures` times.
+/// to `sleeps`. `cargo` logs each call to `cargo-calls`, hands `cargo xtask` to the real xtask,
+/// and `cargo deny fetch db` fails until it has failed `failures` times.
 fn stand_in_tools(scratch: &Scratch, failures: u32) {
     stand_in_uname(scratch, "x86_64");
     scratch.stand_in(
@@ -138,6 +139,7 @@ fn stand_in_tools(scratch: &Scratch, failures: u32) {
         "cargo",
         &format!(
             "echo \"$*\" >> \"$SCRATCH/cargo-calls\"\n\
+             if [[ $1 == xtask ]]; then shift; exec \"$XTASK\" \"$@\"; fi\n\
              if [[ $* == 'deny fetch db' ]]; then\n  \
                echo x >> \"$SCRATCH/advisory-attempts\"\n  \
                [[ $(grep -c x \"$SCRATCH/advisory-attempts\") -gt {failures} ]]\n\
@@ -262,7 +264,7 @@ fn only_the_verus_job_installs_unzip() {
 }
 
 #[test]
-fn verus_tools_check_the_pinned_archive_and_fetch_both_lockfiles() {
+fn verus_tools_check_the_pinned_archive_and_fetch_each_lockfile() {
     let scratch = Scratch::new("prepare-script", "verus-tools");
     stand_in_tools(&scratch, 0);
     fs::create_dir(scratch.path("home")).unwrap();
@@ -294,9 +296,120 @@ fn verus_tools_check_the_pinned_archive_and_fetch_both_lockfiles() {
     );
     let calls = scratch.lines("cargo-calls");
     assert!(calls.iter().any(|call| call == "fetch --locked"));
-    assert!(calls.iter().any(|call| {
-        call == "fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml"
-    }));
+    for proof in pins["proofs"].as_array().unwrap() {
+        let manifest = proof["manifest"].as_str().unwrap();
+        let fetch = format!("fetch --locked --manifest-path {manifest}");
+        assert!(calls.contains(&fetch), "{fetch} in {calls:?}");
+    }
+}
+
+/// Runs `verus_tools` in a checkout whose pins file adds `extra` to the repository's pins, and
+/// returns the result with the manifests it fetched.
+fn verus_tools_with(name: &str, extra: &str) -> (Output, Vec<String>) {
+    let scratch = Scratch::new("prepare-script", name);
+    stand_in_tools(&scratch, 0);
+    fs::create_dir(scratch.path("home")).expect("create the home folder");
+    scratch.stand_in("unzip", "exit 0");
+    let checkout = scratch.path("checkout");
+    fs::create_dir_all(checkout.join("xtask/ci")).expect("create the checkout");
+    // xtask finds the repository it reads from Git.
+    let init = Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&checkout)
+        .output()
+        .expect("run git init");
+    assert!(init.status.success(), "{}", text(&init.stderr));
+    let pins = fs::read_to_string(root().join("xtask/ci/verus.toml")).expect("read the pins");
+    fs::write(
+        checkout.join("xtask/ci/verus.toml"),
+        format!("{pins}{extra}"),
+    )
+    .expect("write the pins");
+    let output = bash(&scratch)
+        .current_dir(&checkout)
+        .arg("-c")
+        .arg("set -euo pipefail\nsource \"$PREPARE\"\nverus_tools\n")
+        .env("PREPARE", root().join(SCRIPT))
+        .output()
+        .expect("run verus_tools");
+    let fetches = scratch
+        .lines("cargo-calls")
+        .into_iter()
+        .filter_map(|call| {
+            call.strip_prefix("fetch --locked --manifest-path ")
+                .map(str::to_owned)
+        })
+        .collect();
+    (output, fetches)
+}
+
+/// Each listed proof gets its own locked crates, so its offline check doesn't depend on another
+/// proof's lockfile. Preparation reads the list as the checker does, so each way TOML allows
+/// writing a proof counts: here an indented key, and a quoted table name and key.
+#[test]
+fn verus_tools_fetch_the_locked_crates_of_each_listed_proof() {
+    let (output, fetches) = verus_tools_with(
+        "verus-proofs",
+        "\n[[proofs]]\n  manifest = \"crates/proof-sample/verus/Cargo.toml\"\n\
+         package = \"proof-sample-proof\"\nproduction = \"proof-sample\"\n\
+         source = \"crates/proof-sample/src/lib.rs\"\nfunctions = [\"proof_sample::larger\"]\n\
+         \n[[\"proofs\"]]\n\"manifest\" = \"crates/proof-other/verus/Cargo.toml\"\n\
+         package = \"proof-other-proof\"\nproduction = \"proof-other\"\n\
+         source = \"crates/proof-other/src/lib.rs\"\nfunctions = [\"proof_other::larger\"]\n",
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let pins: toml::Table = fs::read_to_string(root().join("xtask/ci/verus.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let expected: Vec<&str> = pins["proofs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|proof| proof["manifest"].as_str().unwrap())
+        .chain([
+            "crates/proof-sample/verus/Cargo.toml",
+            "crates/proof-other/verus/Cargo.toml",
+        ])
+        .collect();
+    assert_eq!(fetches, expected);
+}
+
+/// A proof list the checker rejects stops preparation before any proof's crates are fetched,
+/// rather than preparing for a list the check then refuses.
+#[test]
+fn verus_tools_stop_on_a_proof_list_the_checker_rejects() {
+    let (output, fetches) = verus_tools_with(
+        "verus-rejected-proofs",
+        "\n[[proofs]]\nmanifest = \"crates/proof-other/verus/Cargo.toml\"\n",
+    );
+    assert!(!output.status.success());
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("each [[proofs]] in xtask/ci/verus.toml must set package"),
+        "{stderr}"
+    );
+    assert_eq!(fetches, Vec::<String>::new());
+}
+
+/// A manifest path with a line break would read as two paths here, so the checker's listing
+/// refuses it and preparation stops before fetching any proof's crates.
+#[test]
+fn verus_tools_stop_on_a_manifest_path_with_a_line_break() {
+    let (output, fetches) = verus_tools_with(
+        "verus-manifest-line-break",
+        "\n[[proofs]]\nmanifest = \"crates/proof-other\\nverus/Cargo.toml\"\n\
+         package = \"proof-other-proof\"\nproduction = \"proof-other\"\n\
+         source = \"crates/proof-other/src/lib.rs\"\nfunctions = [\"proof_other::larger\"]\n",
+    );
+    let stderr = text(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("proof-other-proof")
+            && stderr.contains("manifest paths can't contain line breaks"),
+        "{stderr}"
+    );
+    assert_eq!(fetches, Vec::<String>::new());
 }
 
 #[test]
