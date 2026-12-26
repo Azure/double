@@ -1,5 +1,5 @@
-//! Runs a work order's agent through an agent program, such as the Copilot command-line
-//! program.
+//! Runs a work order's agent through an agent program: the Copilot command-line program or
+//! Claude Code.
 //!
 //! `runner run` starts this program with the agent program's name as its first argument and a
 //! work order as its last. The program gives the order's prompt to the agent the step names,
@@ -29,6 +29,8 @@
 //!                [--cents-per-unit <cents>] [--model-for <agent>=<model>]...
 //!                [--repair-model <model>] [<argument for the agent program>...] <work order>
 //! ```
+#[path = "agent_dispatch/claude.rs"]
+mod claude;
 #[path = "agent_dispatch/copilot.rs"]
 mod copilot;
 #[path = "agent_dispatch/model.rs"]
@@ -60,7 +62,10 @@ const USAGE: &str = "usage: agent-dispatch <agent program> [--program <executabl
 type Make = fn() -> Box<dyn Backend>;
 
 /// Each agent program, by the name given as the first argument, with what makes its backend.
-const BACKENDS: [(&str, Make); 1] = [("copilot", || Box::new(copilot::Copilot::default()))];
+const BACKENDS: [(&str, Make); 2] = [
+    ("copilot", || Box::new(copilot::Copilot::default())),
+    ("claude", || Box::new(claude::Claude::default())),
+];
 
 /// What differs from one agent program to the next: how a call to it is made, and where it says
 /// what the call spent and what the agent replied.
@@ -76,13 +81,29 @@ trait Backend {
     /// arguments passed on unchanged. Clears what an earlier call left where this one reports.
     fn prepare(&mut self, step: &Step<'_>) -> Result<Prepared, String>;
 
-    /// What the call has spent so far, while the agent program works.
-    fn spending(&mut self) -> Spending;
+    /// Changes the environment the agent program starts in. Most agent programs start in this
+    /// program's own.
+    fn environment(&self, _program: &mut Command) {}
+
+    /// What the call has spent so far, while the agent program works. Most agent programs
+    /// don't say.
+    fn spending(&mut self) -> Spending {
+        Spending::Unknown
+    }
+
+    /// The agent's reply in `printed`, what the agent program wrote to standard output, and
+    /// why the call failed when the agent program says there that it did. Most agent programs
+    /// print the reply and nothing else.
+    fn reply(&mut self, printed: &[u8]) -> Result<String, Failed> {
+        Ok(String::from_utf8_lossy(printed).into_owned())
+    }
 
     /// The whole reply when `printed`, the reply the agent program printed, can be missing
     /// parts: nothing when it's whole, the reply from elsewhere when the agent program kept it,
-    /// and otherwise the reason no one can tell.
-    fn recover(&self, printed: &str) -> Result<Option<Recorded>, String>;
+    /// and otherwise the reason no one can tell. Most agent programs print the reply whole.
+    fn recover(&self, _printed: &str) -> Result<Option<Recorded>, String> {
+        Ok(None)
+    }
 
     /// What the call spent, in billionths of a cent, or where the agent program left no report
     /// of it.
@@ -103,6 +124,8 @@ struct Step<'a> {
     dir: &'a Path,
     /// The factory's plugin directory.
     plugin: &'a Path,
+    /// The directory the agent works in.
+    work: &'a Path,
     /// The step's spending reservation, in the runner's units.
     reserved: u64,
     /// The most the call may spend, in cents.
@@ -116,6 +139,14 @@ struct Prepared {
     args: Vec<OsString>,
     /// The file that holds the prompt, when it's too long to give as an argument.
     prompt: Option<PathBuf>,
+    /// The file the agent program reads on standard input, when it reads its prompt there.
+    input: Option<PathBuf>,
+}
+
+/// A call the agent program says failed, with the reply it gave.
+struct Failed {
+    reply: String,
+    why: String,
 }
 
 /// What a call has spent so far.
@@ -180,6 +211,8 @@ struct Options {
 /// A call to the agent program, ready to start.
 struct Call {
     args: Vec<OsString>,
+    /// The file the agent program reads on standard input, if any.
+    input: Option<PathBuf>,
     /// Where the agent's whole reply is kept.
     reply: PathBuf,
     /// Where the agent writes its result, when it can write a file.
@@ -217,15 +250,9 @@ fn main() -> ExitCode {
         }
         _ => {}
     }
-    let started = Command::new(&options.program)
-        .args(&call.args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn();
-    let started = match started {
+    let started = match start(backend.as_ref(), &options.program, &call) {
         Ok(started) => started,
-        Err(error) => return refuse(&format!("cannot start `{}`: {error}", options.program)),
+        Err(error) => return refuse(&error),
     };
     // The agent program can spend from here on, so the runner counts this attempt whatever
     // follows.
@@ -242,10 +269,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mut reply = String::from_utf8_lossy(&stdout).into_owned();
     // A printed reply that can be missing parts can parse without being whole, so it gives the
     // step nothing unless the agent program shows it whole or kept the whole reply elsewhere.
-    let mut failure = None;
+    let (mut reply, mut failure) = match backend.reply(&stdout) {
+        Ok(reply) => (reply, None),
+        Err(failed) => (failed.reply, Some(failed.why)),
+    };
     // A result in the file the agent wrote doesn't depend on the rest of the reply, so a reply
     // that lost parts or ends in a cut-off result doesn't fail the attempt. A question that ends
     // the reply still decides, as `keep` says, so a question that only the recovered reply holds
@@ -313,6 +342,27 @@ fn charged(backend: &dyn Backend, per_unit: u64, reserved: u64) -> u64 {
             reserved
         }
     }
+}
+
+/// Starts `program` for `call`, with the prompt on standard input when the agent program reads
+/// it there.
+fn start(backend: &dyn Backend, program: &str, call: &Call) -> Result<Child, String> {
+    let input = match &call.input {
+        Some(file) => fs::File::open(file)
+            .map(Stdio::from)
+            .map_err(|error| format!("cannot read `{}`: {error}", file.display()))?,
+        None => Stdio::null(),
+    };
+    let mut command = Command::new(program);
+    command
+        .args(&call.args)
+        .stdin(input)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    backend.environment(&mut command);
+    command
+        .spawn()
+        .map_err(|error| format!("cannot start `{program}`: {error}"))
 }
 
 /// Reads the agent program and this program's options. The first argument names the agent
@@ -430,6 +480,7 @@ fn call(backend: &mut dyn Backend, options: &Options) -> Result<Call, String> {
         ending: &reply(&result),
         dir: &dir,
         plugin: &current.join(&options.plugin),
+        work: &current,
         reserved,
         cents,
         extra: &options.extra,
@@ -448,6 +499,7 @@ fn call(backend: &mut dyn Backend, options: &Options) -> Result<Call, String> {
     }
     Ok(Call {
         args,
+        input: prepared.input,
         result,
         reply: dir.join("reply.md"),
         output,

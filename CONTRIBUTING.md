@@ -51,6 +51,7 @@ The factory reads published Azure specifications, service documentation, and the
 | [Source-similarity check](docs/factory/checks/source-similarity.md) | How to run the check that reports code spans matching reference sources, what counts as a match, and how to read its report |
 | [Agent dispatch](docs/factory/agent-dispatch.md) | How `runner run` carries out each agent step with one call to an agent program, how to choose each agent's model, and how the call's cost becomes the step's spending |
 | [Copilot dispatch](docs/factory/agent-dispatch/copilot.md) | What `agent-dispatch` does when the agent program is the GitHub Copilot command-line program, and how the call's AI credits become the step's spending |
+| [Claude Code dispatch](docs/factory/agent-dispatch/claude.md) | What `agent-dispatch` does when the agent program is Claude Code: how it builds each agent from its definition, and how the call's cost in dollars becomes the step's spending |
 | [Client endpoint probes](docs/client-endpoints.md) | Which released Azure clients accept plain-HTTP endpoints, the settings each needs, the exact error when a client refuses, and how to run the probes |
 
 The factory design describes the intended design. It links to the code for each part that's built.

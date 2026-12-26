@@ -1,6 +1,6 @@
 # Dispatch agent steps to an agent program
 
-`agent-dispatch` is a dispatch program for the [factory runner](../../factory/runner/README.md#run-a-workflow): `runner run` starts it once for each agent step, and it runs that step as one call to an agent program, a command-line program that runs an agent, with the step's agent loaded from the factory's plugin. People who run the factory on a machine without [Microsoft Conductor](https://github.com/microsoft/conductor) use it. The design dispatches through Conductor ([Workflow execution](README.md#workflow-execution)); `agent-dispatch` is a smaller adapter with one call to the agent program per attempt. This page says what holds for every agent program, and [Agent programs](#agent-programs) links the page for each one. Its code is in [`factory/runner/src/agent_dispatch.rs`](../../factory/runner/src/agent_dispatch.rs), with each agent program's part in a file of its own beside it, and its [tests](../../factory/runner/tests/copilot/main.rs) run it with a stand-in for Copilot.
+`agent-dispatch` is a dispatch program for the [factory runner](../../factory/runner/README.md#run-a-workflow): `runner run` starts it once for each agent step, and it runs that step as one call to an agent program, a command-line program that runs an agent, with the step's agent loaded from the factory's plugin. People who run the factory on a machine without [Microsoft Conductor](https://github.com/microsoft/conductor) use it. The design dispatches through Conductor ([Workflow execution](README.md#workflow-execution)); `agent-dispatch` is a smaller adapter with one call to the agent program per attempt. This page says what holds for every agent program, and [Agent programs](#agent-programs) links the page for each one. Its code is in [`factory/runner/src/agent_dispatch.rs`](../../factory/runner/src/agent_dispatch.rs), with each agent program's part in a file of its own beside it, and its [tests](../../factory/runner/tests/agent_dispatch/main.rs) run it with a stand-in for each agent program. A test of what this page describes runs once for each of them.
 
 ## Run it
 
@@ -27,6 +27,7 @@ The first argument that isn't one of these options starts the arguments passed o
 | `AGENT-PROGRAM` | Agent program | Page |
 |---|---|---|
 | `copilot` | [GitHub Copilot command-line program](https://docs.github.com/copilot/how-tos/copilot-cli) | [Dispatch agent steps to Copilot](agent-dispatch/copilot.md) |
+| `claude` | [Claude Code](https://code.claude.com/docs/en/overview) | [Dispatch agent steps to Claude Code](agent-dispatch/claude.md) |
 
 Each page gives the executable its agent program starts by default, the arguments a run needs, how the call is limited, and where the agent program says what the call spent.
 

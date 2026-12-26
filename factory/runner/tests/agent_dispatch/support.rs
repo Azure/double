@@ -1,8 +1,9 @@
 //! A private run directory, and helpers that run `runner` and `agent-dispatch` as separate
-//! processes with this test binary standing in for Copilot.
+//! processes with this test binary standing in for the agent program.
 use crate::stand_in;
 use serde_json::Value;
 use std::{
+    cell::Cell,
     env, fs,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
@@ -33,6 +34,25 @@ pub(crate) const PLAN: &str = "{\"plan\": 1}\n";
 /// The plugin name the test plugin declares.
 pub(crate) const PLUGIN: &str = "test-plugin";
 
+/// The instructions of the test plugin's agent.
+pub(crate) const INSTRUCTIONS: &str = "# Sage\n\nSage plans the work.";
+
+thread_local! {
+    /// The agent program the test on this thread dispatches to.
+    static PROGRAM: Cell<&'static str> = const { Cell::new("copilot") };
+}
+
+/// Runs `test` with `program` as the agent program its dispatches name.
+pub(crate) fn with(program: &'static str, test: fn()) {
+    PROGRAM.set(program);
+    test();
+}
+
+/// The agent program this thread's test dispatches to.
+pub(crate) fn program() -> &'static str {
+    PROGRAM.get()
+}
+
 /// A run's private directories under the system temporary directory, outside every repository.
 pub(crate) struct Scratch {
     pub(crate) root: PathBuf,
@@ -54,13 +74,28 @@ impl Scratch {
         reason = "the test harness owns its environment, arguments, and scratch directories"
     )]
     pub(crate) fn new(test: &str) -> Self {
-        let root = env::temp_dir().join(format!("factory-copilot-{test}-{}", std::process::id()));
+        let root = env::temp_dir().join(format!(
+            "factory-{}-{test}-{}",
+            program(),
+            std::process::id()
+        ));
         if root.exists() {
             fs::remove_dir_all(&root).unwrap();
         }
         let (state, work, stand_in) = (root.join("state"), root.join("work"), root.join("copilot"));
-        for dir in [&state, &work, &stand_in, &work.join("plugin")] {
+        let agents = work
+            .join("plugin")
+            .join("com.github.copilot")
+            .join("agents");
+        for dir in [&state, &work, &stand_in, &agents] {
             fs::create_dir_all(dir).unwrap();
+        }
+        let agent = format!(
+            "---\ndescription: \"Plans the work.\"\ntools: [read, search, shell]\n---\n\n\
+             {INSTRUCTIONS}\n"
+        );
+        for name in ["sage", "rowan"] {
+            fs::write(agents.join(format!("{name}.agent.md")), &agent).unwrap();
         }
         let plugin = serde_json::json!({ "name": PLUGIN, "version": "0.1.0" });
         fs::write(work.join("plugin").join("plugin.json"), plugin.to_string()).unwrap();
@@ -76,7 +111,7 @@ impl Scratch {
         }
     }
 
-    /// Sets what the stand-in Copilot does when it's called.
+    /// Sets what the stand-in agent program does when it's called.
     pub(crate) fn answer(&self, answer: &Value) {
         fs::write(self.stand_in.join("answer.json"), answer.to_string()).unwrap();
     }
@@ -97,12 +132,29 @@ impl Scratch {
             .collect()
     }
 
+    /// The prompt the stand-in for Claude Code read on standard input, or nothing.
+    pub(crate) fn sent(&self) -> String {
+        fs::read_to_string(self.stand_in.join("prompt.md")).unwrap_or_default()
+    }
+
+    /// The environment variables the stand-in for Claude Code started with, and the value of
+    /// each that is a setting.
+    pub(crate) fn environment(&self) -> serde_json::Map<String, Value> {
+        serde_json::from_slice(&fs::read(self.stand_in.join("environment.json")).unwrap()).unwrap()
+    }
+
+    /// Replaces the definition of the test plugin's agent with `text`.
+    pub(crate) fn define(&self, text: &str) {
+        let agents = self.work.join("plugin").join("com.github.copilot");
+        fs::write(agents.join("agents").join("sage.agent.md"), text).unwrap();
+    }
+
     /// What the stand-in read from the file its prompt pointed to, or nothing.
     pub(crate) fn read(&self) -> String {
         fs::read_to_string(self.stand_in.join("read.md")).unwrap_or_default()
     }
-    /// A process in the working directory, with the stand-in in place of Copilot and a Copilot
-    /// home of its own, where the stand-in keeps its session records.
+    /// A process in the working directory, with the stand-in in place of the agent program and
+    /// a Copilot home of its own, where the stand-in for Copilot keeps its session records.
     fn process(&self, program: &str) -> Command {
         let mut process = Command::new(program);
         process
@@ -143,7 +195,7 @@ impl Scratch {
             ])
             .args(["--budget", "20", "--input", "scope=scope.txt", "--"])
             .arg(env!("CARGO_BIN_EXE_agent-dispatch"))
-            .arg("copilot")
+            .arg(program())
             .args(options())
             .args(extra);
         runner
@@ -157,7 +209,7 @@ impl Scratch {
         runner
             .args(["run", "--state", state, "--run", run, "--"])
             .arg(env!("CARGO_BIN_EXE_agent-dispatch"))
-            .arg("copilot")
+            .arg(program())
             .args(options())
             .args(extra);
         runner.output().unwrap()
@@ -176,7 +228,7 @@ impl Scratch {
     /// The `agent-dispatch` process that [`Scratch::dispatch`] runs, not yet started, so a
     /// test can change its environment first.
     pub(crate) fn dispatcher(&self, order: &Value, options: &[String]) -> Command {
-        self.dispatcher_for("copilot", order, options)
+        self.dispatcher_for(program(), order, options)
     }
 
     /// The process that [`Scratch::dispatcher`] makes, with `program` as the agent program.
@@ -241,8 +293,8 @@ pub(crate) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).trim().to_owned()
 }
 
-/// What `agent-dispatch` prints for a Copilot call that spent `spent` units: the line that
-/// says it started Copilot, then its spending.
+/// What `agent-dispatch` prints for a call that spent `spent` units: the line that
+/// says it started the agent program, then its spending.
 pub(crate) fn started_then_spent(spent: u64) -> String {
     format!(
         "{}\n{}",
