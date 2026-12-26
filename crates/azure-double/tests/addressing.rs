@@ -969,6 +969,18 @@ fn a_name_under_localhost_outside_the_name_suffix_is_refused() {
              https://*.vault.other.localhost:0 instead.",
         ),
         (
+            vec!["--service-bus-origin", "amqps://*.azure-double.localhost:0"],
+            "The Service Bus origin amqps://*.azure-double.localhost:0 would cover every name \
+             under azure-double.localhost, the name suffix, including the other services' \
+             names. Use amqps://*.service-bus.azure-double.localhost:0 instead.",
+        ),
+        (
+            vec!["--service-bus-origin", "amqps://*.service-bus.localhost:0"],
+            "The Service Bus origin amqps://*.service-bus.localhost:0 must use localhost, \
+             127.0.0.1, or a name under azure-double.localhost, the name suffix. Use \
+             amqps://*.service-bus.azure-double.localhost:0 instead.",
+        ),
+        (
             vec!["--key-vault-origin", "https://*.vault.localhost:0"],
             "The Key Vault origin https://*.vault.localhost:0 must use localhost, 127.0.0.1, or a \
              name under azure-double.localhost, the name suffix. Use \

@@ -62,7 +62,7 @@ Azure Double serves the resource group create at `api-version=2024-11-01`, so a 
 
 ## Point a client at the emulator
 
-Start Azure Double with `azure-double start --service-bus-origin amqps://service-bus.azure-double.localhost:5671`. Resource Manager listens on `https://localhost:7401/` and the sign-in authority on `https://localhost:7402/`. Trust the [installation root](../../cli.md#manage-the-installation-root) in the client process, and resolve `service-bus.azure-double.localhost` and each `<namespace>.service-bus.azure-double.localhost` to `127.0.0.1`. Create the tenant a test signs in to with `POST /api/management/tenants`, as [Tenants](../../management.md#tenants) describes.
+Start Azure Double with `azure-double start --service-bus-origin 'amqps://*.service-bus.azure-double.localhost:5671'`. The wildcard gives each namespace its own host name, as Azure does, and the listener's certificate covers every one. Use port 5671, because a connection string names no port and the client then connects to that one. Resource Manager listens on `https://localhost:7401/` and the sign-in authority on `https://localhost:7402/`. Trust the [installation root](../../cli.md#manage-the-installation-root) in the client process, and resolve each `<namespace>.service-bus.azure-double.localhost` to `127.0.0.1`. Create the tenant a test signs in to with `POST /api/management/tenants`, as [Tenants](../../management.md#tenants) describes.
 
 `Azure.Identity` 1.21.0: set [`TokenCredentialOptions.AuthorityHost`](https://learn.microsoft.com/dotnet/api/azure.identity.tokencredentialoptions.authorityhost) to `https://localhost:7402/`, and give `ClientSecretCredential` the tenant, client ID, and secret of an application in that tenant. The [Microsoft Entra ID](../entra/README.md) page describes the authority.
 
@@ -70,7 +70,7 @@ Start Azure Double with `azure-double start --service-bus-origin amqps://service
 
 `Azure.ResourceManager.ServiceBus` 1.2.0: give the `ArmClient` that environment through [`ArmClientOptions.Environment`](https://learn.microsoft.com/dotnet/api/azure.resourcemanager.armclientoptions.environment). Create the namespace with `ServiceBusNamespaceCollection.CreateOrUpdate` and its queues with `ServiceBusQueueCollection.CreateOrUpdate`, and read the connection string with `ServiceBusNamespaceAuthorizationRuleResource.GetKeys`.
 
-`Azure.Messaging.ServiceBus` 7.21.0: pass the connection string to the `ServiceBusClient` constructor with [`ServiceBusClientOptions.CustomEndpointAddress`](https://learn.microsoft.com/dotnet/api/azure.messaging.servicebus.servicebusclientoptions.customendpointaddress) set to `amqps://service-bus.azure-double.localhost:5671`.
+`Azure.Messaging.ServiceBus` 7.21.0: pass the connection string to the `ServiceBusClient` constructor. With a concrete origin, such as `amqps://localhost:5673`, also set [`ServiceBusClientOptions.CustomEndpointAddress`](https://learn.microsoft.com/dotnet/api/azure.messaging.servicebus.servicebusclientoptions.customendpointaddress) to that origin. With a wildcard origin on a port other than 5671, set it to the address of the namespace, such as `amqps://orders.service-bus.azure-double.localhost:5673`.
 
 The [acceptance suite](../../../tests/acceptance/service-bus/README.md) runs each scenario with these clients. The request tests are in [`service_bus.rs`](../../../crates/azure-double/tests/service_bus.rs).
 
@@ -136,11 +136,11 @@ The acceptance driver in [Program.cs](../../../tests/acceptance/service-bus/Prog
 | `send-missing-queue` | `test_send_missing_queue` | None |
 | `wrong-key-refused` | `test_wrong_key_refused` | None |
 
-The `lock-expiry` test creates a queue with a 5-second lock duration and waits past the lock.
+The `lock-expiry` test creates a queue with a 5-second lock duration and waits past the lock. The Rust request test `a_wildcard_origin_serves_the_host_name_in_a_connection_string` opens a TLS connection to the host name that `listKeys` returns.
 
 ## Seed and inspect data
 
-A test seeds Service Bus data through Resource Manager, with the requests `Azure.ResourceManager.ServiceBus` sends. This service adds no Portal page, so a test reads the namespace and its queues back through Resource Manager. The demonstrations below run in Bash with `curl` against `azure-double start --service-bus-origin amqps://service-bus.azure-double.localhost:5671`, in the product image of the [acceptance suite](../../../tests/acceptance/service-bus/README.md), which holds the installation root at `/acceptance/product-root.pem`. Every name and ID is fictional. Set the listener addresses first:
+A test seeds Service Bus data through Resource Manager, with the requests `Azure.ResourceManager.ServiceBus` sends. This service adds no Portal page, so a test reads the namespace and its queues back through Resource Manager. The demonstrations below run in Bash with `curl` against `azure-double start --service-bus-origin 'amqps://*.service-bus.azure-double.localhost:5671'`, in the product image of the [acceptance suite](../../../tests/acceptance/service-bus/README.md), which holds the installation root at `/acceptance/product-root.pem`. Every name and ID is fictional. Set the listener addresses first:
 
 ```text
 export PORTAL=http://127.0.0.1:7400

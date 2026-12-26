@@ -46,6 +46,9 @@ const HANDSHAKE_LIMIT: Duration = Duration::from_secs(5);
 /// The placeholder for a vault's name in the hosts-file line `status` prints.
 const VAULT_NAME: &str = "<vault-name>";
 
+/// Stands for a resource's name in the hosts-file line that a wildcard needs for each resource.
+const ANY_NAME: &str = "<name>";
+
 const START: &str = "azure-double start";
 const LOCALHOST: &str = "azure-double start --addressing localhost";
 
@@ -388,7 +391,7 @@ fn name_checks(report: &Report, sources: &NameSources, hosts: &[Host], url: &str
     served_names(&report.endpoints, Some(&vaults), hosts)
         .into_iter()
         .map(|(host, name)| {
-            if name == vaults && !report.named {
+            if host == Host::KeyVault && name == vaults && !report.named {
                 name_check(
                     &name,
                     sources,
@@ -398,12 +401,50 @@ fn name_checks(report: &Report, sources: &NameSources, hosts: &[Host], url: &str
             } else if host.is_dedicated()
                 && let Some(binds) = report.binds.get(host.name())
             {
-                dedicated_name_check(&name, sources, binds)
+                dedicated_check(&name, sources, binds)
             } else {
                 name_check(&name, sources, &fix, &|_| fix.clone())
             }
         })
         .collect()
+}
+
+/// The check for `name`, a name or wildcard that a dedicated listener serves at `binds`. A hosts
+/// file has no wildcards, so for a wildcard this checks each name under it that the file lists.
+fn dedicated_check(name: &str, sources: &NameSources, binds: &Value) -> Check {
+    let mut names: Vec<String> = sources
+        .hosts
+        .iter()
+        .flatten()
+        .map(|(listed, _)| listed.to_ascii_lowercase())
+        .filter(|listed| !listed.contains('*') && host_matches(name, listed))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    if !name.starts_with("*.") || names.is_empty() {
+        return dedicated_name_check(name, sources, binds);
+    }
+    let mut addresses = Vec::new();
+    for listed in &names {
+        let mut check = dedicated_name_check(listed, sources, binds);
+        if check.state != State::Ready {
+            name.clone_into(&mut check.name);
+            return check;
+        }
+        addresses.extend(check.addresses.unwrap_or_default());
+    }
+    addresses.sort_unstable();
+    addresses.dedup();
+    Check::ready(
+        name,
+        format!(
+            "These names reach the listener: {}. Add a line to {} for each other name under \
+             {name} that doesn't resolve.",
+            names.join(", "),
+            hosts_file(sources.platform)
+        ),
+    )
+    .with_addresses(&addresses)
 }
 
 fn dedicated_name_check(name: &str, sources: &NameSources, binds: &Value) -> Check {
@@ -432,17 +473,20 @@ fn dedicated_name_check(name: &str, sources: &NameSources, binds: &Value) -> Che
                 || *ip != Ipv6Addr::LOCALHOST
                 || accepts_address(&addresses, Ipv4Addr::LOCALHOST.into()))
     };
-    let (mapped, conflicts) = hosts_conflicts(sources, name, bound);
+    let entry = name
+        .strip_prefix("*.")
+        .map_or_else(|| name.to_owned(), |parent| format!("{ANY_NAME}.{parent}"));
+    let (mapped, conflicts) = hosts_conflicts(sources, &entry, bound);
     // Only glibc is known to give an IPv4-only lookup an address for an IPv6 entry.
     let has_mapping = mapped
         .iter()
         .any(|ip| sources.platform == Platform::Linux || ip.to_canonical().is_ipv4());
-    let files_first = skips_hosts_entry(sources, name, bound);
+    let files_first = skips_hosts_entry(sources, &entry, bound);
     let needs_change = !has_mapping || !conflicts.is_empty() || files_first;
     let remedy = Remedy::MapName {
-        name: name.to_owned(),
+        add: (!has_mapping).then(|| format!("{address} {entry}")),
+        name: entry,
         remove: conflicts,
-        add: (!has_mapping).then(|| format!("{address} {name}")),
         file: hosts_file(sources.platform),
         files_first,
     };
@@ -850,7 +894,12 @@ fn to_text(checks: &[Check]) -> String {
                     ));
                 }
                 if let Some(line) = add {
-                    lines.push(format!("Add: {line} to {file}"));
+                    let each = if name.starts_with(ANY_NAME) {
+                        ", one line for each name"
+                    } else {
+                        ""
+                    };
+                    lines.push(format!("Add: {line} to {file}{each}"));
                 }
                 if *files_first {
                     lines.push(format!("Set: {FILES_FIRST} in {RESOLVER_FILE}"));
@@ -1040,20 +1089,24 @@ fn resolved_probe(
     names: &[Check],
 ) -> Option<Vec<SocketAddr>> {
     let binds = bind_addresses(Some(binds?));
-    let check = names.iter().find(|check| {
-        check.name == name && check.state == State::Ready && check.resolver.is_none()
-    })?;
-    let addresses = check.addresses.as_deref()?;
-    (!addresses.is_empty()
-        && addresses
-            .iter()
-            .all(|&ip| on_machine(ip) && accepts_address(&binds, ip)))
-    .then(|| {
+    let addresses = names
+        .iter()
+        .filter(|check| {
+            check.name == name && check.state == State::Ready && check.resolver.is_none()
+        })
+        .filter_map(|check| check.addresses.as_deref())
+        .find(|addresses| {
+            !addresses.is_empty()
+                && addresses
+                    .iter()
+                    .all(|&ip| on_machine(ip) && accepts_address(&binds, ip))
+        })?;
+    Some(
         addresses
             .iter()
             .map(|&ip| SocketAddr::new(ip, port))
-            .collect()
-    })
+            .collect(),
+    )
 }
 
 /// The server name a client sends for `name`, an origin's name: the address without brackets,
@@ -1100,11 +1153,21 @@ fn connect_addresses(name: &str, port: u16, binds: Option<&Value>) -> Option<Vec
 
 /// Each name in `endpoints`, the running hosts' origins from `/api/status`, that a client must
 /// resolve, in the order `start` lists the hosts. `localhost` and IP addresses need no lookup.
-/// When Key Vault runs, `vaults`, the vault names, follows its origin's name.
+/// When Key Vault runs, `vaults`, the vault names, follows its origin's name. A name that several
+/// hosts serve comes once, for the dedicated listener if there is one. The vault names also stay
+/// with Key Vault, because its listener and a dedicated one can have different bind addresses.
 fn served_names(endpoints: &Value, vaults: Option<&str>, hosts: &[Host]) -> Vec<(Host, String)> {
     let mut names: Vec<(Host, String)> = Vec::new();
     let mut add = |host: Host, name: &str| {
-        if let Some((previous, _)) = names.iter_mut().find(|(_, served)| served == name) {
+        let separate = |other: Host| {
+            vaults == Some(name)
+                && (host == Host::KeyVault && other.is_dedicated()
+                    || host.is_dedicated() && other == Host::KeyVault)
+        };
+        if let Some((previous, _)) = names
+            .iter_mut()
+            .find(|(other, served)| served == name && !separate(*other))
+        {
             if host.is_dedicated() {
                 *previous = host;
             }
@@ -1786,6 +1849,158 @@ mod tests {
         assert!(mixed.get("hostsLine").is_none(), "{mixed}");
     }
 
+    const PARENT: &str = "service-bus.azure-double.localhost";
+
+    fn wildcard_check(
+        platform: Platform,
+        hosts: &str,
+        order: Option<&str>,
+        binds: &Value,
+    ) -> Check {
+        let sources = NameSources::from_files(platform, Ok(hosts.to_owned()), Ok(order));
+        dedicated_check(&format!("*.{PARENT}"), &sources, binds)
+    }
+
+    #[test]
+    fn following_the_remedy_for_a_wildcard_makes_it_ready() {
+        for (platform, order, binds) in [
+            (Platform::MacOs, None, json!(["127.0.0.1"])),
+            (Platform::Windows, None, json!(["127.0.0.1"])),
+            (Platform::Linux, Some("hosts: files"), json!(["127.0.0.1"])),
+            (
+                Platform::Linux,
+                Some("hosts: files dns"),
+                json!(["127.0.0.1"]),
+            ),
+            (Platform::Linux, None, json!(["127.0.0.1"])),
+            (
+                Platform::Linux,
+                Some("hosts: files myhostname dns"),
+                json!(["127.0.0.1"]),
+            ),
+        ] {
+            let missing = wildcard_check(platform, "", order, &binds);
+            let report = missing.to_json();
+            assert_ne!(report["state"], "ready", "{report}");
+            let line = format!("127.0.0.1 <name>.{PARENT}");
+            assert_eq!(report["hostsLine"], line, "{report}");
+            let text = to_text(&[missing]);
+            let file = hosts_file(platform);
+            assert!(
+                text.contains(&format!("Add: {line} to {file}, one line for each name")),
+                "{text}"
+            );
+            let added = line.replace("<name>", "orders");
+            let order = if report["setting"] == FILES_FIRST {
+                Some("hosts: files myhostname dns")
+            } else {
+                order
+            };
+            let ready = wildcard_check(platform, &added, order, &binds).to_json();
+            assert_eq!(ready["state"], "ready", "{ready}");
+            assert_eq!(ready["name"], format!("*.{PARENT}"));
+            assert_eq!(ready["addresses"], json!(["127.0.0.1"]));
+        }
+    }
+
+    #[test]
+    fn a_listener_with_the_vault_wildcard_is_checked_at_its_own_addresses() {
+        let listener = Host::Named("example");
+        let origin = format!("https://{DEFAULT_VAULTS}:12345/");
+        let sources = NameSources::from_files(
+            Platform::Linux,
+            Ok("127.0.0.2 orders.vault.azure-double.localhost".to_owned()),
+            Ok(Some("hosts: files myhostname dns")),
+        );
+        let checks = |endpoints: Value, hosts: &[Host]| {
+            let report = Report {
+                named: false,
+                endpoints,
+                binds: json!({"example": ["127.0.0.1"], "keyVault": ["127.0.0.1", "::1"]}),
+                cloud: CloudProfile::public(),
+            };
+            name_checks(&report, &sources, hosts, DEFAULT_PORTAL)
+                .iter()
+                .map(Check::to_json)
+                .collect::<Vec<_>>()
+        };
+        let gap = |check: &Value| {
+            assert_eq!(check["name"], DEFAULT_VAULTS, "{check}");
+            assert_eq!(check["state"], "gap", "{check}");
+            assert_eq!(
+                check["hostsLine"], "127.0.0.1 orders.vault.azure-double.localhost",
+                "{check}"
+            );
+        };
+
+        let alone = checks(json!({"example": origin}), &[listener]);
+        assert_eq!(alone.len(), 1, "{alone:?}");
+        gap(&alone[0]);
+
+        let vaults = checks(
+            json!({"keyVault": "https://localhost:7404/"}),
+            &[Host::KeyVault],
+        );
+        assert_eq!(vaults.len(), 1, "{vaults:?}");
+        let endpoints = json!({"example": origin, "keyVault": "https://localhost:7404/"});
+        for hosts in [[Host::KeyVault, listener], [listener, Host::KeyVault]] {
+            let both = checks(endpoints.clone(), &hosts);
+            assert_eq!(both.len(), 2, "{both:?}");
+            let at = usize::from(hosts[0] == Host::KeyVault);
+            gap(&both[at]);
+            assert_eq!(both[1 - at], vaults[0], "Key Vault keeps its own check");
+        }
+    }
+
+    #[test]
+    fn a_wildcard_is_ready_without_a_line_when_the_resolver_serves_every_name() {
+        let both = json!(["127.0.0.1", "::1"]);
+        let order = Some("hosts: files myhostname dns");
+        let check = wildcard_check(Platform::Linux, "", order, &both);
+        assert_eq!(check.state, State::Ready, "{check:?}");
+    }
+
+    #[test]
+    fn a_ready_wildcard_does_not_credit_a_hosts_entry_that_another_source_overrides() {
+        let binds = json!(["127.0.0.1", "::1"]);
+        let hosts = format!("127.0.0.2 orders.{PARENT}");
+        let order = Some("hosts: myhostname files");
+        let check = wildcard_check(Platform::Linux, &hosts, order, &binds).to_json();
+        assert_eq!(check["state"], "ready", "{check}");
+        assert_eq!(check["addresses"], json!(["127.0.0.1", "::1"]), "{check}");
+        let reached = format!("These names reach the listener: orders.{PARENT}.");
+        assert!(
+            check["detail"]
+                .as_str()
+                .is_some_and(|text| text.starts_with(&reached)),
+            "{check}"
+        );
+    }
+
+    #[test]
+    fn a_name_listed_under_a_wildcard_must_reach_the_listener() {
+        for (platform, order) in [
+            (Platform::MacOs, None),
+            (Platform::Windows, None),
+            (Platform::Linux, Some("hosts: files myhostname dns")),
+        ] {
+            let binds = json!(["127.0.0.1", "::1"]);
+            let hosts = format!("127.0.0.1 alpha.{PARENT}\n127.0.0.2 orders.{PARENT}");
+            let check = wildcard_check(platform, &hosts, order, &binds).to_json();
+            let orders = format!("orders.{PARENT}");
+            assert_eq!(check["state"], "gap", "{check}");
+            assert!(
+                check["detail"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(&orders)),
+                "{check}"
+            );
+            assert_eq!(check["remove"], orders, "{check}");
+            assert_eq!(check["removeAddresses"], json!(["127.0.0.2"]));
+            assert_eq!(check["hostsLine"], format!("127.0.0.1 {orders}"));
+        }
+    }
+
     /// Applies each change that the JSON report `check` names to the hosts file `hosts` and the
     /// resolver order `nsswitch`, and nothing else.
     fn apply(check: &Value, hosts: &str, nsswitch: Option<&str>) -> (String, Option<String>) {
@@ -2113,6 +2328,23 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_certificate_probe_uses_the_check_that_its_listener_serves() {
+        let name = "queue.azure-double.localhost";
+        let check = |address: &str| {
+            let sources = linux(Some("hosts: files"), &format!("{address} {name}"));
+            dedicated_name_check(name, &sources, &json!([address]))
+        };
+        let binds = json!(["127.0.0.2"]);
+        for order in [["127.0.0.1", "127.0.0.2"], ["127.0.0.2", "127.0.0.1"]] {
+            let checks = order.map(check);
+            assert_eq!(
+                resolved_probe(name, 7443, Some(&binds), &checks),
+                Some(vec!["127.0.0.2:7443".parse().expect("an address")])
+            );
+        }
     }
 
     #[test]

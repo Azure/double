@@ -249,10 +249,12 @@ fn assign_listeners(
 /// option both set one listener, a host certificate has no HTTPS listener to serve it on, or an
 /// origin or a host certificate names a host Azure Double doesn't serve. Azure Double serves
 /// `localhost`, `127.0.0.1` as an origin, and names under the name suffix `suffix`, and the
-/// installation root certifies each of them. Only the Key Vault origin may be a wildcard, such as
+/// installation root certifies each of them. The Key Vault origin may be a wildcard, such as
 /// `https://*.vault.azure-double.localhost`, under which the vault answers at the name its
 /// configuration gives it, as each vault has its own name under `vault.azure.net` in the public
-/// cloud.
+/// cloud. So may the origin of a stream listener, whose provider reads the name a client uses from
+/// its own protocol. The server routes requests to every other listener by name, so their origins
+/// are concrete.
 fn origin_problem(
     inventory: &[Service],
     ports: &[Option<u16>],
@@ -279,37 +281,32 @@ fn origin_problem(
     for (service, origin) in inventory.iter().zip(origins) {
         let Some(origin) = origin else { continue };
         let wildcard = origin.host.starts_with("*.");
-        if service.host == Host::KeyVault
+        let label = wildcard_label(service);
+        if let Some(label) = label
             && origin
                 .host
                 .strip_prefix("*.")
                 .is_some_and(|rest| rest.eq_ignore_ascii_case(suffix))
         {
-            let port = if origin.port == 443 {
-                String::new()
-            } else {
-                format!(":{}", origin.port)
-            };
+            let scheme = service.protocol.scheme(true);
+            let port = shown_port(service, origin);
             return Some(format!(
                 "The {} origin {} would cover every name under {suffix}, the name suffix, \
-                 including the other services' names. Use https://*.vault.{suffix}{port} instead.",
+                 including the other services' names. Use {scheme}://*.{label}.{suffix}{port} instead.",
                 service.listener, origin.given
             ));
         }
         let served = origin.host == "127.0.0.1" || is_served_name(&origin.host, suffix);
-        if !served || (wildcard && service.host != Host::KeyVault) {
-            let instead = if wildcard && service.host != Host::KeyVault {
+        let refused_wildcard = wildcard && label.is_none();
+        if !served || refused_wildcard {
+            let instead = if refused_wildcard {
                 None
             } else {
                 name_under_suffix(&origin.host, suffix)
             };
             let instead = instead.map_or_else(String::new, |host| {
                 let scheme = service.protocol.scheme(true);
-                let port = if service.protocol == Protocol::Http && origin.port == 443 {
-                    String::new()
-                } else {
-                    format!(":{}", origin.port)
-                };
+                let port = shown_port(service, origin);
                 format!(" Use {scheme}://{host}{port} instead.")
             });
             return Some(format!(
@@ -332,6 +329,26 @@ fn origin_problem(
         ));
     }
     None
+}
+
+/// The label under the name suffix for a wildcard origin of `service`, if its origin can be a
+/// wildcard: `vault` for Key Vault, and the origin option's name for a stream listener, such as
+/// `service-bus` for `--service-bus-origin`.
+fn wildcard_label(service: &Service) -> Option<&'static str> {
+    match service.protocol {
+        Protocol::Stream { .. } => service.origin?.strip_prefix("--")?.strip_suffix("-origin"),
+        Protocol::Http => (service.host == Host::KeyVault).then_some("vault"),
+    }
+}
+
+/// The port of `origin` as an address shows it, with its colon: nothing for port 443 on HTTPS,
+/// the only scheme here with a default port.
+fn shown_port(service: &Service, origin: &TlsOrigin) -> String {
+    if service.protocol == Protocol::Http && origin.port == 443 {
+        String::new()
+    } else {
+        format!(":{}", origin.port)
+    }
 }
 
 /// The name under the name suffix `suffix` that takes the place of `name`, a name under
