@@ -94,7 +94,7 @@ cases:
     items:
       - request: A subscription in the token's tenant
         summary: '`200` with every public region and no `nextLink`.'
-        answer: '`200` with each region of [public-locations.json](public-locations.json) in `value`, and no `nextLink`. Each `id`, and each `id` in `pairedRegion`, names the subscription'
+        answer: '`200` with each region of [public-locations.json](../../../crates/azure-double-arm/src/public-locations.json) in `value`, and no `nextLink`. Each `id`, and each `id` in `pairedRegion`, names the subscription'
       - request: A region with availability zones
         summary: '`availabilityZoneMappings`, with one entry for each zone.'
         answer: '`availabilityZoneMappings`, in which each `logicalZone` has one `physicalZone`. The subscription ID alone decides the order'
@@ -394,7 +394,7 @@ behaviors:
       - behavior: List the public regions of a subscription, in one page without `nextLink`
         summary: The recorded regions, with every field the recordings show.
         status: tested
-        implementation: Implemented and tested. The regions and their fields come from [public-locations.json](public-locations.json)
+        implementation: Implemented and tested. The regions and their fields come from [public-locations.json](../../../crates/azure-double-arm/src/public-locations.json)
         source: '[Subscriptions - List Locations](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/list-locations?view=rest-resources-2022-12-01), [subscriptions.json](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L201-L245), [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/appservice/tests/latest/recordings/test_functionapp_cors.yaml)'
         released_client: azure-mgmt-resource-subscriptions 1.0.0, in the [SDK location tests](../../../tests/acceptance/arm/list_locations_sdk.py), and Azure CLI 2.94.1, in the [CLI location tests](../../../tests/acceptance/arm/list_locations_cli.py)
       - behavior: Each logical zone of a region maps to one physical zone
@@ -436,7 +436,7 @@ behaviors:
       - behavior: ⚠️ `swedencentral` and `taiwannorth` have an empty `pairedRegion`
         summary: Their pairs, `swedensouth` and `taiwannorthwest`, are not in the list.
         status: tested
-        implementation: Implemented as an empty `pairedRegion`. The regions page names both pairs without listing them as regions, and no source settles whether a public list links to them, so no acceptance test checks these two values
+        implementation: Implemented as an empty `pairedRegion`. The recording has both pairs. The regions page names them without listing them as regions, so Azure Double removes them, and no acceptance test checks these two values
         source: '[Azure regions list](https://learn.microsoft.com/en-us/azure/reliability/regions-list)'
         released_client: None
       - behavior: ⚠️ Location list refused with the subscription read's answers

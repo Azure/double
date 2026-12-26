@@ -21,7 +21,7 @@ import uuid
 REPOSITORY = Path(__file__).resolve().parents[3]
 # The recorded regions that the scenarios compare with.
 RECORDED = Path(os.environ.get(
-    "ARM_LOCATIONS_FILE", REPOSITORY / "docs/services/arm/public-locations.json"))
+    "ARM_LOCATIONS_FILE", REPOSITORY / "crates/azure-double-arm/src/public-locations.json"))
 ARM_APP = "797f4846-ba00-4fd7-ba43-dac1f8f63013"
 SCOPE = "https://management.azure.com/.default"
 TENANT = "11111111-1111-4111-8111-111111111111"

@@ -30,7 +30,7 @@ const ROOT: &str = "tests/acceptance";
 const TOOLS: &str = "localhost/acceptance-check-tools";
 /// The directory of the .NET program that makes the test certificates, under `tests/acceptance`.
 const CERTIFICATE_PROGRAM: &str = "graph";
-const LOCATIONS: &str = "docs/services/arm/public-locations.json";
+const LOCATIONS: &str = "crates/azure-double-arm/src/public-locations.json";
 /// The variable in which the operator approves the tools image of a suite with addresses.
 const APPROVAL: &str = "ACCEPTANCE_TOOLS_IMAGE";
 
