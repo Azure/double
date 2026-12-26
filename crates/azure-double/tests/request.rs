@@ -561,6 +561,43 @@ fn each_filter_narrows_the_entries() {
     }
 }
 
+/// The status filter takes 100 to 599. A number that isn't an HTTP status code is refused rather
+/// than matching nothing.
+#[test]
+fn the_status_filter_refuses_a_number_that_is_not_an_http_status_code() {
+    let server = Instance::start(BIN, &[]);
+    assert_eq!(server.send("graph", "GET", "/one", &[]).status, 501);
+    for bound in ["100", "599"] {
+        assert_eq!(
+            paths(&list(&server, &format!("?host=graph&status={bound}"))),
+            Vec::<&str>::new(),
+            "{bound}"
+        );
+    }
+    // 66037 is 501 in its low 16 bits, so a conversion that drops the others matches the request.
+    for status in ["99", "600", "-1", "66037"] {
+        let refusal = format!(
+            "The status {status} isn't an HTTP status code. Send one from 100 to 599, such as 501."
+        );
+        let answer = server.call(
+            "GET",
+            &format!("/api/management/requests?status={status}"),
+            None,
+            None,
+        );
+        assert_eq!(answer.status, 400, "{status}: {}", answer.text());
+        assert_eq!(answer.json()["error"]["code"], "InvalidInput", "{status}");
+        assert_eq!(answer.json()["error"]["message"], refusal, "{status}");
+    }
+    let output = server.run(&["request", "list", "--status", "600"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(output.stdout, b"");
+    assert_eq!(
+        stderr(&output).trim_end(),
+        "InvalidInput: The status 600 isn't an HTTP status code. Send one from 100 to 599, such as 501."
+    );
+}
+
 /// The command sends its options as the API's query and prints what the API returns. Without
 /// `--output json` it prints the same table `fault list` does.
 #[test]
