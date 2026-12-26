@@ -5,10 +5,23 @@ use std::sync::Arc;
 use azure_double_provider::{Host, Provider, Route};
 use hyper::Method;
 
-/// Every provider's routes, read once when the server starts, each with the provider that
-/// declares it, in the order the providers are listed and then the order each declares them.
+use crate::router::{Match, Router};
+
+/// A route and the provider that declares it.
+type Entry = (Route, Arc<dyn Provider>);
+
+/// Every provider's routes, read once when the server starts.
 pub(super) struct Routes {
-    entries: Vec<(Route, Arc<dyn Provider>)>,
+    hosts: Vec<HostRoutes>,
+}
+
+/// The routes on one host.
+struct HostRoutes {
+    host: Host,
+    /// The routes, in the order the providers are listed and then the order each declares them.
+    entries: Vec<Entry>,
+    /// Finds the position in `entries` of the route that a request is for.
+    router: Router,
 }
 
 /// What a request's host, method, and path select.
@@ -27,44 +40,163 @@ pub(super) enum Found<'a> {
 
 impl Routes {
     /// Reads each provider's routes.
-    pub(super) fn new(providers: &[Arc<dyn Provider>]) -> Self {
-        let entries = providers
-            .iter()
-            .flat_map(|provider| {
-                provider
-                    .routes()
-                    .into_iter()
-                    .map(|route| (route, Arc::clone(provider)))
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        Self { entries }
+    ///
+    /// # Errors
+    ///
+    /// Returns a message that names a route whose path the server can't match.
+    pub(super) fn new(providers: &[Arc<dyn Provider>]) -> Result<Self, String> {
+        let mut hosts: Vec<(Host, Vec<Entry>)> = Vec::new();
+        for provider in providers {
+            for route in provider.routes() {
+                let host = route.host;
+                let entry = (route, Arc::clone(provider));
+                match hosts.iter_mut().find(|(known, _)| *known == host) {
+                    Some((_, entries)) => entries.push(entry),
+                    None => hosts.push((host, vec![entry])),
+                }
+            }
+        }
+        let hosts = hosts
+            .into_iter()
+            .map(|(host, entries)| HostRoutes::new(host, entries))
+            .collect::<Result<_, _>>()?;
+        Ok(Self { hosts })
     }
 
     /// Finds the first route on `host` whose path template and method match.
     pub(super) fn find(&self, host: Host, method: &Method, path: &str) -> Found<'_> {
-        let mut other_methods = Vec::new();
-        for (route, provider) in self.entries.iter().filter(|(route, _)| route.host == host) {
-            let Some(params) = route.capture(path) else {
-                continue;
-            };
-            if route.method != *method {
-                other_methods.push(&route.method);
-                continue;
+        self.hosts
+            .iter()
+            .find(|routes| routes.host == host)
+            .map_or(Found::Nothing, |routes| routes.find(method, path))
+    }
+}
+
+impl HostRoutes {
+    fn new(host: Host, entries: Vec<Entry>) -> Result<Self, String> {
+        // On these hosts, literal text matches in any case, for the reasons in
+        // [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes).
+        let any_case = matches!(host, Host::ResourceManager | Host::DevOps);
+        let templates = entries
+            .iter()
+            .map(|(route, _)| (route.method.clone(), route.path));
+        let router = Router::new(templates, any_case).map_err(|problem| {
+            format!(
+                "Azure Double can't serve the routes on the {} host: {problem}",
+                host.name()
+            )
+        })?;
+        Ok(Self {
+            host,
+            entries,
+            router,
+        })
+    }
+
+    fn find(&self, method: &Method, path: &str) -> Found<'_> {
+        match self.router.find(method, path) {
+            Match::Template { index, captured } => {
+                let (route, provider) = &self.entries[index];
+                Found::Route {
+                    provider: Arc::clone(provider),
+                    id: route.id,
+                    params: captured
+                        .into_iter()
+                        .map(|(name, value)| (name, value.to_owned()))
+                        .collect(),
+                }
             }
-            return Found::Route {
-                provider: Arc::clone(provider),
-                id: route.id,
-                params: params
+            Match::OtherMethods(others) => Found::OtherMethods(
+                others
                     .into_iter()
-                    .map(|(name, value)| (name, value.to_owned()))
+                    .map(|index| &self.entries[index].0.method)
                     .collect(),
-            };
+            ),
+            Match::Nothing => Found::Nothing,
         }
-        if other_methods.is_empty() {
-            Found::Nothing
-        } else {
-            Found::OtherMethods(other_methods)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use azure_double_provider::{Bytes, Call, Response};
+
+    use super::*;
+
+    const RESOURCE_GROUP: &str =
+        "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}";
+
+    /// Declares one route, which answers `GET` on this host at this path.
+    struct Declares(Host, &'static str);
+
+    impl Provider for Declares {
+        fn routes(&self) -> Vec<Route> {
+            vec![Route {
+                id: "declared",
+                host: self.0,
+                method: Method::GET,
+                path: self.1,
+                operation: None,
+            }]
         }
+
+        fn handle(&self, _call: &Call<'_>) -> Response {
+            Response::new(Bytes::new())
+        }
+    }
+
+    /// The values that the route `template` on `host` captures from `path`, or `None` if it
+    /// doesn't match.
+    fn capture(
+        host: Host,
+        template: &'static str,
+        path: &str,
+    ) -> Option<Vec<(&'static str, String)>> {
+        let providers: [Arc<dyn Provider>; 1] = [Arc::new(Declares(host, template))];
+        let routes = Routes::new(&providers).expect("the router takes the path");
+        match routes.find(host, &Method::GET, path) {
+            Found::Route { params, .. } => Some(params),
+            Found::OtherMethods(_) | Found::Nothing => None,
+        }
+    }
+
+    #[test]
+    fn a_resource_manager_literal_matches_in_any_case_and_a_captured_value_keeps_its_case() {
+        let captured = capture(
+            Host::ResourceManager,
+            RESOURCE_GROUP,
+            "/SUBSCRIPTIONS/Sub-A/resourcegroups/MyGroup",
+        );
+        assert_eq!(
+            captured,
+            Some(vec![
+                ("subscriptionId", "Sub-A".to_owned()),
+                ("resourceGroupName", "MyGroup".to_owned())
+            ])
+        );
+    }
+
+    #[test]
+    fn an_azure_devops_literal_matches_in_any_case_and_a_captured_value_keeps_its_case() {
+        let captured = capture(
+            Host::DevOps,
+            "/{organization}/{projectId}/_apis/git/pullRequests/{pullRequestId}",
+            "/Fabrikam/Review%20Sandbox/_apis/git/pullrequests/101",
+        );
+        assert_eq!(
+            captured,
+            Some(vec![
+                ("organization", "Fabrikam".to_owned()),
+                ("projectId", "Review%20Sandbox".to_owned()),
+                ("pullRequestId", "101".to_owned())
+            ])
+        );
+    }
+
+    #[test]
+    fn a_literal_on_another_host_matches_only_its_own_case() {
+        let capture = |path| capture(Host::Graph, RESOURCE_GROUP, path);
+        assert_eq!(capture("/subscriptions/s/resourcegroups/g"), None);
+        assert!(capture("/subscriptions/s/resourceGroups/g").is_some());
     }
 }

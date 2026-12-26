@@ -13,6 +13,8 @@ use azure_double_provider::registry::Roster;
 use azure_double_provider::{Field, Host, Kind, MANAGEMENT_PREFIX, Operation, Output, Provider};
 use serde_json::{Value, json};
 
+use crate::router::{Match, Router, templates_overlap};
+
 /// The first command words that belong to the command line itself. A management noun can't start
 /// with one, so a provider can't take over a built-in command.
 const BUILT_IN_WORDS: [&str; 4] = ["start", "directory", "portal", "management"];
@@ -129,23 +131,41 @@ impl Catalog {
             .map(|entry| (&entry.operation, entry.versioned))
     }
 
+    /// The router for [`find`](Self::find). Only the server needs it, so a command doesn't build
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message that names an operation's path that the router can't match.
+    pub(crate) fn router(&self) -> Result<Router, String> {
+        let templates = self
+            .operations()
+            .map(|(operation, _)| (operation.method.clone(), operation.path));
+        Router::new(templates, false).map_err(|problem| {
+            format!("Azure Double can't serve the management operations: {problem}")
+        })
+    }
+
     /// Finds the operation for `method` and `path`, the part of the request path after
-    /// [`MANAGEMENT_PREFIX`].
-    pub(crate) fn find<'a>(&'a self, method: &Method, path: &'a str) -> Lookup<'a> {
-        let mut other_methods = Vec::new();
-        for entry in &self.entries {
-            let Some(captured) = entry.operation.capture(path) else {
-                continue;
-            };
-            if entry.operation.method == *method {
-                return Lookup::Operation { entry, captured };
-            }
-            other_methods.push(&entry.operation.method);
-        }
-        if other_methods.is_empty() {
-            Lookup::Nothing
-        } else {
-            Lookup::OtherMethods(other_methods)
+    /// [`MANAGEMENT_PREFIX`], with this catalog's [`router`](Self::router).
+    pub(crate) fn find<'a>(
+        &'a self,
+        router: &Router,
+        method: &Method,
+        path: &'a str,
+    ) -> Lookup<'a> {
+        match router.find(method, path) {
+            Match::Template { index, captured } => Lookup::Operation {
+                entry: &self.entries[index],
+                captured,
+            },
+            Match::OtherMethods(others) => Lookup::OtherMethods(
+                others
+                    .into_iter()
+                    .map(|index| &self.entries[index].operation.method)
+                    .collect(),
+            ),
+            Match::Nothing => Lookup::Nothing,
         }
     }
 
@@ -580,16 +600,6 @@ fn conflict(earlier: &Operation, new: &Operation, same_provider: bool) -> Option
     None
 }
 
-/// Reports whether one path could match both templates.
-fn templates_overlap(first: &str, second: &str) -> bool {
-    let first: Vec<&str> = first.split('/').collect();
-    let second: Vec<&str> = second.split('/').collect();
-    first.len() == second.len()
-        && first.iter().zip(&second).all(|(one, other)| {
-            one == other || capture_name(one).is_some() || capture_name(other).is_some()
-        })
-}
-
 /// Reports whether a provider's portal route could match a path under [`MANAGEMENT_PREFIX`].
 fn overlaps_prefix(template: &str) -> bool {
     let segments: Vec<&str> = template.split('/').collect();
@@ -731,16 +741,17 @@ mod tests {
         assert_eq!(listing["operations"][1]["input"][1]["in"], "body");
         assert_eq!(listing["operations"][1]["input"][1]["option"], "--color");
         assert_eq!(listing["operations"][1]["input"][1]["repeats"], false);
+        let router = catalog.router().expect("the router takes every path");
         assert!(matches!(
-            catalog.find(&Method::PUT, "/sample/things/a"),
+            catalog.find(&router, &Method::PUT, "/sample/things/a"),
             Lookup::Operation { captured, .. } if captured == [("name", "a")]
         ));
         assert!(matches!(
-            catalog.find(&Method::DELETE, "/sample/things/a"),
+            catalog.find(&router, &Method::DELETE, "/sample/things/a"),
             Lookup::OtherMethods(methods) if methods == [&Method::PUT]
         ));
         assert!(matches!(
-            catalog.find(&Method::GET, "/sample"),
+            catalog.find(&router, &Method::GET, "/sample"),
             Lookup::Nothing
         ));
     }

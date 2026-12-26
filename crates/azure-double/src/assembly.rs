@@ -171,7 +171,8 @@ mod tests {
         path: &str,
         mut input: Map<String, Value>,
     ) -> bool {
-        let Lookup::Operation { entry, captured } = catalog.find(method, path) else {
+        let router = catalog.router().expect("the router takes every path");
+        let Lookup::Operation { entry, captured } = catalog.find(&router, method, path) else {
             panic!("the assembly serves {method} {path}");
         };
         input.extend(

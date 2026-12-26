@@ -32,6 +32,7 @@ use serde_json::{Map, Value, json};
 use super::query::add_query;
 use super::respond::{answer_unread, body_limit, waits_to_send_too_much};
 use crate::management::{Catalog, Lookup, usage};
+use crate::router::Router;
 
 /// The header in which a browser says whether the page that sent a request has the same origin.
 const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
@@ -45,16 +46,18 @@ pub(super) fn is_management(path: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-/// Answers a management request. `origins` includes the portal's origin, which the errors name as the
-/// place to make a change instead. The answer goes out after the rest of the body is read, because
-/// most answers, such as a refusal, come before the operation reads it.
+/// Answers a management request. `router` is the catalog's own router. `origins` includes the
+/// portal's origin, which the errors name as the place to make a change instead. The answer goes
+/// out after the rest of the body is read, because most answers, such as a refusal, come before the
+/// operation reads it.
 pub(super) async fn respond(
     catalog: &Catalog,
+    router: &Router,
     origins: &Origins,
     request: Request<Incoming>,
 ) -> Response<Full<Bytes>> {
     let (parts, mut body) = request.into_parts();
-    let response = match answer(catalog, origins, &parts, &mut body).await {
+    let response = match answer(catalog, router, origins, &parts, &mut body).await {
         Ok(response) => response,
         Err(error) => error_response(&error),
     };
@@ -63,6 +66,7 @@ pub(super) async fn respond(
 
 async fn answer(
     catalog: &Catalog,
+    router: &Router,
     origins: &Origins,
     parts: &Parts,
     body: &mut Incoming,
@@ -83,7 +87,7 @@ async fn answer(
         }
         return Ok(json_response(StatusCode::OK, &catalog.listing()));
     }
-    let (entry, captured) = match catalog.find(&parts.method, path) {
+    let (entry, captured) = match catalog.find(router, &parts.method, path) {
         Lookup::Operation { entry, captured } => (entry, captured),
         Lookup::OtherMethods(methods) => return Ok(method_not_allowed(&methods)),
         Lookup::Nothing => return Err(unknown_operation(catalog, &parts.method, parts.uri.path())),

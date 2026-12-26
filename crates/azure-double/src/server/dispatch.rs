@@ -163,6 +163,19 @@ impl Provider for Small {
     }
 }
 
+/// A provider that declares these routes and answers each with its ID.
+struct Declared(Vec<Route>);
+
+impl Provider for Declared {
+    fn routes(&self) -> Vec<Route> {
+        self.0.clone()
+    }
+
+    fn handle(&self, call: &Call<'_>) -> Response {
+        answer(StatusCode::OK, call.route)
+    }
+}
+
 /// An authorization point that lets through every request a provider refused and offered an
 /// identity for, as the provider's refusal says, and applies the provider's verdict otherwise.
 #[derive(Debug)]
@@ -223,6 +236,15 @@ fn start(providers: Vec<Arc<dyn Provider>>) -> Server {
 
 /// Starts the server as [`start`] does, with `authorizer` as its authorization point.
 fn start_with(providers: Vec<Arc<dyn Provider>>, authorizer: Arc<dyn Authorizer>) -> Server {
+    try_start(providers, authorizer).expect("the server starts")
+}
+
+/// Starts the server as [`start_with`] does, or returns the failure that stopped it before it was
+/// ready.
+fn try_start(
+    providers: Vec<Arc<dyn Provider>>,
+    authorizer: Arc<dyn Authorizer>,
+) -> Result<Server, String> {
     let catalog = Catalog::new(&providers).expect("the providers declare no operations");
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
@@ -236,10 +258,10 @@ fn start_with(providers: Vec<Arc<dyn Provider>>, authorizer: Arc<dyn Authorizer>
         let listeners = vec![listener(Host::ResourceManager), listener(Host::Authority)];
         let ready = |_: &_, addresses: &[Vec<SocketAddr>]| {
             sender
-                .send(addresses[0][0])
+                .send(Ok(addresses[0][0]))
                 .map_err(|_stopped| std::io::Error::other("the test stopped waiting"))
         };
-        run(
+        let stopped = run(
             listeners,
             &providers,
             catalog,
@@ -253,12 +275,15 @@ fn start_with(providers: Vec<Arc<dyn Provider>>, authorizer: Arc<dyn Authorizer>
             None,
             CloudProfile::public(),
             ready,
-        )
+        );
+        if let Err(failure) = stopped {
+            let _ = sender.send(Err(format!("{failure:?}")));
+        }
     });
     let manager = receiver
         .recv_timeout(STEP_LIMIT)
-        .expect("the server reports it's ready");
-    Server { manager }
+        .expect("the server reports it's ready or can't run")?;
+    Ok(Server { manager })
 }
 
 /// Sends `GET path` on a connection of its own and returns the status line and body.
@@ -282,6 +307,23 @@ fn get(address: SocketAddr, path: &str) -> (String, String) {
         .expect("the response has a header block");
     let status = head.lines().next().unwrap_or_default().to_owned();
     (status, body.to_owned())
+}
+
+/// A route whose path the router can't match stops the server before it's ready, with a message
+/// that names the path, so the route can't go unanswered.
+#[test]
+fn a_path_that_the_router_cannot_match_stops_the_server() {
+    let path = "/a({first})/b({second})/c({third})";
+    let provider = Declared(vec![route("third", Host::ResourceManager, path)]);
+
+    let Err(failure) = try_start(vec![Arc::new(provider)], Arc::new(Standard)) else {
+        panic!("the server started");
+    };
+
+    let problem = format!(
+        "Azure Double can't serve the routes on the resourceManager host: The path '{path}' has more than two captures with literal text next to them"
+    );
+    assert!(failure.contains(&problem), "{failure}");
 }
 
 /// A provider's call fetches from another provider on another listener of the same server, and

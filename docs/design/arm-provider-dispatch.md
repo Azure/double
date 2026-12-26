@@ -4,7 +4,7 @@ This intended design describes how the [resource provider control plane](arm-con
 
 ## The flow it starts from
 
-The server flattens every provider's routes into one table (`Routes::new` in [routes.rs](../../crates/azure-double/src/server/routes.rs)). For each request, `Routes::find` returns the first route on the request's host that matches the path and method. The server then reads the body and builds a `Call` with a fresh `Gate` (`answer` in [respond.rs](../../crates/azure-double/src/server/respond.rs)). It passes the call to the provider that declared the route.
+The server flattens every provider's routes into one table for each host (`Routes::new` in [routes.rs](../../crates/azure-double/src/server/routes.rs)). For each request, `Routes::find` returns the first route on the request's host that matches the path and method. The server then reads the body and builds a `Call` with a fresh `Gate` (`answer` in [respond.rs](../../crates/azure-double/src/server/respond.rs)). It passes the call to the provider that declared the route.
 
 No ARM step runs between the listener and a provider on the Resource Manager host. Each provider authenticates the caller and asks the [authorization point](../providers.md#ask-the-authorization-point) itself:
 

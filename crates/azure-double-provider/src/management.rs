@@ -93,14 +93,6 @@ impl Operation {
         !self.changes_state() && !self.in_path(name)
     }
 
-    /// Matches `path`, the part of a request path after [`MANAGEMENT_PREFIX`], against the
-    /// template, and returns the captured segments, still percent-encoded, or `None`.
-    #[must_use]
-    pub fn capture<'p>(&self, path: &'p str) -> Option<Vec<(&'static str, &'p str)>> {
-        // Management operations are Azure Double's own API, so their literals keep their case.
-        crate::capture(self.path, path, false)
-    }
-
     /// The command that runs the operation, such as `azure-double example item set`.
     #[must_use]
     pub fn command(&self) -> String {
@@ -455,12 +447,6 @@ mod tests {
         let get = operation(Method::GET);
         assert!(get.in_query("displayName"));
         assert!(!get.in_query("name"));
-        assert_eq!(
-            set.capture("/example/things/a%20b"),
-            Some(vec![("name", "a%20b")])
-        );
-        assert_eq!(set.capture("/example/things/"), None);
-        assert_eq!(set.capture("/example/things"), None);
     }
 
     #[test]
