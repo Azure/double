@@ -1,4 +1,4 @@
-//! A private run directory, and helpers that run `runner` and `copilot-dispatch` as separate
+//! A private run directory, and helpers that run `runner` and `agent-dispatch` as separate
 //! processes with this test binary standing in for Copilot.
 use crate::stand_in;
 use serde_json::Value;
@@ -114,7 +114,7 @@ impl Scratch {
         process
     }
 
-    /// Starts `run` of the flow workflow with `copilot-dispatch` as its dispatch program, given
+    /// Starts `run` of the flow workflow with `agent-dispatch` as its dispatch program, given
     /// `extra` after the options that point it at the stand-in, and waits for it to finish.
     pub(crate) fn run(&self, run: &str, extra: &[&str]) -> Output {
         self.runner(run, extra).output().unwrap()
@@ -142,20 +142,22 @@ impl Scratch {
                 "flow.yaml",
             ])
             .args(["--budget", "20", "--input", "scope=scope.txt", "--"])
-            .arg(env!("CARGO_BIN_EXE_copilot-dispatch"))
+            .arg(env!("CARGO_BIN_EXE_agent-dispatch"))
+            .arg("copilot")
             .args(options())
             .args(extra);
         runner
     }
 
-    /// Continues `run` with `copilot-dispatch` as its dispatch program, given `extra` after the
+    /// Continues `run` with `agent-dispatch` as its dispatch program, given `extra` after the
     /// options that point it at the stand-in, and waits for it to finish or stop.
     pub(crate) fn resume(&self, run: &str, extra: &[&str]) -> Output {
         let state = self.state.to_str().unwrap();
         let mut runner = self.process(env!("CARGO_BIN_EXE_runner"));
         runner
             .args(["run", "--state", state, "--run", run, "--"])
-            .arg(env!("CARGO_BIN_EXE_copilot-dispatch"))
+            .arg(env!("CARGO_BIN_EXE_agent-dispatch"))
+            .arg("copilot")
             .args(options())
             .args(extra);
         runner.output().unwrap()
@@ -166,20 +168,30 @@ impl Scratch {
         fs::read_to_string(self.root.join("order").join("reply.md")).unwrap()
     }
 
-    /// Runs `copilot-dispatch` on its own with `order` as the work order, as the runner would.
+    /// Runs `agent-dispatch` on its own with `order` as the work order, as the runner would.
     pub(crate) fn dispatch(&self, order: &Value, options: &[String]) -> Output {
         self.dispatcher(order, options).output().unwrap()
     }
 
-    /// The `copilot-dispatch` process that [`Scratch::dispatch`] runs, not yet started, so a
+    /// The `agent-dispatch` process that [`Scratch::dispatch`] runs, not yet started, so a
     /// test can change its environment first.
     pub(crate) fn dispatcher(&self, order: &Value, options: &[String]) -> Command {
+        self.dispatcher_for("copilot", order, options)
+    }
+
+    /// The process that [`Scratch::dispatcher`] makes, with `program` as the agent program.
+    pub(crate) fn dispatcher_for(
+        &self,
+        program: &str,
+        order: &Value,
+        options: &[String],
+    ) -> Command {
         let dir = self.root.join("order");
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("order.json");
         fs::write(&file, order.to_string()).unwrap();
-        let mut dispatch = self.process(env!("CARGO_BIN_EXE_copilot-dispatch"));
-        dispatch.args(options).arg(&file);
+        let mut dispatch = self.process(env!("CARGO_BIN_EXE_agent-dispatch"));
+        dispatch.arg(program).args(options).arg(&file);
         dispatch
     }
 
@@ -211,11 +223,11 @@ impl Scratch {
     }
 }
 
-/// The options that point `copilot-dispatch` at the stand-in and the test plugin.
+/// The options that point `agent-dispatch` at the stand-in and the test plugin.
 pub(crate) fn options() -> Vec<String> {
     let program = env::current_exe().unwrap();
     let program = program.to_str().unwrap();
-    ["--copilot", program, "--plugin-dir", "plugin"]
+    ["--program", program, "--plugin-dir", "plugin"]
         .map(str::to_owned)
         .to_vec()
 }
@@ -229,7 +241,7 @@ pub(crate) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).trim().to_owned()
 }
 
-/// What `copilot-dispatch` prints for a Copilot call that spent `spent` units: the line that
+/// What `agent-dispatch` prints for a Copilot call that spent `spent` units: the line that
 /// says it started Copilot, then its spending.
 pub(crate) fn started_then_spent(spent: u64) -> String {
     format!(

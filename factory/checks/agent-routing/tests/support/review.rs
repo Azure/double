@@ -40,7 +40,7 @@ documentation, and the service registry entry.
 
 Command:
 
-`runner run --state STATE --run notification-hubs-1 --workflow factory/workflows/service-build.yaml --budget 1000 --workdir WORKDIR -- copilot-dispatch`
+`runner run --state STATE --run notification-hubs-1 --workflow factory/workflows/service-build.yaml --budget 1000 --workdir WORKDIR -- agent-dispatch copilot`
 
 Terminal state: completed
 

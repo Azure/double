@@ -12,8 +12,8 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [[bin]]
-name = "copilot-dispatch"
-path = "src/copilot.rs"
+name = "agent-dispatch"
+path = "src/agent_dispatch.rs"
 
 [[bin]]
 name = "runner"

@@ -106,7 +106,7 @@ Tasks:
                  <file>, match xtask/ci/prepare.sh, and that the release
                  workflow names one rust-crate-release revision
   factory-windows [--out-dir <directory>]
-                 Build runner, copilot-dispatch, prompts, and acceptance for
+                 Build runner, agent-dispatch, prompts, and acceptance for
                  x86_64-pc-windows-gnu in the dev container image, and write
                  each .exe and the runtime notices to target/factory-windows
                  in the workspace, or to <directory>

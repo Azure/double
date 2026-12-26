@@ -84,7 +84,7 @@
 //!   output.
 //!
 //!   From contract 9, a step that routes back accepts a question result: the output
-//!   `copilot-dispatch` writes when the agent's reply ends by asking the operator a question,
+//!   `agent-dispatch` writes when the agent's reply ends by asking the operator a question,
 //!   `{"reply_question": Q, ...}` with the same question asked at one of the step's route-back
 //!   pointers, such as `/needs_evidence/select-scope`. Any other shape fails as
 //!   `question-unroutable`. A step with no route back has no one to ask, so under every

@@ -494,7 +494,7 @@ impl Run {
     }
 
     /// Whether `result` holds a question the step's agent asked instead of its output: the
-    /// `reply_question` result `copilot-dispatch` writes. A step that reads its own output skips
+    /// `reply_question` result `agent-dispatch` writes. A step that reads its own output skips
     /// it and reads the last output it produced.
     fn asked(&self, result: &StepResult) -> bool {
         result.output.as_ref().is_some_and(|cited| {

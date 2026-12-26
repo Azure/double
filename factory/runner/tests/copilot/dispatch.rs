@@ -1,10 +1,14 @@
-//! `copilot-dispatch` turns a work order into one Copilot call and reports what it spent.
+//! `agent-dispatch` turns a work order into one Copilot call and reports what it spent.
 use crate::{
     stand_in::value,
     support::{PLAN, PLUGIN, Scratch, options, same, started_then_spent, text},
 };
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Output};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
 
 /// The sentences the dispatch program adds after the prompt to say how to return the result, for
 /// an attempt whose directory is `dir`.
@@ -33,7 +37,7 @@ pub(crate) fn runs_the_step_agent_with_its_prompt() {
     scratch.prompt("Plan the work for `{input:scope}`.\n\n## Output\n\nReturn one JSON object.\n");
     scratch.answer(&json!({ "output": PLAN, "nano": 25_000_000_000_u64 }));
     let extra = [
-        "--credits-per-unit",
+        "--cents-per-unit",
         "10",
         "--model",
         "stand-in",
@@ -104,7 +108,7 @@ pub(crate) fn runs_the_step_agent_with_its_prompt() {
     assert_eq!(status["budget"], budget);
 }
 
-/// Without `--credits-per-unit`, one unit of the runner's budget is 10 AI credits: a 4-unit
+/// Without `--cents-per-unit`, one unit of the runner's budget is 10 AI credits: a 4-unit
 /// reservation lets Copilot spend 40, and 25 AI credits of usage is charged as 3 units.
 pub(crate) fn a_unit_is_ten_ai_credits_by_default() {
     let scratch = Scratch::new("per-unit");
@@ -130,7 +134,7 @@ pub(crate) fn long_prompt_goes_to_a_file() {
         "Plan the work for `{{input:scope}}`.\n\n{filler}\n"
     ));
     scratch.answer(&json!({ "output": PLAN, "nano": 30_000_000_000_u64 }));
-    let out = scratch.run("long", &["--credits-per-unit", "10"]);
+    let out = scratch.run("long", &["--cents-per-unit", "10"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
 
     let calls = scratch.calls();
@@ -186,7 +190,7 @@ pub(crate) fn missing_usage_charges_the_reservation() {
     let scratch = Scratch::new("usage");
     scratch.prompt("Plan the work for `{input:scope}`.\n");
     scratch.answer(&json!({ "output": PLAN }));
-    let out = scratch.run("usage", &["--credits-per-unit", "10"]);
+    let out = scratch.run("usage", &["--cents-per-unit", "10"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(scratch.calls().len(), 1);
     let budget = json!({ "authorized": 20, "spent": 4, "reserved": 0 });
@@ -275,7 +279,7 @@ pub(crate) fn missing_copilot_spends_nothing() {
     fs::write(&prompt, "Plan.\n").unwrap();
     let absent = scratch.root.join("absent-copilot");
     let options = [
-        "--copilot",
+        "--program",
         absent.to_str().unwrap(),
         "--plugin-dir",
         "plugin",
@@ -289,6 +293,50 @@ pub(crate) fn missing_copilot_spends_nothing() {
     assert!(reason.contains("absent-copilot"), "{reason}");
 }
 
+/// The first argument names the agent program. A name the dispatch program doesn't know is
+/// refused before anything starts, and the reason lists the names it knows.
+pub(crate) fn unknown_agent_program_is_refused() {
+    let scratch = Scratch::new("unknown-program");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    scratch.answer(&json!({ "output": PLAN }));
+    let mut dispatch = scratch.dispatcher_for("other", &scratch.order(Some(&prompt)), &options());
+    let out = dispatch.output().unwrap();
+    let reason = refusal(&out);
+    assert!(
+        reason.contains("`other` isn't an agent program"),
+        "{reason}"
+    );
+    assert!(reason.contains("give one of: copilot"), "{reason}");
+    assert_eq!(scratch.calls(), Vec::<Vec<String>>::new());
+}
+
+/// A unit worth more cents than the count of spending can hold still rounds any spending up to
+/// one unit.
+pub(crate) fn spending_in_a_huge_unit_rounds_up_to_one() {
+    let scratch = Scratch::new("huge-unit");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    scratch.answer(&json!({ "output": PLAN, "nano": 25_000_000_000_u64 }));
+    let mut options = options();
+    options.extend(["--cents-per-unit", "20000000000"].map(str::to_owned));
+    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), started_then_spent(1));
+}
+
+/// A command line that names no agent program is refused with the usage line.
+pub(crate) fn missing_agent_program_is_refused() {
+    let out = Command::new(env!("CARGO_BIN_EXE_agent-dispatch"))
+        .output()
+        .unwrap();
+    let reason = refusal(&out);
+    assert!(
+        reason.starts_with("usage: agent-dispatch <agent program>"),
+        "{reason}"
+    );
+}
+
 /// Copilot refuses a spending limit under 30 AI credits without doing any work. The dispatch
 /// program refuses the order first, so the runner charges nothing for a call that never ran.
 pub(crate) fn limit_under_copilot_minimum_is_refused() {
@@ -299,13 +347,13 @@ pub(crate) fn limit_under_copilot_minimum_is_refused() {
     let mut order = scratch.order(Some(&prompt));
     order["reserved"] = json!(5);
     let mut options = options();
-    options.extend(["--credits-per-unit", "5"].map(str::to_owned));
+    options.extend(["--cents-per-unit", "5"].map(str::to_owned));
     let out = scratch.dispatch(&order, &options);
     let stderr = text(&out.stderr);
     assert!(stderr.contains("25 AI credits"), "{stderr}");
     let reason = refusal(&out);
     assert!(reason.contains("at least 30"), "{reason}");
-    assert!(reason.contains("--credits-per-unit 6"), "{reason}");
+    assert!(reason.contains("--cents-per-unit 6"), "{reason}");
     assert_eq!(scratch.calls(), Vec::<Vec<String>>::new());
 }
 
@@ -318,9 +366,9 @@ pub(crate) fn missing_copilot_uses_no_attempt() {
     scratch.answer(&json!({ "output": PLAN, "nano": 30_000_000_000_u64 }));
     let absent = scratch.root.join("absent-copilot");
     let absent = [
-        "--credits-per-unit",
+        "--cents-per-unit",
         "10",
-        "--copilot",
+        "--program",
         absent.to_str().unwrap(),
     ];
     let out = scratch.run("unstarted", &absent);
@@ -335,7 +383,7 @@ pub(crate) fn missing_copilot_uses_no_attempt() {
     let budget = json!({ "authorized": 20, "spent": 0, "reserved": 0 });
     assert_eq!(status["budget"], budget);
 
-    let out = scratch.resume("unstarted", &["--credits-per-unit", "10"]);
+    let out = scratch.resume("unstarted", &["--cents-per-unit", "10"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let status = scratch.status("unstarted");
     assert_eq!(status["status"], "complete");
