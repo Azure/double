@@ -228,9 +228,12 @@ fn arguments() {
         ("storage/javascript", &JAVASCRIPT),
     ] {
         assert_eq!(
-            parse(&[suite, "--azure", "Test"]).expect("valid").target,
+            parse(&[suite, "--azure", "Test", "--test-tenant", "tenant"])
+                .expect("valid")
+                .target,
             Target::Azure {
                 subscription: "Test".to_owned(),
+                test_tenant: "tenant".to_owned(),
                 client,
             }
         );
@@ -241,14 +244,39 @@ fn arguments() {
         &["graph", "--executable"],
         &["graph", "--other", "value"],
         &["graph", "--executable", "a", "--executable", "b"],
-        &["graph/python", "--azure", "Test"],
+        &["graph/python", "--azure", "Test", "--test-tenant", "tenant"],
         &["storage", "--azure"],
-        &["storage", "--azure", ""],
-        &["storage", "--azure", "--executable"],
+        &["storage", "--azure", "", "--test-tenant", "tenant"],
+        &[
+            "storage",
+            "--azure",
+            "--executable",
+            "--test-tenant",
+            "tenant",
+        ],
         &["storage", "--azure", "Test", "--executable", "a"],
+        &["storage", "--azure", "Test", "--test-tenant"],
+        &["storage", "--azure", "Test", "--test-tenant", ""],
+        &[
+            "storage",
+            "--azure",
+            "Test",
+            "--test-tenant",
+            "tenant",
+            "extra",
+        ],
     ] {
         let error = parse(invalid).err().expect("refused");
         assert!(error.contains("Suites: graph, graph/python"), "{error}");
+    }
+}
+
+#[test]
+fn every_suite_that_runs_against_azure_requires_a_test_tenant() {
+    for suite in SUITES.iter().filter(|suite| suite.azure.is_some()) {
+        let args = [suite.name, "--azure", "Test"].map(OsString::from);
+        let error = parse(args).err().expect("refused");
+        assert!(error.contains("--test-tenant <tenant-id>"), "{error}");
     }
 }
 

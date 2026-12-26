@@ -9,7 +9,7 @@ Run `cargo xtask <task>` from the repository root. Without a task name, `cargo x
 ## cargo xtask acceptance-suite
 
 ```console
-cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription>]
+cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription> --test-tenant <tenant-id>]
 ```
 
 Builds one acceptance suite's images from this checkout and runs the [acceptance check](../factory/checks/acceptance/README.md) on them, with its control run. `<suite>` is a directory under [tests/acceptance](../tests/acceptance) that holds a `suite.toml`: `graph`, `graph/python`, `key-vault`, `managed-identity`, `storage`, `storage/blob`, or `storage/javascript`. It needs x86_64 Linux and rootless Podman, because the suites pin x86_64 base images. It downloads base images and packages while it builds.
@@ -20,7 +20,7 @@ A suite that adds link-local addresses runs its tools image with `NET_ADMIN`, so
 
 ### Run a suite against Azure
 
-`--azure` runs the suite's client tests against temporary Azure resources instead of Azure Double, to check that Azure gives the answers the suite expects. `<subscription>` is the ID or name of the subscription. [Run acceptance suites against Azure](run-suites-against-azure.md) gives the suites that support it, the steps, the outcomes, the report, and what a run creates and deletes.
+`--azure` runs the suite's client tests against temporary Azure resources instead of Azure Double, to check that Azure gives the answers the suite expects. `<subscription>` is the ID or name of the subscription. `<tenant-id>` is the ID of a Microsoft Entra tenant for tests. Every suite requires it, and the task creates nothing unless the subscription is in that tenant. [Run acceptance suites against Azure](run-suites-against-azure.md) gives the suites that support it, the steps, the outcomes, the report, and what a run creates and deletes.
 
 ## cargo xtask ai-scan
 

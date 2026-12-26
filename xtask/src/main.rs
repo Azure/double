@@ -57,7 +57,8 @@ const USAGE: &str = "\
 Usage: cargo xtask <task>
 
 Tasks:
-  acceptance-suite <suite> [--executable <file> | --azure <subscription>]
+  acceptance-suite <suite> [--executable <file> |
+                   --azure <subscription> --test-tenant <tenant-id>]
                  Build an acceptance suite's images with Podman and run the
                  acceptance check and its control run on them, or run the
                  suite's client tests against Azure
