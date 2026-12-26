@@ -79,6 +79,15 @@ fn page(entra: &Entra, uri: &str) -> String {
 }
 
 #[test]
+fn a_call_to_an_undeclared_route_is_unsupported() {
+    let entra = Entra::new(Arc::new(Directory::new()));
+    let response = post(&entra, "undeclared", "/", String::new());
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body: Value = serde_json::from_slice(response.body()).expect("JSON");
+    assert_eq!(body["error"], "unsupported_operation");
+}
+
+#[test]
 fn picker_posts_one_enabled_account_without_a_password() {
     let (entra, _, uri, password) = scenario(true);
     let html = page(&entra, &uri);
