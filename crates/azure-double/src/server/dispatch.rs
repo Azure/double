@@ -313,17 +313,23 @@ fn get(address: SocketAddr, path: &str) -> (String, String) {
 /// that names the path, so the route can't go unanswered.
 #[test]
 fn a_path_that_the_router_cannot_match_stops_the_server() {
-    let path = "/a({first})/b({second})/c({third})";
-    let provider = Declared(vec![route("third", Host::ResourceManager, path)]);
+    for (path, problem) in [
+        (
+            "/a({first})/b({second})/c({third})",
+            "The path '/a({first})/b({second})/c({third})' has more than two captures with literal text next to them",
+        ),
+        ("//", "The router can't match the path '//'."),
+    ] {
+        let provider = Declared(vec![route("refused", Host::ResourceManager, path)]);
 
-    let Err(failure) = try_start(vec![Arc::new(provider)], Arc::new(Standard)) else {
-        panic!("the server started");
-    };
+        let Err(failure) = try_start(vec![Arc::new(provider)], Arc::new(Standard)) else {
+            panic!("the server started with '{path}'");
+        };
 
-    let problem = format!(
-        "Azure Double can't serve the routes on the resourceManager host: The path '{path}' has more than two captures with literal text next to them"
-    );
-    assert!(failure.contains(&problem), "{failure}");
+        let problem =
+            format!("Azure Double can't serve the routes on the resourceManager host: {problem}");
+        assert!(failure.contains(&problem), "{failure}");
+    }
 }
 
 /// A provider's call fetches from another provider on another listener of the same server, and
