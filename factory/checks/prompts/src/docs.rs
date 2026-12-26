@@ -574,7 +574,8 @@ pub(crate) fn check<'v>(
             let (generated, unregistered) = matrix(registry, inputs, &details, contract >= 16);
             defects.extend(unregistered);
             defects.extend(coverage(registry, docs, doc, &page, &generated, inputs));
-            defects.extend(scope_rules(&page, scope, discovery));
+            let pinned = root_page(doc).is_some_and(|short| registry.pinned(short));
+            defects.extend(scope_rules(&page, scope, discovery, pinned));
             defects.extend(differences(
                 &page,
                 &generated,
@@ -800,7 +801,13 @@ fn specification(target: &str) -> Option<(&str, &str)> {
 /// commit the scope's `source.location` pins for it, and names each pinned client with its
 /// version beside a link to the client's documentation for the setting that reaches the
 /// emulator. When discovery lists the client's `documentation`, that link is one of them.
-fn scope_rules(page: &str, scope: &Value, discovery: &Value) -> Vec<Defect> {
+///
+/// With `generated`, `cargo xtask coverage` writes the page's operations table, which links each
+/// operation at the commit the service registry pins. The scope can lack that commit or differ
+/// from it, so only the links outside the table must match the scope's. A link in the table
+/// documents an operation when it matches. Without `generated`, a person wrote every row, so
+/// every link must match.
+fn scope_rules(page: &str, scope: &Value, discovery: &Value, generated: bool) -> Vec<Defect> {
     let mut defects = Vec::new();
     let external_links = |line: &str| -> Vec<String> {
         links(line)
@@ -809,24 +816,30 @@ fn scope_rules(page: &str, scope: &Value, discovery: &Value) -> Vec<Defect> {
             .filter(|target| target.starts_with("https://"))
             .collect()
     };
+    let naming = |part: &str, name: &str| -> Vec<String> {
+        part.lines()
+            .filter(|line| line.contains(name))
+            .flat_map(external_links)
+            .collect()
+    };
+    let written = if generated {
+        crate::operations::around_table(page)
+    } else {
+        [page, ""]
+    };
     for operation in items(scope, "operations") {
         let name = text(operation, "name");
-        let lines: Vec<Vec<String>> = page
-            .lines()
-            .filter(|line| line.contains(name))
-            .map(external_links)
-            .filter(|targets| !targets.is_empty())
-            .collect();
+        let targets = naming(page, name);
         let pinned = specification(text(&operation["source"], "location"));
-        let targets: Vec<&String> = lines.iter().flatten().collect();
-        let mismatched = targets
+        let mismatched = written
             .iter()
-            .any(|target| specification(target).is_some_and(|spec| Some(spec) != pinned));
+            .flat_map(|part| naming(part, name))
+            .any(|target| specification(&target).is_some_and(|spec| Some(spec) != pinned));
         let accepted = targets.iter().any(|target| {
             target.starts_with("https://learn.microsoft.com/")
                 || specification(target).is_some_and(|spec| Some(spec) == pinned)
         });
-        if lines.is_empty() {
+        if targets.is_empty() {
             defects.push(defect("operation-undocumented", name));
         } else if mismatched {
             defects.push(defect("operation-spec-mismatch", name));
@@ -1317,14 +1330,18 @@ fn link_rules(
     defects
 }
 
-/// Whether the repository-relative `path` is a registered service's root page,
+/// The `<short>` of the repository-relative `path` when it is a service's root page,
 /// `docs/services/<short>/README.md`.
-fn service_page(registry: &Registry, path: &str) -> bool {
+fn root_page(path: &str) -> Option<&str> {
     path.strip_prefix(PAGES)
         .and_then(|rest| rest.strip_prefix('/'))
         .and_then(|rest| rest.strip_suffix(ROOT_PAGE))
         .and_then(|folder| folder.strip_suffix('/'))
-        .is_some_and(|short| registry.has_short(short))
+}
+
+/// Whether the repository-relative `path` is a registered service's root page.
+fn service_page(registry: &Registry, path: &str) -> bool {
+    root_page(path).is_some_and(|short| registry.has_short(short))
 }
 /// The stack-top check of the service folders in `dir`, normally `docs/services`: the registry
 /// beside them names no service twice, each folder is a registered service's and holds its root

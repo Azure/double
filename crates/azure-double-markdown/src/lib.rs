@@ -12,7 +12,8 @@
 //! [`outside_code`], [`lines`], and [`without_code`] say which text of a page is prose rather
 //! than code, [`fenced`] reads the fenced code blocks, and [`definition`] reads the target of a
 //! link reference definition. [`tables`] finds a page's tables and counts the cells of each row
-//! as written, and [`cell_texts`] gives the text that each table cell shows.
+//! as written, and [`cell_texts`] gives the text that each table cell shows. [`between`] splits a
+//! page at the two comments that mark a generated block.
 //!
 //! The crate's tests establish which anchors a page has in these cases, and the crate claims
 //! nothing beyond them; GitHub's own renderer can read unusual Markdown differently:
@@ -93,6 +94,7 @@
 //! labels in any case. No shipped crate depends on it outside its tests.
 
 mod anchors;
+mod blocks;
 mod footnotes;
 mod html;
 mod lines;
@@ -100,6 +102,7 @@ mod percent;
 mod tables;
 
 pub use anchors::{Heading, anchors, definition, headings};
+pub use blocks::between;
 pub use lines::{fenced, lines, outside_code, without_code};
 pub use percent::{decoded, names};
 pub use tables::{Table, cell_texts, tables};
