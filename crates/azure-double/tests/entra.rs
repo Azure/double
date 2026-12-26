@@ -1,7 +1,7 @@
 //! Exercises the authority on the real host, seeded through its management API.
 
 use crate::support::authority;
-use std::ops::Deref;
+use std::{collections::BTreeMap, ops::Deref};
 
 use authority::{
     Answer, CertificateKey, Host, form, keyed, no_tokens, parameter, random, send, send_as,
@@ -24,6 +24,28 @@ const LEGACY_NAME: &str = "https://legacy.example";
 const CALLBACK: &str = "http://127.0.0.1:5381/callback?application=test";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const SCOPE: &str = "api://synthetic/read";
+/// A permission on the synthetic resource that no imported delegated grant covers.
+const UNCONSENTED: &str = "api://synthetic/write";
+/// The state the authorization requests send, with characters the query and HTML both encode.
+const STATE: &str = "reserved + &=?/%";
+/// A claims challenge, which the authority doesn't evaluate.
+const CHALLENGE: &str = r#"{"access_token":{"acrs":{"essential":true,"value":"c25"}}}"#;
+/// The authority's refusal of an authorization request for a flow it doesn't implement.
+const UNSUPPORTED_REQUEST: &str = "Use the code flow with S256 and query or form_post. The claims \
+    parameter may only declare client capabilities.";
+/// The authority's refusal of a sign-in whose scopes no imported delegated grant covers.
+const NO_GRANT: &str = "The delegated grant is not imported. Import consent for this resource.";
+/// An application whose only registered redirect URI would run script instead of reaching it.
+const SCRIPT_CLIENT: &str = "13131313-1313-4313-8313-131313131313";
+const SCRIPT_CALLBACK: &str = "javascript:alert(1)";
+/// An application whose only registered redirect URI has a fragment, which RFC 6749 section
+/// 3.1.2 forbids.
+const FRAGMENT_CLIENT: &str = "14141414-1414-4414-8414-141414141414";
+const FRAGMENT_CALLBACK: &str = "https://app.example/cb#frag";
+
+/// Changes to an authorization request's parameters: a value replaces or adds a parameter, and
+/// `None` removes it.
+type Changes = [(&'static str, Option<&'static str>)];
 
 struct Server {
     host: Host,
@@ -64,7 +86,11 @@ impl Server {
                     "secretText":self.secret,"startDateTime":"2020-01-01T00:00:00Z",
                     "endDateTime":"2099-01-01T00:00:00Z"}]},
                 {"id":"88888888-8888-4888-8888-888888888888","appId":RESOURCE,
-                    "api":{"requestedAccessTokenVersion":2}}],
+                    "api":{"requestedAccessTokenVersion":2}},
+                {"id":SCRIPT_CLIENT,"appId":SCRIPT_CLIENT,
+                    "web":{"redirectUris":[SCRIPT_CALLBACK]}},
+                {"id":FRAGMENT_CLIENT,"appId":FRAGMENT_CLIENT,
+                    "web":{"redirectUris":[FRAGMENT_CALLBACK]}}],
             "servicePrincipals":[{"id":CLIENT_SP,"appId":CLIENT},
                 {"id":RESOURCE,"appId":RESOURCE,"servicePrincipalNames":["api://synthetic"]},
                 {"id":LEGACY,"appId":LEGACY,"servicePrincipalNames":[LEGACY_NAME]}],
@@ -113,7 +139,7 @@ impl Server {
                 ("scope", scopes),
                 ("code_challenge", &challenge),
                 ("code_challenge_method", "S256"),
-                ("state", "reserved + &=?/%"),
+                ("state", STATE),
                 ("nonce", "request-specific-nonce")
             ])
         )
@@ -136,7 +162,7 @@ impl Server {
         assert_eq!(result.status, 302, "{}", result.body);
         assert_eq!(
             parameter(result.header("location").expect("callback"), "state"),
-            "reserved + &=?/%"
+            STATE
         );
         result
     }
@@ -255,6 +281,495 @@ fn unregistered_redirect_receives_no_code() {
         &[],
     );
     assert_eq!(registered.status, 200);
+}
+
+/// An authorization request from the registered client to the registered callback at `TENANT`,
+/// with `changes` applied.
+fn requested(changes: &Changes) -> String {
+    let challenge = URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, VERIFIER.as_bytes()));
+    let mut fields = vec![
+        ("client_id", CLIENT),
+        ("redirect_uri", CALLBACK),
+        ("response_type", "code"),
+        ("scope", SCOPE),
+        ("code_challenge", challenge.as_str()),
+        ("code_challenge_method", "S256"),
+        ("state", STATE),
+    ];
+    for &(name, change) in changes {
+        fields.retain(|&(field, _)| field != name);
+        fields.extend(change.map(|value| (name, value)));
+    }
+    format!("/{TENANT}/oauth2/v2.0/authorize?{}", form(&fields))
+}
+
+/// Posts the member's name and password to the sign-in page at `path`.
+fn password_sign_in(server: &Server, path: &str) -> Answer {
+    let body = form(&[
+        ("username", &format!("member@{TENANT}.example")),
+        ("password", &server.password),
+    ]);
+    send(&server.authority, "POST", path, &body, &[])
+}
+
+/// The parameters RFC 6749 section 4.1.2.1 returns to the client for a refusal: `error`,
+/// `error_description`, and `state` when the request had one.
+fn refusal(code: &str, message: &str, state: Option<&str>) -> BTreeMap<String, String> {
+    [
+        ("error", Some(code)),
+        ("error_description", Some(message)),
+        ("state", state),
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())))
+    .collect()
+}
+
+/// The parameters a redirect adds to the registered callback, after checking that it is a `302`
+/// to the callback's scheme, host and path that keeps the callback's own query and names each
+/// parameter once.
+fn returned(answer: &Answer, case: &str) -> BTreeMap<String, String> {
+    assert_eq!(answer.status, 302, "{case}: {}", answer.body);
+    let location = answer.header("location").expect("redirect");
+    let (target, query) = location.split_once('?').expect("query");
+    let (registered, own) = CALLBACK.split_once('?').expect("registered query");
+    assert_eq!(target, registered, "{case}: {location}");
+    let pairs: Vec<(String, String)> = query
+        .split('&')
+        .map(|pair| {
+            let (name, value) = pair.split_once('=').expect("name=value");
+            (decoded(name), decoded(value))
+        })
+        .collect();
+    let mut fields: BTreeMap<_, _> = pairs.iter().cloned().collect();
+    assert_eq!(fields.len(), pairs.len(), "{case}: {location}");
+    let (name, value) = own.split_once('=').expect("registered parameter");
+    assert_eq!(fields.remove(name).as_deref(), Some(value), "{case}");
+    fields
+}
+
+/// Decodes one `application/x-www-form-urlencoded` name or value.
+fn decoded(text: &str) -> String {
+    let mut bytes = Vec::new();
+    let mut rest = text.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        rest = tail;
+        match byte {
+            b'+' => bytes.push(b' '),
+            b'%' => {
+                let (hex, tail) = rest.split_at(2);
+                let hex = std::str::from_utf8(hex).expect("hex digits");
+                bytes.push(u8::from_str_radix(hex, 16).expect("hex digits"));
+                rest = tail;
+            }
+            byte => bytes.push(byte),
+        }
+    }
+    String::from_utf8(bytes).expect("UTF-8")
+}
+
+/// The fields a `form_post` page posts, after checking that it is an uncached page whose form
+/// posts them to the registered callback.
+fn form_posted(answer: &Answer, case: &str) -> BTreeMap<String, String> {
+    assert_eq!(answer.status, 200, "{case}: {}", answer.body);
+    assert_eq!(answer.header("location"), None, "{case}");
+    assert_eq!(answer.header("cache-control"), Some("no-store"), "{case}");
+    let (_, form) = answer.body.split_once("<form ").expect("form");
+    let (tag, inputs) = form.split_once('>').expect("form tag");
+    assert_eq!(attribute(tag, "method"), "post", "{case}");
+    assert_eq!(attribute(tag, "action"), CALLBACK, "{case}");
+    let mut fields = BTreeMap::new();
+    for input in inputs.split("<input ").skip(1) {
+        let (tag, _) = input.split_once('>').expect("input tag");
+        assert_eq!(attribute(tag, "type"), "hidden", "{case}");
+        let name = attribute(tag, "name");
+        assert!(
+            fields.insert(name, attribute(tag, "value")).is_none(),
+            "{case}: {tag}"
+        );
+    }
+    fields
+}
+
+/// The unescaped value of the attribute `name` in the text of an HTML start tag.
+fn attribute(tag: &str, name: &str) -> String {
+    let tag = format!(" {tag}");
+    let (_, rest) = tag.split_once(&format!(" {name}=\"")).expect("attribute");
+    let (value, _) = rest.split_once('"').expect("closing quote");
+    value
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+}
+
+/// RFC 6749 section 4.1.2.1: once the client and its redirect URI are valid, the authorization
+/// server tells the client of a refusal at that redirect URI, with `error`, `error_description`,
+/// and `state` when the request had one. A `form_post` request gets the same fields as an
+/// auto-submitting form.
+#[test]
+fn a_request_for_an_unsupported_flow_returns_to_the_registered_callback() {
+    let server = Server::start();
+    let cases: [&Changes; 5] = [
+        &[("response_type", Some("none"))],
+        &[("code_challenge", None), ("code_challenge_method", None)],
+        &[("code_challenge", None)],
+        &[("code_challenge_method", Some("plain"))],
+        &[("claims", Some(CHALLENGE))],
+    ];
+    for state in [Some(STATE), None] {
+        let expected = refusal("unsupported_operation", UNSUPPORTED_REQUEST, state);
+        for changes in cases {
+            let mut changes = changes.to_vec();
+            changes.push(("state", state));
+            let case = format!("{changes:?}");
+            let refused = send(&server.authority, "GET", &requested(&changes), "", &[]);
+            assert_eq!(returned(&refused, &case), expected, "{case}");
+            assert_eq!(refused.header("set-cookie"), None, "{case}");
+            changes.push(("response_mode", Some("form_post")));
+            let case = format!("{changes:?}");
+            let refused = send(&server.authority, "GET", &requested(&changes), "", &[]);
+            assert_eq!(form_posted(&refused, &case), expected, "{case}");
+        }
+    }
+}
+
+/// OIDC Core 1.0 section 3.1.2.6: a response mode the authority doesn't implement gets HTTP 400
+/// without error response parameters, because the response mode decides how they would return.
+/// The authority answers on its own origin and never redirects, even when the request is also
+/// refused for its flow or its grant.
+#[test]
+fn an_unsupported_response_mode_is_refused_on_the_authoritys_own_origin() {
+    let server = Server::start();
+    let fragment = ("response_mode", Some("fragment"));
+    let cases: [&Changes; 5] = [
+        &[fragment],
+        &[
+            fragment,
+            ("code_challenge", None),
+            ("code_challenge_method", None),
+        ],
+        &[fragment, ("response_type", Some("token"))],
+        &[fragment, ("claims", Some(CHALLENGE))],
+        &[fragment, ("scope", Some(UNCONSENTED))],
+    ];
+    for changes in cases {
+        let path = requested(changes);
+        for refused in [
+            send(&server.authority, "GET", &path, "", &[]),
+            send(
+                &server.authority,
+                "GET",
+                &path,
+                "",
+                &[("sec-fetch-dest", "document")],
+            ),
+            password_sign_in(&server, &path),
+        ] {
+            assert_eq!(refused.status, 400, "{changes:?}: {}", refused.body);
+            assert_eq!(refused.header("location"), None, "{changes:?}");
+            assert_eq!(refused.header("set-cookie"), None, "{changes:?}");
+            let body = refused.json();
+            assert_eq!(body["error"], "unsupported_operation", "{changes:?}");
+            assert_eq!(
+                body["error_description"], UNSUPPORTED_REQUEST,
+                "{changes:?}"
+            );
+            no_tokens(&body);
+        }
+    }
+}
+
+/// OAuth 2.0 Multiple Response Types sections 2.1, 3 and 5 make the fragment the default response
+/// mode, for errors too, of a response type that holds `token` or `id_token`, and section 7 never
+/// encodes those responses in the query. The authority doesn't implement the fragment, so it
+/// refuses such a request in the default or the query response mode with HTTP 400 on its own
+/// origin, as OIDC Core 1.0 section 3.1.2.6 does for an unsupported response mode. In `form_post`
+/// the refusal returns to the registered callback, and a refused response type whose default is
+/// the query returns there in the query.
+#[test]
+fn a_refused_response_type_that_defaults_to_the_fragment_stays_on_the_authoritys_own_origin() {
+    let server = Server::start();
+    let cases: [&Changes; 4] = [
+        &[("response_type", Some("token"))],
+        &[("response_type", Some("id_token"))],
+        &[("response_type", Some("code id_token"))],
+        &[
+            ("response_type", Some("token")),
+            ("response_mode", Some("query")),
+        ],
+    ];
+    for changes in cases {
+        let path = requested(changes);
+        for refused in [
+            send(&server.authority, "GET", &path, "", &[]),
+            password_sign_in(&server, &path),
+        ] {
+            assert_eq!(refused.status, 400, "{changes:?}: {}", refused.body);
+            assert_eq!(refused.header("location"), None, "{changes:?}");
+            let body = refused.json();
+            assert_eq!(body["error"], "unsupported_operation", "{changes:?}");
+            assert_eq!(
+                body["error_description"], UNSUPPORTED_REQUEST,
+                "{changes:?}"
+            );
+            no_tokens(&body);
+        }
+    }
+    let expected = refusal("unsupported_operation", UNSUPPORTED_REQUEST, Some(STATE));
+    let posted = requested(&[
+        ("response_type", Some("token")),
+        ("response_mode", Some("form_post")),
+    ]);
+    let refused = send(&server.authority, "GET", &posted, "", &[]);
+    assert_eq!(form_posted(&refused, "token form_post"), expected);
+    let unknown = requested(&[("response_type", Some("unknown"))]);
+    let refused = send(&server.authority, "GET", &unknown, "", &[]);
+    assert_eq!(returned(&refused, "unknown"), expected);
+}
+
+/// A sign-in whose scopes no imported delegated grant covers is refused after the client, its
+/// redirect URI and the member are all known, so the refusal returns to the registered callback in
+/// the requested response mode and starts no session.
+#[test]
+fn a_missing_delegated_grant_returns_to_the_registered_callback() {
+    let server = Server::start();
+    for state in [Some(STATE), None] {
+        let expected = refusal("unsupported_operation", NO_GRANT, state);
+        let query = [("scope", Some(UNCONSENTED)), ("state", state)];
+        let refused = password_sign_in(&server, &requested(&query));
+        assert_eq!(returned(&refused, "query"), expected, "{state:?}");
+        assert_eq!(refused.header("set-cookie"), None);
+
+        let posted = [
+            ("scope", Some(UNCONSENTED)),
+            ("state", state),
+            ("response_mode", Some("form_post")),
+        ];
+        let refused = password_sign_in(&server, &requested(&posted));
+        assert_eq!(form_posted(&refused, "form_post"), expected, "{state:?}");
+        assert_eq!(refused.header("set-cookie"), None);
+    }
+    // The same sign-in for a consented scope gets a code, so the refusals were about the grant.
+    let granted = password_sign_in(&server, &requested(&[("response_mode", Some("form_post"))]));
+    let fields = form_posted(&granted, "consented");
+    assert!(fields.contains_key("code"), "{fields:?}");
+    assert_eq!(fields.get("error"), None);
+}
+
+/// A browser with a session at `TENANT` signs in again without a form, so a missing grant is
+/// refused on the authorization request itself and returns to the registered callback in the
+/// requested response mode.
+#[test]
+fn a_session_sign_in_without_a_grant_returns_to_the_registered_callback() {
+    let server = Server::start();
+    let login = server.login(TENANT, SCOPE);
+    let cookie = login
+        .header("set-cookie")
+        .expect("session")
+        .split(';')
+        .next()
+        .expect("cookie");
+    for state in [Some(STATE), None] {
+        let expected = refusal("unsupported_operation", NO_GRANT, state);
+        for mode in [None, Some("form_post")] {
+            let changes = [
+                ("scope", Some(UNCONSENTED)),
+                ("state", state),
+                ("response_mode", mode),
+            ];
+            let case = format!("{changes:?}");
+            let path = requested(&changes);
+            let refused = send(&server.authority, "GET", &path, "", &[("Cookie", cookie)]);
+            let fields = if mode.is_some() {
+                form_posted(&refused, &case)
+            } else {
+                returned(&refused, &case)
+            };
+            assert_eq!(fields, expected, "{case}");
+            assert_eq!(refused.header("set-cookie"), None, "{case}");
+        }
+    }
+}
+
+/// RFC 6749 section 3.1.2 forbids a fragment in a redirection endpoint URI, and the authority
+/// never sends a browser to a URI whose scheme runs script or reads local data. A registered
+/// redirect URI of either kind gets the answer an unregistered one gets, whether the request is
+/// refused for its flow or would sign the member in.
+#[test]
+fn a_registered_redirect_uri_that_is_unsafe_is_never_a_redirect_target() {
+    let server = Server::start();
+    let cases: [&Changes; 3] = [
+        &[
+            ("response_type", Some("token")),
+            ("response_mode", Some("form_post")),
+        ],
+        &[("code_challenge", None), ("code_challenge_method", None)],
+        &[],
+    ];
+    for (client, callback) in [
+        (SCRIPT_CLIENT, SCRIPT_CALLBACK),
+        (FRAGMENT_CLIENT, FRAGMENT_CALLBACK),
+    ] {
+        for changes in cases {
+            let mut changes = changes.to_vec();
+            changes.extend([
+                ("client_id", Some(client)),
+                ("redirect_uri", Some(callback)),
+            ]);
+            let path = requested(&changes);
+            for refused in [
+                send(&server.authority, "GET", &path, "", &[]),
+                password_sign_in(&server, &path),
+            ] {
+                assert_eq!(refused.status, 400, "{changes:?}: {}", refused.body);
+                assert_eq!(refused.header("location"), None, "{changes:?}");
+                assert!(!refused.body.contains("<form"), "{changes:?}");
+                let body = refused.json();
+                assert_eq!(body["error"], "invalid_request", "{changes:?}");
+                assert_eq!(
+                    body["error_description"],
+                    "The redirect URI has a fragment or a javascript, data, vbscript, or file \
+                     scheme, so it can't be a redirect target.",
+                    "{changes:?}"
+                );
+                no_tokens(&body);
+            }
+            let navigated = send(
+                &server.authority,
+                "GET",
+                &path,
+                "",
+                &[("sec-fetch-dest", "document")],
+            );
+            assert_eq!(navigated.status, 400, "{changes:?}: {}", navigated.body);
+            assert_eq!(navigated.header("location"), None, "{changes:?}");
+            assert!(!navigated.body.contains(callback), "{changes:?}");
+            assert!(
+                navigated.body.contains(
+                    "<p role=\"alert\">The redirect URI has a fragment or a javascript, data, \
+                     vbscript, or file scheme, so it can&#39;t be a redirect target.</p>"
+                ),
+                "{changes:?}: {}",
+                navigated.body
+            );
+        }
+    }
+}
+
+/// Sign-out applies the same rule to `post_logout_redirect_uri`, even when the application
+/// registers the unsafe redirect URI after the session began.
+#[test]
+fn sign_out_never_returns_to_an_unsafe_registered_redirect_uri() {
+    let server = Server::start();
+    let login = server.login(TENANT, SCOPE);
+    let cookie = login
+        .header("set-cookie")
+        .expect("session")
+        .split(';')
+        .next()
+        .expect("cookie");
+    let path = format!("/api/management/tenants/{TENANT}/applications/{CLIENT}");
+    let read = send(&server.portal, "GET", &path, "", &[]);
+    assert_eq!(read.status, 200, "{}", read.body);
+    let mut resource = read.json()["document"].clone();
+    resource["web"]["redirectUris"] = json!([CALLBACK, SCRIPT_CALLBACK, FRAGMENT_CALLBACK]);
+    let update = send(
+        &server.portal,
+        "PUT",
+        &path,
+        &json!({"resource":resource}).to_string(),
+        &[(
+            "If-Match",
+            read.header("etag").expect("application version"),
+        )],
+    );
+    assert_eq!(update.status, 200, "{}", update.body);
+    let logout = |callback: &str| {
+        let path = format!(
+            "/{TENANT}/oauth2/v2.0/logout?{}",
+            form(&[("post_logout_redirect_uri", callback), ("state", "bye")])
+        );
+        send(&server.authority, "GET", &path, "", &[("Cookie", cookie)])
+    };
+    for callback in [SCRIPT_CALLBACK, FRAGMENT_CALLBACK] {
+        let refused = logout(callback);
+        assert_eq!(refused.status, 400, "{callback}: {}", refused.body);
+        assert_eq!(refused.header("location"), None, "{callback}");
+        assert_eq!(
+            refused.json()["error_description"],
+            "The sign-out callback has a fragment or a javascript, data, vbscript, or file \
+             scheme, so it can't be a redirect target.",
+            "{callback}"
+        );
+    }
+    // The session outlived both refusals, so the registered callback still signs out.
+    let signed_out = logout(CALLBACK);
+    assert_eq!(signed_out.status, 302, "{}", signed_out.body);
+}
+
+/// RFC 6749 section 4.1.2.1: the authority never sends a refusal to a redirect URI it can't trust,
+/// even when the request is refused for something else as well. An unregistered client or a
+/// missing or unregistered redirect URI gets a JSON error, or a page on the authority's own origin
+/// for a browser navigation.
+#[test]
+fn refusals_never_go_to_an_unregistered_client_or_redirect_uri() {
+    let server = Server::start();
+    let unregistered = "http://127.0.0.1:5382/unregistered";
+    let not_registered = "The redirect URI is not registered.";
+    let cases: [(&Changes, &str); 4] = [
+        (
+            &[
+                ("redirect_uri", Some(unregistered)),
+                ("code_challenge", None),
+            ],
+            not_registered,
+        ),
+        (
+            &[
+                ("redirect_uri", Some(unregistered)),
+                ("response_mode", Some("form_post")),
+                ("scope", Some(UNCONSENTED)),
+            ],
+            not_registered,
+        ),
+        (
+            &[("redirect_uri", None), ("response_mode", Some("fragment"))],
+            not_registered,
+        ),
+        (
+            &[
+                ("client_id", Some("12121212-1212-4212-8212-121212121212")),
+                ("response_mode", Some("form_post")),
+                ("claims", Some(CHALLENGE)),
+            ],
+            "The application is not registered.",
+        ),
+    ];
+    for (changes, message) in cases {
+        let path = requested(changes);
+        for refused in [
+            send(&server.authority, "GET", &path, "", &[]),
+            password_sign_in(&server, &path),
+        ] {
+            assert_eq!(refused.status, 400, "{changes:?}: {}", refused.body);
+            assert_eq!(refused.header("location"), None, "{changes:?}");
+            let body = refused.json();
+            assert_eq!(body["error"], "invalid_request", "{changes:?}");
+            assert_eq!(body["error_description"], message, "{changes:?}");
+            no_tokens(&body);
+        }
+        let navigated = send(
+            &server.authority,
+            "GET",
+            &path,
+            "",
+            &[("sec-fetch-dest", "document")],
+        );
+        assert_eq!(navigated.status, 400, "{changes:?}: {}", navigated.body);
+        assert_eq!(navigated.header("location"), None, "{changes:?}");
+    }
 }
 
 #[test]
@@ -828,12 +1343,9 @@ fn client_capability_declarations_are_accepted_and_claims_challenges_refused() {
     );
     let challenged_sign_in = signed_in(challenged);
     assert_eq!(
-        challenged_sign_in.status, 400,
-        "{}",
-        challenged_sign_in.body
+        returned(&challenged_sign_in, "claims challenge"),
+        refusal("unsupported_operation", UNSUPPORTED_REQUEST, Some(STATE))
     );
-    assert_eq!(challenged_sign_in.header("location"), None);
-    assert_eq!(challenged_sign_in.json()["error"], "unsupported_operation");
 }
 
 #[test]
