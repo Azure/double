@@ -121,6 +121,26 @@ fn the_aliases_refuse_a_single_tenant_application() {
 }
 
 #[test]
+fn the_aliases_refuse_the_version_one_authorize_and_token_endpoints() {
+    let server = Server::start();
+    for alias in ["organizations", "common"] {
+        for (method, endpoint) in [
+            ("GET", "authorize"),
+            ("POST", "authorize"),
+            ("POST", "token"),
+        ] {
+            let path = format!("/{alias}/oauth2/{endpoint}");
+            let refused = send(&server.authority, method, &path, "", &[]);
+            assert_eq!(refused.status, 400, "{method} {path}: {}", refused.body);
+            assert_eq!(refused.header("location"), None);
+            let body = refused.json();
+            assert_eq!(body["error"], "unsupported_operation", "{method} {path}");
+            no_tokens(&body);
+        }
+    }
+}
+
+#[test]
 fn consumers_signs_nobody_in() {
     let server = Server::start();
     let path = Server::authorize("consumers", CLIENT, &[]);

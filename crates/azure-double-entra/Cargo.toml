@@ -16,6 +16,8 @@ azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
 base64 = { workspace = true }
 ring = { workspace = true }
+# Finds the variant of `SignIn` that matches a request's method and path.
+routerama = { workspace = true }
 serde_json = { workspace = true }
 time = { workspace = true, features = ["formatting"] }
 

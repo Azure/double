@@ -34,6 +34,7 @@ mod pages;
 mod protocol;
 mod redemption;
 mod respond;
+mod routes;
 mod scopes;
 mod signing;
 mod spare;
@@ -48,6 +49,7 @@ use issuance::v2_issuer;
 pub use issuance::{AppTokenIssuer, AppTokenRequest, IssueError, TokenResponse};
 use protocol::form;
 use respond::{append, code_response, error, json_response, redirect, timestamp};
+use routes::SignIn;
 use scopes::consented;
 use signing::SigningKey;
 use spare::Spare;
@@ -168,11 +170,16 @@ impl<D: DirectoryRead> Entra<D> {
         }
     }
 
-    fn dispatch(&self, call: &Call<'_>, tenant: &D::Tenant) -> Result<Response, String> {
+    fn dispatch(
+        &self,
+        call: &Call<'_>,
+        route: SignIn<'_>,
+        tenant: &D::Tenant,
+    ) -> Result<Response, String> {
         let tenant_id = text(tenant.graph(), "id");
         let now = self.now();
-        match call.route {
-            "discovery" => {
+        match route {
+            SignIn::Discovery { .. } => {
                 let origin = call
                     .origins
                     .get(Host::Authority)
@@ -182,7 +189,7 @@ impl<D: DirectoryRead> Entra<D> {
                     &metadata::v2(origin, tenant_id, &v2_issuer(origin, tenant_id)),
                 ))
             }
-            "discovery-v1" => {
+            SignIn::DiscoveryV1 { .. } => {
                 let origin = call
                     .origins
                     .get(Host::Authority)
@@ -192,14 +199,15 @@ impl<D: DirectoryRead> Entra<D> {
                     &versions::discovery(call.origins.cloud(), origin, tenant_id),
                 ))
             }
-            "keys" => Ok(json_response(
+            SignIn::Keys { .. } | SignIn::KeysV1 { .. } => Ok(json_response(
                 StatusCode::OK,
                 &json!({"keys":[self.key(tenant_id)?.jwk()]}),
             )),
-            "authorize" => self.authorize(call, tenant, now),
-            "token" => self.token(call, tenant, now),
-            "logout" => self.logout(call, tenant, now),
-            _ => Ok(error(
+            SignIn::Authorize { .. } => self.authorize(call, tenant, now),
+            SignIn::Token { .. } => self.token(call, tenant, now),
+            SignIn::Logout { .. } => self.logout(call, tenant, now),
+            // The instance route's path has no tenant, so `handle` answers it.
+            SignIn::AuthorizeV1 { .. } | SignIn::TokenV1 { .. } | SignIn::Instance => Ok(error(
                 "unsupported_operation",
                 "The operation is unsupported.",
                 now,
@@ -382,44 +390,37 @@ impl<D: DirectoryRead> Provider for Entra<D> {
     }
 
     fn routes(&self) -> Vec<Route> {
-        [
-            (
-                Method::GET,
-                "discovery",
-                "/{tenant}/v2.0/.well-known/openid-configuration",
-            ),
-            (Method::GET, "keys", "/{tenant}/discovery/v2.0/keys"),
-            (Method::GET, "authorize", "/{tenant}/oauth2/v2.0/authorize"),
-            (Method::POST, "authorize", "/{tenant}/oauth2/v2.0/authorize"),
-            (Method::POST, "token", "/{tenant}/oauth2/v2.0/token"),
-            (Method::GET, "logout", "/{tenant}/oauth2/v2.0/logout"),
-            (Method::GET, "instance", "/common/discovery/instance"),
-        ]
-        .into_iter()
-        .chain(versions::routes())
-        .map(|(method, id, path)| Route {
-            method,
-            id,
-            path,
-            host: Host::Authority,
-            operation: None,
-        })
-        .collect()
+        routes::routes()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        if call.route == "instance" {
-            return instance::discovery(call, self.now());
-        }
-        let id = call.param("tenant").expect("tenant route");
+        let Some(route) = SignIn::of(call.request) else {
+            return error(
+                "unsupported_operation",
+                "The operation is unsupported.",
+                self.now(),
+            );
+        };
+        let id = match route {
+            SignIn::Instance => return instance::discovery(call, self.now()),
+            SignIn::Discovery { tenant }
+            | SignIn::Keys { tenant }
+            | SignIn::Authorize { tenant }
+            | SignIn::Token { tenant }
+            | SignIn::Logout { tenant }
+            | SignIn::DiscoveryV1 { tenant }
+            | SignIn::KeysV1 { tenant }
+            | SignIn::AuthorizeV1 { tenant }
+            | SignIn::TokenV1 { tenant } => tenant,
+        };
         let answered = if let Some(alias) = metadata::alias(id) {
-            self.alias(call, alias)
+            self.alias(call, route, alias)
         } else if let Some(tenant) = self
             .directory
             .tenant(id)
             .or_else(|| self.directory.tenant_by_domain(id))
         {
-            self.dispatch(call, &tenant)
+            self.dispatch(call, route, &tenant)
         } else {
             return error("invalid_request", "The tenant is not imported.", self.now());
         };

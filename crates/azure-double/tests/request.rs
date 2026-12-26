@@ -152,6 +152,32 @@ fn cloud_discovery_reports_the_running_listeners_and_records_the_request() {
     assert_eq!(server.send("graph", "GET", path, &[]).status, 501);
 }
 
+/// The entry gives the ID of the sign-in route, so a script finds token requests by `route:token`.
+/// The signing keys of both versions have one ID.
+#[test]
+fn a_sign_in_request_is_recorded_with_the_id_of_its_route() {
+    let server = Instance::start(BIN, &[]);
+    for (method, path) in [
+        ("POST", "/common/oauth2/v2.0/token"),
+        ("GET", "/common/.well-known/openid-configuration"),
+        ("GET", "/common/discovery/v2.0/keys"),
+        ("GET", "/common/discovery/keys"),
+    ] {
+        server.send("authority", method, path, &[]);
+    }
+    let entries = list(&server, "?host=authority");
+    let answered: Vec<&Value> = entries.iter().map(|entry| &entry["answeredBy"]).collect();
+    assert_eq!(
+        answered,
+        [
+            "route:token",
+            "route:discovery-v1",
+            "route:keys",
+            "route:keys"
+        ]
+    );
+}
+
 /// The list that `ARM_CLOUD_METADATA_URL` makes the Azure CLI read holds the cloud twice: as the
 /// single object names it, and as `AzureStack`.
 #[test]
