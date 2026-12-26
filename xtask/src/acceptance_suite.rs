@@ -94,7 +94,10 @@ const SUITES: &[Suite] = &[
         )],
         input: Some(Input::Certificates),
         azure: Some(azure::Client {
-            programs: &[azure::Program::Python("run_azure.py")],
+            programs: &[azure::Program::Python {
+                folder: ".",
+                script: "run_azure.py",
+            }],
             fixture: azure::Fixture::Directory,
         }),
     },
@@ -109,7 +112,10 @@ const SUITES: &[Suite] = &[
                     folder: "dotnet",
                     assembly: "KeyVaultAcceptance.dll",
                 },
-                azure::Program::Python("run_azure.py"),
+                azure::Program::Python {
+                    folder: ".",
+                    script: "run_azure.py",
+                },
             ],
             fixture: azure::Fixture::Vault,
         }),
@@ -129,7 +135,19 @@ const SUITES: &[Suite] = &[
             ),
         ],
         input: None,
-        azure: None,
+        azure: Some(azure::Client {
+            programs: &[
+                azure::Program::Dotnet {
+                    folder: "dotnet",
+                    assembly: "ManagedIdentityAcceptance.dll",
+                },
+                azure::Program::Python {
+                    folder: "python",
+                    script: "run_azure.py",
+                },
+            ],
+            fixture: azure::Fixture::Machine,
+        }),
     },
     Suite {
         name: "storage",

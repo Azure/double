@@ -82,6 +82,13 @@ pub(crate) fn head(root: &Path) -> Option<(String, bool)> {
     Some((id, dirty))
 }
 
+/// The files in `folder` that Git tracks, or `None` when Git can't list them. `folder` and the files
+/// are paths from `root`.
+pub(crate) fn tracked(root: &Path, folder: &str) -> Option<Vec<String>> {
+    let files = git(root, &["ls-files", "-z", "--", folder])?;
+    Some(files.split_terminator('\0').map(str::to_owned).collect())
+}
+
 /// The standard output of `git` with `args` in `dir`, or `None` when it fails. The variables that
 /// point Git at another repository are removed, so `dir` alone chooses it.
 fn git(dir: &Path, args: &[&str]) -> Option<String> {

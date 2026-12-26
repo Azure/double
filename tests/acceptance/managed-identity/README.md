@@ -21,7 +21,7 @@ Each test sets up the product through the portal at `http://localhost:7400`, the
 2. It stops the service time at the UTC instant it reads from its own clock, to the millisecond, with `POST /api/management/time/stop` and `PUT /api/management/time`, so the product issues every token of the test at that instant.
 3. It seeds its own tenant through the management API and assigns the host's identities with `PUT /api/management/managed-identity/configuration`.
 
-It validates each token as the resource would: the signature against the keys the sign-in authority publishes, the issuer, the audience and the lifetime, and that the token's `exp` is after the test's instant. Reading the authority's metadata over plain HTTP from loopback is for this emulator only.
+It validates each token as the resource would. It checks the signature against the keys the sign-in authority publishes, the issuer, the audience, and the lifetime. It also checks that the token's `exp` is after the test's instant. Reading the authority's metadata over plain HTTP from loopback is for this emulator only.
 
 ## Files
 
@@ -30,6 +30,7 @@ It validates each token as the resource would: the signature against the keys th
 - `suite.toml` describes the acceptance run: the product's arguments, the client images, the link-local address, the required cases, and the cases left out with the reason for each.
 - `run_suite.py` is the runner the acceptance check starts in each client image, with `--client dotnet` or `--client python` and `--results <path>`. It runs each case's named tests for that client through the loop the acceptance suites share, [`suite_runner.py`](../shared/suite_runner.py), and writes the results. `test_run_suite.py` tests it with real child processes and no SDK or product: run `python3 tests/acceptance/managed-identity/test_run_suite.py -v` from the repository root.
 - `dotnet/` holds the .NET test program. `--list` prints the test names. Running one test name prints `PASS <name>` when it passes. `--versions <package>...` prints the version of each package the program ships. `dotnet/packages.lock.json` pins every package it restores.
+- `dotnet/Azure.cs` and `python/run_azure.py` run the same tests on an Azure virtual machine, as [Run the suite against Azure](#run-the-suite-against-azure) describes. `python/test_run_azure.py` tests what the Python report holds.
 - `python/run.py` is the Python test program, with the same arguments except `--versions`. `python/requirements-lock.txt` pins every package it installs by hash.
 - `Product.Containerfile` packages an `azure-double` executable built for Azure Linux 4, placed at the root of the build context. While the image builds, it creates the product's installation root in a fixed state folder and exports the root certificate to `/acceptance/product-root.pem`.
 - `Client.Containerfile` and `Python.Containerfile` build the two client images. Each reads its package feed while it builds, from a lock file, and then runs with no network. `Client.Containerfile` also copies the product's root certificate from the product image, so build the product image first, pass it with `--build-arg PRODUCT_IMAGE=<product image>`, and rebuild the .NET client image after every product build.
@@ -41,6 +42,29 @@ The runner gives a case the outcome `passed` only when each of its named tests e
 Run [`cargo xtask acceptance-suite managed-identity`](../../../docs/xtask.md#cargo-xtask-acceptance-suite) on Linux with Podman. It builds the tools image, the product image and both client images, building the .NET client image from the product image, and runs the [acceptance check](../../../factory/checks/acceptance/README.md#syntax) with its control run on a copy of `suite.toml` that holds their IDs.
 
 The suite adds a link-local address, so the check runs its tools image with `NET_ADMIN` only when `ACCEPTANCE_TOOLS_IMAGE` approves that image by name and digest, as [Link-local addresses](../../../factory/checks/acceptance/README.md#link-local-addresses) describes. The task approves the tools image it just built, so running it approves the tools image built from this checkout.
+
+## Run the suite against Azure
+
+Run the IMDS cases on a temporary virtual machine in Azure with [`cargo xtask acceptance-suite managed-identity --azure <subscription> --test-tenant <tenant-id>`](../../../docs/run-suites-against-azure.md). The .NET program runs against Azure when you start it with `--results <path>`, and the Python cases run against Azure with `run_azure.py --results <path>`. Each program needs these environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `MANAGED_IDENTITY_AZURE_TENANT` | The tenant's ID |
+| `MANAGED_IDENTITY_AZURE_VAULT` | The address of a key vault whose secrets the system-assigned identity can read and set |
+| `MANAGED_IDENTITY_AZURE_SYSTEM_OBJECT`, `MANAGED_IDENTITY_AZURE_SYSTEM_CLIENT` | The object ID and client ID of the machine's system-assigned identity |
+| `MANAGED_IDENTITY_AZURE_USER_OBJECT`, `MANAGED_IDENTITY_AZURE_USER_CLIENT` | The object ID and client ID of its user-assigned identity |
+
+A run against Azure differs from a run against Azure Double in these ways:
+
+- The tokens' instant is the machine's clock, because nothing can stop Azure's time.
+- Azure has no request log to read, so the test program records the requests that the released client sends. The .NET program reads .NET's own diagnostic events, and the Python program reads the log of `urllib3`. A record leaves out the value of `client_id`.
+- The Key Vault case first waits until the vault accepts the identity's token, because a new role takes a while to work.
+- The expected `aud` claim is Key Vault's application ID, `cfa8b339-82a2-471a-a3c9-0fc0be7a4093`, which Azure sends. Azure Double sends the resource URI. The [access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference) says that the audience of a v1.0 token can be the client ID or the resource URI used in the request.
+- The Python cases report the status of each response without an error code, because the log of `urllib3` has no response bodies.
+
+The tables in [`Azure.cs`](dotnet/Azure.cs) and [`run_azure.py`](python/run_azure.py) name the tests of each case that runs, and the reason for each case that doesn't.
+
+Two checks need neither Azure nor Azure Double. `ManagedIdentityAcceptance.dll test_azure_report`, in the built .NET client image, checks what the .NET report holds, and that the client can still read a recorded error. `test_run_azure.py -v`, with the Python client image's Python, checks the same report for the Python cases.
 
 ## Cases
 
