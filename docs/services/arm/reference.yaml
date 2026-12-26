@@ -524,7 +524,7 @@ behaviors:
         status: tested
         implementation: Implemented and tested
         source: '[Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L116-L190)'
-        released_client: 'Azure CLI 2.94.1 `az group delete --yes`: a poll `200` with an empty body and exit code `0`, then `az group exists`: `404` (`false`) and `az group show`: `404`, checked by the [delete test](../../../tests/acceptance/arm/resource_group_delete.py). azure-mgmt-resource 24.0.0, bundled with Azure CLI 2.94.1, with `api_version="2024-11-01"`: `begin_delete(...).result()` gets `202`, then `200` on the twelfth poll of the same `Location` after 10.4 s; `check_existence` then gets `404` (`False`) and the list is empty, run in an offline container. No automated test runs that client'
+        released_client: 'Azure CLI 2.94.1 `az group delete --yes`: a poll `200` with an empty body and exit code `0`, then `az group exists`: `404` (`false`) and `az group show`: `404`, checked by the [delete test](../../../tests/acceptance/arm/resource_group_delete.py). azure-mgmt-resource 24.0.0, bundled with Azure CLI 2.94.1, with `api_version="2024-11-01"`: `begin_delete(...).result()` gets `202`, then `200` on the twelfth poll of the same `Location` after 10.4 s; `check_existence` then gets `404` (`False`) and the list is empty, run in an offline container. The [versions test](../../../tests/acceptance/arm/resource_group_versions.py) runs that client''s delete at its default version, `2025-04-01`'
       - behavior: ⚠️ Delete finishes 10 seconds after it starts on the service clock
         summary: Azure Double's own delay, inside the recorded range.
         status: tested
@@ -627,12 +627,24 @@ behaviors:
         implementation: 'Not supported: Azure Double''s `501`'
         source: None
         released_client: None
-      - behavior: A delete at `api-version=2022-09-01`, the default of azure-mgmt-resource 23.1.1
+      - behavior: 'Every `resourceGroups` operation at `2022-09-01`: answers as at `2024-11-01`'
+        summary: The default of Azure.ResourceManager 1.14.0 and azure-mgmt-resource 23.1.1.
+        status: tested
+        implementation: Implemented and tested. The delete's `Location` link carries the same version
+        source: '[resources.json 2022-09-01](https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2022-09-01/resources.json), [Azure CLI recording](https://github.com/Azure/azure-cli/blob/610453d14e73a7d6b2da5fefc5c3f1e5538e5853/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml)'
+        released_client: 'azure-mgmt-resource 23.1.1, with no version set: create, update, read, check, list by pages, and delete with its poll, checked by the [versions test](../../../tests/acceptance/arm/resource_group_versions.py). Azure.ResourceManager 1.14.0, with no version set: a create, checked by the [vault endpoint check](../../../tests/acceptance/key-vault-endpoint/dotnet/Program.cs) and the [Blob Storage suite](../../../tests/acceptance/storage/blob/Program.cs)'
+      - behavior: 'Every `resourceGroups` operation at `2025-04-01`: answers as at `2024-11-01`'
+        summary: The default of azure-mgmt-resource 24.0.0 and 26.0.0.
+        status: tested
+        implementation: Implemented and tested. The delete's `Location` link carries the same version. The answers follow the specification and aren't checked against a recording from Azure
+        source: '[resources.json 2025-04-01](https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2025-04-01/resources.json)'
+        released_client: 'azure-mgmt-resource 24.0.0 and 26.0.0, with no version set: create, update, read, check, list by pages, and delete with its poll, checked by the [versions test](../../../tests/acceptance/arm/resource_group_versions.py)'
+      - behavior: '⚠️ Any operation at another `api-version`: `501`'
         summary: Azure Double's `501`, naming the version.
         status: not supported
-        implementation: 'Not supported: Azure Double''s `501`, naming the version, as for any version other than `2024-11-01`'
+        implementation: 'Not supported: Azure Double''s `501`, naming the version. Tested over HTTP in [`an_unserved_api_version_writes_nothing`](../../../crates/azure-double/tests/arm_resource_groups.rs)'
         source: None
-        released_client: 'azure-mgmt-resource 23.1.1, the version the delete scenario names: `begin_delete` gets `501` and the delete doesn''t complete, run in an offline container. No automated test runs it'
+        released_client: None
   coverage-3:
     heading: Behavior
     items:

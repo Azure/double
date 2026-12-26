@@ -52,9 +52,6 @@ var armOptions = new ArmClientOptions
 {
   Environment = new ArmEnvironment(new Uri(args[0]), ResourceManagerAudience)
 };
-// Azure Double serves resource groups at api-version 2024-11-01 only, the version Azure CLI 2.94.1
-// sends; this client's default for resource groups is older.
-armOptions.SetApiVersion(ResourceGroupResource.ResourceType, "2024-11-01");
 var arm = new ArmClient(credential, Subscription, Recorded(armOptions));
 var subscription = arm.GetSubscriptionResource(SubscriptionResource.CreateResourceIdentifier(Subscription));
 var createdGroup = await subscription.GetResourceGroups().CreateOrUpdateAsync(WaitUntil.Completed,

@@ -1,7 +1,11 @@
 //! Resource groups in a subscription: `ResourceGroups_CreateOrUpdate`, `ResourceGroups_Get`,
 //! `ResourceGroups_CheckExistence`, `ResourceGroups_List` and `ResourceGroups_Delete` from
-//! `Microsoft.Resources` at api-version 2024-11-01, in
-//! [azure-rest-api-specs@fa06e2af](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json).
+//! `Microsoft.Resources` at the api-versions in [`VERSIONS`], whose specifications,
+//! [2025-04-01](https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2025-04-01/resources.json),
+//! [2024-11-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json)
+//! and
+//! [2022-09-01](https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2022-09-01/resources.json),
+//! define the same requests, statuses and groups for these operations.
 //!
 //! Each request first passes [`admit`]: the api-version, the gateway's token check, the
 //! instance's authorization point, and the subscription checks, in that order. A group lives
@@ -84,12 +88,17 @@ use crate::{
     api_versions, challenge, field_name, fields, gateway, holder, json_response, wrong_tenant,
 };
 
-/// The one api-version the resource-group operations accept: the version Azure CLI 2.94.1 sends
-/// for them (`MGMT_RESOURCE_RESOURCES` in its `profiles/_shared.py`) and the version of every
-/// request in the Azure CLI recordings this module cites. Another version gets Azure Double's
-/// `501`, because Azure's refusal lists every version it supports and no released-client run
-/// shows another version's behavior here.
-const VERSION: &str = "2024-11-01";
+/// The api-versions the resource-group operations accept, newest first: the ones these releases
+/// send unless their caller sets another. azure-mgmt-resource 24.0.0 and 26.0.0 send 2025-04-01,
+/// Azure CLI 2.94.1 sends 2024-11-01 (`MGMT_RESOURCE_RESOURCES` in its `profiles/_shared.py`), and
+/// Azure.ResourceManager 1.14.0 and azure-mgmt-resource 23.1.1 send 2022-09-01. Each gets the same
+/// answers: the
+/// [Azure CLI 2.70.0 recording](https://github.com/Azure/azure-cli/blob/610453d14e73a7d6b2da5fefc5c3f1e5538e5853/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml)
+/// at 2022-09-01 has the statuses and groups of the one at 2024-11-01, and the 2025-04-01
+/// specification defines the same ones. Another version gets Azure Double's `501`, because Azure's
+/// refusal lists every version it supports and no released-client run shows another version's
+/// behavior here.
+const VERSIONS: [&str; 3] = ["2025-04-01", "2024-11-01", "2022-09-01"];
 
 /// The locations a new group may name: the ones a published Azure response shows a group in.
 /// `westus` is the location of the group in the Azure CLI recording, and `westindia` is the
@@ -110,8 +119,8 @@ const DELETE_DELAY: Duration = Duration::from_secs(10);
 
 /// The routes this module answers. The Resource Manager host matches literal segments in any
 /// case, so `resourcegroups` also matches `resourceGroups`. See [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes) for why. They name no operation:
-/// the `ResourceGroups` operations are in the `resources` specification at
-/// api-version `2024-11-01`, and the spec pin of Resource Manager holds the `subscriptions` specification.
+/// the `ResourceGroups` operations are in the `resources` specification, and the spec pin of
+/// Resource Manager holds the `subscriptions` specification.
 pub(crate) fn routes() -> Vec<Route> {
     [
         ("group-create", Method::PUT, GROUP),
@@ -975,8 +984,11 @@ impl Groups {
         let position = self.started.fetch_add(1, Ordering::Relaxed);
         let operation = Randomness::guid_at(self.seed, position).to_string();
         let origin = call.origins.get(Host::ResourceManager).unwrap_or_default();
+        // The link carries the version of the delete, the one version `admit` let through, as in
+        // the recordings at 2022-09-01 and 2024-11-01.
+        let version = api_versions(call.request.uri().query().unwrap_or_default()).concat();
         let link = format!(
-            "{}/subscriptions/{subscription}/operationresults/{operation}?api-version={VERSION}",
+            "{}/subscriptions/{subscription}/operationresults/{operation}?api-version={version}",
             origin.trim_end_matches('/')
         );
         let Ok(location) = http::HeaderValue::from_str(&link) else {
@@ -1093,8 +1105,8 @@ impl Groups {
 /// authorization point for the route's action on `scope`. The first check that fails answers the
 /// request instead. In order:
 ///
-/// 1. The request sends at most one `api-version`, and a sent one is [`VERSION`]. A repeated,
-///    bare or other version is Azure Double's `501`, before any other check.
+/// 1. The request sends at most one `api-version`, and a sent one is in [`VERSIONS`]. A
+///    repeated, bare or other version is Azure Double's `501`, before any other check.
 /// 2. The caller's bearer token passes the [shared check](azure_double_bearer) for one of
 ///    Resource Manager's audiences. A missing or expired token is refused with the gateway's
 ///    published `401` and a challenge at the tenant that holds the subscription, the answers the
@@ -1124,7 +1136,7 @@ fn admit(
 ) -> Result<(), Response> {
     let missing = match api_versions(call.request.uri().query().unwrap_or_default()).as_slice() {
         [] => true,
-        [version] if *version == VERSION => false,
+        [version] if VERSIONS.contains(version) => false,
         [version] => return Err(not_emulated(call, &format!("at api-version '{version}'"))),
         _ => return Err(not_emulated(call, "with more than one api-version")),
     };

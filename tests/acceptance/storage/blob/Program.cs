@@ -222,7 +222,6 @@ static ArmClient Arm()
             Local("BLOB_RESOURCE_MANAGER", "https://localhost:7401/"), "https://management.azure.com/"),
     };
     options.Retry.MaxRetries = 0;
-    options.SetApiVersion(ResourceGroupResource.ResourceType, "2024-11-01");
     return new ArmClient(new IssuedToken(Token()), Subscription, options);
 }
 
