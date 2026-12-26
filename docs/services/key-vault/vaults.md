@@ -107,20 +107,22 @@ A vault keeps only settings whose behavior Azure Double provides. A create or up
 <!-- table:settings-a-vault-accepts:start -->
 | Property | Summary | Details |
 | --- | --- | --- |
-| `tenantId` | The subscription's tenant, in any letter case. | [Details](vaults.yaml#L105) |
-| `sku` | Family `A`, name `standard` or `premium`. | [Details](vaults.yaml#L108) |
-| `accessPolicies` | Required on every create and update. | [Details](vaults.yaml#L111) |
-| `enableRbacAuthorization`, `enablePurgeProtection` | `true` or `false`; purge protection can't be turned off. | [Details](vaults.yaml#L114) |
-| `enableSoftDelete` | `true`. | [Details](vaults.yaml#L117) |
-| `softDeleteRetentionInDays` | `90`. | [Details](vaults.yaml#L120) |
-| `enabledForDeployment`, `enabledForDiskEncryption`, `enabledForTemplateDeployment` | `false`. | [Details](vaults.yaml#L123) |
-| `createMode` | `default`. | [Details](vaults.yaml#L126) |
-| `publicNetworkAccess` | `Enabled`. | [Details](vaults.yaml#L129) |
-| `networkAcls` | `defaultAction` `Allow`, with no IP or virtual network rules. | [Details](vaults.yaml#L132) |
-| `vaultUri`, `provisioningState`, `privateEndpointConnections`, `hsmPoolResourceId` | Any; they're read-only. | [Details](vaults.yaml#L135) |
+| `tenantId` | The subscription's tenant, in any letter case. | [Details](vaults.yaml#L110) |
+| `sku` | Family `A`, name `standard` or `premium`. | [Details](vaults.yaml#L113) |
+| `accessPolicies` | Required on every create and update. | [Details](vaults.yaml#L116) |
+| `enableRbacAuthorization`, `enablePurgeProtection` | `true` or `false`; purge protection can't be turned off. | [Details](vaults.yaml#L119) |
+| `enableSoftDelete` | `true`. | [Details](vaults.yaml#L122) |
+| `softDeleteRetentionInDays` | `90`. | [Details](vaults.yaml#L125) |
+| `enabledForDeployment`, `enabledForDiskEncryption`, `enabledForTemplateDeployment` | `false`. | [Details](vaults.yaml#L128) |
+| `createMode` | `default`. | [Details](vaults.yaml#L131) |
+| `publicNetworkAccess` | `Enabled`. | [Details](vaults.yaml#L134) |
+| `networkAcls` | `defaultAction` `Allow`, with no IP or virtual network rules. | [Details](vaults.yaml#L137) |
+| `vaultUri`, `provisioningState`, `privateEndpointConnections`, `hsmPoolResourceId` | Any; they're read-only. | [Details](vaults.yaml#L140) |
 <!-- table:settings-a-vault-accepts:end -->
 
 Any other property is refused. A `null` value counts as leaving the property out. An update replaces the vault's resource and the access its secrets are served with in one step, so a secret request sees either the old settings or the new ones, never a mix, and concurrent updates apply in the order they land.
+
+A vault's `tags` can be left out, but `null` is refused. When sent, they must be an object whose values are strings. A create or update with any other `tags`, or with a body that isn't JSON, answers `400 BadRequest` with a message that says what to send, and an existing vault stays as it was.
 
 Once a vault has `enablePurgeProtection` set to `true`, it stays on. The [specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json) describes the property this way: "Enabling this functionality is irreversible - that is, the property does not accept false as its value." [Key Vault recovery management](https://learn.microsoft.com/en-us/azure/key-vault/general/key-vault-recovery) says: "When purge protection is enabled, it cannot be disabled or overridden by anyone including Microsoft." An update that sends `false` answers `400 BadRequest` and leaves the vault as it was. An update that leaves the property out keeps it on. Neither source gives the error code or message, so Azure Double defines them.
 
@@ -160,15 +162,16 @@ Each answer below comes from a local test run. Each row's details link the Micro
 | `PUT` without a required property, or with another tenant | `400 BadRequest`: a required property is missing, or the tenant is wrong. | [Details](vaults.yaml#L50) |
 | `PUT` with `enablePurgeProtection` set to `false` for a vault that has it on | `400 BadRequest`: purge protection can't be turned off. | [Details](vaults.yaml#L55) |
 | `PUT` with a setting at a value it doesn't accept, or any other property | `400 BadRequest`, naming the property. | [Details](vaults.yaml#L59) |
-| `GET` a vault | `200` with the vault. | [Details](vaults.yaml#L64) |
-| `GET` a vault that doesn't exist | `404 ResourceNotFound`. | [Details](vaults.yaml#L68) |
-| `DELETE` a vault | `200`: deletes the vault. | [Details](vaults.yaml#L72) |
-| `DELETE` a vault that doesn't exist | `204`, with nothing to delete. | [Details](vaults.yaml#L76) |
-| Any vault request without a valid Resource Manager token | `401 InvalidAuthenticationToken`. | [Details](vaults.yaml#L80) |
-| Any vault request with a missing, repeated or other api-version | `400 UnsupportedApiVersion`. | [Details](vaults.yaml#L84) |
-| Any vault request for a subscription outside the token's tenant | `404 SubscriptionNotFound`: the subscription is outside the token's tenant. | [Details](vaults.yaml#L88) |
-| A secret request to a vault endpoint without a token | `401` with the challenge for a token. | [Details](vaults.yaml#L92) |
-| A request to a name under `vault.azure-double.localhost` that no vault holds | `421 Misdirected Request`: no vault holds the name, under a concrete origin. | [Details](vaults.yaml#L96) |
+| `PUT` with a body that isn't JSON, or with malformed `tags` | `400 BadRequest`, saying what to send. | [Details](vaults.yaml#L64) |
+| `GET` a vault | `200` with the vault. | [Details](vaults.yaml#L69) |
+| `GET` a vault that doesn't exist | `404 ResourceNotFound`. | [Details](vaults.yaml#L73) |
+| `DELETE` a vault | `200`: deletes the vault. | [Details](vaults.yaml#L77) |
+| `DELETE` a vault that doesn't exist | `204`, with nothing to delete. | [Details](vaults.yaml#L81) |
+| Any vault request without a valid Resource Manager token | `401 InvalidAuthenticationToken`. | [Details](vaults.yaml#L85) |
+| Any vault request with a missing, repeated or other api-version | `400 UnsupportedApiVersion`. | [Details](vaults.yaml#L89) |
+| Any vault request for a subscription outside the token's tenant | `404 SubscriptionNotFound`: the subscription is outside the token's tenant. | [Details](vaults.yaml#L93) |
+| A secret request to a vault endpoint without a token | `401` with the challenge for a token. | [Details](vaults.yaml#L97) |
+| A request to a name under `vault.azure-double.localhost` that no vault holds | `421 Misdirected Request`: no vault holds the name, under a concrete origin. | [Details](vaults.yaml#L101) |
 <!-- table:answers-and-their-sources:end -->
 
 The [HTTP tests](../../../crates/azure-double/tests/key_vault_endpoint.rs) start Azure Double and check these answers. The [released-client check](../../../tests/acceptance/key-vault-endpoint/README.md) creates, reads and deletes a vault with `Azure.ResourceManager.KeyVault` 1.5.0 and sets and reads a secret at its endpoint with `Azure.Security.KeyVault.Secrets` 4.12.0. Azure.Identity 1.21.0 with default options sent 4 instance-discovery requests to login.microsoftonline.com; in the offline test container they failed and the credential then used the local authority.
