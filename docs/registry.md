@@ -25,7 +25,8 @@ pub fn declaration() -> Declaration {
 - `.needs(&HANDLE)` is a hard dependency. The service starts only with a service that offers the handle, and is built after it.
 - `.integrates(&HANDLE)` is an optional dependency. When a running service offers the handle, `handles.get(&HANDLE)` returns it. Otherwise it returns `None`, and the service runs without the integration. An integration never starts another service.
 - `.offers(&HANDLE)` says the service offers a handle. A name that two services offer is an error.
-- `.hosts(&[Host::Graph])` lists the hosts whose routes the service serves, so a request for them gets the not-started error when the service isn't running. A service that has no routes lists none.
+- `.hosts(&[Host::Graph])` lists the platform hosts on which the service serves routes, so a request can report when the service isn't running.
+- `.endpoints(&[Endpoint { ... }])` declares a dedicated, opt-in listener. Its provider supplies the host, labels, and options. Only that provider can serve routes on its host. See [Declare a listener](providers.md#declare-a-listener).
 - `.management(&["mail"])` lists the management roots the service owns, the first path segment after `/api/management/`.
 - `.core()` marks a service of the platform, which starts whatever you select. `--service` can't name it.
 
@@ -42,7 +43,7 @@ The key means the crate has a public `declaration()` function. The `azure-double
 
 One provider, Microsoft Graph, still lives in the executable's own crate and so is listed in a frozen list in `main.rs`, with a test that fails when an entry is added. Every new provider is its own crate. The Graph module leaves the list when it becomes a crate.
 
-A service's build function does no I/O and binds nothing. After it builds, the registry checks that every host in the provider's routes is one the declaration lists with `.hosts()`, and fails naming the service when one isn't.
+A service's build function does no I/O and binds nothing. After it builds, the registry checks that every host in the provider's routes is one the declaration lists with `.hosts()` or `.endpoints()`, and fails naming the service when one isn't.
 
 Two services may serve routes on one host, as Graph's host is shared, if no method and path matches on both. Two that serve the same route fail at startup, and the error names both services and the route.
 

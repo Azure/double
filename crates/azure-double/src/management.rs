@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use azure_double_provider::http::Method;
-use azure_double_provider::registry::Roster;
+use azure_double_provider::registry::{Endpoint, Handle, Roster};
 use azure_double_provider::{Field, Host, Kind, MANAGEMENT_PREFIX, Operation, Output, Provider};
 use serde_json::{Value, json};
 
@@ -46,6 +46,7 @@ pub(crate) struct Catalog {
     entries: Vec<Entry>,
     /// Which services run, so a request for one that doesn't can say so.
     roster: Roster,
+    listeners: Listeners,
 }
 
 /// What a management request's method and path select.
@@ -111,12 +112,23 @@ impl Catalog {
         Ok(Self {
             entries,
             roster: Roster::default(),
+            listeners: Listeners::default(),
         })
     }
 
     /// The same catalog, with the roster of the services that run.
     pub(crate) fn with_roster(self, roster: Roster) -> Self {
         Self { roster, ..self }
+    }
+
+    /// The same catalog, with the listeners the executable declares.
+    pub(crate) fn with_listeners(self, listeners: Listeners) -> Self {
+        Self { listeners, ..self }
+    }
+
+    /// The listeners an operation's `host` input can name.
+    pub(crate) fn listeners(&self) -> &Listeners {
+        &self.listeners
     }
 
     /// Which services run.
@@ -174,7 +186,7 @@ impl Catalog {
     pub(crate) fn listing(&self) -> Value {
         let operations: Vec<Value> = self
             .operations()
-            .map(|(operation, versioned)| describe(operation, versioned))
+            .map(|(operation, versioned)| describe(operation, versioned, &self.listeners))
             .collect();
         json!({ "operations": operations })
     }
@@ -336,13 +348,64 @@ pub(crate) fn is_listener_input(operation: &Operation, field: &Field) -> bool {
         )
 }
 
-/// The listener names as an option description or an error lists them.
-pub(crate) fn host_names() -> String {
-    let names: Vec<_> = Host::ALL.iter().map(|host| host.name()).collect();
-    match names.split_last() {
-        Some((last, [])) => (*last).to_owned(),
-        Some((last, rest)) => format!("{}, or {last}", rest.join(", ")),
-        None => String::new(),
+/// The listeners the executable declares, whether or not each one runs.
+#[derive(Debug, Clone)]
+pub(crate) struct Listeners(Arc<[(Host, &'static str)]>);
+
+/// The listeners an instance can start, for the operations that take a listener's name.
+pub(crate) const LISTENERS: Handle<Listeners> = Handle::new("platform.listeners");
+
+impl Default for Listeners {
+    fn default() -> Self {
+        Self(
+            Host::ALL
+                .iter()
+                .map(|&host| (host, listener_label(host)))
+                .collect(),
+        )
+    }
+}
+
+impl Listeners {
+    /// The platform's listeners and the ones that `endpoints` declare.
+    pub(crate) fn declared(endpoints: &[Endpoint]) -> Self {
+        Self(
+            Host::including(endpoints.iter().map(|endpoint| endpoint.host))
+                .map(|host| {
+                    let label = endpoints
+                        .iter()
+                        .find(|endpoint| endpoint.host == host && matches!(host, Host::Named(_)))
+                        .map_or_else(|| listener_label(host), |endpoint| endpoint.label);
+                    (host, label)
+                })
+                .collect(),
+        )
+    }
+
+    /// The listener that `name` names, ignoring ASCII letter case.
+    pub(crate) fn find(&self, name: &str) -> Option<Host> {
+        self.0
+            .iter()
+            .map(|(host, _)| *host)
+            .find(|host| host.name().eq_ignore_ascii_case(name))
+    }
+
+    /// The names as an option description or an error lists them.
+    pub(crate) fn names(&self) -> String {
+        let names: Vec<_> = self.0.iter().map(|(host, _)| host.name()).collect();
+        match names.split_last() {
+            Some((last, [])) => (*last).to_owned(),
+            Some((last, rest)) => format!("{}, or {last}", rest.join(", ")),
+            None => String::new(),
+        }
+    }
+
+    /// The values and labels the management listing offers for a listener input.
+    fn choices(&self) -> Value {
+        self.0
+            .iter()
+            .map(|(host, label)| json!({ "value": host.name(), "label": label }))
+            .collect()
     }
 }
 
@@ -364,7 +427,7 @@ fn listener_label(host: Host) -> &'static str {
 }
 
 /// Describes one operation for the listing.
-fn describe(operation: &Operation, versioned: bool) -> Value {
+fn describe(operation: &Operation, versioned: bool, listeners: &Listeners) -> Value {
     let input: Vec<Value> = operation
         .input
         .iter()
@@ -379,10 +442,7 @@ fn describe(operation: &Operation, versioned: bool) -> Value {
                 "summary": field.summary,
             });
             if is_listener_input(operation, field) {
-                input["choices"] = Host::ALL
-                    .iter()
-                    .map(|&host| json!({ "value": host.name(), "label": listener_label(host) }))
-                    .collect();
+                input["choices"] = listeners.choices();
             }
             input
         })

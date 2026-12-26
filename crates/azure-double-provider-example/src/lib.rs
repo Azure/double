@@ -40,13 +40,15 @@ use std::process::ExitCode;
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::StatusCode;
 use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint};
 use azure_double_provider::{
     BODY_LIMIT, Bytes, Call, CommandGroup, Host, Manage, ManagementError, Operation, Provider,
     Reply, Response, Route, usage_error,
 };
 use azure_double_state::Store;
-use routes::{AuthorityRoute, GraphRoute, IdentityRoute, ManagerRoute, PortalRoute, VaultRoute};
+use routes::{
+    AuthorityRoute, GraphRoute, IdentityRoute, ListenerRoute, ManagerRoute, PortalRoute, VaultRoute,
+};
 use serde_json::{Map, Value, json};
 
 mod items;
@@ -56,6 +58,8 @@ mod routes;
 mod stored;
 mod token;
 
+/// The listener that the example declares itself.
+const EXAMPLE_LISTENER: Host = Host::Named("example");
 /// The body limit of the route and the management operation that declare a larger one.
 const LARGE_BODY_LIMIT: usize = 2 * BODY_LIMIT;
 
@@ -91,6 +95,13 @@ impl Example {
             },
         )
         .needs(&CLOCK)
+        .endpoints(&[Endpoint {
+            host: EXAMPLE_LISTENER,
+            label: "Example",
+            listener: "example",
+            port_option: "--example-port",
+            origin_option: "--example-origin",
+        }])
         .hosts(&[
             Host::Portal,
             Host::ResourceManager,
@@ -122,6 +133,7 @@ impl Provider for Example {
             VaultRoute::routes(),
             AuthorityRoute::routes(),
             GraphRoute::routes(),
+            ListenerRoute::routes(),
         ]
         .concat()
     }
@@ -170,6 +182,11 @@ impl Provider for Example {
             return match route {
                 AuthorityRoute::HostName => host_name(call),
                 AuthorityRoute::Discovery { tenant } => discovery("authority", tenant, call),
+            };
+        }
+        if let Some(route) = ListenerRoute::of(call) {
+            return match route {
+                ListenerRoute::Listener => text("example"),
             };
         }
         match GraphRoute::of(call).expect("one of the example's routes") {
@@ -227,14 +244,10 @@ fn host_name(call: &Call<'_>) -> Response {
 
 /// Answers with the origin of each running host, keyed by the host's name.
 fn origins(call: &Call<'_>) -> Response {
-    let origins: Map<String, Value> = Host::ALL
+    let origins: Map<String, Value> = call
+        .origins
         .iter()
-        .filter_map(|host| {
-            Some((
-                host.name().to_owned(),
-                Value::from(call.origins.get(*host)?),
-            ))
-        })
+        .map(|(host, origin)| (host.name().to_owned(), Value::from(origin)))
         .collect();
     items::json_response(StatusCode::OK, &Value::Object(origins))
 }

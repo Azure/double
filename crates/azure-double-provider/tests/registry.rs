@@ -8,12 +8,71 @@ use std::sync::mpsc::{self, Receiver};
 
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::registry::{
-    Built, CLOCK, Declaration, Handle, Handles, Reason, Registry, RegistryError, Running,
+    Built, CLOCK, Declaration, Endpoint, Handle, Handles, Reason, Registry, RegistryError, Running,
 };
 use azure_double_provider::{Call, Host, Provider, Response, Route};
 
 const MAILBOX: Handle<String> = Handle::new("mail.mailbox");
 const MAILBOX_AS_NUMBER: Handle<u32> = Handle::new("mail.mailbox");
+
+const OWN_ENDPOINT: Endpoint = Endpoint {
+    host: Host::Named("example"),
+    label: "Example",
+    listener: "example",
+    port_option: "--example-port",
+    origin_option: "--example-origin",
+};
+
+#[test]
+fn a_listener_claim_cannot_replace_another_providers_even_when_it_does_not_start() {
+    const DUPLICATES: &[Endpoint] = &[
+        Endpoint {
+            host: Host::Named("examplE"),
+            port_option: "--other-port",
+            origin_option: "--other-origin",
+            ..OWN_ENDPOINT
+        },
+        Endpoint {
+            host: Host::Named("other"),
+            origin_option: "--other-origin",
+            ..OWN_ENDPOINT
+        },
+        Endpoint {
+            host: Host::Named("other"),
+            port_option: "--other-port",
+            ..OWN_ENDPOINT
+        },
+    ];
+    for duplicate in DUPLICATES.as_chunks::<1>().0 {
+        let registry = Registry::new(vec![
+            Declaration::new("first", "", |_| panic!("must not build")).endpoints(&[OWN_ENDPOINT]),
+            Declaration::new("second", "", |_| panic!("must not build")).endpoints(duplicate),
+        ]);
+        let err = start(registry, &["first"]).expect_err("the endpoint claims overlap");
+        assert!(err.message().contains("'first'"), "{err}");
+        assert!(err.message().contains("'second'"), "{err}");
+    }
+}
+
+#[test]
+fn another_provider_cannot_serve_routes_on_a_dedicated_host() {
+    let registry = Registry::new(vec![
+        Declaration::new("first", "", |_| Ok(Built::new())).endpoints(&[OWN_ENDPOINT]),
+        Declaration::new("second", "", |_| {
+            let routes = vec![route(
+                "read",
+                OWN_ENDPOINT.host,
+                http::Method::GET,
+                "/example",
+            )];
+            Ok(Built::new().provider(Box::new(Serves(routes))))
+        }),
+    ]);
+    let err = start(registry, &["second"]).expect_err("the second provider cannot serve the host");
+    assert!(err.message().contains("'second'"), "{err}");
+    assert!(err.message().contains("on the example host"), "{err}");
+    assert!(err.message().contains("unused host name"), "{err}");
+}
 
 /// A provider that only declares routes.
 #[derive(Debug)]
