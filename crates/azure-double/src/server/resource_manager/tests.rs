@@ -83,8 +83,8 @@ impl Provider for Widgets {
         .collect()
     }
 
-    fn access(&self, route: &str) -> Option<Access> {
-        let action = match route {
+    fn access(&self, call: &Call<'_>) -> Option<Access> {
+        let action = match call.route {
             "widget-put" => "Microsoft.Example/widgets/write",
             "widget-get" => "Microsoft.Example/widgets/read",
             "widget-delete" => "Microsoft.Example/widgets/delete",
@@ -311,8 +311,8 @@ impl Provider for CountedVaults {
         self.vault.routes()
     }
 
-    fn access(&self, route: &str) -> Option<Access> {
-        self.vault.access(route)
+    fn access(&self, call: &Call<'_>) -> Option<Access> {
+        self.vault.access(call)
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {

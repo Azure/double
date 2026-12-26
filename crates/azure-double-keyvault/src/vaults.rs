@@ -168,18 +168,17 @@ routes! {
 
 /// The access each vault route declares, which puts it behind Resource Manager's checks: the
 /// route's action, the one api-version it serves, and the refusal of any other.
-pub(crate) fn access(route: &str) -> Option<Access> {
+pub(crate) fn access(route: VaultRoute<'_>) -> Access {
     let action = match route {
-        "vault-create-or-update" => "Microsoft.KeyVault/vaults/write",
-        "vault-get" => "Microsoft.KeyVault/vaults/read",
-        "vault-delete" => "Microsoft.KeyVault/vaults/delete",
-        _ => return None,
+        VaultRoute::CreateOrUpdate { .. } => "Microsoft.KeyVault/vaults/write",
+        VaultRoute::Get { .. } => "Microsoft.KeyVault/vaults/read",
+        VaultRoute::Delete { .. } => "Microsoft.KeyVault/vaults/delete",
     };
-    Some(Access {
+    Access {
         action,
         api_versions: &[API_VERSION],
         unsupported_version,
-    })
+    }
 }
 
 /// The answer to a vault request whose api-version isn't [`API_VERSION`] sent once.
@@ -1245,17 +1244,23 @@ mod tests {
         );
     }
 
-    /// Each vault route declares the Resource Manager action it needs. `access` gets the route's
-    /// ID as text, so the compiler doesn't check it, and this test does.
+    /// Each vault route declares the Resource Manager action of its operation. The compiler checks
+    /// that each route declares access, and this test checks the action.
     #[test]
     fn each_vault_route_declares_its_action() {
+        let vault = KeyVault::with_clock(Arc::new(Directory::new()), ServiceClock::new());
+        let request = http::Request::new(Bytes::new());
+        let params = [
+            ("subscriptionId", "s".to_owned()),
+            ("resourceGroupName", "g".to_owned()),
+            ("vaultName", "sample-vault".to_owned()),
+        ];
+        let (origins, gate) = (own_port(), Gate::standard());
         let actions = super::VaultRoute::routes()
             .iter()
             .map(|route| {
-                (
-                    route.id,
-                    super::access(route.id).map(|access| access.action),
-                )
+                let call = Call::new(route.id, &params, &request, &origins, &gate);
+                (route.id, vault.access(&call).map(|access| access.action))
             })
             .collect::<Vec<_>>();
         assert_eq!(

@@ -634,6 +634,28 @@ fn stale_pop_receipts_are_refused() {
 }
 
 #[test]
+fn percent_encoded_queue_paths_are_decoded() {
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    let signing_key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    let call =
+        |method: &str, path: &str, body: &str| request(&server, &signing_key, method, path, body);
+    assert_eq!(call("PUT", "/fixtureaccount/work-ready", "").status, 201);
+    let messages = "/fixture%61ccount/work%2Dready/messages";
+    let sent = call("POST", messages, &message_body('a', 1));
+    assert_eq!(sent.status, 201, "{}", sent.text());
+    let document = call("GET", messages, "").text();
+    let id = element(&document, "MessageId").replace('-', "%2D");
+    let receipt = element(&document, "PopReceipt");
+    let removed = call(
+        "DELETE",
+        &format!("{messages}/{id}?popreceipt={receipt}"),
+        "",
+    );
+    assert_eq!(removed.status, 204, "{}", removed.text());
+}
+
+#[test]
 fn a_message_with_a_time_to_live_of_minus_one_never_expires() {
     let server = start();
     let keys = create_account(&server, ACCOUNT);

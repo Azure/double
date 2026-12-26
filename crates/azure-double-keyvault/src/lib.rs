@@ -570,8 +570,8 @@ impl Provider for KeyVault {
 
     /// The vault routes declare access, so Resource Manager's checks run before them. The data
     /// plane routes and the configured vault keep their own checks.
-    fn access(&self, route: &str) -> Option<Access> {
-        vaults::access(route)
+    fn access(&self, call: &Call<'_>) -> Option<Access> {
+        vaults::VaultRoute::of(call).map(vaults::access)
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
