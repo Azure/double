@@ -5,17 +5,17 @@
 //! the folder as its only `PATH` entry. On Windows, Rust looks for a program in the running
 //! program's own folder before the system folders and `PATH`; elsewhere, it searches only `PATH`.
 //! Either way the stand-in is the first `gh` the dispatcher finds, never one installed on the
-//! host. Copying only before the tests start keeps a test from starting a program while another
-//! test still has a copy open for writing, which fails on Linux with "Text file busy". Started as
-//! `gh`, the binary records the call in the folder that `PR_DISPATCH_TEST_ANSWERS` names and
-//! answers from files that the test wrote there instead of calling GitHub. A plain harness lets
-//! one binary be both the tests and the stand-in.
+//! host. Started as `gh`, the binary records the call in the folder that
+//! `PR_DISPATCH_TEST_ANSWERS` names and answers from files that the test wrote there instead of
+//! calling GitHub. A plain harness lets one binary be both the tests and the stand-in.
 #![expect(
     clippy::unwrap_used,
     clippy::print_stdout,
     reason = "A plain harness has no cfg(test), so it reports through standard output, and its \
               tests and stand-in fail by panicking, as libtest tests do."
 )]
+#[path = "../../../../xtask/tests/support/executable_copy.rs"]
+mod executable_copy;
 #[path = "../../../runner/tests/shared/harness.rs"]
 mod harness;
 
@@ -113,8 +113,11 @@ fn copy_programs() -> io::Result<()> {
     let dir = programs();
     fs::create_dir(&dir)?;
     let exe = |name: &str| dir.join(format!("{name}{}", env::consts::EXE_SUFFIX));
-    fs::copy(env::current_exe()?, exe("gh"))?;
-    fs::copy(env!("CARGO_BIN_EXE_pr-dispatch"), exe("pr-dispatch"))?;
+    executable_copy::copy_executable(&env::current_exe()?, &exe("gh"));
+    executable_copy::copy_executable(
+        Path::new(env!("CARGO_BIN_EXE_pr-dispatch")),
+        &exe("pr-dispatch"),
+    );
     Ok(())
 }
 
