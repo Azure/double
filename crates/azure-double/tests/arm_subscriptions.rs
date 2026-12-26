@@ -801,6 +801,22 @@ fn a_token_lists_the_locations_of_a_subscription() {
         "another subscription can number the zones in another order"
     );
 
+    let names: Vec<&str> = listed["value"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|region| region["name"].as_str())
+        .collect();
+    assert!(names.contains(&"southeastasia3"), "{names:?}");
+    assert!(!names.contains(&"saudiarabiaeast"), "{names:?}");
+    for unpaired in ["swedencentral", "taiwannorth"] {
+        assert_eq!(
+            location(&listed, unpaired)["metadata"]["pairedRegion"],
+            json!([]),
+            "{unpaired}"
+        );
+    }
+
     for flag in ["true", "false"] {
         let extended = server.get(
             &format!("/subscriptions/{FIRST}/locations?{VERSION}&includeExtendedLocations={flag}"),

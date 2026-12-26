@@ -972,6 +972,374 @@
         }
       ]
     },
+    "arm": {
+      "schema": 1,
+      "service": "arm",
+      "title": "Azure Resource Manager",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/arm/README.md",
+        "tests/acceptance/arm/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 18,
+        "passedRecorded": 18,
+        "clients": [
+          "azure-mgmt-resource-subscriptions 1.0.0",
+          "azure-cli 2.94.1"
+        ]
+      },
+      "entries": [
+        {
+          "service": "arm",
+          "id": "cli-list-locations",
+          "name": "Cli list locations",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-list-locations-reads-zone-mapping",
+          "name": "Sdk list locations reads zone mapping",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-list-every-public-region",
+          "name": "Sdk list every public region",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-zone-mappings-one-to-one",
+          "name": "Sdk zone mappings one to one",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-region-without-zones-omits-mappings",
+          "name": "Sdk region without zones omits mappings",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-zone-order-stable-across-restarts",
+          "name": "Sdk zone order stable across restarts",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-two-fixed-subscriptions-differ",
+          "name": "Sdk two fixed subscriptions differ",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-subscriptions-may-share-zone-order",
+          "name": "Sdk subscriptions may share zone order",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-shared-location-data",
+          "name": "Sdk shared location data",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "cli-extended-locations-flag",
+          "name": "Cli extended locations flag",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-extended-locations-flag",
+          "name": "Sdk extended locations flag",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-unknown-subscription",
+          "name": "Sdk unknown subscription",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-other-tenant-subscription",
+          "name": "Sdk other tenant subscription",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-missing-token",
+          "name": "Sdk missing token",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-invalid-token",
+          "name": "Sdk invalid token",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-expired-token",
+          "name": "Sdk expired token",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-missing-api-version",
+          "name": "Sdk missing api version",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "azure-mgmt-resource-subscriptions 1.0.0"
+            ]
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-unsupported-api-version",
+          "name": "Sdk unsupported api version",
+          "apiVersion": "2099-01-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "preview-regions-count-as-public",
+          "name": "Preview regions count as public",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "No source settles this behavior. The regions page marks southeastasia3 and saudiarabiaeast as preview, and the newest recording lists only the first. No source says whether a preview region counts as public. Azure Double serves the recorded list, with southeastasia3 and without saudiarabiaeast, and no acceptance test checks either region.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "paired-region-outside-list",
+          "name": "Paired region outside list",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "The recording pairs swedencentral and taiwannorth with regions that the regions page names only as pairs, swedensouth and taiwannorthwest. Azure Double removes those pairs and returns an empty pairedRegion, and no acceptance test checks those two values.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "extended-locations-omit-edge-zones",
+          "name": "Extended locations omit edge zones",
+          "apiVersion": "2022-12-01",
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "No source settles this behavior. The published example and a recording both show EdgeZone entries when includeExtendedLocations is true, so no source supports a list that stays the same. Azure Double returns no EdgeZone entry and the documentation says so. The acceptance tests compare Region entries only.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "sdk-bearer-token-after-claims-challenge",
+          "name": "Sdk bearer token after claims challenge",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "The SDK sends this form only after a 401 whose Bearer challenge has error=\"insufficient_claims\" and a claims parameter. The 401 answers, the same as Subscriptions - Get's, carry an authorization_uri challenge instead, and no source read shows this operation issuing a claims challenge. Azure Double never issues one, so the client never sends the form.",
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/2f5abd5a91e8d924f1085c2b69d5301399df4268/sdk/core/azure-core/azure/core/pipeline/policies/_authentication.py#L227-L251",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "a-user-sets-shows-or-deletes-a-subscription-s-zone-mapping-o",
+          "name": "A user sets, shows, or deletes a subscription's zone mapping, or compares subscriptions with Check Zone Peers.",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "Azure Double doesn't set, show, or delete a zone mapping, or answer Check Zone Peers (Fake only what tests need). A test picks a zone order by choosing the subscription ID.",
+          "source": "https://learn.microsoft.com/en-us/azure/reliability/availability-zones-overview",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "a-user-deploys-a-zonal-resource-or-calls-a-regional-endpoint",
+          "name": "A user deploys a zonal resource or calls a regional endpoint.",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "Azure Double has neither (Fake only what tests need). The mappings can be read but have no effect on a resource.",
+          "source": "https://learn.microsoft.com/en-us/azure/reliability/availability-zones-overview",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "none-openid-connect-discovery-document",
+          "name": "none: OpenID Connect discovery document",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "none-oauth-2-0-token-endpoint",
+          "name": "none: OAuth 2.0 token endpoint",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
+    },
     "key-vault": {
       "schema": 1,
       "service": "key-vault",
