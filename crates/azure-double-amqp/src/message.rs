@@ -2,6 +2,7 @@
 //! ones that Azure Double transfers back.
 
 use fe2o3_amqp_types::messaging::{ApplicationProperties, Header, MessageAnnotations, Properties};
+use fe2o3_amqp_types::primitives::SimpleValue;
 use serde_amqp::Value;
 
 use crate::encoding::{self, DecodeError, Section};
@@ -108,7 +109,8 @@ impl Message {
     }
 
     /// The body of a message whose body is one AMQP value.
-    pub(crate) const fn value(&self) -> Option<&Value> {
+    #[must_use]
+    pub const fn value(&self) -> Option<&Value> {
         self.value.as_ref()
     }
 
@@ -118,6 +120,17 @@ impl Message {
     #[must_use]
     pub fn data(&self) -> &[Vec<u8>] {
         &self.data
+    }
+
+    /// The `operation` application property of a request to a node such as `$cbs` or
+    /// `$management`, when it is a string or a symbol.
+    #[must_use]
+    pub fn operation(&self) -> Option<&str> {
+        match self.application_properties.as_ref()?.0.get("operation")? {
+            SimpleValue::String(value)
+            | SimpleValue::Symbol(serde_amqp::primitives::Symbol(value)) => Some(value),
+            _ => None,
+        }
     }
 }
 
@@ -198,7 +211,7 @@ impl Outgoing {
 mod tests {
     use fe2o3_amqp_types::messaging::annotations::OwnedKey;
     use fe2o3_amqp_types::messaging::{Data, MessageId};
-    use fe2o3_amqp_types::primitives::{Binary, OrderedMap, SimpleValue};
+    use fe2o3_amqp_types::primitives::{Binary, OrderedMap};
     use serde_amqp::primitives::Symbol;
 
     use super::*;

@@ -19,7 +19,7 @@ use azure_double_amqp::types::performatives::{
 use azure_double_amqp::types::primitives::{Binary, OrderedMap, SimpleValue, Symbol, Value};
 use azure_double_amqp::types::sasl::{SaslCode, SaslInit, SaslMechanisms, SaslOutcome};
 use azure_double_amqp::{
-    Delivery, Handler, Link, Message, Outgoing, PutToken, Settings, Status, serve,
+    Delivery, Handler, Link, Message, Outgoing, PutToken, Response, Settings, Status, serve,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 
@@ -31,7 +31,7 @@ const REFUSED: &str = "refused.servicebus.example";
 /// A queue that keeps the bare messages it receives and refuses every settlement as lock-lost,
 /// so a test sees the outcome the service decides rather than the one the client proposed. It
 /// refuses a connection to [`REFUSED`] and a message in a format other than 0, and gives out the
-/// messages that a test sends to `later`.
+/// messages that a test sends to `later`. It answers the request `large` with 1 MiB.
 struct Queue {
     events: mpsc::Sender<String>,
     stored: Vec<Vec<u8>>,
@@ -83,7 +83,8 @@ impl Handler for Queue {
     }
 
     fn check(&mut self, link: &Link) -> Result<(), Error> {
-        if link.address.as_deref() == Some("/ends") && !self.stored.is_empty() {
+        let ends = matches!(link.address.as_deref(), Some("/ends" | "/ends/$management"));
+        if ends && !self.stored.is_empty() {
             let description = Some("The link's time is over.".to_owned());
             return Err(Error::new(LinkError::DetachForced, description, None));
         }
@@ -98,6 +99,29 @@ impl Handler for Queue {
         }
         self.stored.push(message.bare().to_vec());
         Outcome::Accepted(Accepted {})
+    }
+
+    fn request(&mut self, link: &Link, request: &Message) -> Result<Response, Error> {
+        self.events
+            .send(format!(
+                "request {} {}",
+                link.address.as_deref().unwrap_or("-"),
+                request.operation().unwrap_or("-")
+            ))
+            .expect("the test reads the events");
+        if request.operation() == Some("large") {
+            let body = Value::Binary(Binary::from(vec![b'w'; 1024 * 1024]));
+            return Ok(Response::new(200, body));
+        }
+        if request.operation() != Some("com.microsoft:peek-message") {
+            return Err(Error::new(AmqpError::NotImplemented, None, None));
+        }
+        let mut body = OrderedMap::new();
+        body.insert(
+            Value::String("messages".to_owned()),
+            Value::List(Vec::new()),
+        );
+        Ok(Response::new(204, Value::Map(body)).with_description("No messages"))
     }
 
     fn fetch(&mut self, _link: &Link, credit: u32) -> Vec<Delivery> {
@@ -321,6 +345,20 @@ impl Client {
             panic!("the reply to an attach is an attach");
         };
         reply
+    }
+
+    /// Attaches a link from `node` with the target address `reply_to`, and gives the server's role.
+    /// The client asks for unsettled transfers, and the server answers that it settles each one.
+    async fn attach_replies(&mut self, handle: u32, node: &str, reply_to: &str) -> Role {
+        let source = Source {
+            address: Some(node.to_owned()),
+            ..Source::default()
+        };
+        let attach = self
+            .attach_source(handle, Role::Receiver, reply_to, source)
+            .await;
+        assert_eq!(attach.snd_settle_mode, SenderSettleMode::Settled);
+        attach.role
     }
 
     async fn credit(&mut self, handle: u32, credit: u32, drain: bool) {
@@ -576,7 +614,7 @@ async fn sign_in(client: &mut Client, events: &mpsc::Receiver<String>) {
         matches!(client.receive().await.1, Performative::Flow(flow) if flow.link_credit == Some(100))
     );
     assert_eq!(
-        client.attach(1, Role::Receiver, "$cbs").await.role,
+        client.attach_replies(1, "$cbs", "cbs-reply").await,
         Role::Sender
     );
     client.credit(1, 1, false).await;
@@ -1604,6 +1642,405 @@ fn a_link_that_the_service_ends_is_detached_with_its_error() {
             client.receive().await.1,
             Performative::Disposition(_)
         ));
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_link_to_a_management_node_ends_with_its_error() {
+    run(async |mut client, events| {
+        client.open(65536, None).await;
+        assert_eq!(events.recv().unwrap(), "open ns.servicebus.example");
+        client.attach(0, Role::Sender, "/ends/$management").await;
+        assert!(matches!(client.receive().await.1, Performative::Flow(_)));
+        client.attach(1, Role::Receiver, "/ends/$management").await;
+        client.attach_sender(2).await;
+        client.transfer(2, 0, &message_payload(), false).await;
+        assert!(matches!(
+            client.receive().await.1,
+            Performative::Disposition(_)
+        ));
+        for handle in [0, 1] {
+            let (_, Performative::Detach(detach), _) = client.receive().await else {
+                panic!("a detach")
+            };
+            assert_eq!((detach.handle, detach.closed), (Handle(handle), true));
+            let error = detach.error.unwrap();
+            assert_eq!(error.condition, LinkError::DetachForced.into());
+            assert_eq!(events.recv().unwrap(), "detach /ends/$management");
+        }
+        close(&mut client).await;
+    });
+}
+
+fn management_payload(operation: &str, reply_to: Option<&str>) -> Vec<u8> {
+    let properties = Properties {
+        message_id: Some(MessageId::String(format!("{operation}-request"))),
+        reply_to: reply_to.map(str::to_owned),
+        ..Properties::default()
+    };
+    let mut application = OrderedMap::new();
+    application.insert(
+        "operation".to_owned(),
+        SimpleValue::String(operation.to_owned()),
+    );
+    let mut body = OrderedMap::new();
+    body.insert(
+        Value::String("from-sequence-number".to_owned()),
+        Value::Long(1),
+    );
+    body.insert(Value::String("message-count".to_owned()), Value::Int(1));
+    let mut payload = serde_amqp::to_vec(&properties).expect("the value encodes");
+    payload.extend(
+        serde_amqp::to_vec(&ApplicationProperties(application)).expect("the value encodes"),
+    );
+    payload.extend(serde_amqp::to_vec(&AmqpValue(Value::Map(body))).expect("the value encodes"));
+    payload
+}
+
+#[test]
+fn a_management_request_gets_the_service_response_on_its_reply_link() {
+    run(async |mut client, events| {
+        client.open(65536, None).await;
+        assert_eq!(events.recv().unwrap(), "open ns.servicebus.example");
+        sign_in(&mut client, &events).await;
+        client.attach(2, Role::Sender, "q/$management").await;
+        assert!(matches!(client.receive().await.1, Performative::Flow(_)));
+        // The client asks for unsettled transfers. The attach says that the replies are settled, and
+        // so does each transfer.
+        let replies = client.attach(3, Role::Receiver, "q/$management").await;
+        assert_eq!(replies.snd_settle_mode, SenderSettleMode::Settled);
+        client.credit(3, 5, false).await;
+        // The second request names no reply-to, so its response goes to the session's reply link
+        // from the same node, not to the one from $cbs.
+        for (id, reply_to) in [(0, Some("q/$management")), (1, None)] {
+            let payload = management_payload("com.microsoft:peek-message", reply_to);
+            client.transfer(2, id, &payload, false).await;
+            let (_, Performative::Disposition(accepted), _) = client.receive().await else {
+                panic!("a disposition")
+            };
+            assert_eq!(
+                events.recv().unwrap(),
+                "request q/$management com.microsoft:peek-message"
+            );
+            assert_eq!(accepted.state, ACCEPTED);
+            let (_, Performative::Transfer(reply), payload) = client.receive().await else {
+                panic!("a response")
+            };
+            assert_eq!(reply.handle, Handle(3));
+            assert_eq!(reply.settled, Some(true));
+            let response = Message::decode(&payload).unwrap();
+            assert_eq!(
+                response.properties.as_ref().unwrap().correlation_id,
+                Some(MessageId::String(
+                    "com.microsoft:peek-message-request".to_owned()
+                ))
+            );
+            let status = response.application_properties.as_ref().unwrap();
+            assert_eq!(status.0.get("statusCode"), Some(&SimpleValue::Int(204)));
+            assert_eq!(
+                status.0.get("statusDescription"),
+                Some(&SimpleValue::String("No messages".to_owned()))
+            );
+            let Some(Value::Map(body)) = response.value() else {
+                panic!("a map body")
+            };
+            assert_eq!(
+                body.get(&Value::String("messages".to_owned())),
+                Some(&Value::List(Vec::new()))
+            );
+        }
+        let payload = management_payload("com.microsoft:renew-lock", Some("q/$management"));
+        client.transfer(2, 2, &payload, false).await;
+        let (_, Performative::Disposition(refused), _) = client.receive().await else {
+            panic!("a disposition")
+        };
+        assert_eq!(
+            events.recv().unwrap(),
+            "request q/$management com.microsoft:renew-lock"
+        );
+        let Some(DeliveryState::Rejected(Rejected { error: Some(error) })) = refused.state else {
+            panic!("rejected")
+        };
+        assert_eq!(error.condition, AmqpError::NotImplemented.into());
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_service_refuses_a_management_link_like_any_other() {
+    run(async |mut client, events| {
+        client.open(65536, None).await;
+        assert_eq!(events.recv().unwrap(), "open ns.servicebus.example");
+        sign_in(&mut client, &events).await;
+        let mut filters = OrderedMap::new();
+        filters.insert(Symbol::from("com.microsoft:session-filter"), Value::Null);
+        let source = Source {
+            address: Some("q/$management".to_owned()),
+            filter: Some(filters),
+            ..Source::default()
+        };
+        let reply = client
+            .attach_source(2, Role::Receiver, "q/$management", source)
+            .await;
+        assert!(reply.source.is_none());
+        let (_, Performative::Detach(detach), _) = client.receive().await else {
+            panic!("a detach")
+        };
+        assert_eq!(
+            detach.error.unwrap().condition,
+            AmqpError::NotImplemented.into()
+        );
+        close(&mut client).await;
+    });
+}
+
+/// Sends a request on the link with `handle`, takes its disposition, and gives the handle of the
+/// link that carries the response.
+async fn requested(client: &mut Client, handle: u32, id: u32, reply_to: Option<&str>) -> Handle {
+    let payload = management_payload("com.microsoft:peek-message", reply_to);
+    client.transfer(handle, id, &payload, false).await;
+    let (_, Performative::Disposition(accepted), _) = client.receive().await else {
+        panic!("a disposition")
+    };
+    assert_eq!(accepted.state, ACCEPTED);
+    let (_, Performative::Transfer(reply), _) = client.receive().await else {
+        panic!("a response")
+    };
+    reply.handle
+}
+
+#[test]
+fn a_management_address_matches_whatever_its_case_and_trailing_slash() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach(2, Role::Sender, "Q/$Management/").await;
+        assert!(matches!(client.receive().await.1, Performative::Flow(_)));
+        client.attach(3, Role::Receiver, "q/$management").await;
+        client.credit(3, 5, false).await;
+        assert_eq!(requested(&mut client, 2, 0, None).await, Handle(3));
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_response_goes_to_the_named_link_of_the_requests_node() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach(2, Role::Sender, "q/$management").await;
+        assert!(matches!(client.receive().await.1, Performative::Flow(_)));
+        // Both reply links have the target address `replies`, and only the second is from the
+        // node that gets the request.
+        for (handle, node) in [(3, "other/$management"), (4, "q/$management")] {
+            client.attach_replies(handle, node, "replies").await;
+            client.credit(handle, 5, false).await;
+        }
+        assert_eq!(
+            requested(&mut client, 2, 0, Some("replies")).await,
+            Handle(4)
+        );
+        close(&mut client).await;
+    });
+}
+
+/// Sends `payload` on the link with `handle`, and gives the condition of its rejection.
+async fn refused(client: &mut Client, handle: u32, id: u32, payload: &[u8]) -> ErrorCondition {
+    client.transfer(handle, id, payload, false).await;
+    let (_, Performative::Disposition(refused), _) = client.receive().await else {
+        panic!("a disposition")
+    };
+    let Some(DeliveryState::Rejected(Rejected { error: Some(error) })) = refused.state else {
+        panic!("rejected, not {:?}", refused.state)
+    };
+    error.condition
+}
+
+#[test]
+fn a_request_without_a_link_for_its_reply_has_no_effect() {
+    run(async |mut client, events| {
+        client.open(65536, None).await;
+        client.attach(0, Role::Sender, "$cbs").await;
+        assert!(matches!(client.receive().await.1, Performative::Flow(_)));
+        client.attach(2, Role::Sender, "q/$management").await;
+        assert!(matches!(client.receive().await.1, Performative::Flow(_)));
+        client.attach_replies(3, "$cbs", "elsewhere").await;
+        client.attach_replies(4, "q/$management", "elsewhere").await;
+        client.credit(3, 5, false).await;
+        client.credit(4, 5, false).await;
+        assert!(events.try_iter().count() > 0);
+        let not_found: ErrorCondition = AmqpError::NotFound.into();
+
+        // The links from both nodes have another target address than the reply-to.
+        let token = put_token_payload("good");
+        assert_eq!(refused(&mut client, 0, 0, &token).await, not_found);
+        let named = management_payload("com.microsoft:peek-message", Some("replies"));
+        assert_eq!(refused(&mut client, 2, 1, &named).await, not_found);
+
+        // With two links from the node, a request without a reply-to names neither.
+        client.attach_replies(5, "q/$management", "third").await;
+        client.credit(5, 5, false).await;
+        let unnamed = management_payload("com.microsoft:peek-message", None);
+        assert_eq!(refused(&mut client, 2, 2, &unnamed).await, not_found);
+
+        let seen: Vec<String> = events.try_iter().collect();
+        assert!(
+            !seen
+                .iter()
+                .any(|event| event.starts_with("put-token") || event.starts_with("request")),
+            "{seen:?}"
+        );
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_reply_link_without_credit_detaches_when_its_replies_grow_too_large() {
+    run(async |mut client, events| {
+        client.open(65536, None).await;
+        client.attach(2, Role::Sender, "q/$management").await;
+        assert!(matches!(client.receive().await.1, Performative::Flow(_)));
+        client.attach(3, Role::Receiver, "q/$management").await;
+        // Sixteen replies of 1 MiB, with their properties, pass the limit of 16 MiB, so the node
+        // takes no other request.
+        let payload = management_payload("large", None);
+        for id in 0..16 {
+            client.transfer(2, id, &payload, false).await;
+            let (_, Performative::Disposition(accepted), _) = client.receive().await else {
+                panic!("a disposition")
+            };
+            assert_eq!(accepted.state, ACCEPTED);
+        }
+        let limit: ErrorCondition = AmqpError::ResourceLimitExceeded.into();
+        assert_eq!(refused(&mut client, 2, 16, &payload).await, limit);
+        let (_, Performative::Detach(detach), _) = client.receive().await else {
+            panic!("a detach")
+        };
+        assert_eq!(detach.handle, Handle(3));
+        assert_eq!(detach.error.unwrap().condition, limit);
+        let requests = events
+            .try_iter()
+            .filter(|event| event.starts_with("request"));
+        assert_eq!(requests.count(), 16);
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn replies_that_wait_for_the_session_window_count_toward_the_limit() {
+    run(async |mut client, events| {
+        client.open(65536, None).await;
+        client.attach(2, Role::Sender, "q/$management").await;
+        assert!(matches!(client.receive().await.1, Performative::Flow(_)));
+        client.attach_replies(3, "q/$management", "replies").await;
+        let payload = management_payload("large", Some("replies"));
+        for id in 0..16 {
+            client.transfer(2, id, &payload, false).await;
+            let (_, Performative::Disposition(accepted), _) = client.receive().await else {
+                panic!("a disposition")
+            };
+            assert_eq!(accepted.state, ACCEPTED);
+        }
+
+        // Credit for every reply, and a window of 16 frames, one less than the first reply needs,
+        // so the replies leave the link and nearly all of their bytes wait for the window.
+        client
+            .flow(Flow {
+                incoming_window: 16,
+                ..flow(3, 100)
+            })
+            .await;
+        for _ in 0..16 {
+            assert_eq!(client.delivery().await, (Some(0), true));
+        }
+        client.expect_nothing(16, 0).await;
+
+        // The frames sent took the replies below the limit, so one more request takes effect, and
+        // the next doesn't.
+        client.transfer(2, 16, &payload, false).await;
+        let (_, Performative::Disposition(accepted), _) = client.receive().await else {
+            panic!("a disposition")
+        };
+        assert_eq!(accepted.state, ACCEPTED);
+        let limit: ErrorCondition = AmqpError::ResourceLimitExceeded.into();
+        assert_eq!(refused(&mut client, 2, 17, &payload).await, limit);
+        client
+            .expect_detach(3, AmqpError::ResourceLimitExceeded)
+            .await;
+        let requests = events
+            .try_iter()
+            .filter(|event| event.starts_with("request"));
+        assert_eq!(requests.count(), 17);
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_reply_that_waits_in_frames_for_the_session_window_counts_once() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        client.attach(2, Role::Sender, "q/$management").await;
+        assert!(matches!(client.receive().await.1, Performative::Flow(_)));
+        client.attach_replies(3, "q/$management", "replies").await;
+        // A window for one frame, and credit for more. The first reply spans 17 frames, so 16 of
+        // them wait for the window, and the other replies wait on the link.
+        client
+            .flow(Flow {
+                incoming_window: 1,
+                ..flow(3, 100)
+            })
+            .await;
+        let large = management_payload("large", Some("replies"));
+        let small = management_payload("com.microsoft:peek-message", Some("replies"));
+        let mut sent = 0;
+        for id in 0..1000 {
+            let payload = if id == 0 { &large } else { &small };
+            client.transfer(2, id, payload, false).await;
+            loop {
+                match client.receive().await.1 {
+                    Performative::Disposition(accepted) => {
+                        assert_eq!(accepted.state, ACCEPTED, "request {id}");
+                        break;
+                    }
+                    // The one frame that the window has room for.
+                    Performative::Transfer(first) => {
+                        assert!(first.more);
+                        sent += 1;
+                    }
+                    // More credit for requests.
+                    Performative::Flow(_) => {}
+                    other => panic!("a disposition, not {other:?}"),
+                }
+            }
+        }
+        assert_eq!(sent, 1);
+        // Credit for 50 more requests follows the last of each 50.
+        assert!(matches!(client.receive().await.1, Performative::Flow(_)));
+        client.expect_nothing(1, 0).await;
+
+        let limit: ErrorCondition = AmqpError::ResourceLimitExceeded.into();
+        assert_eq!(refused(&mut client, 2, 1000, &small).await, limit);
+        client
+            .expect_detach(3, AmqpError::ResourceLimitExceeded)
+            .await;
+        close(&mut client).await;
+    });
+}
+
+#[test]
+fn a_detached_links_deliveries_are_forgotten() {
+    run(async |mut client, events| {
+        client.open(65536, None).await;
+        client.attach_sender(0).await;
+        client.store(0, 1).await;
+        client.attach(1, Role::Receiver, "/q").await;
+        client.credit(1, 1, false).await;
+        assert_eq!(client.delivery().await, (Some(0), false));
+        client.detach(1).await;
+        assert!(matches!(client.receive().await.1, Performative::Detach(_)));
+        assert_eq!(events.try_iter().last().as_deref(), Some("detach /q"));
+        client.settle(0, 0, false, ACCEPTED).await;
+        client.expect_nothing(1, u32::MAX).await;
+        assert_eq!(events.try_iter().count(), 0);
         close(&mut client).await;
     });
 }
