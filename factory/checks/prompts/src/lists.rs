@@ -1,0 +1,156 @@
+//! The parts of the repository's lists that a build may change with the crate or the suite it adds.
+//! A test in `xtask` compares each list with the files it lists, so a build that adds one without
+//! its entry fails that test.
+use crate::late::text_at;
+use std::path::Path;
+
+/// The page whose crate table has a row for each crate that `cargo xtask pages` finds, and the
+/// comments around that table.
+const CRATES: &str = "docs/architecture.md";
+const TABLE: (&str, &str) = ("<!-- crates:start -->", "<!-- crates:end -->");
+
+/// A list of the acceptance suites: its file, the lines that lead to its first entry, in order,
+/// and how to read the entry that starts the lines given, as its suite and its number of lines.
+struct Suites {
+    path: &'static str,
+    opening: &'static [&'static str],
+    entry: for<'a> fn(&[&'a str]) -> Option<(&'a str, usize)>,
+}
+
+/// The task that runs a suite, and the workflow that runs each of them.
+const SUITES: [Suites; 2] = [
+    Suites {
+        path: "xtask/src/acceptance_suite.rs",
+        opening: &["const SUITES: &[Suite] = &["],
+        entry: element,
+    },
+    Suites {
+        path: ".github/workflows/ci-acceptance.yml",
+        opening: &["  acceptance-suites:", "      matrix:", "        entry:"],
+        entry: row,
+    },
+];
+
+/// `files` without [`CRATES`] when `commit` changes only that page's crate table.
+pub(crate) fn beside_crate_table(
+    root: &Path,
+    base: &str,
+    commit: &str,
+    files: Vec<String>,
+) -> Result<Vec<String>, String> {
+    beside(root, base, commit, files, CRATES, |page| {
+        let (before, rest) = page.split_once(TABLE.0)?;
+        let (_, after) = rest.split_once(TABLE.1)?;
+        Some(vec![before.to_owned(), after.to_owned()])
+    })
+}
+
+/// `files` without each of [`SUITES`] where `commit` changes only the entries of suites whose
+/// folder under `tests/acceptance` is `owned`. check-and-repair commits those entries, and the
+/// build that repairs what it finds keeps them.
+pub(crate) fn beside_suites(
+    root: &Path,
+    base: &str,
+    commit: &str,
+    files: Vec<String>,
+    owned: impl Fn(&str) -> bool,
+) -> Result<Vec<String>, String> {
+    let owned = |suite: &str| owned(&format!("tests/acceptance/{suite}/suite.toml"));
+    SUITES.iter().try_fold(files, |files, list| {
+        beside(root, base, commit, files, list.path, |text| {
+            without_suites(text, list, owned)
+        })
+    })
+}
+
+/// `files` without `path` when the text that `rest` leaves of it is the same at both commits.
+fn beside(
+    root: &Path,
+    base: &str,
+    commit: &str,
+    mut files: Vec<String>,
+    path: &str,
+    rest: impl Fn(&str) -> Option<Vec<String>>,
+) -> Result<Vec<String>, String> {
+    if files.iter().any(|file| file == path) {
+        let before = text_at(root, base, path)?.and_then(|text| rest(&text));
+        let after = text_at(root, commit, path)?.and_then(|text| rest(&text));
+        if before.is_some() && before == after {
+            files.retain(|file| file != path);
+        }
+    }
+    Ok(files)
+}
+
+/// The lines of `text` without the entries of `owned` suites in `list`, or `None` when it has no
+/// such list. The list ends at the first line that starts no entry.
+fn without_suites(text: &str, list: &Suites, owned: impl Fn(&str) -> bool) -> Option<Vec<String>> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut at = 0;
+    for opening in list.opening {
+        at += lines[at..].iter().position(|line| line == opening)? + 1;
+    }
+    let mut kept = lines[..at].to_vec();
+    while let Some((suite, length)) = (list.entry)(&lines[at..]) {
+        if !owned(suite) {
+            kept.extend(&lines[at..at + length]);
+        }
+        at += length;
+    }
+    kept.extend(&lines[at..]);
+    Some(kept.into_iter().map(str::to_owned).collect())
+}
+
+/// The workflow's entry: one `- { suite: NAME }` line.
+fn row<'a>(lines: &[&'a str]) -> Option<(&'a str, usize)> {
+    let suite = lines
+        .first()?
+        .strip_prefix("          - { suite: ")?
+        .strip_suffix(" }")?;
+    named(suite).then_some((suite, 1))
+}
+
+/// The task's entry: a `Suite { name: "NAME", .. }` element that rustfmt laid out.
+fn element<'a>(lines: &[&'a str]) -> Option<(&'a str, usize)> {
+    let end = lines.iter().position(|line| *line == "    },")?;
+    let (first, fields) = lines[..end].split_first()?;
+    let suite = fields
+        .first()?
+        .strip_prefix("        name: \"")?
+        .strip_suffix("\",")?;
+    (*first == "    Suite {" && named(suite) && enclosed(&fields.join("\n")))
+        .then_some((suite, end + 1))
+}
+
+/// Whether `suite` is folder names under `tests/acceptance`, so it names no other folder.
+fn named(suite: &str) -> bool {
+    suite.split('/').all(|part| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+    })
+}
+
+/// Whether `fields` stays inside the braces around it, so it can't end its element and start
+/// something else. It may hold no comment, statement, escape, or character literal, because a
+/// bracket or a quote in one would mislead the count.
+fn enclosed(fields: &str) -> bool {
+    let mut depth = 0_usize;
+    let mut quoted = false;
+    for character in fields.chars() {
+        match character {
+            '\\' | '\'' | '#' | ';' => return false,
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => match depth.checked_sub(1) {
+                Some(outer) => depth = outer,
+                None => return false,
+            },
+            '/' => return false,
+            _ => {}
+        }
+    }
+    depth == 0 && !quoted
+}

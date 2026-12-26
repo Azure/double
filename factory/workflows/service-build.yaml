@@ -113,10 +113,11 @@ steps:
 
   # 4. Build the shared crate for each protocol other than HTTP that the discovered operations
   # use, before the service, or name the existing crate that serves it. A missing protocol crate
-  # is built here and never stops the run. The step changes only the crates it lists and the
-  # workspace's Cargo.toml and Cargo.lock, starts from the target base, and reports each registry
-  # package its Cargo.lock adds, and `cargo xtask deny` passes at the returned commit. Each crate
-  # follows the public contract the scope gives for its protocol.
+  # is built here and never stops the run. The step changes only the crates it lists, the
+  # workspace's Cargo.toml and Cargo.lock, and the crate table in docs/architecture.md, starts
+  # from the target base, and reports each registry package its Cargo.lock adds, and
+  # `cargo xtask deny` passes at the returned commit. Each crate follows the public contract the
+  # scope gives for its protocol.
   - id: build-protocol-crates
     kind: agent
     agent: Rowan
@@ -155,7 +156,8 @@ steps:
   # changes only its service's paths in
   # docs/services/services.yaml (including its provider crate if declared at the build's base)
   # and the `shared` files the registry lists: files every service build may change. It may
-  # also change its own `spec` pin in the registry and its own entry in docs/services/specs.json.
+  # also change its own `spec` pin in the registry, its own entry in docs/services/specs.json,
+  # the crate table in docs/architecture.md, and its own suites' entries in the lists of suites.
   - id: build-the-fake
     kind: agent
     agent: Rowan
