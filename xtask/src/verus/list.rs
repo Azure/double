@@ -207,9 +207,10 @@ pub(super) fn check(root: &Path, proof: &Proof) -> Result<(Vec<Target>, Inputs)>
         .into());
     }
     let production = package(root, "Cargo.toml", &proof.production)?;
+    let (built, skipped) = crates(&production, &proof.production)?;
     let mut prefixes = Vec::new();
     let mut links = Inputs::new();
-    for (krate, from) in crates(&production, &proof.production)? {
+    for (krate, from) in built {
         if let Some(found) = modules(root, &from, &source) {
             let (module, files) = found?;
             prefixes.push(
@@ -221,6 +222,18 @@ pub(super) fn check(root: &Path, proof: &Proof) -> Result<(Vec<Target>, Inputs)>
         }
     }
     if prefixes.is_empty() {
+        if let Some((binary, required)) = skipped
+            .iter()
+            .find(|(_, from, _)| modules(root, from, &source).is_some())
+            .map(|(binary, _, required)| (binary, required))
+        {
+            return Err(format!(
+                "{} is a module of {} only through binary {binary}, whose required-features \
+                 {required:?} the default features don't name",
+                proof.source, proof.production
+            )
+            .into());
+        }
         return Err(format!("{} is not a module of {}", proof.source, proof.production).into());
     }
     let mut targets = Vec::new();
@@ -263,17 +276,64 @@ fn library(root: &Path, manifest: &str, name: &str) -> Result<(String, PathBuf, 
     Ok((library.to_owned(), source, package["features"].clone()))
 }
 
-/// The crates that a production package compiles, its library and its binaries, by crate name
-/// and canonical root source.
-fn crates(package: &Value, name: &str) -> Result<Vec<(String, PathBuf)>> {
-    let mut crates = Vec::new();
+/// A production crate's name and canonical root source.
+type Crate = (String, PathBuf);
+
+/// A binary that doesn't count as production: its target name, canonical root source and the
+/// `required-features` that the default features don't all name.
+type Skipped = (String, PathBuf, Vec<String>);
+
+/// The crates of a production package that a default build compiles, its library and the
+/// binaries whose required features the default features name, and the binaries left out.
+fn crates(package: &Value, name: &str) -> Result<(Vec<Crate>, Vec<Skipped>)> {
+    let enabled = default_features(package);
+    let mut built = Vec::new();
+    let mut skipped = Vec::new();
     for target in package["targets"].as_array().into_iter().flatten() {
-        if target["kind"] == json!(["lib"]) || target["kind"] == json!(["bin"]) {
-            let krate = target["name"].as_str().ok_or("missing target name")?;
-            crates.push((krate.replace('-', "_"), canonical(target, name)?));
+        let binary = target["kind"] == json!(["bin"]);
+        if target["kind"] != json!(["lib"]) && !binary {
+            continue;
+        }
+        let krate = target["name"].as_str().ok_or("missing target name")?;
+        let source = canonical(target, name)?;
+        let required: Vec<String> = target["required-features"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|feature| feature.as_str().map(str::to_owned))
+            .collect::<Option<_>>()
+            .ok_or("a required feature isn't a string")?;
+        if binary && !required.iter().all(|feature| enabled.contains(feature)) {
+            skipped.push((krate.to_owned(), source, required));
+        } else {
+            built.push((krate.replace('-', "_"), source));
         }
     }
-    Ok(crates)
+    Ok((built, skipped))
+}
+
+/// The features that `default` names, directly or through the features it names in turn. The
+/// walk follows feature names only and skips dependency entries (`dep:name`, `name/feature` and
+/// `name?/feature`), so a feature that only such an entry turns on doesn't count.
+fn default_features(package: &Value) -> BTreeSet<String> {
+    let features = &package["features"];
+    let mut enabled = BTreeSet::new();
+    let mut pending = vec!["default".to_owned()];
+    while let Some(feature) = pending.pop() {
+        let Some(implied) = features[feature.as_str()].as_array() else {
+            continue;
+        };
+        if enabled.insert(feature) {
+            pending.extend(
+                implied
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|next| !next.contains(':') && !next.contains('/'))
+                    .map(str::to_owned),
+            );
+        }
+    }
+    enabled
 }
 
 /// The canonical root source file of a Cargo target.
