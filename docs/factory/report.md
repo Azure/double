@@ -46,7 +46,7 @@ The means include retries, repair loops, the step in progress, and any time the 
 
 ## Which folders count
 
-Only the real dispatch tree counts: `runs/RUN/dispatch/STEP/ATTEMPT`, where `ATTEMPT` is a number. Nothing else in a run's folder is read for credits or attempts. A copy of the run made before a restore, such as `state-before-restore-*`, a rehearsal, or operator evidence has its own `dispatch` folders deeper in the run folder, and those never count. Symbolic links are not followed.
+Only the real dispatch tree counts: `runs/RUN/dispatch/STEP/ATTEMPT`, where `ATTEMPT` is a number. Nothing else in a run's folder is read for credits or attempts. A copy of the run made before a restore, such as `state-before-restore-*`, a rehearsal, or operator evidence has its own `dispatch` folders deeper in the run folder, and those never count. Symbolic links in `runs` are not followed. A linked `dispatch`, `STEP`, or `ATTEMPT` folder counts no attempts, credits, or start times. A linked `usage.json` counts no credits or start time, and a linked `guard-ledger.jsonl` counts no times. A linked run folder is not listed or counted in the footer.
 
 A folder under `runs` is a run when its name is a valid run ID and it has a `record` folder. Other folders, such as one that holds only notes, are not listed; the footer counts them.
 
