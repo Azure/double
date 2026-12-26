@@ -186,6 +186,48 @@ fn a_test_program_gets_only_the_addresses_and_key_of_its_account() {
 }
 
 #[test]
+fn a_service_bus_program_gets_only_the_connection_string_of_its_namespace() {
+    let connection = "Endpoint=sb://bus.example/;SharedAccessKeyName=name;SharedAccessKey=key";
+    let mut commands = Vec::new();
+    let mut az = |args: &[&str]| {
+        let command = args.join(" ");
+        let answer = match command.as_str() {
+            show if show.starts_with("provider show --namespace Microsoft.ServiceBus ") => {
+                "Registered"
+            }
+            exists if exists.starts_with("group exists ") => "false",
+            list if list.starts_with("servicebus namespace authorization-rule keys list ") => {
+                connection
+            }
+            _ => "",
+        };
+        commands.push(command);
+        Ok(answer.to_owned())
+    };
+    let names = Names::new(0xab, 0xcd, 0xef);
+    let settings = with_fixture(&mut az, &names, "Test", Fixture::ServiceBus, |settings| {
+        Ok(settings.to_vec())
+    })
+    .expect("a run");
+    assert_eq!(
+        settings,
+        [("SERVICE_BUS_AZURE_CONNECTION", connection.to_owned())]
+    );
+    let [_, _, _, create, list, delete] = commands.as_slice() else {
+        panic!("six commands, not {commands:?}");
+    };
+    assert_eq!(
+        create,
+        &format!(
+            "servicebus namespace create --name double00000000000000ab --resource-group {GROUP} \
+             --location eastus --sku Standard --output none --subscription Test"
+        )
+    );
+    assert!(list.contains(" --namespace-name double00000000000000ab "));
+    assert!(delete.starts_with(&format!("group delete --name {GROUP} ")));
+}
+
+#[test]
 fn each_program_starts_with_its_own_runtime() {
     for (program, start) in [
         (
@@ -235,7 +277,10 @@ fn a_suites_programs_share_one_report() {
         ["dotnet-client", "python-client"]
     );
     let required = ["dotnet-case", "python-case"].map(str::to_owned);
-    assert_eq!(problems(&required, &joined.cases), Vec::<String>::new());
+    assert_eq!(
+        problems(&required, None, &joined.cases),
+        Vec::<String>::new()
+    );
     assert!(Results::join([]).is_none());
 }
 
@@ -295,6 +340,7 @@ const SHOW: &str = "account show --query tenantId --output tsv --subscription Te
 #[test]
 fn another_tenant_creates_nothing() {
     for fixture in [
+        Fixture::ServiceBus,
         Fixture::QueueAccount,
         Fixture::BlobAndQueue,
         Fixture::BlobAccount,
@@ -584,7 +630,7 @@ fn case(id: &str, outcome: &str) -> Case {
     Case {
         id: id.to_owned(),
         outcome: outcome.to_owned(),
-        detail: String::new(),
+        detail: "A detail.".to_owned(),
         tests: Vec::new(),
         responses: Vec::new(),
     }
@@ -599,7 +645,7 @@ fn only_passed_and_skipped_cases_confirm_a_suite() {
             .iter()
             .map(|(id, outcome)| case(id, outcome))
             .collect();
-        problems(&needed, &cases)
+        problems(&needed, None, &cases)
     };
     assert_eq!(found(&[("one", "passed"), ("two", "passed")]), NONE);
     assert_eq!(found(&[("one", "passed"), ("two", "skipped")]), NONE);
@@ -645,4 +691,63 @@ fn the_test_program_gets_its_settings_outside_its_arguments_and_a_time_limit() {
             .get_envs()
             .any(|entry| entry == (OsStr::new("KEY"), Some(OsStr::new("secret"))))
     );
+}
+
+#[test]
+fn a_skipped_case_needs_a_reason() {
+    let mut skipped = case("two", "skipped");
+    skipped.detail.clear();
+    assert_eq!(
+        problems(&[], None, &[case("one", "passed"), skipped]),
+        ["two was skipped without a reason."]
+    );
+}
+
+/// A run against Azure skips `entity-recreate-old-links`, because Azure's rule for old links is
+/// unresolved, and still runs `queue-recreate`. The driver's own table names the same cases,
+/// and its `--check-skips` checks that its dispatch follows the table.
+#[test]
+fn the_service_bus_driver_skips_only_the_listed_cases_on_azure() {
+    let client = super::super::SUITES
+        .iter()
+        .find(|suite| suite.name == "service-bus")
+        .and_then(|suite| suite.azure.as_ref());
+    let skips = client.and_then(|client| client.skips).expect("the list");
+    let cases = |odd: &str| -> Vec<_> {
+        let ids = skips.iter().copied().chain(["queue-recreate"]);
+        ids.chain(["lock-expiry"])
+            .map(|id| {
+                case(
+                    id,
+                    if skips.contains(&id) == (id != odd) {
+                        "skipped"
+                    } else {
+                        "passed"
+                    },
+                )
+            })
+            .collect()
+    };
+    let found = |odd: &str| problems(&[], Some(skips), &cases(odd));
+    assert_eq!(found(""), Vec::<String>::new());
+    assert_eq!(
+        found("queue-recreate"),
+        ["queue-recreate was skipped, unlike the suite's list."]
+    );
+    assert_eq!(
+        found("entity-recreate-old-links"),
+        ["entity-recreate-old-links wasn't skipped, unlike the suite's list."]
+    );
+
+    let driver = include_str!("../../../../tests/acceptance/service-bus/Program.cs");
+    let (_, table) = driver
+        .split_once("var skippedOnAzure =")
+        .expect("the table");
+    let (table, _) = table.split_once("\n};").expect("the end of the table");
+    let named: Vec<_> = table
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("[\"")?.split_once("\"]"))
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(named, skips);
 }

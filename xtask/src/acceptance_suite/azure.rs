@@ -34,8 +34,8 @@ const CLI_OPT_OUTS: [(&str, &str); 2] = [
 ];
 const REGION: &str = "eastus";
 /// How many seconds the test program may run, so a program that hangs doesn't keep the resource
-/// group. It waits up to 5 minutes for a storage account or 10 minutes for a vault or directory, and
-/// up to 2 minutes for each deadline.
+/// group. It waits up to 5 minutes for a storage account or a Service Bus namespace or 10 minutes
+/// for a vault or directory, and up to 2 minutes for each deadline.
 const TIME_LIMIT: &str = "1800";
 
 /// The tag that marks everything a run creates with that run. Azure reserves tag names that start
@@ -59,6 +59,8 @@ pub(super) struct Client {
     /// Each program reports its own cases, and together they report every case the suite requires.
     pub(super) programs: &'static [Program],
     pub(super) fixture: Fixture,
+    /// The cases the programs skip on Azure, for a suite that checks that they skip no other case.
+    pub(super) skips: Option<&'static [&'static str]>,
 }
 
 /// How a test program is built and started. It runs in the image that the suite's Containerfile
@@ -164,6 +166,8 @@ pub(super) enum Fixture {
     /// A virtual machine with managed identities, which the programs run on, and a key vault that
     /// one of the identities can use.
     Machine,
+    /// A Service Bus namespace that exists, with its connection string.
+    ServiceBus,
 }
 
 impl Fixture {
@@ -179,6 +183,7 @@ impl Fixture {
                 "Microsoft.ManagedIdentity",
                 "Microsoft.Network",
             ],
+            Self::ServiceBus => &["Microsoft.ServiceBus"],
         }
     }
 }
@@ -199,8 +204,9 @@ struct Names {
 }
 
 impl Names {
-    /// Storage account and key vault names are unique across Azure. An account's name has 3 to 24
-    /// lowercase letters and digits, and a vault's name can also be that.
+    /// Storage account, key vault, and Service Bus namespace names are unique across Azure. An
+    /// account's name has 3 to 24 lowercase letters and digits. A vault's name can also be that, and
+    /// so can a namespace's name when it starts with a letter and has at least 6 characters.
     fn new(random: u64, run: u64, password: u64) -> Self {
         Self {
             group: format!("azure-double-acceptance-{random:016x}"),
@@ -240,7 +246,8 @@ struct Case {
     responses: Vec<String>,
 }
 
-/// What a run leaves behind. It holds no subscription, tenant, account, vault, key, or secret.
+/// What a run leaves behind. It holds no subscription, tenant, account, vault, namespace, key, or
+/// secret.
 #[derive(Serialize)]
 struct Report<'a> {
     suite: &'a str,
@@ -256,7 +263,8 @@ struct Report<'a> {
 }
 
 /// Runs the suite's test program against new resources in `subscription`. Succeeds when every case
-/// the suite requires passed or was skipped with a reason, and everything it created is deleted.
+/// the suite requires passed or was skipped with a reason, only the cases that `client.skips` names
+/// were skipped, and everything it created is deleted.
 pub(super) fn run(
     root: &Path,
     work: &Path,
@@ -309,7 +317,7 @@ pub(super) fn run(
             cases: &results.cases,
         })?;
         fs::write(report, text + "\n")?;
-        let problems = problems(&required, &results.cases);
+        let problems = problems(&required, client.skips, &results.cases);
         let mut out = io::stdout().lock();
         for case in &results.cases {
             writeln!(out, "{} {}: {}", case.outcome, case.id, case.detail)?;
@@ -398,9 +406,23 @@ fn required(suite: &str) -> Result<Vec<String>, Box<dyn Error>> {
 }
 
 /// Why the results don't confirm the suite: a required case that is missing, or neither passed
-/// nor was skipped, and results in which no case passed.
-fn problems(required: &[String], cases: &[Case]) -> Vec<String> {
+/// nor was skipped, a case that was skipped without a reason, skipped cases other than `skips`, and
+/// results in which no case passed.
+fn problems(required: &[String], skips: Option<&[&str]>, cases: &[Case]) -> Vec<String> {
     let mut problems = Vec::new();
+    for case in cases {
+        let skipped = case.outcome == "skipped";
+        if skipped && case.detail.is_empty() {
+            problems.push(format!("{} was skipped without a reason.", case.id));
+        }
+        if skips.is_some_and(|skips| skips.contains(&case.id.as_str()) != skipped) {
+            let was = if skipped { "was" } else { "wasn't" };
+            problems.push(format!(
+                "{} {was} skipped, unlike the suite's list.",
+                case.id
+            ));
+        }
+    }
     for id in required {
         match cases.iter().find(|case| case.id == *id) {
             None => problems.push(format!("The results have no case {id}.")),
@@ -695,6 +717,10 @@ fn create(
         Fixture::Vault => vault::create(az, names, &mut made.objects, &mut made.vault),
         Fixture::Directory => directory::prepare(az, names, &mut made.objects),
         Fixture::Machine => machine::create(az, names, &mut made.objects, &mut made.vault),
+        Fixture::ServiceBus => {
+            let connection = create_namespace(az, names)?;
+            Ok(vec![("SERVICE_BUS_AZURE_CONNECTION", connection)])
+        }
     }
 }
 
@@ -741,6 +767,47 @@ fn create_account(
         "tsv",
     ])?;
     Ok((answer, key))
+}
+
+/// Creates a Service Bus namespace, and returns the connection string of the authorization rule
+/// that Azure creates with it. The Standard tier is the one that the suite creates in Azure Double.
+fn create_namespace(
+    az: &mut impl FnMut(&[&str]) -> Result<String, String>,
+    names: &Names,
+) -> Result<String, Box<dyn Error>> {
+    let Names { group, account, .. } = names;
+    az(&[
+        "servicebus",
+        "namespace",
+        "create",
+        "--name",
+        account,
+        "--resource-group",
+        group,
+        "--location",
+        REGION,
+        "--sku",
+        "Standard",
+        "--output",
+        "none",
+    ])?;
+    Ok(az(&[
+        "servicebus",
+        "namespace",
+        "authorization-rule",
+        "keys",
+        "list",
+        "--namespace-name",
+        account,
+        "--resource-group",
+        group,
+        "--name",
+        "RootManageSharedAccessKey",
+        "--query",
+        "primaryConnectionString",
+        "--output",
+        "tsv",
+    ])?)
 }
 
 /// Deletes the group, if the run asked for one, and waits until it is gone. When creating it failed,

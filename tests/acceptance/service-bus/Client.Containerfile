@@ -11,6 +11,7 @@ COPY tests/acceptance/service-bus/ServiceBusAcceptance.csproj tests/acceptance/s
 RUN dotnet restore --locked-mode
 COPY tests/acceptance/service-bus/Program.cs ./
 RUN dotnet publish --no-restore -c Release -o /acceptance
+RUN dotnet /acceptance/ServiceBusAcceptance.dll --check-skips
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1

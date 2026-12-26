@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -8,6 +9,7 @@ using Azure.Core;
 using Azure.Core.Pipeline;
 using Azure.Identity;
 using Azure.Messaging.ServiceBus;
+using Azure.Messaging.ServiceBus.Administration;
 using Azure.ResourceManager;
 using Azure.ResourceManager.Resources;
 using Azure.ResourceManager.ServiceBus;
@@ -40,11 +42,61 @@ var tests = new Dictionary<string, Func<Task>>
     ["send-missing-queue"] = test_send_missing_queue,
     ["wrong-key-refused"] = test_wrong_key_refused,
 };
+// The cases an Azure run skips, each with its reason. Every other case must get the same answer from Azure.
+const string callsResourceManager =
+    "The case calls Resource Manager, and the Azure run gives the driver only the connection string of a temporary namespace.";
+var skippedOnAzure = new Dictionary<string, string>
+{
+    ["provision-resource-group"] = callsResourceManager,
+    ["namespace-create-long-running"] = callsResourceManager,
+    ["authorization-rule-list-keys"] = callsResourceManager,
+    ["queue-create"] = callsResourceManager,
+    ["queue-read-list-delete"] = callsResourceManager,
+    ["entity-recreate-old-links"] =
+        "Azure's rule is unresolved: in one run, the old links of a queue served a queue that was created again at once.",
+};
 if (args is ["--results", var results])
+{
+    var started = Fixture.AzureConnection == null ? (DateTimeOffset?)null : await Fixture.WaitForNamespace();
+    var cases = await RunCases(tests, skippedOnAzure, onAzure: started != null);
+    object report = started == null
+        ? new { cases }
+        : new
+        {
+            started,
+            versions = new[] { "Azure.Messaging.ServiceBus" }.ToDictionary(name => name, Version),
+            cases,
+        };
+    File.WriteAllText(results, JsonSerializer.Serialize(report));
+    return 0;
+}
+// An unhandled exception leaves the process running in the driver image, so a failing test reports
+// its exception and exits with status 1.
+try
+{
+    if (args is ["--check-skips"]) await CheckSkips(tests.Keys, skippedOnAzure);
+    else await tests.Single(test => TestName(test.Key) == args.Single()).Value();
+}
+catch (Exception error)
+{
+    Console.Error.WriteLine(error);
+    return 1;
+}
+return 0;
+
+// Runs every case, or on Azure every case that isn't in the skips, and returns the results.
+static async Task<List<object>> RunCases(
+    Dictionary<string, Func<Task>> tests, Dictionary<string, string> skips, bool onAzure)
 {
     var cases = new List<object>();
     foreach (var test in tests)
     {
+        Calls.Seen.Clear();
+        if (onAzure && skips.TryGetValue(test.Key, out var reason))
+        {
+            cases.Add(Result(test.Key, "skipped", reason));
+            continue;
+        }
         try
         {
             await test.Value();
@@ -67,25 +119,43 @@ if (args is ["--results", var results])
             cases.Add(Result(test.Key, "failed", error.GetType().Name));
         }
     }
-    File.WriteAllText(results, JsonSerializer.Serialize(new { cases }));
-    return 0;
+    return cases;
 }
-// An unhandled exception leaves the process running in the driver image, so a failing test reports
-// its exception and exits with status 1.
-try
+
+// Checks, without a network, which cases RunCases runs. A stand-in that notes its call replaces each case.
+static async Task CheckSkips(IEnumerable<string> ids, Dictionary<string, string> skips)
 {
-    await tests.Single(test => TestName(test.Key) == args.Single()).Value();
+    var ran = new List<string>();
+    var standIns = ids.ToDictionary(id => id, id => (Func<Task>)(() =>
+    {
+        ran.Add(id);
+        return Task.CompletedTask;
+    }));
+
+    await RunCases(standIns, skips, onAzure: false);
+    Check(ran.SequenceEqual(standIns.Keys), $"A local run ran only {string.Join(", ", ran)}.");
+
+    ran.Clear();
+    var results = JsonSerializer.SerializeToNode(await RunCases(standIns, skips, onAzure: true))!.AsArray();
+    Check(ran.SequenceEqual(standIns.Keys.Except(skips.Keys)), $"An Azure run ran {string.Join(", ", ran)}.");
+    Check(ran.Contains("queue-recreate"), "An Azure run left out queue-recreate.");
+    Check(!ran.Contains("entity-recreate-old-links"), "An Azure run ran entity-recreate-old-links.");
+    foreach (var (id, reason) in skips)
+    {
+        var result = results.Single(result => (string?)result!["id"] == id)!;
+        Check((string?)result["outcome"] == "skipped" && (string?)result["detail"] == reason && reason != "",
+            $"An Azure run reported {result.ToJsonString()}.");
+    }
 }
-catch (Exception error)
-{
-    Console.Error.WriteLine(error);
-    return 1;
-}
-return 0;
 
 static string TestName(string id) => "test_" + id.Replace('-', '_');
-static object Result(string id, string outcome, string detail) =>
-    new { id, outcome, detail, tests = new[] { $"tests/acceptance/service-bus/Program.cs::{TestName(id)}" } };
+static object Result(string id, string outcome, string detail)
+{
+    var tests = new[] { $"tests/acceptance/service-bus/Program.cs::{TestName(id)}" };
+    return Fixture.AzureConnection == null
+        ? new { id, outcome, detail, tests }
+        : new { id, outcome, detail, tests, responses = Calls.Seen.ToArray() };
+}
 
 static string Version(string assembly) =>
     Assembly.Load(assembly).GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
@@ -235,9 +305,9 @@ static async Task test_send_receive_peek_lock()
     await using var sender = client.CreateSender(queue);
     var message = new ServiceBusMessage(BinaryData.FromString("hello")) { MessageId = "message-1" };
     message.ApplicationProperties["kind"] = "work";
-    await sender.SendMessageAsync(message);
+    await Calls.Record("send", sender.SendMessageAsync(message));
     await using var receiver = client.CreateReceiver(queue, Fixture.PeekLock());
-    var received = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10));
+    var received = await Calls.Record("receive", receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10)));
     Check(received != null, "The receive returned no message.");
     Check(received!.Body.ToString() == "hello", $"The body is {received.Body}.");
     Check(received.MessageId == "message-1", $"The message ID is {received.MessageId}.");
@@ -254,12 +324,12 @@ static async Task test_complete_message()
     var queue = await Fixture.Queue(TimeSpan.FromSeconds(30));
     var client = await Fixture.Client();
     var sender = client.CreateSender(queue);
-    await sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("hello")) { MessageId = "message-1" });
+    await Calls.Record("send", sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("hello")) { MessageId = "message-1" }));
     var receiver = client.CreateReceiver(queue, Fixture.PeekLock());
-    var received = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10));
+    var received = await Calls.Record("receive", receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10)));
     Check(received != null, "The first receive returned no message.");
-    await receiver.CompleteMessageAsync(received!);
-    var later = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(2));
+    await Calls.Record("complete", receiver.CompleteMessageAsync(received!));
+    var later = await Calls.Record("receive", receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(2)));
     Check(later == null, $"A later receive returned the message {later?.MessageId}.");
     await receiver.DisposeAsync();
     await sender.DisposeAsync();
@@ -271,13 +341,13 @@ static async Task test_lock_exclusive()
     var queue = await Fixture.Queue(TimeSpan.FromSeconds(30));
     await using var first = await Fixture.Client();
     await using var sender = first.CreateSender(queue);
-    await sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("hello")) { MessageId = "message-1" });
+    await Calls.Record("send", sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("hello")) { MessageId = "message-1" }));
     await using var holder = first.CreateReceiver(queue, Fixture.PeekLock());
-    var held = await holder.ReceiveMessageAsync(TimeSpan.FromSeconds(10));
+    var held = await Calls.Record("receive", holder.ReceiveMessageAsync(TimeSpan.FromSeconds(10)));
     Check(held != null, "The first receive returned no message.");
     await using var second = await Fixture.Client();
     await using var other = second.CreateReceiver(queue, Fixture.PeekLock());
-    var taken = await other.ReceiveMessageAsync(TimeSpan.FromSeconds(2));
+    var taken = await Calls.Record("receive", other.ReceiveMessageAsync(TimeSpan.FromSeconds(2)));
     Check(taken == null, $"A second receiver got the locked message {taken?.MessageId}.");
 }
 
@@ -286,23 +356,23 @@ static async Task test_lock_expiry()
     var queue = await Fixture.Queue(TimeSpan.FromSeconds(5));
     await using var client = await Fixture.Client();
     await using var sender = client.CreateSender(queue);
-    await sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("hello")) { MessageId = "message-2" });
+    await Calls.Record("send", sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("hello")) { MessageId = "message-2" }));
     await using var receiver = client.CreateReceiver(queue, Fixture.PeekLock());
-    var first = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10));
+    var first = await Calls.Record("receive", receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10)));
     Check(first != null, "The first receive returned no message.");
     Check(first!.DeliveryCount == 1, $"The first delivery count is {first.DeliveryCount}.");
     var wait = first.LockedUntil - DateTimeOffset.UtcNow + TimeSpan.FromSeconds(1);
     if (wait > TimeSpan.Zero) await Task.Delay(wait);
     try
     {
-        await receiver.CompleteMessageAsync(first);
+        await Calls.Record("complete", receiver.CompleteMessageAsync(first));
         throw new ScenarioFailure("CompleteMessageAsync succeeded after the lock expired.");
     }
     catch (ServiceBusException error)
     {
         Check(error.Reason == ServiceBusFailureReason.MessageLockLost, $"The complete failed with reason {error.Reason}.");
     }
-    var again = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10));
+    var again = await Calls.Record("receive", receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10)));
     Check(again != null, "The next receive returned no message.");
     Check(again!.MessageId == "message-2", $"The next message ID is {again.MessageId}.");
     Check(again.SequenceNumber == first.SequenceNumber, $"The next sequence number is {again.SequenceNumber}.");
@@ -317,27 +387,27 @@ static async Task test_queue_recreate()
     await using (var sender = client.CreateSender(queue))
     await using (var receiver = client.CreateReceiver(queue, Fixture.PeekLock()))
     {
-        await sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("old")) { MessageId = "message-1" });
-        var received = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10));
+        await Calls.Record("send", sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("old")) { MessageId = "message-1" }));
+        var received = await Calls.Record("receive", receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10)));
         Check(received?.MessageId == "message-1", $"The first receive returned the message {received?.MessageId}.");
-        await receiver.CompleteMessageAsync(received!);
+        await Calls.Record("complete", receiver.CompleteMessageAsync(received!));
         await Fixture.DeleteQueue(queue);
         await Task.Delay(TimeSpan.FromSeconds(1));
         // The client attaches a new link for a call after its link ended, so both calls end before a
         // queue of the same name exists again.
-        await QueueNotFound("receive after the delete", receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(5)));
+        await QueueNotFound("receive after the delete", Calls.Record("receive", receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(5))));
         await QueueNotFound("send after the delete",
-            sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("lost")) { MessageId = "message-2" }));
+            Calls.Record("send", sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("lost")) { MessageId = "message-2" })));
     }
     await Fixture.CreateQueue(queue, TimeSpan.FromSeconds(30));
     await using var next = await Fixture.Client();
     await using var nextSender = next.CreateSender(queue);
-    await nextSender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("new")) { MessageId = "message-3" });
+    await Calls.Record("send", nextSender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("new")) { MessageId = "message-3" }));
     await using var nextReceiver = next.CreateReceiver(queue, Fixture.PeekLock());
-    var only = await nextReceiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10));
+    var only = await Calls.Record("receive", nextReceiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10)));
     Check(only?.MessageId == "message-3", $"The new queue returned the message {only?.MessageId}.");
-    await nextReceiver.CompleteMessageAsync(only!);
-    var later = await nextReceiver.ReceiveMessageAsync(TimeSpan.FromSeconds(2));
+    await Calls.Record("complete", nextReceiver.CompleteMessageAsync(only!));
+    var later = await Calls.Record("receive", nextReceiver.ReceiveMessageAsync(TimeSpan.FromSeconds(2)));
     Check(later == null, $"The new queue also returned the message {later?.MessageId}.");
 }
 
@@ -403,20 +473,18 @@ static async Task QueueNotFound(string call, Task task)
 
 static async Task test_send_missing_queue()
 {
-    var space = await Fixture.Namespace();
     await using var client = await Fixture.Client();
     await using var sender = client.CreateSender("missing-queue");
     try
     {
-        await sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("hello")));
+        await Calls.Record("send", sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("hello"))));
         throw new ScenarioFailure("SendMessageAsync to a missing queue succeeded.");
     }
     catch (ServiceBusException error)
     {
         Check(error.Reason == ServiceBusFailureReason.MessagingEntityNotFound, $"The send failed with reason {error.Reason}.");
     }
-    await foreach (var queue in space.GetServiceBusQueues().GetAllAsync())
-        Check(queue.Data.Name != "missing-queue", "A queue named missing-queue appeared.");
+    Check(!(await Fixture.QueueNames()).Contains("missing-queue"), "A queue named missing-queue appeared.");
 }
 
 static async Task test_wrong_key_refused()
@@ -430,7 +498,7 @@ static async Task test_wrong_key_refused()
     {
         try
         {
-            await sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("hello")) { MessageId = "message-3" });
+            await Calls.Record("send", sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("hello")) { MessageId = "message-3" }));
             throw new ScenarioFailure("SendMessageAsync with the wrong key succeeded.");
         }
         catch (UnauthorizedAccessException)
@@ -439,7 +507,7 @@ static async Task test_wrong_key_refused()
     }
     await using var client = await Fixture.Client();
     await using var receiver = client.CreateReceiver(queue, Fixture.PeekLock());
-    var received = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(2));
+    var received = await Calls.Record("receive", receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(2)));
     Check(received == null, $"The refused message {received?.MessageId} was stored.");
 }
 
@@ -447,9 +515,14 @@ static async Task test_wrong_key_refused()
 // the product starts: its tenant, application, client secret, and subscription are generated here.
 sealed record SyntheticTenant(string Id, string Application, string Secret, string Subscription);
 
-// The test's tenant, resource group, namespace, and connection string, created once.
+// The test's tenant, resource group, namespace, and connection string, created once. In a run against
+// Azure the namespace already exists, and the service's own administration client creates the queues,
+// because the driver gets no Azure sign-in.
 static class Fixture
 {
+    // The connection string of the temporary Azure namespace that an Azure run tests, or null in a run
+    // against Azure Double.
+    public static readonly string? AzureConnection = Environment.GetEnvironmentVariable("SERVICE_BUS_AZURE_CONNECTION");
     public static readonly AzureLocation Location = AzureLocation.WestUS;
     static readonly string Portal = Environment.GetEnvironmentVariable("SERVICE_BUS_PORTAL") ?? "http://127.0.0.1:7400/";
     static readonly string Arm = Environment.GetEnvironmentVariable("SERVICE_BUS_RESOURCE_MANAGER") ?? "https://localhost:7401/";
@@ -536,7 +609,34 @@ static class Fixture
         (await (await Group()).GetServiceBusNamespaces().CreateOrUpdateAsync(WaitUntil.Completed, Fixture.Unique("sbacceptance"),
             new ServiceBusNamespaceData(Location) { Sku = new ServiceBusSku(ServiceBusSkuName.Standard) })).Value;
 
-    public static Task<string> ConnectionString() => connection ??= ReadConnectionString();
+    static ServiceBusAdministrationClient Administration() => new(AzureConnection);
+
+    // A new namespace's host name and key take a while to work everywhere. Returns Azure's time of the first answer.
+    public static async Task<DateTimeOffset> WaitForNamespace()
+    {
+        if (!ServiceBusConnectionStringProperties.Parse(AzureConnection).FullyQualifiedNamespace
+                .EndsWith(".servicebus.windows.net", StringComparison.Ordinal))
+            throw new ScenarioFailure("Use the connection string of an Azure Service Bus namespace.");
+        var waited = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                var answer = await Administration().GetNamespacePropertiesAsync();
+                return answer.GetRawResponse().Headers.Date
+                    ?? throw new ScenarioFailure("Azure's response has no Date header.");
+            }
+            catch (Exception error) when (error is ServiceBusException or RequestFailedException or UnauthorizedAccessException &&
+                waited.Elapsed < TimeSpan.FromMinutes(5))
+            {
+                Console.Error.WriteLine($"Waiting for the new namespace: {error.GetType().Name}");
+                await Task.Delay(TimeSpan.FromSeconds(5));
+            }
+        }
+    }
+
+    public static Task<string> ConnectionString() =>
+        connection ??= AzureConnection is { } azure ? Task.FromResult(azure) : ReadConnectionString();
 
     static async Task<string> ReadConnectionString()
     {
@@ -552,22 +652,86 @@ static class Fixture
         return name;
     }
 
-    public static async Task CreateQueue(string name, TimeSpan lockDuration) =>
-        await (await Namespace()).GetServiceBusQueues().CreateOrUpdateAsync(WaitUntil.Completed, name,
-            new ServiceBusQueueData { LockDuration = lockDuration, MaxDeliveryCount = 10 });
-
-    public static async Task DeleteQueue(string name) =>
-        await (await (await Namespace()).GetServiceBusQueueAsync(name)).Value.DeleteAsync(WaitUntil.Completed);
-
-    public static ServiceBusClientOptions ClientOptions() => new()
+    public static async Task CreateQueue(string name, TimeSpan lockDuration)
     {
-        CustomEndpointAddress = new Uri(Listener),
-        RetryOptions = new ServiceBusRetryOptions { MaxRetries = 0, TryTimeout = TimeSpan.FromSeconds(30) },
-    };
+        if (AzureConnection != null)
+            await Administration().CreateQueueAsync(
+                new CreateQueueOptions(name) { LockDuration = lockDuration, MaxDeliveryCount = 10 });
+        else
+            await (await Namespace()).GetServiceBusQueues().CreateOrUpdateAsync(WaitUntil.Completed, name,
+                new ServiceBusQueueData { LockDuration = lockDuration, MaxDeliveryCount = 10 });
+    }
+
+    public static async Task DeleteQueue(string name)
+    {
+        if (AzureConnection != null)
+            await Administration().DeleteQueueAsync(name);
+        else
+            await (await (await Namespace()).GetServiceBusQueueAsync(name)).Value.DeleteAsync(WaitUntil.Completed);
+    }
+
+    public static async Task<List<string>> QueueNames()
+    {
+        var names = new List<string>();
+        if (AzureConnection != null)
+            await foreach (var queue in Administration().GetQueuesAsync()) names.Add(queue.Name);
+        else
+            await foreach (var queue in (await Namespace()).GetServiceBusQueues().GetAllAsync()) names.Add(queue.Data.Name);
+        return names;
+    }
+
+    public static ServiceBusClientOptions ClientOptions()
+    {
+        var options = new ServiceBusClientOptions
+        {
+            RetryOptions = new ServiceBusRetryOptions { MaxRetries = 0, TryTimeout = TimeSpan.FromSeconds(30) },
+        };
+        if (AzureConnection == null) options.CustomEndpointAddress = new Uri(Listener);
+        return options;
+    }
 
     public static async Task<ServiceBusClient> Client() => new(await ConnectionString(), ClientOptions());
 
     public static ServiceBusReceiverOptions PeekLock() => new() { ReceiveMode = ServiceBusReceiveMode.PeekLock, PrefetchCount = 0 };
+}
+
+// Records how each messaging call of the running case ended, and changes nothing.
+static class Calls
+{
+    public static readonly List<string> Seen = new();
+
+    public static async Task Record(string call, Task task)
+    {
+        try
+        {
+            await task;
+        }
+        catch (Exception error)
+        {
+            Refused(call, error);
+            throw;
+        }
+        Seen.Add($"{call} succeeded");
+    }
+
+    public static async Task<ServiceBusReceivedMessage?> Record(string call, Task<ServiceBusReceivedMessage?> task)
+    {
+        ServiceBusReceivedMessage? message;
+        try
+        {
+            message = await task;
+        }
+        catch (Exception error)
+        {
+            Refused(call, error);
+            throw;
+        }
+        Seen.Add(message == null ? $"{call} returned no message" : $"{call} returned a message, delivery count {message.DeliveryCount}");
+        return message;
+    }
+
+    static void Refused(string call, Exception error) =>
+        Seen.Add($"{call} failed with {error.GetType().Name}" + (error is ServiceBusException { Reason: var reason } ? $" {reason}" : ""));
 }
 
 // Keeps each Resource Manager response, so a case can check the status and headers of the
