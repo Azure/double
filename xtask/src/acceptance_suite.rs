@@ -33,6 +33,17 @@ const LOCATIONS: &str = "crates/azure-double-arm/src/public-locations.json";
 /// The variable in which the operator approves the tools image of a suite with addresses.
 const APPROVAL: &str = "ACCEPTANCE_TOOLS_IMAGE";
 
+/// The cases that the Service Bus driver skips on Azure, in the order of its own table, which gives
+/// the reasons.
+const SERVICE_BUS_SKIPS: [&str; 6] = [
+    "provision-resource-group",
+    "namespace-create-long-running",
+    "authorization-rule-list-keys",
+    "queue-create",
+    "queue-read-list-delete",
+    "entity-recreate-old-links",
+];
+
 /// What a suite's build context needs beyond the product and the suite's own files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Input {
@@ -96,6 +107,7 @@ const SUITES: &[Suite] = &[
                 assembly: "Graph.Acceptance.dll",
             }],
             fixture: azure::Fixture::Directory,
+            skips: None,
         }),
     },
     Suite {
@@ -112,6 +124,7 @@ const SUITES: &[Suite] = &[
                 script: "run_azure.py",
             }],
             fixture: azure::Fixture::Directory,
+            skips: None,
         }),
     },
     Suite {
@@ -131,6 +144,7 @@ const SUITES: &[Suite] = &[
                 },
             ],
             fixture: azure::Fixture::Vault,
+            skips: None,
         }),
     },
     Suite {
@@ -160,6 +174,7 @@ const SUITES: &[Suite] = &[
                 },
             ],
             fixture: azure::Fixture::Machine,
+            skips: None,
         }),
     },
     Suite {
@@ -171,7 +186,14 @@ const SUITES: &[Suite] = &[
             from_product: true,
         }],
         input: None,
-        azure: None,
+        azure: Some(azure::Client {
+            programs: &[azure::Program::Dotnet {
+                folder: ".",
+                assembly: "ServiceBusAcceptance.dll",
+            }],
+            fixture: azure::Fixture::ServiceBus,
+            skips: Some(&SERVICE_BUS_SKIPS),
+        }),
     },
     Suite {
         name: "storage",
@@ -188,6 +210,7 @@ const SUITES: &[Suite] = &[
                 assembly: "QueueAcceptance.dll",
             }],
             fixture: azure::Fixture::QueueAccount,
+            skips: None,
         }),
     },
     Suite {
@@ -202,6 +225,7 @@ const SUITES: &[Suite] = &[
         azure: Some(azure::Client {
             programs: &[azure::Program::Node("run.mjs")],
             fixture: azure::Fixture::BlobAndQueue,
+            skips: None,
         }),
     },
     Suite {
@@ -264,6 +288,7 @@ const SUITES: &[Suite] = &[
                 assembly: "BlobAcceptance.dll",
             }],
             fixture: azure::Fixture::BlobAccount,
+            skips: None,
         }),
     },
 ];

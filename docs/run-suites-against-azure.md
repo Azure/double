@@ -9,7 +9,7 @@ Run it yourself, with your own Azure sign-in. Continuous integration doesn't run
 You need:
 
 - A Microsoft Entra tenant for tests, never one that holds real people or groups. Every run requires its ID in `--test-tenant`, and creates nothing unless the subscription is in that tenant. The task can't check that the tenant really is for tests.
-- An Azure subscription in that tenant, in which you may create and delete resource groups and storage accounts. Azure can bill the subscription for what a run uses.
+- An Azure subscription in that tenant, in which you may create and delete resource groups and what the suite creates in them, which the table in [Run a suite](#run-a-suite) lists. Azure can bill the subscription for what a run uses.
 - For the `key-vault` suite, also the right to create and permanently delete key vaults, to assign roles in the subscription, and to create and permanently delete app registrations and service principals in the subscription's Microsoft Entra tenant.
 - For the `managed-identity` suite, also the right to create and delete virtual machines, virtual networks, and managed identities, to run commands on a virtual machine, to create and permanently delete key vaults, to assign roles in the subscription, and to read service principals in the subscription's Microsoft Entra tenant. The subscription needs a quota of two Dsv4-family vCPUs in East US.
 - For a Graph suite, which is `graph` or `graph/python`, instead the right to create and permanently delete users, groups, app registrations, and service principals in the subscription's Microsoft Entra tenant, and to [grant tenant-wide admin consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent) to an application permission of Microsoft Graph. While such a suite runs, one of its applications can read the tenant's whole directory, also the people and groups that aren't the run's.
@@ -33,7 +33,7 @@ Set up the subscription once:
    az account list --query "[?tenantId=='<tenant-id>'].{name:name, id:id}" --output table
    ```
 
-3. Check that the suite's resource provider is registered in the subscription. A Graph suite has none, so skip this step and the next one for it. Replace `<provider>` with `Microsoft.KeyVault` for the `key-vault` suite, or with `Microsoft.Storage` for a storage suite. The `managed-identity` suite has four, so do this step and the next one for each of `Microsoft.Compute`, `Microsoft.KeyVault`, `Microsoft.ManagedIdentity`, and `Microsoft.Network`. The command prints `Registered` when it is:
+3. Check that the suite's resource provider is registered in the subscription. A Graph suite has none, so skip this step and the next one for it. Replace `<provider>` with `Microsoft.KeyVault` for the `key-vault` suite, with `Microsoft.ServiceBus` for the `service-bus` suite, or with `Microsoft.Storage` for a storage suite. The `managed-identity` suite has four, so do this step and the next one for each of `Microsoft.Compute`, `Microsoft.KeyVault`, `Microsoft.ManagedIdentity`, and `Microsoft.Network`. The command prints `Registered` when it is:
 
    ```bash
    az provider show --namespace "<provider>" --query registrationState --output tsv --subscription "<subscription>"
@@ -63,6 +63,7 @@ Set up the subscription once:
    | `graph/python` | `msgraph-sdk` for Python | The same objects as `graph` |
    | `key-vault` | `Azure.Security.KeyVault.Secrets` for .NET and `azure-keyvault-secrets` for Python | A resource group with one key vault, and an app registration with a service principal |
    | `managed-identity` | `Azure.Identity` and `Azure.Security.KeyVault.Secrets` for .NET, and `azure-identity` for Python | A resource group with one virtual machine, its disk and network, a user-assigned managed identity, and one key vault |
+   | `service-bus` | `Azure.Messaging.ServiceBus` for .NET | A resource group with one Service Bus namespace |
    | `storage` | `Azure.Storage.Queues` for .NET | A resource group with one storage account |
    | `storage/blob` | `Azure.Storage.Blobs` for .NET | A resource group with one storage account |
    | `storage/javascript` | `@azure/storage-blob` and `@azure/storage-queue` for Node.js | A resource group with one storage account |
@@ -91,16 +92,16 @@ Each case has one of three outcomes:
 | `failed` | Azure gave another answer, or the case couldn't finish. The line gives the reason. |
 | `skipped` | The run against Azure leaves the case out, and the line gives the reason. It shows nothing about Azure's answer. |
 
-The task exits with status 0 when every case that the suite's `suite.toml` requires passed or was skipped, at least one case passed, and everything that the run created is deleted. Otherwise it exits with status 1.
+The task exits with status 0 when every case that the suite's `suite.toml` requires passed or was skipped with a reason, at least one case passed, and everything that the run created is deleted. Otherwise it exits with status 1. The task also lists the cases that the `service-bus` suite may skip, and exits with status 1 when the driver skips another case or runs one of those.
 
 The report is `target/acceptance-suite/<suite>/azure-report.json`, with a `/` in the suite's name written as `-`. The next `--azure` run of the same suite deletes it at the start, and writes a new one only if every test program of the suite finishes. Copy a report that you want to keep. The report holds:
 
 - the commit, and whether tracked files had uncommitted changes
 - the region, if the run had a resource group
 - the date from one of Azure's answers before the first case, and the client versions
-- each case's outcome, with the status and error code of each response to the case's own calls (the Python cases of the `managed-identity` suite have only the status)
+- each case's outcome, with the status and error code of each response to the case's own calls (the Python cases of the `managed-identity` suite have only the status), or for the `service-bus` suite how each send, receive, and complete ended, with the client's failure reason
 
-It leaves out the requests that wait for the account, vault, or directory objects, empty the vault between tests, wait for Azure to purge a secret, or read Azure's clock. For the .NET Key Vault cases, it also leaves out Azure's refusals to set or restore a secret whose name was just purged. It doesn't hold the subscription, the tenant, the name of the account or vault, or the key or secret.
+It leaves out the requests that wait for the account, vault, namespace, or directory objects, create the queues of the `service-bus` suite, empty the vault between tests, wait for Azure to purge a secret, or read Azure's clock. For the .NET Key Vault cases, it also leaves out Azure's refusals to set or restore a secret whose name was just purged. It doesn't hold the subscription, the tenant, the name of the account, vault, or namespace, or the key or secret.
 
 When a case fails, first find out which side is wrong. Azure's answer can show that the expected answer is wrong, and then Azure Double can have the same error.
 
@@ -134,11 +135,13 @@ For the `key-vault` suite, the group holds a key vault instead of a storage acco
 
 For the `managed-identity` suite, the group holds a Linux virtual machine, because only a program inside Azure can reach the endpoint that gives out a managed identity's tokens. The machine has a system-assigned and a user-assigned identity. It has no public IP address, so nothing on the internet can connect to it. The group also holds a key vault, and only the system-assigned identity gets a role on it, `Key Vault Secrets Officer`. The task deletes the vault permanently after it deletes the group. Azure deletes the identities' service principals with the identities.
 
+For the `service-bus` suite, the group holds a Service Bus namespace in the Standard tier instead of a storage account. The test program creates queues in it as the cases need them.
+
 For a Graph suite, the task creates objects whose names start with `azure-double-acceptance-` and 16 random hexadecimal digits. The two users are disabled, so nobody can sign in as them. The groups have at most one member each, a user or another group of the run. One application gets the Microsoft Graph permission `Directory.Read.All`, and the other gets no permission. The test program can't change the directory. Microsoft Entra ID keeps a deleted object for a time, so the task deletes each object, and then deletes it permanently. It deletes the applications first.
 
 A Graph run signs in only as applications. Some cases of the `graph` suite use a signed-in user's token on Azure Double, and on Azure they use the token of the application that can read the directory. A pass in such a case doesn't show what Azure answers to a signed-in user.
 
-The test program runs in a container, in the .NET SDK, Node.js, or Python image that the suite's Containerfile pins. It gets the account's addresses and key in environment variables, and no other credential. For the `key-vault` suite, it gets the vault's address, the tenant's ID, and the application's ID and secret instead. For a Graph suite, it gets the tenant's ID, the IDs and names of the run's objects, and the two applications' secrets. Your Azure CLI sign-in stays outside the container, so the program can use only the temporary account, vault, or applications. The task doesn't print or save a key or a secret. The `key-vault` suite has a .NET and a Python program, which run one after the other on the same vault and share one report.
+The test program runs in a container, in the .NET SDK, Node.js, or Python image that the suite's Containerfile pins. It gets the account's addresses and key in environment variables, and no other credential. For the `key-vault` suite, it gets the vault's address, the tenant's ID, and the application's ID and secret instead. For a Graph suite, it gets the tenant's ID, the IDs and names of the run's objects, and the two applications' secrets. For the `service-bus` suite, it gets the connection string of the namespace's `RootManageSharedAccessKey` rule. Your Azure CLI sign-in stays outside the container, so the program can use only the temporary account, vault, namespace, or applications. The task doesn't print or save a key or a secret. The `key-vault` suite has a .NET and a Python program, which run one after the other on the same vault and share one report.
 
 The programs of the `managed-identity` suite run on the virtual machine instead, one after the other, in the same pinned images. The task sends each program's source to the machine through Azure Resource Manager, and the machine downloads Podman, the image, and the packages from the internet. A program gets the tenant's ID, the vault's address, and the IDs of the two identities. It gets no secret, and the machine never gets your Azure CLI sign-in. The cases for App Service need an App Service app, so the run skips them. The .NET SDK on the virtual machine runs with its telemetry turned off.
 

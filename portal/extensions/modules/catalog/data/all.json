@@ -3250,7 +3250,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The scenario's validation is open (investigation defer-refusal): no source discovery read shows which frames DeferMessageAsync and ReceiveDeferredMessageAsync send or which AMQP error a refused defer carries and how the client surfaces it, and Azure supports defer, so no Azure source shows a refusal.",
+          "reason": "Azure Double doesn't implement deferral. Azure defers the message, and ReceiveDeferredMessageAsync returns it by its sequence number.",
           "source": null,
           "acceptance": {
             "result": "none",
@@ -3264,7 +3264,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The scenario's validation is open (investigation session-receiver-refusal): discovery records only that a session receiver adds a session filter to the attach source; no source shows what Azure returns for a session receiver on a queue without sessions, or which AMQP error a refusal carries and how the client surfaces it.",
+          "reason": "Azure Double doesn't implement sessions. On Azure, opening a session receiver on a queue that doesn't require sessions throws InvalidOperationException.",
           "source": null,
           "acceptance": {
             "result": "none",

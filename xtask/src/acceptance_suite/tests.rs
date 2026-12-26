@@ -192,6 +192,7 @@ const IDENTITY: Client = Client {
         },
     ],
     fixture: Fixture::Machine,
+    skips: None,
 };
 
 #[test]
@@ -202,6 +203,7 @@ fn arguments() {
             assembly: "QueueAcceptance.dll",
         }],
         fixture: Fixture::QueueAccount,
+        skips: None,
     };
     const BLOB: Client = Client {
         programs: &[Program::Dotnet {
@@ -209,10 +211,12 @@ fn arguments() {
             assembly: "BlobAcceptance.dll",
         }],
         fixture: Fixture::BlobAccount,
+        skips: None,
     };
     const JAVASCRIPT: Client = Client {
         programs: &[Program::Node("run.mjs")],
         fixture: Fixture::BlobAndQueue,
+        skips: None,
     };
     const DIRECTORY: Client = Client {
         programs: &[Program::Dotnet {
@@ -220,6 +224,7 @@ fn arguments() {
             assembly: "Graph.Acceptance.dll",
         }],
         fixture: Fixture::Directory,
+        skips: None,
     };
     const VAULT: Client = Client {
         programs: &[
@@ -233,6 +238,7 @@ fn arguments() {
             },
         ],
         fixture: Fixture::Vault,
+        skips: None,
     };
     const PYTHON: Client = Client {
         programs: &[Program::Python {
@@ -240,6 +246,7 @@ fn arguments() {
             script: "run_azure.py",
         }],
         fixture: Fixture::Directory,
+        skips: None,
     };
     let parse = |args: &[&str]| parse(args.iter().map(OsString::from));
     let options = parse(&["graph/python", "--executable", "bin"]).expect("valid");
