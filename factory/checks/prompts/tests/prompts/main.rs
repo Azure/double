@@ -30,6 +30,7 @@ mod engine;
 mod executable;
 mod external;
 mod forms;
+mod guides;
 #[path = "../../../../runner/tests/shared/harness.rs"]
 mod harness;
 mod image;
@@ -1238,6 +1239,42 @@ const TESTS: &[harness::Test] = &[
     (
         "coverage_matrix_needs_its_inputs",
         docs::coverage_matrix_needs_its_inputs,
+    ),
+    (
+        "page_names_settings_guides_give_its_clients",
+        guides::page_names_settings_guides_give_its_clients,
+    ),
+    (
+        "a_run_pinned_to_38_keeps_its_docs_verdict",
+        guides::a_run_pinned_to_38_keeps_its_docs_verdict,
+    ),
+    (
+        "an_escaped_fragment_links_its_section",
+        guides::an_escaped_fragment_links_its_section,
+    ),
+    (
+        "leave_unset_spares_only_its_variable",
+        guides::leave_unset_spares_only_its_variable,
+    ),
+    (
+        "leave_unset_ignores_link_destinations",
+        guides::leave_unset_ignores_link_destinations,
+    ),
+    (
+        "settings_are_variables_guides_have_readers_set",
+        guides::settings_are_variables_guides_have_readers_set,
+    ),
+    (
+        "guides_say_built_routes_are_served",
+        guides::guides_say_built_routes_are_served,
+    ),
+    (
+        "guide_lines_about_other_things_pass",
+        guides::guide_lines_about_other_things_pass,
+    ),
+    (
+        "guide_edits_stay_in_service_sections",
+        guides::guide_edits_stay_in_service_sections,
     ),
     (
         "production_run_completes_without_a_reference",

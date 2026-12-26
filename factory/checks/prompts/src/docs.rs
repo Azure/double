@@ -468,10 +468,10 @@ fn unsupported(scope: &Value, scenarios: &Value) -> Vec<(String, String)> {
 }
 
 /// One Markdown link or image in a page.
-struct Link {
-    image: bool,
-    text: String,
-    target: String,
+pub(crate) struct Link {
+    pub(crate) image: bool,
+    pub(crate) text: String,
+    pub(crate) target: String,
 }
 
 /// The inline links and images in `page`, in order.
@@ -502,13 +502,13 @@ fn links(page: &str) -> Vec<Link> {
     found
 }
 
-fn external(target: &str) -> bool {
+pub(crate) fn external(target: &str) -> bool {
     target.contains("://") || target.starts_with("mailto:")
 }
 
 /// `target` resolved from the directory `base` (both repository-relative, `/`-separated) without
 /// its fragment, or `None` when it climbs out of the repository.
-fn resolve(base: &str, target: &str) -> Option<String> {
+pub(crate) fn resolve(base: &str, target: &str) -> Option<String> {
     let path = target.split('#').next().unwrap_or_default();
     let mut parts: Vec<&str> = base.split('/').filter(|part| !part.is_empty()).collect();
     for part in path.split('/') {
@@ -524,12 +524,12 @@ fn resolve(base: &str, target: &str) -> Option<String> {
 }
 
 /// The directory part of a repository-relative path.
-fn directory(path: &str) -> &str {
+pub(crate) fn directory(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
 /// A file's text with Windows line endings made `\n`, or `None` when it can't be read.
-fn read(root: &Path, path: &str) -> Option<String> {
+pub(crate) fn read(root: &Path, path: &str) -> Option<String> {
     fs::read_to_string(root.join(path))
         .ok()
         .map(|text| text.replace("\r\n", "\n"))
@@ -581,6 +581,17 @@ pub(crate) fn check<'v>(
                 &recorded([scope, discovery]),
             ));
             defects.extend(commands(docs, &page, scope, root));
+            if contract >= crate::guides::FROM {
+                defects.extend(crate::guides::check(
+                    registry,
+                    root,
+                    doc,
+                    &page,
+                    &page_links,
+                    scope,
+                    build,
+                ));
+            }
         }
         _ => {
             for (name, given) in INPUTS.iter().zip(inputs) {
@@ -828,7 +839,7 @@ fn scope_rules(page: &str, scope: &Value, discovery: &Value) -> Vec<Defect> {
         let version = text(client, "version");
         let named: Vec<&str> = page
             .lines()
-            .filter(|line| line.contains(package) && line.contains(version))
+            .filter(|line| names_client(line, client))
             .collect();
         let documented: Option<Vec<&str>> = items(discovery, "clients")
             .iter()
@@ -857,6 +868,11 @@ fn scope_rules(page: &str, scope: &Value, discovery: &Value) -> Vec<Defect> {
         }
     }
     defects
+}
+
+/// Whether line names the pinned client: its package and its version.
+pub(crate) fn names_client(line: &str, client: &Value) -> bool {
+    line.contains(text(client, "package")) && line.contains(text(client, "version"))
 }
 
 /// Each listed screenshot is a PNG with its recorded checksum, shown in the page with its alt

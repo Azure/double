@@ -15,38 +15,79 @@ use crate::{footnotes::Footnotes, html::Html, parser};
 /// quote, and a line in a code block or an HTML block is no heading.
 #[must_use]
 pub fn anchors(text: &str) -> HashSet<String> {
+    read(text).0
+}
+
+/// A heading of a Markdown page, as [`headings`] finds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Heading {
+    /// The number of the line the heading starts on, counted from 1: for a
+    /// setext heading, its first line of text.
+    pub line: usize,
+    /// The heading's level, from 1 for `#` or a `=` underline to 6.
+    pub level: usize,
+    /// The fragment that links the heading, as [`anchors`] gives it; empty
+    /// when the heading's text has no word character.
+    pub anchor: String,
+    /// The heading's text as a reader sees it.
+    pub title: String,
+}
+
+/// Returns the headings of a Markdown page in the order the page shows them,
+/// each with the anchor [`anchors`] gives it, from one reading of the page.
+///
+/// A heading is what [`anchors`] counts as one: ATX and setext headings
+/// wherever `CommonMark` finds them, but not a heading with nothing in it.
+/// Headings in a footnote come last, as the footnote is shown after the page.
+#[must_use]
+pub fn headings(text: &str) -> Vec<Heading> {
+    read(text).1
+}
+
+/// Reads `text` once for its anchors and its headings.
+fn read(text: &str) -> (HashSet<String>, Vec<Heading>) {
     let (events, spans): (Vec<_>, Vec<_>) = parser(text).into_offset_iter().unzip();
     let footnotes = Footnotes::read(&events);
     let mut found = footnotes.ids();
+    let mut headings = Vec::new();
     let mut slugs = Slugs::default();
-    // A heading's text, and whether the heading holds anything at all.
-    let mut heading: Option<(String, bool)> = None;
+    // A heading's text, whether it holds anything at all, its line, and its level.
+    let mut heading: Option<(String, bool, usize, usize)> = None;
     let mut images = 0_usize;
     let mut html = Html::default();
     // Headings take their anchors in the order GitHub shows them, footnotes last.
     for index in footnotes.order(events.len()) {
         let event = &events[index];
-        if let Some((_, filled)) = heading.as_mut()
+        if let Some((_, filled, ..)) = heading.as_mut()
             && !matches!(event, Event::End(TagEnd::Heading(_)))
         {
             *filled = true;
         }
         match event {
-            Event::Start(Tag::Heading { .. }) => heading = Some((String::new(), false)),
+            Event::Start(Tag::Heading { level, .. }) => {
+                let line = text[..spans[index].start].matches('\n').count() + 1;
+                heading = Some((String::new(), false, line, *level as usize));
+            }
             Event::End(TagEnd::Heading(_)) => {
                 html.reset();
                 // A heading with nothing in it has no anchor, and GitHub doesn't count it.
-                let Some((title, true)) = heading.take() else {
+                let Some((title, true, line, level)) = heading.take() else {
                     continue;
                 };
                 let anchor = slugs.unique(&slug(&title));
                 if !anchor.is_empty() {
-                    found.insert(anchor);
+                    found.insert(anchor.clone());
                 }
+                headings.push(Heading {
+                    line,
+                    level,
+                    anchor,
+                    title,
+                });
             }
             // A footnote reference shows the footnote's number, or its source when it names none.
             Event::FootnoteReference(name) => {
-                if let Some((title, _)) = heading.as_mut() {
+                if let Some((title, ..)) = heading.as_mut() {
                     match footnotes.number(name) {
                         Some(number) => title.push_str(&number.to_string()),
                         None => title.push_str(&text[spans[index].clone()]),
@@ -57,7 +98,7 @@ pub fn anchors(text: &str) -> HashSet<String> {
             Event::Start(Tag::Image { .. }) => images += 1,
             Event::End(TagEnd::Image) => images -= 1,
             Event::Text(shown) | Event::Code(shown) if images == 0 => {
-                if let Some((title, _)) = heading.as_mut() {
+                if let Some((title, ..)) = heading.as_mut() {
                     title.push_str(shown);
                 }
             }
@@ -69,7 +110,7 @@ pub fn anchors(text: &str) -> HashSet<String> {
             _ => {}
         }
     }
-    found
+    (found, headings)
 }
 
 /// Returns the target of the link reference definition that the line is, or
@@ -159,6 +200,38 @@ mod tests {
         let found = anchors(&format!("# {heading}\n\n[r]: a.md\n[collapsed]: b.md\n"));
         assert_eq!(found.len(), 1, "{found:?}");
         found.into_iter().next().unwrap_or_default()
+    }
+
+    #[test]
+    fn headings_give_each_heading_its_line_level_and_anchor() {
+        let page = "# Guide\n\nSetext\n======\n\n```\n# Fenced\n```\n\nSetup\n-----\n\n## Setup\n\n> ### Quoted `code`\n";
+        let found = headings(page);
+        let shown: Vec<(usize, usize, &str, &str)> = found
+            .iter()
+            .map(|heading| {
+                (
+                    heading.line,
+                    heading.level,
+                    heading.anchor.as_str(),
+                    heading.title.as_str(),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            shown,
+            [
+                (1, 1, "guide", "Guide"),
+                (3, 1, "setext", "Setext"),
+                (10, 2, "setup", "Setup"),
+                (13, 2, "setup-1", "Setup"),
+                (15, 3, "quoted-code", "Quoted code"),
+            ]
+        );
+        let anchors = anchors(page);
+        for heading in &found {
+            assert!(anchors.contains(&heading.anchor), "{heading:?}");
+        }
     }
 
     #[test]

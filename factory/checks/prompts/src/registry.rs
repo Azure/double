@@ -127,6 +127,14 @@ impl Registry {
             .map(|(_, short)| short)
     }
 
+    /// Every form that refers to the service with short name `short`, trimmed and lower case.
+    pub(crate) fn forms(&self, short: &str) -> &[String] {
+        self.services
+            .iter()
+            .find(|service| service.short == short)
+            .map_or(&[], |service| service.forms.as_slice())
+    }
+
     /// The path patterns the service with short name `short` occupies.
     pub(crate) fn paths(&self, short: &str) -> &[String] {
         self.services
