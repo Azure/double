@@ -11,7 +11,7 @@ Human instructions take precedence. Requirement words follow [RFC 2119](https://
 
 ## Decide with the principles
 
-- A design decision or triage answer SHOULD name each principle it touches, link its friendly name to its entry, and answer its test question. A pull request description MUST, as the [pull request instructions](.github/instructions/pull-requests.instructions.md) say.
+- A design decision or triage answer SHOULD name each principle it touches, link its friendly name to its entry, and answer its test question. A pull request description names one only for a tradeoff or a conflict, as the [pull request instructions](.github/instructions/pull-requests.instructions.md) say.
 - Change or decline a proposal that fails a principle's test. Cite the principle.
 - When helping someone draft a feature request or triaging one, thank the requester for a good-faith request. If the feature conflicts with a principle, explain why and invite the requester to fork.
 - When two principles conflict and the values give no way to resolve the conflict, stop and ask a maintainer one question, with what you found. Don't reinterpret a principle to make a change fit.

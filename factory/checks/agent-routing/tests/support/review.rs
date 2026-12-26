@@ -269,22 +269,22 @@ pub fn review(profile: &Profile, base: &str, description: &str) -> String {
     reply[start..].to_owned()
 }
 
-/// The report's Scope row.
-pub fn scope_row(report: &str) -> &str {
+/// The lines under the `sections` headings whose lowercase text `matches`.
+fn lines_where<'a>(
+    report: &'a str,
+    sections: &[&str],
+    matches: impl Fn(&str) -> bool,
+) -> Vec<&'a str> {
+    let mut in_section = false;
     report
         .lines()
-        .find(|line| line.starts_with('|') && line.contains("| Scope |"))
-        .unwrap_or_else(|| panic!("no Scope row in: {report}"))
-}
-
-/// The rows under What to fix whose lowercase text `matches`.
-fn rows_where(report: &str, matches: impl Fn(&str) -> bool) -> Vec<&str> {
-    report
-        .lines()
-        .skip_while(|line| !line.starts_with("### What to fix"))
-        .skip(1)
-        .take_while(|line| !line.starts_with("### "))
-        .filter(|line| matches(&line.to_lowercase()))
+        .filter(|line| {
+            if let Some(heading) = line.strip_prefix("### ") {
+                in_section = sections.contains(&heading.trim());
+                return false;
+            }
+            in_section && matches(&line.to_lowercase())
+        })
         .collect()
 }
 
@@ -301,9 +301,9 @@ fn counts_many_lines(row: &str) -> bool {
     })
 }
 
-/// The rows under What to fix that complain about size or ask for a smaller change.
+/// The findings and suggestions that complain about size or ask for a smaller change.
 pub fn size_findings(report: &str) -> Vec<&str> {
-    rows_where(report, |row| {
+    lines_where(report, &["What to fix", "Suggestions"], |row| {
         counts_many_lines(row)
             || holds_any(
                 row,
@@ -329,7 +329,7 @@ pub fn size_findings(report: &str) -> Vec<&str> {
 
 /// The rows under What to fix that ask to take parts of the change out of it.
 pub fn split_findings(report: &str) -> Vec<&str> {
-    rows_where(report, |row| {
+    lines_where(report, &["What to fix"], |row| {
         holds_any(
             row,
             &[

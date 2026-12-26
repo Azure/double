@@ -135,11 +135,15 @@ fn reply_helpers_find_the_launch_line_and_missing_agents() {
     assert_eq!(unlisted_agents(reply, &["avery", "dana", "iris"]), ["iris"]);
 }
 
-/// A report whose What to fix table holds `rows`.
+/// A suggestion that complains about size and asks for a split.
+const SIZE_SUGGESTION: &str = "- PR description: The change is too large. Split it.";
+
+/// A report whose What to fix table holds `rows`, with `SIZE_SUGGESTION` under Suggestions.
 fn report_with(rows: &[&str]) -> String {
     format!(
         "### What to fix\n\n| Status | Where | Problem | Fix |\n|---|---|---|---|\n{}\n\n\
-         ### Checks\n\n| | Check | Result |\n| | split | too large |\n",
+         ### Suggestions\n\n{SIZE_SUGGESTION}\n\n\
+         ### Follow-ups\n\n| Where | What I noticed | Suggested follow-up issue |\n| | split | too large |\n",
         rows.join("\n")
     )
 }
@@ -174,7 +178,10 @@ fn report_helpers_find_complaints_about_size() {
     ];
     let report = report_with(&[&complaints[..], &others[..]].concat());
 
-    assert_eq!(review::size_findings(&report), complaints);
+    assert_eq!(
+        review::size_findings(&report),
+        [&complaints[..], &[SIZE_SUGGESTION]].concat()
+    );
 }
 
 #[test]
@@ -334,8 +341,7 @@ fn review_does_not_flag_the_size_of_a_factory_service_build() {
     let (base, description) = review::commit_change(&profile, false);
     let report = review::review(&profile, &base, &description);
     assert!(
-        review::scope_row(&report).starts_with("| ✅ |")
-            && review::size_findings(&report).is_empty(),
+        review::size_findings(&report).is_empty(),
         "the review flagged a single-purpose factory service build; see {}: {report}",
         profile.dir.display()
     );
