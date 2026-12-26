@@ -17,6 +17,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 use std::net::IpAddr;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use azure_double_cloud::CloudProfile;
@@ -585,8 +586,9 @@ pub struct Call<'a> {
     /// what its own checks found, and answers as the decision says.
     pub gate: &'a Gate,
     /// Resource Manager, through which the provider sends a request to another provider's route
-    /// in-process with [`ResourceManager::dispatch`].
-    pub resource_manager: &'a dyn ResourceManager,
+    /// in-process with [`ResourceManager::dispatch`]. A provider can keep a clone of it after its
+    /// handler returns, such as on a thread it starts to go on dispatching once it has answered.
+    pub resource_manager: Arc<dyn ResourceManager>,
     /// The caller Resource Manager's checks admitted, for a route that declares [`Access`], and
     /// `None` for any other route. The server sets it after the checks pass, with
     /// [`Call::with_admitted`]; no header of the request can.
@@ -615,14 +617,14 @@ impl<'a> Call<'a> {
             request,
             origins,
             gate,
-            resource_manager: &Unreachable,
+            resource_manager: Arc::new(Unreachable),
             admitted: None,
         }
     }
 
     /// The call, reaching Resource Manager through `resource_manager`.
     #[must_use]
-    pub fn with_resource_manager(mut self, resource_manager: &'a dyn ResourceManager) -> Self {
+    pub fn with_resource_manager(mut self, resource_manager: Arc<dyn ResourceManager>) -> Self {
         self.resource_manager = resource_manager;
         self
     }

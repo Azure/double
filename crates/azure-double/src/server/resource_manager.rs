@@ -3,7 +3,8 @@
 //! checks first, and its handler receives the admitted caller; any other route's handler receives
 //! the call as before.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use azure_double_provider::http::header::IF_MATCH;
@@ -36,6 +37,13 @@ pub(super) struct Dispatcher {
     pub(super) resources: Resources,
     /// Resource Manager's checks, when the Resource Manager service runs.
     pub(super) admission: Option<Arc<dyn Admission>>,
+    /// The dispatcher itself, which the Resource Manager of each call reaches without keeping it
+    /// alive.
+    pub(super) this: Weak<Dispatcher>,
+    /// Whether the server has stopped, which it marks once its connections have drained. A
+    /// dispatch that starts after that, or whose latency hold ends after it, reaches no
+    /// interceptor or route.
+    pub(super) stopped: AtomicBool,
 }
 
 impl std::fmt::Debug for Dispatcher {
@@ -58,7 +66,11 @@ impl Dispatcher {
         dispatched: Option<Principal>,
     ) -> Response {
         let gate = Gate::new(Arc::clone(&self.authorizer)).with_resources(self.resources.clone());
-        let call = Call::new(id, params, request, &self.origins, &gate).with_resource_manager(self);
+        let reach = Reach {
+            dispatcher: Weak::clone(&self.this),
+        };
+        let call = Call::new(id, params, request, &self.origins, &gate)
+            .with_resource_manager(Arc::new(reach));
         let Some(access) = provider.access(id) else {
             return provider.handle(&call);
         };
@@ -110,8 +122,26 @@ impl Dispatcher {
     }
 }
 
-impl ResourceManager for Dispatcher {
+impl Dispatcher {
+    /// Marks the server stopped: from now on, each dispatch that starts, or whose latency hold
+    /// ends, answers `503 ServerStopping` without reaching an interceptor or a route. A dispatch
+    /// already past those points goes on to its route.
+    pub(super) fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+    }
+
+    /// Whether the server has stopped.
+    fn has_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    /// Sends `dispatch` through the interceptors to the route on the Resource Manager host that
+    /// serves it, on the calling thread, unless the server has stopped, before the dispatch or
+    /// while a latency rule held it.
     fn dispatch(&self, dispatch: Dispatch<'_>) -> Response {
+        if self.has_stopped() {
+            return stopping(&dispatch.method, dispatch.path_and_query);
+        }
         let mut request = Request::builder()
             .method(dispatch.method.clone())
             .uri(dispatch.path_and_query);
@@ -131,6 +161,9 @@ impl ResourceManager for Dispatcher {
             // A dispatch runs on the thread of the provider that asked for it, never on a
             // listener's, and holds no lock, so dispatches held at the same time wait side by side.
             std::thread::sleep(wait);
+            if self.has_stopped() {
+                return stopping(request.method(), dispatch.path_and_query);
+            }
         }
         let intercepted = self.intercept(
             Host::ResourceManager,
@@ -157,6 +190,33 @@ impl ResourceManager for Dispatcher {
             Found::Nothing => self.unrouted(Host::ResourceManager, request.method(), path),
         }
     }
+}
+
+/// Resource Manager as one provider call reaches it. The provider can keep it after its handler
+/// returns and dispatch from any thread. It reaches the dispatcher without keeping it alive, so
+/// the providers the dispatcher holds never keep it, or themselves, alive.
+#[derive(Debug)]
+struct Reach {
+    dispatcher: Weak<Dispatcher>,
+}
+
+impl ResourceManager for Reach {
+    fn dispatch(&self, dispatch: Dispatch<'_>) -> Response {
+        match self.dispatcher.upgrade() {
+            Some(dispatcher) => dispatcher.dispatch(dispatch),
+            None => stopping(&dispatch.method, dispatch.path_and_query),
+        }
+    }
+}
+
+/// Azure Double's `503` for a dispatch once the server has stopped.
+fn stopping(method: &Method, path_and_query: &str) -> Response {
+    json(
+        StatusCode::SERVICE_UNAVAILABLE,
+        &value!({"error": {"code": "ServerStopping", "message": format!(
+            "Azure Double is stopping, so it doesn't dispatch {method} {path_and_query}."
+        )}}),
+    )
 }
 
 /// Azure Double's `501` for a route that declares access while the Resource Manager service,
