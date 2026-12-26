@@ -562,6 +562,9 @@ fn the_full_check_reports_a_generated_page_that_differs_from_its_sources() {
     )
     .expect("cases.json is readable");
     scratch.stage("tests/acceptance/client-endpoints/cases.json", &cases);
+    // The cases hold settings that the authority rule reports in a repository without its list.
+    // Committing them leaves only the page staged.
+    scratch.git(["commit", "--quiet", "--message", "Add the sources"]);
     scratch.stage("docs/client-endpoints.md", "# Client endpoint probes\n");
     let output = scratch.xtask(&["lint-content"]);
     let out = text(&output);
@@ -1875,4 +1878,81 @@ fn the_cloud_name_rule_reads_a_file_both_a_test_chain_and_production_load() {
         output.contains(&cloud_finding("crates/c/src/fixture.rs")),
         "{output}"
     );
+}
+
+/// The authority rule's file, which holds its list. A scratch repository with this file has the
+/// list checked for stale entries.
+const AUTHORITY_LIST: &str = "xtask/src/content/authority.rs";
+
+#[test]
+fn a_setting_that_turns_off_authority_validation_fails() {
+    let scratch = Scratch::new("authority");
+    scratch.write(".editorconfig", EDITORCONFIG);
+    scratch.write(
+        "suite/run.py",
+        "credential = ClientSecretCredential(\n    disable_instance_discovery=True)\n",
+    );
+    scratch.write(
+        "docs/sign-in.md",
+        "```shell\nexport AZURE_CORE_INSTANCE_DISCOVERY=false\n```\n",
+    );
+    scratch.write(
+        "suite/validated.py",
+        "app = Client(instance_discovery=address, validate_authority=True)\n",
+    );
+    scratch.git(["add", "--all"]);
+
+    for args in [&["lint-content"][..], &["lint", "--staged"]] {
+        let output = scratch.xtask(args);
+        let out = text(&output);
+        assert_eq!(output.status.code(), Some(1), "{out}");
+        assert!(out.contains("error: suite/run.py:2: "), "{out}");
+        assert!(out.contains("error: docs/sign-in.md:2: "), "{out}");
+        assert!(out.contains("authority validation"), "{out}");
+        assert!(!out.contains("suite/validated.py"), "{out}");
+    }
+}
+
+#[test]
+fn a_listed_file_with_another_number_of_settings_fails() {
+    let scratch = Scratch::new("authority-count");
+    // The list allows one setting in the README.
+    scratch.stage(AUTHORITY_LIST, "//! The list.\n");
+    scratch.stage(
+        "README.md",
+        "```shell\nAZURE_CORE_INSTANCE_DISCOVERY=false\nAZURE_CORE_INSTANCE_DISCOVERY=false\n```\n",
+    );
+    let more = scratch.xtask(&["lint", "--staged"]);
+    assert_eq!(more.status.code(), Some(1), "{}", text(&more));
+    assert!(
+        text(&more).contains("allows 1 setting in README.md, which has 2, at lines 2 and 3."),
+        "{}",
+        text(&more)
+    );
+
+    scratch.stage("README.md", "# Double\n");
+    let none = scratch.xtask(&["lint", "--staged"]);
+    assert_eq!(none.status.code(), Some(1), "{}", text(&none));
+    assert!(
+        text(&none).contains("allows 1 setting in README.md, which has none. Remove the entry."),
+        "{}",
+        text(&none)
+    );
+}
+
+#[test]
+fn the_full_check_reports_a_listed_file_that_git_does_not_track() {
+    let scratch = Scratch::new("authority-stale");
+    scratch.stage(AUTHORITY_LIST, "//! The list.\n");
+
+    let full = scratch.xtask(&["lint-content"]);
+    assert_eq!(full.status.code(), Some(1), "{}", text(&full));
+    assert!(
+        text(&full).contains("names docs/getting-started.md, which Git doesn't track."),
+        "{}",
+        text(&full)
+    );
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+    assert!(staged.status.success(), "{}", text(&staged));
 }
