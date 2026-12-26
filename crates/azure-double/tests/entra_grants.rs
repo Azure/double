@@ -143,7 +143,8 @@ fn a_refresh_for_a_scope_outside_the_grant_is_refused() {
     }
 }
 
-/// A grant and a new sign-in are refused while the tenant has no consent for the client. The grant
+/// A grant and a new sign-in are refused while the tenant has no consent for the client. The
+/// sign-in's refusal returns to the registered callback without a code or a session. The grant
 /// works again after the consent returns, so the refusal doesn't use up the code.
 #[test]
 fn a_grant_whose_consent_was_deleted_is_refused() {
@@ -160,8 +161,12 @@ fn a_grant_whose_consent_was_deleted_is_refused() {
 
         let signed_in = server.sign_in(tenant, CLIENT, &[]);
         let message = "The delegated grant is not imported. Import consent for this resource.";
-        refused(&signed_in, "unsupported_operation", message);
-        assert_eq!(signed_in.header("location"), None);
+        assert_eq!(signed_in.status, 302, "{}", signed_in.body);
+        let location = signed_in.header("location").expect("callback");
+        assert!(location.starts_with(CALLBACK), "{location}");
+        assert!(!location.contains("&code="), "{location}");
+        assert_eq!(parameter(location, "error"), "unsupported_operation");
+        assert_eq!(parameter(location, "error_description"), message);
         assert_eq!(signed_in.header("set-cookie"), None);
     }
 
