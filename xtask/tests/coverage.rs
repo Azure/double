@@ -47,8 +47,7 @@ const TEST: &str = "// covers: vault SetSecret\n#[test]\nfn sets_a_secret() {}\n
 
 const PAGE: &str = "# Vault\n\n<!-- operations:start -->\n<!-- operations:end -->\n\nAfter.\n";
 
-const SUMMARY: &str =
-    "# Coverage\n\n<!-- coverage:start -->\n<!-- coverage:end -->\n\nAfter the counts.\n";
+const SUMMARY: &str = "# Coverage\n\n<!-- coverage:start -->\n<!-- coverage:end -->\n\nAfter the counts.\n\n<!-- not-emulated:start -->\n| Area | Services |\n|---|---|\n| Messaging | [Service Bus](https://example.com/bus), Event Grid, foundry |\n<!-- not-emulated:end -->\n";
 
 /// A small workspace in a folder that this test created, removed when dropped.
 struct Scratch {
@@ -245,7 +244,8 @@ fn the_task_writes_the_counts_of_each_pinned_file() {
          |---|---|---|---|---|\n\
          | [Vault](services/vault/README.md) | [Secrets](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/data-plane/Secrets/stable/7.5/secrets.json) | Data plane | 7.5 | 1 of 2 |\n\
          | [Vault](services/vault/README.md) | [Contoso.Vault](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/resource-manager/Contoso.Vault/stable/2026-05-15/openapi.json) | Resource Manager | 2026-05-15 | 0 of 1 |\n\
-         <!-- coverage:end -->\n\nAfter the counts.\n"
+         <!-- coverage:end -->\n\nAfter the counts.\n\n\
+         <!-- not-emulated:start -->\n| Area | Services |\n|---|---|\n| Messaging | [Service Bus](https://example.com/bus), Event Grid, foundry |\n<!-- not-emulated:end -->\n"
     );
     let checked = scratch.coverage(&["--check"]);
     assert!(checked.status.success(), "{}", stderr(&checked));
@@ -266,7 +266,11 @@ fn the_check_fails_on_stale_counts() {
 #[test]
 fn a_missing_coverage_page_or_marker_is_refused() {
     let scratch = Scratch::written("counts-page");
-    scratch.write("docs/services.md", "# Coverage\n");
+    let page = scratch.read("docs/services.md");
+    scratch.write(
+        "docs/services.md",
+        &page.replace("<!-- coverage:end -->\n", ""),
+    );
     assert_eq!(
         failed_check(&scratch),
         "docs/services.md has no `<!-- coverage:start -->` and `<!-- coverage:end -->` markers. Add them where the coverage table belongs.\n"
@@ -276,6 +280,45 @@ fn a_missing_coverage_page_or_marker_is_refused() {
     assert_eq!(
         failed_check(&scratch),
         "docs/services.md doesn't exist. Create it with the `<!-- coverage:start -->` and `<!-- coverage:end -->` markers.\n"
+    );
+}
+
+/// The names differ only by a leading `Azure` or `Microsoft` and by case, and one is a link.
+#[test]
+fn the_check_fails_when_a_registered_service_is_listed_as_not_emulated() {
+    let scratch = Scratch::written("listed");
+    scratch.write(
+        "docs/services/services.yaml",
+        &format!("{REGISTRY}  - short: service-bus\n    name: Azure Service Bus\n  - short: foundry\n    name: Microsoft Foundry\n"),
+    );
+    assert_eq!(
+        failed_check(&scratch),
+        "docs/services.md lists Service Bus as not emulated, but Azure Service Bus is in the service registry. Remove it from the table under Not Emulated.\n\
+         docs/services.md lists foundry as not emulated, but Microsoft Foundry is in the service registry. Remove it from the table under Not Emulated.\n"
+    );
+    let page = scratch.read("docs/services.md");
+    scratch.write(
+        "docs/services.md",
+        &page.replace(
+            "[Service Bus](https://example.com/bus), Event Grid, foundry",
+            "Event Grid",
+        ),
+    );
+    let checked = scratch.coverage(&["--check"]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
+}
+
+#[test]
+fn a_services_page_without_the_not_emulated_table_is_refused() {
+    let scratch = Scratch::written("unlisted");
+    let page = scratch.read("docs/services.md");
+    scratch.write(
+        "docs/services.md",
+        &page.replace("<!-- not-emulated:end -->\n", ""),
+    );
+    assert_eq!(
+        failed_check(&scratch),
+        "docs/services.md has no `<!-- not-emulated:start -->` and `<!-- not-emulated:end -->` markers. Add them around the table of services that Azure Double doesn't emulate.\n"
     );
 }
 

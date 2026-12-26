@@ -17,6 +17,8 @@
 
 Azure Double lets you test Azure applications locally, with control over identity, resource state, and failure scenarios. Its goal is a small, hermetic environment that published Azure clients can use through local endpoints. For more details on its motivation, see [Why Azure Double?](docs/motivation.md).
 
+Azure Double emulates some Azure services and implements part of each API. [Services](docs/services.md) lists the emulated services and well-known services that aren't emulated, and counts the operations implemented in each API.
+
 The name comes from *test doubles*: substitutes for a dependency during testing. Azure Double focuses on **fakes**, which implement useful service behavior so an application can exercise its real interactions.
 
 ## Installation
