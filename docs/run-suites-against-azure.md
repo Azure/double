@@ -11,10 +11,10 @@ You need:
 - A Microsoft Entra tenant for tests, never one that holds real people or groups. Every run requires its ID in `--test-tenant`, and creates nothing unless the subscription is in that tenant. The task can't check that the tenant really is for tests.
 - An Azure subscription in that tenant, in which you may create and delete resource groups and storage accounts. Azure can bill the subscription for what a run uses.
 - For the `key-vault` suite, also the right to create and permanently delete key vaults, to assign roles in the subscription, and to create and permanently delete app registrations and service principals in the subscription's Microsoft Entra tenant.
-- For the `graph` suite, instead the right to create and permanently delete users, groups, app registrations, and service principals in the subscription's Microsoft Entra tenant, and to [grant tenant-wide admin consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent) to an application permission of Microsoft Graph. While the suite runs, one of its applications can read the tenant's whole directory, also the people and groups that aren't the run's.
+- For a Graph suite, which is `graph` or `graph/python`, instead the right to create and permanently delete users, groups, app registrations, and service principals in the subscription's Microsoft Entra tenant, and to [grant tenant-wide admin consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent) to an application permission of Microsoft Graph. While such a suite runs, one of its applications can read the tenant's whole directory, also the people and groups that aren't the run's.
 - The [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli).
 - [Podman](https://podman.io/docs/installation). On macOS, start its virtual machine with `podman machine start`.
-- Rust, which [rustup](https://rustup.rs/) installs, and a clone of this repository. A run against Azure doesn't need a build of Azure Double. The `key-vault` suite's Python image is for x86-64 only, so on another processor Podman must be able to emulate x86-64.
+- Rust, which [rustup](https://rustup.rs/) installs, and a clone of this repository. A run against Azure doesn't need a build of Azure Double. The Python image of the `key-vault` and `graph/python` suites is for x86-64 only, so on another processor Podman must be able to emulate x86-64.
 
 Set up the subscription once:
 
@@ -32,7 +32,7 @@ Set up the subscription once:
    az account list --query "[?tenantId=='<tenant-id>'].{name:name, id:id}" --output table
    ```
 
-3. Check that the suite's resource provider is registered in the subscription. The `graph` suite has none, so skip this step and the next one for it. Replace `<provider>` with `Microsoft.KeyVault` for the `key-vault` suite, or with `Microsoft.Storage` for a storage suite. The command prints `Registered` when it is:
+3. Check that the suite's resource provider is registered in the subscription. A Graph suite has none, so skip this step and the next one for it. Replace `<provider>` with `Microsoft.KeyVault` for the `key-vault` suite, or with `Microsoft.Storage` for a storage suite. The command prints `Registered` when it is:
 
    ```bash
    az provider show --namespace "<provider>" --query registrationState --output tsv --subscription "<subscription>"
@@ -57,6 +57,7 @@ Set up the subscription once:
    | Suite | Clients | Creates in Azure |
    |---|---|---|
    | `graph` | `Microsoft.Graph` for .NET | 2 users, 20 security groups, 2 Microsoft 365 groups, and 2 app registrations with service principals |
+   | `graph/python` | `msgraph-sdk` for Python | The same objects as `graph` |
    | `key-vault` | `Azure.Security.KeyVault.Secrets` for .NET and `azure-keyvault-secrets` for Python | A resource group with one key vault, and an app registration with a service principal |
    | `storage` | `Azure.Storage.Queues` for .NET | A resource group with one storage account |
    | `storage/blob` | `Azure.Storage.Blobs` for .NET | A resource group with one storage account |
@@ -123,15 +124,15 @@ sequenceDiagram
     end
 ```
 
-The `graph` suite needs no resource group. All it creates is in the tenant. For the other suites, the resource group is in East US. Its name is `azure-double-acceptance-` and 16 random hexadecimal digits. The storage account in it is Standard_LRS.
+A Graph suite needs no resource group. All it creates is in the tenant. For the other suites, the resource group is in East US. Its name is `azure-double-acceptance-` and 16 random hexadecimal digits. The storage account in it is Standard_LRS.
 
 For the `key-vault` suite, the group holds a key vault instead of a storage account. The task also creates an app registration with the group's name, with a client secret, and its service principal. The service principal gets one role, `Key Vault Secrets Officer`, on that vault only. Azure keeps a deleted vault and a deleted app registration for a time, so the task deletes both permanently after it deletes the group.
 
-For the `graph` suite, the task creates objects whose names start with `azure-double-acceptance-` and 16 random hexadecimal digits. The two users are disabled, so nobody can sign in as them. The groups have at most one member each, a user or another group of the run. One application gets the Microsoft Graph permission `Directory.Read.All`, and the other gets no permission. The test program can't change the directory. Microsoft Entra ID keeps a deleted object for a time, so the task deletes each object, and then deletes it permanently. It deletes the applications first.
+For a Graph suite, the task creates objects whose names start with `azure-double-acceptance-` and 16 random hexadecimal digits. The two users are disabled, so nobody can sign in as them. The groups have at most one member each, a user or another group of the run. One application gets the Microsoft Graph permission `Directory.Read.All`, and the other gets no permission. The test program can't change the directory. Microsoft Entra ID keeps a deleted object for a time, so the task deletes each object, and then deletes it permanently. It deletes the applications first.
 
-A `graph` run signs in only as applications. Some cases use a signed-in user's token on Azure Double, and on Azure they use the token of the application that can read the directory. A pass in such a case doesn't show what Azure answers to a signed-in user.
+A Graph run signs in only as applications. Some cases of the `graph` suite use a signed-in user's token on Azure Double, and on Azure they use the token of the application that can read the directory. A pass in such a case doesn't show what Azure answers to a signed-in user.
 
-The test program runs in a container, in the .NET SDK, Node.js, or Python image that the suite's Containerfile pins. It gets the account's addresses and key in environment variables, and no other credential. For the `key-vault` suite, it gets the vault's address, the tenant's ID, and the application's ID and secret instead. For the `graph` suite, it gets the tenant's ID, the IDs and names of the run's objects, and the two applications' secrets. Your Azure CLI sign-in stays outside the container, so the program can use only the temporary account, vault, or applications. The task doesn't print or save a key or a secret. The `key-vault` suite has a .NET and a Python program, which run one after the other on the same vault and share one report.
+The test program runs in a container, in the .NET SDK, Node.js, or Python image that the suite's Containerfile pins. It gets the account's addresses and key in environment variables, and no other credential. For the `key-vault` suite, it gets the vault's address, the tenant's ID, and the application's ID and secret instead. For a Graph suite, it gets the tenant's ID, the IDs and names of the run's objects, and the two applications' secrets. Your Azure CLI sign-in stays outside the container, so the program can use only the temporary account, vault, or applications. The task doesn't print or save a key or a secret. The `key-vault` suite has a .NET and a Python program, which run one after the other on the same vault and share one report.
 
 The task passes the subscription to every Azure CLI command, so it doesn't use the CLI's default subscription. It creates users, groups, and app registrations in the tenant of the subscription you pass. It turns off the CLI's telemetry and version check for those commands.
 
@@ -139,7 +140,7 @@ A case that waits for a time limit, such as a message's expiration, fails if the
 
 ## Clean up after an interrupted run
 
-When you stop the task with Ctrl+C, it can't delete what it created. After a `graph` run, follow only step 6. After another run, delete the resource group yourself:
+When you stop the task with Ctrl+C, it can't delete what it created. After a Graph run, follow only step 6. After another run, delete the resource group yourself:
 
 1. Find the group's name. The task prints it, with the command that deletes it, before it creates the group. If you no longer have that output, list the groups that are left:
 
@@ -173,13 +174,13 @@ When you stop the task with Ctrl+C, it can't delete what it created. After a `gr
    az keyvault purge --name "<vault>" --subscription "<subscription>"
    ```
 
-6. After a `graph` run, delete the run's users, groups, and app registrations permanently. Before the task creates them, it prints how their names start, which is `azure-double-acceptance-` and 16 hexadecimal digits, and the run's tag, which is `acceptance-run=` and 16 other digits. You need both, because a matching name alone doesn't show that the run created an object. If you no longer have that output, delete nothing, and ask an administrator of the tenant to find out whose objects these are. Tell them that one of the applications may still be able to read the whole directory.
+6. After a Graph run, delete the run's users, groups, and app registrations permanently. Before the task creates them, it prints how their names start, which is `azure-double-acceptance-` and 16 hexadecimal digits, and the run's tag, which is `acceptance-run=` and 16 other digits. You need both, because a matching name alone doesn't show that the run created an object. If you no longer have that output, delete nothing, and ask an administrator of the tenant to find out whose objects these are. Tell them that one of the applications may still be able to read the whole directory.
 
    1. In the [Microsoft Entra admin center](https://entra.microsoft.com/), switch to the subscription's tenant. Search **All applications** under **App registrations**, then **All groups** and **All users**, for the start of the names that the task printed, with all 16 digits.
    2. Delete each object that has the run's tag, applications first, because one of them can read the whole directory. The tag is a value of `tags` in an application's **Manifest**, a group's description, or a user's job title. If an object's tag differs or you can't see it, leave the object alone, and ask an administrator of the tenant about it.
    3. On **Deleted applications**, **Deleted groups**, and **Deleted users**, permanently delete the objects that you just deleted. Leave everything else there alone. If the run had already deleted some of its objects, Microsoft Entra ID [permanently deletes those after 30 days](https://learn.microsoft.com/en-us/entra/architecture/recover-from-deletions).
 
-The task also exits with status 1 and prints the group's name when it can't delete the group, or can't tell whether it created it. It tags the group with a random value of its own. When creating the group fails, it deletes a group of that name only if the group has that tag. The same is true for a `key-vault` run's application, service principal, and vault, and for everything a `graph` run creates. The tag is in a user's job title and a group's description, because users and groups have no tags.
+The task also exits with status 1 and prints the group's name when it can't delete the group, or can't tell whether it created it. It tags the group with a random value of its own. When creating the group fails, it deletes a group of that name only if the group has that tag. The same is true for a `key-vault` run's application, service principal, and vault, and for everything a Graph run creates. The tag is in a user's job title and a group's description, because users and groups have no tags.
 
 ## Fix common errors
 

@@ -129,7 +129,7 @@ The [acceptance suite](../../../tests/acceptance/graph/suite.toml) includes ever
 
 To run the suite through the [acceptance check](../../../factory/checks/acceptance/README.md), run [`cargo xtask acceptance-suite graph`](../../xtask.md#cargo-xtask-acceptance-suite) on Linux with Podman. It builds the product image with [Product.Containerfile](../../../tests/acceptance/graph/Product.Containerfile), which runs the executable as user 65532 and exports the product's installation root, and the client image with [Client.Containerfile](../../../tests/acceptance/graph/Client.Containerfile), which restores the locked NuGet packages and sets `GRAPH_EXTERNAL=1`, so the tests reach the product container instead of starting their own executable. The test program makes the test certificate authority with `--certificates <directory>`.
 
-The [Python suite](../../../tests/acceptance/graph/python/suite.toml) starts the product with the same arguments as the .NET suite, and each of its tests serves the test issuer. Run it with `cargo xtask acceptance-suite graph/python`. Its [Client.Containerfile](../../../tests/acceptance/graph/python/Client.Containerfile) takes the same product root and test certificate.
+The [Python suite](../../../tests/acceptance/graph/python/suite.toml) starts the product with the same arguments as the .NET suite, and each of its tests serves the test issuer. Run it with `cargo xtask acceptance-suite graph/python`. Its [Client.Containerfile](../../../tests/acceptance/graph/python/Client.Containerfile) takes the same product root and test certificate. Run `test_run_azure.py -v` in `tests/acceptance/graph/python` with the client image's Python to check what the report of an Azure run holds. That check needs no tenant.
 
 ## Not implemented
 

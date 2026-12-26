@@ -93,7 +93,10 @@ const SUITES: &[Suite] = &[
             "Client.Containerfile",
         )],
         input: Some(Input::Certificates),
-        azure: None,
+        azure: Some(azure::Client {
+            programs: &[azure::Program::Python("run_azure.py")],
+            fixture: azure::Fixture::Directory,
+        }),
     },
     Suite {
         name: "key-vault",

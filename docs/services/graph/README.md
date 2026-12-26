@@ -282,7 +282,7 @@ Each row's details in [reference.yaml](reference.yaml) give the contract a matri
 
 ### Python Client
 
-The [Python suite](../../../tests/acceptance/graph/python/suite.toml) runs msgraph-sdk 1.68.0 with an application token from a test issuer, over HTTPS with certificate validation. It covers these three scenarios and no sign-in. The [Python expectations](../../../tests/acceptance/graph/python/pack.json) give each scenario's contract. No acceptance run is recorded here, and none of the scenarios is compared with a live Azure tenant.
+The [Python suite](../../../tests/acceptance/graph/python/suite.toml) runs msgraph-sdk 1.68.0 with an application token from a test issuer, over HTTPS with certificate validation. It covers these three scenarios and no sign-in. The [Python expectations](../../../tests/acceptance/graph/python/pack.json) give each scenario's contract. No acceptance run is recorded here. Every scenario except `python-list-groups` can also [run against Azure](../../run-suites-against-azure.md).
 
 <!-- table:python-client:start -->
 | Scenario | Summary | Details |
