@@ -240,6 +240,71 @@ fn check_fails_on_crlf_converted_file_and_leaves_it_untouched() -> Result<(), Bo
     Ok(())
 }
 
+/// The service catalog is built from the service pages and the acceptance suites, so a change
+/// outside `portal` can make the committed copy stale. `--check` reports that copy and leaves it
+/// as it found it.
+#[test]
+fn check_fails_on_a_stale_extension_module() -> Result<(), Box<dyn Error>> {
+    let dist = scratch_dir("extension-dist");
+    let modules = scratch_dir("extension-modules");
+    for directory in [&dist, &modules] {
+        let _ = fs::remove_dir_all(directory);
+    }
+    let result = build_into(&dist)?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let committed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../portal/extensions/modules");
+    copy_tree(&committed, &modules)?;
+    let check = || {
+        Command::new(XTASK)
+            .args(["portal-assets", "--check"])
+            .env("XTASK_PORTAL_DIST", &dist)
+            .env("XTASK_PORTAL_MODULES", &modules)
+            .output()
+    };
+
+    let result = check()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    let catalog = modules.join("catalog/data/all.json");
+    fs::write(&catalog, "{}\n")?;
+    let result = check()?;
+    assert!(!result.status.success());
+    let message = String::from_utf8(result.stderr)?;
+    assert!(
+        message.contains("modules/catalog/data/all.json differs from a clean build")
+            && message.contains("portal extension check failed"),
+        "{message}"
+    );
+    assert_eq!(fs::read_to_string(&catalog)?, "{}\n");
+
+    fs::remove_dir_all(&dist)?;
+    fs::remove_dir_all(&modules)?;
+    Ok(())
+}
+
+/// Copies the files and folders of `from` into the new folder `to`.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 /// `--check` only writes back a file whose content actually changed, so an unchanged file
 /// keeps its original modified time instead of forcing a downstream tool to treat it as new.
 #[test]
