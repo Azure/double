@@ -31,7 +31,7 @@ const AGENT_STEPS: &[&str] = &[
 ];
 
 /// Resolves the Cargo-built runner without copying it into temporary storage. The build also
-/// puts `copilot-dispatch` beside it.
+/// puts `agent-dispatch` beside it.
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"
@@ -46,7 +46,7 @@ pub(crate) fn build_runner() -> PathBuf {
             "--bin",
             "runner",
             "--bin",
-            "copilot-dispatch",
+            "agent-dispatch",
             "--message-format=json",
         ])
         .arg("--manifest-path")
@@ -234,12 +234,12 @@ impl Walk {
         command.output().unwrap()
     }
 
-    /// Runs the workflow to its end with `copilot-dispatch` as the dispatch program and this
+    /// Runs the workflow to its end with `agent-dispatch copilot` as the dispatch program and this
     /// binary standing in for Copilot, so each agent's reply goes through the dispatcher.
     fn run_copilot(&self, run: &str) -> Output {
         let dispatch = self
             .runner
-            .with_file_name(format!("copilot-dispatch{}", env::consts::EXE_SUFFIX));
+            .with_file_name(format!("agent-dispatch{}", env::consts::EXE_SUFFIX));
         let mut command = self.runner_command();
         command
             .env_remove("COPILOT_HOME")
@@ -252,7 +252,7 @@ impl Walk {
         command
             .arg("--")
             .arg(dispatch)
-            .arg("--copilot")
+            .args(["copilot", "--program"])
             .arg(env::current_exe().unwrap())
             .args(["--plugin-dir", "factory", "copilot"])
             .arg(&self.script);

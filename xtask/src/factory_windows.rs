@@ -1,7 +1,7 @@
 //! Builds the factory programs for Windows as `cargo xtask factory-windows`, in the dev container
 //! image, so a Windows machine runs them without a Windows toolchain of its own.
 //!
-//! The task builds `runner`, `copilot-dispatch`, `prompts`, and `acceptance` for [`TARGET`] and
+//! The task builds `runner`, `agent-dispatch`, `prompts`, and `acceptance` for [`TARGET`] and
 //! copies each `.exe` into one folder with a notices file, which holds the license texts of the
 //! runtime code and of every third-party crate the executables link. The image provides the target's
 //! standard library, the MinGW-w64 libraries the executables link statically, and the linker
@@ -25,7 +25,7 @@ pub const TARGET: &str = "x86_64-pc-windows-gnu";
 /// Each program the task builds, with the package that holds it.
 pub const PROGRAMS: [(&str, &str); 4] = [
     ("factory-runner", "runner"),
-    ("factory-runner", "copilot-dispatch"),
+    ("factory-runner", "agent-dispatch"),
     ("factory-prompts-check", "prompts"),
     ("factory-acceptance-check", "acceptance"),
 ];
@@ -431,7 +431,7 @@ mod tests {
             names,
             [
                 "runner.exe",
-                "copilot-dispatch.exe",
+                "agent-dispatch.exe",
                 "prompts.exe",
                 "acceptance.exe",
                 NOTICES

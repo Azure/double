@@ -42,7 +42,7 @@ pub(crate) fn time_limit_stop_charges_recorded_spending() {
         "hold": 60_000,
         "nano": 15 * NANO + NANO / 2,
     }));
-    let out = scratch.run_with_minute("stopped", "1", &["--credits-per-unit", "10"]);
+    let out = scratch.run_with_minute("stopped", "1", &["--cents-per-unit", "10"]);
     assert!(!out.status.success(), "{}", text(&out.stderr));
     let status = scratch.status("stopped");
     assert!(
@@ -81,7 +81,7 @@ pub(crate) fn time_limit_stop_without_a_record_charges_the_reservation() {
     let scratch = Scratch::new("stopped-unrecorded");
     scratch.prompt("Plan the work for `{input:scope}`.\n");
     scratch.answer(&json!({ "hold": 60_000, "nano": 15 * NANO + NANO / 2 }));
-    let out = scratch.run_with_minute("stopped", "1", &["--credits-per-unit", "10"]);
+    let out = scratch.run_with_minute("stopped", "1", &["--cents-per-unit", "10"]);
     assert!(!out.status.success(), "{}", text(&out.stderr));
     let status = scratch.status("stopped");
     assert!(
@@ -103,7 +103,7 @@ pub(crate) fn a_rewritten_record_withdraws_its_spending() {
         "hold": 60_000,
         "nano": 15 * NANO + NANO / 2,
     }));
-    let out = scratch.run_with_minute("stopped", "1", &["--credits-per-unit", "10"]);
+    let out = scratch.run_with_minute("stopped", "1", &["--cents-per-unit", "10"]);
     assert!(!out.status.success(), "{}", text(&out.stderr));
     let status = scratch.status("stopped");
     assert!(

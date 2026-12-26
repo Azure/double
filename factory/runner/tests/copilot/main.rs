@@ -1,4 +1,4 @@
-//! `copilot-dispatch` runs a work order's agent through the Copilot command-line program.
+//! `agent-dispatch` runs a work order's agent through the Copilot command-line program.
 //!
 //! This test binary is also the stand-in for that program. When `STAND_IN_COPILOT` names a
 //! directory, the binary records its arguments there and answers from that directory instead of
@@ -144,6 +144,18 @@ const TESTS: &[harness::Test] = &[
     (
         "missing_copilot_spends_nothing",
         dispatch::missing_copilot_spends_nothing,
+    ),
+    (
+        "unknown_agent_program_is_refused",
+        dispatch::unknown_agent_program_is_refused,
+    ),
+    (
+        "spending_in_a_huge_unit_rounds_up_to_one",
+        dispatch::spending_in_a_huge_unit_rounds_up_to_one,
+    ),
+    (
+        "missing_agent_program_is_refused",
+        dispatch::missing_agent_program_is_refused,
     ),
     (
         "limit_under_copilot_minimum_is_refused",

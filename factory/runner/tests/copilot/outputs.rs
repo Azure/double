@@ -5,13 +5,13 @@ use crate::support::{PLAN, Scratch, options, started_then_spent, text};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Output};
 
-/// Runs `copilot-dispatch` on an order whose agent behaves as `answer` says, and returns its
+/// Runs `agent-dispatch` on an order whose agent behaves as `answer` says, and returns its
 /// result with the order.
 fn dispatched(test: &str, answer: &Value) -> (Scratch, Value, Output) {
     dispatched_with(test, answer, None, None)
 }
 
-/// Runs `copilot-dispatch` as [`dispatched`] does, on an order that lists `routes` as its route
+/// Runs `agent-dispatch` as [`dispatched`] does, on an order that lists `routes` as its route
 /// backs when given, after leaving `stale` as the attempt's `result/result.json` when given.
 fn dispatched_with(
     test: &str,

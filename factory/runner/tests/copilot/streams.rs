@@ -27,13 +27,13 @@ const SESSION: &str = "00000000-0000-4000-8000-000000000001";
 const NOTES: &str = "A result looks like {\"example\": {}}.";
 const RESULT: &str = "```json\n{\"plan\": 1}\n```";
 
-/// Runs `copilot-dispatch` on an order whose agent replies with the passing plan while Copilot
+/// Runs `agent-dispatch` on an order whose agent replies with the passing plan while Copilot
 /// writes `log` to its process log, and returns its result with the order.
 fn dispatched(test: &str, log: &str) -> (Scratch, Value, Output) {
     recorded(test, log, None)
 }
 
-/// Runs `copilot-dispatch` as [`dispatched`] does, with Copilot keeping `events`, when given, as
+/// Runs `agent-dispatch` as [`dispatched`] does, with Copilot keeping `events`, when given, as
 /// its record of the session the warning names.
 fn recorded(test: &str, log: &str, events: Option<&str>) -> (Scratch, Value, Output) {
     let scratch = Scratch::new(test);
@@ -128,7 +128,7 @@ pub(crate) fn reply_that_lost_events_keeps_its_record() {
 /// The question the session record holds and the printed reply lost.
 const ASKED: &str = "Which requirements are in scope?";
 
-/// Runs `copilot-dispatch` on an order with a route back, whose agent wrote a valid result file
+/// Runs `agent-dispatch` on an order with a route back, whose agent wrote a valid result file
 /// and printed a reply without a question, while Copilot logged a drop for `session` and kept
 /// `events`, when given, as its record.
 fn written_with_a_lost_question(test: &str, events: Option<&str>) -> (Scratch, Value, Output) {
@@ -330,7 +330,7 @@ pub(crate) fn dropped_events_fail_the_attempt() {
     let scratch = Scratch::new("dropped-run");
     scratch.prompt("Plan the work for `{input:scope}`.\n");
     scratch.answer(&json!({ "output": PLAN, "nano": 30_000_000_000_u64, "log": DROPPED }));
-    let out = scratch.run("dropped", &["--credits-per-unit", "10"]);
+    let out = scratch.run("dropped", &["--cents-per-unit", "10"]);
     assert!(!out.status.success(), "{}", text(&out.stdout));
     let status = scratch.status("dropped");
     assert_eq!(status["status"], "blocked", "{status}");
@@ -353,7 +353,7 @@ pub(crate) fn recorded_reply_passes_the_attempt() {
         "log": DROPPED,
         "session": { "id": SESSION, "events": record },
     }));
-    let out = scratch.run("gapped", &["--credits-per-unit", "10"]);
+    let out = scratch.run("gapped", &["--cents-per-unit", "10"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let status = scratch.status("gapped");
     assert_eq!(status["status"], "complete", "{status}");
