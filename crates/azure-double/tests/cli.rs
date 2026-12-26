@@ -1,6 +1,6 @@
 //! Exercises the CLI as a person or script running the executable.
 
-use crate::support::canned_server::answering_json;
+use crate::support::canned_server::{answering, answering_json};
 use crate::support::version;
 use std::process::{Child, Command, Output, Stdio};
 use std::thread;
@@ -325,6 +325,70 @@ fn status_needs_a_readiness_report_not_just_json() {
                 .as_str()
                 .is_some_and(|detail| detail.contains("isn't a readiness report")),
             "{report}"
+        );
+    }
+}
+
+/// When another program uses the portal's port, `azure-double start` can't listen there, so status
+/// reports the gap and how to close it, and names no command.
+#[test]
+fn status_names_no_start_command_for_a_port_another_program_uses() {
+    let state = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("status-port-in-use");
+    for (answer, why) in [
+        (
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "{url} didn't answer as Azure Double's portal does (status 404).",
+        ),
+        (
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello",
+            "{url} didn't answer as Azure Double's portal does (status 200).",
+        ),
+        (
+            "",
+            "Something at {url} accepted the connection but didn't answer as Azure Double does \
+             (the answer isn't an HTTP response).",
+        ),
+    ] {
+        let expected = |url: &str| {
+            format!(
+                "{} Stop the program that uses that port, then start Azure Double, or start it on \
+                 another port with --portal-port. To check an instance on another port, pass \
+                 --portal with the portal address 'azure-double start' prints.",
+                why.replace("{url}", url)
+            )
+        };
+        let server = answering(answer);
+        let url = server.url();
+        let (code, report) = status_with_state(&url, &state);
+        assert_eq!(code, Some(1), "{report}");
+        assert_eq!(report["ready"], false, "{report}");
+        assert_eq!(
+            report["checks"][0],
+            serde_json::json!({"name": "instance", "state": "gap", "detail": expected(&url)}),
+            "{report}"
+        );
+
+        let server = answering(answer);
+        let url = server.url();
+        let output = Command::new(env!("CARGO_BIN_EXE_azure-double"))
+            .args(["status", "--portal", &url])
+            .env("XDG_STATE_HOME", &state)
+            .output()
+            .expect("azure-double starts");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let text = String::from_utf8(output.stdout).expect("a UTF-8 report");
+        let mut lines = text.lines();
+        assert_eq!(
+            lines.next(),
+            Some(format!("gap         instance: {}", expected(&url)).as_str()),
+            "{text}"
+        );
+        // The next check follows at once, with no `Run:` line for this one.
+        assert!(
+            lines
+                .next()
+                .is_some_and(|line| line.contains("  root trust: ")),
+            "{text}"
         );
     }
 }

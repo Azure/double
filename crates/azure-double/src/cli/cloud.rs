@@ -98,7 +98,8 @@ instance answers, that the system trust store holds the installation root when t
 serves HTTPS, and that each name the instance serves, other than localhost and IP addresses,
 resolves to loopback, as does a sample name under the vault names. Each gap names what closes
 it on this system: a command, the resolver setting on Linux, or a hosts-file line on Windows
-and macOS. It changes nothing. Exits with 1 when any check isn't ready.
+and macOS. When another program uses the portal's port, the check says what to do instead. It
+changes nothing. Exits with 1 when any check isn't ready.
 
 Options:
   --portal <url>

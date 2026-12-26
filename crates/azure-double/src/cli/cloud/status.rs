@@ -8,8 +8,9 @@
 //! a source such as `myhostname` resolves every name under `localhost` to loopback, as RFC 6761
 //! reserves them. Each gap names what closes it on this system: one command, or for a vault name
 //! under the default, the resolver setting on Linux and a hosts-file line for each vault on
-//! Windows and macOS. It changes nothing: Azure Double never edits the hosts file or the resolver
-//! configuration.
+//! Windows and macOS. When another program uses the portal's port, no one command closes the gap,
+//! so the check's detail says what to do instead. It changes nothing: Azure Double never edits the
+//! hosts file or the resolver configuration.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -338,7 +339,7 @@ fn start_remedy(command: &str, url: &str) -> Remedy {
 /// it answers with one.
 fn instance(url: &str) -> (Check, Option<Report>) {
     let pass = "pass --portal with the portal address 'azure-double start' prints";
-    let why = match Portal::parse(url).map(|portal| instance_status(&portal)) {
+    let (why, in_use) = match Portal::parse(url).map(|portal| instance_status(&portal)) {
         Some(Ok(status)) => {
             return match readiness(&status) {
                 Ok(report) => {
@@ -370,23 +371,37 @@ fn instance(url: &str) -> (Check, Option<Report>) {
                 }
             };
         }
-        Some(Err(NoStatus::Unreachable(error))) => {
-            format!("No Azure Double instance answers at {url} ({error}).")
-        }
-        Some(Err(NoStatus::NoAnswer(error))) => format!(
-            "Something at {url} accepted the connection but didn't answer as Azure Double does \
-             ({error})."
+        Some(Err(NoStatus::Unreachable(error))) => (
+            format!("No Azure Double instance answers at {url} ({error})."),
+            false,
         ),
-        Some(Err(NoStatus::NotAzureDouble(code))) => {
-            format!("{url} didn't answer as Azure Double's portal does (status {code}).")
-        }
-        None => format!("{url} isn't a loopback http:// address."),
+        Some(Err(NoStatus::NoAnswer(error))) => (
+            format!(
+                "Something at {url} accepted the connection but didn't answer as Azure Double \
+                 does ({error})."
+            ),
+            true,
+        ),
+        Some(Err(NoStatus::NotAzureDouble(code))) => (
+            format!("{url} didn't answer as Azure Double's portal does (status {code})."),
+            true,
+        ),
+        None => (format!("{url} isn't a loopback http:// address."), false),
     };
-    let check = Check::gap(
-        "instance",
-        format!("{why} Start one, or {pass}."),
-        start_remedy(START, url),
-    );
+    let check = if in_use {
+        // A start command for a port another program uses usually fails, so the check names none.
+        let detail = format!(
+            "{why} Stop the program that uses that port, then start Azure Double, or start it on \
+             another port with --portal-port. To check an instance on another port, {pass}."
+        );
+        Check::new("instance", State::Gap, detail, None)
+    } else {
+        Check::gap(
+            "instance",
+            format!("{why} Start one, or {pass}."),
+            start_remedy(START, url),
+        )
+    };
     (check, None)
 }
 
