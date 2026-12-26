@@ -196,7 +196,7 @@ A provider's one header action sits on the right side of the portal header, afte
 
 ## Search providers
 
-A search provider answers one scope of the portal's search box. The host lists the search declarations on `window.portalExtensions.registry.searchProviders` and publishes its module loader as `window.portalExtensions.loadModule`. The portal's [search box](../portal.md#search-the-local-cloud) in the page header is the caller: it calls the `runSearch` helper in `registry.js` with that registry and loader, and shows one group for each scope after its own groups of services, resource types, and resources. The host itself doesn't call `runSearch` and doesn't draw a search box.
+A search provider answers one scope of the portal's search box. The host lists the search declarations on `window.portalExtensions.registry.searchProviders` and publishes its module loader as `window.portalExtensions.loadModule`. The portal's [search box](../portal.md#search-the-local-cloud) in the page header is the caller: it calls the `runSearch` helper in `registry.js` with that registry and loader, and shows one group for each scope after its own groups, from services to applications. The host itself doesn't call `runSearch` and doesn't draw a search box.
 
 `runSearch(registry, query, { load, limit, timeoutMs })` asks every provider at once and returns after each has answered, failed, or run out of time. `timeoutMs` is 4000 milliseconds unless the caller sets it, and `limit` is 8 results per scope. A provider that hasn't answered by then is reported in `errors`, and the other providers' results still return. A slow provider therefore delays the whole answer by up to `timeoutMs`, and a caller that shows results waits for that answer.
 

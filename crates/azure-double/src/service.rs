@@ -4,11 +4,16 @@
 //! list every declared service by category, as the portal's All services page shows them, with
 //! the resource types each running service serves and how many of each the instance holds.
 //! `azure-double resource list` and `/api/management/resources` list those resources.
-//! `azure-double resource search` and `/api/management/search` find the services, resource types and
-//! resources whose name or ID holds a query, as the portal's search box shows them.
+//! `azure-double resource search` and `/api/management/search` find the services, resource types,
+//! resources, resource groups, subscriptions, users, groups and applications whose name or ID holds
+//! a query, as the portal's search box shows them.
 //!
 //! Every instance reports its registry, so these operations are built in like the service clock's.
 
+use std::sync::Arc;
+
+use azure_double_arm::ResourceGroups;
+use azure_double_directory::{Collection, Directory, Resource, Tenant};
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::registry::{ResourceTypes, Roster};
 use azure_double_provider::resources::{self, Resources};
@@ -125,7 +130,7 @@ const QUERY: Field = Field {
     name: "query",
     kind: Kind::Text,
     required: true,
-    summary: "The text to find, 1 to 100 characters, compared without regard to case with each service's, resource type's and resource's name and ID.",
+    summary: "The text to find, 1 to 100 characters, compared without regard to case with the name and ID of each service, resource type, resource, resource group, subscription, user, group and application.",
 };
 
 const LIMIT: Field = Field {
@@ -140,25 +145,31 @@ const MATCH: &[Field] = &[
         name: "kind",
         kind: Kind::Text,
         required: true,
-        summary: "What matched: service, resourceType or resource.",
+        summary: "What matched: service, resourceType, resource, resourceGroup, subscription, user, group or application.",
     },
     Field {
         name: "name",
         kind: Kind::Text,
         required: true,
-        summary: "The name a person knows it by: the service's title, the type, or the resource's name.",
+        summary: "The name a person knows it by: the service's title, the type, the resource's or resource group's name, or the display name of the subscription or directory object, or its ID when it has none.",
     },
     Field {
         name: "id",
         kind: Kind::Text,
         required: true,
-        summary: "The service's name, the type, or the resource's Resource Manager ID.",
+        summary: "The service's name, the type, the Resource Manager ID of the resource, resource group or subscription, or the directory object's ID.",
     },
     Field {
         name: "detail",
         kind: Kind::Text,
         required: true,
-        summary: "The service's category, the title of the service that serves the type, or the resource's type.",
+        summary: "The service's category, the title of the service that serves the type, the resource's type, the resource group's subscription, the user's principal name, the application's app ID, or the tenant of a subscription or group.",
+    },
+    Field {
+        name: "tenant",
+        kind: Kind::Text,
+        required: false,
+        summary: "The tenant that holds the resource group's subscription, the subscription or the directory object, whose entry the portal's Directory page opens. Absent for the other kinds.",
     },
     Field {
         name: "total",
@@ -191,11 +202,49 @@ const NOT_STARTED: Field = Field {
 
 const REPORT: &[Field] = &[RUNNING, INTEGRATIONS, NOT_STARTED];
 
-/// Reports the registry's roster and lists the resources the instance holds.
+/// Reports the registry's roster and lists the resources the instance holds. It also searches the
+/// resource groups Resource Manager holds and the tenants in the directory, when those run.
 pub(crate) struct Services {
     roster: Roster,
     resource_types: ResourceTypes,
     resources: Resources,
+    directory: Option<Arc<Directory>>,
+    resource_groups: Option<Arc<ResourceGroups>>,
+}
+
+/// One thing a search can find: its name, its ID, the detail shown beside it, and the tenant that
+/// holds it, for the kinds a tenant holds.
+struct Candidate {
+    name: String,
+    id: String,
+    detail: String,
+    tenant: Option<String>,
+}
+
+impl Candidate {
+    fn new(name: &str, id: &str, detail: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            id: id.to_owned(),
+            detail: detail.to_owned(),
+            tenant: None,
+        }
+    }
+
+    fn in_tenant(self, tenant: &Tenant) -> Self {
+        Self {
+            tenant: Some(tenant.id().to_owned()),
+            ..self
+        }
+    }
+}
+
+/// A directory object's display name, or its ID when it has none.
+fn named(resource: &Resource) -> &str {
+    match resource.display_name() {
+        "" => resource.id(),
+        name => name,
+    }
 }
 
 impl std::fmt::Debug for Services {
@@ -207,11 +256,19 @@ impl std::fmt::Debug for Services {
 }
 
 impl Services {
-    pub(crate) fn new(roster: Roster, resource_types: ResourceTypes, resources: Resources) -> Self {
+    pub(crate) fn new(
+        roster: Roster,
+        resource_types: ResourceTypes,
+        resources: Resources,
+        directory: Option<Arc<Directory>>,
+        resource_groups: Option<Arc<ResourceGroups>>,
+    ) -> Self {
         Self {
             roster,
             resource_types,
             resources,
+            directory,
+            resource_groups,
         }
     }
 
@@ -242,10 +299,14 @@ impl Services {
             .collect()
     }
 
-    /// The services, resource types and resources whose name or ID holds `query`, without regard
-    /// to case, in that order, at most `limit` of each kind. Each kind comes best match first, as
-    /// [`rank`] orders them, and matches that rank the same keep the order `service list` and
-    /// `resource list` give them. Only what those listings show can match.
+    /// The services, resource types, resources, resource groups, subscriptions, users, groups
+    /// and applications whose name or ID holds `query`, without regard to case, in that order, at
+    /// most `limit` of each kind. Each kind comes best match first, as [`rank`] orders them, and
+    /// matches that rank the same keep the order their listing gives them: `service list`,
+    /// `resource list`, Resource Manager's groups in subscription and name order, and the
+    /// directory's objects in tenant and ID order. Only what those listings show can match, so a
+    /// group whose subscription no tenant holds, or whose delete has finished, never does. It
+    /// reads only the names, IDs and details a result shows, never a password or a client secret.
     fn search(
         &self,
         query: Option<&str>,
@@ -275,14 +336,14 @@ impl Services {
         })?;
         let query = query.to_lowercase();
         let listings = self.list();
-        let services: Vec<[&str; 3]> = listings
+        let services = listings
             .iter()
             .map(|listing| {
                 let field = |name| listing.fields[name].as_str().unwrap_or_default();
-                [field("title"), field("name"), field("category")]
+                Candidate::new(field("title"), field("name"), field("category"))
             })
             .collect();
-        let types: Vec<[&str; 3]> = listings
+        let types = listings
             .iter()
             .flat_map(|listing| {
                 let title = listing.fields["title"].as_str().unwrap_or_default();
@@ -292,39 +353,82 @@ impl Services {
                     .flatten()
                     .map(move |kind| {
                         let kind = kind["type"].as_str().unwrap_or_default();
-                        [kind, kind, title]
+                        Candidate::new(kind, kind, title)
                     })
             })
             .collect();
-        let resources = self.resources(None)?;
-        let resources: Vec<[&str; 3]> = resources
+        let resources = self
+            .resources(None)?
             .iter()
             .map(|resource| {
                 let field = |name| resource.fields[name].as_str().unwrap_or_default();
-                [field("name"), field("id"), field("type")]
+                Candidate::new(field("name"), field("id"), field("type"))
             })
             .collect();
+        let tenants = self
+            .directory
+            .as_ref()
+            .map(|directory| directory.tenants())
+            .unwrap_or_default();
         let mut found = Vec::new();
         for (kind, candidates) in [
             ("service", services),
             ("resourceType", types),
             ("resource", resources),
+            ("resourceGroup", self.resource_groups(&tenants)),
+            (
+                "subscription",
+                held(&tenants, Collection::Subscriptions, |tenant, _| {
+                    tenant.display_name().to_owned()
+                }),
+            ),
+            (
+                "user",
+                held(&tenants, Collection::Users, |_, user| {
+                    graph_text(user, "userPrincipalName")
+                }),
+            ),
+            (
+                "group",
+                held(&tenants, Collection::Groups, |tenant, _| {
+                    tenant.display_name().to_owned()
+                }),
+            ),
+            (
+                "application",
+                held(&tenants, Collection::Applications, |_, application| {
+                    graph_text(application, "appId")
+                }),
+            ),
         ] {
-            let mut matches: Vec<(u8, [&str; 3])> = candidates
-                .into_iter()
-                .filter_map(|candidate| {
-                    Some((rank(&query, candidate[0], candidate[1])?, candidate))
-                })
-                .collect();
-            matches.sort_by_key(|(rank, _)| *rank);
-            let total = matches.len();
-            found.extend(matches.into_iter().take(limit).map(|(_, [name, id, detail])| {
-                record(
-                    json!({"kind": kind, "name": name, "id": id, "detail": detail, "total": total}),
-                )
-            }));
+            found.extend(best(kind, candidates, &query, limit));
         }
         Ok(found)
+    }
+
+    /// The resource groups Resource Manager holds, in subscription and name order, each with the
+    /// display name of its subscription as its detail, or none when Resource Manager doesn't run.
+    fn resource_groups(&self, tenants: &[Arc<Tenant>]) -> Vec<Candidate> {
+        let Some(groups) = &self.resource_groups else {
+            return Vec::new();
+        };
+        groups
+            .list()
+            .into_iter()
+            .filter_map(|(tenant, subscription, group)| {
+                let tenant = tenants.iter().find(|candidate| candidate.id() == tenant)?;
+                let id = group["id"].as_str().unwrap_or_default();
+                let subscription = tenant.resource(Collection::Subscriptions, &subscription)?;
+                Some(
+                    Candidate::new(
+                        group["name"].as_str().unwrap_or_default(),
+                        id,
+                        named(subscription),
+                    )
+                    .in_tenant(tenant),
+                )
+            })
+            .collect()
     }
 
     /// The resources of type `kind`, or of every type, or the not-started error when `kind` is a
@@ -355,6 +459,69 @@ impl Services {
             })
             .collect())
     }
+}
+
+/// The `candidates` of `kind` that match `query`, best match first as [`rank`] orders them, at
+/// most `limit` of them, each with the `total` that match.
+fn best(kind: &str, candidates: Vec<Candidate>, query: &str, limit: usize) -> Vec<Record> {
+    let mut matches: Vec<(u8, Candidate)> = candidates
+        .into_iter()
+        .filter_map(|candidate| Some((rank(query, &candidate.name, &candidate.id)?, candidate)))
+        .collect();
+    matches.sort_by_key(|(rank, _)| *rank);
+    let total = matches.len();
+    matches
+        .into_iter()
+        .take(limit)
+        .map(|(_, candidate)| {
+            let mut fields = Map::new();
+            fields.insert("kind".into(), json!(kind));
+            fields.insert("name".into(), json!(candidate.name));
+            fields.insert("id".into(), json!(candidate.id));
+            fields.insert("detail".into(), json!(candidate.detail));
+            if let Some(tenant) = candidate.tenant {
+                fields.insert("tenant".into(), json!(tenant));
+            }
+            fields.insert("total".into(), json!(total));
+            record(Value::Object(fields))
+        })
+        .collect()
+}
+
+/// Every object in `collection` of each of `tenants`, in tenant and ID order, with the detail
+/// `detail` gives it. A subscription's ID is its Resource Manager ID.
+fn held(
+    tenants: &[Arc<Tenant>],
+    collection: Collection,
+    detail: impl Fn(&Tenant, &Resource) -> String,
+) -> Vec<Candidate> {
+    tenants
+        .iter()
+        .flat_map(|tenant| {
+            tenant
+                .resources(collection)
+                .map(move |object| (tenant.as_ref(), object))
+        })
+        .map(|(tenant, object)| {
+            let id = if matches!(collection, Collection::Subscriptions) {
+                format!("/subscriptions/{}", object.id())
+            } else {
+                object.id().to_owned()
+            };
+            Candidate::new(named(object), &id, &detail(tenant, object)).in_tenant(tenant)
+        })
+        .collect()
+}
+
+/// The text of the Microsoft Graph field `field` of `object`, which never holds a password or a
+/// client secret, or an empty string.
+fn graph_text(object: &Resource, field: &str) -> String {
+    object
+        .graph()
+        .get(field)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn record(fields: Value) -> Record {
@@ -445,7 +612,7 @@ impl Provider for Services {
             },
             Operation {
                 id: SEARCH,
-                summary: "Find the services, resource types and resources whose name or ID holds the query, grouped by kind, best match first, at most limit of each.",
+                summary: "Find the services, resource types, resources, resource groups, subscriptions, users, groups and applications whose name or ID holds the query, grouped by kind, best match first, at most limit of each.",
                 noun: "resource",
                 verb: "search",
                 method: Method::GET,

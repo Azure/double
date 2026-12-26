@@ -6,14 +6,17 @@ import { PREFIX } from "./harness.mjs";
 
 export const TENANT = "11111111-1111-4111-8111-11111111111a";
 export const SUBSCRIPTIONS = ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"];
-const CLIENT = "22222222-2222-4222-8222-222222222222";
+export const CLIENT = "22222222-2222-4222-8222-222222222222";
 const PRINCIPAL = "3333cccc-3333-4333-8333-33333333cccc";
 const SECRET = "synthetic-client-secret";
 const RESOURCE_MANAGER_APPLICATION = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
 const RESOURCE_MANAGER_AUDIENCE = "https://management.azure.com/";
 export const VAULTS = "Microsoft.KeyVault/vaults";
+// A user and a group of the tenant, which the Directory page shows and the search box finds.
+export const USER = "88888888-8888-4888-8888-888888888888";
+export const GROUP = "99999999-9999-4999-8999-999999999999";
 
-// Imports a tenant that owns two subscriptions and an application with a client secret, redeems the
+// Imports a tenant that owns two subscriptions, a user, a group and an application with a client secret, redeems the
 // secret at the local authority for a Resource Manager token, and creates a resource group and a
 // vault in each subscription through the local Resource Manager. Returns the vaults' IDs.
 export async function seedVaults(endpoints) {
@@ -21,9 +24,12 @@ export async function seedVaults(endpoints) {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ document: {
-      organization: { id: TENANT, displayName: "Synthetic Tenant" },
+      organization: { id: TENANT, displayName: "Synthetic Tenant", verifiedDomains: [{ name: "synthetic.example" }] },
       subscriptions: SUBSCRIPTIONS.map((subscriptionId, index) => ({ subscriptionId, displayName: `Synthetic Subscription ${index + 1}` })),
-      applications: [{ id: "44444444-4444-4444-8444-444444444444", appId: CLIENT, passwordCredentials: [{
+      users: [{ id: USER, displayName: "Synthetic User", mailNickname: "synthetic.user", userPrincipalName: "synthetic.user@synthetic.example",
+        accountEnabled: true, passwordProfile: { password: "Synthetic-Pass-1", forceChangePasswordNextSignIn: false } }],
+      groups: [{ id: GROUP, displayName: "Synthetic Group", mailNickname: "synthetic-group", securityEnabled: true, mailEnabled: false, groupTypes: [] }],
+      applications: [{ id: "44444444-4444-4444-8444-444444444444", appId: CLIENT, displayName: "Synthetic Application", passwordCredentials: [{
         keyId: "66666666-6666-4666-8666-666666666666", secretText: SECRET,
         startDateTime: "2020-01-01T00:00:00Z", endDateTime: "2099-01-01T00:00:00Z" }] }],
       servicePrincipals: [{ id: PRINCIPAL, appId: CLIENT },

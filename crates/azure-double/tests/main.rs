@@ -54,6 +54,7 @@ mod portal;
 mod process_helper;
 mod registry;
 mod request;
+mod search;
 mod seed;
 mod start;
 mod storage;

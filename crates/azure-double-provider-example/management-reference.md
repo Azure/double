@@ -420,22 +420,23 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 
 ## `azure-double resource search`
 
-Find the services, resource types and resources whose name or ID holds the query, grouped by kind, best match first, at most limit of each.
+Find the services, resource types, resources, resource groups, subscriptions, users, groups and applications whose name or ID holds the query, grouped by kind, best match first, at most limit of each.
 
 - Request: `GET /api/management/search`
 - Changes state: no
 
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
-| `--query <text>` | `query` | query | string | yes | The text to find, 1 to 100 characters, compared without regard to case with each service's, resource type's and resource's name and ID. |
+| `--query <text>` | `query` | query | string | yes | The text to find, 1 to 100 characters, compared without regard to case with the name and ID of each service, resource type, resource, resource group, subscription, user, group and application. |
 | `--limit <integer>` | `limit` | query | integer | no | The most matches of each kind to return, 1 to 50. Leave it out for 8. |
 
 Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `kind` | string | What matched: service, resourceType or resource. |
-| `name` | string | The name a person knows it by: the service's title, the type, or the resource's name. |
-| `id` | string | The service's name, the type, or the resource's Resource Manager ID. |
-| `detail` | string | The service's category, the title of the service that serves the type, or the resource's type. |
+| `kind` | string | What matched: service, resourceType, resource, resourceGroup, subscription, user, group or application. |
+| `name` | string | The name a person knows it by: the service's title, the type, the resource's or resource group's name, or the display name of the subscription or directory object, or its ID when it has none. |
+| `id` | string | The service's name, the type, the Resource Manager ID of the resource, resource group or subscription, or the directory object's ID. |
+| `detail` | string | The service's category, the title of the service that serves the type, the resource's type, the resource group's subscription, the user's principal name, the application's app ID, or the tenant of a subscription or group. |
+| `tenant` | string | The tenant that holds the resource group's subscription, the subscription or the directory object, whose entry the portal's Directory page opens. Absent for the other kinds. |
 | `total` | integer | How many matches of this kind there are, including those past the limit. |

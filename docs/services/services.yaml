@@ -54,6 +54,7 @@ shared:
   - crates/azure-double/tests/process_helper.rs
   - crates/azure-double/tests/registry.rs
   - crates/azure-double/tests/request.rs
+  - crates/azure-double/tests/search.rs
   - crates/azure-double/tests/seed.rs
   - crates/azure-double/tests/start.rs
   - crates/azure-double/tests/start/**
