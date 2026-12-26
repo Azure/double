@@ -35,6 +35,7 @@ The lockfile pins the [Fluent UI](https://github.com/microsoft/fluentui) web com
    navigation.js
    notices.txt
    portal.js
+   search.js
    services.html
    services.js
    shell.css

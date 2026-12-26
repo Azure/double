@@ -1,0 +1,73 @@
+// Seeds vaults through the local Resource Manager of a running azure-double, as a script does, for
+// the tests of the pages that list and find resources.
+
+import assert from "node:assert/strict";
+import { PREFIX } from "./harness.mjs";
+
+export const TENANT = "11111111-1111-4111-8111-11111111111a";
+export const SUBSCRIPTIONS = ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"];
+const CLIENT = "22222222-2222-4222-8222-222222222222";
+const PRINCIPAL = "3333cccc-3333-4333-8333-33333333cccc";
+const SECRET = "synthetic-client-secret";
+const RESOURCE_MANAGER_APPLICATION = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+const RESOURCE_MANAGER_AUDIENCE = "https://management.azure.com/";
+export const VAULTS = "Microsoft.KeyVault/vaults";
+
+// Imports a tenant that owns two subscriptions and an application with a client secret, redeems the
+// secret at the local authority for a Resource Manager token, and creates a resource group and a
+// vault in each subscription through the local Resource Manager. Returns the vaults' IDs.
+export async function seedVaults(endpoints) {
+  const imported = await fetch(new URL(`${PREFIX.slice(1)}/tenants`, endpoints.portal), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ document: {
+      organization: { id: TENANT, displayName: "Synthetic Tenant" },
+      subscriptions: SUBSCRIPTIONS.map((subscriptionId, index) => ({ subscriptionId, displayName: `Synthetic Subscription ${index + 1}` })),
+      applications: [{ id: "44444444-4444-4444-8444-444444444444", appId: CLIENT, passwordCredentials: [{
+        keyId: "66666666-6666-4666-8666-666666666666", secretText: SECRET,
+        startDateTime: "2020-01-01T00:00:00Z", endDateTime: "2099-01-01T00:00:00Z" }] }],
+      servicePrincipals: [{ id: PRINCIPAL, appId: CLIENT },
+        { id: "77777777-7777-4777-8777-777777777777", appId: RESOURCE_MANAGER_APPLICATION,
+          servicePrincipalNames: [RESOURCE_MANAGER_APPLICATION, RESOURCE_MANAGER_AUDIENCE, RESOURCE_MANAGER_AUDIENCE.slice(0, -1)] }],
+    } }),
+  });
+  assert.equal(imported.status, 200, await imported.text());
+  const issued = await fetch(new URL(`${TENANT}/oauth2/v2.0/token`, endpoints.authority), {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "client_credentials", client_id: CLIENT, client_secret: SECRET,
+      scope: `${RESOURCE_MANAGER_AUDIENCE}.default` }),
+  });
+  assert.equal(issued.status, 200, await issued.clone().text());
+  const token = (await issued.json()).access_token;
+  const put = async (path, body) => {
+    const response = await fetch(new URL(path, endpoints.resourceManager), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 201, `${path}: ${await response.text()}`);
+  };
+  const ids = [];
+  for (const [index, subscription] of SUBSCRIPTIONS.entries()) {
+    const group = `/subscriptions/${subscription}/resourcegroups/group-${index + 1}`;
+    await put(`${group}?api-version=2024-11-01`, { location: "westus" });
+    const vault = `/subscriptions/${subscription}/resourceGroups/group-${index + 1}/providers/${VAULTS}/vault-${index + 1}`;
+    await put(`${vault}?api-version=2026-05-15`, {
+      location: index === 0 ? "eastus" : "westus",
+      properties: { tenantId: TENANT, sku: { family: "A", name: "standard" }, enableRbacAuthorization: false,
+        accessPolicies: [{ tenantId: TENANT, objectId: PRINCIPAL, permissions: { secrets: ["all"] } }] },
+    });
+    ids.push(vault);
+  }
+  return ids;
+}
+
+// Removes the subscription `subscription` of the seeded tenant through Directory.
+export async function removeSubscription(portal, subscription) {
+  const path = new URL(`${PREFIX.slice(1)}/tenants/${TENANT}/subscriptions/${subscription}`, portal);
+  const read = await fetch(path, { headers: { Accept: "application/json" } });
+  assert.equal(read.status, 200, await read.clone().text());
+  const removed = await fetch(path, { method: "DELETE", headers: { Accept: "application/json", "Content-Type": "application/json", "If-Match": read.headers.get("etag") } });
+  assert.ok(removed.ok, `${removed.status}: ${await removed.text()}`);
+}

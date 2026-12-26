@@ -72,7 +72,8 @@ await build({
   ...bundle, stdin: { contents: components, resolveDir: fileURLToPath(root), sourcefile: "components.js" },
   outfile: fileURLToPath(new URL("navigation.js", dist)),
 });
-const scripts = pages.filter((page) => page[3]).map(([, , , script]) => `pages/${script}.js`);
+// search.js runs the search box at the top of every page.
+const scripts = [...pages.filter((page) => page[3]).map(([, , , script]) => `pages/${script}.js`), "pages/search.js"];
 await build({ ...bundle, entryPoints: scripts, outdir: fileURLToPath(dist), target: "es2022" });
 await write("shell.css", themeCss() + await readFile(new URL("shell.css", root), "utf8"));
 await write("portal.js", await readFile(new URL("portal.js", root), "utf8"));

@@ -5,15 +5,12 @@
 // the management API answers at `/services` and `/resources`.
 
 import { PREFIX, count, empty, h, send, table, uid } from "./api.js";
+import { PAGES, serviceRow, typeLink } from "./links.js";
 
-// The services that have a portal page of their own.
-const PAGES = { directory: "directory.html", faults: "faults.html", devops: "devops.html" };
-
-const typeLink = (type) => `./all-services.html?type=${encodeURIComponent(type)}`;
-
+// The cell that names the service, with the ID the search box opens it by.
 function service(listing) {
   const page = PAGES[listing.name];
-  return h("td", {}, page ? h("a", { href: `./${page}` }, listing.title) : listing.title);
+  return h("td", { id: serviceRow(listing.name) }, page ? h("a", { href: `./${page}` }, listing.title) : listing.title);
 }
 
 function status(listing) {
@@ -51,6 +48,7 @@ async function list(state) {
   state.textContent = `${count(services.length, "service")} in ${sections.length} ${sections.length === 1 ? "category" : "categories"}. `
     + `${services.filter((listing) => listing.running).length} running.`;
   state.after(...sections);
+  document.getElementById(location.hash.slice(1))?.scrollIntoView();
 }
 
 // What the page says about `type` when no running service serves it: the option that starts the
