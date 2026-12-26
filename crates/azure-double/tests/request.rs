@@ -179,6 +179,22 @@ fn a_sign_in_request_is_recorded_with_the_id_of_its_route() {
     );
 }
 
+/// An update of a named version has its own route ID, so a script tells it apart from an update of
+/// the newest version.
+#[test]
+fn a_secret_update_is_recorded_with_the_id_of_its_route() {
+    let server = Instance::start(BIN, &[]);
+    for path in ["/secrets/s1/", "/secrets/s1/0123"] {
+        server.send("keyVault", "PATCH", path, &[]);
+    }
+    let entries = list(&server, "?host=keyVault");
+    let answered: Vec<&Value> = entries.iter().map(|entry| &entry["answeredBy"]).collect();
+    assert_eq!(
+        answered,
+        ["route:update-secret", "route:update-secret-version"]
+    );
+}
+
 /// The list that `ARM_CLOUD_METADATA_URL` makes the Azure CLI read holds the cloud twice: as the
 /// single object names it, and as `AzureStack`.
 #[test]
