@@ -511,10 +511,10 @@ fn devops_refuses_wildcard_and_nonlocal_https_origins() {
     }
 }
 
-/// Only the Key Vault origin may be a wildcard, as the public cloud serves each vault at its own
-/// name, and only as one leading `*.` label before the name suffix or a name under it.
+/// Of the HTTPS origins, only the Key Vault one may be a wildcard, as the public cloud serves each
+/// vault at its own name, and only as one leading `*.` label before a name under the name suffix.
 #[test]
-fn a_wildcard_origin_is_one_leading_label_under_a_concrete_local_name_for_key_vault_only() {
+fn a_wildcard_https_origin_is_one_leading_label_under_a_concrete_local_name_for_key_vault_only() {
     for (option, origin, listener) in [
         (
             "--key-vault-origin",

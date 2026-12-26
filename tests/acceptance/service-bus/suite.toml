@@ -2,7 +2,7 @@ name = "service-bus"
 version = "1"
 pack = "pack.json"
 tools = "localhost/acceptance-check-tools"
-hosts = ["localhost", "service-bus.azure-double.localhost"]
+hosts = ["localhost", "sbacceptance.service-bus.azure-double.localhost"]
 ready_seconds = 90
 required = [
     "provision-resource-group",
@@ -26,7 +26,7 @@ required = [
 
 [product]
 ready = 5671
-args = ["start", "--service-bus-origin", "amqps://service-bus.azure-double.localhost:5671", "--output", "json"]
+args = ["start", "--service-bus-origin", "amqps://*.service-bus.azure-double.localhost:5671", "--output", "json"]
 
 [[client]]
 name = "dotnet-service-bus"

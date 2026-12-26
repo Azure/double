@@ -68,6 +68,7 @@ A client that speaks a protocol other than HTTP needs a stream listener, which g
 
 - **Options.** The port option runs the listener without TLS, and the origin option runs it with TLS, so one run has one or the other. The origin's scheme is the declared one with an `s` added, such as `examples://localhost:7443`, and it always has a port. Its name and certificate follow the same rules as an HTTPS origin's.
 - **Port.** A stream listener shares its port with no other listener, because the server can't route its connections by a `Host` header.
+- **Wildcard origin.** The origin can be a wildcard, such as `amqps://*.service-bus.azure-double.localhost:5671`, so that each resource gets a host name of its own that the listener's certificate covers. The origins in `Connection` and `Call` keep the `*.`, and the provider puts the resource's name in its place.
 - **Routes.** A stream host has no routes. The registry refuses a declaration with routes on one, or without a handler for one.
 - **HTTP features.** [Fault rules](management.md#fault-rules) and the request log read HTTP requests, so they don't apply to a stream listener, and `--host` doesn't accept its name.
 - **Stopping.** The listener closes a connection right away when the service that declares it isn't running. When `azure-double` stops, it closes every open connection.

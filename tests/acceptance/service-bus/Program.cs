@@ -18,7 +18,6 @@ using Microsoft.Azure.Amqp;
 using Microsoft.Azure.Amqp.Encoding;
 using Microsoft.Azure.Amqp.Framing;
 using Microsoft.Azure.Amqp.Sasl;
-using Microsoft.Azure.Amqp.Transport;
 
 if (args is ["--versions", ..])
 {
@@ -527,7 +526,8 @@ static class Fixture
     static readonly string Portal = Environment.GetEnvironmentVariable("SERVICE_BUS_PORTAL") ?? "http://127.0.0.1:7400/";
     static readonly string Arm = Environment.GetEnvironmentVariable("SERVICE_BUS_RESOURCE_MANAGER") ?? "https://localhost:7401/";
     static readonly string Authority = Environment.GetEnvironmentVariable("SERVICE_BUS_AUTHORITY") ?? "https://localhost:7402/";
-    public static readonly string Listener = Environment.GetEnvironmentVariable("SERVICE_BUS_ENDPOINT") ?? "amqps://service-bus.azure-double.localhost:5671";
+    // The suite's name server knows the host name of this namespace.
+    const string NamespaceName = "sbacceptance";
     // The application ID of Azure Resource Manager, whose service principal names are the audience
     // of the token the driver requests.
     const string ResourceManagerApplication = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
@@ -606,7 +606,7 @@ static class Fixture
     public static Task<ServiceBusNamespaceResource> Namespace() => space ??= CreateNamespace();
 
     static async Task<ServiceBusNamespaceResource> CreateNamespace() =>
-        (await (await Group()).GetServiceBusNamespaces().CreateOrUpdateAsync(WaitUntil.Completed, Fixture.Unique("sbacceptance"),
+        (await (await Group()).GetServiceBusNamespaces().CreateOrUpdateAsync(WaitUntil.Completed, NamespaceName,
             new ServiceBusNamespaceData(Location) { Sku = new ServiceBusSku(ServiceBusSkuName.Standard) })).Value;
 
     static ServiceBusAdministrationClient Administration() => new(AzureConnection);
@@ -680,15 +680,10 @@ static class Fixture
         return names;
     }
 
-    public static ServiceBusClientOptions ClientOptions()
+    public static ServiceBusClientOptions ClientOptions() => new()
     {
-        var options = new ServiceBusClientOptions
-        {
-            RetryOptions = new ServiceBusRetryOptions { MaxRetries = 0, TryTimeout = TimeSpan.FromSeconds(30) },
-        };
-        if (AzureConnection == null) options.CustomEndpointAddress = new Uri(Listener);
-        return options;
-    }
+        RetryOptions = new ServiceBusRetryOptions { MaxRetries = 0, TryTimeout = TimeSpan.FromSeconds(30) },
+    };
 
     public static async Task<ServiceBusClient> Client() => new(await ConnectionString(), ClientOptions());
 
@@ -760,26 +755,8 @@ sealed class SignedInConnection(string host, AmqpConnection connection) : ICbsTo
     readonly AmqpCbsLink claims = new(connection);
     string keyName = "", key = "";
 
-    // Connects to the listener, and names the namespace's own host in the open, as CustomEndpointAddress makes ServiceBusClient do.
-    public static async Task<SignedInConnection> Open(string host)
-    {
-        var listener = new Uri(Fixture.Listener);
-        var version = new AmqpVersion(1, 0, 0);
-        var sasl = new SaslTransportProvider();
-        sasl.Versions.Add(version);
-        sasl.AddHandler(new SaslAnonymousHandler("MSSBCBS"));
-        var amqp = new AmqpTransportProvider();
-        amqp.Versions.Add(version);
-        var settings = new AmqpSettings();
-        settings.TransportProviders.Add(sasl);
-        settings.TransportProviders.Add(amqp);
-        var tls = new TlsTransportSettings(new TcpTransportSettings { Host = listener.Host, Port = listener.Port }) { TargetHost = listener.Host };
-        var transport = await new AmqpTransportInitiator(settings, tls).ConnectTaskAsync(Timeout);
-        var connection = new AmqpConnection(transport, settings,
-            new AmqpConnectionSettings { ContainerId = Guid.NewGuid().ToString(), HostName = host });
-        await connection.OpenAsync(Timeout);
-        return new(host, connection);
-    }
+    public static async Task<SignedInConnection> Open(string host) =>
+        new(host, await new AmqpConnectionFactory().OpenConnectionAsync(new Uri($"amqps://{host}:5671"), new SaslAnonymousHandler("MSSBCBS"), Timeout));
 
     public async Task SignIn(ServiceBusConnectionStringProperties properties)
     {

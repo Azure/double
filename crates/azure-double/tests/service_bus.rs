@@ -7,10 +7,16 @@
 //! `Microsoft.ServiceBus` at api-version 2026-01-01 describes them. The acceptance suite in
 //! `tests/acceptance/service-bus` drives the AMQP listener with the released .NET client.
 
+use std::net::TcpStream;
+
+use rustls::ClientConnection;
+use rustls::pki_types::ServerName;
 use serde_json::{Value, json};
 
 use crate::support::authority::{form, random, send as post};
+use crate::support::child::HANG_LIMIT;
 use crate::support::instance::Instance;
+use crate::support::tls_client::{StateHome, client, export_root};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 const TENANT: &str = "11111111-1111-4111-8111-111111111111";
@@ -275,6 +281,57 @@ fn the_root_rule_lists_generated_keys_and_connection_strings() {
         &Value::Null,
     );
     assert_eq!(status, 404);
+}
+
+/// Under a wildcard origin, a connection string names a host that a client trusting only the
+/// installation root reaches, so the client needs no other address.
+#[test]
+fn a_wildcard_origin_serves_the_host_name_in_a_connection_string() {
+    let state = StateHome::new("service-bus-wildcard");
+    let server = Instance::start_with(
+        BIN,
+        &[
+            "--service-bus-origin",
+            "amqps://*.service-bus.azure-double.localhost:0",
+        ],
+        &[state.variable()],
+    );
+    let arm = Arm::new(&server);
+    create_namespace(&arm);
+    let (status, keys) = arm.send(
+        "POST",
+        &path("/AuthorizationRules/RootManageSharedAccessKey/listKeys"),
+        &Value::Null,
+    );
+    assert_eq!(status, 200, "{keys}");
+    let host = keys["primaryConnectionString"]
+        .as_str()
+        .and_then(|connection| connection.strip_prefix("Endpoint=sb://"))
+        .and_then(|rest| rest.split_once("/;"))
+        .map(|(host, _)| host.to_owned())
+        .expect("an endpoint");
+    assert_eq!(
+        host,
+        format!("{NAMESPACE}.service-bus.azure-double.localhost")
+    );
+
+    let port = server
+        .endpoint("serviceBus")
+        .strip_prefix("amqps://*.service-bus.azure-double.localhost:")
+        .and_then(|port| port.trim_end_matches('/').parse::<u16>().ok())
+        .expect("the wildcard origin with its port");
+    let name = ServerName::try_from(host).expect("a server name");
+    let mut connection =
+        ClientConnection::new(client(&export_root(BIN, &state)), name).expect("a TLS client");
+    let mut socket = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
+    socket
+        .set_read_timeout(Some(HANG_LIMIT))
+        .expect("the timeout is valid");
+    while connection.is_handshaking() {
+        connection
+            .complete_io(&mut socket)
+            .expect("the certificate covers the namespace's host name");
+    }
 }
 
 // covers: service-bus Queues_CreateOrUpdate

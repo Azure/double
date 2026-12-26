@@ -576,12 +576,14 @@ fn namespace_document(namespace: &Namespace, origins: &Origins) -> Value {
 }
 
 /// The host name of `namespace`: its name, in lowercase, as the first label under the Service Bus
-/// listener's host name.
+/// listener's host name. Under a wildcard origin such as
+/// `amqps://*.service-bus.azure-double.localhost:5671`, it takes the place of the `*`.
 fn namespace_host(namespace: &Namespace, origins: &Origins) -> String {
     let host = origins
         .get(crate::LISTENER)
         .and_then(|origin| origin.split_once("://"))
         .and_then(|(_, rest)| rest.split([':', '/']).next())
+        .map(|host| host.strip_prefix("*.").unwrap_or(host))
         .filter(|host| !host.is_empty())
         .unwrap_or(DEFAULT_HOST);
     format!("{}.{host}", namespace.name.to_ascii_lowercase())
