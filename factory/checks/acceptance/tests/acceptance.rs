@@ -827,14 +827,14 @@ fn undeclared_address_is_unreachable() {
     let tools = format!("tools = \"{pinned}\"");
     let suite = edited(
         "addresses.toml",
-        "absent.toml",
+        "undeclared-addresses.toml",
         &[
             (&format!("tools = \"{TOOLS}\""), &tools),
             (DECLARED, ""),
             (LISTENED, "''']"),
         ],
     );
-    let absent = check(&suite, "absent");
+    let absent = check(&suite, "undeclared-addresses");
     let report = &absent.report;
     assert_eq!(absent.status.code(), Some(1), "{}", absent.stderr);
     // The product still answers by name on loopback, so the run reached the runner, and only the
