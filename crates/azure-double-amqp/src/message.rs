@@ -26,6 +26,7 @@ pub struct Message {
     pub application_properties: Option<ApplicationProperties>,
     bare: Vec<u8>,
     value: Option<Value>,
+    data: Vec<Vec<u8>>,
 }
 
 fn decode_section<'a, T: serde_amqp::serde::Deserialize<'a>>(
@@ -53,6 +54,7 @@ impl Message {
             application_properties: None,
             bare: Vec::new(),
             value: None,
+            data: Vec::new(),
         };
         let mut bare_start = None;
         let mut bare_end = payload.len();
@@ -72,7 +74,12 @@ impl Message {
                     message.application_properties =
                         Some(decode_section(bytes, "application properties")?);
                 }
-                Section::Data | Section::AmqpSequence => body = true,
+                Section::Data => {
+                    body = true;
+                    let data: fe2o3_amqp_types::messaging::Data = decode_section(bytes, "data")?;
+                    message.data.push(data.0.into_vec());
+                }
+                Section::AmqpSequence => body = true,
                 Section::AmqpValue => {
                     body = true;
                     let value: fe2o3_amqp_types::messaging::AmqpValue<Value> =
@@ -103,6 +110,14 @@ impl Message {
     /// The body of a message whose body is one AMQP value.
     pub(crate) const fn value(&self) -> Option<&Value> {
         self.value.as_ref()
+    }
+
+    /// The bytes of each data section of the body, in order. The released .NET client sends a batch
+    /// as one message with an encoded message in each data section, in `AmqpMessageConverter.cs` of
+    /// [Azure.Messaging.ServiceBus](https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpMessageConverter.cs#L66-L129).
+    #[must_use]
+    pub fn data(&self) -> &[Vec<u8>] {
+        &self.data
     }
 }
 
@@ -226,6 +241,19 @@ mod tests {
         );
         assert!(payload.ends_with(message.bare()));
         assert!(message.bare().starts_with(&[0x00, 0x53, 0x73]));
+    }
+
+    #[test]
+    fn each_data_section_of_a_batch_is_kept() {
+        let inner = client_payload();
+        let mut payload = serde_amqp::to_vec(&Properties::default()).unwrap();
+        for _ in 0..2 {
+            payload.extend(serde_amqp::to_vec(&Data(Binary::from(inner.clone()))).unwrap());
+        }
+        let batch = Message::decode(&payload).unwrap();
+        assert_eq!(batch.data(), [inner.clone(), inner.clone()]);
+        let first = Message::decode(&batch.data()[0]).unwrap();
+        assert_eq!(first.data(), [b"work".to_vec()]);
     }
 
     #[test]
