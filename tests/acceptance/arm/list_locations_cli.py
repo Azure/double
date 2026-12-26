@@ -27,8 +27,9 @@ class Cli:
         self.az("cloud", "register", "--name", "AzureDouble",
                 "--endpoint-resource-manager", product.arm)
         self.az("cloud", "set", "--name", "AzureDouble")
+        # A generated secret can start with "-", which the CLI reads as an option without the "=".
         self.az("login", "--service-principal", "--username", tenant.client,
-                "--password", tenant.secret, "--tenant", tenant.id)
+                f"--password={tenant.secret}", "--tenant", tenant.id)
         assert self.az("account", "show")["id"] == SUBSCRIPTION
 
     def az(self, *args):
