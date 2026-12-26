@@ -227,6 +227,10 @@ impl Table {
 /// Rewrites a declared template the way Routerama takes it, without its final `/`, and reports
 /// whether it had one.
 fn register(template: &'static str, any_case: bool) -> Result<(String, bool), String> {
+    // Without its final `/`, the path `//` is `/`, which Routerama accepts.
+    if template.contains("//") {
+        return Err(unmatchable(template));
+    }
     let (path, ends_in_slash) = match template.strip_suffix('/') {
         Some(path) if !path.is_empty() => (path, true),
         _ => (template, false),
@@ -261,11 +265,14 @@ fn refusal(templates: &[&'static str], any_case: bool, problem: String) -> Strin
             .and_then(|(registered, _)| Table::new(vec![(&Method::GET, registered, 0)]))
             .is_err()
     });
-    refused.map_or(problem, |template| {
-        format!(
-            "The router can't match the path '{template}'. A path starts with '/', has no '//', holds only characters that a URL path allows, and has at most one capture in a segment."
-        )
-    })
+    refused.map_or(problem, |template| unmatchable(template))
+}
+
+/// The message for a declared template that the router can't match.
+fn unmatchable(template: &str) -> String {
+    format!(
+        "The router can't match the path '{template}'. A path starts with '/', has no '//', holds only characters that a URL path allows, and has at most one capture in a segment."
+    )
 }
 
 /// Rewrites a request path, or a template's literal text, as the text that Routerama compares.
