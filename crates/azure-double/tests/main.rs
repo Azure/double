@@ -46,6 +46,7 @@ mod key_vault_backup;
 mod key_vault_endpoint;
 mod key_vault_service_time;
 mod key_vault_wildcard_origin;
+mod mail;
 mod managed_identity;
 mod management;
 mod monitor;

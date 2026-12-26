@@ -46,6 +46,7 @@ shared:
   - crates/azure-double/tests/fault.rs
   - crates/azure-double/tests/flag.rs
   - crates/azure-double/tests/init.rs
+  - crates/azure-double/tests/mail.rs
   - crates/azure-double/tests/main.rs
   - crates/azure-double/tests/management.rs
   - crates/azure-double/tests/monitor.rs
