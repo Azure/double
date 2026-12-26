@@ -127,6 +127,7 @@ impl ResourceManager for Dispatcher {
                 provider,
                 id,
                 params,
+                ..
             } => self.call(&*provider, id, &params, &request, Some(dispatch.principal)),
             Found::OtherMethods(methods) => respond::method_not_allowed(&methods),
             Found::Nothing => self.unrouted(Host::ResourceManager, request.method(), path),

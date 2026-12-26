@@ -249,6 +249,7 @@ fn start_with(providers: Vec<Arc<dyn Provider>>, authorizer: Arc<dyn Authorizer>
                 authorizer,
                 resources: azure_double_provider::resources::Resources::default(),
                 admission: None,
+                service_names: Vec::new(),
             },
             None,
             CloudProfile::public(),

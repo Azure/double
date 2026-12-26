@@ -249,6 +249,74 @@ fn the_test_issuer_answers_imds_in_the_documented_shape() {
     assert_imds_token(status, &head, &body);
 }
 
+/// The managed identity listener refuses an App Service token request whose `X-IDENTITY-HEADER`
+/// isn't the secret before the provider sees it. The request still matched the provider's route,
+/// so its entry names the provider's service beside the refusal.
+#[test]
+fn an_app_service_request_refused_for_its_secret_names_the_service() {
+    let server = start_with_managed_identity();
+    let managed_identity = port_of(&server.ready["endpoints"]["managedIdentity"]);
+    let query = "/MSI/token?api-version=2019-08-01&resource=https%3A%2F%2Fvault.azure.net";
+    let (status, head, _) =
+        request_with(managed_identity, query, &[("X-IDENTITY-HEADER", "guess")]);
+    assert_eq!(status, 401, "{head}");
+
+    let entry = only_entry(&server, "/MSI/token");
+    assert_eq!(entry["status"], 401, "{entry}");
+    assert_eq!(entry["answeredBy"], "identity-header", "{entry}");
+    assert_eq!(entry["service"], "example", "{entry}");
+}
+
+/// The managed identity listener refuses an IMDS token request without `Metadata: true` before the
+/// provider sees it. The request still matched the provider's route, so its entry names the
+/// provider's service beside the refusal.
+#[test]
+fn an_imds_request_refused_for_its_metadata_header_names_the_service() {
+    let server = start_with_managed_identity();
+    let managed_identity = port_of(&server.ready["endpoints"]["managedIdentity"]);
+    let query = "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.azure.net";
+    let (status, head, _) = request_with(managed_identity, query, &[]);
+    assert_eq!(status, 400, "{head}");
+
+    let entry = only_entry(&server, "/metadata/identity/oauth2/token");
+    assert_eq!(entry["status"], 400, "{entry}");
+    assert_eq!(entry["answeredBy"], "metadata-header", "{entry}");
+    assert_eq!(entry["service"], "example", "{entry}");
+}
+
+/// A method that no route on the path accepts gets `405`. No route matches the request's method,
+/// so its entry names no service.
+#[test]
+fn a_405_for_a_method_the_route_refuses_names_no_service() {
+    let server = start_with_managed_identity();
+    let resource_manager = port_of(&server.ready["endpoints"]["resourceManager"]);
+    let (status, head, _) = request(resource_manager, "DELETE", "/example/v1.0/origins");
+    assert_eq!(status, 405, "{head}");
+
+    let entry = only_entry(&server, "/example/v1.0/origins");
+    assert_eq!(entry["method"], "DELETE", "{entry}");
+    assert_eq!(entry["status"], 405, "{entry}");
+    assert_eq!(entry["answeredBy"], "unrouted", "{entry}");
+    assert!(entry.get("service").is_none(), "{entry}");
+}
+
+/// The one entry that `after=0` lists for `path`.
+fn only_entry(server: &Server, path: &str) -> Value {
+    let portal = port_of(&server.ready["endpoints"]["portal"]);
+    let (status, head, body) = request(portal, "GET", "/api/management/requests?after=0");
+    assert_eq!(status, 200, "{head}");
+    let entries: Value = serde_json::from_slice(&body).expect("the entries are JSON");
+    let mut matching: Vec<Value> = entries
+        .as_array()
+        .expect("an array")
+        .iter()
+        .filter(|entry| entry["path"] == path)
+        .cloned()
+        .collect();
+    assert_eq!(matching.len(), 1, "{entries}");
+    matching.remove(0)
+}
+
 /// Starts every listener on a free port, with the managed identity listener on loopback and the
 /// App Service secret `synthetic-secret`.
 fn start_with_managed_identity() -> Server {

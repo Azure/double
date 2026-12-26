@@ -1122,6 +1122,51 @@ fn a_vault_put_into_a_group_being_deleted_is_refused() {
     assert_eq!(server.read(FIRST, "draining", &token), 404);
 }
 
+/// The request log names the service whose route answered each Resource Manager request: the
+/// group writes are `arm`'s, and the vault `PUT` that the gate refuses with `409
+/// ResourceGroupBeingDeleted` while its group is deleted is `key-vault`'s.
+#[test]
+fn a_vault_put_refused_while_its_group_is_deleted_names_key_vault() {
+    let server = Server::start();
+    let token = server.token();
+    let path = group(FIRST, "emptying");
+    let created = server.send("PUT", &path, &json!({"location": "westus"}), Some(&token));
+    assert_eq!(created.status, 201, "{}", created.body);
+    let deleted = server.send("DELETE", &path, &Value::Null, Some(&token));
+    assert_eq!(deleted.status, 202, "{}", deleted.body);
+    let vault = vault("emptying", "late-vault");
+    let refused = server.send("PUT", &vault, &vault_body(), Some(&token));
+    assert_eq!(refused.status, 409, "{}", refused.body);
+
+    let listed = server
+        .instance
+        .call("GET", "/api/management/requests?after=0", None, None);
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    let listed = listed.json();
+    let seen: Vec<(&str, u64, Option<&str>)> = listed
+        .as_array()
+        .expect("a list of entries")
+        .iter()
+        .filter(|entry| entry["host"] == "resourceManager")
+        .map(|entry| {
+            (
+                entry["method"].as_str().expect("a method"),
+                entry["status"].as_u64().expect("a status"),
+                entry["service"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("PUT", 201, Some("arm")),
+            ("DELETE", 202, Some("arm")),
+            ("PUT", 409, Some("key-vault")),
+        ],
+        "{listed}"
+    );
+}
+
 /// A vault's body: a standard vault in the first tenant whose access policy lets the client read
 /// and write secrets.
 fn vault_body() -> Value {
