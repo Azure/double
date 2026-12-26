@@ -5,17 +5,18 @@
 //! the folder as its only `PATH` entry. On Windows, Rust looks for a program in the running
 //! program's own folder before the system folders and `PATH`; elsewhere, it searches only `PATH`.
 //! Either way the stand-in is the first `gh` the dispatcher finds, never one installed on the
-//! host. Copying only before the tests start keeps a test from starting a program while another
-//! test still has a copy open for writing, which fails on Linux with "Text file busy". Started as
-//! `gh`, the binary records the call in the folder that `PR_DISPATCH_TEST_ANSWERS` names and
-//! answers from files that the test wrote there instead of calling GitHub. A plain harness lets
-//! one binary be both the tests and the stand-in.
+//! host. Started as `gh`, the binary records the call in the folder that
+//! `PR_DISPATCH_TEST_ANSWERS` names and answers from files that the test wrote there instead of
+//! calling GitHub. A plain harness lets one binary be both the tests and the stand-in.
 #![expect(
     clippy::unwrap_used,
     clippy::print_stdout,
     reason = "A plain harness has no cfg(test), so it reports through standard output, and its \
               tests and stand-in fail by panicking, as libtest tests do."
 )]
+#[expect(dead_code, reason = "these tests report a failed copy themselves")]
+#[path = "../../../../xtask/tests/support/executable_copy.rs"]
+mod executable_copy;
 #[path = "../../../runner/tests/shared/harness.rs"]
 mod harness;
 
@@ -113,9 +114,11 @@ fn copy_programs() -> io::Result<()> {
     let dir = programs();
     fs::create_dir(&dir)?;
     let exe = |name: &str| dir.join(format!("{name}{}", env::consts::EXE_SUFFIX));
-    fs::copy(env::current_exe()?, exe("gh"))?;
-    fs::copy(env!("CARGO_BIN_EXE_pr-dispatch"), exe("pr-dispatch"))?;
-    Ok(())
+    executable_copy::try_copy_executable(&env::current_exe()?, &exe("gh"))?;
+    executable_copy::try_copy_executable(
+        Path::new(env!("CARGO_BIN_EXE_pr-dispatch")),
+        &exe("pr-dispatch"),
+    )
 }
 
 /// The copy of the dispatcher, with [`programs`] as its only `PATH` folder, the test's folder
@@ -252,6 +255,19 @@ fn the_programs_folder_is_never_reused() {
     assert_eq!(after, before);
 }
 
+/// A program that can't be copied is an error that names both paths, which `main` reports. It
+/// doesn't panic.
+fn a_failed_copy_is_an_error_that_names_both_paths() {
+    let dir = fresh_dir("failed-copy");
+    let (from, to) = (dir.join("missing"), dir.join("copy"));
+    let error = executable_copy::try_copy_executable(&from, &to).unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains(&from.display().to_string()), "{message}");
+    assert!(message.contains(&to.display().to_string()), "{message}");
+    assert!(!to.exists());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 fn a_queue_that_cant_be_written_stops_with_an_error() {
     // A concurrent spawn can inherit a pipe reader until close-on-exec takes effect.
     let out = Command::new(env::current_exe().unwrap())
@@ -343,6 +359,10 @@ const TESTS: &[harness::Test] = &[
     (
         "the_programs_folder_is_never_reused",
         the_programs_folder_is_never_reused,
+    ),
+    (
+        "a_failed_copy_is_an_error_that_names_both_paths",
+        a_failed_copy_is_an_error_that_names_both_paths,
     ),
     (
         "the_queue_comes_from_the_login_and_the_open_pull_requests_with_only_those_two_reads",
