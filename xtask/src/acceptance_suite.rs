@@ -163,6 +163,17 @@ const SUITES: &[Suite] = &[
         }),
     },
     Suite {
+        name: "service-bus",
+        product: "service-bus/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/service-bus-client",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
+    },
+    Suite {
         name: "storage",
         product: "storage/Product.Containerfile",
         clients: &[Client {

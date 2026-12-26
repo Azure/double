@@ -55,6 +55,7 @@ mod process_helper;
 mod registry;
 mod request;
 mod seed;
+mod service_bus;
 mod start;
 mod storage;
 mod tenant;

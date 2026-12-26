@@ -31,6 +31,7 @@ azure-double-mail = { version = "0.1.0", path = "../azure-double-mail" }
 azure-double-managed-identity = { version = "0.1.0", path = "../azure-double-managed-identity" }
 azure-double-monitor = { version = "0.1.0", path = "../azure-double-monitor" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
+azure-double-service-bus = { version = "0.1.0", path = "../azure-double-service-bus" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
 azure-double-storage = { version = "0.1.0", path = "../azure-double-storage" }
 azure-double-tls = { version = "0.1.0", path = "../azure-double-tls" }

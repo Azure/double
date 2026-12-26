@@ -22,6 +22,7 @@ jobs:
           - { suite: graph }
           - { suite: graph/python }
           - { suite: key-vault }
+          - { suite: service-bus }
           - { suite: storage }
           - { suite: storage/blob }
           - { suite: storage/javascript }

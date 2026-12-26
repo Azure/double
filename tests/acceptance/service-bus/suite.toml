@@ -1,0 +1,37 @@
+name = "service-bus"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["localhost", "service-bus.azure-double.localhost"]
+ready_seconds = 90
+required = [
+    "provision-resource-group",
+    "namespace-create-long-running",
+    "authorization-rule-list-keys",
+    "queue-create",
+    "queue-read-list-delete",
+    "send-receive-peek-lock",
+    "complete-message",
+    "lock-exclusive",
+    "lock-expiry",
+    "queue-recreate",
+    "entity-recreate-old-links",
+    "send-missing-queue",
+    "wrong-key-refused",
+]
+
+[excluded]
+"defer-refused" = "The case is open: its expected result is undetermined, because no source read shows the frames DeferMessageAsync and ReceiveDeferredMessageAsync send or how Azure.Messaging.ServiceBus 7.21.0 surfaces a refused defer. Source: https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs"
+"session-receiver-refused" = "The case is open: its expected result is undetermined, because no source read shows what Azure returns when a session receiver attaches to a queue without sessions, or how the client surfaces it. Source: https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpConnectionScope.cs#L885-L900"
+
+[product]
+ready = 5671
+args = ["start", "--service-bus-origin", "amqps://service-bus.azure-double.localhost:5671", "--output", "json"]
+
+[[client]]
+name = "dotnet-service-bus"
+image = "localhost/service-bus-client"
+results = "/tmp/results-service-bus.json"
+args = ["--results", "/tmp/results-service-bus.json"]
+versions = { "Azure.Identity" = "1.21.0", "Azure.ResourceManager" = "1.14.0", "Azure.ResourceManager.ServiceBus" = "1.2.0", "Azure.Messaging.ServiceBus" = "7.21.0", "Microsoft.Azure.Amqp" = "2.7.0" }
+version_command = ["dotnet", "/acceptance/ServiceBusAcceptance.dll", "--versions"]

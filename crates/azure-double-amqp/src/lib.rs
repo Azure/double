@@ -142,6 +142,18 @@ pub trait Handler: Send {
     /// The error to detach the link with.
     fn attach(&mut self, link: &Link) -> Result<(), Error>;
 
+    /// Whether `link`, which [`attach`](Self::attach) accepted, may stay open. The connection asks
+    /// about each link before it sends deliveries, at the times that [`fetch`](Self::fetch) lists.
+    /// An error detaches the link with it, which is how a service ends a link after the attach,
+    /// such as when its queue is deleted.
+    ///
+    /// # Errors
+    ///
+    /// The error to detach the link with.
+    fn check(&mut self, _link: &Link) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// The client sent `message` on `link`. The outcome settles the delivery.
     fn transfer(&mut self, link: &Link, message: Message) -> Outcome;
 
