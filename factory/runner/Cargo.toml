@@ -24,9 +24,9 @@ name = "app-input"
 path = "src/app_input.rs"
 
 [[test]]
-name = "copilot"
-path = "tests/copilot/main.rs"
-# The test binary is also the stand-in Copilot program, so it has its own entry point.
+name = "agent_dispatch"
+path = "tests/agent_dispatch/main.rs"
+# The test binary is also the stand-in for each agent program, so it has its own entry point.
 harness = false
 
 [[test]]

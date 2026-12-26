@@ -1,7 +1,7 @@
 //! A stand-in for the Copilot command-line program, so tests control what the agent does.
 //!
 //! It appends its arguments, as one JSON array per line, to `calls.log` in the directory that
-//! `STAND_IN_COPILOT` names, and then follows that directory's `answer.json`:
+//! `STAND_IN_AGENT_PROGRAM` names, and then follows that directory's `answer.json`:
 //! - `output` is the JSON object that ends its reply. The reply starts with a sentence that
 //!   holds another object, as an agent's working notes might, and puts the result in a fenced
 //!   block. Without `output`, the reply is `done.` without a line ending.
@@ -38,7 +38,7 @@ use std::{
 };
 
 /// The variable that makes the test binary act as the stand-in.
-pub(crate) const VAR: &str = "STAND_IN_COPILOT";
+pub(crate) const VAR: &str = "STAND_IN_AGENT_PROGRAM";
 
 #[expect(
     clippy::disallowed_methods,
@@ -91,19 +91,34 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
         let events = answer["session"]["events"].as_str().unwrap();
         fs::write(record.join("events.jsonl"), events).unwrap();
     }
-    if let (Some(content), Some(path)) = (answer["file"].as_str(), asked_file(value(&args, "-p"))) {
+    write_file(&answer, value(&args, "-p"));
+    let reply = reply(&answer);
+    let mut stdout = io::stdout().lock();
+    write!(stdout, "{reply}").unwrap();
+    stdout.flush().unwrap();
+    let code = answer["exit"].as_u64().unwrap_or(0);
+    ExitCode::from(u8::try_from(code).unwrap())
+}
+
+/// Writes what `answer` gives as `file` or `file_bytes` to the file `prompt` asks for.
+pub(crate) fn write_file(answer: &Value, prompt: &str) {
+    let Some(path) = asked_file(prompt) else {
+        return;
+    };
+    if let Some(content) = answer["file"].as_str() {
         fs::write(path, content).unwrap();
     }
-    if let (Some(bytes), Some(path)) = (
-        answer["file_bytes"].as_array(),
-        asked_file(value(&args, "-p")),
-    ) {
+    if let Some(bytes) = answer["file_bytes"].as_array() {
         let bytes: Vec<u8> = bytes
             .iter()
             .filter_map(|byte| u8::try_from(byte.as_u64()?).ok())
             .collect();
         fs::write(path, bytes).unwrap();
     }
+}
+
+/// The agent's reply: `answer`'s `reply`, or else the one its `output` makes.
+pub(crate) fn reply(answer: &Value) -> String {
     let made = answer["output"].as_str().map_or_else(
         || "done.".to_owned(),
         |output| {
@@ -111,12 +126,7 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
             format!("A result looks like {{\"example\": {{}}}}.\n\n```json\n{output}\n```\n")
         },
     );
-    let reply = answer["reply"].as_str().map_or(made, str::to_owned);
-    let mut stdout = io::stdout().lock();
-    write!(stdout, "{reply}").unwrap();
-    stdout.flush().unwrap();
-    let code = answer["exit"].as_u64().unwrap_or(0);
-    ExitCode::from(u8::try_from(code).unwrap())
+    answer["reply"].as_str().map_or(made, str::to_owned)
 }
 
 /// The file the prompt asks the agent to write its result to: the path between backticks after

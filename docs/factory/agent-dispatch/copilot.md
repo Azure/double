@@ -1,6 +1,6 @@
 # Dispatch agent steps to Copilot
 
-`agent-dispatch copilot` runs each agent step as one call to the [GitHub Copilot command-line program](https://docs.github.com/copilot/how-tos/copilot-cli). [Dispatch agent steps to an agent program](../agent-dispatch.md) says what `agent-dispatch` does with every agent program: its options, the result file, the reply, each agent's model, what it reports, and what it refuses. This page says what differs for Copilot. Its code is in [`factory/runner/src/agent_dispatch/copilot.rs`](../../../factory/runner/src/agent_dispatch/copilot.rs), and the [tests](../../../factory/runner/tests/copilot/main.rs) run it with a stand-in for Copilot.
+`agent-dispatch copilot` runs each agent step as one call to the [GitHub Copilot command-line program](https://docs.github.com/copilot/how-tos/copilot-cli). [Dispatch agent steps to an agent program](../agent-dispatch.md) says what `agent-dispatch` does with every agent program: its options, the result file, the reply, each agent's model, what it reports, and what it refuses. This page says what differs for Copilot. Its code is in [`factory/runner/src/agent_dispatch/copilot.rs`](../../../factory/runner/src/agent_dispatch/copilot.rs), and the [tests](../../../factory/runner/tests/agent_dispatch/main.rs) run it with a stand-in for Copilot.
 
 ## Run it
 

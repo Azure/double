@@ -1,4 +1,5 @@
-//! `agent-dispatch` turns a work order into one Copilot call and reports what it spent.
+//! `agent-dispatch` turns a work order into one call to the agent program and reports what it
+//! spent.
 use crate::{
     stand_in::value,
     support::{PLAN, PLUGIN, Scratch, options, same, started_then_spent, text},
@@ -200,7 +201,7 @@ pub(crate) fn missing_usage_charges_the_reservation() {
 /// A failed Copilot call still spent credits. The dispatch program reports that it started
 /// Copilot, before Copilot can spend anything, and then the credits, as its only standard
 /// output. It keeps the agent's reply beside the work order and exits with Copilot's exit code.
-pub(crate) fn failed_copilot_still_reports_its_spending() {
+pub(crate) fn failed_agent_program_still_reports_its_spending() {
     let scratch = Scratch::new("failed");
     let prompt = scratch.root.join("prompt.md");
     fs::write(&prompt, "Plan.\n").unwrap();
@@ -273,7 +274,7 @@ pub(crate) fn step_without_a_prompt_is_refused() {
 }
 
 /// When Copilot can't be started, the work never started, and the reason names the program.
-pub(crate) fn missing_copilot_spends_nothing() {
+pub(crate) fn absent_agent_program_spends_nothing() {
     let scratch = Scratch::new("missing");
     let prompt = scratch.root.join("prompt.md");
     fs::write(&prompt, "Plan.\n").unwrap();
@@ -307,7 +308,7 @@ pub(crate) fn unknown_agent_program_is_refused() {
         reason.contains("`other` isn't an agent program"),
         "{reason}"
     );
-    assert!(reason.contains("give one of: copilot"), "{reason}");
+    assert!(reason.contains("give one of: copilot, claude"), "{reason}");
     assert_eq!(scratch.calls(), Vec::<Vec<String>>::new());
 }
 

@@ -1,0 +1,57 @@
+# Dispatch agent steps to Claude Code
+
+`agent-dispatch claude` runs each agent step as one call to [Claude Code](https://code.claude.com/docs/en/overview), Anthropic's command-line agent program. [Dispatch agent steps to an agent program](../agent-dispatch.md) says what `agent-dispatch` does with every agent program: its options, the result file, the reply, each agent's model, what it reports, and what it refuses. This page says what differs for Claude Code. Its code is in [`factory/runner/src/agent_dispatch/claude.rs`](../../../factory/runner/src/agent_dispatch/claude.rs), and its [tests](../../../factory/runner/tests/agent_dispatch/claude.rs) run it with a stand-in for Claude Code. The options and events this page names are those of Claude Code 2.1.358, which the [command-line reference](https://code.claude.com/docs/en/cli-reference) describes.
+
+## Run it
+
+Give `claude` as the agent program, then the [options](../agent-dispatch.md#run-it), then the arguments for Claude Code:
+
+```text
+runner run ... -- agent-dispatch claude --model MODEL --permission-mode bypassPermissions
+```
+
+`--program` is `claude` by default. `MODEL` is a Claude Code model name. `--permission-mode bypassPermissions` is a permission option a run without a person needs: it lets Claude Code run any command without asking for permission, so use it only where you accept that.
+
+## What it adds to each call
+
+Claude Code doesn't load the factory's plugin, so `agent-dispatch` builds each agent from its definition, `DIR/com.github.copilot/agents/AGENT.agent.md`, where `AGENT` is the step's agent in lowercase. The session hook that gives Copilot the [routing table](../../../factory/com.github.copilot/hooks/routing.md) doesn't run. A dispatched agent carries out one step and hands no work to another agent, so it doesn't need the table.
+
+For each work order, in addition to [what `agent-dispatch` does for every agent program](../agent-dispatch.md#what-it-does-for-each-work-order), `agent-dispatch`:
+
+- gives the agent the Claude Code tools for each kind of tool its definition grants, with `--tools`:
+
+  | Definition grants | Claude Code tools |
+  |---|---|
+  | `read` | `Read` |
+  | `search` | `Glob`, `Grep` |
+  | `edit` | `Edit`, `Write` |
+  | `shell` | `Bash` |
+  | `web` | `WebFetch`, `WebSearch` |
+
+- puts the definition's instructions after Claude Code's own system prompt, with `--append-system-prompt-file`. A sentence that tells the agent to read `AGENTS.md` and follow it comes after them when `--workdir` holds that file, and then two sentences that say nobody watches the session and that the agent changes files only in the working folder and the result file's folder. The text is kept in `claude-system-prompt.md` beside the work order;
+- gives the prompt on standard input, from `claude-prompt.md` beside the work order, so the prompt's length doesn't matter;
+- limits the call with `--max-budget-usd` to the step's reservation times `CENTS`, in dollars;
+- starts Claude Code with `--safe-mode`, `--strict-mcp-config`, `--no-chrome`, and `--no-session-persistence`, so the call runs without the operator's own instructions, skills, hooks, MCP servers, and browser, and keeps no session;
+- starts Claude Code without each environment variable whose name starts with `CLAUDE`. A Claude Code session sets such variables for the commands it runs, so a session that starts the run doesn't change the step. A setting that such a variable would carry goes in a file given with `--settings`. Three kinds of such variables reach the call all the same, because they say how Claude Code signs in and which provider it calls: `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CONFIG_DIR`, and each variable whose name starts with `CLAUDE_CODE_USE_`. Every other variable reaches the call, including `ANTHROPIC_API_KEY`;
+- sets `BASH_DEFAULT_TIMEOUT_MS` to 30 minutes and `BASH_MAX_TIMEOUT_MS` to two hours, because an agent runs long builds, and sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`, so no command outlives the step. Claude Code's [environment variables](https://code.claude.com/docs/en/env-vars) page describes each;
+- turns off Claude Code's client telemetry with `DISABLE_TELEMETRY` and its error reporting with `DISABLE_ERROR_REPORTING`, which the same page documents;
+- asks for the call as a stream of JSON events, with `--print --output-format stream-json --verbose`, and, when Claude Code exits, keeps every line it printed in `claude-events.jsonl` beside the work order. An earlier call's file is removed before the call, so a call the runner stops leaves none. The agent's reply is the `result` of the last event whose `type` is `result`.
+
+## Spending it reports
+
+[What it reports](../agent-dispatch.md#what-it-reports) says when `agent-dispatch` prints `spending` and `spent`.
+
+`agent-dispatch claude` prints no `spending` while Claude Code works. The events give each message's tokens and no cost until the last one, and `agent-dispatch` has no data on what models cost. A call the runner stops at its time limit is charged its whole reservation.
+
+`spent` is the `total_cost_usd` of the last `result` event, in cents, divided by `CENTS` and rounded up. Claude Code gives the cost at list prices. On a subscription that is what the call would have cost, and no bill for it follows. Without a `result` event, or without a cost in it, `spent` is the step's whole reservation.
+
+## Calls that fail
+
+The last `result` event says the call failed when its `is_error` is true or its `subtype` isn't `success`. The Agent SDK's [`SDKResultMessage`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkresultmessage) type describes the event: one of a failed call has a list of `errors` in place of `result`. `agent-dispatch` then exits with 1 and writes the event's `subtype` and the start of its reply or its errors to standard error, whatever status Claude Code exits with. A call that reaches its `--max-budget-usd` limit fails this way, with the subtype `error_max_budget_usd`. The step gets no output, even when the agent wrote its result file, and `spent` is what the call cost.
+
+When Claude Code prints no `result` event, the call has no reply, so `agent-dispatch` exits with 1 and the step gets no output.
+
+In addition to [what it refuses for every agent program](../agent-dispatch.md#what-it-reports), `agent-dispatch claude` refuses a work order before Claude Code starts in these cases:
+
+- the agent has no definition, or its definition has a problem that the [`agent-routing` check](../../../factory/checks/agent-routing/src/main.rs) reports, such as a kind of tool outside the table above;
+- the step's reservation is 0, because Claude Code takes no limit of nothing.

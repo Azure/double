@@ -109,7 +109,11 @@ impl Backend for Copilot {
         let _ = fs::remove_file(&usage);
         self.usage = usage;
         self.logs = Some(Logs::before(&logs));
-        Ok(Prepared { args, prompt: file })
+        Ok(Prepared {
+            args,
+            prompt: file,
+            input: None,
+        })
     }
 
     fn spending(&mut self) -> Spending {

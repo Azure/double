@@ -186,13 +186,7 @@ impl Run {
         let Some(agent) = &step.agent else {
             return Ok(true);
         };
-        let file = self
-            .record
-            .workdir
-            .join("factory")
-            .join("com.github.copilot")
-            .join("agents")
-            .join(format!("{}.agent.md", agent.to_lowercase()));
+        let file = crate::agent::file(&self.record.workdir.join("factory"), agent);
         match fs::read_to_string(&file) {
             Ok(text) => {
                 let name = file.display().to_string();
