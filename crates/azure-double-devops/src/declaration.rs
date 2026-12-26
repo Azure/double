@@ -2,7 +2,7 @@ use azure_double_ambient::Randomness;
 use azure_double_directory::DIRECTORY;
 use azure_double_entra::APP_TOKEN_ISSUER;
 use azure_double_provider::Host;
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint};
 
 use crate::DevOps;
 
@@ -26,6 +26,13 @@ pub fn declaration() -> Declaration {
     .needs(&CLOCK)
     .integrates(&DIRECTORY)
     .integrates(&APP_TOKEN_ISSUER)
-    .hosts(&[Host::DevOps, Host::Portal])
+    .hosts(&[Host::Portal])
+    .endpoints(&[Endpoint {
+        host: Host::DevOps,
+        label: "Azure DevOps",
+        listener: "Azure DevOps",
+        port_option: "--devops-port",
+        origin_option: "--devops-origin",
+    }])
     .management(&["devops"])
 }

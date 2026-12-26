@@ -126,6 +126,8 @@ fn https_listeners_report_their_bound_origins_and_serve_over_tls() {
             "https://127.0.0.1:0",
             "--key-vault-origin",
             "https://contoso.vault.azure-double.localhost:0",
+            "--example-origin",
+            "https://example.azure-double.localhost:0",
             "--output",
             "json",
         ],
@@ -141,6 +143,17 @@ fn https_listeners_report_their_bound_origins_and_serve_over_tls() {
         "contoso.vault.azure-double.localhost",
     );
     let trusts_root = client(&[&export_root(&state)]);
+
+    let name = "example.azure-double.localhost";
+    let port = https_port(&endpoints["example"], name);
+    let host = format!("{name}:{port}");
+    let (status, head, body) =
+        https_request(&trusts_root, port, name, &host, "/example/v1.0/listener")
+            .expect("the provider's listener answers over TLS");
+    assert_eq!(status, 200, "{head}");
+    assert_eq!(body, b"example");
+
+    assert_served_certificate(&state, &endpoints["portal"], name, port);
 
     let host = format!("localhost:{resource_manager}");
     let (status, head, body) = https_request(
@@ -208,6 +221,69 @@ fn https_listeners_report_their_bound_origins_and_serve_over_tls() {
     assert!(
         !answer.starts_with(b"HTTP/"),
         "an HTTPS listener doesn't answer plain HTTP: {answer:?}"
+    );
+}
+
+/// macOS gives the loopback interface only `127.0.0.1`.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn status_checks_a_dedicated_https_listener_on_its_bound_loopback_address() {
+    let state = Scratch::new("bound-status");
+    let name = "localhost";
+    let Some(server) = Server::start_https(
+        &state,
+        &[
+            "start",
+            "--portal-port",
+            "0",
+            "--bind",
+            "127.0.0.2",
+            "--resource-manager-port",
+            "0",
+            "--authority-port",
+            "0",
+            "--graph-port",
+            "0",
+            "--key-vault-port",
+            "0",
+            "--example-origin",
+            "https://localhost:0",
+            "--output",
+            "json",
+        ],
+    ) else {
+        return;
+    };
+    let endpoints = &server.ready["endpoints"];
+    let port = https_port(&endpoints["example"], name);
+    assert_served_certificate(&state, &endpoints["portal"], name, port);
+}
+
+fn assert_served_certificate(state: &Scratch, portal: &Value, name: &str, port: u16) {
+    let status = Command::new(env!("CARGO_BIN_EXE_azure-double-example"))
+        .args([
+            "status",
+            "--portal",
+            portal.as_str().expect("a portal origin"),
+            "--output",
+            "json",
+        ])
+        .env("XDG_STATE_HOME", state.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("the example executable runs");
+    let report: Value = serde_json::from_slice(&status.stdout).expect("JSON status report");
+    let checks = report["checks"].as_array().expect("status checks");
+    let certificate = checks
+        .iter()
+        .find(|check| check["name"] == "served certificates")
+        .expect("the status command checks served certificates");
+    assert_eq!(certificate["state"], "ready", "{certificate}");
+    assert!(
+        certificate["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains(&format!("{name} on port {port}"))),
+        "{certificate}"
     );
 }
 

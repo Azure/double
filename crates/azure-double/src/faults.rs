@@ -44,7 +44,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_PAD_INDIFFERENT;
 use serde_json::{Map, Value, json};
 
-use crate::{management::host_names, utc};
+use crate::{
+    management::{LISTENERS, Listeners},
+    utc,
+};
 
 const LIST: &str = "fault-list";
 const SHOW: &str = "fault-show";
@@ -172,6 +175,8 @@ pub struct Faults {
     clock: ServiceClock,
     initial_randomness: Randomness,
     randomness: Store<Randomness>,
+    /// The listeners a rule can name.
+    listeners: Listeners,
 }
 
 impl Default for Faults {
@@ -243,9 +248,12 @@ impl Faults {
     pub fn declaration() -> Declaration {
         Declaration::new("faults", "The instance's fault rules.", |handles| {
             let clock = handles.require(&CLOCK)?;
-            Ok(Built::new().provider(Box::new(Self::with_service_clock(clock, Randomness::new()))))
+            let mut faults = Self::with_service_clock(clock, Randomness::new());
+            faults.listeners = handles.require(&LISTENERS)?;
+            Ok(Built::new().provider(Box::new(faults)))
         })
         .needs(&CLOCK)
+        .needs(&LISTENERS)
         .management(&["faults"])
         .core()
     }
@@ -267,6 +275,7 @@ impl Faults {
             clock,
             initial_randomness: randomness,
             randomness: Store::new(),
+            listeners: Listeners::default(),
         }
     }
 
@@ -452,7 +461,7 @@ impl Provider for Faults {
                 .map(|rule| Reply::Item(record(name, &rule.value, rule.version)))
                 .ok_or_else(|| missing(name)),
             SET => {
-                let rule = rule(name, call)?;
+                let rule = rule(name, call, &self.listeners)?;
                 // Without If-Match, a set only creates, so it can't overwrite a change it never
                 // saw.
                 let precondition = call.if_match.map_or(Precondition::Absent, |version| {
@@ -484,13 +493,13 @@ impl Provider for Faults {
 }
 
 /// Reads and checks the rule a `fault set` call describes.
-fn rule(name: &str, call: &Manage<'_>) -> Result<Rule, ManagementError> {
+fn rule(name: &str, call: &Manage<'_>, listeners: &Listeners) -> Result<Rule, ManagementError> {
     let host = match call.text(HOST.name) {
         None => Host::Graph,
-        Some(host) => Host::from_name(host).ok_or_else(|| {
+        Some(host) => listeners.find(host).ok_or_else(|| {
             ManagementError::invalid_input(format!(
                 "A rule can't answer the host '{host}'. Name a listener as azure-double start names its endpoint: {}. Without --host, a rule answers graph.",
-                host_names()
+                listeners.names()
             ))
         })?,
     };

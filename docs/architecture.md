@@ -145,6 +145,8 @@ The [portal](../portal) folder sits outside the Cargo workspace. Its `build.mjs`
 
 The [start command](../crates/azure-double/src/cli/start.rs) uses one listener list to parse options and build the startup plan. The same list supplies listener names to the server when it binds ports. The text banner and JSON readiness output list service endpoints in inventory order, followed by the managed identity endpoint when enabled.
 
+`start` builds its listener list from the platform listeners and [the dedicated endpoints that providers declare](providers.md#declare-a-listener). The registry checks endpoint declarations before `start` reads listener options or binds a socket.
+
 The workspace pins its toolchain in [rust-toolchain.toml](../rust-toolchain.toml) and its formatting in [rustfmt.toml](../rustfmt.toml).
 
 The [release workflow](releases.md) uses rust-crate-release for version, generated release notes, tag, and GitHub Release changes. Its configuration invokes the existing `cargo xtask ci` checks or [reuses successful CI on the exact source commit](releases.md#validation-and-publication); the release tool is not a dependency of the shipped executable. Jobs before it build the release files: `cargo xtask package` builds the installers and archives, `cargo xtask image` builds the container images, and `cargo xtask artifact-check` checks the files. The release tool attaches those files. [Release files](releases.md#release-files) describes the jobs and their order.

@@ -6,7 +6,7 @@
 //! authentication for those accounts.
 
 use azure_double_provider::Access;
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint};
 use azure_double_provider::resources::RESOURCES;
 use azure_double_provider::{Call, Host, Provider, Response, Route};
 
@@ -40,7 +40,23 @@ pub fn declaration() -> Declaration {
             })))
         },
     )
-    .hosts(&[Host::Blob, Host::Queue, Host::ResourceManager])
+    .hosts(&[Host::ResourceManager])
+    .endpoints(&[
+        Endpoint {
+            host: Host::Blob,
+            label: "Azure Blob Storage",
+            listener: "Blob Storage",
+            port_option: "--blob-port",
+            origin_option: "--blob-origin",
+        },
+        Endpoint {
+            host: Host::Queue,
+            label: "Azure Queue Storage",
+            listener: "Queue Storage",
+            port_option: "--queue-port",
+            origin_option: "--queue-origin",
+        },
+    ])
     .needs(&CLOCK)
     .needs(&RESOURCES)
 }
