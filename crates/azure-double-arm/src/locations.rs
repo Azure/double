@@ -1,17 +1,15 @@
 //! The regions that `GET /subscriptions/{subscriptionId}/locations` lists, and the order in which a
 //! subscription numbers a region's availability zones.
 //!
-//! Every subscription gets the same regions, from
-//! [public-locations.json](https://github.com/Azure/double/blob/main/docs/services/arm/public-locations.json),
-//! which records what Azure answered. Only the subscription ID in the paths and the zone order
-//! depend on the subscription.
+//! Every subscription gets the same regions, from `public-locations.json`, which records what Azure
+//! answered. Only the subscription ID in the paths and the zone order depend on the subscription.
 
 use azure_double_guid::Guid;
 use serde_json::{Value, json};
 
 /// The recorded regions. Each entry is a `Location` of the 2022-12-01 model without `id`, with
 /// region names in `pairedRegion`, and with `physicalZones` when the region has zones.
-const RECORDED: &str = include_str!("../../../docs/services/arm/public-locations.json");
+const RECORDED: &str = include_str!("public-locations.json");
 
 /// The orders in which logical zones 1, 2 and 3 can name a region's first three physical zones.
 const ZONE_ORDERS: [[usize; 3]; 6] = [
@@ -101,17 +99,25 @@ fn zone_mappings(zones: &[Value], order: [usize; 3]) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{Locations, ZONE_ORDERS, zone_order};
+    use super::{Locations, zone_order};
     use serde_json::{Value, json};
 
-    /// Six consecutive IDs get the six orders, and the letter case of an ID doesn't matter.
+    /// Each remainder selects the order that the Resource Manager page gives for it, and the letter
+    /// case of an ID doesn't matter.
     #[test]
     fn the_subscription_id_alone_selects_the_zone_order() {
-        let mut orders: Vec<[usize; 3]> = (1..=6)
-            .map(|last| zone_order(&format!("aaaaaaaa-0000-4000-8000-{last:012}")))
-            .collect();
-        orders.sort_unstable();
-        assert_eq!(orders, ZONE_ORDERS);
+        let documented = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        for (last, order) in documented.into_iter().enumerate() {
+            let id = format!("00000000-0000-0000-0000-{last:012}");
+            assert_eq!(zone_order(&id), order, "{id}");
+        }
         assert_eq!(
             zone_order("abcdefab-0000-4000-8000-000000000001"),
             zone_order("ABCDEFAB-0000-4000-8000-000000000001")

@@ -6,7 +6,7 @@ RUN python3 -m venv /locked \
  && /locked/bin/python -m pip install --quiet --no-deps --require-hashes -r /suite/requirements-lock.txt \
  && /locked/bin/python -m pip check
 COPY tests/acceptance/shared/suite_runner.py /suite/tests/acceptance/shared/
-COPY docs/services/arm/public-locations.json /suite/docs/services/arm/
+COPY crates/azure-double-arm/src/public-locations.json /suite/crates/azure-double-arm/src/
 COPY tests/acceptance/arm/run_suite.py tests/acceptance/arm/locations_product.py tests/acceptance/arm/list_locations_sdk.py tests/acceptance/arm/product-client.py tests/acceptance/arm/pack.json tests/acceptance/arm/tests.json /suite/tests/acceptance/arm/
 RUN chmod 755 /suite/tests/acceptance/arm/product-client.py
 ENV AZURE_DOUBLE_BIN=/suite/tests/acceptance/arm/product-client.py PYTHONDONTWRITEBYTECODE=1

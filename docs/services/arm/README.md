@@ -258,7 +258,7 @@ The answer lists every region in one page. This is its entry for `eastus`, with 
 | An `api-version` other than `2022-12-01` | `400 InvalidApiVersionParameter`, listing `2022-12-01`. | [Details](reference.yaml#L113) |
 <!-- table:list-locations:end -->
 
-Every subscription gets the same regions, names and metadata, from [public-locations.json](public-locations.json). The file holds the public regions of an answer recorded from Azure. It leaves out logical regions such as `global`, and staging and early-access regions such as `eastus2euap`.
+Every subscription gets the same regions, names and metadata, from [public-locations.json](../../../crates/azure-double-arm/src/public-locations.json). The file holds the public regions of an answer recorded from Azure. It leaves out logical regions such as `global`, and staging and early-access regions such as `eastus2euap`.
 
 A subscription uses one zone order in every region, and keeps it across restarts and in any tenant. To find it, read the subscription ID as a 128-bit hexadecimal number and take the remainder after division by six:
 
