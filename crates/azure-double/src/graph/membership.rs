@@ -1,103 +1,50 @@
 //! Direct and transitive memberships from the shared tenant snapshot.
 
+use std::collections::BTreeSet;
+
 use azure_double_directory::{Collection, Resource, Tenant};
 use azure_double_provider::Call;
 use serde_json::{Value, json};
 
-use super::{
-    Failure, collection_page, context, not_found, object, project, query::Query, unsupported,
-};
+use super::{Failure, context, list, query::Query, unsupported};
 
-pub(super) fn read(
+/// Lists the groups that have `member` as a direct member.
+pub(super) fn direct(
     call: &Call<'_>,
     tenant: &Tenant,
-    id: &str,
+    member: &Resource,
     query: &Query,
 ) -> Result<Value, Failure> {
-    let resource = target(call, tenant, id).ok_or_else(|| not_found(call, id))?;
-    let transitive = call.route.ends_with("-transitive");
-    let groups = tenant.transitive_groups(resource.id());
-    let values = tenant
-        .resources(Collection::Groups)
-        .filter(|group| {
-            if transitive {
-                groups.contains(&group.id())
-            } else {
-                tenant
-                    .members(group.id())
-                    .iter()
-                    .any(|member| member.eq_ignore_ascii_case(resource.id()))
-            }
-        })
-        .filter(|group| query.matches(group.graph()))
-        .map(|group| project(group, Collection::Groups, query))
-        .collect();
-    collection_page(call, query, values, "directoryObjects")
+    let groups = tenant.resources(Collection::Groups).filter(|group| {
+        tenant
+            .members(group.id())
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(member.id()))
+    });
+    list(call, Collection::Groups, groups, query)
 }
 
-/// Answers checkMemberGroups and getMemberGroups. No published contract or recorded result shows
-/// Graph's answer for an object that doesn't exist, so that case is reported as not modeled.
-pub(super) fn action(call: &Call<'_>, tenant: &Tenant, id: &str) -> Result<Value, Failure> {
-    let resource = target(call, tenant, id).ok_or_else(|| {
-        unsupported(
-            call,
-            "Membership actions on an object that doesn't exist are not modeled.",
-        )
-    })?;
-    let body: Value = serde_json::from_slice(call.request.body())
-        .map_err(|_error| unsupported(call, "Membership actions require a JSON object."))?;
-    let groups = tenant.transitive_groups(resource.id());
-    let ids = if call.route.ends_with("-check") {
-        check(call, tenant, &body, &groups)?
-    } else {
-        let security = body
-            .get("securityEnabledOnly")
-            .and_then(Value::as_bool)
-            .ok_or_else(|| unsupported(call, "getMemberGroups requires securityEnabledOnly."))?;
-        if security && tenant.user(resource.id()).is_none() {
-            return Err(unsupported(
-                call,
-                "securityEnabledOnly for non-user targets is not modeled.",
-            ));
-        }
-        groups
-            .into_iter()
-            .filter(|id| {
-                !security
-                    || tenant
-                        .resource(Collection::Groups, id)
-                        .is_some_and(|group| {
-                            group.graph().get("securityEnabled") == Some(&Value::Bool(true))
-                        })
-            })
-            .map(str::to_owned)
-            .collect()
-    };
-    if ids.len() > 11_000 {
-        return Err(unsupported(
-            call,
-            "Membership results above 11000 groups are not modeled.",
-        ));
-    }
-    Ok(json!({"@odata.context": context(call, "Collection(Edm.String)"), "value": ids}))
-}
-
-fn target<'a>(call: &Call<'_>, tenant: &'a Tenant, id: &str) -> Option<&'a Resource> {
-    if call.route.starts_with("user-") || call.route.starts_with("me-") {
-        tenant.user(id)
-    } else if call.route.starts_with("group-") {
-        tenant.resource(Collection::Groups, id)
-    } else {
-        object(tenant, id).map(|(resource, _)| resource)
-    }
-}
-
-fn check(
+/// Lists the groups that `member` belongs to, directly or through other groups.
+pub(super) fn transitive(
     call: &Call<'_>,
     tenant: &Tenant,
-    body: &Value,
-    groups: &std::collections::BTreeSet<&str>,
-) -> Result<Vec<String>, Failure> {
+    member: &Resource,
+    query: &Query,
+) -> Result<Value, Failure> {
+    let ids = tenant.transitive_groups(member.id());
+    let groups = tenant
+        .resources(Collection::Groups)
+        .filter(|group| ids.contains(&group.id()));
+    list(call, Collection::Groups, groups, query)
+}
+
+/// Answers checkMemberGroups with the body's `groupIds` that `target` belongs to.
+pub(super) fn check(
+    call: &Call<'_>,
+    tenant: &Tenant,
+    target: Option<&Resource>,
+) -> Result<Value, Failure> {
+    let (target, body) = action(call, target)?;
     let candidates = body
         .get("groupIds")
         .and_then(Value::as_array)
@@ -108,7 +55,8 @@ fn check(
             "checkMemberGroups with more than 20 groupIds is not modeled.",
         ));
     }
-    let mut unique = std::collections::BTreeSet::new();
+    let groups = tenant.transitive_groups(target.id());
+    let mut unique = BTreeSet::new();
     let mut matched = Vec::new();
     for candidate in candidates {
         let candidate = candidate
@@ -121,8 +69,69 @@ fn check(
             return Err(unsupported(call, "Duplicate groupIds are not modeled."));
         }
         if groups.contains(&group.id()) {
-            matched.push(group.id().to_owned());
+            matched.push(group.id());
         }
     }
-    Ok(matched)
+    Ok(group_ids(call, &matched))
+}
+
+/// Answers getMemberGroups with the groups that `target` belongs to, or with only the
+/// security-enabled ones when the body's `securityEnabledOnly` is true.
+pub(super) fn get(
+    call: &Call<'_>,
+    tenant: &Tenant,
+    target: Option<&Resource>,
+) -> Result<Value, Failure> {
+    let (target, body) = action(call, target)?;
+    let security = body
+        .get("securityEnabledOnly")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| unsupported(call, "getMemberGroups requires securityEnabledOnly."))?;
+    if security && tenant.user(target.id()).is_none() {
+        return Err(unsupported(
+            call,
+            "securityEnabledOnly for non-user targets is not modeled.",
+        ));
+    }
+    let ids: Vec<&str> = tenant
+        .transitive_groups(target.id())
+        .into_iter()
+        .filter(|id| {
+            !security
+                || tenant
+                    .resource(Collection::Groups, id)
+                    .is_some_and(|group| {
+                        group.graph().get("securityEnabled") == Some(&Value::Bool(true))
+                    })
+        })
+        .collect();
+    if ids.len() > 11_000 {
+        return Err(unsupported(
+            call,
+            "Membership results above 11000 groups are not modeled.",
+        ));
+    }
+    Ok(group_ids(call, &ids))
+}
+
+/// The object that a membership action is about, and the request's body. No published contract or
+/// recorded result shows Graph's answer for an object that doesn't exist, so that case is reported
+/// as not modeled.
+fn action<'a>(
+    call: &Call<'_>,
+    target: Option<&'a Resource>,
+) -> Result<(&'a Resource, Value), Failure> {
+    let target = target.ok_or_else(|| {
+        unsupported(
+            call,
+            "Membership actions on an object that doesn't exist are not modeled.",
+        )
+    })?;
+    let body = serde_json::from_slice(call.request.body())
+        .map_err(|_error| unsupported(call, "Membership actions require a JSON object."))?;
+    Ok((target, body))
+}
+
+fn group_ids(call: &Call<'_>, ids: &[&str]) -> Value {
+    json!({"@odata.context": context(call, "Collection(Edm.String)"), "value": ids})
 }
