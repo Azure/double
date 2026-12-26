@@ -1046,6 +1046,127 @@ impl Nsswitch {
 }
 
 #[test]
+fn status_repairs_a_queue_name_that_resolves_outside_its_bind() {
+    const NAME: &str = "queue.azure-double.localhost";
+    let claim = TrustStoreClaim::new("status-queue-bind");
+    let instance = start(
+        &claim,
+        &[
+            "--queue-origin",
+            "https://queue.azure-double.localhost:0",
+            "--bind",
+            "127.0.0.2",
+        ],
+    );
+    let _trusted = Trusted::new(&claim);
+    let _order = Nsswitch::set(RESOLVER_SETTING);
+    let hosts = HostsFile::new();
+    hosts.resolve(&[NAME.to_owned()]);
+    let portal = instance.endpoint("portal");
+    let (code, before) = status(&claim, portal);
+    assert_eq!(code, Some(1), "{before}");
+    assert_eq!(before["ready"], false, "{before}");
+    let name = checks(&before)
+        .iter()
+        .find(|check| check["name"] == NAME)
+        .expect("a Queue name check");
+    assert_eq!(name["state"], "gap", "{before}");
+    assert_eq!(name["remove"], NAME, "{before}");
+    assert_eq!(name["removeAddresses"], serde_json::json!(["127.0.0.1"]));
+    let repair = name["hostsLine"]
+        .as_str()
+        .expect("a replacement hosts line");
+    assert_eq!(repair, "127.0.0.2 queue.azure-double.localhost");
+
+    let _replacement = SystemFile::set(HostsFile::PATH, &format!("{}\n{repair}\n", hosts.0));
+    let (code, after) = status(&claim, portal);
+    assert_eq!(code, Some(0), "{after}");
+    assert_eq!(after["ready"], true, "{after}");
+}
+
+/// What a client that looks up only IPv4 addresses gets for a request to `origin`, whose name is
+/// `name`: curl's exit code, then the response's status, the address curl reached, and the body.
+/// curl checks the certificate against the system trust store.
+fn ipv4_only_request(origin: &str, name: &str) -> (Option<i32>, String) {
+    // curl resolves names under localhost on its own, so glibc's IPv4-only answer comes from
+    // getent, whose -A looks up IPv4 addresses on a machine that has only loopback ones too.
+    let lookup = Command::new("getent")
+        .args(["-A", "ahostsv4", name])
+        .output()
+        .expect("getent starts");
+    assert!(lookup.status.success(), "an IPv4 address for {name}");
+    let address = text(&lookup)
+        .split_whitespace()
+        .next()
+        .expect("an IPv4 address");
+    let port = origin
+        .trim_end_matches('/')
+        .rsplit_once(':')
+        .expect("an origin with a port")
+        .1;
+    let output = Command::new("curl")
+        .args(["--ipv4", "--silent", "--show-error", "--max-time", "20"])
+        .args(["--noproxy", "*"])
+        .args(["--resolve", &format!("{name}:{port}:{address}")])
+        .args(["--write-out", "\n%{http_code} %{remote_ip}"])
+        .arg(format!("{origin}account?comp=list"))
+        .output()
+        .expect("curl starts");
+    (output.status.code(), text(&output).to_owned())
+}
+
+#[test]
+fn an_ipv4_only_client_reaches_a_queue_name_after_the_bind_that_status_suggests() {
+    const NAME: &str = "queue.azure-double.localhost";
+    const COULD_NOT_CONNECT: i32 = 7;
+    let claim = TrustStoreClaim::new("status-queue-ipv6");
+    let _trusted = Trusted::new(&claim);
+    let _order = Nsswitch::set(RESOLVER_SETTING);
+    let hosts = HostsFile::new();
+    let _mapping = SystemFile::set(HostsFile::PATH, &format!("{}\n::1 {NAME}\n", hosts.0));
+    let options = [
+        "--queue-origin",
+        "https://queue.azure-double.localhost:0",
+        "--bind",
+        "::1",
+    ];
+
+    let instance = start(&claim, &options);
+    let (code, before) = status(&claim, instance.endpoint("portal"));
+    assert_eq!(code, Some(1), "{before}");
+    assert_eq!(before["ready"], false, "{before}");
+    assert_eq!(
+        gaps(&before),
+        [(NAME.to_owned(), String::new())],
+        "{before}"
+    );
+    let detail = checks(&before)
+        .iter()
+        .find(|check| check["name"] == NAME)
+        .and_then(|check| check["detail"].as_str())
+        .expect("the detail of the Queue name check");
+    assert!(
+        detail.ends_with("Also give --bind 127.0.0.1 when you start it."),
+        "{detail}"
+    );
+    let (code, output) = ipv4_only_request(instance.endpoint("queue"), NAME);
+    assert_eq!(code, Some(COULD_NOT_CONNECT), "{output}");
+    drop(instance);
+
+    let instance = start(&claim, &[&options[..], &["--bind", "127.0.0.1"]].concat());
+    let (code, after) = status(&claim, instance.endpoint("portal"));
+    assert_eq!(code, Some(0), "{after}");
+    assert_eq!(after["ready"], true, "{after}");
+    let (code, output) = ipv4_only_request(instance.endpoint("queue"), NAME);
+    assert_eq!(code, Some(0), "{output}");
+    assert!(output.ends_with("\n401 127.0.0.1"), "{output}");
+    assert!(
+        output.contains("<Code>NoAuthenticationInformation</Code>"),
+        "Queue Storage answers the unsigned request: {output}"
+    );
+}
+
+#[test]
 fn status_names_each_served_name_that_does_not_resolve_to_loopback() {
     let claim = TrustStoreClaim::new("status-named");
     // A port option serves a service at 127.0.0.1, so each service gets an origin under the name
