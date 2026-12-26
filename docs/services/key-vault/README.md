@@ -380,8 +380,8 @@ Each row here adds what the matrix row that links it leaves out.
 | `GET /{tenant}/v2.0/.well-known/openid-configuration` | The authority listener serves it; the Key Vault listener doesn't. | [Details](reference.yaml#L640) |
 | `GET /{tenant}/.well-known/openid-configuration` | The authority listener serves it; the Key Vault listener doesn't. | [Details](reference.yaml#L643) |
 | `GET /metadata/endpoints` | The Resource Manager listener serves it at `api-version=2022-09-01`. | [Details](reference.yaml#L646) |
-| `ResourceGroups_CreateOrUpdate` | The Resource Manager listener serves it at `api-version=2024-11-01`. | [Details](reference.yaml#L649) |
-| `ResourceGroups_Get` | The Resource Manager listener serves it at `api-version=2024-11-01`. | [Details](reference.yaml#L652) |
+| `ResourceGroups_CreateOrUpdate` | The Resource Manager listener serves it at three api-versions. | [Details](reference.yaml#L649) |
+| `ResourceGroups_Get` | The Resource Manager listener serves it at three api-versions. | [Details](reference.yaml#L652) |
 | `Subscriptions_List` | The Resource Manager listener serves it at three api-versions. | [Details](reference.yaml#L655) |
 | `Tenants_List` | The Resource Manager listener serves it at three api-versions. | [Details](reference.yaml#L658) |
 <!-- table:coverage-details:end -->
