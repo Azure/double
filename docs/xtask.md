@@ -34,7 +34,7 @@ $ cargo xtask ai-scan
      Running `target/debug/xtask ai-scan`
 ...
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.24s
-Portal accessibility check with axe-core 4.11.3
+Portal accessibility check with axe-core 4.14.1
 light /: 0 failures; needs review: color-contrast
 ...
 high contrast /index.html: 0 failures; needs review: color-contrast
