@@ -11,3 +11,15 @@ The opt-in [Azure DevOps](https://learn.microsoft.com/en-us/azure/devops/user-gu
 - [Queue and complete pipeline runs](pipelines.md) and tag their builds with the Pipelines and Build REST clients.
 - [Run a self-hosted agent](agents.md) and take a queued job with the released Azure Pipelines agent.
 - [Verify client and browser workflows](evidence.md) and see what those checks establish.
+
+## Differences from Azure
+
+- No test compares these routes with the live service. The [evidence page](evidence.md) says what the local checks establish.
+- Organizations are local namespaces, created on demand. State lasts only as long as the process.
+- The fictional marker `azure-double-local` signs in to project, Git, policy and pipeline operations. It isn't an authorization model, and a real token is never needed. [Start Azure DevOps](projects.md) describes the marker and Microsoft Entra tokens.
+- A new project has no Git repository, process, team, permissions or pipeline, and its queued operation succeeds at once.
+- Commits made through REST have the fictional author `Local Author <author@example.test>`, and every push is recorded under that identity. Commits pushed with Git keep their own authors. The [Git page](git.md) gives the limits on file and snapshot size.
+- A pipeline is a name you register, without YAML, and a run stays `inProgress` until you [complete it](pipelines.md#complete-a-run). Runs don't queue agent jobs.
+- Self-hosted agents run only the `CmdLine` 2.283.0 task, as [Not Emulated](agents.md#not-emulated) lists.
+- Branch policies cover only the minimum number of reviewers and status checks. Evaluations change at once, where the service evaluates them in the background. [Policy](operations.md#policy) lists the refused settings.
+- Outside the [agent routes](operations.md#self-hosted-agents-and-jobs), unsupported fields and API versions return `501`, which is Azure Double's own answer, not an Azure DevOps error.

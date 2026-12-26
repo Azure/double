@@ -498,6 +498,17 @@ The next table lists the [list of clouds](#the-list-of-clouds). The [HTTP tests]
 
 The listener serves `PUT`, `GET` and `DELETE` on `/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}` at api-version `2026-05-15`. Each request needs a bearer token from the local authority for the Resource Manager, from the tenant that owns the subscription. Look for `route:vault-create-or-update`, `route:vault-get` and `route:vault-delete` in the request log. [Vaults created through Resource Manager](../key-vault/vaults.md) shows the requests, the answers and their sources. Other Resource Manager paths, except the [resource-group operations](#create-and-read-resource-groups), answer `501`.
 
+## Differences from Azure
+
+- Azure RBAC isn't emulated. Any valid Resource Manager token for a tenant can read its subscriptions and manage their resource groups, whatever its role assignments. A provider can add its own [authorizer](../../providers.md#ask-the-authorization-point).
+- The tenant list holds only the token's tenant, not every tenant the account can use.
+- Resource groups accept only the locations `westus` and `westindia`.
+- A delete of a group that holds resources returns `501` instead of deleting them. Delete the resources first.
+- A [group delete](#delete-resource-groups) is decided 10 seconds after it starts on the [service clock](../../management.md#service-time), a fixed delay that is Azure Double's own.
+- Resource groups live in memory, so a restart starts with none.
+- A request whose Azure answer isn't published returns `501`, with a message that names the case. The sections on [creating and reading](#create-and-read-resource-groups), [listing](#list-resource-groups) and [deleting](#delete-resource-groups) groups list those requests.
+- Azure CLI 2.94.1 signs in only with `AZURE_CORE_INSTANCE_DISCOVERY=false`, as the [authority's differences](../entra/README.md#differences-from-azure) explain.
+
 ## Scope and evidence
 
 The [Azure CLI registration command](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/cloud/custom.py#L38) and [endpoint mapping](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py#L254-L290) define the client behavior. The [recorded metadata example](../../client-endpoints.md#how-the-stand-in-answers) supplies the wire format.
