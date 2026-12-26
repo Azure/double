@@ -189,7 +189,7 @@ const IDENTITY: Client = Client {
             script: "run_azure.py",
         },
     ],
-    fixture: Fixture::Machine,
+    fixture: Fixture::MachineAndApp,
 };
 
 #[test]

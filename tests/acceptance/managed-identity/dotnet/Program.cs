@@ -144,7 +144,7 @@ static class Cases
     var result = await Child.Run("app-service", "system", Host.KeyVault + "/.default", host.HeaderValue, appService: true);
     Host.Check(result.Ok, "the credential returned a token");
     await host.Validate(result.Token!, host.SystemObject, host.SystemClient, Host.KeyVault);
-    var entry = await host.LastEntry("/MSI/token");
+    var entry = await host.LastEntry(new Uri(Host.AppServiceEndpoint).AbsolutePath);
     Host.Check(entry["method"]!.GetValue<string>() == "GET", "the App Service request method is GET");
     Host.Check(entry["status"]!.GetValue<int>() == 200, "the App Service endpoint answered 200");
     Host.Check(entry["query"]!.GetValue<string>().Contains("api-version=2019-08-01"), "the request names api-version 2019-08-01");
@@ -164,8 +164,8 @@ static class Cases
     await host.Validate(body["access_token"]!.GetValue<string>(), host.SystemObject, host.SystemClient, Host.KeyVault);
   }
 
-  // A request whose X-IDENTITY-HEADER isn't the host's IDENTITY_HEADER gets no token; the same
-  // credential with the host's value then gets one.
+  // A request whose X-IDENTITY-HEADER isn't the host's IDENTITY_HEADER gets 403 and no token; the
+  // same credential with the host's value then gets one.
   public static async Task test_app_service_wrong_header()
   {
     var host = await Host.Prepare(nameof(test_app_service_wrong_header), userAssigned: false);
@@ -173,9 +173,11 @@ static class Cases
     Host.Check(!wrong.Ok, "the credential returned no token");
     Host.Check(wrong.Error is "AuthenticationFailedException" or "CredentialUnavailableException",
       $"the credential failed with an authentication exception, not {wrong.Error}");
-    var refused = await host.LastEntry("/MSI/token");
-    Host.Check(refused["status"]!.GetValue<int>() is >= 400 and < 500, "the endpoint answered a 4xx status");
-    Host.Check(refused["answeredBy"]!.GetValue<string>() == "identity-header", "the header check answered");
+    var refused = await host.LastEntry(new Uri(Host.AppServiceEndpoint).AbsolutePath);
+    Host.Check(refused["status"]!.GetValue<int>() == 403, $"the endpoint answered 403, not {refused["status"]}");
+    // Only Azure Double's request log says what answered.
+    if (!AzureRun.Active)
+      Host.Check(refused["answeredBy"]!.GetValue<string>() == "identity-header", "the header check answered");
 
     var right = await Child.Run("app-service", "system", Host.KeyVault + "/.default", host.HeaderValue, appService: true);
     Host.Check(right.Ok, "the same request with the host's IDENTITY_HEADER returned a token");
@@ -245,7 +247,7 @@ sealed class Host
   // The portal, at the port the acceptance check waits on. The product picks the authority's and
   // the vault's ports when it starts, and each test reads them from the portal (Cloud.Read).
   internal const string Portal = "http://localhost:7400";
-  internal const string AppServiceEndpoint = "http://169.254.169.254/MSI/token";
+  internal static string AppServiceEndpoint => AzureRun.AppServiceEndpoint ?? "http://169.254.169.254/MSI/token";
   internal const string KeyVault = "https://vault.azure.net";
   internal const string Management = "https://management.azure.com";
   // The product's installation root, which issues the vault's certificate. The client image copies

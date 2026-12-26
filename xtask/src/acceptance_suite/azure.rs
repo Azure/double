@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use super::{DOTNET_SDK, ENGINE, ROOT, Suite, copy_tree, dotnet, mount, pinned_image, stream};
 use crate::version;
 
+mod app;
 mod directory;
 mod entra;
 mod machine;
@@ -32,7 +33,9 @@ const CLI_OPT_OUTS: [(&str, &str); 2] = [
     ("AZURE_CORE_COLLECT_TELEMETRY", "false"),
     ("AZURE_CORE_CHECK_VERSION", "false"),
 ];
-const REGION: &str = "eastus";
+/// Where a run creates its resource group. A subscription can have no quota for App Service in one
+/// region and have it in another.
+const REGION: &str = "westus3";
 /// How many seconds the test program may run, so a program that hangs doesn't keep the resource
 /// group. It waits up to 5 minutes for a storage account or 10 minutes for a vault or directory, and
 /// up to 2 minutes for each deadline.
@@ -161,9 +164,9 @@ pub(super) enum Fixture {
     /// Users, groups, and applications that may not exist everywhere yet. They are in the
     /// subscription's Microsoft Entra tenant, and need no resource group.
     Directory,
-    /// A virtual machine with managed identities, which the programs run on, and a key vault that
-    /// one of the identities can use.
-    Machine,
+    /// A virtual machine and an App Service app with managed identities, on both of which the
+    /// programs run, and a key vault that one of the machine's identities can use.
+    MachineAndApp,
 }
 
 impl Fixture {
@@ -173,11 +176,12 @@ impl Fixture {
             Self::QueueAccount | Self::BlobAccount | Self::BlobAndQueue => &["Microsoft.Storage"],
             Self::Vault => &["Microsoft.KeyVault"],
             Self::Directory => &[],
-            Self::Machine => &[
+            Self::MachineAndApp => &[
                 "Microsoft.Compute",
                 "Microsoft.KeyVault",
                 "Microsoft.ManagedIdentity",
                 "Microsoft.Network",
+                "Microsoft.Web",
             ],
         }
     }
@@ -290,13 +294,17 @@ pub(super) fn run(
     in_test_tenant(&mut azure_cli, &names, account, fixture, |settings| {
         let mut all = Vec::new();
         for (program, folder, image) in &programs {
-            all.push(if fixture == Fixture::Machine {
+            if fixture == Fixture::MachineAndApp {
                 let mut cli = azure_cli;
                 let mut az = in_subscription(&mut cli, account.subscription);
-                machine::test(&mut az, &names, &copy, folder, image, *program, settings)?
+                for test in [machine::test, app::test] {
+                    all.push(test(
+                        &mut az, &names, &copy, folder, image, *program, settings,
+                    )?);
+                }
             } else {
-                test(folder, image, *program, settings)?
-            });
+                all.push(test(folder, image, *program, settings)?);
+            }
         }
         let results = Results::join(all).ok_or("the suite has no program for Azure")?;
         let text = serde_json::to_string_pretty(&Report {
@@ -420,9 +428,9 @@ fn problems(required: &[String], cases: &[Case]) -> Vec<String> {
 /// token. They do hold the password of the run's users, which can't sign in, or of its virtual
 /// machine, which nothing outside it can connect to.
 ///
-/// `az rest` signs in to Microsoft Graph for the tenant of the CLI's default subscription, whatever
-/// `--subscription` says, so it could create an application in the wrong tenant. It gets a token
-/// for the subscription's own tenant instead.
+/// `az rest` signs in to the tenant of the CLI's default subscription, whatever `--subscription`
+/// says, so it could create an application in the wrong tenant. It gets a token for the
+/// subscription's own tenant instead.
 fn azure_cli(args: &[&str]) -> Result<String, String> {
     with_token(args, cli_output)
 }
@@ -436,17 +444,23 @@ fn with_token(
     if args.first() != Some(&"rest") {
         return cli(args, "");
     }
-    let subscription = args
-        .iter()
-        .skip_while(|arg| **arg != "--subscription")
-        .nth(1)
-        .ok_or("az rest needs a subscription")?;
+    let value = |option| args.iter().skip_while(|arg| **arg != option).nth(1);
+    let subscription = value("--subscription").ok_or("az rest needs a subscription")?;
+    let url = value("--url").ok_or("az rest needs a URL")?;
+    // A token goes only to the service it is for.
+    let resource = if url.starts_with(entra::GRAPH) {
+        ["--resource-type", "ms-graph"]
+    } else if app::is_site(url) {
+        ["--resource", "https://management.azure.com/"]
+    } else {
+        return Err(format!("az rest has no token for {url}"));
+    };
     let header = cli(
         &[
             "account",
             "get-access-token",
-            "--resource-type",
-            "ms-graph",
+            resource[0],
+            resource[1],
             "--query",
             "join('', ['Authorization=Bearer ', accessToken])",
             "--output",
@@ -613,11 +627,11 @@ fn announce(names: &Names, fixture: Fixture) -> io::Result<()> {
              registration permanently, and purge the vault after you delete the group."
         )?;
     }
-    if fixture == Fixture::Machine {
+    if fixture == Fixture::MachineAndApp {
         writeln!(
             out,
-            "The group will hold a virtual machine and the key vault {account}. If you stop the \
-             run, purge the vault after you delete the group."
+            "The group will hold a virtual machine, an App Service app, and the key vault \
+             {account}. If you stop the run, purge the vault after you delete the group."
         )?;
     }
     Ok(())
@@ -670,7 +684,11 @@ fn create(
         }
         Fixture::Vault => vault::create(az, names, &mut made.objects, &mut made.vault),
         Fixture::Directory => directory::prepare(az, names, &mut made.objects),
-        Fixture::Machine => machine::create(az, names, &mut made.objects, &mut made.vault),
+        Fixture::MachineAndApp => {
+            let mut settings = machine::create(az, names, &mut made.objects, &mut made.vault)?;
+            settings.extend(app::create(az, names, &mut made.objects)?);
+            Ok(settings)
+        }
     }
 }
 
