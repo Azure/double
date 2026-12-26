@@ -1308,30 +1308,59 @@ impl Drop for NoBundle {
     }
 }
 
-#[test]
-fn status_reports_root_trust_unknown_without_the_system_bundle() {
-    let claim = TrustStoreClaim::new("status-no-bundle");
-    let bundle = NoBundle::new();
-    let (code, report) = status(&claim, "http://127.0.0.1:1/");
-    drop(bundle);
+/// Checks that the root trust check in `status` is unknown, with a detail that starts with `why`,
+/// and names no command.
+fn assert_root_trust_unknown(claim: &TrustStoreClaim, why: &str) {
+    let (code, report) = status(claim, "http://127.0.0.1:1/");
     assert_eq!(code, Some(1), "{report}");
     let trust = checks(&report)
         .iter()
         .find(|check| check["name"] == "root trust")
         .unwrap_or_else(|| panic!("a root trust check: {report}"));
     assert_eq!(trust["state"], "unknown", "{report}");
-    assert_eq!(
-        trust.get("command"),
-        None,
-        "certificate trust can't add the root without the bundle: {report}"
-    );
+    assert_eq!(trust.get("command"), None, "{report}");
     assert!(
         trust["detail"]
             .as_str()
-            .is_some_and(|detail| detail.contains(AZURE_LINUX.bundle)),
-        "{report}"
+            .is_some_and(|detail| detail.starts_with(why)),
+        "{why}: {report}"
     );
 }
+
+#[test]
+fn status_reports_root_trust_unknown_without_a_usable_system_bundle() {
+    let claim = TrustStoreClaim::new("status-no-bundle");
+    let aside = NoBundle::new();
+    let bundle = AZURE_LINUX.bundle;
+    assert_root_trust_unknown(
+        &claim,
+        &format!("This system has no certificate bundle at {bundle}, "),
+    );
+    // With a root, only the bundle keeps the answer unknown.
+    assert_eq!(claim.certificate("env").status.code(), Some(0));
+    fs::write(bundle, b"\xFF").expect("a bundle that isn't text");
+    assert_root_trust_unknown(&claim, &format!("Cannot read {bundle}: "));
+    fs::write(
+        bundle,
+        "-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n",
+    )
+    .expect("a bundle that isn't PEM");
+    assert_root_trust_unknown(&claim, &format!("{bundle} isn't a PEM certificate bundle."));
+    drop(aside);
+}
+
+#[test]
+fn status_reports_root_trust_unknown_with_a_damaged_root() {
+    let claim = TrustStoreClaim::new("status-damaged-root");
+    assert_eq!(claim.certificate("env").status.code(), Some(0));
+    let root = claim.state().join("installation-root.pem");
+    fs::write(&root, "not a root").expect("the root is replaced");
+    assert_root_trust_unknown(
+        &claim,
+        &format!("{} does not hold an installation root: ", root.display()),
+    );
+}
+
 #[test]
 fn status_names_start_when_no_instance_answers() {
     let claim = TrustStoreClaim::new("status-none");

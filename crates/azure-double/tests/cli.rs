@@ -367,6 +367,34 @@ fn state_with_a_root(name: &str) -> std::path::PathBuf {
     state
 }
 
+/// On Windows and macOS, `status` loads the root but doesn't read the system trust store.
+/// `tests/trust_store.rs` checks a damaged root on Linux, where `status` reads the system bundle
+/// first.
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn status_reports_root_trust_unknown_with_a_damaged_root() {
+    let state = state_with_a_root("status-damaged-root");
+    let root = state.join("azure-double").join("installation-root.pem");
+    std::fs::write(&root, "not a root").expect("the root is replaced");
+    let (code, report) = status_with_state("http://127.0.0.1:1/", &state);
+    assert_eq!(code, Some(1), "{report}");
+    let trust = report["checks"]
+        .as_array()
+        .expect("the checks")
+        .iter()
+        .find(|check| check["name"] == "root trust")
+        .unwrap_or_else(|| panic!("a root trust check: {report}"));
+    assert_eq!(trust["state"], "unknown", "{report}");
+    assert_eq!(trust.get("command"), None, "{report}");
+    let refusal = format!("{} does not hold an installation root: ", root.display());
+    assert!(
+        trust["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.starts_with(&refusal)),
+        "{report}"
+    );
+}
+
 /// The portal's report names the listeners `status` connects to, but restricting the portal to
 /// loopback doesn't restrict the addresses in its report, so `status` connects to none that
 /// isn't loopback. On Linux, a connection to 0.0.0.0 reaches a listener on 127.0.0.1, so the
