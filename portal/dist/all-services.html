@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>All services · Azure Double</title>
+  <link rel="stylesheet" href="./shell.css">
+  <script src="./navigation.js"></script>
+  <script src="./portal.js" defer></script>
+  <script src="./all-services.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header>
+    <nav aria-label="Home"><a href="./index.html">Azure Double</a></nav>
+    <span>Local portal</span>
+  </header>
+  <div class="workspace">
+    <nav class="rail" aria-label="Portal">
+      <p>Workspace</p>
+      <fluent-link role="link" aria-label="Overview" href="./index.html">Overview</fluent-link>
+<fluent-link role="link" aria-label="All services" href="./all-services.html" aria-current="page">All services</fluent-link>
+<fluent-link role="link" aria-label="Services" href="./services.html">Services</fluent-link>
+<fluent-link role="link" aria-label="Management" href="./management.html">Management</fluent-link>
+<fluent-link role="link" aria-label="Directory" href="./directory.html">Directory</fluent-link>
+<fluent-link role="link" aria-label="Faults" href="./faults.html">Faults</fluent-link>
+<fluent-link role="link" aria-label="Feature flags" href="./flags.html">Feature flags</fluent-link>
+<fluent-link role="link" aria-label="Azure DevOps" href="./devops.html">Azure DevOps</fluent-link>
+<fluent-link role="link" aria-label="About" href="./about.html">About</fluent-link>
+    </nav>
+    <main id="content" tabindex="-1">
+      <aside role="note" aria-label="Test double">
+        <strong>Test double</strong> · For development and testing only. Do not use in place of Azure in production.
+      </aside>
+      <h1>All services</h1>
+      <p>Every service this build of Azure Double includes, grouped under category names from the Azure product categories, whether this instance runs it, and the option that starts it when it doesn't. Each running service lists the Resource Manager resource types it serves in resource groups, with how many this instance holds; open a type to see its resources across every subscription.</p>
+      <div id="page-status" role="status" aria-live="polite" data-state="loading">Loading…</div>
+      <section aria-labelledby="runtime-heading">
+        <h2 id="runtime-heading">Local runtime</h2>
+        <p id="runtime-summary" role="status" aria-live="polite">Checking the local runtime…</p>
+        <dl>
+          <dt>Portal</dt>
+          <dd id="runtime-address">Waiting for the local server</dd>
+          <dt>Capabilities</dt>
+          <dd id="runtime-capabilities">Loading</dd>
+        </dl>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

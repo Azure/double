@@ -43,7 +43,7 @@ exit 1
 
 ## Pages, navigation, and status
 
-The portal has eight pages: **Overview**, **Services**, **Management**, **Directory**, **Faults**, **Feature flags**, **Azure DevOps**, and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page loads its document. Direct requests to `/`, `/about`, and each page's file name, such as `/directory.html`, open the matching page. [Manage the emulated services](#manage-the-emulated-services) describes the management pages. See [Install and run Request Review](services/azure-devops/extensions.md) for local VSIX installation and the reviewer tab.
+The portal has nine pages: **Overview**, **All services**, **Services**, **Management**, **Directory**, **Faults**, **Feature flags**, **Azure DevOps**, and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page loads its document. Direct requests to `/`, `/about`, and each page's file name, such as `/directory.html`, open the matching page. [Manage the emulated services](#manage-the-emulated-services) describes the management pages. See [Install and run Request Review](services/azure-devops/extensions.md) for local VSIX installation and the reviewer tab.
 
 The runtime status shows the product version, the loopback address, and available CLI capabilities. It comes from `GET /api/status`, which returns JSON with `status`, `version`, `portal.status`, `portal.address`, `capabilities`, `addressing`, and `endpoints` fields. `addressing` is `named` when the instance serves Azure Double's own cloud and `localhost` under the default. `endpoints` maps each running listener, such as `resourceManager` or `keyVault`, to the origin it serves at. [`azure-double status`](cli.md#check-readiness) reads both. When Resource Manager, sign-in, and Microsoft Graph are running, a `cloud` field gives the cloud they make up: its `name`, the `resourceManager`, `authority`, and `graph` addresses the running instance serves, the `resourceManagerAudience`, and, when the Key Vault origin is a wildcard such as `https://*.vault.azure-double.localhost:7404/`, the `keyVaultDnsSuffix`. `azure-double cloud register` reads this field, so it registers the addresses of the instance that is running. The endpoint reports **ready** only after the listener accepts requests. It reports `directory check` as an available capability; it does not claim that a service emulator is running.
 
@@ -72,6 +72,19 @@ Select **About** to open the About page. The navigation marks **About** as the c
 1. **About** is now the current page.
 2. The heading and the sentence under it describe Azure Double.
 3. **Local runtime** displays the same status as Overview.
+
+## Browse all services
+
+The **All services** page, named for the Azure portal's [**All services**](https://learn.microsoft.com/azure/azure-portal/azure-portal-overview#get-started) list, lists every service this build of Azure Double includes, with one section for each category, such as **Identity**, **Security**, and **Storage**. The category names and their alphabetical order follow the [Azure product categories](https://azure.microsoft.com/products/category) page, as read in December 2026. Azure Double chooses the category for each service, and lists **Other** last for what it adds, such as its service clock and fault rules. It reads `GET /api/management/services`, the list `azure-double service list` prints, and each section's table has these columns:
+
+| Column | What it shows |
+|---|---|
+| **Service** | The name a person knows the service by, such as **Azure Key Vault**. A service with a portal page of its own, such as **Tenants**, **Fault rules**, or **Azure DevOps**, links to that page. |
+| **What it does** | The service's one-sentence summary. |
+| **Status** | **Running**, or **Not running** with the option that starts it, such as `--service graph`. |
+| **Resource types** | For a running service, each Resource Manager type it serves in resource groups, with the number of resources of that type the instance holds, such as `Microsoft.KeyVault/vaults` with **2**. **None** marks a running service that serves no such type. |
+
+The status line counts the services, the categories, and the running services. Select a resource type to open `all-services.html?type=<type>`, which lists that type's resources in every subscription a tenant holds, and every resource group: each one's name, resource group, location, subscription, and resource ID. It reads `GET /api/management/resources?type=<type>`, the list `azure-double resource list --type <type>` prints, and names the service that serves the type. A type with no resources says so. A type that no running service serves says that instead, and when a service that isn't running serves it, such as `Microsoft.KeyVault/vaults` without Key Vault, the view gives the option that starts that service, such as `--service key-vault`, from the `ServiceNotStarted` error `resource list` answers. **All services** at the end of the view returns to the list.
 
 ## See what runs and why
 
@@ -222,10 +235,12 @@ Each switch sends the version of the flag that the page read. The page reads eve
 
 ### Portal actions and their commands
 
-Each portal action sends the request in the **Request** column, which is the request the command in the **Command** column sends. `<tenant>`, `<id>`, `<name>`, `<version>`, a fault rule's `<header>` and `<value>`, and the request log's `<host>`, `<status>`, `<time>`, `<count>`, and `<sequence>` stand for the values the page fills in; the page shows the exact command.
+Each portal action sends the request in the **Request** column, which is the request the command in the **Command** column sends. `<tenant>`, `<id>`, `<name>`, `<version>`, a fault rule's `<header>` and `<value>`, and the request log's `<host>`, `<status>`, `<time>`, `<count>`, and `<sequence>`, and a resource `<type>` stand for the values the page fills in. Where a page shows a command, it shows the exact command. **All services** shows none: for its rows, the table gives the equivalent commands.
 
 | Page | Portal action | Request | Command |
 |---|---|---|---|
+| All services | Open the page | `GET /api/management/services` | `azure-double service list` |
+| All services | Select a resource type | `GET /api/management/services`, then `GET /api/management/resources?type=<type>` | `azure-double service list`, then `azure-double resource list --type <type>` |
 | Management | **Run** on an operation's form | The operation's request, as the **Management operations** table lists it | The command under **Command** |
 | Management | **Run** on the `azure-double request list` form | `GET /api/management/requests?host=<host>&status=<status>&since=<time>&limit=<count>&after=<sequence>`, with only the fields filled in | `azure-double request list --host <host> --status <status> --since <time> --limit <count> --after <sequence>` |
 | Management | **Run** on the `azure-double request show` form | `GET /api/management/requests/<sequence>` | `azure-double request show --sequence <sequence>` |

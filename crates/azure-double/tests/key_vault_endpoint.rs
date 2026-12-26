@@ -20,6 +20,8 @@ const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 const TENANT: &str = "11111111-1111-4111-8111-11111111111a";
 const OTHER_TENANT: &str = "99999999-9999-4999-8999-999999999999";
 const SUBSCRIPTION: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+/// A second subscription of the tenant, which a test removes through Directory.
+const REMOVED_SUBSCRIPTION: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const PRINCIPAL: &str = "3333cccc-3333-4333-8333-33333333cccc";
 const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
 const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
@@ -30,7 +32,7 @@ const API_VERSION: &str = "2026-05-15";
 const SECRET: &str = "synthetic-client-secret";
 
 struct Server {
-    _instance: Instance,
+    instance: Instance,
     /// The Key Vault listener's `host:port`.
     vaults: String,
     /// The Key Vault listener's port.
@@ -81,7 +83,7 @@ impl Server {
             .expect("numeric port");
         import(&portal);
         let server = Self {
-            _instance: instance,
+            instance,
             port,
             resource_manager: address("resourceManager"),
             arm_token: token(&authority, RESOURCE_MANAGER_AUDIENCE),
@@ -105,6 +107,27 @@ impl Server {
             Some(&self.arm_token),
         );
         assert_eq!(status, 201, "{body}");
+    }
+
+    /// Reads the management path `path`, which answers 200, and returns its JSON.
+    fn management(&self, path: &str) -> Value {
+        let answer = self.instance.call("GET", path, None, None);
+        assert_eq!(answer.status, 200, "{path}: {}", answer.text());
+        answer.json()
+    }
+
+    /// The number of vaults `service list` counts under Key Vault's resource type.
+    fn vault_count(&self) -> u64 {
+        let services = self.management("/api/management/services");
+        let types = services
+            .as_array()
+            .expect("a list")
+            .iter()
+            .find(|service| service["name"] == "key-vault")
+            .unwrap_or_else(|| panic!("key-vault is listed: {services}"))["resourceTypes"]
+            .clone();
+        assert_eq!(types[0]["type"], "Microsoft.KeyVault/vaults", "{types}");
+        types[0]["count"].as_u64().expect("a count")
     }
 
     fn vault_path(group: &str, name: &str) -> String {
@@ -189,7 +212,8 @@ fn import(portal: &str) {
     let document = json!({
         "document": {
             "organization": {"id": TENANT, "displayName": "Synthetic Tenant"},
-            "subscriptions": [{"subscriptionId": SUBSCRIPTION, "displayName": "Synthetic Subscription"}],
+            "subscriptions": [{"subscriptionId": SUBSCRIPTION, "displayName": "Synthetic Subscription"},
+                {"subscriptionId": REMOVED_SUBSCRIPTION, "displayName": "Synthetic Subscription 2"}],
             "applications": [{"id": "44444444-4444-4444-8444-444444444444", "appId": CLIENT,
                 "passwordCredentials": [{"keyId": "66666666-6666-4666-8666-666666666666",
                     "secretText": SECRET, "startDateTime": "2020-01-01T00:00:00Z",
@@ -386,6 +410,138 @@ fn assert_misdirected(server: &Server, name: &str) {
         status, 421,
         "no token is asked for a vault that isn't served"
     );
+}
+
+/// A vault created through the Resource Manager is a resource the management API lists by its
+/// type, across resource groups, and counts under Key Vault in `service list`; a deleted vault
+/// leaves both. The CLI prints what the API answers.
+#[test]
+fn a_created_vault_is_listed_by_type_and_counted_until_deleted() {
+    let server = Server::start();
+    for (group, name, location) in [
+        ("sample-group", "sample-vault", "eastus"),
+        ("pinned-group", "other-vault", "westus"),
+    ] {
+        let mut request = properties(TENANT, &all_secrets());
+        request["location"] = json!(location);
+        let (status, body) = server.arm("PUT", group, name, &request);
+        assert_eq!(status, 201, "{body}");
+    }
+
+    let listed = server.management("/api/management/resources?type=microsoft.keyvault%2Fvaults");
+    let expected = |group: &str, name: &str, location: &str| {
+        json!({
+            "id": format!("/subscriptions/{SUBSCRIPTION}/resourceGroups/{group}/providers/Microsoft.KeyVault/vaults/{name}"),
+            "name": name,
+            "type": "Microsoft.KeyVault/vaults",
+            "location": location,
+            "subscriptionId": SUBSCRIPTION,
+            "resourceGroup": group,
+        })
+    };
+    assert_eq!(
+        listed,
+        json!([
+            expected("pinned-group", "other-vault", "westus"),
+            expected("sample-group", "sample-vault", "eastus"),
+        ])
+    );
+    assert_eq!(server.management("/api/management/resources"), listed);
+    assert_eq!(
+        server
+            .instance
+            .run_json(&["resource", "list", "--type", "Microsoft.KeyVault/vaults"]),
+        listed
+    );
+    assert_eq!(server.vault_count(), 2);
+
+    let (status, body) = server.arm("DELETE", "pinned-group", "other-vault", &Value::Null);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        server.management("/api/management/resources?type=Microsoft.KeyVault%2Fvaults"),
+        json!([expected("sample-group", "sample-vault", "eastus")])
+    );
+    assert_eq!(server.vault_count(), 1);
+    assert_eq!(
+        server.management("/api/management/resources?type=Microsoft.Storage%2FstorageAccounts"),
+        json!([])
+    );
+}
+
+/// A vault whose subscription Directory removes is gone everywhere at once: the Resource Manager
+/// read of it is refused, and `resource list` and the Key Vault count in `service list` leave it
+/// out, while the vault in the subscription that remains is still listed and counted.
+#[test]
+fn a_vault_in_a_removed_subscription_is_neither_read_listed_nor_counted() {
+    let server = Server::start();
+    let (status, _, body) = exchange(
+        &server.resource_manager,
+        &server.resource_manager,
+        "PUT",
+        &format!(
+            "/subscriptions/{REMOVED_SUBSCRIPTION}/resourcegroups/removed-group?api-version=2024-11-01"
+        ),
+        &json!({"location": "westus"}),
+        Some(&server.arm_token),
+    );
+    assert_eq!(status, 201, "{body}");
+    let removed_path = Server::vault_path("removed-group", "removed-vault")
+        .replace(SUBSCRIPTION, REMOVED_SUBSCRIPTION);
+    let vault = |method: &str, path: &str, body: &Value| {
+        exchange(
+            &server.resource_manager,
+            &server.resource_manager,
+            method,
+            path,
+            body,
+            Some(&server.arm_token),
+        )
+    };
+    let (status, _, body) = vault("PUT", &removed_path, &properties(TENANT, &all_secrets()));
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = server.arm(
+        "PUT",
+        "sample-group",
+        "kept-vault",
+        &properties(TENANT, &all_secrets()),
+    );
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(server.vault_count(), 2);
+
+    let subscription =
+        format!("/api/management/tenants/{TENANT}/subscriptions/{REMOVED_SUBSCRIPTION}");
+    let read = server.instance.call("GET", &subscription, None, None);
+    assert_eq!(read.status, 200, "{}", read.text());
+    let removed = server.instance.call(
+        "DELETE",
+        &subscription,
+        Some(read.header("etag").expect("the subscription's version")),
+        Some("{}"),
+    );
+    assert!(
+        (200..300).contains(&removed.status),
+        "{}: {}",
+        removed.status,
+        removed.text()
+    );
+
+    let (status, _, body) = vault("GET", &removed_path, &Value::Null);
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["error"]["code"], "SubscriptionNotFound", "{body}");
+    let kept = json!([{
+        "id": format!("/subscriptions/{SUBSCRIPTION}/resourceGroups/sample-group/providers/Microsoft.KeyVault/vaults/kept-vault"),
+        "name": "kept-vault",
+        "type": "Microsoft.KeyVault/vaults",
+        "location": "eastus",
+        "subscriptionId": SUBSCRIPTION,
+        "resourceGroup": "sample-group",
+    }]);
+    assert_eq!(
+        server.management("/api/management/resources?type=Microsoft.KeyVault%2Fvaults"),
+        kept
+    );
+    assert_eq!(server.management("/api/management/resources"), kept);
+    assert_eq!(server.vault_count(), 1);
 }
 
 // covers: key-vault Vaults_CreateOrUpdate

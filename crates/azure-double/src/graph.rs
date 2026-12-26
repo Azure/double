@@ -10,7 +10,7 @@ use azure_double::LISTENING;
 use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_directory::{Collection, DIRECTORY, Directory, Resource, Tenant};
 use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Category, Declaration};
 use azure_double_provider::{
     Ask, Call, Decision, Host, Plane, Principal, Provider, Refusal, Response, Route, Stage, Verdict,
 };
@@ -76,6 +76,7 @@ pub(crate) fn declaration(settings: Settings) -> Declaration {
         })?;
         Ok(Built::new().provider(Box::new(graph)))
     })
+    .listed("Microsoft Graph", Category::Identity)
     .needs(&DIRECTORY)
     .needs(&CLOCK)
     .hosts(&[Host::Graph])

@@ -40,6 +40,8 @@ test("same_change_both_ways", async (t) => {
     // Each instance has answered requests by now, so each holds request 1.
     ["azure-double request show", { sequence: "1" }],
     ["azure-double service show", {}],
+    ["azure-double service list", {}],
+    ["azure-double resource list", {}],
     ["azure-double time show", {}],
     ["azure-double time stop", {}],
     ["azure-double time set", { instant: "2030-01-02T03:04:05Z" }],

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use azure_double_directory::DIRECTORY;
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Handle};
+use azure_double_provider::registry::{Built, CLOCK, Category, Declaration, Handle};
 use azure_double_provider::{
     Call, CommandGroup, Host, Manage, ManagementError, Operation, Provider, Reply, Response, Route,
     http,
@@ -40,6 +40,7 @@ pub fn declaration() -> Declaration {
                 .offer(&APP_TOKEN_ISSUER, issuer))
         },
     )
+    .listed("Microsoft Entra ID", Category::Identity)
     .needs(&DIRECTORY)
     .needs(&CLOCK)
     .offers(&APP_TOKEN_ISSUER)

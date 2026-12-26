@@ -18,7 +18,7 @@ use std::sync::{Arc, Weak};
 use azure_double_ambient::Randomness;
 use azure_double_directory::Collection;
 use azure_double_provider::authority::target_name;
-use azure_double_provider::resources::{self, Admission, Holdings, Resources};
+use azure_double_provider::resources::{self, Admission, Holding, Holdings, Resources};
 use azure_double_provider::{
     Ask, Bytes, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Route, Stage,
     Verdict,
@@ -31,7 +31,7 @@ use serde_json::{Map, Value, json};
 use crate::{KeyVault, authentication, vault_origin};
 
 /// The resource type of a vault.
-const TYPE: &str = "Microsoft.KeyVault/vaults";
+pub(crate) const TYPE: &str = "Microsoft.KeyVault/vaults";
 
 /// The one `Microsoft.KeyVault` api-version the vault routes serve, the version the released
 /// `Azure.ResourceManager.KeyVault` 1.5.0 client sends.
@@ -92,17 +92,15 @@ impl Home {
 struct Held(Weak<Store<Vault>>);
 
 impl Holdings for Held {
-    fn under(&self, scope: &str) -> Vec<Admission> {
+    fn held(&self) -> Vec<Holding> {
         self.0.upgrade().map_or_else(Vec::new, |registry| {
             registry
                 .snapshot()
                 .iter()
-                .filter(|(_, entry)| {
-                    entry.value.resource["id"]
-                        .as_str()
-                        .is_some_and(|id| resources::is_under(id, scope))
+                .map(|(_, entry)| Holding {
+                    resource: entry.value.resource.clone(),
+                    admission: entry.value.admission,
                 })
-                .map(|(_, entry)| entry.value.admission)
                 .collect()
         })
     }

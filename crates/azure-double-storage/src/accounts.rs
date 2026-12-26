@@ -7,7 +7,7 @@ use std::sync::{Arc, Weak};
 
 use azure_double_provider::Access;
 use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::resources::{self, Admission, Holdings, Resources};
+use azure_double_provider::resources::{Admission, Holding, Holdings, Resources};
 use azure_double_provider::{
     Ask, Call, Decision, Host, Origins, Plane, Principal, Refusal, Request, Response, Route, Stage,
     Verdict, response, secret,
@@ -103,6 +103,7 @@ pub(super) struct Accounts {
 struct Created {
     id: String,
     location: String,
+    resource: Value,
     keys: Arc<Keys>,
     admission: Admission,
 }
@@ -122,13 +123,15 @@ struct Input {
 struct Held(Weak<Store<Created>>);
 
 impl Holdings for Held {
-    fn under(&self, scope: &str) -> Vec<Admission> {
+    fn held(&self) -> Vec<Holding> {
         self.0.upgrade().map_or_else(Vec::new, |store| {
             store
                 .snapshot()
                 .iter()
-                .filter(|(_, entry)| resources::is_under(&entry.value.id, scope))
-                .map(|(_, entry)| entry.value.admission)
+                .map(|(_, entry)| Holding {
+                    resource: entry.value.resource.clone(),
+                    admission: entry.value.admission,
+                })
                 .collect()
         })
     }
@@ -329,6 +332,7 @@ impl Accounts {
         let account = Created {
             id: id.to_owned(),
             location: input.location.clone(),
+            resource: resource.clone(),
             keys: current.map_or_else(|| Arc::clone(keys), |entry| Arc::clone(&entry.value.keys)),
             admission: stored,
         };

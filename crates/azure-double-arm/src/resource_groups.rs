@@ -1547,7 +1547,7 @@ mod tests {
     use azure_double_directory::Directory;
     use azure_double_provider::http::header::LOCATION;
     use azure_double_provider::http::{Method, StatusCode};
-    use azure_double_provider::resources::{self, Admission, Holdings, Resources};
+    use azure_double_provider::resources::{Admission, Holding, Holdings, Resources};
     use azure_double_provider::{
         Ask, Authorizer, Call, Decision, Gate, Host, Origins, Plane, Principal, Reason, Refusal,
         Request, Response, Standard, Verdict,
@@ -2226,17 +2226,17 @@ mod tests {
     }
 
     /// One resource ID a test provider holds.
-    struct Holding(&'static str);
+    struct Held(&'static str);
 
-    impl Holdings for Holding {
-        fn under(&self, scope: &str) -> Vec<Admission> {
-            resources::is_under(self.0, scope)
-                .then_some(Admission {
+    impl Holdings for Held {
+        fn held(&self) -> Vec<Holding> {
+            vec![Holding {
+                resource: json!({"id": self.0}),
+                admission: Admission {
                     confirmed: true,
                     ..Admission::default()
-                })
-                .into_iter()
-                .collect()
+                },
+            }]
         }
     }
 
@@ -2250,7 +2250,7 @@ mod tests {
         let resources = Resources::default();
         resources.register(
             "test",
-            Arc::new(Holding(
+            Arc::new(Held(
                 "/SUBSCRIPTIONS/aaaaaaaa-0000-4000-8000-000000000001/resourceGroups/G/providers/Test.Provider/things/t",
             )),
         );
@@ -2278,7 +2278,7 @@ mod tests {
         assert_eq!(read.status(), StatusCode::OK);
         assert_eq!(body(&read)["properties"]["provisioningState"], "Succeeded");
 
-        resources.register("test", Arc::new(Holding("/subscriptions/other")));
+        resources.register("test", Arc::new(Held("/subscriptions/other")));
         let deleted = at_holding(&groups, &clock, &resources, request, &Value::Null);
         assert_eq!(deleted.status(), StatusCode::ACCEPTED);
         assert!(
@@ -2423,7 +2423,7 @@ mod tests {
         assert_eq!(deleted.status(), StatusCode::ACCEPTED);
         let link = location(&deleted);
         // The admitted create commits while the delete runs.
-        resources.register("test", Arc::new(Holding(THING)));
+        resources.register("test", Arc::new(Held(THING)));
         assert_eq!(
             poll_holding(&groups, &clock, &resources, &link).status(),
             StatusCode::ACCEPTED
@@ -2462,7 +2462,7 @@ mod tests {
         clock.set(start, None).expect("the clock is set back");
         kept();
 
-        resources.register("test", Arc::new(Holding("/subscriptions/other")));
+        resources.register("test", Arc::new(Held("/subscriptions/other")));
         let refused = poll_holding(&groups, &clock, &resources, &link);
         assert_eq!(
             refused.status(),

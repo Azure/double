@@ -2,7 +2,7 @@ use azure_double_ambient::Randomness;
 use azure_double_directory::DIRECTORY;
 use azure_double_entra::APP_TOKEN_ISSUER;
 use azure_double_provider::Host;
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Category, Declaration};
 
 use crate::DevOps;
 
@@ -23,6 +23,7 @@ pub fn declaration() -> Declaration {
         }
         Ok(Built::new().provider(Box::new(devops)))
     })
+    .listed("Azure DevOps", Category::DevOps)
     .needs(&CLOCK)
     .integrates(&DIRECTORY)
     .integrates(&APP_TOKEN_ISSUER)

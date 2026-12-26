@@ -235,9 +235,12 @@ type Build = Box<dyn FnOnce(&Handles) -> Result<Built, String> + Send>;
 pub struct Declaration {
     name: &'static str,
     summary: &'static str,
+    title: Option<&'static str>,
+    category: Category,
     core: bool,
     hosts: &'static [Host],
     management: &'static [&'static str],
+    resource_types: &'static [&'static str],
     needs: Vec<Key>,
     integrates: Vec<Key>,
     offers: Vec<Key>,
@@ -257,9 +260,12 @@ impl Declaration {
         Self {
             name,
             summary,
+            title: None,
+            category: Category::Other,
             core: false,
             hosts: &[],
             management: &[],
+            resource_types: &[],
             needs: Vec::new(),
             integrates: Vec::new(),
             offers: Vec::new(),
@@ -271,6 +277,16 @@ impl Declaration {
     #[must_use]
     pub const fn name(&self) -> &'static str {
         self.name
+    }
+
+    /// How the portal's All services page lists the service: by `title`, the name a person
+    /// knows it by, such as `Azure Key Vault`, under `category`. Without it the service is listed
+    /// by its name under [`Category::Other`].
+    #[must_use]
+    pub fn listed(mut self, title: &'static str, category: Category) -> Self {
+        self.title = Some(title);
+        self.category = category;
+        self
     }
 
     /// Marks the service as part of the platform: it starts whatever is selected.
@@ -295,6 +311,15 @@ impl Declaration {
     #[must_use]
     pub fn management(mut self, roots: &'static [&'static str]) -> Self {
         self.management = roots;
+        self
+    }
+
+    /// The Resource Manager types the service serves in resource groups, such as
+    /// `Microsoft.KeyVault/vaults`. `resource list` of one of them while the service isn't
+    /// running gets the not-started error. A running service must serve each type it lists here.
+    #[must_use]
+    pub fn resource_types(mut self, types: &'static [&'static str]) -> Self {
+        self.resource_types = types;
         self
     }
 
@@ -378,6 +403,73 @@ impl Reason {
     }
 }
 
+/// The group the portal's All services page lists a service under.
+///
+/// The category names and their order follow the Azure product categories page,
+/// <https://azure.microsoft.com/products/category>, as read in December 2026, with
+/// [`Category::Other`] last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Category {
+    /// Tools for building applications, such as App Configuration.
+    DeveloperTools,
+    /// Planning, source control, and pipelines, such as Azure DevOps.
+    DevOps,
+    /// Directories, sign-in, and identities, such as Microsoft Entra ID.
+    Identity,
+    /// Managing and monitoring resources, such as Azure Resource Manager.
+    ManagementAndGovernance,
+    /// Protecting secrets and keys, such as Azure Key Vault.
+    Security,
+    /// Storing data, such as Azure Storage.
+    Storage,
+    /// Anything Azure Double adds that no Azure category names, such as its clock.
+    Other,
+}
+
+impl Category {
+    /// The category's heading, as the portal shows it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::DeveloperTools => "Developer tools",
+            Self::DevOps => "DevOps",
+            Self::Identity => "Identity",
+            Self::ManagementAndGovernance => "Management and governance",
+            Self::Security => "Security",
+            Self::Storage => "Storage",
+            Self::Other => "Other",
+        }
+    }
+}
+
+/// One declared service as the All services page lists it, running or not.
+#[derive(Debug, Clone)]
+pub struct Listing {
+    /// The service's name, the word a person gives `--service`.
+    pub name: &'static str,
+    /// The name a person knows the service by.
+    pub title: &'static str,
+    /// The group it's listed under.
+    pub category: Category,
+    /// What it does, in one sentence.
+    pub summary: &'static str,
+    /// Whether it's running.
+    pub running: bool,
+}
+
+impl Listing {
+    /// The option that starts the service, or `None` when it's running.
+    #[must_use]
+    pub fn start(&self) -> Option<String> {
+        (!self.running).then(|| start_option(self.name))
+    }
+}
+
+/// The `azure-double start` option that starts the service named `name`.
+fn start_option(name: &str) -> String {
+    format!("--service {name}")
+}
+
 /// A service that is running.
 #[derive(Debug, Clone)]
 pub struct RunningService {
@@ -411,13 +503,14 @@ pub struct NotStarted {
     pub name: &'static str,
     hosts: &'static [Host],
     management: &'static [&'static str],
+    resource_types: &'static [&'static str],
 }
 
 impl NotStarted {
     /// The option that starts the service.
     #[must_use]
     pub fn option(&self) -> String {
-        format!("--service {}", self.name)
+        start_option(self.name)
     }
 
     /// The not-started error's message: it names the service and how to start it.
@@ -437,9 +530,17 @@ pub struct Roster {
     running: Vec<RunningService>,
     integrations: Vec<Integration>,
     not_started: Vec<NotStarted>,
+    listings: Vec<Listing>,
 }
 
 impl Roster {
+    /// Every declared service, running or not, ordered by category and then by title, so each
+    /// category's services are together.
+    #[must_use]
+    pub fn listings(&self) -> &[Listing] {
+        &self.listings
+    }
+
     /// The running services, in the order they were built.
     #[must_use]
     pub fn running(&self) -> &[RunningService] {
@@ -487,6 +588,18 @@ impl Roster {
         self.not_started
             .iter()
             .find(|service| service.management.contains(&root))
+    }
+
+    /// The service that isn't running and declares that it serves `resource_type`, compared
+    /// without regard to ASCII case.
+    #[must_use]
+    pub fn not_started_serving(&self, resource_type: &str) -> Option<&NotStarted> {
+        self.not_started.iter().find(|service| {
+            service
+                .resource_types
+                .iter()
+                .any(|declared| declared.eq_ignore_ascii_case(resource_type))
+        })
     }
 
     /// The report: `running`, `integrations`, and `notStarted`, as JSON. Each running service
@@ -685,6 +798,20 @@ impl Registry {
         }
         check_routes(&routes)?;
         let resource_types = ResourceTypes::new(&routes)?;
+        for &index in &order {
+            let declaration = &self.declarations[index];
+            let served = resource_types.in_groups(declaration.name);
+            if let Some(missing) = declaration.resource_types.iter().find(|declared| {
+                !served
+                    .iter()
+                    .any(|kind| kind.eq_ignore_ascii_case(declared))
+            }) {
+                return Err(RegistryError::new(format!(
+                    "The service '{}' lists the resource type '{missing}' with .resource_types(), but serves no route for it in a resource group. List only the types its routes serve.",
+                    declaration.name
+                )));
+            }
+        }
         Ok(Running {
             providers,
             roster,
@@ -920,12 +1047,27 @@ impl Registry {
                 name: declaration.name,
                 hosts: declaration.hosts,
                 management: declaration.management,
+                resource_types: declaration.resource_types,
             })
             .collect();
+        let mut listings: Vec<Listing> = self
+            .declarations
+            .iter()
+            .enumerate()
+            .map(|(index, declaration)| Listing {
+                name: declaration.name,
+                title: declaration.title.unwrap_or(declaration.name),
+                category: declaration.category,
+                summary: declaration.summary,
+                running: order.contains(&index),
+            })
+            .collect();
+        listings.sort_by_cached_key(|listing| (listing.category, listing.title.to_lowercase()));
         Roster {
             running,
             integrations,
             not_started,
+            listings,
         }
     }
 }

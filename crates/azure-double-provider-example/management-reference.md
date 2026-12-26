@@ -30,6 +30,8 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double request list` | `GET /api/management/requests` | no |
 | `azure-double request show` | `GET /api/management/requests/{sequence}` | no |
 | `azure-double service show` | `GET /api/management/service` | no |
+| `azure-double service list` | `GET /api/management/services` | no |
+| `azure-double resource list` | `GET /api/management/resources` | no |
 
 ## `azure-double example item list`
 
@@ -372,3 +374,45 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | `running` | array | The services that run, in the order they were built, each with why it started (core, asked for, or needed by a service that was asked for) and the listeners it serves in hosts. |
 | `integrations` | array | Each optional integration of a running service, and whether the service that offers it is present. |
 | `notStarted` | array | The services that are declared and don't run, each with the option that starts it. |
+
+## `azure-double service list`
+
+List every service by category, whether it runs, and how many resources of each type it serves the instance holds.
+
+- Request: `GET /api/management/services`
+- Changes state: no
+- Input: none
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The service's name, the word `--service` takes. |
+| `title` | string | The name a person knows the service by, such as Azure Key Vault. |
+| `category` | string | The group the service is listed under, following the Azure product categories, such as Security. |
+| `summary` | string | What the service does, in one sentence. |
+| `running` | boolean | Whether the service runs in this instance. |
+| `start` | string | The option that starts the service, or null when it runs. |
+| `resourceTypes` | array | Each Resource Manager type the running service serves in resource groups, with the number of resources of that type the instance holds. |
+
+## `azure-double resource list`
+
+List the resources the instance holds in its resource groups, across subscriptions, of one type or all.
+
+- Request: `GET /api/management/resources`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--type <text>` | `type` | query | string | no | Only resources of this Resource Manager type, such as Microsoft.KeyVault/vaults, compared without regard to case. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | The resource's Resource Manager ID. |
+| `name` | string | The resource's name. |
+| `type` | string | The resource's type, such as Microsoft.KeyVault/vaults. |
+| `location` | string | The region the resource was created in. |
+| `subscriptionId` | string | The subscription that holds the resource. |
+| `resourceGroup` | string | The resource group that holds the resource. |

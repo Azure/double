@@ -26,7 +26,10 @@ test("ai_scan_passes_every_page", async () => {
   const routes = ["/", ...pages.map((file) => `/${file}`)].sort();
   assert.deepEqual(Object.keys(report.themes), Object.keys(themes));
   for (const [theme, results] of Object.entries(report.themes)) {
-    assert.deepEqual(results.map((result) => result.path).sort(), routes, theme);
+    const scanned = results.map((result) => result.path);
+    assert.deepEqual([...new Set(scanned.map((path) => path.split("?")[0]))].sort(), routes, theme);
+    // The All services page links each resource type to its view, which the scan follows.
+    assert.ok(scanned.includes("/all-services.html?type=Microsoft.KeyVault%2Fvaults"), theme);
     for (const result of results) {
       assert.equal(result.succeeded, true, `${theme} ${result.path}`);
       assert.deepEqual(result.violations, [], `${theme} ${result.path}`);
