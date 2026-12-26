@@ -89,6 +89,30 @@ cases:
       - request: A missing, unsupported or repeated `api-version`
         summary: The subscription read's `400` answers.
         answer: The `400` answers of [Read a subscription](README.md#read-a-subscription)
+  list-locations:
+    heading: Request
+    items:
+      - request: A subscription in the token's tenant
+        summary: '`200` with every public region and no `nextLink`.'
+        answer: '`200` with each region of [public-locations.json](public-locations.json) in `value`, and no `nextLink`. Each `id`, and each `id` in `pairedRegion`, names the subscription'
+      - request: A region with availability zones
+        summary: '`availabilityZoneMappings`, with one entry for each zone.'
+        answer: '`availabilityZoneMappings`, in which each `logicalZone` has one `physicalZone`. The subscription ID alone decides the order'
+      - request: A region without availability zones
+        summary: No `availabilityZoneMappings` property.
+        answer: The region without `availabilityZoneMappings`, neither `null` nor an empty array
+      - request: '`includeExtendedLocations`, with any value'
+        summary: The same answer as without it.
+        answer: The same answer as without it, which holds no `EdgeZone` entry
+      - request: A subscription outside the tenant, or a refused token
+        summary: The subscription read's `404` and `401` answers.
+        answer: The `404` and `401` answers of [Read a subscription](README.md#read-a-subscription), with the same challenge
+      - request: A missing or repeated `api-version`
+        summary: The subscription read's `400` answers.
+        answer: The `400` answers of [Read a subscription](README.md#read-a-subscription), except that the message for a repeated version lists only `2022-12-01` as supported
+      - request: An `api-version` other than `2022-12-01`
+        summary: '`400 InvalidApiVersionParameter`, listing `2022-12-01`.'
+        answer: '`400 InvalidApiVersionParameter`, naming the version and listing `2022-12-01` as the supported one'
   create-and-read-resource-groups:
     heading: Request
     items:
@@ -367,6 +391,66 @@ behaviors:
         implementation: Implemented and tested. Azure Double's router answers it
         source: None
         released_client: None
+      - behavior: List the public regions of a subscription, in one page without `nextLink`
+        summary: The recorded regions, with every field the recordings show.
+        status: tested
+        implementation: Implemented and tested. The regions and their fields come from [public-locations.json](public-locations.json)
+        source: '[Subscriptions - List Locations](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/list-locations?view=rest-resources-2022-12-01), [subscriptions.json](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L201-L245), [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/appservice/tests/latest/recordings/test_functionapp_cors.yaml)'
+        released_client: azure-mgmt-resource-subscriptions 1.0.0, in the [SDK location tests](../../../tests/acceptance/arm/list_locations_sdk.py), and Azure CLI 2.94.1, in the [CLI location tests](../../../tests/acceptance/arm/list_locations_cli.py)
+      - behavior: Each logical zone of a region maps to one physical zone
+        summary: '`eastus2` has a fourth zone, `eastus2-az5`, as in the recordings.'
+        status: tested
+        implementation: Implemented and tested
+        source: '[subscriptions.json](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L332-L341), [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/appservice/tests/latest/recordings/test_functionapp_cors.yaml)'
+        released_client: azure-mgmt-resource-subscriptions 1.0.0, in the [SDK location tests](../../../tests/acceptance/arm/list_locations_sdk.py), and Azure CLI 2.94.1, in the [CLI location tests](../../../tests/acceptance/arm/list_locations_cli.py)
+      - behavior: ⚠️ The subscription ID alone decides the order of the zones
+        summary: The derivation is Azure Double's own; Azure publishes none.
+        status: tested
+        implementation: Implemented and tested. Azure assigns the order when it creates a subscription and publishes no rule for it, so the derivation is Azure Double's own
+        source: '[Availability zones overview](https://learn.microsoft.com/en-us/azure/reliability/availability-zones-overview)'
+        released_client: azure-mgmt-resource-subscriptions 1.0.0, in the [SDK location tests](../../../tests/acceptance/arm/list_locations_sdk.py)
+      - behavior: A region without zones has no `availabilityZoneMappings`
+        summary: From Azure CLI recordings.
+        status: tested
+        implementation: Implemented and tested
+        source: '[Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/appservice/tests/latest/recordings/test_functionapp_delete_functions.yaml)'
+        released_client: azure-mgmt-resource-subscriptions 1.0.0, in the [SDK location tests](../../../tests/acceptance/arm/list_locations_sdk.py)
+      - behavior: '`includeExtendedLocations` leaves the `Region` entries as they are'
+        summary: From an Azure CLI recording, for the regions it lists.
+        status: tested
+        implementation: Implemented and tested. The recording shows equal `Region` entries for the regions it lists
+        source: '[Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/storage/tests/latest/recordings/test_list_locations.yaml)'
+        released_client: azure-mgmt-resource-subscriptions 1.0.0, in the [SDK location tests](../../../tests/acceptance/arm/list_locations_sdk.py), and Azure CLI 2.94.1, in the [CLI location tests](../../../tests/acceptance/arm/list_locations_cli.py)
+      - behavior: '`EdgeZone` entries with `includeExtendedLocations=true`'
+        summary: The list holds no extended location.
+        status: not implemented
+        implementation: 'Not implemented: the list holds no extended location. An Azure CLI recording adds 26 `EdgeZone` entries'
+        source: '[GetLocationsWithExtendedLocations.json](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/examples/GetLocationsWithExtendedLocations.json), [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/storage/tests/latest/recordings/test_list_locations.yaml)'
+        released_client: None
+      - behavior: '⚠️ Preview regions: `southeastasia3` is listed and `saudiarabiaeast` is not'
+        summary: The newest recording has only the first; the regions page has both.
+        status: tested
+        implementation: Implemented as recorded. No source settles whether a preview region counts as public, so no acceptance test checks either region
+        source: '[Azure regions list](https://learn.microsoft.com/en-us/azure/reliability/regions-list)'
+        released_client: None
+      - behavior: ⚠️ `swedencentral` and `taiwannorth` have an empty `pairedRegion`
+        summary: Their pairs, `swedensouth` and `taiwannorthwest`, are not in the list.
+        status: tested
+        implementation: Implemented as an empty `pairedRegion`. The regions page names both pairs without listing them as regions, and no source settles whether a public list links to them, so no acceptance test checks these two values
+        source: '[Azure regions list](https://learn.microsoft.com/en-us/azure/reliability/regions-list)'
+        released_client: None
+      - behavior: ⚠️ Location list refused with the subscription read's answers
+        summary: No Microsoft page or recording shows a refusal of this operation.
+        status: tested
+        implementation: Implemented and tested. The specification gives this operation only a default `CloudError`, so Azure Double answers as the subscription read does
+        source: '[subscriptions.json](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L201-L245)'
+        released_client: azure-mgmt-resource-subscriptions 1.0.0, in the [SDK location tests](../../../tests/acceptance/arm/list_locations_sdk.py)
+      - behavior: '⚠️ Location list at another `api-version`: `400 InvalidApiVersionParameter`'
+        summary: Only `2022-12-01` is supported, the version both clients send.
+        status: tested
+        implementation: Implemented and tested. The supported-version list is Azure Double's own. No source read for this operation shows how Azure answers at `2021-01-01` or `2016-06-01`
+        source: '[Azure CLI _list_locations.py](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/aaz/latest/account/_list_locations.py#L70-L120), [Azure SDK for Python](https://github.com/Azure/azure-sdk-for-python/blob/2f5abd5a91e8d924f1085c2b69d5301399df4268/sdk/resources/azure-mgmt-resource-subscriptions/azure/mgmt/resource/subscriptions/operations/_operations.py#L66-L93)'
+        released_client: azure-mgmt-resource-subscriptions 1.0.0, in the [SDK location tests](../../../tests/acceptance/arm/list_locations_sdk.py)
   coverage-2:
     heading: Behavior
     items:

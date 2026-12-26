@@ -1,0 +1,464 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "cli-list-locations",
+        "kind": "positive",
+        "initial_state": "One tenant holds an application with a password credential, a Resource Manager service principal and one Enabled subscription. The Azure CLI has a fresh configuration folder, a registered cloud that points at the local Resource Manager and sign-in authority, and a completed service principal sign-in. The stored subscription is the active one.",
+        "action": "Run the unmodified Azure CLI command `az account list-locations --output json`. It sends GET /subscriptions/{subscriptionId}/locations with api-version=2022-12-01 and a valid Resource Manager token for the subscription's tenant, without includeExtendedLocations.",
+        "expected_result": "The service answers 200 with a JSON object whose only member is `value`, without nextLink. The CLI exits with code 0 and prints the value array. The array has one entry named eastus with id /subscriptions/{subscriptionId}/locations/eastus, type Region, displayName East US, and an availabilityZoneMappings array of three entries, each with logicalZone and physicalZone. The service receives exactly one locations request from the command.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/aaz/latest/account/_list_locations.py#L70-L120",
+          "license": "MIT",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a"
+        },
+        "comparison_rules": "Substitute the stored subscription ID for {subscriptionId}. Ignore the order of locations and of JSON members. Compare eastus physical zones as a set: eastus-az1, eastus-az2, eastus-az3. Ignore the token, request identifiers, dates and rate-limit headers. Sign-in requests don't count as locations requests.",
+        "api_version": "2022-12-01",
+        "conditions": "HTTPS listener whose root the CLI trusts through REQUESTS_CA_BUNDLE, instance discovery turned off as the Azure Resource Manager page documents, no CLI extension, no injected fault, and no public network access.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-list-locations-reads-zone-mapping",
+        "kind": "positive",
+        "initial_state": "One tenant holds one Enabled subscription. The application has a TokenCredential that returns a token from the local sign-in authority for the scope the client asks for.",
+        "action": "With the released Azure SDK for Python, create SubscriptionClient with base_url set to the local Resource Manager, iterate subscriptions.list_locations(subscription_id) to the end, and read availability_zone_mappings of the location named eastus. The client sends GET /subscriptions/{subscriptionId}/locations with api-version=2022-12-01 and a valid Resource Manager token.",
+        "expected_result": "The iteration ends without an error after one 200 response, which has `value` and no nextLink. The released Azure SDK reads a zone mapping: eastus has three AvailabilityZoneMappings objects, whose logical_zone values are the strings 1, 2 and 3 and whose physical_zone values are eastus-az1, eastus-az2 and eastus-az3 in some order. The location's id is /subscriptions/{subscriptionId}/locations/eastus, its name is eastus and its type is Region.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/2f5abd5a91e8d924f1085c2b69d5301399df4268/sdk/resources/azure-mgmt-resource-subscriptions/azure/mgmt/resource/subscriptions/operations/_operations.py#L337-L438",
+          "license": "MIT",
+          "version": "2f5abd5a91e8d924f1085c2b69d5301399df4268"
+        },
+        "comparison_rules": "Substitute the stored subscription ID for {subscriptionId}. Ignore the order of locations and mappings. Compare physical zones as a set. Ignore the token, request identifiers, dates and rate-limit headers.",
+        "api_version": "2022-12-01",
+        "conditions": "Synchronous client with its default policies and default credential scope https://management.azure.com/.default, HTTPS listener whose root the client trusts, no injected fault, and no public network access.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-list-every-public-region",
+        "kind": "positive",
+        "initial_state": "One tenant holds one Enabled subscription. The application has a TokenCredential that returns a valid Resource Manager token for the tenant.",
+        "action": "Iterate SubscriptionClient.subscriptions.list_locations(subscription_id) to the end and record the raw JSON of each entry through the client's response hook.",
+        "expected_result": "The response lists every public Azure region in this set exactly once: australiacentral, australiacentral2, australiaeast, australiasoutheast, austriaeast, belgiumcentral, brazilsouth, brazilsoutheast, canadacentral, canadaeast, centralindia, centralus, chilecentral, denmarkeast, eastasia, eastus, eastus2, francecentral, francesouth, germanynorth, germanywestcentral, indiasouthcentral, indonesiacentral, israelcentral, italynorth, japaneast, japanwest, koreacentral, koreasouth, malaysiawest, mexicocentral, newzealandnorth, northcentralus, northeurope, norwayeast, norwaywest, polandcentral, qatarcentral, southafricanorth, southafricawest, southcentralus, southeastasia, southindia, spaincentral, swedencentral, switzerlandnorth, switzerlandwest, taiwannorth, uaecentral, uaenorth, uksouth, ukwest, westcentralus, westeurope, westindia, westus, westus2, westus3. No region that isn't public appears: no entry is a logical region such as global or europe, or a staging or early-access region such as eastusstg or eastus2euap. Each entry has all the fields Azure returns: id /subscriptions/{subscriptionId}/locations/{name}, name, type Region, displayName, regionalDisplayName, and metadata with geography, geographyGroup, latitude, longitude, physicalLocation, regionCategory, regionType Physical and pairedRegion. Each pairedRegion entry has name and id, where id is /subscriptions/{subscriptionId}/locations/{paired name}, and a region without a pair has an empty pairedRegion array. No entry has a subscriptionId member, as in every recorded response. The values are those in docs/services/arm/public-locations.json, except that physicalLocation is Querétaro State for mexicocentral and Gävle for swedencentral.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/appservice/tests/latest/recordings/test_functionapp_delete_functions.yaml",
+          "license": "MIT",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a"
+        },
+        "comparison_rules": "Compare entries by name and ignore the order of entries and JSON members. Substitute the stored subscription ID for {subscriptionId}. Compare strings exactly as Unicode text. Leave availabilityZoneMappings to the zone cases. Neither pass nor fail on an entry for southeastasia3 or saudiarabiaeast, which preview-regions-count-as-public covers, or on the pairedRegion of swedencentral and taiwannorth, which paired-region-outside-list covers.",
+        "api_version": "2022-12-01",
+        "conditions": "Synchronous client with its default policies, HTTPS listener whose root the client trusts, and no injected fault. The recorded responses also list logical, staging and early-access regions, which the use case leaves out.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-zone-mappings-one-to-one",
+        "kind": "positive",
+        "initial_state": "One tenant holds one Enabled subscription. The application has a TokenCredential that returns a valid Resource Manager token for the tenant.",
+        "action": "Iterate SubscriptionClient.subscriptions.list_locations(subscription_id) to the end and read availabilityZoneMappings of every region that docs/services/arm/public-locations.json gives physicalZones, except southeastasia3.",
+        "expected_result": "Each of these 40 regions has availabilityZoneMappings, and each logical zone maps to exactly one physical zone in that region: no logicalZone or physicalZone repeats within a region, and every physicalZone starts with the region's name and -az. The 39 regions with three zones have logicalZone values 1, 2 and 3 and physicalZone values {name}-az1, {name}-az2 and {name}-az3 in some order. eastus2 has four mappings: logicalZone 4 maps to eastus2-az5, and logicalZone 1 to 3 map to eastus2-az1, eastus2-az2 and eastus2-az3 in the same order as the regions with three zones.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/appservice/tests/latest/recordings/test_functionapp_cors.yaml",
+          "license": "MIT",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a"
+        },
+        "comparison_rules": "Compare each region's mappings by logicalZone and ignore their order. Ignore the order of locations. Compare zone values as strings. The specific order of zones 1 to 3 is Azure Double's own derivation, so accept any of the six orders.",
+        "api_version": "2022-12-01",
+        "conditions": "Synchronous client with its default policies, HTTPS listener whose root the client trusts, and no injected fault. The recordings of November 2026 show the fourth eastus2 zone.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-region-without-zones-omits-mappings",
+        "kind": "positive",
+        "initial_state": "One tenant holds one Enabled subscription. The application has a TokenCredential that returns a valid Resource Manager token for the tenant.",
+        "action": "Iterate SubscriptionClient.subscriptions.list_locations(subscription_id) to the end, and read both the raw JSON and availability_zone_mappings of each region without availability zones.",
+        "expected_result": "The JSON of each of these 18 regions has no availabilityZoneMappings member, neither null nor an empty array, and the SDK reads availability_zone_mappings as None: australiacentral, australiacentral2, australiasoutheast, brazilsoutheast, canadaeast, francesouth, germanynorth, koreasouth, northcentralus, norwaywest, southafricawest, southindia, switzerlandwest, uaecentral, ukwest, westcentralus, westindia, westus.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/appservice/tests/latest/recordings/test_functionapp_delete_functions.yaml",
+          "license": "MIT",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a"
+        },
+        "comparison_rules": "Compare entries by name and ignore their order. Check that the JSON member is absent.",
+        "api_version": "2022-12-01",
+        "conditions": "Synchronous client with its default policies, HTTPS listener whose root the client trusts, and no injected fault. northcentralus follows the newest recording; recordings from 2023 show mappings for it, and the regions page marks its zone support as in preview.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-zone-order-stable-across-restarts",
+        "kind": "state-transition",
+        "initial_state": "Azure Double runs with one tenant that holds one Enabled subscription with a fixed ID. The application has a TokenCredential that returns a valid Resource Manager token for the tenant.",
+        "action": "List the locations with SubscriptionClient.subscriptions.list_locations(subscription_id). Stop Azure Double, start it again with empty state, import a tenant with a different tenant ID that holds a subscription with the same subscription ID and another displayName, get a new token, and list the locations again.",
+        "expected_result": "Both lists succeed. In each list, one zone order is used in every region with three zones: logical zones 1, 2 and 3 map to the same physical zone numbers in all 39 of them. The order is the same each time Azure Double starts, so every region's availabilityZoneMappings are equal in the two lists. The order is derived from its subscription ID alone: the changed tenant and displayName don't change it.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_list_locations.yaml",
+          "license": "MIT",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a"
+        },
+        "comparison_rules": "Reduce each physicalZone of a region with three zones to the number after -az and compare by logicalZone. Compare each region's mappings between the lists by name and logicalZone, ignoring order. Leave southeastasia3 out of the 39 regions. Accept any of the six orders.",
+        "api_version": "2022-12-01",
+        "conditions": "The two instances share no stored state and run one after the other. Azure publishes no mapping algorithm, so the derivation is Azure Double's own and the case claims no match with a real subscription's mapping.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-two-fixed-subscriptions-differ",
+        "kind": "positive",
+        "initial_state": "One tenant holds two Enabled subscriptions with fixed, fictional IDs. The build picks the two IDs from the derivation it implements so that their default zone orders differ, and the test writes both IDs as literals.",
+        "action": "Call SubscriptionClient.subscriptions.list_locations once for each of the two subscription IDs and compare the availabilityZoneMappings of uksouth.",
+        "expected_result": "Two fixed subscription IDs, both named in the test, return different mappings for the same region: at least one logicalZone of uksouth maps to a different physicalZone in the two lists. In each list, uksouth still maps logical zones 1, 2 and 3 to uksouth-az1, uksouth-az2 and uksouth-az3, each used once.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/appservice/tests/latest/recordings/test_functionapp_cors.yaml",
+          "license": "MIT",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a"
+        },
+        "comparison_rules": "Compare mappings by logicalZone and ignore their order. The test fixes the two IDs and never searches for a differing pair when it runs.",
+        "api_version": "2022-12-01",
+        "conditions": "Same tenant and same token for both calls. The case claims a difference only for the two IDs the test gives.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-subscriptions-may-share-zone-order",
+        "kind": "positive",
+        "initial_state": "One tenant holds seven Enabled subscriptions with distinct fixed IDs.",
+        "action": "Call SubscriptionClient.subscriptions.list_locations once for each of the seven subscription IDs and record the zone order of uksouth in each list.",
+        "expected_result": "All seven calls succeed, and each list maps the three logical zones of uksouth one-to-one to its three physical zones. Two different subscriptions may have the same zone order: three zones have only six orders, so at least two of the seven subscriptions share one, and the service reports no error or conflict for them.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/reliability/availability-zones-overview",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "As discovery summarized the page: Azure assigns the logical-to-physical mapping when it creates a subscription, and two subscriptions can have different mappings. The page publishes no algorithm."
+        },
+        "comparison_rules": "Compare mappings by logicalZone and ignore their order. Don't assert which subscriptions share an order.",
+        "api_version": "2022-12-01",
+        "conditions": "Same tenant and same token for all calls.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-shared-location-data",
+        "kind": "positive",
+        "initial_state": "Two tenants each hold one Enabled subscription. The two subscriptions have different IDs and different displayName values. The application has a credential for each tenant.",
+        "action": "Call SubscriptionClient.subscriptions.list_locations for each subscription with a token for its own tenant, and compare the two lists.",
+        "expected_result": "Both lists hold the same set of location names. Each location's id, and the id of each pairedRegion entry, contains the subscription ID of the list it is in. After removing every id, any subscriptionId and the zone mappings, all remaining location data is the same for every subscription: name, type, displayName, regionalDisplayName and metadata are equal in the two lists.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L201-L245",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare entries by name and ignore their order. Compare the paths in id after substituting each subscription's ID. Don't compare availabilityZoneMappings between the lists, because they may be equal or differ.",
+        "api_version": "2022-12-01",
+        "conditions": "One Azure Double instance, HTTPS listener whose root the client trusts, and no injected fault.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-extended-locations-flag",
+        "kind": "positive",
+        "initial_state": "The state of cli-list-locations: the Azure CLI is signed in to the local cloud and one stored subscription is active.",
+        "action": "Run `az account list-locations --output json`, then `az account list-locations --include-extended-locations true --output json`. The second command sends includeExtendedLocations=true.",
+        "expected_result": "Both commands exit with code 0. The service accepts includeExtendedLocations and answers 200. For entries whose type is Region, it returns the same list as the command without the option, with every field equal, including availabilityZoneMappings.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/storage/tests/latest/recordings/test_list_locations.yaml",
+          "license": "MIT",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a"
+        },
+        "comparison_rules": "Compare Region entries by name and ignore their order. This case neither passes nor fails on an EdgeZone entry; extended-locations-omit-edge-zones covers them.",
+        "api_version": "2022-12-01",
+        "conditions": "HTTPS listener whose root the CLI trusts, no CLI extension, and no injected fault. The recording shows equal Region entries for the regions it lists, not for every region Azure may add.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-extended-locations-flag",
+        "kind": "positive",
+        "initial_state": "One tenant holds one Enabled subscription. The application has a TokenCredential that returns a valid Resource Manager token for the tenant.",
+        "action": "Call SubscriptionClient.subscriptions.list_locations(subscription_id) three times: without include_extended_locations, with include_extended_locations=True, and with include_extended_locations=False. The last two send includeExtendedLocations=true and includeExtendedLocations=false.",
+        "expected_result": "All three calls succeed with 200. For entries whose type is Region, each call returns the same list, with every field equal, including the zone mappings.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/2f5abd5a91e8d924f1085c2b69d5301399df4268/sdk/resources/azure-mgmt-resource-subscriptions/azure/mgmt/resource/subscriptions/operations/_operations.py#L66-L93",
+          "license": "MIT",
+          "version": "2f5abd5a91e8d924f1085c2b69d5301399df4268"
+        },
+        "comparison_rules": "Compare Region entries by name and ignore their order. This case neither passes nor fails on an EdgeZone entry; extended-locations-omit-edge-zones covers them.",
+        "api_version": "2022-12-01",
+        "conditions": "Synchronous client with its default policies, HTTPS listener whose root the client trusts, and no injected fault.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-unknown-subscription",
+        "kind": "negative",
+        "initial_state": "One tenant holds one Enabled subscription. No tenant holds the subscription ID the test asks for.",
+        "action": "With a valid Resource Manager token, call SubscriptionClient.subscriptions.get and then subscriptions.list_locations for the missing or unknown subscription, and iterate the list.",
+        "expected_result": "list_locations raises ResourceNotFoundError for a 404 response with error code SubscriptionNotFound. Status, error code, message and x-ms-failure-cause are the same errors as Subscriptions - Get returns for that ID.",
+        "source": {
+          "location": "docs/services/arm/README.md",
+          "license": "MIT",
+          "retrieved_on": "2026-12-26",
+          "content": "A subscription that no tenant holds: `404 SubscriptionNotFound`. Each error in the table carries `x-ms-failure-cause: gateway`."
+        },
+        "comparison_rules": "Compare the two responses with each other. Ignore request, correlation and trace identifiers and dates. Compare JSON members without regard to order.",
+        "api_version": "2022-12-01",
+        "conditions": "Synchronous client with its default policies and no injected fault. The specification gives this operation only a default CloudError, so the match with Subscriptions - Get rests on the use case.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-other-tenant-subscription",
+        "kind": "negative",
+        "initial_state": "Two tenants each hold one Enabled subscription. The application's credential returns a valid Resource Manager token for the first tenant only.",
+        "action": "Call SubscriptionClient.subscriptions.get and then subscriptions.list_locations for the second tenant's subscription, a subscription of another tenant, and iterate the list.",
+        "expected_result": "list_locations raises ClientAuthenticationError for a 401 response with error code InvalidAuthenticationTokenTenant and returns no location. Status, error code, message, x-ms-failure-cause and the WWW-Authenticate challenge are the same errors as Subscriptions - Get returns for that subscription. The client doesn't resend the request.",
+        "source": {
+          "location": "docs/services/arm/README.md",
+          "license": "MIT",
+          "retrieved_on": "2026-12-26",
+          "content": "A subscription of another tenant: `401 InvalidAuthenticationTokenTenant`, naming both issuers. On a `401`, the `Bearer` challenge includes an `authorization_uri` for the local authority and the subscription's tenant."
+        },
+        "comparison_rules": "Compare the two responses with each other. Ignore request, correlation and trace identifiers and dates. Compare JSON members without regard to order.",
+        "api_version": "2022-12-01",
+        "conditions": "Synchronous client with its default policies and no injected fault. The Azure Resource Manager page says no Microsoft page or recording shows this answer's status, message or challenge, and the match with Subscriptions - Get rests on the use case.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-missing-token",
+        "kind": "negative",
+        "initial_state": "One tenant holds one Enabled subscription.",
+        "action": "Create SubscriptionClient with its authentication_policy keyword set to a policy that adds no header, so requests carry no Authorization header. Call subscriptions.get and then subscriptions.list_locations for the stored subscription, and iterate the list. This is the missing token half of a missing or invalid token.",
+        "expected_result": "list_locations raises ClientAuthenticationError for a 401 response with error code AuthenticationFailed and returns no location. Status, error code, message, x-ms-failure-cause and the WWW-Authenticate challenge, whose authorization_uri has the subscription's tenant, are the same errors as Subscriptions - Get returns without a token.",
+        "source": {
+          "location": "docs/services/arm/README.md",
+          "license": "MIT",
+          "retrieved_on": "2026-12-26",
+          "content": "No `Authorization` header: `401 AuthenticationFailed`. On a `401`, the `Bearer` challenge includes an `authorization_uri` for the local authority and the subscription's tenant."
+        },
+        "comparison_rules": "Compare the two responses with each other. Ignore request, correlation and trace identifiers and dates. Check in the recorded request that no Authorization header was sent.",
+        "api_version": "2022-12-01",
+        "conditions": "Synchronous client with only its authentication policy replaced, and no injected fault. The request carries none of the recorded credential forms, so the scenario names none and leaves the operation out of `covers`. The match with Subscriptions - Get rests on the use case.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-invalid-token",
+        "kind": "negative",
+        "initial_state": "One tenant holds one Enabled subscription. The test gets a valid Resource Manager token from the local authority and changes its signature, and the application's credential returns the changed token.",
+        "action": "Call SubscriptionClient.subscriptions.get and then subscriptions.list_locations for the stored subscription with the changed token, and iterate the list. This is the invalid token half of a missing or invalid token.",
+        "expected_result": "list_locations raises ClientAuthenticationError for a 401 response with error code InvalidAuthenticationToken and returns no location. Status, error code, message, x-ms-failure-cause and the WWW-Authenticate challenge are the same errors as Subscriptions - Get returns for that token. The client doesn't resend the request.",
+        "source": {
+          "location": "docs/services/arm/README.md",
+          "license": "MIT",
+          "retrieved_on": "2026-12-26",
+          "content": "Any other token that fails the check: `401 InvalidAuthenticationToken`. On a `401`, the `Bearer` challenge includes an `authorization_uri` for the local authority and the subscription's tenant."
+        },
+        "comparison_rules": "Compare the two responses with each other. Ignore request, correlation and trace identifiers and dates. Never write the token to the test output.",
+        "api_version": "2022-12-01",
+        "conditions": "Synchronous client with its default policies and no injected fault. The Azure Resource Manager page says this error code is Azure Double's own choice for Subscriptions - Get, and the match with that operation rests on the use case.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-expired-token",
+        "kind": "state-transition",
+        "initial_state": "One tenant holds one Enabled subscription, and the service clock is stopped. The application's credential returns one valid Resource Manager token for every request and reports an expiry far in the future, so the client doesn't replace the token.",
+        "action": "List the locations once. Set the service clock to an instant after the token's exp claim. Then call SubscriptionClient.subscriptions.get and subscriptions.list_locations for the stored subscription, and iterate the list.",
+        "expected_result": "The first list succeeds. After the clock moves, list_locations raises ClientAuthenticationError for a 401 response with error code ExpiredAuthenticationToken and returns no location. Status, error code, message with both times, x-ms-failure-cause and the WWW-Authenticate challenge are the same errors as Subscriptions - Get returns for the expired token.",
+        "source": {
+          "location": "docs/services/arm/README.md",
+          "license": "MIT",
+          "retrieved_on": "2026-12-26",
+          "content": "A token past its `exp` on the service clock: `401 ExpiredAuthenticationToken`, with both times."
+        },
+        "comparison_rules": "Compare the two refusals with each other. The stopped clock makes the times in both messages equal. Ignore request, correlation and trace identifiers and the Date header.",
+        "api_version": "2022-12-01",
+        "conditions": "Synchronous client with its default policies and no injected fault. The match with Subscriptions - Get rests on the use case.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-missing-api-version",
+        "kind": "negative",
+        "initial_state": "One tenant holds one Enabled subscription. The application has a TokenCredential that returns a valid Resource Manager token for the tenant.",
+        "action": "Create SubscriptionClient with a custom per-call policy that removes the api-version query parameter. Call subscriptions.get and then subscriptions.list_locations for the stored subscription, and iterate the list. This is the missing half of a missing or unsupported api-version.",
+        "expected_result": "list_locations raises HttpResponseError for a 400 response with error code MissingApiVersionParameter. Status, error code, message and x-ms-failure-cause are the same errors as Subscriptions - Get returns without an api-version.",
+        "source": {
+          "location": "docs/services/arm/README.md",
+          "license": "MIT",
+          "retrieved_on": "2026-12-26",
+          "content": "A missing `api-version`: `400 MissingApiVersionParameter`. Each error in the table carries `x-ms-failure-cause: gateway`."
+        },
+        "comparison_rules": "Compare the two responses with each other. Ignore request, correlation and trace identifiers and dates. Check in the recorded request that no api-version parameter was sent.",
+        "api_version": "omitted",
+        "conditions": "Synchronous client with one added policy and no injected fault. The match with Subscriptions - Get rests on the use case.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-unsupported-api-version",
+        "kind": "negative",
+        "initial_state": "One tenant holds one Enabled subscription. The application has a TokenCredential that returns a valid Resource Manager token for the tenant.",
+        "action": "Create SubscriptionClient with api_version set to 2099-01-01. Call subscriptions.get and then subscriptions.list_locations for the stored subscription, and iterate the list. This is the unsupported half of a missing or unsupported api-version.",
+        "expected_result": "list_locations raises HttpResponseError for a 400 response with error code InvalidApiVersionParameter, whose message contains 2099-01-01. Status, error code and x-ms-failure-cause are the same errors as Subscriptions - Get returns for that api-version.",
+        "source": {
+          "location": "docs/services/arm/README.md",
+          "license": "MIT",
+          "retrieved_on": "2026-12-26",
+          "content": "An `api-version` other than `2022-12-01`, `2021-01-01` or `2016-06-01`: `400 InvalidApiVersionParameter`, listing the supported versions."
+        },
+        "comparison_rules": "Compare the two responses with each other, except the list of supported versions in the message, which no source gives for this operation. Ignore request, correlation and trace identifiers and dates.",
+        "api_version": "2099-01-01",
+        "conditions": "Synchronous client with its default policies and no injected fault. The case makes no claim about 2021-01-01 or 2016-06-01, because no source shows whether Azure refuses them for this operation. The match with Subscriptions - Get rests on the use case.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "preview-regions-count-as-public",
+        "kind": "positive",
+        "initial_state": "One tenant holds one Enabled subscription. The application has a TokenCredential that returns a valid Resource Manager token for the tenant.",
+        "action": "Iterate SubscriptionClient.subscriptions.list_locations(subscription_id) to the end and look for southeastasia3 and saudiarabiaeast, the two regions the Azure regions page marks as preview, to see whether they belong to every public Azure region.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "preview-regions-count-as-public"
+        },
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/reliability/regions-list",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "As scope and discovery summarized the page: it marks Southeast Asia 3 and Saudi Arabia East as coming soon, which its legend defines as a region in preview."
+        },
+        "comparison_rules": "Compare entries by name. Once settled, apply one rule to both regions.",
+        "api_version": "2022-12-01",
+        "conditions": "Synchronous client with its default policies and no injected fault.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "paired-region-outside-list",
+        "kind": "positive",
+        "initial_state": "One tenant holds one Enabled subscription. The application has a TokenCredential that returns a valid Resource Manager token for the tenant.",
+        "action": "Iterate SubscriptionClient.subscriptions.list_locations(subscription_id) to the end and read metadata.pairedRegion of swedencentral and taiwannorth, to see whether it links to swedensouth and taiwannorthwest, which have no entry in the list.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "paired-region-outside-list"
+        },
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/reliability/regions-list",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "As scope and discovery summarized the page: it gives Sweden South as the pair of Sweden Central and Taiwan Northwest as the pair of Taiwan North, without listing either as a region."
+        },
+        "comparison_rules": "Compare pairedRegion entries by name, and their id after substituting the stored subscription ID.",
+        "api_version": "2022-12-01",
+        "conditions": "Synchronous client with its default policies and no injected fault.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "extended-locations-omit-edge-zones",
+        "kind": "positive",
+        "initial_state": "One tenant holds one Enabled subscription. The application has a TokenCredential that returns a valid Resource Manager token for the tenant.",
+        "action": "Call SubscriptionClient.subscriptions.list_locations(subscription_id, include_extended_locations=True), which sends includeExtendedLocations=true, and check whether the whole response returns the same list as a call without the parameter, with no EdgeZone entry.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "extended-locations-omit-edge-zones"
+        },
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/examples/GetLocationsWithExtendedLocations.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare entries by name and type and ignore their order.",
+        "api_version": "2022-12-01",
+        "conditions": "Synchronous client with its default policies and no injected fault.",
+        "client": {
+          "name": "azure-mgmt-resource-subscriptions",
+          "version": "1.0.0"
+        }
+      }
+    }
+  ]
+}
