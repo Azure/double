@@ -13,24 +13,25 @@ use azure_double_tls::is_served_name;
 use super::super::addressing::{default_host, name_suffix};
 use super::managed_identity::{self, HttpOrigin};
 use super::origin::{HostCertificateFiles, HttpsOrigin};
-use super::{Arguments, HELP_COMMAND, SERVICES, usage_problem};
+use super::{Arguments, HELP_COMMAND, Service, usage_problem};
 
 /// One listener `start` runs.
 pub(super) struct ListenerPlan {
     /// The port it listens on. Port 0 lets the operating system pick a free port.
     pub(super) port: u16,
-    /// The services it serves, by their indexes in [`SERVICES`], in that order.
+    /// The services it serves, by their indexes in the inventory, in that order.
     pub(super) services: Vec<usize>,
 }
 
 /// The listeners to run, once the arguments pass every check.
 pub(super) struct Plan {
+    pub(super) inventory: Vec<Service>,
     pub(super) listeners: Vec<ListenerPlan>,
-    /// Each service's HTTPS origin, or `None` for a service on plain HTTP, in [`SERVICES`] order.
+    /// Each service's HTTPS origin, or `None` for a service on plain HTTP, in inventory order.
     pub(super) origins: Vec<Option<HttpsOrigin>>,
     /// The index of each service's listener, or `None` for an unselected optional service.
     pub(super) listener_of: Vec<Option<usize>>,
-    /// The option that chose each service's port, for messages, in [`SERVICES`] order.
+    /// The option that chose each service's port, for messages, in inventory order.
     pub(super) chosen_by: Vec<&'static str>,
     pub(super) host_certificates: Vec<HostCertificateFiles>,
     /// The files `--trust-root` names, in order.
@@ -99,6 +100,7 @@ pub(super) fn plan(mut arguments: Arguments) -> Result<Plan, io::Result<ExitCode
 /// managed identity listener.
 fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
     let Arguments {
+        inventory,
         ports,
         origins,
         host_certificates,
@@ -124,6 +126,7 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
             })
             .unzip();
     if let Some(problem) = origin_problem(
+        &inventory,
         &ports,
         &origin_options,
         &origins,
@@ -132,12 +135,14 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
     ) {
         return Err(usage_problem(&problem));
     }
-    for (index, service) in SERVICES.iter().enumerate() {
+    for (index, service) in inventory.iter().enumerate() {
         if ports[index].is_some() || origins[index].is_some() {
             continue;
         }
-        origins[index] = default_host(&cloud, service.host)
-            .and_then(|host| HttpsOrigin::parse(&format!("https://{host}:{}", service.port)));
+        if let Some(port) = service.port {
+            origins[index] = default_host(&cloud, service.host)
+                .and_then(|host| HttpsOrigin::parse(&format!("https://{host}:{port}")));
+        }
     }
     if !trust_roots.is_empty() && origins.iter().all(Option::is_none) {
         return Err(usage_problem(
@@ -145,16 +150,17 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
              when it serves HTTPS. Choose one with an origin option, such as --graph-origin.",
         ));
     }
-    let chosen_by: Vec<&'static str> = SERVICES
+    let chosen_by: Vec<&'static str> = inventory
         .iter()
         .zip(&origin_options)
         .map(|(service, option)| option.unwrap_or(service.option))
         .collect();
-    let (listeners, listener_of) = assign_listeners(&ports, &origins, &chosen_by)?;
+    let (listeners, listener_of) = assign_listeners(&inventory, &ports, &origins, &chosen_by)?;
     if let Some(problem) = overlap(&binds) {
         return Err(usage_problem(&problem));
     }
     Ok(Plan {
+        inventory,
         listeners,
         origins,
         listener_of,
@@ -177,22 +183,22 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
 type Assigned = (Vec<ListenerPlan>, Vec<Option<usize>>);
 
 /// The listeners the services need, and the listener of each service: each service gets its own,
-/// except that HTTPS services with the same port and different hosts share one. Azure DevOps,
-/// which runs only when asked for, has none without a port or an origin.
+/// except that HTTPS services with the same port and different hosts share one. Opt-in listeners
+/// have none without a port or an origin.
 fn assign_listeners(
+    inventory: &[Service],
     ports: &[Option<u16>],
     origins: &[Option<HttpsOrigin>],
     chosen_by: &[&'static str],
 ) -> Result<Assigned, io::Result<ExitCode>> {
     let mut listeners: Vec<ListenerPlan> = Vec::new();
-    let mut listener_of = Vec::with_capacity(SERVICES.len());
-    for (index, (service, &port)) in SERVICES.iter().zip(ports).enumerate() {
+    let mut listener_of = Vec::with_capacity(inventory.len());
+    for (index, (service, &port)) in inventory.iter().zip(ports).enumerate() {
         let origin = origins[index].as_ref();
-        if service.opt_in && port.is_none() && origin.is_none() {
+        let Some(port) = origin.map(|origin| origin.port).or(port).or(service.port) else {
             listener_of.push(None);
             continue;
-        }
-        let port = origin.map_or(port.unwrap_or(service.port), |origin| origin.port);
+        };
         let shared = listeners
             .iter()
             .position(|listener| port != 0 && listener.port == port);
@@ -240,13 +246,14 @@ fn assign_listeners(
 /// configuration gives it, as each vault has its own name under `vault.azure.net` in the public
 /// cloud.
 fn origin_problem(
+    inventory: &[Service],
     ports: &[Option<u16>],
     origin_options: &[Option<&'static str>],
     origins: &[Option<HttpsOrigin>],
     host_certificates: &[HostCertificateFiles],
     suffix: &str,
 ) -> Option<String> {
-    for (service, (port, option)) in SERVICES.iter().zip(ports.iter().zip(origin_options)) {
+    for (service, (port, option)) in inventory.iter().zip(ports.iter().zip(origin_options)) {
         if let (Some(_), Some(option)) = (port, option) {
             return Some(format!(
                 "{} and {option} both set the {} listener. Use one of them.",
@@ -261,7 +268,7 @@ fn origin_problem(
                 .to_owned(),
         );
     }
-    for (service, origin) in SERVICES.iter().zip(origins) {
+    for (service, origin) in inventory.iter().zip(origins) {
         let Some(origin) = origin else { continue };
         let wildcard = origin.host.starts_with("*.");
         if service.host == Host::KeyVault
