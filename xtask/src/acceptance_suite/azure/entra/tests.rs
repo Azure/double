@@ -45,7 +45,7 @@ fn remove(
         deleted.push(args[4].replace("https://graph.microsoft.com/v1.0/", ""));
         Ok(String::new())
     };
-    let result = made.remove(&mut az, &Names::new(0xab, 0xcd));
+    let result = made.remove(&mut az, &Names::new(0xab, 0xcd, 0xef));
     (result, searches, deleted)
 }
 
@@ -152,7 +152,7 @@ fn create_and_remove(application: &str, principal: &str) -> (String, usize, Vec<
             }
         })
     };
-    let names = Names::new(0xab, 0xcd);
+    let names = Names::new(0xab, 0xcd, 0xef);
     let error = create_application(&mut az, &names, &mut made, GROUP)
         .err()
         .expect("no usable ID")

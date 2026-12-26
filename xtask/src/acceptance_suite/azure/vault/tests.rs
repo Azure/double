@@ -1,5 +1,5 @@
 use super::super::entra::{ATTEMPTS, SEARCHES};
-use super::super::{Fixture, Names, Setting, with_group};
+use super::super::{Fixture, Names, Setting, with_fixture};
 
 const GROUP: &str = "azure-double-acceptance-00000000000000ab";
 const VAULT: &str = "double00000000000000ab";
@@ -58,8 +58,8 @@ fn run(
         commands.push(command);
         answer
     };
-    let names = Names::new(0xab, 0xcd);
-    let result = with_group(&mut az, &names, "Test", Fixture::Vault, |settings| {
+    let names = Names::new(0xab, 0xcd, 0xef);
+    let result = with_fixture(&mut az, &names, "Test", Fixture::Vault, |settings| {
         test.map(|()| settings.to_vec()).map_err(Into::into)
     });
     (result.map_err(|error| error.to_string()), commands)

@@ -198,6 +198,13 @@ fn arguments() {
         programs: &[Program::Node("run.mjs")],
         fixture: Fixture::BlobAndQueue,
     };
+    const DIRECTORY: Client = Client {
+        programs: &[Program::Dotnet {
+            folder: ".",
+            assembly: "Graph.Acceptance.dll",
+        }],
+        fixture: Fixture::Directory,
+    };
     const VAULT: Client = Client {
         programs: &[
             Program::Dotnet {
@@ -214,6 +221,7 @@ fn arguments() {
     assert_eq!(options.target, Target::Executable("bin".into()));
     assert_eq!(parse(&["storage"]).expect("valid").target, Target::Build);
     for (suite, client) in [
+        ("graph", &DIRECTORY),
         ("key-vault", &VAULT),
         ("storage", &QUEUE),
         ("storage/blob", &BLOB),
@@ -233,7 +241,7 @@ fn arguments() {
         &["graph", "--executable"],
         &["graph", "--other", "value"],
         &["graph", "--executable", "a", "--executable", "b"],
-        &["graph", "--azure", "Test"],
+        &["graph/python", "--azure", "Test"],
         &["storage", "--azure"],
         &["storage", "--azure", ""],
         &["storage", "--azure", "--executable"],

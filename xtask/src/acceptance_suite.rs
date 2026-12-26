@@ -78,7 +78,13 @@ const SUITES: &[Suite] = &[
         product: "graph/Product.Containerfile",
         clients: &[client("localhost/graph-client", "Client.Containerfile")],
         input: Some(Input::Certificates),
-        azure: None,
+        azure: Some(azure::Client {
+            programs: &[azure::Program::Dotnet {
+                folder: ".",
+                assembly: "Graph.Acceptance.dll",
+            }],
+            fixture: azure::Fixture::Directory,
+        }),
     },
     Suite {
         name: "graph/python",

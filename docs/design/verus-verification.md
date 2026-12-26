@@ -53,7 +53,7 @@ The table describes the expected benefit of one change to the checker and six po
 
 The target is the range calculation that [`page_with_size`](../../crates/azure-double/src/graph.rs#L565-L612) takes from [`range::page`](../../crates/azure-double/src/graph/range.rs). It takes the filtered count `n`, a decoded offset `start` and the effective [page size](../services/graph/routes.md#routes-and-queries) `limit`. The [query parser](../../crates/azure-double/src/graph/query.rs) rejects a zero `$top`. The input type for `limit`, `NonZeroUsize`, excludes zero too.
 
-An offset past `n` fails. Otherwise the page starts at `start` and contains exactly `min(limit, n - start)` consecutive positions. At `start == n` the page is empty. The next offset exists exactly when more items remain. It advances by the number returned without overflow. Starting at zero and following those offsets visits each position once and terminates if the filtered results and their order stay the same. The [collection test](../../tests/acceptance/graph/Program.cs#L241-L292) follows the actual `@odata.nextLink` values through the client.
+An offset past `n` fails. Otherwise the page starts at `start` and contains exactly `min(limit, n - start)` consecutive positions. At `start == n` the page is empty. The next offset exists exactly when more items remain. It advances by the number returned without overflow. Starting at zero and following those offsets visits each position once and terminates if the filtered results and their order stay the same. The [collection test](../../tests/acceptance/graph/Program.cs#L236-L287) follows the actual `@odata.nextLink` values through the client.
 
 ### Key Vault secret pages
 
@@ -77,7 +77,7 @@ The target covers the text, not identifier generation or writing the text to a s
 
 The proposed target in [`check`](../../crates/azure-double-bearer/src/lib.rs#L155-L174) compares four parsed claims with the expected issuer, the allowed audiences and service time (`now`). The issuer (`iss`) and audience (`aud`) are strings. The not-before time (`nbf`), expiration time (`exp`) and `now` are unsigned Unix seconds. The caller rejects a missing or mistyped value for any of these claims. Token decoding, tenant lookup, discovery, key selection and signature verification stay outside the proof. The server still checks the signature.
 
-An issuer mismatch, an audience outside the list, `nbf > now` or `exp == now` gives `None`. Otherwise `exp < now` gives `Expired` with both times, and `exp > now` gives `Current`. Only `Current` passes [`verify`](../../crates/azure-double-bearer/src/lib.rs#L66-L78). The [Graph client test](../../tests/acceptance/graph/Program.cs#L353-L365) checks refusals. The [expired token test](../../crates/azure-double/tests/arm_subscriptions.rs#L702-L736) checks the two times in the response.
+An issuer mismatch, an audience outside the list, `nbf > now` or `exp == now` gives `None`. Otherwise `exp < now` gives `Expired` with both times, and `exp > now` gives `Current`. Only `Current` passes [`verify`](../../crates/azure-double-bearer/src/lib.rs#L66-L78). The [Graph client test](../../tests/acceptance/graph/Program.cs#L348-L360) checks refusals. The [expired token test](../../crates/azure-double/tests/arm_subscriptions.rs#L702-L736) checks the two times in the response.
 
 ### Subscription API versions
 
