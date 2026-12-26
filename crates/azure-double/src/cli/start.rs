@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 use azure_double_provider::authority::listener_host;
 use azure_double_provider::registry::{Registry, Roster};
-use azure_double_provider::{Host, usage_error};
+use azure_double_provider::{Host, Origins, usage_error};
 use azure_double_tls::{
     HostCertificate, HostResolver, InstallationRoot, is_local_dns_name, is_local_wildcard_name,
     load_trust_roots, server_config,
@@ -42,6 +42,7 @@ use plan::{Plan, plan};
 use report::{ManagedIdentity, Reach, banner, help, ready_json};
 
 /// One listener that `start` runs.
+#[derive(Clone, Copy)]
 struct Service {
     host: Host,
     /// Labels the endpoint in the startup banner.
@@ -53,11 +54,8 @@ struct Service {
     /// The option that makes the listener serve HTTPS at an origin. The portal has none, since
     /// the management commands reach it only over plain HTTP.
     origin: Option<&'static str>,
-    /// The port the listener uses without its option. The defaults are fixed, so a cloud
-    /// registered with the Azure CLI keeps working each time Azure Double starts.
-    port: u16,
-    /// Whether the listener runs only when its port or origin option is given.
-    opt_in: bool,
+    /// The port the listener uses without its option, or `None` for an opt-in listener.
+    port: Option<u16>,
 }
 
 /// The listeners `start` runs, in the order it reports them.
@@ -68,8 +66,7 @@ const SERVICES: [Service; 9] = [
         listener: "portal",
         option: "--portal-port",
         origin: None,
-        port: 7400,
-        opt_in: false,
+        port: Some(7400),
     },
     Service {
         host: Host::ResourceManager,
@@ -77,8 +74,7 @@ const SERVICES: [Service; 9] = [
         listener: "Resource Manager",
         option: "--resource-manager-port",
         origin: Some("--resource-manager-origin"),
-        port: 7401,
-        opt_in: false,
+        port: Some(7401),
     },
     Service {
         host: Host::Authority,
@@ -86,8 +82,7 @@ const SERVICES: [Service; 9] = [
         listener: "sign-in authority",
         option: "--authority-port",
         origin: Some("--authority-origin"),
-        port: 7402,
-        opt_in: false,
+        port: Some(7402),
     },
     Service {
         host: Host::Graph,
@@ -95,8 +90,7 @@ const SERVICES: [Service; 9] = [
         listener: "Microsoft Graph",
         option: "--graph-port",
         origin: Some("--graph-origin"),
-        port: 7403,
-        opt_in: false,
+        port: Some(7403),
     },
     Service {
         host: Host::KeyVault,
@@ -104,8 +98,7 @@ const SERVICES: [Service; 9] = [
         listener: "Key Vault",
         option: "--key-vault-port",
         origin: Some("--key-vault-origin"),
-        port: 7404,
-        opt_in: false,
+        port: Some(7404),
     },
     Service {
         host: Host::DevOps,
@@ -113,8 +106,7 @@ const SERVICES: [Service; 9] = [
         listener: "Azure DevOps",
         option: "--devops-port",
         origin: Some("--devops-origin"),
-        port: 7405,
-        opt_in: true,
+        port: None,
     },
     Service {
         host: Host::Blob,
@@ -122,8 +114,7 @@ const SERVICES: [Service; 9] = [
         listener: "Blob Storage",
         option: "--blob-port",
         origin: Some("--blob-origin"),
-        port: 7407,
-        opt_in: true,
+        port: None,
     },
     Service {
         host: Host::Queue,
@@ -131,8 +122,7 @@ const SERVICES: [Service; 9] = [
         listener: "Queue Storage",
         option: "--queue-port",
         origin: Some("--queue-origin"),
-        port: 7408,
-        opt_in: true,
+        port: None,
     },
     Service {
         host: Host::AppConfiguration,
@@ -140,8 +130,7 @@ const SERVICES: [Service; 9] = [
         listener: "App Configuration",
         option: "--app-configuration-port",
         origin: Some("--app-configuration-origin"),
-        port: 7406,
-        opt_in: true,
+        port: None,
     },
 ];
 
@@ -150,9 +139,9 @@ const HELP_COMMAND: &str = "azure-double start --help";
 /// An option `start` takes, each followed by a value.
 #[derive(Clone, Copy)]
 enum StartOption {
-    /// A listener's port option, by its index in [`SERVICES`].
+    /// A listener's port option, by its index in the inventory.
     Port(usize),
-    /// A listener's origin option, by its index in [`SERVICES`], and the option's name.
+    /// A listener's origin option, by its index in the inventory, and the option's name.
     Origin(usize, &'static str),
     HostCertificate,
     TrustRoot,
@@ -169,11 +158,11 @@ enum StartOption {
 }
 
 impl StartOption {
-    fn parse(arg: &OsStr) -> Option<Self> {
-        if let Some(index) = SERVICES.iter().position(|service| arg == service.option) {
+    fn parse(arg: &OsStr, services: &[Service]) -> Option<Self> {
+        if let Some(index) = services.iter().position(|service| arg == service.option) {
             return Some(Self::Port(index));
         }
-        let origin = SERVICES.iter().enumerate().find_map(|(index, service)| {
+        let origin = services.iter().enumerate().find_map(|(index, service)| {
             service
                 .origin
                 .filter(|origin| arg == *origin)
@@ -221,9 +210,10 @@ impl StartOption {
 
 /// What the command line asks for.
 struct Arguments {
-    ports: [Option<u16>; SERVICES.len()],
+    inventory: Vec<Service>,
+    ports: Vec<Option<u16>>,
     /// Each listener's origin and the option that gave it.
-    origins: [Option<(&'static str, HttpsOrigin)>; SERVICES.len()],
+    origins: Vec<Option<(&'static str, HttpsOrigin)>>,
     host_certificates: Vec<HostCertificateFiles>,
     /// The files `--trust-root` names, in order.
     trust_roots: Vec<PathBuf>,
@@ -362,11 +352,15 @@ pub(super) fn run(
     registry: Registry,
     environment: &Environment,
 ) -> io::Result<ExitCode> {
-    let plan = match parse(args).and_then(plan) {
+    let plan = match parse(args, SERVICES.to_vec()).and_then(plan) {
         Ok(plan) => plan,
         Err(exit) => return exit,
     };
-    let (assembly, seeding) = match assemble(registry, &plan, environment) {
+    start(registry, &plan, environment)
+}
+
+fn start(registry: Registry, plan: &Plan, environment: &Environment) -> io::Result<ExitCode> {
+    let (assembly, seeding) = match assemble(registry, plan, environment) {
         Ok(assembled) => assembled,
         Err(message) => {
             writeln!(io::stderr().lock(), "{message}")?;
@@ -386,14 +380,14 @@ pub(super) fn run(
             }
         }
     }
-    let mut listeners = match listeners(&plan, environment) {
+    let mut listeners = match listeners(plan, environment) {
         Ok(listeners) => listeners,
         Err(message) => {
             writeln!(io::stderr().lock(), "{message}")?;
             return Ok(ExitCode::FAILURE);
         }
     };
-    let Ok(secret) = app_service_secret(&plan) else {
+    let Ok(secret) = app_service_secret(plan) else {
         writeln!(
             io::stderr().lock(),
             "Azure Double could not read the operating system's random source to make the App \
@@ -413,51 +407,61 @@ pub(super) fn run(
             transport: Transport::Http(Host::ManagedIdentity),
         });
     }
-    let reported =
-        server::run(
-            listeners,
-            &assembly.providers,
-            assembly.catalog,
-            assembly.services,
-            secret.clone(),
-            plan.cloud.clone(),
-            |origins, bound| {
-                warn_beyond_loopback(&plan.binds, plan.portal_bind)?;
-                let managed_identity = plan.managed_identity.as_ref().zip(secret.as_deref()).map(
-                    |(origin, secret)| {
-                        let sockets = &bound[plan.listeners.len()];
-                        ManagedIdentity {
-                            reach: Reach {
-                                scheme: "http",
-                                host: origin.address.to_string(),
-                                port: sockets.first().map_or(0, SocketAddr::port),
-                                bind: sockets.iter().map(SocketAddr::ip).collect(),
-                            },
-                            secret,
-                        }
-                    },
-                );
-                let text = if plan.json {
-                    ready_json(
-                        origins,
-                        &reach(&plan, bound),
-                        managed_identity.as_ref(),
-                        &seeding,
-                    )
-                } else {
-                    banner(origins, managed_identity.as_ref(), &seeding)
-                };
-                let mut stdout = io::stdout().lock();
-                stdout.write_all(text.as_bytes())?;
-                stdout.flush()
-            },
-        );
+    let reported = server::run(
+        listeners,
+        &assembly.providers,
+        assembly.catalog,
+        assembly.services,
+        secret.clone(),
+        plan.cloud.clone(),
+        |origins, bound| ready(plan, origins, bound, &seeding, secret.as_deref()),
+    );
     let message = match reported {
         Ok(()) => return Ok(ExitCode::SUCCESS),
-        Err(failure) => failure_message(&plan, failure),
+        Err(failure) => failure_message(plan, failure),
     };
     writeln!(io::stderr().lock(), "{message}")?;
     Ok(ExitCode::FAILURE)
+}
+
+fn ready(
+    plan: &Plan,
+    origins: &Origins,
+    bound: &[Vec<SocketAddr>],
+    seeding: &seed::Seeding,
+    secret: Option<&str>,
+) -> io::Result<()> {
+    warn_beyond_loopback(&plan.binds, plan.portal_bind)?;
+    let managed_identity = plan
+        .managed_identity
+        .as_ref()
+        .zip(secret)
+        .map(|(origin, secret)| {
+            let sockets = &bound[plan.listeners.len()];
+            ManagedIdentity {
+                reach: Reach {
+                    scheme: "http",
+                    host: origin.address.to_string(),
+                    port: sockets.first().map_or(0, SocketAddr::port),
+                    bind: sockets.iter().map(SocketAddr::ip).collect(),
+                },
+                secret,
+            }
+        });
+    let text = if plan.json {
+        ready_json(
+            origins,
+            &plan.inventory,
+            &reach(plan, bound),
+            managed_identity.as_ref(),
+            seeding,
+        )
+    } else {
+        banner(origins, &plan.inventory, managed_identity.as_ref(), seeding)
+    };
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(text.as_bytes())?;
+    stdout.flush()
 }
 
 /// The App Service secret when the managed identity listener runs: the one the operator chose, or
@@ -481,7 +485,7 @@ struct NoRandomSource;
 fn bind_option(plan: &Plan, services: &[usize], address: IpAddr) -> Option<&'static str> {
     if services
         .iter()
-        .any(|&index| SERVICES[index].host == Host::Portal)
+        .any(|&index| plan.inventory[index].host == Host::Portal)
     {
         (plan.portal_bind == Some(address)).then_some("--portal-bind")
     } else {
@@ -509,10 +513,10 @@ fn failure_message(plan: &Plan, failure: Failure) -> String {
             let services = &plan.listeners[listener].services;
             let options = in_words(services.iter().map(|&index| plan.chosen_by[index]));
             let listener = match services.as_slice() {
-                [index] => format!("the {} listener", SERVICES[*index].listener),
+                [index] => format!("the {} listener", plan.inventory[*index].listener),
                 _ => format!(
                     "the listener that {} share",
-                    in_words(services.iter().map(|&index| SERVICES[index].listener))
+                    in_words(services.iter().map(|&index| plan.inventory[index].listener))
                 ),
             };
             let place = if address == IpAddr::V4(Ipv4Addr::LOCALHOST) {
@@ -601,13 +605,13 @@ fn warn_beyond_loopback(binds: &[IpAddr], portal_bind: Option<IpAddr>) -> io::Re
     stderr.flush()
 }
 
-/// Where clients reach each service, in [`SERVICES`] order, given the sockets each listener in the
+/// Where clients reach each service, in inventory order, given the sockets each listener in the
 /// plan is bound to.
 fn reach(plan: &Plan, bound: &[Vec<SocketAddr>]) -> Vec<Option<Reach>> {
     plan.origins
         .iter()
         .zip(&plan.listener_of)
-        .zip(&SERVICES)
+        .zip(&plan.inventory)
         .map(|((origin, &listener), service)| {
             let sockets = &bound[listener?];
             let first = sockets.first();
@@ -638,10 +642,15 @@ fn reach(plan: &Plan, bound: &[Vec<SocketAddr>]) -> Vec<Option<Reach>> {
 
 /// Reads the command line. An `Err` holds the outcome of a request for help, or of a usage error
 /// this has already reported.
-fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Result<ExitCode>> {
+fn parse(
+    mut args: impl Iterator<Item = OsString>,
+    inventory: Vec<Service>,
+) -> Result<Arguments, io::Result<ExitCode>> {
+    let count = inventory.len();
     let mut arguments = Arguments {
-        ports: [None; SERVICES.len()],
-        origins: Default::default(),
+        inventory,
+        ports: vec![None; count],
+        origins: (0..count).map(|_| None).collect(),
         host_certificates: Vec::new(),
         trust_roots: Vec::new(),
         managed_identity: None,
@@ -656,10 +665,12 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
     };
     while let Some(arg) = args.next() {
         if arg == "--help" {
-            let written = io::stdout().lock().write_all(help().as_bytes());
+            let written = io::stdout()
+                .lock()
+                .write_all(help(&arguments.inventory).as_bytes());
             return Err(written.map(|()| ExitCode::SUCCESS));
         }
-        let Some(option) = StartOption::parse(&arg) else {
+        let Some(option) = StartOption::parse(&arg, &arguments.inventory) else {
             return Err(usage_error("Unexpected argument", &arg, HELP_COMMAND));
         };
         let Some(value) = args.next() else {
@@ -809,12 +820,12 @@ fn listeners(plan: &Plan, environment: &Environment) -> Result<Vec<Listener>, St
                         certificates: resolver.certificates.clone(),
                     }
                 }
-                _ => Transport::Http(SERVICES[first].host),
+                _ => Transport::Http(plan.inventory[first].host),
             };
             let portal = listener
                 .services
                 .iter()
-                .any(|&index| SERVICES[index].host == Host::Portal);
+                .any(|&index| plan.inventory[index].host == Host::Portal);
             let (addresses, ipv6_loopback) =
                 if let (true, Some(address)) = (portal, plan.portal_bind) {
                     (vec![address], false)
@@ -833,7 +844,7 @@ fn listeners(plan: &Plan, environment: &Environment) -> Result<Vec<Listener>, St
                 port: listener.port,
                 addresses,
                 ipv6_loopback,
-                localhost_name: advertises_localhost(SERVICES[first].host, &plan.binds),
+                localhost_name: advertises_localhost(plan.inventory[first].host, &plan.binds),
                 transport,
             })
         })
@@ -852,7 +863,7 @@ fn https_hosts(plan: &Plan, services: &[usize]) -> Vec<(Host, String)> {
         let Some(origin) = &plan.origins[index] else {
             continue;
         };
-        let host = SERVICES[index].host;
+        let host = plan.inventory[index].host;
         hosts.push((host, origin.host.clone()));
     }
     hosts

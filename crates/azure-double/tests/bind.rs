@@ -373,6 +373,42 @@ fn readiness_lists_each_host_with_its_port_and_address() {
     }
 }
 
+#[test]
+fn readiness_lists_opt_in_listeners_after_the_default_listeners() {
+    let server = Server::start(&[
+        "--devops-port",
+        "0",
+        "--blob-port",
+        "0",
+        "--queue-port",
+        "0",
+        "--app-configuration-port",
+        "0",
+    ]);
+    let services: Vec<_> = server.ready["hosts"]
+        .as_array()
+        .expect("readiness hosts")
+        .iter()
+        .map(|entry| &entry["service"])
+        .collect();
+    assert_eq!(
+        services,
+        [
+            "portal",
+            "resourceManager",
+            "authority",
+            "graph",
+            "keyVault",
+            "devOps",
+            "blob",
+            "queue",
+            "appConfiguration",
+        ],
+        "{}",
+        server.ready
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn every_listener_stays_on_127_0_0_1_by_default() {
