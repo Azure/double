@@ -13,7 +13,9 @@ applyTo: ".github/pull_request_template.md"
 - The first review of a pull request is complete, so a later review checks only the fixes. The [re-review rules](../skills/contribution-review/SKILL.md#review-the-contribution) say what it covers. The author's review before each later push is a re-review with `--since` set to the head the last review read, as the [contribution-review check guide](../../docs/factory/checks/contribution-review.md#review-a-fix) describes.
 - A contributor who can't run an AI agent opens the pull request as a draft and says so in the description. A maintainer runs the review on the draft and on each later push to it, and marks it ready when the report allows.
 - Write the title and the description to the [writing rules](documentation.instructions.md#writing-rules).
-- Follow the [pull request template](../pull_request_template.md). Describe what changed, which principles the change touches, and the proof that it works.
+- Fill every section of the [pull request template](../pull_request_template.md), including Principles. Describe what changed, which principles the change touches, and the proof that it works.
+- In a draft, put one line that starts `Ready when:` directly under the Description heading. Say what takes the pull request out of draft.
+- After each push, correct every claim in the description that is out of date, such as the draft state, "stacked on #N", commit IDs, and test counts.
 - When a pull request includes a shell recording, follow the [terminal recording instructions](documentation.instructions.md#record-terminal-sessions).
 - List each check you ran, its command, and its result. Include the contribution review, with its result and the commit it reviewed. The review doesn't replace a check. Say whether a person or only an agent saw the change work end to end.
 - For a service that a factory workflow built, paste the output of `runner summary` for each run under Validation, after the run ends. Run the [evidence check](../../factory/checks/evidence/README.md) against the description, the run's record, and the pull request's base and head, and include its report.
