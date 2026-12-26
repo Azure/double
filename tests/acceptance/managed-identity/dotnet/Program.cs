@@ -160,8 +160,8 @@ static class Cases
     await host.Validate(body["access_token"]!.GetValue<string>(), host.SystemObject, host.SystemClient, Host.KeyVault);
   }
 
-  // A request whose X-IDENTITY-HEADER isn't the host's IDENTITY_HEADER gets no token; the same
-  // credential with the host's value then gets one.
+  // A request whose X-IDENTITY-HEADER isn't the host's IDENTITY_HEADER gets 403 and no token; the
+  // same credential with the host's value then gets one.
   public static async Task test_app_service_wrong_header()
   {
     var host = await Host.Prepare(nameof(test_app_service_wrong_header), userAssigned: false);
@@ -170,7 +170,7 @@ static class Cases
     Host.Check(wrong.Error is "AuthenticationFailedException" or "CredentialUnavailableException",
       $"the credential failed with an authentication exception, not {wrong.Error}");
     var refused = await host.LastEntry("/MSI/token");
-    Host.Check(refused["status"]!.GetValue<int>() is >= 400 and < 500, "the endpoint answered a 4xx status");
+    Host.Check(refused["status"]!.GetValue<int>() == 403, $"the endpoint answered 403, not {refused["status"]}");
     Host.Check(refused["answeredBy"]!.GetValue<string>() == "identity-header", "the header check answered");
 
     var right = await Child.Run("app-service", "system", Host.KeyVault + "/.default", host.HeaderValue, appService: true);

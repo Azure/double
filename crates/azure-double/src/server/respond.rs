@@ -399,17 +399,13 @@ pub(super) async fn discard(mut body: Incoming) {
     }
 }
 
-/// The `401` for an App Service token request without the secret. App Service documents no error
-/// body, so this is the managed identity token error that Microsoft documents for a malformed
-/// request, `invalid_request` with status `401`
-/// (<https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference>),
-/// in the OAuth 2.0 error fields `error` and `error_description`
-/// (<https://www.rfc-editor.org/rfc/rfc6749#section-5.2>), which MSAL.NET reads.
+/// The `403` with an empty body for an App Service token request without the secret. The REST
+/// endpoint reference (<https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference>)
+/// gives no error response. App Service on Linux in West US 3 answered this way.
 fn identity_header_refused() -> Response<Full<Bytes>> {
-    json_error(
-        StatusCode::UNAUTHORIZED,
-        r#"{"error":"invalid_request","error_description":"The X-IDENTITY-HEADER header doesn't match IDENTITY_HEADER."}"#,
-    )
+    let mut response = Response::new(Full::new(Bytes::new()));
+    *response.status_mut() = StatusCode::FORBIDDEN;
+    response
 }
 
 /// The `400` for an IMDS token request whose `Metadata` header isn't `true` in lowercase: the
