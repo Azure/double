@@ -82,6 +82,14 @@ impl Handler for Queue {
         Ok(())
     }
 
+    fn check(&mut self, link: &Link) -> Result<(), Error> {
+        if link.address.as_deref() == Some("/ends") && !self.stored.is_empty() {
+            let description = Some("The link's time is over.".to_owned());
+            return Err(Error::new(LinkError::DetachForced, description, None));
+        }
+        Ok(())
+    }
+
     fn transfer(&mut self, _link: &Link, message: Message) -> Outcome {
         if message.format != 0 {
             let description = Some(format!("Format {:#x}.", message.format));
@@ -1561,4 +1569,41 @@ fn a_change_signal_sends_what_the_service_has() {
 #[test]
 fn a_recheck_sends_what_the_service_has() {
     receives_later(settings().with_recheck(Duration::from_millis(20)), || {});
+}
+
+#[test]
+fn a_link_that_the_service_ends_is_detached_with_its_error() {
+    run(async |mut client, events| {
+        client.open(65536, None).await;
+        assert_eq!(events.recv().unwrap(), "open ns.servicebus.example");
+        client.attach(0, Role::Receiver, "/ends").await;
+        client.credit(0, 1, false).await;
+        client.attach_sender(1).await;
+        client.transfer(1, 0, &message_payload(), false).await;
+        assert!(matches!(
+            client.receive().await.1,
+            Performative::Disposition(_)
+        ));
+
+        // The link gets the error and not the message that it has credit for.
+        let (_, Performative::Detach(detach), _) = client.receive().await else {
+            panic!("a detach")
+        };
+        assert_eq!((detach.handle, detach.closed), (Handle(0), true));
+        let error = detach.error.unwrap();
+        assert_eq!(error.condition, LinkError::DetachForced.into());
+        assert_eq!(
+            error.description.as_deref(),
+            Some("The link's time is over.")
+        );
+        assert_eq!(events.recv().unwrap(), "detach /ends");
+
+        // The other link stays open.
+        client.transfer(1, 1, &message_payload(), false).await;
+        assert!(matches!(
+            client.receive().await.1,
+            Performative::Disposition(_)
+        ));
+        close(&mut client).await;
+    });
 }

@@ -209,3 +209,18 @@ services:
       - crates/azure-double/tests/app_configuration/**
       - docs/services/app-configuration/**
       - tests/acceptance/app-configuration/**
+  - short: service-bus
+    name: Azure Service Bus
+    aliases: []
+    provider_crate: azure-double-service-bus
+    paths:
+      - crates/azure-double/tests/service_bus.rs
+      - crates/azure-double/tests/service_bus/**
+      - docs/services/service-bus/**
+      - tests/acceptance/service-bus/**
+    spec:
+      name: Azure Service Bus
+      commit: 699b1cecd72ba8c3fb61586603b1225b0abfcb20
+      api_version: "2026-01-01"
+      files:
+        - specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json

@@ -964,12 +964,31 @@ impl<H: Handler> Connection<H> {
         send(&mut self.output, channel, &Performative::End(end), &[]);
     }
 
-    /// Sends what each link that sends to the client has credit for, and the client's window has
-    /// room for: the `$cbs` replies, and the deliveries that the handler has.
+    /// Detaches each link that the handler no longer keeps open.
+    fn check_links(&mut self) {
+        let mut ended = Vec::new();
+        for (channel, session) in &self.sessions {
+            for (handle, state) in &session.links {
+                if state.node == Node::Service
+                    && let Err(error) = self.handler.check(&state.link)
+                {
+                    ended.push((*channel, *handle, error));
+                }
+            }
+        }
+        for (channel, handle, error) in ended {
+            self.detach_with(channel, handle, error);
+        }
+    }
+
+    /// Detaches the links that the handler ends, then sends what each link that sends to the
+    /// client has credit for, and the client's window has room for: the `$cbs` replies, and the
+    /// deliveries that the handler has.
     pub(crate) fn pump(&mut self) {
         if self.phase != Phase::Opened {
             return;
         }
+        self.check_links();
         for (channel, session) in &mut self.sessions {
             session.send_waiting(&mut self.output);
             let handles: Vec<u32> = session.links.keys().copied().collect();

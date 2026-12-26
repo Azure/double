@@ -131,6 +131,7 @@ The table gives each crate's role from the `description` in the crate's `Cargo.t
 | `azure-double-portal-extension` | [crates/azure-double-portal-extension](../crates/azure-double-portal-extension) | What an installed provider adds to the portal. |
 | `azure-double-provider` | [crates/azure-double-provider](../crates/azure-double-provider) | The contract between the server and the providers. |
 | `azure-double-provider-example` | [crates/azure-double-provider-example](../crates/azure-double-provider-example) | A provider that exists to test the provider contract. |
+| `azure-double-service-bus` | [crates/azure-double-service-bus](../crates/azure-double-service-bus) | Azure Service Bus provider for Azure Double |
 | `azure-double-service-registry` | [crates/azure-double-service-registry](../crates/azure-double-service-registry) | Reads the service registry and matches files to services. |
 | `azure-double-state` | [crates/azure-double-state](../crates/azure-double-state) | The versioned state engine, written under preconditions without locks. |
 | `azure-double-storage` | [crates/azure-double-storage](../crates/azure-double-storage) | The Azure Storage provider, which serves Blob Storage and Queue Storage. |

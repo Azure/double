@@ -1,0 +1,278 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "provision-resource-group",
+        "kind": "positive",
+        "initial_state": "The product runs with the entra and arm doubles and the Service Bus double, with no Azure subscription and no outbound network. A service principal and subscription exist in the doubles; no Service Bus resource exists.",
+        "action": "The test signs in to Azure Double with the Azure Identity client library: ClientSecretCredential with AuthorityHost set to the entra double gets a token for https://management.azure.com/.default. With that credential, ArmClient (Azure.ResourceManager 1.14.0), configured with ArmClientOptions.SetApiVersion(ResourceGroupResource.ResourceType, \"2024-11-01\"), creates a resource group: ResourceGroupCollection.CreateOrUpdateAsync(WaitUntil.Completed, name, new ResourceGroupData(location)), which sends PUT /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}?api-version=2024-11-01 with Authorization: Bearer.",
+        "expected_result": "The credential gets its token from the entra double, and CreateOrUpdateAsync returns a ResourceGroupResource whose Data.Name is the requested name and Data.Location the requested location. No request of a test leaves the machine: every request goes to the doubles on the loopback interface.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/20650984a4054fe812c415898c0593415c97da06/sdk/resourcemanager/Azure.ResourceManager/src/Resources/Generated/RestOperations/ResourceGroupsRestOperations.cs#L51-L70",
+          "license": "MIT",
+          "version": "Azure.ResourceManager 1.14.0"
+        },
+        "comparison_rules": "Compare the resource group name and location exactly. The resource ID's subscription segment is the doubles' generated subscription ID; compare its shape /subscriptions/{guid}/resourceGroups/{name}. Ignore the access token's value and expiry.",
+        "api_version": "2024-11-01",
+        "conditions": "ClientSecretCredential with AuthorityHost pointing at the entra double and DisableInstanceDiscovery true; ArmClient with the arm double as its endpoint over https; ArmClientOptions sets the resource group API version to 2024-11-01 because the client's default, 2022-09-01, isn't served by the arm double, which provides this operation; default ArmClientOptions otherwise.",
+        "client": {
+          "name": "Azure.ResourceManager",
+          "version": "1.14.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "namespace-create-long-running",
+        "kind": "positive",
+        "initial_state": "The resource group from provision-resource-group exists. No Service Bus namespace exists in it. The test holds an ArmClient signed in through the entra double.",
+        "action": "With Azure.ResourceManager.ServiceBus 1.2.0, the test creates a Service Bus namespace: ServiceBusNamespaceCollection.CreateOrUpdateAsync(WaitUntil.Completed, generated name, ServiceBusNamespaceData with location and sku Standard), which sends PUT .../providers/Microsoft.ServiceBus/namespaces/{namespaceName}?api-version=2026-01-01 with Authorization: Bearer, polls, and reads the namespace with Namespaces_Get.",
+        "expected_result": "The PUT answers 201 with Azure-AsyncOperation and Location headers pointing at /subscriptions/{subscriptionId}/providers/Microsoft.ServiceBus/locations/{location}/namespaceOperationResults/{operationId}; polling the Azure-AsyncOperation URL answers with the operation's name and status alone and reaches status Succeeded; the final GET answers 200, and CreateOrUpdateAsync returns a ServiceBusNamespaceResource whose Data.Name is the requested name, Data.Location the requested location, Data.Sku.Name Standard, and Data.ProvisioningState Succeeded.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/blob/e12a01ee91fd65f2ef9b0f1b6c820302bc6b6b0c/net/sdk/servicebus/Azure.ResourceManager.ServiceBus/tests/SessionRecords/QueueTests/CreateDeleteQueue.json",
+          "license": "MIT",
+          "version": "e12a01ee91fd65f2ef9b0f1b6c820302bc6b6b0c"
+        },
+        "comparison_rules": "Compare name, location, sku name, provisioning state, and the 201 and 200 status codes exactly. The operation ID in the polling URLs, createdAt, updatedAt, metricId, and the resource ID's subscription segment are generated: compare only their format (GUID or ISO 8601 UTC date-time). serviceBusEndpoint's host is the double's; compare only that it is present. The number of polls isn't compared.",
+        "api_version": "2026-01-01",
+        "conditions": "WaitUntil.Completed; default ArmClientOptions; the test picks the location and the namespace name at run time.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "authorization-rule-list-keys",
+        "kind": "positive",
+        "initial_state": "The namespace from namespace-create-long-running exists. The test has supplied no key, namespace name, or connection string to the double at startup.",
+        "action": "The test reads the RootManageSharedAccessKey rule with ServiceBusNamespaceResource.GetServiceBusNamespaceAuthorizationRuleAsync(\"RootManageSharedAccessKey\") (GET .../AuthorizationRules/RootManageSharedAccessKey?api-version=2026-01-01), then calls GetKeysAsync on it (POST .../AuthorizationRules/RootManageSharedAccessKey/listKeys?api-version=2026-01-01), both with Authorization: Bearer, and parses primaryConnectionString with ServiceBusConnectionStringProperties.Parse.",
+        "expected_result": "The GET answers 200 with the rule named RootManageSharedAccessKey whose rights include Listen, Send, and Manage. listKeys answers 200 with keyName RootManageSharedAccessKey, a non-empty primaryKey and secondaryKey, and a generated connection string in primaryConnectionString whose Endpoint names the namespace host, SharedAccessKeyName is RootManageSharedAccessKey, and SharedAccessKey equals primaryKey. The keys are created by the double when the namespace is created, never hard-coded or supplied to the double as startup settings: two namespaces get different primary keys.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json#L750-L790",
+          "license": "MIT",
+          "version": "2026-01-01 (package-2026-01)"
+        },
+        "comparison_rules": "Compare the rule name, keyName, and the presence of the three rights exactly. primaryKey and secondaryKey are generated: compare only that they are non-empty base64 strings and that they differ between namespaces. In primaryConnectionString compare SharedAccessKeyName and SharedAccessKey exactly; the Endpoint is sb:// with the double's AMQP listener as host and port, and the string may carry UseDevelopmentEmulator=true, a key the client's connection-string parser reads. Never print or store the key values.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ArmClientOptions; the namespace was created by the test in the same run.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "queue-create",
+        "kind": "positive",
+        "initial_state": "The namespace from namespace-create-long-running exists with no queues.",
+        "action": "The test creates one queue with Azure.ResourceManager.ServiceBus: ServiceBusQueueCollection.CreateOrUpdateAsync(WaitUntil.Completed, generated name, ServiceBusQueueData { LockDuration = 30 seconds, MaxDeliveryCount = 10 }), which sends PUT .../namespaces/{namespaceName}/queues/{queueName}?api-version=2026-01-01 with Authorization: Bearer and properties lockDuration PT30S and maxDeliveryCount 10.",
+        "expected_result": "The PUT answers 200 with the queue on the first response, and CreateOrUpdateAsync returns a ServiceBusQueueResource whose Data.Name is the requested name, Data.LockDuration 30 seconds, and Data.MaxDeliveryCount 10.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json#L2673-L2830",
+          "license": "MIT",
+          "version": "2026-01-01 (package-2026-01)"
+        },
+        "comparison_rules": "Compare name, lockDuration, maxDeliveryCount, and the 200 status exactly. createdAt, updatedAt, accessedAt, and the resource ID's subscription segment are generated: compare only their format. Other properties the test didn't set aren't compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ArmClientOptions; the queue name is generated by the test at run time.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "queue-read-list-delete",
+        "kind": "state-transition",
+        "initial_state": "The queue from queue-create exists with lockDuration PT30S and maxDeliveryCount 10.",
+        "action": "The test reads the queue back with its settings (ServiceBusQueueCollection.GetAsync, GET .../queues/{queueName}), lists the namespace's queues and finds it (GetAllAsync, GET .../queues, following nextLink until it is null), deletes it (ServiceBusQueueResource.DeleteAsync(WaitUntil.Completed), DELETE .../queues/{queueName}), and lists the namespace's queues again; every request carries api-version=2026-01-01 and Authorization: Bearer.",
+        "expected_result": "GET answers 200 with the queue's name, lockDuration PT30S, and maxDeliveryCount 10. The list answers 200, and the queues it returns include one with the queue's name. DELETE answers 200 or 204, and DeleteAsync completes without an exception. The list after the delete doesn't include the queue.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/60451e6a58817a6b7f2a85bb11174516de68b311/sdk/servicebus/Azure.ResourceManager.ServiceBus/src/Generated/RestOperations/QueuesRestOperations.cs#L289-L343",
+          "license": "MIT",
+          "version": "Azure.ResourceManager.ServiceBus 1.2.0"
+        },
+        "comparison_rules": "Compare names, lockDuration, maxDeliveryCount, and membership in the list exactly. Accept 200 or 204 for the delete, as the client does. Whether the list arrives in one page or several isn't compared; timestamps and resource IDs compare by format only.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ArmClientOptions; the namespace holds only queues the test created.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "send-receive-peek-lock",
+        "kind": "positive",
+        "initial_state": "A queue with lockDuration PT30S, created through Queues_CreateOrUpdate, is empty. The test holds the generated connection string that Namespaces_ListKeys returned. The run has no Azure subscription and no outbound network; the Azure Service Bus emulator container and its SQL Server container are not part of the run, and no step starts them.",
+        "action": "The application sends work to an Azure Service Bus queue and receives it with the released .NET client: it opens ServiceBusClient with the connection string, reaching the native Service Bus double, which speaks AMQP 1.0 on a listener of its own (SASL MSSBCBS, open, begin, CBS put-token with a SharedAccessSignature signed with the key, attach). A ServiceBusSender sends one message with a body of the bytes of \"hello\", message ID \"message-1\", and application property \"kind\" = \"work\". A ServiceBusReceiver in peek-lock mode (ReceiveMode PeekLock, PrefetchCount 0) calls ReceiveMessageAsync with maxWaitTime 10 seconds, which grants link credit with flow and receives the transfer.",
+        "expected_result": "SendMessageAsync completes without an exception. ReceiveMessageAsync returns a ServiceBusReceivedMessage with the same body, message ID \"message-1\", and application property \"kind\" = \"work\"; it has a sequence number (SequenceNumber from x-opt-sequence-number), a delivery count of 1 (DeliveryCount, header delivery-count 0 plus 1), a lock token that isn't empty (LockToken from the 16-byte delivery tag, not Guid.Empty), and LockedUntil later than EnqueuedTime. The exchange succeeds with no Azure subscription and no outbound network: no request leaves the machine, and the Azure Service Bus emulator and SQL Server containers aren't running because no step starts them.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpMessageConverter.cs#L137-L160",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare body bytes, MessageId, the application property, and DeliveryCount exactly. SequenceNumber is generated: compare only that it is a non-negative integer. LockToken is generated: compare only that it is a GUID other than Guid.Empty. EnqueuedTime and LockedUntil are UTC times from the double's clock: compare only that LockedUntil is after EnqueuedTime. The SAS token and key values aren't compared or recorded.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions except as the connection string selects the transport: AMQP over TCP to the double's listener, TLS on 5671 or, with UseDevelopmentEmulator=true, plain AMQP on the listener's port.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "complete-message",
+        "kind": "state-transition",
+        "initial_state": "The receiver from send-receive-peek-lock holds the locked message \"message-1\"; the queue holds no other message.",
+        "action": "The test completes the received message with ServiceBusReceiver.CompleteMessageAsync, which sends disposition accepted, settled, on the message's delivery tag. Then a later receive with a short wait: ReceiveMessageAsync with maxWaitTime 2 seconds. Then the test disposes the receiver, sender, and ServiceBusClient, which detach the links, end the session, and close the connection.",
+        "expected_result": "CompleteMessageAsync completes without an exception. A later receive with a short wait returns no message: ReceiveMessageAsync returns null. Disposing the receiver, sender, and client completes without an exception.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs#L646-L715",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare that complete raises no exception, that the second receive returns null, and that disposal raises no exception. The time the second receive takes isn't compared beyond its 2-second wait.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0; the lock is still valid when the test completes the message.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "lock-exclusive",
+        "kind": "state-transition",
+        "initial_state": "A queue with lockDuration PT30S holds one message, sent as in send-receive-peek-lock. The test holds the generated connection string.",
+        "action": "A first ServiceBusReceiver in peek-lock mode receives the message and doesn't settle it. While its lock lasts, a second ServiceBusReceiver on the same queue, from a second ServiceBusClient, calls ReceiveMessageAsync with maxWaitTime 2 seconds, granting credit with flow.",
+        "expected_result": "The first receive returns the message. The locked message isn't given to a second receiver while its lock lasts: the second ReceiveMessageAsync returns null.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/message-transfers-locks-settlement#peeklock",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-25",
+          "content": "Summary of the PeekLock section: in peek-lock mode the broker locks the received message so other receivers can't receive it, until the receiver settles it or the lock expires."
+        },
+        "comparison_rules": "Compare that the first receive returns the message and the second returns null. The second receive runs well inside the 30-second lock; its duration isn't compared beyond its 2-second wait.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0 on both receivers.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "lock-expiry",
+        "kind": "state-transition",
+        "initial_state": "The test has created a queue through Queues_CreateOrUpdate with lockDuration PT5S and maxDeliveryCount 10, and sent one message with message ID \"message-2\" to it.",
+        "action": "On the queue with its short lock duration, a ServiceBusReceiver in peek-lock mode receives the message, the test lets the lock expire by waiting past LockedUntil, then calls CompleteMessageAsync on it, which sends disposition accepted on its delivery tag. Then the receiver calls ReceiveMessageAsync with maxWaitTime 10 seconds.",
+        "expected_result": "The first receive returns the message with DeliveryCount 1. After the test lets the lock expire, CompleteMessageAsync throws ServiceBusException with Reason MessageLockLost (the service rejects the disposition with com.microsoft:message-lock-lost). The next receive returns the same message with a higher delivery count: the same MessageId \"message-2\" and SequenceNumber, DeliveryCount 2, and a new LockToken.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs#L692-L715",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare the exception Reason, MessageId, SequenceNumber, and DeliveryCount exactly. LockToken is generated: compare only that the second differs from the first and isn't Guid.Empty. The wait past the lock is measured on the test's clock and isn't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0; the queue's lockDuration is PT5S.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "queue-recreate",
+        "kind": "state-transition",
+        "initial_state": "A queue with lockDuration PT30S and maxDeliveryCount 10 exists, and a sender and a peek-lock receiver of one ServiceBusClient have sent, received, and completed one message on it.",
+        "action": "The test deletes the queue and waits one second. The receiver then calls ReceiveMessageAsync(5 s), and the sender sends another message. The test creates a queue with the same name and settings, and a new ServiceBusClient sends one message to it, receives it with ReceiveMessageAsync(10 s), completes it, and receives once more with ReceiveMessageAsync(2 s).",
+        "expected_result": "The ReceiveMessageAsync and the SendMessageAsync after the delete each throw ServiceBusException with Reason MessagingEntityNotFound (the service ends the queue's links with amqp:not-found, and refuses a new link while no queue has the name). The new client receives only the message it sent, and its last receive returns null.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpExceptionHelper.cs#L100-L127",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare the exception types and Reasons, and the received message IDs, exactly. The error description text isn't compared, and neither is a receive that already waits when the queue is deleted: in runs against Azure it returned no message. Calls of the first client after the queue exists again aren't part of the case, because the client attaches new links for them.",
+        "api_version": "omitted",
+        "conditions": "RetryOptions.MaxRetries 0 and TryTimeout 30 s, so the client surfaces the first refusal; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "entity-recreate-old-links",
+        "kind": "state-transition",
+        "initial_state": "A queue with lockDuration PT30S exists. One AMQP connection has a sender link and a receiver link to the queue. One message has gone through the pair, and the receiver still has credit.",
+        "action": "The test deletes the queue, creates it again at once with the same name, and sends on the old sender link. ServiceBusClient then sends one message to the new queue, and receives until the queue is empty.",
+        "expected_result": "The send on the old link fails with amqp:not-found. The old receiver link gets no message. The new queue has only the message that ServiceBusClient sent. Both old links end with amqp:not-found. This is Azure Double's own choice, and the case checks only Azure Double. Azure's rule is unresolved: in one run on 2026-12-27, which PR 1002 records, the old links of a queue that was created again at once served the new queue.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpExceptionHelper.cs#L100-L127",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare the outcomes, error conditions, and message lists of Azure Double exactly. Error descriptions aren't compared. The source shows only how the client names amqp:not-found, not when Azure ends the links, so a pass isn't evidence of Azure's behavior.",
+        "api_version": "omitted",
+        "conditions": "One connection of Microsoft.Azure.Amqp, the AMQP library of Azure.Messaging.ServiceBus, with a new session for each link; the receiver link is in peek-lock mode with a credit of 10.",
+        "client": {
+          "name": "Microsoft.Azure.Amqp",
+          "version": "2.7.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "send-missing-queue",
+        "kind": "negative",
+        "initial_state": "The namespace from namespace-create-long-running exists and has no queue named \"missing-queue\". The test holds the generated connection string.",
+        "action": "A ServiceBusSender for queue \"missing-queue\" sends one message with SendMessageAsync; the client attaches a sender link with target /missing-queue.",
+        "expected_result": "SendMessageAsync throws ServiceBusException with Reason MessagingEntityNotFound (the service refuses the link with amqp:not-found). No queue named \"missing-queue\" appears in the namespace.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpExceptionHelper.cs#L100-L127",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare the exception type and Reason exactly. Whether the refusal arrives on the attach reply or a detach, and the error description text, aren't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "wrong-key-refused",
+        "kind": "negative",
+        "initial_state": "An empty queue with lockDuration PT30S exists. The test holds the generated connection string and derives from it a connection string whose SharedAccessKey is a different base64 key of the same length.",
+        "action": "With the connection string with the wrong key, a ServiceBusSender sends one message with message ID \"message-3\"; the client sends CBS put-token with a SharedAccessSignature signed with the wrong key. Then a ServiceBusReceiver opened with the correct generated connection string calls ReceiveMessageAsync with maxWaitTime 2 seconds.",
+        "expected_result": "The wrong key is refused: SendMessageAsync throws UnauthorizedAccessException (the service answers put-token with amqp:unauthorized-access). Its message is not stored: the receive with the correct connection string returns null.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpExceptionHelper.cs#L123-L127",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare the exception type and that the receive returns null. The number of retries before the exception surfaces and the error description text aren't compared. Neither key is recorded.",
+        "api_version": "omitted",
+        "conditions": "ServiceBusClientOptions.RetryOptions.MaxRetries 0 for the sender's client, so the refusal surfaces without backoff; defaults otherwise.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    }
+  ]
+}

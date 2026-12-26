@@ -34,6 +34,10 @@
       "title": "Azure App Configuration"
     },
     {
+      "id": "service-bus",
+      "title": "Azure Service Bus"
+    },
+    {
       "id": "mail",
       "title": "Mail"
     },
@@ -2985,6 +2989,325 @@
           "state": "discovered",
           "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
           "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
+    },
+    "service-bus": {
+      "schema": 1,
+      "service": "service-bus",
+      "title": "Azure Service Bus",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/service-bus/README.md",
+        "tests/acceptance/service-bus/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 13,
+        "passedRecorded": 12,
+        "clients": [
+          "Azure.Identity 1.21.0",
+          "Azure.ResourceManager 1.14.0",
+          "Azure.ResourceManager.ServiceBus 1.2.0",
+          "Azure.Messaging.ServiceBus 7.21.0",
+          "Microsoft.Azure.Amqp 2.7.0"
+        ]
+      },
+      "entries": [
+        {
+          "service": "service-bus",
+          "id": "send-receive-peek-lock",
+          "name": "Send receive peek lock",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "complete-message",
+          "name": "Complete message",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "lock-exclusive",
+          "name": "Lock exclusive",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "lock-expiry",
+          "name": "Lock expiry",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "queue-recreate",
+          "name": "Queue recreate",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "send-missing-queue",
+          "name": "Send missing queue",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "wrong-key-refused",
+          "name": "Wrong key refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "provision-resource-group",
+          "name": "Provision resource group",
+          "apiVersion": "2024-11-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "namespace-create-long-running",
+          "name": "Namespace create long running",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "authorization-rule-list-keys",
+          "name": "Authorization rule list keys",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "queue-create",
+          "name": "Queue create",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "queue-read-list-delete",
+          "name": "Queue read list delete",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "token",
+          "name": "token over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "openid-configuration",
+          "name": "Openid configuration over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "subscriptions-list",
+          "name": "Subscriptions_List over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "resourcegroups-createorupdate",
+          "name": "ResourceGroups_CreateOrUpdate over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "defer-refused",
+          "name": "Defer refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario's validation is open (investigation defer-refusal): no source discovery read shows which frames DeferMessageAsync and ReceiveDeferredMessageAsync send or which AMQP error a refused defer carries and how the client surfaces it, and Azure supports defer, so no Azure source shows a refusal.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "session-receiver-refused",
+          "name": "Session receiver refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario's validation is open (investigation session-receiver-refusal): discovery records only that a session receiver adds a session filter to the attach source; no source shows what Azure returns for a session receiver on a queue without sessions, or which AMQP error a refusal carries and how the client surfaces it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "whether-the-old-links-of-a-queue-serve-a-queue-that-is-creat",
+          "name": "Whether the old links of a queue serve a queue that is created again at once with the same name.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Azure's rule is unresolved. In one run on 2026-12-27, Azure let the old links serve the new queue, and no source says when Azure ends them. Azure Double always ends them, which is a known difference. The entity-recreate-old-links case checks only Azure Double's choice, so it isn't evidence of Azure's behavior.",
+          "source": "https://github.com/Azure/double/pull/1002",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "a-client-uses-a-feature-outside-this-slice-such-as-deferring",
+          "name": "A client uses a feature outside this slice, such as deferring a message or opening a session receiver.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Outside this slice; the double refuses each with an AMQP error instead of pretending success, so a test can't pass on unimplemented work. Support only proven behavior (docs/design/principles.md#p3-support-only-proven-behavior).",
+          "source": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "topics-subscriptions-sessions-dead-lettering-scheduling-tran",
+          "name": "Topics, subscriptions, sessions, dead-lettering, scheduling, transactions, AMQP over WebSockets, the HTTP data API, ServiceBusAdministrationClient, Entra authorization of data operations, and premium or partitioned features.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The use case names these later work outside this slice. Support only proven behavior (docs/design/principles.md#p3-support-only-proven-behavior).",
+          "source": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-messaging-overview",
           "acceptance": {
             "result": "none",
             "clients": []
