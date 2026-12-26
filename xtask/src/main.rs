@@ -165,7 +165,8 @@ Tasks:
                  differs from what its sources give
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
-                 leaving portal/dist as it found it either way
+                 leaving portal/dist as it found it either way. It also
+                 fails on a stale built file under portal/extensions
   run            Manage one worktree's hermetic run (cargo xtask run for usage)
   sample <name> build|test|run|infra
                  Build the dev container image of a sample, or build it and
