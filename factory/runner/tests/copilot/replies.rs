@@ -5,7 +5,7 @@ use crate::support::{Scratch, options, started_then_spent, text};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Output};
 
-/// Runs `copilot-dispatch` on an order whose agent replies as `answer` says, and returns its
+/// Runs `agent-dispatch` on an order whose agent replies as `answer` says, and returns its
 /// result with the order.
 fn dispatched(test: &str, answer: &Value) -> (Scratch, Value, Output) {
     let scratch = Scratch::new(test);
@@ -91,7 +91,7 @@ fn route_backs() -> Value {
     ])
 }
 
-/// Runs `copilot-dispatch` on an order with the build's route backs, whose agent replies with
+/// Runs `agent-dispatch` on an order with the build's route backs, whose agent replies with
 /// `reply`, and returns the output it kept.
 fn routed(test: &str, reply: &str) -> Value {
     let scratch = Scratch::new(test);
@@ -199,7 +199,7 @@ pub(crate) fn question_reply_fails_the_attempt() {
     let scratch = Scratch::new("question-run");
     scratch.prompt("Plan the work for `{input:scope}`.\n");
     scratch.answer(&json!({ "reply": DECLINED, "nano": 30_000_000_000_u64 }));
-    let out = scratch.run("question", &["--credits-per-unit", "10"]);
+    let out = scratch.run("question", &["--cents-per-unit", "10"]);
     assert!(!out.status.success(), "{}", text(&out.stdout));
     let status = scratch.status("question");
     assert_eq!(status["status"], "blocked", "{status}");

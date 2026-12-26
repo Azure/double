@@ -2,6 +2,7 @@
 //! Copilot's own record of that session. After a drop, the printed reply can be missing parts
 //! and still parse, so the session's record either shows the printed reply whole or holds the
 //! whole reply in its place.
+use super::Recorded;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -132,13 +133,6 @@ impl Logs {
             ))),
         }
     }
-}
-
-/// The reply Copilot's record of the session holds, in place of the printed reply that lost part
-/// of it, and the note that says why.
-pub(super) struct Recorded {
-    pub(super) reply: String,
-    pub(super) note: String,
 }
 
 /// The last assistant message in Copilot's record of session `id` under `home`,
