@@ -42,7 +42,7 @@ hyper-util = { version = "0.1.22", features = ["http1", "server-graceful", "toki
 # rustls already build ring, so it adds no crate, and it saves writing a random source per platform.
 ring = { workspace = true }
 # Matches each request's method and path to the path templates that the providers declare.
-routerama = { version = "0.3.4", default-features = false }
+routerama = { workspace = true }
 serde_json = { workspace = true }
 socket2 = { workspace = true }
 time = { workspace = true, features = ["formatting"] }
