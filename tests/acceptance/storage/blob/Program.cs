@@ -230,7 +230,6 @@ static ArmClient Arm(HttpPipelinePolicy? observer = null)
             Local("BLOB_RESOURCE_MANAGER", "https://localhost:7401/"), "https://management.azure.com/"),
     };
     options.Retry.MaxRetries = 0;
-    options.SetApiVersion(ResourceGroupResource.ResourceType, "2024-11-01");
     if (observer != null) options.AddPolicy(observer, HttpPipelinePosition.PerRetry);
     return new ArmClient(new IssuedToken(Token()), Subscription, options);
 }

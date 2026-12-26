@@ -5,7 +5,7 @@
 //!
 //! The operations are `ResourceGroups_CreateOrUpdate`, `ResourceGroups_Get`,
 //! `ResourceGroups_CheckExistence` and `ResourceGroups_List` from
-//! `Microsoft.Resources` at api-version 2024-11-01, in
+//! `Microsoft.Resources`, sent at api-version 2024-11-01 unless a test names another, in
 //! [azure-rest-api-specs@fa06e2af](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json).
 //! The bodies and statuses are the ones in the
 //! [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml)
@@ -42,6 +42,14 @@ const MALFORMED_CURSOR: &str =
     "with a continuation that isn't lowercase hexadecimal spelling a valid group name";
 /// The version Azure CLI 2.94.1 sends for resource groups.
 const VERSION: &str = "api-version=2024-11-01";
+/// The versions these releases send for resource groups unless their caller sets another:
+/// azure-mgmt-resource 24.0.0 and 26.0.0, Azure CLI 2.94.1, and then azure-mgmt-resource 23.1.1
+/// and Azure.ResourceManager 1.14.0.
+const VERSIONS: [&str; 3] = ["2025-04-01", "2024-11-01", "2022-09-01"];
+
+/// The version at which a delete and its poll aren't served, because no published response shows
+/// the delete's `Location` link.
+const NO_DELETE: &str = "2025-04-01";
 /// The instant every test stops the service clock at before it issues a token.
 const ISSUED: &str = "2030-01-02T03:04:05Z";
 /// A resource ID for `managedBy`, which the REST reference describes as the ID of the resource
@@ -127,6 +135,31 @@ impl Server {
             .as_str()
             .expect("an access token")
             .to_owned()
+    }
+
+    /// The group, method and status of each successful group write in the Activity Log after
+    /// its first `skip` events.
+    fn writes_after(&self, skip: usize) -> Vec<(String, String, String)> {
+        let events = self.instance.run_json(&["monitor", "activity-log", "list"]);
+        let text = |value: &Value| value.as_str().expect("a string").to_owned();
+        events
+            .as_array()
+            .expect("a list of events")
+            .iter()
+            .skip(skip)
+            .map(|event| {
+                assert_eq!(
+                    event["operationName"]["value"],
+                    "Microsoft.Resources/subscriptions/resourceGroups/write"
+                );
+                assert_eq!(event["status"]["value"], "Succeeded");
+                (
+                    text(&event["resourceGroupName"]),
+                    text(&event["httpRequest"]["method"]),
+                    text(&event["properties"]["statusCode"]),
+                )
+            })
+            .collect()
     }
 
     fn send(&self, method: &str, path: &str, body: &Value, token: Option<&str>) -> Answer {
@@ -475,10 +508,10 @@ fn an_expired_token_writes_nothing() {
 }
 
 /// A missing api-version is the gateway's `MissingApiVersionParameter`. A bare `api-version`
-/// field, a repeated one, and another version are Azure Double's `501`, and so is a request whose
-/// token and api-version both fail. None writes a group.
+/// field, a repeated one, and a version outside [`VERSIONS`] are Azure Double's `501`, and so is a
+/// request whose token and api-version both fail. None writes a group.
 #[test]
-fn only_one_api_version_is_served() {
+fn an_unserved_api_version_writes_nothing() {
     let server = Server::start();
     let token = server.token();
     let body = json!({"location": "westus"});
@@ -496,9 +529,13 @@ fn only_one_api_version_is_served() {
     for (query, case) in [
         ("?api-version", "at api-version ''"),
         ("?api-version=", "at api-version ''"),
-        ("?api-version=2022-09-01", "at api-version '2022-09-01'"),
+        ("?api-version=2021-04-01", "at api-version '2021-04-01'"),
         (
             "?api-version=2024-11-01&api-version=2024-11-01",
+            "with more than one api-version",
+        ),
+        (
+            "?api-version=2025-04-01&api-version=2022-09-01",
             "with more than one api-version",
         ),
     ] {
@@ -509,6 +546,142 @@ fn only_one_api_version_is_served() {
     assert_not_emulated(&both, "when both the token and the api-version fail");
 
     assert_eq!(server.read(FIRST, "v", &token), 404);
+}
+
+/// Every served operation gives the same answers at each version a released client sends, except a
+/// delete and its poll, which aren't served at [`NO_DELETE`]. Each `PUT` is a
+/// write event in the Activity Log, and the links a delete and a list return keep the version of
+/// their request, as the `Location` of the delete does in the Azure CLI recordings at
+/// [2022-09-01](https://github.com/Azure/azure-cli/blob/610453d14e73a7d6b2da5fefc5c3f1e5538e5853/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L1-L250)
+/// and
+/// [2024-11-01](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L1-L143).
+#[test]
+fn each_default_client_version_gets_the_same_answers() {
+    let server = Server::start();
+    let token = server.token();
+    let origin = server.instance.endpoint("resourceManager");
+    let on_server = |link: &str| {
+        link.strip_prefix(origin.trim_end_matches('/'))
+            .expect("a link on this server")
+            .to_owned()
+    };
+    let body = json!({"location": "westus", "tags": {"a": "b"}});
+    let mut seconds = ISSUED_SECONDS;
+    let mut logged = 0;
+    for version in VERSIONS {
+        let query = format!("api-version={version}");
+        let send =
+            |method: &str, path: &str, body: &Value| server.send(method, path, body, Some(&token));
+        let groups = format!("/subscriptions/{FIRST}/resourcegroups");
+        let first = format!("{groups}/first?{query}");
+        for (name, status) in [("first", 201), ("second", 201), ("first", 200)] {
+            let put = send("PUT", &format!("{groups}/{name}?{query}"), &body);
+            assert_eq!(put.status, status, "{version} {name}: {}", put.body);
+            assert_eq!(
+                put.json(),
+                shown(FIRST, name, "westus", &json!({"a": "b"})),
+                "{version}"
+            );
+        }
+        assert_eq!(
+            server.writes_after(logged),
+            [("first", "Created"), ("second", "Created"), ("first", "OK")].map(|(name, status)| (
+                name.to_owned(),
+                "PUT".to_owned(),
+                status.to_owned()
+            )),
+            "{version}"
+        );
+        logged += 3;
+        let read = send("GET", &first, &Value::Null);
+        assert_eq!(read.status, 200, "{version}: {}", read.body);
+        assert_eq!(
+            read.json(),
+            shown(FIRST, "first", "westus", &json!({"a": "b"})),
+            "{version}"
+        );
+        assert_eq!(send("HEAD", &first, &Value::Null).status, 204, "{version}");
+
+        let page = send("GET", &format!("{groups}?{query}&$top=1"), &Value::Null);
+        assert_eq!(page.status, 200, "{version}: {}", page.body);
+        assert_eq!(names(&page), ["first"], "{version}");
+        let next = on_server(page.json()["nextLink"].as_str().expect("a nextLink"));
+        assert!(next.contains(&format!("?{query}&")), "{version}: {next}");
+        let last = send("GET", &next, &Value::Null);
+        assert_eq!(last.status, 200, "{version}: {}", last.body);
+        assert_eq!(names(&last), ["second"], "{version}");
+
+        // The next version starts without these groups, so they are deleted at another one.
+        let query = if version == NO_DELETE {
+            "api-version=2024-11-01".to_owned()
+        } else {
+            query
+        };
+        let mut polls = Vec::new();
+        for name in ["first", "second"] {
+            let deleted = send("DELETE", &format!("{groups}/{name}?{query}"), &Value::Null);
+            assert_eq!(deleted.status, 202, "{version}: {}", deleted.body);
+            assert_eq!(deleted.body, "", "{version}");
+            assert_eq!(deleted.header("retry-after"), None, "{version}");
+            let link = deleted.header("location").expect("a Location").to_owned();
+            assert!(link.ends_with(&format!("?{query}")), "{version}: {link}");
+            let running = send("GET", &on_server(&link), &Value::Null);
+            assert_eq!(running.status, 202, "{version}: {}", running.body);
+            assert_eq!(running.header("location"), Some(link.as_str()), "{version}");
+            polls.push(on_server(&link));
+        }
+        seconds += 10;
+        server.set_time(&instant(seconds));
+        for poll in polls {
+            let done = send("GET", &poll, &Value::Null);
+            assert_eq!(done.status, 200, "{version}: {}", done.body);
+        }
+        assert_eq!(send("HEAD", &first, &Value::Null).status, 404, "{version}");
+        let missing = send("GET", &first, &Value::Null);
+        assert_eq!(missing.status, 404, "{version}: {}", missing.body);
+        assert_eq!(
+            missing.json()["error"]["code"],
+            "ResourceGroupNotFound",
+            "{version}"
+        );
+    }
+}
+
+/// A delete at [`NO_DELETE`] and a poll at it, even of a delete that another version started, are
+/// Azure Double's `501`. The delete leaves the group as it was, and the poll leaves the other
+/// delete running.
+#[test]
+fn a_delete_at_a_version_without_a_known_link_leaves_the_group() {
+    let server = Server::start();
+    let token = server.token();
+    let origin = server.instance.endpoint("resourceManager");
+    let send = |method: &str, path: &str| server.send(method, path, &Value::Null, Some(&token));
+    let case = format!("at api-version '{NO_DELETE}'");
+    let kept = format!("/subscriptions/{FIRST}/resourcegroups/kept?api-version={NO_DELETE}");
+    let body = json!({"location": "westus"});
+    let created = server.send("PUT", &kept, &body, Some(&token));
+    assert_eq!(created.status, 201, "{}", created.body);
+
+    assert_not_emulated(&send("DELETE", &kept), &case);
+    let read = send("GET", &kept);
+    assert_eq!(read.status, 200, "{}", read.body);
+    assert_eq!(read.json(), created.json());
+
+    let deleted = send("DELETE", &group(FIRST, "kept"));
+    assert_eq!(deleted.status, 202, "{}", deleted.body);
+    let link = deleted
+        .header("location")
+        .and_then(|link| link.strip_prefix(origin.trim_end_matches('/')))
+        .expect("a link on this server");
+    let (path, _) = link.split_once('?').expect("a query");
+    let poll = send("GET", &format!("{path}?api-version={NO_DELETE}"));
+    assert_not_emulated(&poll, &case);
+    assert_eq!(send("GET", link).status, 202);
+
+    // The refused poll doesn't stop the delete, which finishes and removes the group.
+    server.set_time(&instant(ISSUED_SECONDS + 10));
+    assert_eq!(send("GET", link).status, 200);
+    assert_eq!(server.read(FIRST, "kept", &token), 404);
 }
 
 /// The existence check is `204` for a group, under its name in any case, and the gateway's
@@ -553,7 +726,7 @@ fn the_existence_check_answers_with_a_status_only() {
 
     let other = server.send(
         "HEAD",
-        &format!("/subscriptions/{FIRST}/resourcegroups/probe?api-version=2022-09-01"),
+        &format!("/subscriptions/{FIRST}/resourcegroups/probe?api-version=2021-04-01"),
         &Value::Null,
         Some(&token),
     );
