@@ -88,6 +88,7 @@ impl Assembly {
             .ok_or("Azure Double's service clock didn't start.")?;
         let directory = running.handles().get(&DIRECTORY);
         let admission = running.handles().get(&ADMISSION);
+        let streams = running.stream_handlers().clone();
         let (started, roster) = running.into_parts();
         let providers: Vec<Arc<dyn Provider>> = started
             .into_iter()
@@ -108,6 +109,7 @@ impl Assembly {
             authorizer: Arc::new(Standard),
             resources,
             admission,
+            streams,
         };
         Ok(Self {
             providers,

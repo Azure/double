@@ -6,7 +6,7 @@
 //! Shared Key authentication for those accounts.
 
 use azure_double_provider::Access;
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint, Protocol};
 use azure_double_provider::resources::RESOURCES;
 use azure_double_provider::{Call, Host, Provider, Response, Route};
 
@@ -50,6 +50,7 @@ pub fn declaration() -> Declaration {
             host: Host::Blob,
             label: "Azure Blob Storage",
             listener: "Blob Storage",
+            protocol: Protocol::Http,
             port_option: "--blob-port",
             origin_option: "--blob-origin",
         },
@@ -57,6 +58,7 @@ pub fn declaration() -> Declaration {
             host: Host::Queue,
             label: "Azure Queue Storage",
             listener: "Queue Storage",
+            protocol: Protocol::Http,
             port_option: "--queue-port",
             origin_option: "--queue-origin",
         },

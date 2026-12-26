@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use azure_double_provider::http::Method;
-use azure_double_provider::registry::{Endpoint, Handle, Roster};
+use azure_double_provider::registry::{Endpoint, Handle, Protocol, Roster};
 use azure_double_provider::{Field, Host, Kind, MANAGEMENT_PREFIX, Operation, Output, Provider};
 use serde_json::{Value, json};
 
@@ -348,7 +348,8 @@ pub(crate) fn is_listener_input(operation: &Operation, field: &Field) -> bool {
         )
 }
 
-/// The listeners the executable declares, whether or not each one runs.
+/// The HTTP listeners the executable declares, whether or not each one runs. Fault rules and the
+/// request log read HTTP requests, so a stream listener isn't among them.
 #[derive(Debug, Clone)]
 pub(crate) struct Listeners(Arc<[(Host, &'static str)]>);
 
@@ -367,10 +368,13 @@ impl Default for Listeners {
 }
 
 impl Listeners {
-    /// The platform's listeners and the ones that `endpoints` declare.
+    /// The platform's listeners and the HTTP ones that `endpoints` declare.
     pub(crate) fn declared(endpoints: &[Endpoint]) -> Self {
+        let http = endpoints
+            .iter()
+            .filter(|endpoint| endpoint.protocol == Protocol::Http);
         Self(
-            Host::including(endpoints.iter().map(|endpoint| endpoint.host))
+            Host::including(http.map(|endpoint| endpoint.host))
                 .map(|host| {
                     let label = endpoints
                         .iter()

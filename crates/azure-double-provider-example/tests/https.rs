@@ -98,7 +98,7 @@ fn check_https_refusal(test: &str, stdout: &str) {
         &state,
         &[
             "-c",
-            "printf '%s' \"$1\"; echo \"Azure Double can't serve HTTPS: Azure Double keeps an \
+            "printf '%s' \"$1\"; echo \"Azure Double can't serve TLS: Azure Double keeps an \
              installation root only on Unix systems\" >&2; exit 1",
             "refusal",
             stdout,

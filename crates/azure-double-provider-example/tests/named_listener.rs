@@ -106,15 +106,18 @@ fn a_host_input_offers_only_the_listeners_the_executable_declares() {
             choices.contains(&json!({"value": "example", "label": "Example"})),
             "{choices:?}"
         );
-        assert!(
-            choices.iter().all(|choice| choice["value"] != "queue"),
-            "{choices:?}"
-        );
+        // The example declares no Queue listener, and its stream listener carries no HTTP requests.
+        for name in ["queue", "exampleStream"] {
+            assert!(
+                choices.iter().all(|choice| choice["value"] != name),
+                "{choices:?}"
+            );
 
-        let refused = server.run(&[&words[..], &["--host", "queue"], required].concat());
-        assert!(!refused.status.success(), "{refused:?}");
-        let error = String::from_utf8(refused.stderr).expect("UTF-8 error");
-        assert!(error.contains("'queue'"), "{error}");
-        assert!(error.contains(", or example."), "{error}");
+            let refused = server.run(&[&words[..], &["--host", name], required].concat());
+            assert!(!refused.status.success(), "{refused:?}");
+            let error = String::from_utf8(refused.stderr).expect("UTF-8 error");
+            assert!(error.contains(&format!("'{name}'")), "{error}");
+            assert!(error.contains(", or example."), "{error}");
+        }
     }
 }

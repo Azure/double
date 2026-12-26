@@ -1,12 +1,12 @@
 //! The contract between Azure Double and the providers that emulate Azure services.
 //!
 //! A provider is a crate that implements [`Provider`]. It declares its versioned HTTP routes,
-//! optionally one command group for the `azure-double` command line, and the management
-//! operations that let a person or an agent manage its configuration and data. A provider crate
-//! also declares itself in the [`registry`], with what it needs, integrates with, and offers, and
-//! the executable starts the providers the registry resolves and passes them to the command line
-//! and the server, which serve every provider the same way. Adding a provider changes neither of
-//! them.
+//! optionally a listener for a protocol of its own ([`stream`]), optionally one command group for
+//! the `azure-double` command line, and the management operations that let a person or an agent
+//! manage its configuration and data. A provider crate also declares itself in the [`registry`],
+//! with what it needs, integrates with, and offers, and the executable starts the providers the
+//! registry resolves and passes them to the command line and the server, which serve every
+//! provider the same way. Adding a provider changes neither of them.
 //!
 //! The contract also covers hosts and the authorization gate, and the registry decides the order in
 //! which providers start. [Providers](https://github.com/Azure/double/blob/main/docs/providers.md) describes the contract. The
@@ -17,6 +17,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 use std::net::IpAddr;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use azure_double_cloud::CloudProfile;
 
@@ -37,6 +38,7 @@ pub mod resources;
 pub mod response;
 pub mod routes;
 pub mod secret;
+pub mod stream;
 mod trust;
 
 pub use authorization::{
@@ -101,6 +103,14 @@ pub trait Provider: Send + Sync {
         _path: &str,
         _headers: &http::HeaderMap,
     ) -> Option<Response> {
+        None
+    }
+
+    /// Serves the connections of `host`, a listener this provider declares with
+    /// [`Protocol::Stream`](registry::Protocol::Stream). Azure Double asks only the
+    /// provider that declares the listener, when it starts, and refuses to start when it returns no
+    /// handler. The default has none.
+    fn stream_handler(&self, _host: Host) -> Option<Arc<dyn stream::StreamHandler>> {
         None
     }
 

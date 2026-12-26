@@ -26,7 +26,7 @@ pub fn declaration() -> Declaration {
 - `.integrates(&HANDLE)` is an optional dependency. When a running service offers the handle, `handles.get(&HANDLE)` returns it. Otherwise it returns `None`, and the service runs without the integration. An integration never starts another service.
 - `.offers(&HANDLE)` says the service offers a handle. A name that two services offer is an error.
 - `.hosts(&[Host::Graph])` lists the platform hosts on which the service serves routes, so a request can report when the service isn't running.
-- `.endpoints(&[Endpoint { ... }])` declares a dedicated, opt-in listener. Its provider supplies the host, labels, and options. Only that provider can serve routes on its host. See [Declare a listener](providers.md#declare-a-listener).
+- `.endpoints(&[Endpoint { ... }])` declares a dedicated, opt-in listener. Its provider supplies the host, labels, protocol, and options. Only that provider can serve routes on its host. See [Declare a listener](providers.md#declare-a-listener).
 - `.management(&["mail"])` lists the management roots the service owns, the first path segment after `/api/management/`.
 - `.core()` marks a service of the platform, which starts whatever you select. `--service` can't name it.
 
