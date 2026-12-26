@@ -332,11 +332,12 @@ impl KeyVault {
         }
     }
 
-    fn input(&self, call: &Call<'_>) -> Result<Value, Response> {
+    /// The request's JSON body, or the answer that `operation` needs one.
+    fn input(&self, call: &Call<'_>, operation: &str) -> Result<Value, Response> {
         serde_json::from_slice(call.request.body()).map_err(|_error| {
             self.response(
                 StatusCode::BAD_REQUEST,
-                &json!({"error":{"code":"InvalidRequest","message":format!("The {} request body must be valid JSON.", call.route)}}),
+                &json!({"error":{"code":"InvalidRequest","message":format!("The {operation} request body must be valid JSON.")}}),
             )
         })
     }
