@@ -296,7 +296,9 @@ fn verus_tools_check_the_pinned_archive_and_fetch_each_lockfile() {
     );
     let calls = scratch.lines("cargo-calls");
     assert!(calls.iter().any(|call| call == "fetch --locked"));
-    for proof in pins["proofs"].as_array().unwrap() {
+    let proofs = pins["proofs"].as_array().unwrap();
+    assert!(proofs.len() > 1, "{proofs:?}");
+    for proof in proofs {
         let manifest = proof["manifest"].as_str().unwrap();
         let fetch = format!("fetch --locked --manifest-path {manifest}");
         assert!(calls.contains(&fetch), "{fetch} in {calls:?}");
@@ -457,7 +459,7 @@ if [[ $1 == "$FAIL" ]]; then exit 17; fi"#,
         let mut expected = vec![format!("{solver} xtask verus")];
         if fail != "xtask" {
             expected.push(format!(
-                "{solver} test --locked --offline -p xtask --features verus-tests --test verus -- --exact --skip verus_reports_the_verified_decision"
+                "{solver} test --locked --offline -p xtask --features verus-tests --test verus -- --exact --skip verus_reports_each_listed_production_function"
             ));
         }
         assert_eq!(scratch.lines("cargo-calls"), expected);

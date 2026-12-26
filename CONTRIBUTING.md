@@ -28,7 +28,7 @@ These pages are for people who change Azure Double.
 | [Portal extensions design](docs/design/portal-extensions.md) | The tabs, pages, header actions, and search providers an installed provider can add |
 | [Portal extension host design](docs/design/portal-extension-host.md) | How the browser loads provider pages and what happens when it refuses an extension |
 | [Portal service catalog design](docs/design/portal-service-catalog.md) | The evidence and version records the portal catalog displays, and the records it refuses |
-| [State store design](docs/design/state-store.md) | Why each environment's state lives in memory, how the state engine checks writes, and [how to run `cargo xtask verus`](docs/local-checks.md#verify-the-state-store-precondition) |
+| [State store design](docs/design/state-store.md) | Why each environment's state lives in memory, how the state engine checks writes, and [how to run `cargo xtask verus`](docs/local-checks.md#state-store-proof) |
 | [Verus verification proposal](docs/design/verus-verification.md) | Which Rust decisions benefit from a proof, what each proof covers, and how one check can report several results |
 | [Simulation depth](docs/design/simulation-depth.md) | How the proposed design distinguishes simulated resource state from local execution in test results |
 | [Services with an official emulator](docs/design/official-emulators.md) | The three outcomes the factory offers for a service with an official Microsoft emulator, how the catalog reports each implementation, and how `azure-double start` selects one |
@@ -74,7 +74,7 @@ The factory design describes the intended design. It links to the code for each 
 
 ## Build and check the Rust workspace
 
-Run `cargo xtask ci` from the repository root on [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 using the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). It runs the standard suite of the [CI workflow](.github/workflows/ci.yml). The [state store proof](docs/continuous-integration.md#state-store-proof) runs in a separate job, so the standard suite needs no Verus installation. The [dev container](docs/dev-container.md) supplies the standard environment. The [cargo xtask ci](docs/xtask.md#cargo-xtask-ci) section lists where the checks are defined, shows the task's output, and explains how to add a check.
+Run `cargo xtask ci` from the repository root on [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 using the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). It runs the standard suite of the [CI workflow](.github/workflows/ci.yml). The [state store proof](docs/continuous-integration.md#verus-proofs) runs in a separate job, so the standard suite needs no Verus installation. The [dev container](docs/dev-container.md) supplies the standard environment. The [cargo xtask ci](docs/xtask.md#cargo-xtask-ci) section lists where the checks are defined, shows the task's output, and explains how to add a check.
 
 The `portal-assets` step (and the `xtask` package's own tests) need Node.js on `PATH` and the portal's locked packages installed: run `bash xtask/ci/prepare.sh portal` from the workspace root first, as the [portal README](portal/README.md#build-and-open-the-portal) describes. Without them, `cargo xtask ci` and `cargo test -p xtask` fail naming the missing prerequisite instead of skipping the check.
 

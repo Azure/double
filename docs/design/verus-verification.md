@@ -18,13 +18,13 @@ A reviewer compares the contract's `ensures` clauses (the guarantees about the r
 
 Released clients still exercise the built product. Integration tests, [reference models](../factory/README.md#reference-models-and-generated-tests) and replay tests still check behavior outside the function. The proof excludes network traffic, asynchronous execution, storage and concurrency. It adds no operation to [service coverage](../services.md).
 
-Accepting this design does not approve more targets. Maintainers decide separately whether to expand the pilot. They compare the added guarantee with the measured cost of the [hosted proof job](../continuous-integration.md#state-store-proof) and of maintaining the proof. The comparison separates total job time from time spent compiling dependencies, verifying code and testing the checker. It also accounts for time spent writing and reviewing contracts, repairing proofs after code changes and updating the pinned tools. Without evidence that the benefit justifies those costs, the state store remains the only target.
+Accepting this design does not approve more targets. Maintainers decide separately whether to expand the pilot. They compare the added guarantee with the measured cost of the [hosted proof job](../continuous-integration.md#verus-proofs) and of maintaining the proof. The comparison separates total job time from time spent compiling dependencies, verifying code and testing the checker. It also accounts for time spent writing and reviewing contracts, repairing proofs after code changes and updating the pinned tools. Without evidence that the benefit justifies those costs, the state store remains the only target.
 
 ## Check for multiple targets
 
 The [checker](../../xtask/src/verus.rs) verifies each [proof package](../../crates/azure-double-state/verus/Cargo.toml) that builds a production source. Each package is a **root** that Verus checks, distinct from dependencies such as the Verus standard library (`vstd`). A proof relies on Verus, its solver and the library's specifications of Rust operations.
 
-The [local check](../local-checks.md#verify-the-state-store-precondition) and the [continuous integration job](../../.github/workflows/ci-xtask.yml) run offline after preparation, which fetches each listed proof's locked crates. Ordinary builds and tests need neither Verus nor `vstd`.
+The [local check](../local-checks.md#verify-the-verus-proofs) and the [continuous integration job](../../.github/workflows/ci-xtask.yml) run offline after preparation, which fetches each listed proof's locked crates. Ordinary builds and tests need neither Verus nor `vstd`.
 
 The `[[proofs]]` list in the [tool pins](../../xtask/ci/verus.toml) associates each proof package with its production package and source and the full paths of its executable targets. [list.rs](../../xtask/src/verus/list.rs) compares the list with the packages that opt in through `package.metadata.verus.verify`, and follows the production package's `mod` declarations, read as Rust tokens, to the listed source. An empty list, a missing or unexpected opt-in, a different library source, a source that only a test build compiles, a declaration on the way to it behind a condition that a production build's configuration doesn't settle, or a failed [dependency check](../dependency-policy.md) stops the run.
 
@@ -51,7 +51,7 @@ The table describes the expected benefit of one change to the checker and six po
 
 ### Microsoft Graph page ranges
 
-The proposed target is the range calculation in [`page_with_size`](../../crates/azure-double/src/graph.rs#L562-L605). It takes the filtered count `n`, a decoded offset `start` and the effective [page size](../services/graph/routes.md#routes-and-queries) `limit`. The [query parser](../../crates/azure-double/src/graph/query.rs) rejects a zero `$top`. The proposed input type for `limit` excludes zero too.
+The target is the range calculation that [`page_with_size`](../../crates/azure-double/src/graph.rs#L565-L612) takes from [`range::page`](../../crates/azure-double/src/graph/range.rs). It takes the filtered count `n`, a decoded offset `start` and the effective [page size](../services/graph/routes.md#routes-and-queries) `limit`. The [query parser](../../crates/azure-double/src/graph/query.rs) rejects a zero `$top`. The input type for `limit`, `NonZeroUsize`, excludes zero too.
 
 An offset past `n` fails. Otherwise the page starts at `start` and contains exactly `min(limit, n - start)` consecutive positions. At `start == n` the page is empty. The next offset exists exactly when more items remain. It advances by the number returned without overflow. Starting at zero and following those offsets visits each position once and terminates if the filtered results and their order stay the same. The [collection test](../../tests/acceptance/graph/Program.cs#L241-L292) follows the actual `@odata.nextLink` values through the client.
 

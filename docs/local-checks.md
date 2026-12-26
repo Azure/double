@@ -2,15 +2,15 @@
 
 `cargo xtask ci` runs the standard CI suite, as the [contribution guide](../CONTRIBUTING.md#build-and-check-the-rust-workspace) describes. This page covers the tests that need a program outside the Rust toolchain, some of which the suite compiles for Clippy but doesn't run. It also covers how the factory prompt-check tests run, and the pre-commit hook. The [dependency policy](dependency-policy.md#run-the-check) covers `cargo xtask deny`, and [Development tasks](xtask.md) covers every other task.
 
-## Verify the state store precondition
+## Verify the Verus proofs
 
-[Verus](https://github.com/verus-lang/verus) proves the [precondition decision](design/state-store.md#precondition-proof) in the Rust code the store runs. The [proof manifest](../crates/azure-double-state/verus/Cargo.toml) points at the store's `src/lib.rs`. Its default `verus` feature enables only attributes on the input and error types and on `Precondition::check`. The [store build](../crates/azure-double-state/build.rs) tells Rust to recognize that feature name without enabling it.
+[Verus](https://github.com/verus-lang/verus) proves each function that the [tool pins](../xtask/ci/verus.toml) list in the Rust code Azure Double runs: the [state store's precondition decision](#state-store-proof) and the [Microsoft Graph page range](#graph-page-range-proof). Each proof has its own manifest and lockfile outside the main workspace. The Verus standard library, `vstd`, needs `synstructure` 0.13 through its macros. The main workspace needs 0.14. Separate Cargo workspaces let both pass the same [dependency policy](dependency-policy.md) without allowing a duplicate version. The product build neither downloads nor links `vstd`.
 
-The proof has its own [lockfile](../crates/azure-double-state/verus/Cargo.lock). The Verus standard library, `vstd`, needs `synstructure` 0.13 through its macros. The main workspace needs 0.14. Separate Cargo workspaces let both pass the same [dependency policy](dependency-policy.md) without allowing a duplicate version. The product build neither downloads nor links `vstd`.
+### Run the proofs
 
 **Prepare with network access.** Run these blocks in one Bash session at the repository root on an x86-64 Linux host with Podman. Stop on any error and follow the cleanup step below. Build the [dev image](dev-container.md) with the guide's `podman build` command. Give it a tag unique to this run and set `image` to that tag. The image needs `unzip`. If it's missing, add it to the `tdnf install` command in a disposable copy of the [Containerfile](../.devcontainer/Containerfile) and rebuild the image.
 
-The first container clones the commit at `HEAD`, without uncommitted edits. A Git bundle carries the commit even from a linked worktree. Give the two volumes unique names so they survive `--rm` and stay separate from other runs. One holds the checkout. The other holds the `dev` account's home, including both manifests' cached crates, the advisory database, Verus and its [Z3 solver](https://github.com/Z3Prover/z3). The [`verus_tools` helper](../xtask/ci/prepare.sh) reads the [verifier pins](../xtask/ci/verus.toml), checks the archive before extraction, lists the proof manifests with `cargo xtask verus --list-manifests` and fetches their dependencies as in the [CI job](continuous-integration.md#state-store-proof).
+The first container clones the commit at `HEAD`, without uncommitted edits. A Git bundle carries the commit even from a linked worktree. Give the two volumes unique names so they survive `--rm` and stay separate from other runs. One holds the checkout. The other holds the `dev` account's home, including both manifests' cached crates, the advisory database, Verus and its [Z3 solver](https://github.com/Z3Prover/z3). The [`verus_tools` helper](../xtask/ci/prepare.sh) reads the [verifier pins](../xtask/ci/verus.toml), checks the archive before extraction, lists the proof manifests with `cargo xtask verus --list-manifests` and fetches each proof's dependencies as in the [CI job](continuous-integration.md#verus-proofs).
 
 ```bash
 set -o pipefail
@@ -39,11 +39,11 @@ podman run --rm --network none --env CARGO_NET_OFFLINE=true "$@" "$image" bash -
 '
 ```
 
-Check that both containers print the same commit. On success the second container reports four passing dependency checks, prints the [proof summary](xtask.md#cargo-xtask-verus) and exits with status 0. If the dependency check fails, follow [Fix a failing check](dependency-policy.md#fix-a-failing-check) for the proof manifest. If a tool version differs, repeat the preparation with the pinned release.
+Check that both containers print the same commit. On success the second container reports four passing dependency checks, prints the [proof summary](xtask.md#cargo-xtask-verus) with one entry for each root and exits with status 0. If the dependency check fails, follow [Fix a failing check](dependency-policy.md#fix-a-failing-check) for the proof manifest it names. If a tool version differs, repeat the preparation with the pinned release.
 
 [`--fwd-verus-args-to roots`](https://github.com/verus-lang/verus/blob/c2ee7483d80a0141c54b29955b53c1b4f8774bf6/source/docs/guide/src/cargo_verus.md) applies [`--no-cheating`](https://github.com/verus-lang/verus/blob/c2ee7483d80a0141c54b29955b53c1b4f8774bf6/source/docs/guide/src/tcb.md#no-cheating-mode) to each proof package. Verus rejects that flag when building `vstd` itself. The proof relies on the verifier, the solver and the library's specifications of Rust operations.
 
-**Test the checker.** Repeat the offline block with `cargo test --locked --offline -p xtask --features verus-tests --test verus_inputs --test verus` in place of `cargo xtask verus`. The tests run the built task in disposable copies of the local commit. The default suite includes `verus_inputs`, which checks the proof list, the opt-ins and the library paths without Verus. The `verus` target requires the `verus-tests` feature and the pinned tools. The valid proof and a valid pair of proof packages must pass. The checker must reject an `admit()` that skips an obligation, a reversed version comparison, a result that covers the generated methods alone and a false postcondition in one of two packages. With a stand-in for the verifier, it must also reject a missing or duplicate result for one listed function, or a result in the wrong root, while the other root passes.
+**Test the checker.** Repeat the offline block with `cargo test --locked --offline -p xtask --features verus-tests --test verus_inputs --test verus` in place of `cargo xtask verus`. The tests run the built task in disposable copies of the local commit. The default suite includes `verus_inputs`, which checks the proof list, the opt-ins and the library paths without Verus. The `verus` target requires the `verus-tests` feature and the pinned tools. The valid proof and a valid pair of proof packages must pass. The checker must reject an `admit()` that skips an obligation, a reversed version comparison, a result that covers the generated methods alone, a Graph page that offers a continuation after an exact final page, and a false postcondition in one of two packages. With a stand-in for the verifier, it must also reject a missing or duplicate result for one listed function, or a result in the wrong root, while the other root passes.
 
 After the check, even if it fails, remove only this run's volumes and image tag from the host shell:
 
@@ -52,7 +52,23 @@ podman volume rm "$run-workspace" "$run-home"
 podman image rm "$image"
 ```
 
-One offline run on six virtual CPUs takes 136.661 seconds with a fresh target, including dependencies. Verus reports 1,001 milliseconds for the proof package and 2,919 microseconds of solver time for `Precondition::check`. Of the 15 verified functions, 14 are generated methods. These are verification costs, not request timings. When changing the verifier, check the required Rust and Z3 versions, update the archive checksum and matching `vstd` pin and lockfile, and repeat both checks.
+### State store proof
+
+The [proof manifest](../crates/azure-double-state/verus/Cargo.toml) builds the store's `src/lib.rs` and has its own [lockfile](../crates/azure-double-state/verus/Cargo.lock). Its default `verus` feature enables only attributes on the input and error types and on `Precondition::check`. The [store build](../crates/azure-double-state/build.rs) tells Rust to recognize that feature name without enabling it. The [precondition proof](design/state-store.md#precondition-proof) describes what it covers.
+
+One offline run of this proof alone on six virtual CPUs takes 136.661 seconds with a fresh target, including dependencies. Verus reports 1,001 milliseconds for the proof package and 2,919 microseconds of solver time for `Precondition::check`. Of the 15 verified functions, 14 are generated methods. These are verification costs, not request timings.
+
+### Graph page range proof
+
+The [Graph proof manifest](../crates/azure-double/verus/Cargo.toml) builds [src/graph/range.rs](../crates/azure-double/src/graph/range.rs) of the `azure-double` binary as its library and has its own [lockfile](../crates/azure-double/verus/Cargo.lock). The [Graph routes page](services/graph/routes.md#routes-and-queries) describes what the proof covers and what it assumes.
+
+The same `cargo xtask verus` run checks it: find `azure_double::graph::range::page` under the `azure-double-graph-proof` root of the JSON summary. The checker tests above include its fault case, a page that offers a continuation after an exact final page. Its cost appears in that root's `duration_ms`. A run of both listed proofs on 16 virtual CPUs, with dependencies already compiled, took 77,250 milliseconds for the state store root, including `vstd`, and 1,851 milliseconds for the 8 verified functions of the Graph page range root.
+
+The proof covers `range::page` and the paging walk in the same file. Repeat it, and revise its `ensures` clause or proof, when a change alters the arguments or result of `range::page`, the page sizes it accepts, how the next offset relates to the page end, or what `page_with_size` does with the page: for example skipping or taking by anything other than the page's start and end, adding a page cap outside `range::page`, or computing a continuation without `page.next`. A change to filtering, ordering, `@odata.count`, the cursor encoding or the link needs only the ordinary tests.
+
+### Update the verifier
+
+When changing the verifier, check the required Rust and Z3 versions, update the archive checksum, the matching `vstd` pin and each proof's lockfile, and repeat the offline check and the checker tests.
 
 ## Terminal tests
 

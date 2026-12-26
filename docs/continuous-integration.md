@@ -13,7 +13,7 @@ GitHub triggers the [CI workflow](../.github/workflows/ci.yml) for pull requests
 
 To add a job, add it to one of these files, or add a new `ci-*.yml` file and call it from `ci.yml`.
 
-The matrix in `ci-xtask.yml` includes four parallel tasks, each in its own job. [cargo xtask ci](xtask.md#cargo-xtask-ci) runs the standard suite's `tests` and `portal` groups, with `--groups tests,portal`: the build, the tests outside the factory, the portal assets and the notices. A second job runs the `factory` group, the tests of the packages whose names start with `factory-`, so they run at the same time as the other tests. [cargo xtask lint](xtask.md#cargo-xtask-lint) runs the other steps, which report formatting, Clippy, rustdoc, content, coverage and dependency-policy failures without waiting for the tests, so no two jobs run the same step. [cargo xtask verus](#state-store-proof) checks the state store's write decision.
+The matrix in `ci-xtask.yml` includes four parallel tasks, each in its own job. [cargo xtask ci](xtask.md#cargo-xtask-ci) runs the standard suite's `tests` and `portal` groups, with `--groups tests,portal`: the build, the tests outside the factory, the portal assets and the notices. A second job runs the `factory` group, the tests of the packages whose names start with `factory-`, so they run at the same time as the other tests. [cargo xtask lint](xtask.md#cargo-xtask-lint) runs the other steps, which report formatting, Clippy, rustdoc, content, coverage and dependency-policy failures without waiting for the tests, so no two jobs run the same step. [cargo xtask verus](#verus-proofs) checks the state store's write decision and the Microsoft Graph page range.
 
 The trigger does not guarantee that every job starts. Runs for the same pull request share a [concurrency group](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency), so a new revision cancels the previous run. Pushes to `main` share a separate group. A new push can replace a waiting run, including its proof job, without canceling the active run.
 
@@ -35,13 +35,17 @@ The workflow can only read the repository contents. Each action it uses is pinne
 
 The acceptance suite jobs run [cargo xtask acceptance-suite](xtask.md#cargo-xtask-acceptance-suite) for the `graph`, `graph/python`, `key-vault`, `storage`, `storage/blob`, and `storage/javascript` suites under [tests/acceptance](../tests/acceptance), on the Ubuntu host with Podman. Each builds the executable and the suite's images from the checkout and runs the suite and its control run.
 
-## State store proof
+## Verus proofs
 
 Only the `cargo xtask verus` job prepares Verus. With `CI_TASK=verus`, the `system` step of [prepare.sh](../xtask/ci/prepare.sh) installs `unzip`. The `tools` step checks the x86-64 archive against the [pinned checksum](../xtask/ci/verus.toml) before extraction. It then lists the proof manifests with [`cargo xtask verus --list-manifests`](xtask.md#cargo-xtask-verus), which reads the pins with the check's own parser, and fetches the locked crates of each one, such as the [state store proof's](../crates/azure-double-state/verus/Cargo.lock). So every proof that the check verifies gets its crates, however valid TOML writes its entry. The parser rejects a manifest path with a line break, which would read as two paths here, and the step stops when the listing fails or lists no proof.
 
-The offline job sets `VERUS_Z3_PATH` to the bundled solver and runs [cargo xtask verus](xtask.md#cargo-xtask-verus). Look for each function listed in the [tool pins](../xtask/ci/verus.toml), such as `azure_double_state::Precondition::check`, under its root in the JSON report. A missing or failed proof of any listed function fails the job, even if the generated methods and the other functions pass. After a successful proof, the job runs [the fault cases](../xtask/tests/verus.rs) in a disposable checkout. The job fails if the checker accepts a fault. The standard suite runs [the input checks](../xtask/tests/verus_inputs.rs) without Verus.
+The offline job sets `VERUS_Z3_PATH` to the bundled solver and runs [cargo xtask verus](xtask.md#cargo-xtask-verus). Look for each function listed in the [tool pins](../xtask/ci/verus.toml), such as `azure_double_state::Precondition::check` or `azure_double::graph::range::page`, under its root in the JSON report. A missing or failed proof of any listed function fails the job, even if the generated methods and the other functions pass. After a successful proof, the job runs [the fault cases](../xtask/tests/verus.rs) in a disposable checkout. The job fails if the checker accepts a fault. The standard suite runs [the input checks](../xtask/tests/verus_inputs.rs) without Verus.
 
-[Reproduce the proof and test the checker locally](local-checks.md#verify-the-state-store-precondition). The [proof boundary](design/state-store.md#precondition-proof) explains why the store tests and released-client checks still matter.
+[Reproduce the proofs and test the checker locally](local-checks.md#verify-the-verus-proofs). The [precondition proof boundary](design/state-store.md#precondition-proof) explains why the store tests and released-client checks still matter.
+
+### Graph page range proof
+
+The same job fetches the [Graph proof's lockfile](../crates/azure-double/verus/Cargo.lock) and verifies `azure_double::graph::range::page` under the `azure-double-graph-proof` root, after the state store root has compiled `vstd`. Its fault case, a page that offers a continuation after an exact final page, runs with the other fault cases. The [Graph routes page](services/graph/routes.md#routes-and-queries) describes the proof boundary, and the [local check](local-checks.md#graph-page-range-proof) gives its cost and when to repeat it.
 
 ## Samples
 

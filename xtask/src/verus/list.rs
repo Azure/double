@@ -185,8 +185,9 @@ fn parse(text: &str) -> Result<Vec<Proof>> {
 }
 
 /// Checks that the proof package builds the listed production source, and that the production
-/// package compiles that source as a module. Returns the name Verus reports for each listed
-/// function and the module files that link the source to the production library.
+/// package's library or one of its binaries compiles that source as a module. Returns the name
+/// Verus reports for each listed function and the module files that link the source to each
+/// production crate that compiles it.
 pub(super) fn check(root: &Path, proof: &Proof) -> Result<(Vec<Target>, Inputs)> {
     let source = fs::canonicalize(root.join(&proof.source))
         .map_err(|error| format!("cannot resolve {}: {error}", proof.source))?;
@@ -205,18 +206,33 @@ pub(super) fn check(root: &Path, proof: &Proof) -> Result<(Vec<Target>, Inputs)>
         )
         .into());
     }
-    let (production, from, _) = library(root, "Cargo.toml", &proof.production)?;
-    let (module, links) = modules(root, &from, &source)
-        .ok_or_else(|| format!("{} is not a module of {}", proof.source, proof.production))??;
-    let prefix = module
-        .into_iter()
-        .fold(production, |path, name| format!("{path}::{name}"));
+    let production = package(root, "Cargo.toml", &proof.production)?;
+    let mut prefixes = Vec::new();
+    let mut links = Inputs::new();
+    for (krate, from) in crates(&production, &proof.production)? {
+        if let Some(found) = modules(root, &from, &source) {
+            let (module, files) = found?;
+            prefixes.push(
+                module
+                    .into_iter()
+                    .fold(krate, |path, name| format!("{path}::{name}")),
+            );
+            links.extend(files);
+        }
+    }
+    if prefixes.is_empty() {
+        return Err(format!("{} is not a module of {}", proof.source, proof.production).into());
+    }
     let mut targets = Vec::new();
     for function in &proof.functions {
-        let inner = function
-            .strip_prefix(&prefix)
-            .and_then(|rest| rest.strip_prefix("::"))
-            .filter(|rest| !rest.is_empty())
+        let inner = prefixes
+            .iter()
+            .find_map(|prefix| {
+                function
+                    .strip_prefix(prefix.as_str())
+                    .and_then(|rest| rest.strip_prefix("::"))
+                    .filter(|rest| !rest.is_empty())
+            })
             .ok_or_else(|| {
                 format!(
                     "{function} is not in {}, which {} verifies",
@@ -233,6 +249,45 @@ pub(super) fn check(root: &Path, proof: &Proof) -> Result<(Vec<Target>, Inputs)>
 
 /// The library target's name, its canonical source file and the package's features.
 fn library(root: &Path, manifest: &str, name: &str) -> Result<(String, PathBuf, Value)> {
+    let package = package(root, manifest, name)?;
+    let target = package["targets"]
+        .as_array()
+        .and_then(|targets| {
+            targets
+                .iter()
+                .find(|target| target["kind"] == json!(["lib"]))
+        })
+        .ok_or_else(|| format!("{name} must have a library"))?;
+    let source = canonical(target, name)?;
+    let library = target["name"].as_str().ok_or("missing library name")?;
+    Ok((library.to_owned(), source, package["features"].clone()))
+}
+
+/// The crates that a production package compiles, its library and its binaries, by crate name
+/// and canonical root source.
+fn crates(package: &Value, name: &str) -> Result<Vec<(String, PathBuf)>> {
+    let mut crates = Vec::new();
+    for target in package["targets"].as_array().into_iter().flatten() {
+        if target["kind"] == json!(["lib"]) || target["kind"] == json!(["bin"]) {
+            let krate = target["name"].as_str().ok_or("missing target name")?;
+            crates.push((krate.replace('-', "_"), canonical(target, name)?));
+        }
+    }
+    Ok(crates)
+}
+
+/// The canonical root source file of a Cargo target.
+fn canonical(target: &Value, name: &str) -> Result<PathBuf> {
+    Ok(target["src_path"]
+        .as_str()
+        .map(fs::canonicalize)
+        .transpose()
+        .map_err(|error| format!("cannot resolve a target source for {name}: {error}"))?
+        .ok_or_else(|| format!("{name} must have a target source"))?)
+}
+
+/// The package called `name` in the metadata of `manifest`, without its dependencies.
+fn package(root: &Path, manifest: &str, name: &str) -> Result<Value> {
     let metadata: Value = serde_json::from_str(&output(
         Command::new(cargo())
             .current_dir(root)
@@ -249,25 +304,10 @@ fn library(root: &Path, manifest: &str, name: &str) -> Result<(String, PathBuf, 
         .as_array()
         .and_then(|packages| packages.iter().find(|package| package["name"] == name))
         .ok_or_else(|| format!("{manifest} must include {name}"))?;
-    let target = package["targets"]
-        .as_array()
-        .and_then(|targets| {
-            targets
-                .iter()
-                .find(|target| target["kind"] == json!(["lib"]))
-        })
-        .ok_or_else(|| format!("{name} must have a library"))?;
-    let source = target["src_path"]
-        .as_str()
-        .map(fs::canonicalize)
-        .transpose()
-        .map_err(|error| format!("cannot resolve the library source for {name}: {error}"))?
-        .ok_or_else(|| format!("{name} must have a library source"))?;
-    let library = target["name"].as_str().ok_or("missing library name")?;
-    Ok((library.to_owned(), source, package["features"].clone()))
+    Ok(package.clone())
 }
 
-/// Follows `mod name;` declarations from the library root to `target`. Returns the module path
+/// Follows `mod name;` declarations from a crate root to `target`. Returns the module path
 /// and the files on the way, or `None` when no declaration reaches it. A module that only a test
 /// build compiles, or whose file a `path` attribute names, doesn't count. A declaration behind a
 /// condition that depends on more than whether the build is a test fails the check, because it
