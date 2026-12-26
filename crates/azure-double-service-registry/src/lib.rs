@@ -2,7 +2,7 @@
 //! patterns of each one. Each service lists the paths its own code, documentation, and tests
 //! occupy, and may name its provider crate. The factory's `prompts` check and
 //! `cargo xtask coverage` read the registry with this crate, so both accept the same file and
-//! patterns and match a file the same way.
+//! patterns, match a file the same way, and accept the same `spec` pins.
 //!
 //! No shipped crate depends on this crate.
 
@@ -125,6 +125,114 @@ pub fn provider_crate(service: &Yaml) -> Result<Option<String>, String> {
     }
 }
 
+/// The valid `spec` pin of a registry entry: the REST specification from which
+/// `cargo xtask coverage` writes the operations table of the service's page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spec {
+    /// The service's short name.
+    pub short: String,
+    /// The specification's name, such as `Key Vault secrets`.
+    pub name: String,
+    /// The full commit of Azure/azure-rest-api-specs that the pin reads.
+    pub commit: String,
+    /// The API version Azure Double emulates.
+    pub api_version: String,
+    /// The specification files, relative to the specs repository. There is at least one.
+    pub files: Vec<String>,
+    /// The operations whose final version capture a route may leave out.
+    pub optional_version: Vec<String>,
+    /// Each operation group with the path a request sends before the operation's path.
+    pub endpoint_paths: Vec<(String, String)>,
+}
+
+/// The `spec` pin of a registry entry, or `None` when the entry has no `spec`.
+///
+/// # Errors
+///
+/// Returns a sentence that names the service and the problem when the pin is incomplete or a
+/// field of it is invalid.
+pub fn spec(service: &Yaml) -> Result<Option<Spec>, String> {
+    let spec = &service["spec"];
+    if spec.is_badvalue() {
+        return Ok(None);
+    }
+    let short = text(service, "short", "a service")?;
+    let field = |key| text(spec, key, &short);
+    let commit = field("commit")?;
+    if commit.len() != 40 || !commit.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!(
+            "The spec pin of {short} gives the commit `{commit}`, which isn't a full commit hash."
+        ));
+    }
+    let files = list(spec, "files", &short)?;
+    if files.is_empty() {
+        return Err(format!(
+            "The spec pin of {short} lists no `files`. List each specification file it reads."
+        ));
+    }
+    Ok(Some(Spec {
+        name: field("name")?,
+        api_version: field("api_version")?,
+        optional_version: list(spec, "optional_version", &short)?,
+        endpoint_paths: endpoint_paths(spec, &short)?,
+        commit,
+        files,
+        short,
+    }))
+}
+
+/// The strings in the list at `key` in the `spec` entry of `short`, or none when it has no such
+/// list.
+fn list(spec: &Yaml, key: &str, short: &str) -> Result<Vec<String>, String> {
+    spec[key]
+        .as_vec()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|item| {
+            item.as_str().map(str::to_owned).ok_or_else(|| {
+                format!("The spec pin of {short} has an item in `{key}` that isn't a string.")
+            })
+        })
+        .collect()
+}
+
+/// The group and path of each item in the `endpoint_paths` mapping of the `spec` entry of `short`,
+/// or none when it has no such mapping.
+fn endpoint_paths(spec: &Yaml, short: &str) -> Result<Vec<(String, String)>, String> {
+    let value = &spec["endpoint_paths"];
+    if value.is_badvalue() {
+        return Ok(Vec::new());
+    }
+    let Some(mapping) = value.as_hash() else {
+        return Err(format!(
+            "The spec pin of {short} has an `endpoint_paths` that isn't a mapping. Map each operation group to its path."
+        ));
+    };
+    mapping
+        .iter()
+        .map(|(group, path)| {
+            let (Some(group), Some(path)) = (group.as_str(), path.as_str()) else {
+                return Err(format!(
+                    "The spec pin of {short} has an item in `endpoint_paths` that isn't an operation group and a path."
+                ));
+            };
+            if !path.starts_with('/') || path.ends_with('/') || path.contains('?') {
+                return Err(format!(
+                    "The spec pin of {short} gives {group} the endpoint path `{path}`. Write a path that starts with `/` and has no trailing `/` or query."
+                ));
+            }
+            Ok((group.to_owned(), path.to_owned()))
+        })
+        .collect()
+}
+
+/// The string at `key` in `entry`, or an error that names the field and its owner.
+fn text(entry: &Yaml, key: &str, owner: &str) -> Result<String, String> {
+    entry[key].as_str().map(str::to_owned).ok_or_else(|| {
+        format!("The registry entry of {owner} has no `{key}` string. Quote a value such as `7.5`.")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,6 +313,27 @@ mod tests {
             provider_crate(&entry("provider_crate: Vault_Provider\n")),
             Err("`provider_crate` must be a crate directory name".to_owned())
         );
+    }
+
+    #[test]
+    fn a_spec_pin_is_complete_or_refused() {
+        let pin = "short: vault\nspec:\n  name: Vault secrets\n  commit: 0123456789abcdef0123456789abcdef01234567\n  api_version: \"7.5\"\n  files: [secrets.json]\n";
+        let valid = spec(&entry(pin)).expect("a pin").expect("a spec");
+        assert_eq!(valid.short, "vault");
+        assert_eq!(valid.files, ["secrets.json"]);
+        assert_eq!(spec(&entry("short: vault\n")), Ok(None));
+        for (part, problem) in [
+            ("  name: Vault secrets\n", "`name`"),
+            (
+                "  commit: 0123456789abcdef0123456789abcdef01234567\n",
+                "`commit`",
+            ),
+            ("  api_version: \"7.5\"\n", "`api_version`"),
+            ("  files: [secrets.json]\n", "`files`"),
+        ] {
+            let error = spec(&entry(&pin.replace(part, ""))).expect_err(part);
+            assert!(error.contains(problem), "{error}");
+        }
     }
 
     #[test]

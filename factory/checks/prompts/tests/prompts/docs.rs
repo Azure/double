@@ -1458,6 +1458,120 @@ pub(crate) fn with_operations_table(tree: &Tree) {
     .unwrap();
 }
 
+/// A link to Microsoft's documentation for the fixture's list operation.
+const LIST: &str = "https://learn.microsoft.com/rest/api/resources/resource-groups/list";
+/// A link to the list operation's specification at a commit the fixture's scope doesn't cite.
+const SPEC: &str = "https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L831";
+
+/// The lines of a complete `spec` pin.
+const PIN: [&str; 4] = [
+    "name: Microsoft.Resources",
+    "commit: 0123456789abcdef0123456789abcdef01234567",
+    "api_version: \"2022-09-01\"",
+    "files: [specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json]",
+];
+
+/// Gives the fixture page's service a `spec` pin with the lines `pin` in the copy's registry.
+fn pin_page_service(tree: &Tree, pin: &[&str]) {
+    let registry = tree.work().join("docs/services/services.yaml");
+    let mut text = fs::read_to_string(&registry).unwrap();
+    text.push_str("  - short: resource-groups\n    name: Resource groups page\n    spec:");
+    for line in pin {
+        text.push_str("\n      ");
+        text.push_str(line);
+    }
+    text.push('\n');
+    fs::write(registry, text).unwrap();
+}
+
+/// The generated operations table links each operation at the registry's commit, so its links
+/// needn't match the scope's. A link outside the table must, and a table whose links don't match
+/// the scope's doesn't document an operation on its own.
+pub(crate) fn operations_table_links_the_registry_commit() {
+    let page = |name: &str, edit: fn(&str) -> String| {
+        let tree = Tree::new(name);
+        tree.install_engine();
+        pin_page_service(&tree, &PIN);
+        with_operations_table(&tree);
+        tree.edit(
+            DOC,
+            "<!-- operations:end -->",
+            &format!("| [ResourceGroups_List]({SPEC}) | Implemented |\n<!-- operations:end -->"),
+        );
+        let path = tree.work().join(DOC);
+        fs::write(&path, edit(&fs::read_to_string(&path).unwrap())).unwrap();
+        let mut docs = fixture(STEP);
+        let links = docs["links"].as_array_mut().unwrap();
+        links.push(json!({ "target": SPEC, "kind": "external" }));
+        if !fs::read_to_string(&path).unwrap().contains(LIST) {
+            links.retain(|link| link["target"] != LIST);
+        }
+        tree.check_under(Some("14"), STEP, &docs, &[])
+    };
+    page("docs-table-commit", str::to_owned).passes(STEP);
+    page("docs-table-and-row", |page| {
+        page.replace(&format!("({LIST})"), &format!("({SPEC})"))
+    })
+    .names("write-service-docs: operation-spec-mismatch: ResourceGroups_List");
+    page("docs-table-after", |page| {
+        format!("{page}\nSee [ResourceGroups_List]({SPEC}).\n")
+    })
+    .names("write-service-docs: operation-spec-mismatch: ResourceGroups_List");
+    page("docs-table-only", |page| {
+        page.replace(
+            &format!("| ResourceGroups_List | [Resource Groups - List]({LIST}) |\n"),
+            "",
+        )
+    })
+    .names("write-service-docs: operation-link-unaccepted: ResourceGroups_List");
+}
+
+/// Only a service with a complete `spec` pin in the registry has a generated operations table. On
+/// the page of a service without one, a person wrote the rows between the comments, so a draft check
+/// still fails a specification link there that doesn't match the scope's, beside an accepted
+/// link too. With the pin, the same page passes.
+pub(crate) fn operations_comments_exempt_only_a_pinned_service() {
+    let draft = |name: &str, pin: Option<&[&str]>| {
+        let tree = Tree::new(name);
+        tree.install_engine();
+        if let Some(pin) = pin {
+            pin_page_service(&tree, pin);
+        }
+        with_operations_table(&tree);
+        tree.edit(
+            DOC,
+            &format!("| ResourceGroups_List | [Resource Groups - List]({LIST}) |\n"),
+            "",
+        );
+        tree.edit(
+            DOC,
+            "<!-- operations:end -->",
+            &format!(
+                "| [ResourceGroups_List]({SPEC}) | [Resource Groups - List]({LIST}) |\n<!-- operations:end -->"
+            ),
+        );
+        let mut docs = fixture(STEP);
+        docs["links"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "target": SPEC, "kind": "external" }));
+        tree.check_draft("14", STEP, &docs, &[])
+    };
+    let mismatch = "write-service-docs: operation-spec-mismatch: ResourceGroups_List";
+    draft("docs-comments-unpinned", None).names(mismatch);
+    draft("docs-comments-name-only", Some(&PIN[..1])).names(mismatch);
+    draft("docs-comments-no-files", Some(&PIN[..3])).names(mismatch);
+    let pinned = draft("docs-comments-pinned", Some(&PIN));
+    assert!(
+        pinned
+            .stdout
+            .ends_with("step `write-service-docs` draft passed its checks\n"),
+        "{}{}",
+        pinned.stdout,
+        pinned.stderr
+    );
+}
+
 /// A page with an operations table passes only while `cargo xtask coverage --check` reports no
 /// finding about a page. A small workspace whose `xtask` prints given findings stands in for the
 /// task, and the check runs it in the build image, never with the host's cargo. The build-the-fake

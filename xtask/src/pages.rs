@@ -118,9 +118,8 @@ fn current(root: &Path, page: &Page) -> Result<String, io::Error> {
 /// `page` with `block` between the comments `start` and `end`, or `None` when the page lacks
 /// either comment.
 pub(crate) fn between(page: &str, start: &str, end: &str, block: &str) -> Option<String> {
-    let from = page.find(start)? + start.len();
-    let to = from + page[from..].find(end)?;
-    Some(format!("{}\n{block}{}", &page[..from], &page[to..]))
+    let [before, _, after] = azure_double_markdown::between(page, start, end)?;
+    Some(format!("{before}\n{block}{after}"))
 }
 
 /// A Markdown table with the header `header` and one row for each item of

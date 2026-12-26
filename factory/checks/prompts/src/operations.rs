@@ -27,6 +27,9 @@ use std::{
 /// The comment that starts the operations table.
 const START: &str = "<!-- operations:start -->";
 
+/// The comment that ends the operations table.
+const END: &str = "<!-- operations:end -->";
+
 /// The contract from which the check runs `cargo xtask coverage` in the pinned build image.
 pub(crate) const BUILD_IMAGE: u8 = 14;
 
@@ -58,6 +61,13 @@ pub(crate) enum Place {
     Host,
     /// A container of the pinned build image.
     Image,
+}
+
+/// The parts of `page` before and after its operations table, or the whole page and nothing
+/// when it lacks either comment. `cargo xtask coverage` finds the table with the same `between`.
+pub(crate) fn around_table(page: &str) -> [&str; 2] {
+    azure_double_markdown::between(page, START, END)
+        .map_or([page, ""], |[before, _, after]| [before, after])
 }
 
 /// Where a check under `contract` runs the task: in the build image from [`BUILD_IMAGE`], or

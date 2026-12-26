@@ -1169,6 +1169,14 @@ const TESTS: &[harness::Test] = &[
         docs::matrix_covers_every_scenario,
     ),
     (
+        "operations_table_links_the_registry_commit",
+        docs::operations_table_links_the_registry_commit,
+    ),
+    (
+        "operations_comments_exempt_only_a_pinned_service",
+        docs::operations_comments_exempt_only_a_pinned_service,
+    ),
+    (
         "operations_table_must_be_current",
         docs::operations_table_must_be_current,
     ),
