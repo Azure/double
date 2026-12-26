@@ -3,6 +3,8 @@
 //! A provider that intercepts the request, such as a fault rule, answers it before any route
 //! does. A managed identity request missing its required header is refused before routing. Each answered request is recorded in the request log.
 
+use std::collections::BTreeMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use azure_double_ambient::{ServiceClock, SystemClock};
@@ -30,6 +32,30 @@ use crate::router::Router;
 /// connection with the body unread would reset it instead.
 const DISCARD_LIMIT: usize = 64 * 1024 * 1024;
 
+pub(super) struct Listening {
+    hosts: Vec<super::Hosts>,
+    addresses: Vec<Vec<SocketAddr>>,
+}
+
+impl Listening {
+    /// Both lists follow the order in which the server binds the listeners.
+    pub(super) fn new(hosts: Vec<super::Hosts>, addresses: Vec<Vec<SocketAddr>>) -> Self {
+        Self { hosts, addresses }
+    }
+
+    fn report(&self) -> BTreeMap<&'static str, Vec<IpAddr>> {
+        let mut binds = BTreeMap::new();
+        for (hosts, sockets) in self.hosts.iter().zip(&self.addresses) {
+            for (host, _) in hosts.iter() {
+                binds
+                    .entry(host.name())
+                    .or_insert_with(|| sockets.iter().map(SocketAddr::ip).collect());
+            }
+        }
+        binds
+    }
+}
+
 /// What every listener serves, built once when the server starts.
 pub(super) struct Served {
     /// The routes, providers, catalog, origins, authorization point, resource index and Resource
@@ -43,6 +69,7 @@ pub(super) struct Served {
     service_clock: ServiceClock,
     /// The App Service secret that the managed identity listener checks.
     identity_header: Option<String>,
+    listening: Listening,
 }
 
 impl Served {
@@ -57,6 +84,7 @@ impl Served {
         providers: Vec<Arc<dyn Provider>>,
         services: Services,
         identity_header: Option<String>,
+        listening: Listening,
     ) -> Result<Self, String> {
         let management = catalog.router()?;
         Ok(Self {
@@ -74,11 +102,16 @@ impl Served {
             clock: SystemClock::new(),
             service_clock: services.service_clock,
             identity_header,
+            listening,
         })
     }
 
     pub(super) fn origins(&self) -> &Origins {
         &self.dispatcher.origins
+    }
+
+    pub(super) fn addresses(&self) -> &[Vec<SocketAddr>] {
+        &self.listening.addresses
     }
 
     /// Answers a request that arrived on the listener for `host`, and records it in the request
@@ -271,6 +304,7 @@ impl Served {
             let response = status(
                 &self.dispatcher.origins,
                 &self.dispatcher.catalog.roster().report(),
+                &self.listening.report(),
             );
             return (response, Answerer::Portal);
         }
@@ -287,11 +321,15 @@ impl Served {
 
 /// The status report of the hosts at `origins`. `addressing` says how they're named: `named` for
 /// Azure Double's own cloud, or `localhost` for the default. `endpoints` gives each running host's
-/// origin, as `start --output json` does, which `azure-double status` reads to check that
-/// each name resolves. `cloud` is the registration of the cloud the running hosts serve, when
+/// origin, as `start --output json` does, and `bindAddresses` gives its listening addresses.
+/// `cloud` is the registration of the cloud the running hosts serve, when
 /// Resource Manager, the authority, and Microsoft Graph run, which `azure-double cloud register`
 /// reads.
-fn status(origins: &Origins, providers: &serde_json::Value) -> Response<Full<Bytes>> {
+fn status(
+    origins: &Origins,
+    providers: &serde_json::Value,
+    binds: &BTreeMap<&str, Vec<IpAddr>>,
+) -> Response<Full<Bytes>> {
     let portal = origins.get(Host::Portal).unwrap_or_default();
     let addressing = if origins.cloud().suffix.is_some() {
         "named"
@@ -306,6 +344,7 @@ fn status(origins: &Origins, providers: &serde_json::Value) -> Response<Full<Byt
         "providers": providers,
         "addressing": addressing,
         "endpoints": cli::endpoints(origins),
+        "bindAddresses": binds,
     });
     if let Some(cloud) = cli::Registration::of(origins) {
         body["cloud"] = cloud.to_json();

@@ -33,6 +33,7 @@ use super::super::management::DEFAULT_PORTAL;
 use super::super::management::client::Portal;
 use super::{NoStatus, Platform, Request, cloud_profile, instance_status};
 use crate::environment::{Environment, Variable};
+use crate::server::reached_at;
 
 /// The label `status` puts in place of a wildcard's `*` for the server name it sends in a TLS
 /// handshake, such as `azure-double-status.vault.azure-double.localhost` for
@@ -222,6 +223,8 @@ struct Report {
     named: bool,
     /// Each running host's origin, by the host's name, such as `keyVault`.
     endpoints: Value,
+    /// The running hosts' bind addresses, when the instance reports them.
+    binds: Value,
     /// The cloud the instance serves, which gives the vault names.
     cloud: CloudProfile,
 }
@@ -255,6 +258,7 @@ pub(super) fn run(
         }
         checks.extend(unknown_endpoints(&report.endpoints));
         checks.extend(off_machine_addresses(&report.endpoints));
+        checks.extend(localhost_checks(report, Host::ALL));
         let fix = start_remedy(if report.named { LOCALHOST } else { START }, url);
         let vaults = vault_host(&report.cloud, "*");
         let sources = NameSources::read(platform, environment);
@@ -323,6 +327,48 @@ fn vault_remedy(platform: Platform, cloud: &CloudProfile) -> Remedy {
             file: hosts_file(platform),
         },
     }
+}
+
+fn accepts_address(binds: &[IpAddr], address: IpAddr) -> bool {
+    binds.iter().any(|bind| {
+        *bind == address || (bind.is_unspecified() && bind.is_ipv4() == address.is_ipv4())
+    })
+}
+
+/// A localhost origin must accept at least one standard loopback address. This checks the
+/// server's bind options, without a resolver lookup.
+fn localhost_checks(report: &Report, hosts: &[Host]) -> Vec<Check> {
+    hosts
+        .iter()
+        .filter_map(|host| {
+            let host = host.name();
+            let origin = report.endpoints.get(host)?.as_str()?;
+            if !origin_parts(origin).1.eq_ignore_ascii_case("localhost") {
+                return None;
+            }
+            let addresses = bind_addresses(Some(report.binds.get(host)?));
+            if addresses.is_empty()
+                || [Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()]
+                    .into_iter()
+                    .any(|address| accepts_address(&addresses, address))
+            {
+                return None;
+            }
+            Some(
+                Check::new(
+                    host,
+                    State::Gap,
+                    format!(
+                        "{origin} uses localhost, but the listener binds to {}. Start it with \
+                         --bind 127.0.0.1 or --bind ::1 to serve a standard localhost address.",
+                        listed(&addresses)
+                    ),
+                    None,
+                )
+                .with_addresses(&addresses),
+            )
+        })
+        .collect()
 }
 
 /// `command`, which starts an instance, with `--portal-port` when the portal at `url` isn't on the
@@ -444,6 +490,7 @@ fn readiness(status: &Value) -> Result<Report, String> {
     Ok(Report {
         named,
         endpoints: Value::Object(endpoints.clone()),
+        binds: status["bindAddresses"].clone(),
         cloud,
     })
 }
@@ -639,10 +686,12 @@ fn trust_check(platform: Platform, trust: RootTrust) -> Check {
 /// listener. `None` when there's no installation root, which the root trust check reports.
 fn served_certificates(environment: &Environment, report: &Report) -> Option<Check> {
     let root = InstallationRoot::load(&state_directory(environment)?).ok()??;
-    let mut targets: Vec<(String, u16)> = Vec::new();
-    let mut add = |name: String, port: u16| {
-        if !targets.contains(&(name.clone(), port)) {
-            targets.push((name, port));
+    let mut targets = Vec::new();
+    let mut add = |name: String, port: u16, binds| {
+        let addresses = connect_addresses(&name, port, binds);
+        let target = (name, port, addresses);
+        if !targets.contains(&target) {
+            targets.push(target);
         }
     };
     for host in Host::ALL {
@@ -653,20 +702,21 @@ fn served_certificates(environment: &Environment, report: &Report) -> Option<Che
         if scheme != "https" {
             continue;
         }
-        add(server_name(name), port);
+        let binds = report.binds.get(host.name());
+        add(server_name(name), port, binds);
         if *host == Host::KeyVault && name.eq_ignore_ascii_case("localhost") {
-            add(vault_host(&report.cloud, WILDCARD_LABEL), port);
+            add(vault_host(&report.cloud, WILDCARD_LABEL), port, binds);
         }
     }
     let mut verified = Vec::new();
     let mut refused = Vec::new();
     let mut elsewhere = Vec::new();
-    for (name, port) in &targets {
-        let Some(addresses) = connect_addresses(name, *port) else {
+    for (name, port, addresses) in &targets {
+        let Some(addresses) = addresses else {
             elsewhere.push(format!("{name} on port {port}"));
             continue;
         };
-        match verify_served_chain(root.certificate_der(), &addresses, name, HANDSHAKE_LIMIT) {
+        match verify_served_chain(root.certificate_der(), addresses, name, HANDSHAKE_LIMIT) {
             Ok(()) => verified.push(format!("{name} on port {port}")),
             Err(error) => refused.push(format!("{name} on port {port}: {error}")),
         }
@@ -695,8 +745,8 @@ fn served_certificates(environment: &Environment, report: &Report) -> Option<Che
         }
         if !elsewhere.is_empty() {
             why.push(format!(
-                "The instance reports {}, at an address that isn't loopback, so status doesn't \
-                 connect there: it checks only listeners on this machine.",
+                "For {}, the origin's address isn't loopback or the listener has no loopback \
+                 bind address. Status checks only this machine and doesn't connect there.",
                 elsewhere.join(", ")
             ));
         }
@@ -717,17 +767,33 @@ fn server_name(name: &str) -> String {
     )
 }
 
-/// Where `status` connects to reach the listener for `name` on `port`: the address itself when
-/// it's loopback, or for a name, the loopback addresses it resolves to, so connecting sends no
-/// lookup. `None` for an address that isn't loopback, which `status` never connects to.
-fn connect_addresses(name: &str, port: u16) -> Option<Vec<SocketAddr>> {
-    match name.parse::<IpAddr>() {
-        Ok(address) => on_machine(address).then(|| vec![SocketAddr::new(address, port)]),
-        Err(_) => Some(vec![
-            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
-            SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), port),
-        ]),
+fn bind_addresses(binds: Option<&Value>) -> Vec<IpAddr> {
+    match binds {
+        Some(value) => value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|ip| ip.as_str()?.parse().ok())
+            .collect(),
+        None => vec![Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()],
     }
+}
+
+/// For an IP origin, probe that address when it's loopback. Use reported bind addresses only
+/// for localhost, whose reachability is checked separately. Other names keep the legacy
+/// probe on the standard loopback addresses.
+fn connect_addresses(name: &str, port: u16, binds: Option<&Value>) -> Option<Vec<SocketAddr>> {
+    if let Ok(address) = name.parse::<IpAddr>() {
+        return on_machine(address).then(|| vec![SocketAddr::new(address, port)]);
+    }
+    let binds = binds.filter(|_| name.eq_ignore_ascii_case("localhost"));
+    let addresses: Vec<_> = bind_addresses(binds)
+        .into_iter()
+        .map(reached_at)
+        .filter(|address| on_machine(*address))
+        .map(|address| SocketAddr::new(address, port))
+        .collect();
+    (!addresses.is_empty()).then_some(addresses)
 }
 
 /// Each name in `endpoints`, the running hosts' origins from `/api/status`, that a client must
@@ -1714,15 +1780,15 @@ mod tests {
     }
 
     /// `status` connects only to loopback: to an address a report names only when it's
-    /// loopback, and for a name, to the loopback addresses.
+    /// loopback, and for a name, to the applicable loopback addresses.
     #[test]
     fn status_connects_to_no_address_off_the_machine() {
         for address in ["192.0.2.1", "0.0.0.0", "::", "::ffff:10.0.0.1", "fe80::1"] {
-            assert_eq!(connect_addresses(address, 443), None, "{address}");
+            assert_eq!(connect_addresses(address, 443, None), None, "{address}");
         }
         for address in ["127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1"] {
             assert_eq!(
-                connect_addresses(address, 443),
+                connect_addresses(address, 443, None),
                 Some(vec![SocketAddr::new(
                     address.parse().expect("an address"),
                     443
@@ -1731,11 +1797,41 @@ mod tests {
             );
         }
         assert!(
-            connect_addresses("management.team.localhost", 443)
+            connect_addresses("management.team.localhost", 443, None)
                 .expect("loopback addresses")
                 .iter()
                 .all(|address| address.ip().is_loopback())
         );
+        assert_eq!(
+            connect_addresses(
+                "LOCALHOST",
+                443,
+                Some(&json!(["192.0.2.1", "127.0.0.2", "::"]))
+            ),
+            Some(vec![
+                "127.0.0.2:443".parse().expect("an address"),
+                "[::1]:443".parse().expect("an address")
+            ])
+        );
+        assert_eq!(
+            connect_addresses("localhost", 443, Some(&json!(["192.0.2.1"]))),
+            None
+        );
+        let disjoint_bind = json!(["127.0.0.2"]);
+        assert_eq!(
+            connect_addresses("127.0.0.1", 443, Some(&disjoint_bind)),
+            Some(vec!["127.0.0.1:443".parse().expect("an address")])
+        );
+        for name in [
+            "queue.azure-double.localhost",
+            "probe.vault.azure-double.localhost",
+        ] {
+            assert_eq!(
+                connect_addresses(name, 443, Some(&disjoint_bind)),
+                connect_addresses(name, 443, None),
+                "{name}"
+            );
+        }
         let checks = off_machine_addresses(&json!({
             "portal": "http://127.0.0.1:7400/",
             "graph": "http://10.0.0.5:7403/",
@@ -1808,11 +1904,12 @@ mod tests {
         assert_eq!(server_name("[::1]"), "::1");
         assert_eq!(server_name("localhost"), "localhost");
         assert_eq!(
-            connect_addresses("::1", 7404),
+            connect_addresses("::1", 7404, None),
             Some(vec![SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 7404)])
         );
         assert_eq!(
-            connect_addresses("management.team.localhost", 7401).map(|addresses| addresses.len()),
+            connect_addresses("management.team.localhost", 7401, None)
+                .map(|addresses| addresses.len()),
             Some(2)
         );
     }

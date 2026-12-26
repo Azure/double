@@ -332,8 +332,13 @@ const CHECKS: &[[&str; 3]] = &[
     ],
     [
         r"`served certificates`, when any endpoint is `https://`",
-        r"Each HTTPS listener completes a handshake that trusts only the installation root, for the name a client sends: its origin's name, a name under a wildcard, and under the default a vault name to the Key Vault listener at `localhost`. A listener that presents another certificate, such as one `start --host-certificate` names, reports `unknown`, since clients here may not trust it.",
+        r"Each HTTPS listener completes a handshake that trusts only the installation root, for the name a client sends: its origin's name, a name under a wildcard, and under the default a vault name to the Key Vault listener at `localhost`. Status probes an IP origin only at its advertised address and only if it is loopback. For `localhost`, it probes the listener's reported loopback addresses, or the standard loopback addresses if the instance doesn't report binds. For other names, it probes the standard loopback addresses without looking up the name. A listener that presents another certificate, such as one `start --host-certificate` names, reports `unknown`, since clients here may not trust it.",
         r"None: trust that certificate's issuer, or serve the listener without `--host-certificate`",
+    ],
+    [
+        r"An endpoint at `localhost`, when the instance reports its bind addresses",
+        r"The listener accepts connections at `127.0.0.1` or `::1`. The certificate check can pass even when neither address reaches the listener.",
+        r"Use `--bind 127.0.0.1` or `--bind ::1` when starting the instance.",
     ],
     [
         r"Each name the instance serves, other than `localhost` and IP addresses",

@@ -267,17 +267,16 @@ async fn serve(
     let mut bound = Vec::with_capacity(listeners.len());
     let mut addresses = Vec::with_capacity(listeners.len());
     let mut served = Vec::with_capacity(listeners.len());
+    let mut hosts_by_listener = Vec::with_capacity(listeners.len());
     for (index, listener) in listeners.into_iter().enumerate() {
         let sockets = bind(index, &listener)?;
         let local = sockets
             .iter()
             .map(TcpListener::local_addr)
             .collect::<io::Result<Vec<_>>>()?;
-        let Some(first) = local.first() else {
-            return Err(
-                io::Error::new(io::ErrorKind::InvalidInput, "a listener has no address").into(),
-            );
-        };
+        let first = local.first().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "a listener has no address")
+        })?;
         let (scheme, hosts, tls) = match listener.transport {
             Transport::Http(host) => (
                 "http",
@@ -296,6 +295,7 @@ async fn serve(
                 .map(|&(host, ref name)| (host, origin(scheme, name, first.port()), reached)),
         );
         let hosts: Hosts = hosts.into();
+        hosts_by_listener.push(Arc::clone(&hosts));
         for socket in sockets {
             bound.push(Bound {
                 socket,
@@ -316,10 +316,11 @@ async fn serve(
         providers.to_vec(),
         services,
         identity_header,
+        respond::Listening::new(hosts_by_listener, addresses),
     )
     .map_err(|problem| io::Error::new(io::ErrorKind::InvalidInput, problem))?;
     let served = Arc::new(served);
-    ready(served.origins(), &addresses)?;
+    ready(served.origins(), served.addresses())?;
     // Readiness doesn't wait for work a provider starts here.
     for provider in providers {
         provider.serving(&hosts);
@@ -444,7 +445,7 @@ fn has_ipv6_loopback() -> bool {
 /// The address at which a client on this machine reaches a listener bound to `address`. An
 /// unspecified address, such as `0.0.0.0`, includes its family's loopback address, which every
 /// client on this machine reaches, so it's reached there.
-fn reached_at(address: IpAddr) -> IpAddr {
+pub(crate) fn reached_at(address: IpAddr) -> IpAddr {
     match address {
         IpAddr::V4(address) if address.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
         IpAddr::V6(address) if address.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
