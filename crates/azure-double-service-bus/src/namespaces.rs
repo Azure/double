@@ -5,17 +5,17 @@
 
 use std::fmt::Write as _;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use azure_double_provider::http::{HeaderValue, Method, StatusCode};
-use azure_double_provider::resources::Admission;
-use azure_double_provider::{Access, Call, Host, Origins, Response, Route, response, secret};
-use azure_double_state::{Precondition, Version};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
+use azure_double_provider::namespaces::{
+    Neutral, Service, Write, check_name, invalid_content, is_properties, location_and_sku,
+    not_found, not_implemented, publish, served_sku, unserved, unserved_settings,
+};
+use azure_double_provider::response::{self, error};
+use azure_double_provider::{Access, Call, Host, Origins, Response, Route};
+use azure_double_state::Precondition;
 use serde_json::{Value, json};
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 
 use crate::bus::{Bus, Contents, Namespace, Queue, ROOT_RULE, queue_key};
 
@@ -32,10 +32,12 @@ const QUEUE_DELETE: &str = "service-bus-queue-delete";
 /// The api-version that Azure.ResourceManager.ServiceBus 1.2.0 sends.
 const API_VERSION: &str = "2026-01-01";
 const NAMESPACE_TYPE: &str = "Microsoft.ServiceBus/Namespaces";
-/// The SKUs of a namespace without premium features, which the scope sets aside.
-const SKUS: [&str; 2] = ["Basic", "Standard"];
-/// The bytes in each generated key: 256 bits, which a 44-character base64 key holds.
-const KEY_BYTES: usize = 32;
+const SERVICE: Service = Service {
+    provider: "Microsoft.ServiceBus",
+    rules: "AuthorizationRules",
+    listener: crate::LISTENER,
+    default_host: "service-bus.azure-double.localhost",
+};
 /// The lock duration and maximum delivery count a queue has when its request names none, as the
 /// `SBQueueProperties` definition of the pinned specification gives them.
 const LOCK_DURATION: Duration = Duration::from_secs(60);
@@ -85,61 +87,6 @@ const NAMESPACE_DEFAULTS: [(&str, Neutral); 4] = [
     ("publicNetworkAccess", Neutral::Text("Enabled")),
     ("zoneRedundant", Neutral::Flag(false)),
 ];
-/// The namespace properties that the specification marks as read-only.
-const NAMESPACE_KNOWN: [&str; 6] = [
-    "createdAt",
-    "metricId",
-    "provisioningState",
-    "serviceBusEndpoint",
-    "status",
-    "updatedAt",
-];
-/// The host name in a namespace's connection string when the Service Bus listener isn't running.
-const DEFAULT_HOST: &str = "service-bus.azure-double.localhost";
-
-/// A property's value that asks for no behavior, the same as leaving the property out.
-#[derive(Clone, Copy)]
-enum Neutral {
-    Flag(bool),
-    Number(u64),
-    Text(&'static str),
-}
-
-impl Neutral {
-    fn is(self, value: &Value) -> bool {
-        match self {
-            Self::Flag(flag) => value.as_bool() == Some(flag),
-            Self::Number(number) => value.as_u64() == Some(number),
-            Self::Text(text) => value
-                .as_str()
-                .is_some_and(|value| value.eq_ignore_ascii_case(text)),
-        }
-    }
-}
-
-/// The `501` for the first of `properties` that asks `operation` for something Azure Double
-/// doesn't do: one that is neither in `known` nor null, and that `defaults` doesn't list with
-/// that value.
-fn unserved(
-    operation: &str,
-    properties: &Value,
-    defaults: &[(&str, Neutral)],
-    known: &[&str],
-) -> Option<Response> {
-    let (name, value) = properties.as_object()?.iter().find(|(name, value)| {
-        !value.is_null()
-            && !known.contains(&name.as_str())
-            && !defaults
-                .iter()
-                .any(|(served, default)| served == name && default.is(value))
-    })?;
-    Some(error(
-        StatusCode::NOT_IMPLEMENTED,
-        "NotImplemented",
-        &format!("Azure Double doesn't implement {operation} with {name} set to {value}."),
-    ))
-}
-
 /// The Resource Manager routes of Service Bus.
 pub(crate) fn routes() -> Vec<Route> {
     vec![
@@ -242,12 +189,7 @@ pub(crate) fn handle(bus: &Bus, call: &Call<'_>) -> Response {
     if call.route == OPERATION_GET {
         return operation(bus, param("subscriptionId"), param("operationId"), call);
     }
-    let id = format!(
-        "/subscriptions/{}/resourceGroups/{}/providers/Microsoft.ServiceBus/namespaces/{}",
-        param("subscriptionId"),
-        param("resourceGroupName"),
-        param("namespaceName")
-    );
+    let id = SERVICE.id(call);
     let name = param("namespaceName");
     if call.route == NAMESPACE_PUT {
         return create_namespace(bus, &id, name, call.request.body(), call.origins);
@@ -259,19 +201,21 @@ pub(crate) fn handle(bus: &Bus, call: &Call<'_>) -> Response {
         return not_found(&format!("{NAMESPACE_TYPE}/{name}"));
     };
     match call.route {
-        NAMESPACE_GET => response::json(
-            StatusCode::OK,
-            &namespace_document(&namespace, call.origins),
-        ),
+        NAMESPACE_GET => {
+            response::json(StatusCode::OK, &SERVICE.document(&namespace, call.origins))
+        }
         RULE_GET | KEYS_LIST => {
             let rule = param("authorizationRuleName");
             if !rule.eq_ignore_ascii_case(ROOT_RULE) {
                 return not_found(&format!("{NAMESPACE_TYPE}/AuthorizationRules/{rule}"));
             }
             if call.route == RULE_GET {
-                response::json(StatusCode::OK, &rule_document(&namespace))
+                response::json(StatusCode::OK, &SERVICE.rule_document(&namespace))
             } else {
-                response::json(StatusCode::OK, &keys_document(&namespace, call.origins))
+                response::json(
+                    StatusCode::OK,
+                    &SERVICE.keys_document(&namespace, call.origins),
+                )
             }
         }
         QUEUE_PUT => put_queue(bus, &namespace, param("queueName"), call.request.body()),
@@ -284,203 +228,53 @@ pub(crate) fn handle(bus: &Bus, call: &Call<'_>) -> Response {
     }
 }
 
-/// The answer to one namespace write: the namespace as stored, the version written, and whether
-/// it replaced one; or an error's status, code and message.
-type Written = Result<(Namespace, Version, bool), Refusal>;
-
-/// The status, code and message of an error.
-type Refusal = (StatusCode, &'static str, String);
-
-/// Why a write at resource ID `id` can't replace the namespace `current`: `current` is another
-/// resource of the same name, the resource group that admitted the write was deleted and created
-/// again since, or the write names another `location`.
-fn blocked(
-    current: &Namespace,
-    id: &str,
-    location: &str,
-    admission: &Admission,
-) -> Option<Refusal> {
-    let name = &current.name;
-    if !current.id.eq_ignore_ascii_case(id) {
-        let taken = format!("The namespace name '{name}' is already taken.");
-        return Some((StatusCode::CONFLICT, "Conflict", taken));
-    }
-    if admission.predates(&current.admission) {
-        let gone = "The resource group could not be found.".to_owned();
-        return Some((StatusCode::NOT_FOUND, "ResourceGroupNotFound", gone));
-    }
-    (!current.location.eq_ignore_ascii_case(location)).then(|| {
-        let fixed = format!(
-            "The namespace '{name}' is in {}, and a namespace can't move.",
-            current.location
-        );
-        (StatusCode::CONFLICT, "InvalidResourceLocation", fixed)
-    })
-}
-
-/// Whether `name` is 6 to 50 letters, digits and hyphens that start with a letter and end with a
-/// letter or a digit, as the naming rules of Resource Manager require of a namespace.
-fn is_namespace_name(name: &str) -> bool {
-    (6..=50).contains(&name.len())
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        && name.starts_with(|first: char| first.is_ascii_alphabetic())
-        && !name.ends_with('-')
-}
-
-/// Whether `properties` is an object, null or absent.
-fn is_properties(properties: &Value) -> bool {
-    properties.is_null() || properties.is_object()
-}
-
 /// Reads the request to create the namespace `name`: its body, and the served SKU it names.
 fn read_namespace(name: &str, body: &[u8]) -> Result<(Value, &'static str), Response> {
-    if !is_namespace_name(name) {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "BadRequest",
-            &format!(
-                "The namespace name '{name}' isn't 6 to 50 letters, digits and hyphens that start with a letter and end with a letter or a digit."
-            ),
-        ));
-    }
+    check_name(name)?;
     let Ok(body) = serde_json::from_slice::<Value>(body) else {
         return Err(invalid_content(
             "The request body must be a JSON namespace.",
         ));
     };
-    let (Some(_), Some(sku)) = (body["location"].as_str(), body["sku"]["name"].as_str()) else {
-        return Err(invalid_content(
-            "A namespace needs the strings location and sku.name.",
-        ));
-    };
+    let (_, sku) = location_and_sku(&body)?;
     if !is_properties(&body["properties"]) {
         return Err(invalid_content(
             "The properties of a namespace must be a JSON object.",
         ));
     }
-    let Some(sku) = SKUS
-        .into_iter()
-        .find(|served| served.eq_ignore_ascii_case(sku))
-    else {
-        return Err(error(
-            StatusCode::NOT_IMPLEMENTED,
-            "NotImplemented",
-            &format!(
-                "Azure Double doesn't implement Namespaces_CreateOrUpdate with the SKU {sku}; use one of {}.",
-                SKUS.join(", ")
-            ),
+    let sku = served_sku(sku)?;
+    if !body["identity"].is_null() {
+        return Err(not_implemented(
+            "Azure Double doesn't implement Namespaces_CreateOrUpdate with an identity.",
         ));
-    };
-    match unserved_namespace(&body, sku) {
+    }
+    match unserved_settings(&body, sku, &NAMESPACE_DEFAULTS) {
         Some(refused) => Err(refused),
         None => Ok((body, sku)),
     }
 }
 
-/// The `501` for a namespace `body` that asks for an identity, a capacity, a tier other than
-/// `sku`, or a property that Azure Double has no behavior for.
-fn unserved_namespace(body: &Value, sku: &'static str) -> Option<Response> {
-    const OPERATION: &str = "Namespaces_CreateOrUpdate";
-    if !body["identity"].is_null() {
-        return Some(error(
-            StatusCode::NOT_IMPLEMENTED,
-            "NotImplemented",
-            &format!("Azure Double doesn't implement {OPERATION} with an identity."),
-        ));
-    }
-    let tier = [("tier", Neutral::Text(sku))];
-    unserved(OPERATION, &body["sku"], &tier, &["name"]).or_else(|| {
-        unserved(
-            OPERATION,
-            &body["properties"],
-            &NAMESPACE_DEFAULTS,
-            &NAMESPACE_KNOWN,
-        )
-    })
-}
-
 /// Creates the namespace `name` at resource ID `id`, or updates its SKU and keeps its keys and
-/// queues. A namespace name names one namespace across every subscription.
+/// queues.
 fn create_namespace(bus: &Bus, id: &str, name: &str, body: &[u8], origins: &Origins) -> Response {
     let (body, sku) = match read_namespace(name, body) {
         Ok(read) => read,
         Err(refused) => return refused,
     };
-    let location = body["location"].as_str().unwrap_or_default();
-    let keys = match generate_keys() {
-        Ok(keys) => keys,
-        Err(refused) => return refused,
-    };
-    let operation = bus.next_operation();
-    let now = bus.clock.now();
-    let key = name.to_ascii_lowercase();
-    let published = bus.resources.commit(
+    let write = Write {
         id,
-        |admission| {
-            let current = bus.namespaces.get(&key);
-            if let Some(entry) = &current
-                && let Some(refused) = blocked(&entry.value, id, location, &admission)
-            {
-                return (Err(refused), admission);
-            }
-            let stored = admission.replacing(current.as_ref().map(|entry| &entry.value.admission));
-            let namespace = Namespace {
-                id: id.to_owned(),
-                name: name.to_owned(),
-                location: location.to_owned(),
-                sku: sku.to_owned(),
-                tags: body["tags"].clone(),
-                keys: current
-                    .as_ref()
-                    .map_or_else(|| keys.clone(), |entry| entry.value.keys.clone()),
-                operation: current
-                    .as_ref()
-                    .map_or_else(|| operation.clone(), |entry| entry.value.operation.clone()),
-                created: current.as_ref().map_or(now, |entry| entry.value.created),
-                updated: now,
-                admission: stored,
-            };
-            let precondition = current.as_ref().map_or(Precondition::Absent, |entry| {
-                Precondition::Matches(entry.version)
-            });
-            match bus.namespaces.put(&key, namespace.clone(), precondition) {
-                Ok(version) => (Ok((namespace, version, current.is_some())), stored),
-                Err(_) => (
-                    Err((
-                        StatusCode::CONFLICT,
-                        "Conflict",
-                        format!("Another request changed the namespace '{name}'. Try again."),
-                    )),
-                    admission,
-                ),
-            }
-        },
-        |written: &Written| match written {
-            Ok((namespace, version, existed)) => {
-                let mut sealed = namespace.clone();
-                sealed.admission.confirmed = true;
-                let version = bus
-                    .namespaces
-                    .put(&key, sealed.clone(), Precondition::Matches(*version))
-                    .unwrap_or(*version);
-                Ok((sealed, version, *existed))
-            }
-            Err(refused) => Err(refused.clone()),
-        },
-        |written: &Written| {
-            if let Ok((_, version, _)) = written {
-                let _ = bus.namespaces.delete(&key, Precondition::Matches(*version));
-            }
-        },
-    );
-    match published {
-        Ok(Ok((namespace, _, true))) => {
-            response::json(StatusCode::OK, &namespace_document(&namespace, origins))
+        name,
+        location: body["location"].as_str().unwrap_or_default(),
+        sku,
+        tags: &body["tags"],
+        operation: &bus.next_operation(),
+        now: bus.clock.now(),
+    };
+    match publish(&bus.namespaces, &bus.resources, &write) {
+        Ok((namespace, true)) => {
+            response::json(StatusCode::OK, &SERVICE.document(&namespace, origins))
         }
-        Ok(Ok((namespace, _, false))) => created(&namespace, origins),
-        Ok(Err((status, code, message))) => error(status, code, &message),
+        Ok((namespace, false)) => created(&namespace, origins),
         Err(refused) => refused,
     }
 }
@@ -494,7 +288,7 @@ const ASYNC_HEADER: &str = "isAsyncHeader=true";
 /// it, in `Azure-AsyncOperation` and `Location`, as the recording of the namespace create that
 /// Azure.ResourceManager.ServiceBus 1.2.0 ships shows.
 fn created(namespace: &Namespace, origins: &Origins) -> Response {
-    let mut answer = response::json(StatusCode::CREATED, &namespace_document(namespace, origins));
+    let mut answer = response::json(StatusCode::CREATED, &SERVICE.document(namespace, origins));
     let subscription = namespace.id.split('/').nth(2).unwrap_or_default();
     let origin = origins.get(Host::ResourceManager).unwrap_or_default();
     let url = format!(
@@ -540,7 +334,7 @@ fn operation(bus: &Bus, subscription: &str, operation: &str, call: &Call<'_>) ->
             &json!({"name": operation, "status": "Succeeded"}),
         ),
         Some(namespace) => {
-            let mut document = namespace_document(&namespace, call.origins);
+            let mut document = SERVICE.document(&namespace, call.origins);
             document["status"] = json!("Succeeded");
             response::json(StatusCode::OK, &document)
         }
@@ -548,99 +342,13 @@ fn operation(bus: &Bus, subscription: &str, operation: &str, call: &Call<'_>) ->
     }
 }
 
-/// The namespace as Resource Manager returns it. Its properties hold the read-only fields of
-/// `SBNamespaceProperties` in the pinned specification, in the forms the recording of the
-/// namespace create that Azure.ResourceManager.ServiceBus 1.2.0 ships shows: the creation and
-/// update times as UTC date-times, `metricId` as the subscription ID and the namespace's name
-/// joined by a colon, and `serviceBusEndpoint` as the namespace's HTTPS address on port 443.
-fn namespace_document(namespace: &Namespace, origins: &Origins) -> Value {
-    let subscription = namespace.id.split('/').nth(2).unwrap_or_default();
-    let host = namespace_host(namespace, origins);
-    let mut document = json!({
-        "id": namespace.id,
-        "name": namespace.name,
-        "type": NAMESPACE_TYPE,
-        "location": namespace.location,
-        "sku": {"name": namespace.sku, "tier": namespace.sku},
-        "properties": {
-            "provisioningState": "Succeeded",
-            "status": "Active",
-            "createdAt": date_time(namespace.created),
-            "updatedAt": date_time(namespace.updated),
-            "metricId": format!("{subscription}:{}", namespace.name.to_ascii_lowercase()),
-            "serviceBusEndpoint": format!("https://{host}:443/"),
-        },
-    });
-    if !namespace.tags.is_null() {
-        document["tags"] = namespace.tags.clone();
-    }
-    document
-}
-
-/// The host name of `namespace`: its name, in lowercase, as the first label under the Service Bus
-/// listener's host name. Under a wildcard origin such as
-/// `amqps://*.service-bus.azure-double.localhost:5671`, it takes the place of the `*`.
-fn namespace_host(namespace: &Namespace, origins: &Origins) -> String {
-    let host = origins
-        .get(crate::LISTENER)
-        .and_then(|origin| origin.split_once("://"))
-        .and_then(|(_, rest)| rest.split([':', '/']).next())
-        .map(|host| host.strip_prefix("*.").unwrap_or(host))
-        .filter(|host| !host.is_empty())
-        .unwrap_or(DEFAULT_HOST);
-    format!("{}.{host}", namespace.name.to_ascii_lowercase())
-}
-
-/// `instant` as an RFC 3339 UTC date-time to the second, such as `2026-07-13T23:44:03Z`.
-fn date_time(instant: SystemTime) -> String {
-    let seconds = instant
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .as_ref()
-        .map_or(0, Duration::as_secs);
-    i64::try_from(seconds)
-        .ok()
-        .and_then(|seconds| OffsetDateTime::from_unix_timestamp(seconds).ok())
-        .and_then(|date| date.format(&Rfc3339).ok())
-        .unwrap_or_default()
-}
-
-fn rule_document(namespace: &Namespace) -> Value {
-    json!({
-        "id": format!("{}/AuthorizationRules/{ROOT_RULE}", namespace.id),
-        "name": ROOT_RULE,
-        "type": "Microsoft.ServiceBus/Namespaces/AuthorizationRules",
-        "location": namespace.location,
-        "properties": {"rights": ["Listen", "Manage", "Send"]},
-    })
-}
-
-/// The rule's keys and the connection strings made with them, whose endpoint names the namespace
-/// as a host under the Service Bus listener's name.
-fn keys_document(namespace: &Namespace, origins: &Origins) -> Value {
-    let host = namespace_host(namespace, origins);
-    let connection = |key: &str| {
-        format!("Endpoint=sb://{host}/;SharedAccessKeyName={ROOT_RULE};SharedAccessKey={key}")
-    };
-    json!({
-        "primaryConnectionString": connection(&namespace.keys[0]),
-        "secondaryConnectionString": connection(&namespace.keys[1]),
-        "primaryKey": namespace.keys[0],
-        "secondaryKey": namespace.keys[1],
-        "keyName": ROOT_RULE,
-    })
-}
-
 /// The queue `name` that `body` describes, or the response that refuses it.
 fn read_queue(namespace: &Namespace, name: &str, body: &[u8]) -> Result<Queue, Response> {
     let served = |byte: u8| byte.is_ascii_alphanumeric() || b".-_".contains(&byte);
     if !name.bytes().all(served) {
-        return Err(error(
-            StatusCode::NOT_IMPLEMENTED,
-            "NotImplemented",
-            &format!(
-                "Azure Double doesn't implement Queues_CreateOrUpdate with the name '{name}'; use letters, digits, periods, hyphens and underscores."
-            ),
-        ));
+        return Err(not_implemented(&format!(
+            "Azure Double doesn't implement Queues_CreateOrUpdate with the name '{name}'; use letters, digits, periods, hyphens and underscores."
+        )));
     }
     let body: Value = if body.is_empty() {
         json!({})
@@ -762,13 +470,9 @@ pub(crate) fn put_queue(bus: &Bus, namespace: &Namespace, name: &str, body: &[u8
             Some(existing) => {
                 let old = &existing.value.queue;
                 if let Some(setting) = fixed_setting(old, &queue) {
-                    return error(
-                        StatusCode::NOT_IMPLEMENTED,
-                        "NotImplemented",
-                        &format!(
-                            "Azure Double doesn't implement Queues_CreateOrUpdate with a new {setting} for an existing queue."
-                        ),
-                    );
+                    return not_implemented(&format!(
+                        "Azure Double doesn't implement Queues_CreateOrUpdate with a new {setting} for an existing queue."
+                    ));
                 }
                 let mut contents = Contents::clone(&existing.value);
                 // The old limit still applies to a delivery that failed before the update.
@@ -868,110 +572,11 @@ fn format_duration(duration: Duration) -> String {
     text
 }
 
-fn generate_keys() -> Result<[String; 2], Response> {
-    let mut keys = [String::new(), String::new()];
-    for key in &mut keys {
-        let bytes = secret::bytes::<KEY_BYTES>().map_err(|failure| random_failed(&failure))?;
-        *key = STANDARD.encode(bytes);
-    }
-    Ok(keys)
-}
-
-fn random_failed(failure: &str) -> Response {
-    error(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "InternalError",
-        &format!("The operating system's random source failed: {failure}."),
-    )
-}
-
-fn not_found(resource: &str) -> Response {
-    error(
-        StatusCode::NOT_FOUND,
-        "ResourceNotFound",
-        &format!("The Resource '{resource}' was not found."),
-    )
-}
-
-fn invalid_content(message: &str) -> Response {
-    error(StatusCode::BAD_REQUEST, "InvalidRequestContent", message)
-}
-
-fn error(status: StatusCode, code: &str, message: &str) -> Response {
-    response::json(
-        status,
-        &json!({"error": {"code": code, "message": message}}),
-    )
-}
-
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
 
-    use azure_double_provider::http::StatusCode;
-    use azure_double_provider::resources::Admission;
-    use serde_json::Value;
-
-    use super::{blocked, date_time, format_duration, is_namespace_name, parse_duration};
-    use crate::bus::Namespace;
-
-    fn admission(incarnation: u64) -> Admission {
-        Admission {
-            incarnation: Some(incarnation),
-            write: incarnation,
-            confirmed: true,
-        }
-    }
-
-    #[test]
-    fn a_write_that_a_deleted_resource_group_admitted_replaces_nothing() {
-        let current = Namespace {
-            id: "/namespaces/orders-bus".to_owned(),
-            name: "orders-bus".to_owned(),
-            location: "westus".to_owned(),
-            sku: "Standard".to_owned(),
-            tags: Value::Null,
-            keys: [String::new(), String::new()],
-            operation: String::new(),
-            created: SystemTime::UNIX_EPOCH,
-            updated: SystemTime::UNIX_EPOCH,
-            admission: admission(2),
-        };
-        let refusal = |incarnation| {
-            blocked(&current, &current.id, "WestUS", &admission(incarnation))
-                .map(|(status, code, _)| (status, code))
-        };
-        assert_eq!(
-            refusal(1),
-            Some((StatusCode::NOT_FOUND, "ResourceGroupNotFound"))
-        );
-        assert_eq!(refusal(2), None);
-        assert_eq!(refusal(3), None);
-    }
-
-    #[test]
-    fn a_namespace_name_follows_the_naming_rules() {
-        for valid in ["orders", "Orders-1", &"a".repeat(50)] {
-            assert!(is_namespace_name(valid), "{valid}");
-        }
-        for invalid in [
-            "short",
-            "1orders",
-            "-orders",
-            "orders-",
-            "or_ders",
-            &"a".repeat(51),
-        ] {
-            assert!(!is_namespace_name(invalid), "{invalid}");
-        }
-    }
-
-    #[test]
-    fn times_are_utc_date_times_to_the_second() {
-        let instant = SystemTime::UNIX_EPOCH + Duration::from_millis(1_783_986_243_793);
-        assert_eq!(date_time(instant), "2026-07-13T23:44:03Z");
-        assert_eq!(date_time(SystemTime::UNIX_EPOCH), "1970-01-01T00:00:00Z");
-    }
+    use super::{format_duration, parse_duration};
 
     #[test]
     fn durations_read_and_write_iso_8601() {

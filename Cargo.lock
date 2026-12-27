@@ -339,6 +339,7 @@ dependencies = [
  "ring",
  "rustls",
  "serde_json",
+ "time",
  "tokio",
 ]
 
@@ -375,7 +376,6 @@ dependencies = [
  "percent-encoding",
  "ring",
  "serde_json",
- "time",
 ]
 
 [[package]]

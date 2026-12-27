@@ -3,20 +3,18 @@
 //! compare-and-swap, so no request holds a lock.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
 use azure_double_ambient::{Randomness, ServiceClock};
-use azure_double_provider::resources::{self, Admission, Holdings, Resources};
+use azure_double_provider::namespaces::{self, Namespaces};
+pub(crate) use azure_double_provider::namespaces::{Namespace, ROOT_RULE};
+use azure_double_provider::resources::Resources;
 use azure_double_state::{Precondition, Store, Versioned};
-use serde_json::Value;
-
-/// The one authorization rule each namespace has, which Azure creates with every namespace.
-pub(crate) const ROOT_RULE: &str = "RootManageSharedAccessKey";
 
 pub(crate) struct Bus {
-    pub(crate) namespaces: Arc<Store<Namespace>>,
+    pub(crate) namespaces: Arc<Namespaces>,
     /// Each queue with everything in it, by [`queue_key`].
     pub(crate) queues: Store<Contents>,
     /// The seed of the namespace operation IDs and the lock tokens, which
@@ -26,24 +24,6 @@ pub(crate) struct Bus {
     identifiers: AtomicU64,
     pub(crate) clock: ServiceClock,
     pub(crate) resources: Resources,
-}
-
-/// One namespace: its Resource Manager ID, the keys of its [`ROOT_RULE`], the ID of the operation
-/// that created it, the service times at which it was created and last written, and the
-/// incarnation of the resource group that admitted it.
-#[derive(Clone)]
-pub(crate) struct Namespace {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) location: String,
-    pub(crate) sku: String,
-    /// The tags of the latest write, or null when it had none.
-    pub(crate) tags: Value,
-    pub(crate) keys: [String; 2],
-    pub(crate) operation: String,
-    pub(crate) created: SystemTime,
-    pub(crate) updated: SystemTime,
-    pub(crate) admission: Admission,
 }
 
 /// One queue and the settings its deliveries follow: how long a receiver's lock lasts, how many
@@ -151,27 +131,11 @@ pub(crate) struct Lock {
     pub(crate) until: SystemTime,
 }
 
-struct Held(Weak<Store<Namespace>>);
-
-impl Holdings for Held {
-    fn under(&self, scope: &str) -> Vec<Admission> {
-        self.0.upgrade().map_or_else(Vec::new, |store| {
-            store
-                .snapshot()
-                .iter()
-                .filter(|(_, entry)| resources::is_under(&entry.value.id, scope))
-                .map(|(_, entry)| entry.value.admission)
-                .collect()
-        })
-    }
-}
-
 impl Bus {
     /// No namespaces, registered with the instance's resource index, so Resource Manager sees a
     /// namespace in a resource group it's asked to delete.
     pub(crate) fn new(clock: ServiceClock, resources: Resources) -> Arc<Self> {
-        let namespaces = Arc::new(Store::new());
-        resources.register("service-bus", Arc::new(Held(Arc::downgrade(&namespaces))));
+        let namespaces = namespaces::register("service-bus", &resources);
         Arc::new(Self {
             namespaces,
             queues: Store::new(),
@@ -203,10 +167,7 @@ impl Bus {
 
     /// The namespace `name`, when it exists and its resource group still holds it.
     pub(crate) fn namespace(&self, name: &str) -> Option<Arc<Namespace>> {
-        let entry = self.namespaces.get(&name.to_ascii_lowercase())?;
-        self.resources
-            .reachable(&entry.value.id, &entry.value.admission)
-            .then_some(entry.value)
+        namespaces::find(&self.namespaces, &self.resources, name)
     }
 
     /// The queue `queue` of the namespace `namespace`, when both exist.
