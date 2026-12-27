@@ -1,11 +1,14 @@
 //! The watcher's command line.
 use std::path::PathBuf;
 
-pub(crate) const USAGE: &str = "usage: pr-watch review NUMBER --state DIR [--source URL] [--trusted-branch BRANCH] [--trust LOGIN]... [--dry-run] -- AGENT [ARG]...";
+pub(crate) const USAGE: &str = "usage: pr-watch review NUMBER --state DIR [--source URL] [--trusted-branch BRANCH] [--trust LOGIN]... [--dry-run] -- AGENT [ARG]...
+       pr-watch watch --state DIR [--source URL] [--trusted-branch BRANCH] [--trust LOGIN]... [--dry-run] [--once] [--interval SECONDS] [--wait SECONDS] -- AGENT [ARG]...";
 
 /// The branch whose workflow, prompt, agent, and checks the watcher runs by default.
 const TRUSTED_BRANCH: &str = "main";
 
+/// The shortest `--interval`, so a watcher doesn't call GitHub in a tight loop.
+const SHORTEST: u64 = 30;
 /// Where the watcher fetches pull requests from by default.
 const SOURCE: &str = "https://github.com/Azure/double.git";
 
@@ -20,6 +23,9 @@ pub(crate) struct Options {
     /// Logins whose markers the watcher reads whatever their association with the repository.
     pub(crate) trust: Vec<String>,
     pub(crate) dry_run: bool,
+    pub(crate) once: bool,
+    pub(crate) interval: u64,
+    pub(crate) wait: u64,
     /// The agent program and its arguments, which go to `agent-dispatch`.
     pub(crate) agent: Vec<String>,
 }
@@ -27,6 +33,7 @@ pub(crate) struct Options {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     Review(u64),
+    Watch,
 }
 
 /// Parses the arguments after the program's name.
@@ -48,7 +55,8 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, String> {
                     .map_err(|error| format!("`{number}` isn't a pull request number: {error}"))?,
             )
         }
-        _ => return Err("the command is `review`".to_owned()),
+        Some("watch") => Command::Watch,
+        _ => return Err("the command is `review` or `watch`".to_owned()),
     };
     let mut options = Options {
         command,
@@ -57,8 +65,12 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, String> {
         trusted_branch: TRUSTED_BRANCH.to_owned(),
         trust: Vec::new(),
         dry_run: false,
+        once: false,
+        interval: 120,
+        wait: 180,
         agent,
     };
+    let watching = options.command == Command::Watch;
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()
@@ -71,7 +83,14 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, String> {
             "--trusted-branch" => options.trusted_branch = value()?,
             "--trust" => options.trust.push(value()?),
             "--dry-run" => options.dry_run = true,
-
+            "--once" if watching => options.once = true,
+            "--interval" if watching => {
+                options.interval = seconds(arg, &value()?)?;
+                if options.interval < SHORTEST {
+                    return Err(format!("`--interval` is at least {SHORTEST} seconds"));
+                }
+            }
+            "--wait" if watching => options.wait = seconds(arg, &value()?)?,
             _ => return Err(format!("`{arg}` isn't an option of this command")),
         }
     }
@@ -79,6 +98,12 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, String> {
         return Err("`--state DIR` is missing".to_owned());
     }
     Ok(options)
+}
+
+fn seconds(option: &str, value: &str) -> Result<u64, String> {
+    value
+        .parse()
+        .map_err(|error| format!("`{option}` takes a number of seconds, not `{value}`: {error}"))
 }
 
 #[cfg(test)]
@@ -104,6 +129,17 @@ mod tests {
     }
 
     #[test]
+    fn watch_takes_its_timing() {
+        let options = parse(&args(
+            "watch --state s --once --interval 60 --wait 0 -- claude",
+        ))
+        .unwrap();
+        assert_eq!(options.command, Command::Watch);
+        assert!(options.once);
+        assert_eq!((options.interval, options.wait), (60, 0));
+    }
+
+    #[test]
     fn wrong_arguments_are_refused() {
         for line in [
             "review 12 --state s",
@@ -112,8 +148,9 @@ mod tests {
             "review 12 -- copilot",
             "review 12 --state s --once -- copilot",
             "review 12 --state s --trust -- copilot",
-            "review 12 --state -- copilot",
-            "watch --state s -- copilot",
+            "watch --state s --interval soon -- copilot",
+            "watch --state s --interval 29 -- copilot",
+            "watch --state -- copilot",
             "look --state s -- copilot",
         ] {
             assert!(parse(&args(line)).is_err(), "{line}");

@@ -63,6 +63,38 @@ const TESTS: &[harness::Test] = &[
         a_dry_run_prints_the_review_and_posts_nothing,
     ),
     (
+        "watch_reviews_only_heads_whose_checks_passed",
+        watch_reviews_only_heads_whose_checks_passed,
+    ),
+    (
+        "a_claim_posted_during_the_wait_is_respected",
+        a_claim_posted_during_the_wait_is_respected,
+    ),
+    (
+        "a_pull_request_that_stops_being_ready_while_preparing_isnt_claimed",
+        a_pull_request_that_stops_being_ready_while_preparing_isnt_claimed,
+    ),
+    (
+        "watch_skips_an_untrusted_authors_pull_request",
+        watch_skips_an_untrusted_authors_pull_request,
+    ),
+    (
+        "watch_skips_an_author_no_longer_trusted_before_the_claim",
+        watch_skips_an_author_no_longer_trusted_before_the_claim,
+    ),
+    (
+        "watch_once_fails_when_the_queue_cant_be_read_before_a_claim",
+        watch_once_fails_when_the_queue_cant_be_read_before_a_claim,
+    ),
+    (
+        "watch_looks_again_after_a_queue_it_cant_read",
+        watch_looks_again_after_a_queue_it_cant_read,
+    ),
+    (
+        "watch_goes_on_after_a_pull_request_fails",
+        watch_goes_on_after_a_pull_request_fails,
+    ),
+    (
         "a_pull_request_pr_dispatch_doesnt_list_isnt_reviewed",
         a_pull_request_pr_dispatch_doesnt_list_isnt_reviewed,
     ),
@@ -174,6 +206,12 @@ impl Case {
                     .to_string(),
                     0,
                 ),
+                (
+                    "api repos/Azure/double/pulls/",
+                    json!({ "user": { "login": "author" }, "author_association": "MEMBER" })
+                        .to_string(),
+                    0,
+                ),
                 ("api -X POST", json!({ "id": 55 }).to_string(), 0),
                 ("api -X PATCH", "{}".to_owned(), 0),
                 ("api -X DELETE", String::new(), 0),
@@ -280,9 +318,16 @@ impl Case {
 
     /// Runs the watcher in `dir` with the state directory `state`, as [`Case::run`] does.
     fn run_in(&self, dir: &Path, state: &Path, args: &[&str]) -> Output {
-        Command::new(programs().join(exe("pr-watch")))
+        self.command(dir, state, args).output().unwrap()
+    }
+
+    /// The watcher's command line for [`Case::run_in`].
+    fn command(&self, dir: &Path, state: &Path, args: &[&str]) -> Command {
+        let mut command = Command::new(programs().join(exe("pr-watch")));
+        command
             .current_dir(dir)
             .env("PR_WATCH_CLOCK", NOW.to_string())
+            .env("PR_WATCH_SEED", "7")
             .args(args)
             .arg("--state")
             .arg(state)
@@ -293,9 +338,8 @@ impl Case {
             .env(ANSWERS, self.answers())
             .env_remove("GH_PROMPT_DISABLED")
             .env_remove("GH_TELEMETRY")
-            .stdin(Stdio::null())
-            .output()
-            .unwrap()
+            .stdin(Stdio::null());
+        command
     }
 
     /// The calls the stand-ins recorded, in order, each as the program and its arguments.
@@ -620,6 +664,199 @@ fn a_dry_run_prints_the_review_and_posts_nothing() {
     assert!(stdout.contains("### Contribution review: no problems found"));
     assert_eq!(case.bodies(), Vec::<String>::new());
     assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X"));
+}
+
+fn watch_reviews_only_heads_whose_checks_passed() {
+    let case = Case::new("watch");
+    case.queue("failed");
+    let out = case.run(&["watch", "--once", "--wait", "0"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api --paginate"));
+    case.queue("passed");
+    let out = case.run(&["watch", "--once", "--wait", "0"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(case.bodies().len(), 2);
+    case.answer("pr-dispatch", &[("", String::new(), 1)]);
+    let out = case.run(&["watch", "--once", "--wait", "0"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+}
+
+fn a_claim_posted_during_the_wait_is_respected() {
+    let case = Case::new("wait");
+    let head = &case.head;
+    let theirs = format!(
+        "<!-- pr-watch {{\"head\":\"{head}\",\"state\":\"reviewing\",\"at\":{NOW}}} -->\nBusy."
+    );
+    let mut answers = case.answers_of("gh");
+    answers[1].3 = 1;
+    let later = json!([[member(3, &theirs)]]).to_string();
+    answers.insert(2, ("api --paginate".to_owned(), later, 0, 0));
+    case.answer_times("gh", &answers);
+    let out = case.run(&["watch", "--once", "--wait", "1"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let log = text(&out.stderr);
+    assert!(log.contains("before claiming"), "{log}");
+    assert!(
+        log.contains(&format!("#7: skipped {head}, claimed")),
+        "{log}"
+    );
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X"));
+}
+
+fn a_pull_request_that_stops_being_ready_while_preparing_isnt_claimed() {
+    let case = Case::new("unready");
+    let queue = json!([{ "number": 7, "head": case.head, "checks": "passed" }]).to_string();
+    case.answer_times(
+        "pr-dispatch",
+        &[
+            (String::new(), queue, 0, 1),
+            (String::new(), "[]".to_owned(), 0, 0),
+        ],
+    );
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("pr-dispatch no longer lists it with passed checks"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(case.called("runner isolate"));
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X"));
+    assert!(!case.called("runner run"));
+}
+
+/// `watch` doesn't review a pull request whose author has no association with the repository,
+/// because the agent reads it unconfined, unless `--trust` names the author.
+fn watch_skips_an_untrusted_authors_pull_request() {
+    let case = Case::new("untrusted");
+    let mut answers = case.answers_of("gh");
+    for answer in &mut answers {
+        if answer.0.starts_with("api repos/") {
+            answer.1 =
+                json!({ "user": { "login": "author" }, "author_association": "NONE" }).to_string();
+        }
+    }
+    case.answer_times("gh", &answers);
+    let out = case.run(&["watch", "--once", "--wait", "0"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("#7: skipped, its author author (NONE) isn't trusted"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X POST"));
+    assert!(!case.called("runner run"));
+    let out = case.run(&["watch", "--once", "--wait", "0", "--trust", "author"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(case.called("runner run"));
+}
+
+/// `watch` reads the author's association again just before claiming, so an author who stopped
+/// being a collaborator while the run was prepared doesn't get the agent run on their pull request.
+fn watch_skips_an_author_no_longer_trusted_before_the_claim() {
+    let case = Case::new("untrusted-later");
+    let mut answers = case.answers_of("gh");
+    let at = answers
+        .iter()
+        .position(|answer| answer.0.starts_with("api repos/"))
+        .unwrap();
+    let mut first = answers[at].clone();
+    first.1 =
+        json!({ "user": { "login": "author" }, "author_association": "COLLABORATOR" }).to_string();
+    first.3 = 1;
+    answers[at].1 =
+        json!({ "user": { "login": "author" }, "author_association": "NONE" }).to_string();
+    answers.insert(at, first);
+    case.answer_times("gh", &answers);
+    let out = case.run(&["watch", "--once", "--wait", "0"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("#7: skipped, its author author (NONE) isn't trusted"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X POST"));
+    assert!(!case.called("runner run"));
+    assert!(case.called("runner isolate"));
+}
+
+/// `watch --once` goes on when it can't read `pr-dispatch` again before a claim, but exits with
+/// 1, so a scheduler sees the failure.
+fn watch_once_fails_when_the_queue_cant_be_read_before_a_claim() {
+    let case = Case::new("unread");
+    let queue = json!([{ "number": 7, "head": case.head, "checks": "passed" }]).to_string();
+    case.answer_times(
+        "pr-dispatch",
+        &[
+            (String::new(), queue, 0, 1),
+            (String::new(), String::new(), 1, 0),
+        ],
+    );
+    let out = case.run(&["watch", "--once", "--wait", "0"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("pr-dispatch couldn't be read again before a claim"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X"));
+    assert!(!case.called("runner run"));
+}
+
+/// Without `--once`, the watcher logs a queue it can't read and looks again. Its test clock
+/// moves on when it sleeps, so the test stops it once it posted the review.
+fn watch_looks_again_after_a_queue_it_cant_read() {
+    let case = Case::new("continuous");
+    let queue = json!([{ "number": 7, "head": case.head, "checks": "passed" }]).to_string();
+    case.answer_times(
+        "pr-dispatch",
+        &[
+            (String::new(), String::new(), 1, 1),
+            (String::new(), queue, 0, 2),
+            (String::new(), "[]".to_owned(), 0, 0),
+        ],
+    );
+    let log = case.dir.join("watch.log");
+    let mut child = case
+        .command(&case.dir, &case.state(), &["watch", "--wait", "0"])
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(&log).unwrap())
+        .spawn()
+        .unwrap();
+    let posted = (0..1200).any(|_| {
+        let done = case.bodies().len() == 2;
+        if !done {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        done
+    });
+    let running = child.try_wait().unwrap().is_none();
+    let _ = child.kill();
+    child.wait().unwrap();
+    let log = fs::read_to_string(&log).unwrap();
+    assert!(posted, "{log}");
+    assert!(running, "{log}");
+    assert!(
+        log.contains("pr-dispatch  failed with exit code 1."),
+        "{log}"
+    );
+    assert_eq!(case.bodies().len(), 2, "{log}");
+}
+
+fn watch_goes_on_after_a_pull_request_fails() {
+    let case = Case::new("goes-on");
+    let queue = json!([
+        { "number": 8, "head": case.base, "checks": "passed" },
+        { "number": 7, "head": case.head, "checks": "passed" },
+    ]);
+    case.answer("pr-dispatch", &[("", queue.to_string(), 0)]);
+    let mut answers = case.answers_of("gh");
+    answers.insert(1, ("pr view 8".to_owned(), String::new(), 1, 0));
+    case.answer_times("gh", &answers);
+    let out = case.run(&["watch", "--once", "--wait", "0"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("#8: "), "{}", text(&out.stderr));
+    assert_eq!(case.bodies().len(), 2);
 }
 
 fn a_pull_request_pr_dispatch_doesnt_list_isnt_reviewed() {

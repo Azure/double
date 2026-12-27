@@ -1,9 +1,10 @@
-//! Reviews an Azure Double pull request that is ready for review with the pr-review workflow,
-//! once for each head, and posts the report as a comment: docs/factory/pr-watch.md.
+//! Watches Azure Double for pull requests ready for review, reviews each head once with the
+//! pr-review workflow, and posts the report as a comment: docs/factory/pr-watch.md.
 //!
 //! Several people can run a watcher at once. Before a review, a watcher posts a comment that
 //! claims the head, and it edits that comment into the review when the review is done. Another
-//! watcher skips a head with a review or a recent claim.
+//! watcher skips a head with a review or a recent claim, and waits a random time before it
+//! claims, so two watchers seldom claim the same head.
 mod claim;
 #[path = "../../checks/pr-dispatch/src/gh.rs"]
 mod gh;
@@ -17,6 +18,7 @@ use claim::{Decision, Reading, Trust};
 use options::{Command, Options};
 use serde::Deserialize;
 use std::{
+    cell::Cell,
     env,
     ffi::OsString,
     fs,
@@ -36,8 +38,11 @@ const FAILURES: u32 = 2;
 /// The environment variable that sets the time, in seconds since the Unix epoch, for a test.
 const CLOCK: &str = "PR_WATCH_CLOCK";
 
+/// The environment variable that sets the seed of the random waits, for a test.
+const SEED: &str = "PR_WATCH_SEED";
+
 /// A pull request that `pr-dispatch` lists as ready for review.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize)]
 struct Ready {
     number: u64,
     head: String,
@@ -50,6 +55,8 @@ struct Watcher {
     world: World,
     login: String,
     trust: Trust,
+    /// Whether a read of `pr-dispatch` before a claim failed in this look.
+    unread: Cell<bool>,
 }
 
 fn main() -> ExitCode {
@@ -65,9 +72,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let world = match setting(CLOCK) {
-        Ok(clock) => World::new(clock),
-        Err(error) => {
+    let world = match (setting(CLOCK), setting(SEED)) {
+        (Ok(clock), Ok(seed)) => World::new(clock, seed),
+        (Err(error), _) | (_, Err(error)) => {
             log(&error);
             return ExitCode::from(2);
         }
@@ -85,20 +92,22 @@ fn run(options: Options, world: World) -> Result<(), String> {
     let login = gh::login()?;
     let mut logins = options.trust.clone();
     logins.push(login.clone());
-    let watcher = Watcher {
+    let mut watcher = Watcher {
         options,
         world,
         login,
         trust: Trust { logins },
+        unread: Cell::new(false),
     };
     match watcher.options.command {
         Command::Review(number) => watcher.review_number(number),
+        Command::Watch => watcher.watch(),
     }
 }
 
 impl Watcher {
     /// Reviews pull request `number` now, when `pr-dispatch` lists it as ready.
-    fn review_number(&self, number: u64) -> Result<(), String> {
+    fn review_number(&mut self, number: u64) -> Result<(), String> {
         let ready = queue()?
             .into_iter()
             .find(|ready| ready.number == number)
@@ -107,11 +116,70 @@ impl Watcher {
                     "pull request #{number} isn't ready for review: pr-dispatch doesn't list it"
                 )
             })?;
-        self.consider(&ready)
+        self.consider(&ready, false)
     }
 
-    /// Reviews `ready` unless another watcher reviewed or claimed its head.
-    fn consider(&self, ready: &Ready) -> Result<(), String> {
+    /// Reviews each ready pull request whose checks passed and whose author is trusted, then
+    /// waits and looks again. With
+    /// `--once` it looks once, and fails when it can't read the queue, or can't read it again
+    /// before a claim.
+    fn watch(&mut self) -> Result<(), String> {
+        loop {
+            self.unread.set(false);
+            match queue() {
+                Ok(queue) => {
+                    for ready in queue.iter().filter(|ready| ready.checks == "passed") {
+                        let welcome = self.welcome(ready.number);
+                        let result = welcome.and_then(|welcome| {
+                            if welcome {
+                                self.consider(ready, true)
+                            } else {
+                                Ok(())
+                            }
+                        });
+                        if let Err(error) = result {
+                            log(&format!("#{}: {error}", ready.number));
+                        }
+                    }
+                }
+                Err(error) if self.options.once => return Err(error),
+                Err(error) => log(&error),
+            }
+            if self.options.once {
+                return if self.unread.get() {
+                    Err("pr-dispatch couldn't be read again before a claim".to_owned())
+                } else {
+                    Ok(())
+                };
+            }
+            let interval = self.options.interval;
+            let jitter = self.world.random(interval / 4);
+            self.world.sleep(interval.saturating_add(jitter));
+        }
+    }
+
+    /// Whether the author of pull request `number` is trusted, as an owner, member, or
+    /// collaborator, or a login given with `--trust`: the review agent reads the pull request's
+    /// content unconfined, so `watch` never runs it for a stranger's pull request.
+    fn welcome(&self, number: u64) -> Result<bool, String> {
+        let opener = github::opener(number)?;
+        let trusted = self
+            .trust
+            .trusts_author(opener.user.as_ref(), &opener.author_association);
+        if !trusted {
+            let login = opener.user.map_or_else(String::new, |user| user.login);
+            log(&format!(
+                "#{number}: skipped, its author {login} ({}) isn't trusted",
+                opener.author_association
+            ));
+        }
+        Ok(trusted)
+    }
+
+    /// Reviews `ready` unless another watcher reviewed or claimed its head. With `wait`, it waits
+    /// a random time first and looks again, so watchers that saw the head together seldom both
+    /// claim it.
+    fn consider(&mut self, ready: &Ready, wait: bool) -> Result<(), String> {
         let number = ready.number;
         let head = &ready.head;
         if failures(&self.options.state, head) >= FAILURES {
@@ -132,10 +200,27 @@ impl Watcher {
         if self.skip(number, head, author)?.is_some() {
             return Ok(());
         }
+        if wait && self.pause(number, head) && self.skip(number, head, author)?.is_some() {
+            return Ok(());
+        }
         let Some((setup, prepared)) = self.prepare(ready, &pull)? else {
             return Ok(());
         };
         self.claim_and_run(ready, author, &setup, &prepared)
+    }
+
+    /// Waits a random time before claiming `head`, and returns whether it waited.
+    fn pause(&mut self, number: u64, head: &str) -> bool {
+        let most = self.options.wait;
+        if most == 0 {
+            return false;
+        }
+        let pause = most / 6 + self.world.random(most - most / 6);
+        log(&format!(
+            "#{number}: waiting {pause} seconds before claiming {head}"
+        ));
+        self.world.sleep(pause);
+        true
     }
 
     /// Prepares the run of `pull`. Returns `None`, after logging why, when the head can't be
@@ -178,19 +263,33 @@ impl Watcher {
                 return Ok(None);
             }
         };
-        // Preparing takes a while, so look once more before claiming: the head may have moved,
-        // or another watcher may have claimed it.
-        let go = github::pull(number).and_then(|live| {
-            if &live.head_ref_oid == head {
-                Ok(self.skip(number, head, &pull.author.login)?.is_none())
-            } else {
-                log(&format!(
-                    "#{number}: skipped {head}, the pull request moved to {}",
-                    live.head_ref_oid
-                ));
-                Ok(false)
-            }
-        });
+        // Preparing takes a while, so look once more before claiming: the pull request may no
+        // longer be ready, `watch` may no longer trust its author, its head may have moved, or
+        // another watcher may have claimed it.
+        let go = still_ready(ready)
+            .inspect_err(|_| self.unread.set(true))
+            .and_then(|listed| {
+                if !listed {
+                    log(&format!(
+                        "#{number}: skipped {head}, pr-dispatch no longer lists it with {} checks",
+                        ready.checks
+                    ));
+                    return Ok(false);
+                }
+                if matches!(self.options.command, Command::Watch) && !self.welcome(number)? {
+                    return Ok(false);
+                }
+                let live = github::pull(number)?;
+                if &live.head_ref_oid == head {
+                    Ok(self.skip(number, head, &pull.author.login)?.is_none())
+                } else {
+                    log(&format!(
+                        "#{number}: skipped {head}, the pull request moved to {}",
+                        live.head_ref_oid
+                    ));
+                    Ok(false)
+                }
+            });
         if go != Ok(true) {
             review::discard(&prepared);
         }
@@ -356,6 +455,11 @@ fn queue() -> Result<Vec<Ready>, String> {
     let out = process::run("pr-dispatch", &[], None, &[])?;
     serde_json::from_slice(&out)
         .map_err(|error| format!("pr-dispatch returned unexpected JSON: {error}"))
+}
+
+/// Whether `pr-dispatch` still lists `ready` at the same head with the same checks.
+fn still_ready(ready: &Ready) -> Result<bool, String> {
+    Ok(queue()?.contains(ready))
 }
 
 /// Writes a comment's text as the JSON body GitHub's API takes, and returns the file.

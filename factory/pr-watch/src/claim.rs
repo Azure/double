@@ -80,7 +80,7 @@ pub(crate) struct User {
     pub(crate) login: String,
 }
 
-/// The authors whose markers a watcher reads.
+/// The authors whose markers a watcher reads, and whose pull requests `watch` reviews.
 #[derive(Debug)]
 pub(crate) struct Trust {
     /// Logins trusted whatever their association, such as the watcher's own.
@@ -92,8 +92,13 @@ impl Trust {
     const ASSOCIATIONS: [&'static str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
 
     fn trusts(&self, comment: &Comment) -> bool {
-        Self::ASSOCIATIONS.contains(&comment.author_association.as_str())
-            || comment.user.as_ref().is_some_and(|user| {
+        self.trusts_author(comment.user.as_ref(), &comment.author_association)
+    }
+
+    /// Whether `user`, whom GitHub gives `association` with the repository, is trusted.
+    pub(crate) fn trusts_author(&self, user: Option<&User>, association: &str) -> bool {
+        Self::ASSOCIATIONS.contains(&association)
+            || user.is_some_and(|user| {
                 self.logins
                     .iter()
                     .any(|login| login.eq_ignore_ascii_case(&user.login))
