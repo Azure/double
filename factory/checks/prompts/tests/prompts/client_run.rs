@@ -8,7 +8,10 @@ use crate::{
     support::{CONTRACT, Checked, Tree, repo},
 };
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// Where run `oi` keeps the package selection and the controls the client tests read.
 const PACKAGE: &str = "runs/oi/steps/integrate-before-double/select-package/1";
@@ -311,13 +314,37 @@ pub(crate) fn client_tests_never_reach_another_run_through_a_link() {
     if linked(&state.join("runs/oi/client-view"), &other).is_empty() {
         return;
     }
+    never_reaches(&tree, &theirs, &kept);
+}
+
+/// A run folder that is itself a link to another run's folder is refused the same way, before
+/// anything is removed or written: the other run's report stays as it was.
+pub(crate) fn client_tests_never_reach_another_run_through_a_linked_run() {
+    let tree = Tree::new("client-run-linked-run");
+    script_acceptance(&tree, 0, &report(true));
+    let runs = tree.root.join("state/runs");
+    let other = runs.join("other");
+    fs::create_dir_all(other.join("client-view")).unwrap();
+    let theirs = other.join("client-view/client-tests.json");
+    let kept = report(false).to_string();
+    fs::write(&theirs, &kept).unwrap();
+    if linked(&runs.join("oi"), &other).is_empty() {
+        return;
+    }
+    never_reaches(&tree, &theirs, &kept);
+}
+
+/// Runs the client tests in run `oi` with an acceptance check that fails and with one that
+/// passes, and asserts each refuses the link and leaves the other run's report `theirs` as
+/// `kept`.
+fn never_reaches(tree: &Tree, theirs: &Path, kept: &str) {
     for (why, exit) in [("a failed acceptance run", 3), ("a client run", 0)] {
-        script(&tree, &json!({ "exit": exit, "report": report(true) }));
-        let ran = run_in(&tree, &returned("select-package"), &controls(), &[]);
+        script(tree, &json!({ "exit": exit, "report": report(true) }));
+        let ran = run_in(tree, &returned("select-package"), &controls(), &[]);
         assert_eq!(ran.code, Some(2), "{why}: {}", ran.stderr);
         assert!(ran.stdout.is_empty(), "{why}: {}", ran.stdout);
         assert!(ran.stderr.contains("is a link"), "{why}: {}", ran.stderr);
-        let now = fs::read_to_string(&theirs)
+        let now = fs::read_to_string(theirs)
             .unwrap_or_else(|error| panic!("{why}: the other run's report is gone: {error}"));
         assert_eq!(now, kept, "{why}: the other run's report changed");
     }
