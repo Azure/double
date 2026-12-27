@@ -7,7 +7,9 @@
 //!   `"raw": TEXT` it writes TEXT as the report instead, with `"write": false` it writes no
 //!   report, and with `"abort": true` it aborts instead of exiting. When the test wrote
 //!   `<suite>.provision-log`, it keeps that text beside the report as the build image's
-//!   provisioning log and names it in the report's `provision_log`, as the check does. Given
+//!   provisioning log, names it on standard error as `Provisioning log: PATH`, and names it in the
+//!   report's `provision_log`, as the check does; when the test also wrote
+//!   `<suite>.provision-fails`, it exits 2 after naming the log, before any report. Given
 //!   `--replay PLAN`, it answers with `<suite>.replay.json` if the test wrote one, or else the
 //!   replay fixture, with `product` set to `--image`, keeps the plan in `<suite>.plan.json` and its
 //!   arguments in `<suite>.replay-args`, and exits with 0.
@@ -202,6 +204,14 @@ pub(crate) fn install_acceptance(tree: &Tree) {
     tree.install_acceptance(&env::current_exe().unwrap());
 }
 
+/// The provisioning log the acceptance stand-in named on standard error, in `stderr`.
+pub(crate) fn provisioning_log(stderr: &str) -> &str {
+    stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("Provisioning log: "))
+        .unwrap_or_else(|| panic!("no provisioning log on standard error: {stderr}"))
+}
+
 fn flag<'a>(args: &'a [String], name: &str) -> &'a str {
     let at = args.iter().position(|arg| arg == name).unwrap();
     &args[at + 1]
@@ -234,6 +244,11 @@ pub(crate) fn acceptance() -> ExitCode {
     if let Ok(text) = fs::read_to_string(format!("{suite}.provision-log")) {
         let log = Path::new(&report_path).with_file_name("provision-stand-in.log");
         fs::write(&log, text).unwrap();
+        let mut stderr = std::io::stderr().lock();
+        writeln!(stderr, "Provisioning log: {}", log.display()).unwrap();
+        if Path::new(&format!("{suite}.provision-fails")).exists() {
+            return ExitCode::from(2);
+        }
         report["provision_log"] = json!(log);
     }
     if let Some(raw) = script["raw"].as_str() {

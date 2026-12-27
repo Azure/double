@@ -5,6 +5,7 @@ use crate::{
     adapter::{SUITE, script_acceptance},
     late::{STARTED, retain},
     protocols::linked,
+    stand_in::provisioning_log,
     support::{CONTRACT, Checked, Tree, repo},
 };
 use serde_json::{Value, json};
@@ -412,18 +413,17 @@ pub(crate) fn client_tests_refuse_a_selection_link_that_leads_nowhere() {
     );
 }
 
-/// The build image's provisioning log, which the acceptance check keeps beside its report,
-/// outlives the folder the client tests hand the check for that report: the log the printed and
-/// the kept report name in `provision_log` is still there after the command returns.
+/// The build image's provisioning log, which the acceptance check keeps beside its report and
+/// names on standard error before it provisions, stays where the check put it after the client
+/// tests return: the path standard error names still opens, with what the check wrote, and is
+/// the one the printed and the kept report name in `provision_log`. When provisioning fails
+/// before any report, that path still opens too.
 pub(crate) fn client_tests_keep_the_provisioning_log() {
     let tree = Tree::new("client-run-provision-log");
     script_acceptance(&tree, 0, &report(true));
+    let suite = tree.work().join(SUITE);
     let written = "$ provision.sh system\nreached the configured repository\n";
-    fs::write(
-        tree.work().join(SUITE).with_extension("toml.provision-log"),
-        written,
-    )
-    .unwrap();
+    fs::write(suite.with_extension("toml.provision-log"), written).unwrap();
     let temp = tree.root.join("temp");
     fs::create_dir_all(&temp).unwrap();
     let temp_text = temp.to_str().unwrap();
@@ -434,14 +434,21 @@ pub(crate) fn client_tests_keep_the_provisioning_log() {
     ];
     let ran = run_in(&tree, &returned("select-package"), &controls(), &vars);
     assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    let log = provisioning_log(&ran.stderr);
+    let now = fs::read_to_string(log).unwrap_or_else(|error| panic!("{log} is gone: {error}"));
+    assert_eq!(now, written);
     let printed: Value = serde_json::from_str(&ran.stdout).unwrap();
     let kept = fs::read_to_string(tree.root.join("state").join(REPORT)).unwrap();
     let kept: Value = serde_json::from_str(&kept).unwrap();
-    assert_eq!(kept["provision_log"], printed["provision_log"]);
-    let log = printed["provision_log"]
-        .as_str()
-        .unwrap_or_else(|| panic!("no provision_log in {printed}"));
-    let now = fs::read_to_string(log).unwrap_or_else(|error| panic!("{log} is gone: {error}"));
+    assert_eq!(printed["provision_log"], json!(log));
+    assert_eq!(kept["provision_log"], json!(log));
+
+    fs::write(suite.with_extension("toml.provision-fails"), "").unwrap();
+    let ran = run_in(&tree, &returned("select-package"), &controls(), &vars);
+    assert_eq!(ran.code, Some(2), "{}", ran.stderr);
+    let log = provisioning_log(&ran.stderr);
+    let now = fs::read_to_string(log)
+        .unwrap_or_else(|error| panic!("after a failed provisioning, {log} is gone: {error}"));
     assert_eq!(now, written);
 }
 
