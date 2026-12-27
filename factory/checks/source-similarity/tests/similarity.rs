@@ -10,21 +10,17 @@ use std::{
     process::{Command, Output},
 };
 
+#[path = "../../../../xtask/tests/support/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
+
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/source-similarity")
 }
 
 /// Returns an empty directory under the system temporary directory for one test.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
-fn scratch(name: &str) -> PathBuf {
-    let directory =
-        std::env::temp_dir().join(format!("factory-similarity-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).unwrap();
-    directory
+fn scratch(name: &str) -> Scratch {
+    Scratch::new("factory-similarity", name)
 }
 
 /// Returns `text` followed by a code unit that isn't valid Unicode, so it can't become a `String`.
@@ -55,15 +51,9 @@ fn run(directory: &Path, args: &[&OsStr]) -> Output {
 }
 
 /// Runs the check on the fixture trees and returns its output and the report it wrote.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
 fn check(name: &str, extra: &[&str]) -> (Output, Value) {
-    let report = std::env::temp_dir().join(format!(
-        "factory-similarity-report-{}-{name}.json",
-        std::process::id()
-    ));
+    let scratch = scratch(&format!("report-{name}"));
+    let report = scratch.path("report.json");
     let out = Command::new(env!("CARGO_BIN_EXE_source-similarity"))
         .arg("--source")
         .arg(fixtures().join("source"))
@@ -78,7 +68,6 @@ fn check(name: &str, extra: &[&str]) -> (Output, Value) {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or(Value::Null);
-    let _ = fs::remove_file(&report);
     (out, value)
 }
 
@@ -167,7 +156,8 @@ fn run_trees(directory: &Path, extra: &[&str]) -> Output {
 
 #[test]
 fn similarity_lists_skipped_files_and_leaves_out_git() {
-    let directory = scratch("skipped");
+    let scratch = scratch("skipped");
+    let directory = scratch.as_ref();
     for tree in ["source", "references"] {
         fs::create_dir_all(directory.join(tree).join(".git")).unwrap();
         fs::write(directory.join(tree).join("image.bin"), [0xff, 0xfe, 0x00]).unwrap();
@@ -177,7 +167,7 @@ fn similarity_lists_skipped_files_and_leaves_out_git() {
     fs::write(directory.join("source").join("copy.rs"), lines).unwrap();
     fs::write(directory.join("source").join(".git").join("copy.rs"), lines).unwrap();
     fs::write(directory.join("references").join("lib.rs"), lines).unwrap();
-    let out = run_trees(&directory, &[]);
+    let out = run_trees(directory, &[]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -191,52 +181,52 @@ fn similarity_lists_skipped_files_and_leaves_out_git() {
         .unwrap_or_else(|| panic!("{report:#}"));
     assert_eq!(matches.len(), 1, "{report:#}");
     assert_eq!(matches[0]["source"]["file"], "copy.rs", "{report:#}");
-    let _ = fs::remove_dir_all(&directory);
 }
 
 #[test]
 fn similarity_writes_the_report_to_standard_output() {
-    let directory = scratch("stdout");
+    let scratch = scratch("stdout");
+    let directory = scratch.as_ref();
     fs::create_dir_all(directory.join("source")).unwrap();
     fs::create_dir_all(directory.join("references")).unwrap();
-    let out = run_trees(&directory, &[]);
+    let out = run_trees(directory, &[]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["matches"], json!([]), "{report:#}");
     assert_eq!(report["min_lines"], 6, "{report:#}");
     assert!(!directory.join("-").exists());
-    let _ = fs::remove_dir_all(&directory);
 }
 
 #[test]
 fn similarity_fails_on_a_missing_tree() {
-    let directory = scratch("missing");
+    let scratch = scratch("missing");
+    let directory = scratch.as_ref();
     fs::create_dir_all(directory.join("references")).unwrap();
-    let out = run_trees(&directory, &[]);
+    let out = run_trees(directory, &[]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("cannot read"), "{stderr}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
-    let _ = fs::remove_dir_all(&directory);
 }
 
 #[test]
 fn similarity_rejects_zero_min_lines() {
-    let directory = scratch("zero");
+    let scratch = scratch("zero");
+    let directory = scratch.as_ref();
     fs::create_dir_all(directory.join("source")).unwrap();
     fs::create_dir_all(directory.join("references")).unwrap();
-    let out = run_trees(&directory, &["--min-lines", "0"]);
+    let out = run_trees(directory, &["--min-lines", "0"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stderr}");
     assert!(stderr.starts_with("usage: "), "{stderr}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
-    let _ = fs::remove_dir_all(&directory);
 }
 
 #[test]
 fn similarity_rejects_an_argument_that_is_not_unicode() {
-    let directory = scratch("argument");
+    let scratch = scratch("argument");
+    let directory = scratch.as_ref();
     let source = not_utf8("source");
     let args = [
         OsStr::new("--source"),
@@ -246,11 +236,10 @@ fn similarity_rejects_an_argument_that_is_not_unicode() {
         OsStr::new("--report"),
         OsStr::new("-"),
     ];
-    let out = run(&directory, &args);
+    let out = run(directory, &args);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stderr}");
     assert!(stderr.starts_with("usage: "), "{stderr}");
-    let _ = fs::remove_dir_all(&directory);
 }
 
 /// A tree path that isn't Unicode can't appear in the JSON report, so the check fails rather than
@@ -259,7 +248,8 @@ fn similarity_rejects_an_argument_that_is_not_unicode() {
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn similarity_fails_when_the_report_cannot_be_written_as_json() {
-    let directory = scratch("json");
+    let scratch = scratch("json");
+    let directory = scratch.as_ref();
     let inner = directory.join(not_utf8("tree"));
     fs::create_dir_all(inner.join("source")).unwrap();
     fs::create_dir_all(inner.join("references")).unwrap();
@@ -268,5 +258,4 @@ fn similarity_fails_when_the_report_cannot_be_written_as_json() {
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("cannot write the report"), "{stderr}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
-    let _ = fs::remove_dir_all(&directory);
 }

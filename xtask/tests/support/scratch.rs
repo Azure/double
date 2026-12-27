@@ -8,6 +8,7 @@ use std::mem::{self, ManuallyDrop};
 use std::path::{Path, PathBuf};
 use std::process;
 
+#[derive(Debug)]
 pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Scratch {

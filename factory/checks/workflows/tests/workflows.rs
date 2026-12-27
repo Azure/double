@@ -9,6 +9,10 @@ use std::{
     process::{self, Command, Output},
 };
 
+#[path = "../../../../xtask/tests/support/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
+
 const CASES: [&str; 9] = [
     "budget-increase",
     "changed-input",
@@ -145,15 +149,10 @@ fn workflows_check_all_cases() {
 /// Cases whose expectations differ from what the runner does fail by name, and the case that
 /// matches still passes.
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
 fn workflows_check_names_each_failed_case() {
-    let cases = env::temp_dir().join(format!("factory-workflows-cases-{}", process::id()));
-    let _ = fs::remove_dir_all(&cases);
+    let cases = Scratch::new("factory-workflows", "cases");
     for folder in ["files", "workdir"] {
-        copy(&delivery().join(folder), &cases.join(folder));
+        copy(&delivery().join(folder), &cases.path(folder));
     }
     let success: Value =
         serde_json::from_slice(&fs::read(delivery().join("success.json")).unwrap()).unwrap();
@@ -166,10 +165,10 @@ fn workflows_check_names_each_failed_case() {
         ("write-first", &write_first),
         ("no-write", &no_write),
     ] {
-        fs::write(cases.join(format!("{name}.json")), case.to_string()).unwrap();
+        fs::write(cases.path(&format!("{name}.json")), case.to_string()).unwrap();
     }
-    let (out, report) = check(&runner(), &cases);
-    fs::remove_dir_all(&cases).unwrap();
+    let (out, report) = check(&runner(), cases.as_ref());
+    drop(cases);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}\n{report:#}");
     let lines: Vec<&str> = stderr.lines().collect();

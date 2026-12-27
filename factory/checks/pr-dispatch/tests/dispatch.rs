@@ -19,6 +19,10 @@
 mod executable_copy;
 #[path = "../../../runner/tests/shared/harness.rs"]
 mod harness;
+#[expect(dead_code, reason = "these tests let the guard remove its folder")]
+#[path = "../../../../xtask/tests/support/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 
 use std::{
     env,
@@ -108,17 +112,22 @@ fn programs() -> PathBuf {
 }
 
 /// Creates [`programs`] and copies the built dispatcher and this binary, as `gh`, into it. `main`
-/// calls it before any test starts. It fails when the folder already exists rather than remove
-/// files that this run didn't create.
-fn copy_programs() -> io::Result<()> {
-    let dir = programs();
+/// calls it before any test starts. Dropping what it returns removes the folder, also when the
+/// run panics.
+fn copy_programs() -> io::Result<Scratch> {
+    copy_programs_into(programs(), Path::new(env!("CARGO_BIN_EXE_pr-dispatch")))
+}
+
+/// Creates `dir` and copies this binary, as `gh`, and then `dispatcher` into it. It fails when
+/// the folder already exists rather than remove files that this run didn't create. When a copy
+/// fails, the folder is removed again.
+fn copy_programs_into(dir: PathBuf, dispatcher: &Path) -> io::Result<Scratch> {
     fs::create_dir(&dir)?;
-    let exe = |name: &str| dir.join(format!("{name}{}", env::consts::EXE_SUFFIX));
+    let created = Scratch(dir);
+    let exe = |name: &str| created.path(&format!("{name}{}", env::consts::EXE_SUFFIX));
     executable_copy::try_copy_executable(&env::current_exe()?, &exe("gh"))?;
-    executable_copy::try_copy_executable(
-        Path::new(env!("CARGO_BIN_EXE_pr-dispatch")),
-        &exe("pr-dispatch"),
-    )
+    executable_copy::try_copy_executable(dispatcher, &exe("pr-dispatch"))?;
+    Ok(created)
 }
 
 /// The copy of the dispatcher, with [`programs`] as its only `PATH` folder, the test's folder
@@ -258,14 +267,38 @@ fn the_programs_folder_is_never_reused() {
 /// A program that can't be copied is an error that names both paths, which `main` reports. It
 /// doesn't panic.
 fn a_failed_copy_is_an_error_that_names_both_paths() {
-    let dir = fresh_dir("failed-copy");
-    let (from, to) = (dir.join("missing"), dir.join("copy"));
+    let dir = Scratch::new("pr-dispatch", "failed-copy");
+    let (from, to) = (dir.path("missing"), dir.path("copy"));
     let error = executable_copy::try_copy_executable(&from, &to).unwrap_err();
     let message = error.to_string();
     assert!(message.contains(&from.display().to_string()), "{message}");
     assert!(message.contains(&to.display().to_string()), "{message}");
     assert!(!to.exists());
-    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// When the second copy fails, the folder that already holds `gh` is removed again.
+fn a_failed_dispatcher_copy_removes_the_new_programs_folder() {
+    let parent = Scratch::new("pr-dispatch", "failed-dispatcher-copy");
+    let dir = parent.path("programs");
+    let gh = dir.join(format!("gh{}", env::consts::EXE_SUFFIX));
+
+    // With a dispatcher to copy, the same call creates the folder and both copies.
+    let built = Path::new(env!("CARGO_BIN_EXE_pr-dispatch"));
+    let created = copy_programs_into(dir.clone(), built).unwrap();
+    assert!(gh.is_file());
+    drop(created);
+    assert!(!dir.exists());
+
+    // Only the dispatcher differs, so the copy of `gh` succeeds and the second copy fails.
+    let missing = parent.path("no-dispatcher");
+    let error = copy_programs_into(dir.clone(), &missing).unwrap_err();
+    let message = error.to_string();
+    assert!(
+        message.contains(&missing.display().to_string()),
+        "{message}"
+    );
+    assert!(!dir.exists());
+    assert!(parent.as_ref().is_dir());
 }
 
 fn a_queue_that_cant_be_written_stops_with_an_error() {
@@ -365,6 +398,10 @@ const TESTS: &[harness::Test] = &[
         a_failed_copy_is_an_error_that_names_both_paths,
     ),
     (
+        "a_failed_dispatcher_copy_removes_the_new_programs_folder",
+        a_failed_dispatcher_copy_removes_the_new_programs_folder,
+    ),
+    (
         "the_queue_comes_from_the_login_and_the_open_pull_requests_with_only_those_two_reads",
         the_queue_comes_from_the_login_and_the_open_pull_requests_with_only_those_two_reads,
     ),
@@ -419,20 +456,21 @@ fn main() -> ExitCode {
         return gh();
     }
     let args: Vec<String> = env::args().skip(1).collect();
-    if let Err(error) = copy_programs() {
-        println!(
-            "cannot prepare {}: {error}. Remove it if no test run is using it.",
-            programs().display()
-        );
-        return ExitCode::FAILURE;
-    }
-    let code = if args == [ISOLATED_QUEUE_TEST] {
+    let _programs = match copy_programs() {
+        Ok(created) => created,
+        Err(error) => {
+            println!(
+                "cannot prepare {}: {error}. Remove it if no test run is using it.",
+                programs().display()
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    if args == [ISOLATED_QUEUE_TEST] {
         harness::main(&[("queue write", check_unwritable_queue)], &[])
     } else {
         harness::main(TESTS, &args)
-    };
-    let _ = fs::remove_dir_all(programs());
-    code
+    }
 }
 
 /// Whether this process was started under the name `gh`.
