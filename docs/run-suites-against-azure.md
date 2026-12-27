@@ -11,7 +11,7 @@ You need:
 - A Microsoft Entra tenant for tests, never one that holds real people or groups. Every run requires its ID in `--test-tenant`, and creates nothing unless the subscription is in that tenant. The task can't check that the tenant really is for tests.
 - An Azure subscription in that tenant, in which you may create and delete resource groups and what the suite creates in them, which the table in [Run a suite](#run-a-suite) lists. Azure can bill the subscription for what a run uses.
 - For the `key-vault` suite, also the right to create and permanently delete key vaults, to assign roles in the subscription, and to create and permanently delete app registrations and service principals in the subscription's Microsoft Entra tenant.
-- For the `event-hubs` suite, also the right to assign roles in the subscription, and to create and permanently delete app registrations and service principals in the subscription's Microsoft Entra tenant.
+- For the `event-hubs` and `service-bus` suites, also the right to assign roles in the subscription, and to create and permanently delete app registrations and service principals in the subscription's Microsoft Entra tenant.
 - For the `managed-identity` suite, also the right to create and delete virtual machines, virtual networks, and managed identities, to run commands on a virtual machine, to create and permanently delete key vaults, to assign roles in the subscription, and to read service principals in the subscription's Microsoft Entra tenant. The subscription needs a quota of two Dsv4-family vCPUs in East US.
 - For a Graph suite, which is `graph` or `graph/python`, instead the right to create and permanently delete users, groups, app registrations, and service principals in the subscription's Microsoft Entra tenant, and to [grant tenant-wide admin consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent) to an application permission of Microsoft Graph. While such a suite runs, one of its applications can read the tenant's whole directory, also the people and groups that aren't the run's.
 - The [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli).
@@ -65,7 +65,7 @@ Set up the subscription once:
    | `graph/python` | `msgraph-sdk` for Python | The same objects as `graph` |
    | `key-vault` | `Azure.Security.KeyVault.Secrets` for .NET and `azure-keyvault-secrets` for Python | A resource group with one key vault, and an app registration with a service principal |
    | `managed-identity` | `Azure.Identity` and `Azure.Security.KeyVault.Secrets` for .NET, and `azure-identity` for Python | A resource group with one virtual machine, its disk and network, a user-assigned managed identity, and one key vault |
-   | `service-bus` | `Azure.Messaging.ServiceBus` for .NET | A resource group with one Service Bus namespace |
+   | `service-bus` | `Azure.Messaging.ServiceBus` and `Azure.ResourceManager.ServiceBus` for .NET | A resource group with three Service Bus namespaces, and an app registration with a service principal |
    | `storage` | `Azure.Storage.Queues` for .NET | A resource group with one storage account |
    | `storage/blob` | `Azure.Storage.Blobs` for .NET | A resource group with one storage account |
    | `storage/javascript` | `@azure/storage-blob` and `@azure/storage-queue` for Node.js | A resource group with one storage account |
@@ -102,10 +102,11 @@ The report is `target/acceptance-suite/<suite>/azure-report.json`, with a `/` in
 - the region, if the run had a resource group
 - the date from one of Azure's answers before the first case, and the client versions
 - each case's outcome, with the status and error code of each response to the case's own calls (the Python cases of the `managed-identity` suite have only the status)
-- for the `service-bus` suite, instead of the responses, how each messaging call that the case records ended. A failed call has the exception's type, the client's failure reason, or both. A case doesn't record every call, so a send that the report doesn't show may still have been made.
-- for the `event-hubs` suite, instead of the responses, the HTTP status of each Resource Manager response, and how each send, read, and property lookup ended, with the client's failure reason if it gives one
+- for the `event-hubs` and `service-bus` suites, instead of the responses, the HTTP status of each Resource Manager response
+- for the `event-hubs` suite, also how each send, read, and property lookup ended, with the client's failure reason if it gives one
+- for the `service-bus` suite, also how each messaging call that the case records ended. A failed call has the exception's type, the client's failure reason, or both. A case doesn't record every call, so a send that the report doesn't show may still have been made.
 
-It leaves out the requests that wait for the account, the vault, the directory objects, or the `service-bus` namespace, wait for the `event-hubs` application's role, create the queues of the `service-bus` suite, delete a case's event hubs, empty the vault between tests, wait for Azure to purge a secret, or read Azure's clock. For the .NET Key Vault cases, it also leaves out Azure's refusals to set or restore a secret whose name was just purged. For the `event-hubs` suite, it includes the client's own requests that wait for a namespace. It doesn't hold the subscription, the tenant, the name of the account, vault, or namespace, or the key or secret.
+It leaves out the requests that wait for the account, the vault, or the directory objects, wait for the application's role, delete a case's event hubs, empty the vault between tests, wait for Azure to purge a secret, or read Azure's clock. For the .NET Key Vault cases, it also leaves out Azure's refusals to set or restore a secret whose name was just purged. For the `event-hubs` and `service-bus` suites, it includes the client's own requests that wait for a namespace. It doesn't hold the subscription, the tenant, the name of the account, vault, or namespace, or the key or secret.
 
 When a case fails, first find out which side is wrong. Azure's answer can show that the expected answer is wrong, and then Azure Double can have the same error.
 
@@ -141,13 +142,13 @@ For the `event-hubs` suite, the task creates an empty resource group, and an app
 
 For the `managed-identity` suite, the group holds a Linux virtual machine, because only a program inside Azure can reach the endpoint that gives out a managed identity's tokens. The machine has a system-assigned and a user-assigned identity. It has no public IP address, so nothing on the internet can connect to it. The group also holds a key vault, and only the system-assigned identity gets a role on it, `Key Vault Secrets Officer`. The task deletes the vault permanently after it deletes the group. Azure deletes the identities' service principals with the identities.
 
-For the `service-bus` suite, the group holds a Service Bus namespace in the Standard tier instead of a storage account. The test program creates queues in it as the cases need them.
+For the `service-bus` suite, the task creates the same as for the `event-hubs` suite, and the service principal's one role is `Azure Service Bus Data Owner`. The test program creates three Service Bus namespaces in the Standard tier, and queues for the cases that need them.
 
 For a Graph suite, the task creates objects whose names start with `azure-double-acceptance-` and 16 random hexadecimal digits. The two users are disabled, so nobody can sign in as them. The groups have at most one member each, a user or another group of the run. One application gets the Microsoft Graph permission `Directory.Read.All`, and the other gets no permission. The test program can't change the directory. Microsoft Entra ID keeps a deleted object for a time, so the task deletes each object, and then deletes it permanently. It deletes the applications first.
 
 A Graph run signs in only as applications. Some cases of the `graph` suite use a signed-in user's token on Azure Double, and on Azure they use the token of the application that can read the directory. A pass in such a case doesn't show what Azure answers to a signed-in user.
 
-The test program runs in a container, in the .NET SDK, Node.js, or Python image that the suite's Containerfile pins. It gets the account's addresses and key in environment variables, and no other credential. For the `key-vault` suite, it gets the vault's address, the tenant's ID, and the application's ID and secret instead. For the `event-hubs` suite, it gets the subscription's ID, the group's name and region, the name for its namespaces, the tenant's ID, and the application's ID and secret. For a Graph suite, it gets the tenant's ID, the IDs and names of the run's objects, and the two applications' secrets. For the `service-bus` suite, it gets the connection string of the namespace's `RootManageSharedAccessKey` rule. Your Azure CLI sign-in stays outside the container, so the program can use only the temporary account, vault, namespace, resource group, or applications. The task doesn't print or save a key or a secret. The `key-vault` suite has a .NET and a Python program, which run one after the other on the same vault and share one report.
+The test program runs in a container, in the .NET SDK, Node.js, or Python image that the suite's Containerfile pins. It gets the account's addresses and key in environment variables, and no other credential. For the `key-vault` suite, it gets the vault's address, the tenant's ID, and the application's ID and secret instead. For the `event-hubs` and `service-bus` suites, it gets the subscription's ID, the group's name and region, the name for its namespaces, the tenant's ID, and the application's ID and secret. For a Graph suite, it gets the tenant's ID, the IDs and names of the run's objects, and the two applications' secrets. Your Azure CLI sign-in stays outside the container, so the program can use only the temporary account, vault, namespace, resource group, or applications. The task doesn't print or save a key or a secret. The `key-vault` suite has a .NET and a Python program, which run one after the other on the same vault and share one report.
 
 The programs of the `managed-identity` suite run on the virtual machine instead, one after the other, in the same pinned images. The task sends each program's source to the machine through Azure Resource Manager, and the machine downloads Podman, the image, and the packages from the internet. A program gets the tenant's ID, the vault's address, and the IDs of the two identities. It gets no secret, and the machine never gets your Azure CLI sign-in. The cases for App Service need an App Service app, so the run skips them. The .NET SDK on the virtual machine runs with its telemetry turned off.
 
@@ -175,7 +176,7 @@ When you stop the task with Ctrl+C, it can't delete what it created. Delete it y
    az group delete --name "<group>" --subscription "<subscription>"
    ```
 
-4. After an `event-hubs` or `key-vault` run, also delete the application permanently. It has the group's name. In the [Microsoft Entra admin center](https://entra.microsoft.com/), switch to the subscription's tenant, open **App registrations**, and search **All applications** for the group's full name. Delete the application only if `tags` in its **Manifest** has the run's tag. Then delete it permanently on the **Deleted applications** tab. The run may already have deleted the application, so look on that tab also when the search finds nothing. Permanently delete an application that you find this way only if you can see that it has the run's tag. If a tag differs or you can't see it, leave the application alone, and ask an administrator of the tenant about it.
+4. After an `event-hubs`, `key-vault`, or `service-bus` run, also delete the application permanently. It has the group's name. In the [Microsoft Entra admin center](https://entra.microsoft.com/), switch to the subscription's tenant, open **App registrations**, and search **All applications** for the group's full name. Delete the application only if `tags` in its **Manifest** has the run's tag. Then delete it permanently on the **Deleted applications** tab. The run may already have deleted the application, so look on that tab also when the search finds nothing. Permanently delete an application that you find this way only if you can see that it has the run's tag. If a tag differs or you can't see it, leave the application alone, and ask an administrator of the tenant about it.
 
 5. After a `key-vault` or `managed-identity` run, also purge the vault. The task prints its name, `double` and the 16 digits at the end of the group's name. Check the deleted vault's tag:
 
@@ -195,7 +196,7 @@ When you stop the task with Ctrl+C, it can't delete what it created. Delete it y
    2. Delete each object that has the run's tag, applications first, because one of them can read the whole directory. The tag is a value of `tags` in an application's **Manifest**, a group's description, or a user's job title. If an object's tag differs or you can't see it, leave the object alone, and ask an administrator of the tenant about it.
    3. On **Deleted applications**, **Deleted groups**, and **Deleted users**, permanently delete the objects that you just deleted. Leave everything else there alone. The run may already have deleted some of its objects, so also look on these tabs for the start of the names that the task printed. A tab shows only objects that are still soft-deleted, so an object that was already deleted permanently isn't there. Permanently delete an object that you find this way only if its name starts as the task printed and you can see that it has the run's tag. Otherwise, ask an administrator of the tenant about it.
 
-7. After an `event-hubs`, `key-vault`, or Graph run, also delete the applications' service principals permanently. Deleting an application deletes its service principal too, but Microsoft Entra ID keeps the deleted service principal until you delete it permanently with the Azure CLI. First check the tenant of the run's subscription:
+7. After an `event-hubs`, `key-vault`, `service-bus`, or Graph run, also delete the applications' service principals permanently. Deleting an application deletes its service principal too, but Microsoft Entra ID keeps the deleted service principal until you delete it permanently with the Azure CLI. First check the tenant of the run's subscription:
 
    ```bash
    az account show --subscription "<subscription>" --query tenantId --output tsv
@@ -210,7 +211,7 @@ When you stop the task with Ctrl+C, it can't delete what it created. Delete it y
    }
    ```
 
-   List the service principals that are left. Replace `<name>` with the group's name after an `event-hubs` or `key-vault` run, or with the start of the names that the task printed after a Graph run. Include all 16 digits:
+   List the service principals that are left. Replace `<name>` with the group's name after an `event-hubs`, `key-vault`, or `service-bus` run, or with the start of the names that the task printed after a Graph run. Include all 16 digits:
 
    ```bash
    graph --method get --url "https://graph.microsoft.com/v1.0/directory/deletedItems/microsoft.graph.servicePrincipal?\$filter=startswith(displayName,'<name>')&\$select=id,displayName,tags" --query "value[].{name:displayName, id:id, tags:tags}" --output json
@@ -224,7 +225,7 @@ When you stop the task with Ctrl+C, it can't delete what it created. Delete it y
 
    Then list them again. The command prints `[]` when none is left. Azure can take a while to list a deleted service principal, so if the first list was already empty, look again a few minutes later.
 
-The task also exits with status 1 and prints the group's name when it can't delete the group, or can't tell whether it created it. It tags the group with a random value of its own. When creating the group fails, it deletes a group of that name only if the group has that tag. The same is true for an `event-hubs` or `key-vault` run's application and service principal, for a `key-vault` or `managed-identity` run's vault, and for everything a Graph run creates. The tag is in a user's job title and a group's description, because users and groups have no tags.
+The task also exits with status 1 and prints the group's name when it can't delete the group, or can't tell whether it created it. It tags the group with a random value of its own. When creating the group fails, it deletes a group of that name only if the group has that tag. The same is true for an `event-hubs`, `key-vault`, or `service-bus` run's application and service principal, for a `key-vault` or `managed-identity` run's vault, and for everything a Graph run creates. The tag is in a user's job title and a group's description, because users and groups have no tags.
 
 ## Fix common errors
 

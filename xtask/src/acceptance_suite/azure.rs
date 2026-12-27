@@ -169,7 +169,7 @@ pub(super) enum Fixture {
     /// A virtual machine with managed identities, which the programs run on, and a key vault that
     /// one of the identities can use.
     Machine,
-    /// A Service Bus namespace that exists, with its connection string.
+    /// An application that can create Service Bus namespaces in the resource group.
     ServiceBus,
     /// An application that can create Event Hubs namespaces in the resource group.
     EventHubs,
@@ -696,7 +696,7 @@ fn announce(out: &mut impl Write, names: &Names, fixture: Fixture) -> io::Result
     if fixture == Fixture::Vault {
         writeln!(out, "{}", vault_announcement(names))?;
     }
-    if fixture == Fixture::EventHubs {
+    if matches!(fixture, Fixture::EventHubs | Fixture::ServiceBus) {
         writeln!(
             out,
             "The run also creates the application {group} in the subscription's Microsoft Entra \
@@ -765,8 +765,8 @@ fn create(
         Fixture::Directory => directory::prepare(az, names, &mut made.objects),
         Fixture::Machine => machine::create(az, names, &mut made.objects, &mut made.vault),
         Fixture::ServiceBus => {
-            let connection = create_namespace(az, names)?;
-            Ok(vec![("SERVICE_BUS_AZURE_CONNECTION", connection)])
+            let role = "Azure Service Bus Data Owner";
+            group_application::create(az, names, &mut made.objects, role)
         }
         Fixture::EventHubs => {
             let role = "Azure Event Hubs Data Owner";
@@ -818,47 +818,6 @@ fn create_account(
         "tsv",
     ])?;
     Ok((answer, key))
-}
-
-/// Creates a Service Bus namespace, and returns the connection string of the authorization rule
-/// that Azure creates with it. The Standard tier is the one that the suite creates in Azure Double.
-fn create_namespace(
-    az: &mut impl FnMut(&[&str]) -> Result<String, String>,
-    names: &Names,
-) -> Result<String, Box<dyn Error>> {
-    let Names { group, account, .. } = names;
-    az(&[
-        "servicebus",
-        "namespace",
-        "create",
-        "--name",
-        account,
-        "--resource-group",
-        group,
-        "--location",
-        REGION,
-        "--sku",
-        "Standard",
-        "--output",
-        "none",
-    ])?;
-    Ok(az(&[
-        "servicebus",
-        "namespace",
-        "authorization-rule",
-        "keys",
-        "list",
-        "--namespace-name",
-        account,
-        "--resource-group",
-        group,
-        "--name",
-        "RootManageSharedAccessKey",
-        "--query",
-        "primaryConnectionString",
-        "--output",
-        "tsv",
-    ])?)
 }
 
 /// Deletes the group, if the run asked for one, and waits until it is gone. When creating it failed,
