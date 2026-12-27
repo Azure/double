@@ -15,7 +15,7 @@ const LABEL: &str = "org.azure.double.run";
 fn xtask(cargo: &Cargo, args: &[&str]) -> Result<String, String> {
     output(
         cargo
-            .harness()
+            .harness()?
             .args(["xtask", "run"])
             .args(args)
             .args(["--runtime", "podman"]),

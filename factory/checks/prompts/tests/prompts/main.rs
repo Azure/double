@@ -166,6 +166,30 @@ const TESTS: &[harness::Test] = &[
         image::build_the_fake_runs_the_package_build_in_the_build_image,
     ),
     (
+        "a_reused_build_cache_ignores_an_uncommitted_manifest",
+        image::a_reused_build_cache_ignores_an_uncommitted_manifest,
+    ),
+    (
+        "a_pass_with_a_scopes_build_cache_runs_again_from_an_empty_one",
+        image::a_pass_with_a_scopes_build_cache_runs_again_from_an_empty_one,
+    ),
+    (
+        "the_run_from_an_empty_build_cache_decides",
+        image::the_run_from_an_empty_build_cache_decides,
+    ),
+    (
+        "xtask_coverage_exits_with_the_status_from_an_empty_build_cache",
+        image::xtask_coverage_exits_with_the_status_from_an_empty_build_cache,
+    ),
+    (
+        "a_failure_with_a_scopes_build_cache_runs_once",
+        image::a_failure_with_a_scopes_build_cache_runs_once,
+    ),
+    (
+        "a_reused_build_cache_drops_an_excluded_path_dependency",
+        image::a_reused_build_cache_drops_an_excluded_path_dependency,
+    ),
+    (
         "draft_build_check_skips_the_package_build",
         image::draft_build_check_skips_the_package_build,
     ),

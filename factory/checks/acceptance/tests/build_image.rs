@@ -35,9 +35,10 @@ mod scratch;
 use scratch::Scratch;
 
 use engine::{
-    ABSENT, BASH, BREAK, BROKEN, CHECKED, EDIT, ENGINE, FAIL_CREATED, FAIL_RM, LABEL, LABELS,
-    LAYERS, LOG, MOVE, OWNER, PINS, PROVISIONED, REFUSED, REMOTE, SCRIPTS, SERVICE, STAND_IN_IMAGE,
-    STATE, STEP, TOOLCHAIN, commands, committed_pins, options,
+    ABSENT, BASH, BREAK, BROKEN, CHECKED, CLEAN_FAILS, EDIT, ENGINE, FAIL_CREATED, FAIL_RM,
+    IMAGE_ID, IN_USE, LABEL, LABELS, LAYERS, LOG, MOVE, NOT_REMOVED, OWNER, PACKAGES, PINS,
+    PROVISIONED, REFUSED, REMOTE, SCRIPTS, SERVICE, STAND_IN_IMAGE, STATE, STEP, TOOLCHAIN,
+    commands, committed_pins, options,
 };
 
 /// A test's name and body.
@@ -52,6 +53,8 @@ macro_rules! tests {
 
 /// The crate source the configured Cargo settings name.
 const CONFIGURED: &str = "packages.example.test";
+/// The variable that names the reuse scope whose build cache volume the check keeps.
+const SCOPE: &str = "DOUBLE_BUILD_CACHE_SCOPE";
 /// What the stand-in for the image's package manager records.
 const OS_REPOSITORY: &str = "the image's package repository";
 
@@ -97,6 +100,14 @@ fn main() -> ExitCode {
         settings_that_keep_crates_io_are_refused,
         the_crates_step_refuses_settings_that_keep_crates_io,
         a_failed_listing_of_the_committed_files_stops_provisioning,
+        a_scope_keeps_the_build_cache_for_its_next_check,
+        a_reused_build_cache_that_cannot_be_cleaned_fails_the_check,
+        an_empty_scope_keeps_nothing,
+        the_build_cache_follows_the_scope_and_what_compiled_it,
+        a_failed_check_leaves_only_the_scopes_build_cache,
+        a_build_cache_in_use_fails_the_check,
+        a_build_cache_another_owner_labelled_is_refused,
+        a_scope_that_cannot_name_a_volume_is_refused,
     ];
     tests.extend(unix_only());
     let mut failed = Vec::new();
@@ -315,6 +326,11 @@ impl StandIns {
             .env_remove(BREAK)
             .env_remove(FAIL_RM)
             .env_remove(FAIL_CREATED)
+            .env_remove(PACKAGES)
+            .env_remove(IMAGE_ID)
+            .env_remove(CLEAN_FAILS)
+            .env_remove(IN_USE)
+            .env_remove(SCOPE)
             .env_remove("DOUBLE_INPUT_CACHE")
             .env_remove("DOUBLE_CARGO_CONFIG")
             .env_remove(TOOLCHAIN)
@@ -1758,6 +1774,444 @@ fn a_probe_or_cargo_container_left_by_an_engine_error_is_removed(stand_ins: &Sta
             );
         }
         let _ = fs::remove_file(engine.join("record/left"));
+    }
+}
+
+/// Runs the check for the reuse scope `scope` on the stand-in engine whose state `engine` keeps
+/// from one check to the next, with `vars`.
+fn scoped(stand_ins: &StandIns, engine: &Path, scope: &str, vars: &[(&str, &OsStr)]) -> Checked {
+    let mut all = vec![(STATE, engine.as_os_str()), (SCOPE, OsStr::new(scope))];
+    all.extend(vars);
+    stand_ins.check_in(&stand_ins.root, &all)
+}
+
+/// The volume each cargo container of `checked` mounts as its build cache, after asserting that
+/// they all mount the same one.
+fn build_cache(checked: &Checked) -> String {
+    let mut caches: Vec<String> = checked
+        .containers()
+        .into_iter()
+        .flat_map(|args| options(args, "--volume"))
+        .filter_map(|v| v.strip_suffix(":/cargo-target").map(str::to_owned))
+        .collect();
+    caches.dedup();
+    assert_eq!(caches.len(), 1, "{:?}", checked.commands);
+    caches.remove(0)
+}
+
+/// The cargo command each cargo container of `checked` ran, by its first argument.
+fn tasks(checked: &Checked) -> Vec<&str> {
+    let containers = checked.containers();
+    containers
+        .into_iter()
+        .map(|args| {
+            let at = args.iter().position(|arg| arg == "cargo").unwrap();
+            args[at + 1].as_str()
+        })
+        .collect()
+}
+
+/// The provisioning log `checked` named on standard error.
+fn provisioning_log(checked: &Checked) -> String {
+    let path = checked
+        .stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("Provisioning log: "))
+        .unwrap();
+    fs::read_to_string(path).unwrap()
+}
+
+/// The names of the `kind` resources the stand-in engine at `engine` still has.
+fn left(engine: &Path, kind: &str) -> Vec<String> {
+    let mut left: Vec<String> = fs::read_dir(engine.join(kind))
+        .map(|dir| {
+            dir.map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    left.sort();
+    left
+}
+
+/// A check that reuses a volume and can't remove a workspace artifact from it fails before any
+/// command builds, although Cargo read the workspace, and says why.
+fn a_reused_build_cache_that_cannot_be_cleaned_fails_the_check(stand_ins: &StandIns) {
+    let engine = fresh(stand_ins, "unclean-engine");
+    scoped(stand_ins, &engine, "run-1", &[]).reached_the_harness();
+    let second = scoped(
+        stand_ins,
+        &engine,
+        "run-1",
+        &[(CLEAN_FAILS, OsStr::new("1"))],
+    );
+    assert_ne!(second.code, Some(0), "{}", second.stderr);
+    assert_eq!(
+        tasks(&second),
+        ["metadata", "clean"],
+        "{:?}",
+        second.commands
+    );
+    let why = "the reused build cache's local artifacts weren't removed for the worktree";
+    assert!(second.stderr.contains(why), "{}", second.stderr);
+    assert!(second.stderr.contains(NOT_REMOVED), "{}", second.stderr);
+    assert!(
+        !second.stderr.contains("Build cache volume: removed"),
+        "{}",
+        second.stderr
+    );
+}
+
+/// With `DOUBLE_BUILD_CACHE_SCOPE`, the first check creates the build cache volume under the
+/// scope's name and label and leaves it when it returns, and the next check of the scope mounts
+/// the same volume without creating one. Both checks provision an image of their own and remove
+/// it, with its containers, as a check without a scope does, and both say on standard error and
+/// in the provisioning log which volume they used and whether they created it. The log also lists
+/// the installed packages that the volume's name stands for. A scope whose own name starts with
+/// `scope-` is named whole.
+fn a_scope_keeps_the_build_cache_for_its_next_check(stand_ins: &StandIns) {
+    let engine = fresh(stand_ins, "kept-engine");
+    let first = scoped(stand_ins, &engine, "run-1", &[]);
+    first.reached_the_harness();
+    let creates = first.starting(&["volume", "create"]);
+    assert_eq!(creates.len(), 1, "{:?}", first.commands);
+    let volume = creates[0].last().unwrap().clone();
+    assert!(volume.starts_with("double-scope-run-1-target-"), "{volume}");
+    assert_eq!(
+        options(creates[0], "--label"),
+        [format!("{LABEL}=scope-run-1")]
+    );
+    assert_eq!(build_cache(&first), volume);
+    assert!(
+        first.starting(&["volume", "rm"]).is_empty(),
+        "{:?}",
+        first.commands
+    );
+    assert_eq!(left(&engine, "volume").len(), 1, "{}", first.stderr);
+    let said = format!("Build cache volume: {volume}, created for the reuse scope run-1");
+    assert!(first.stderr.contains(&said), "{}", first.stderr);
+    let log = provisioning_log(&first);
+    assert!(log.contains(&said), "{log}");
+    assert!(log.contains("stand-in-package-1"), "{log}");
+
+    let second = scoped(stand_ins, &engine, "run-1", &[]);
+    second.reached_the_harness();
+    assert!(
+        second.starting(&["volume", "create"]).is_empty(),
+        "{:?}",
+        second.commands
+    );
+    assert_eq!(build_cache(&second), volume);
+    let said = format!("Build cache volume: {volume}, reused for the reuse scope run-1");
+    assert!(second.stderr.contains(&said), "{}", second.stderr);
+    let log = provisioning_log(&second);
+    assert!(log.contains(&said), "{log}");
+    // Only the check that reuses the volume removes the local crates' artifacts from it, in its
+    // first two cargo containers, in the worktree its commands build, with no network, before
+    // any other cargo command. It runs no command in the image's clone, so it cleans nothing
+    // there. It names each crate to clean, this workspace's own among them.
+    assert!(!tasks(&first).contains(&"clean"), "{:?}", first.commands);
+    let ran = tasks(&second);
+    assert_eq!(ran[..2], ["metadata", "clean"], "{:?}", second.commands);
+    assert!(
+        ran.len() > 2 && !ran[2..].contains(&"clean"),
+        "{:?}",
+        second.commands
+    );
+    let args = second.containers()[1].clone();
+    let named = options(&args, "--package");
+    assert!(named.contains(&"xtask".to_owned()), "{named:?}");
+    assert!(!named.contains(&"serde_json".to_owned()), "{named:?}");
+    assert_ne!(options(&args, "--workdir"), ["/build"]);
+    assert_eq!(options(&args, "--network"), ["none"]);
+    assert!(
+        options(&args, "--volume").contains(&format!("{volume}:/cargo-target")),
+        "{args:?}"
+    );
+    let removed = "Build cache volume: removed the local crates' artifacts for the worktree";
+    assert!(second.stderr.contains(removed), "{}", second.stderr);
+    assert!(log.contains(removed), "{log}");
+    assert!(!first.stderr.contains(removed), "{}", first.stderr);
+    for checked in [&first, &second] {
+        assert_eq!(checked.starting(&["commit"]).len(), 1);
+        assert_eq!(checked.starting(&["image", "rm"]).len(), 1);
+        for var in ["CARGO_INCREMENTAL=0", "CARGO_TARGET_DIR=/cargo-target"] {
+            for args in checked.containers() {
+                assert!(options(args, "--env").contains(&var.to_owned()), "{args:?}");
+            }
+        }
+    }
+    assert!(labelled_run_resources(&first) >= 4, "{:?}", first.commands);
+    assert!(left(&engine, "container").is_empty() && left(&engine, "image").is_empty());
+    assert_eq!(left(&engine, "volume").len(), 1, "{}", second.stderr);
+
+    let prefixed = scoped(stand_ins, &engine, "scope-1", &[]);
+    prefixed.reached_the_harness();
+    assert!(
+        prefixed
+            .stderr
+            .contains(", created for the reuse scope scope-1, "),
+        "{}",
+        prefixed.stderr
+    );
+}
+
+/// An empty `DOUBLE_BUILD_CACHE_SCOPE` is no scope: the check creates a build cache volume under
+/// its own run's label, removes it when it returns, and names no kept volume.
+fn an_empty_scope_keeps_nothing(stand_ins: &StandIns) {
+    let engine = fresh(stand_ins, "empty-scope-engine");
+    let checked = scoped(stand_ins, &engine, "", &[]);
+    checked.reached_the_harness();
+    assert!(
+        !checked.stderr.contains("Build cache volume:"),
+        "{}",
+        checked.stderr
+    );
+    assert!(
+        build_cache(&checked).starts_with("double-"),
+        "{:?}",
+        checked.commands
+    );
+    assert!(
+        !build_cache(&checked).contains("scope"),
+        "{:?}",
+        checked.commands
+    );
+    assert!(left(&engine, "volume").is_empty(), "{:?}", checked.commands);
+}
+
+/// How many containers and images `checked` created, after asserting that each carries the label
+/// with the run ID the check printed and that no volume does.
+fn labelled_run_resources(checked: &Checked) -> usize {
+    let id = checked
+        .stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("Build image run ID: "))
+        .unwrap();
+    let label = format!("{LABEL}={id}");
+    let creating: Vec<_> = checked
+        .commands
+        .iter()
+        .filter(|args| args[0] == "run" || args[0] == "commit")
+        .collect();
+    for args in &creating {
+        let mut labels = options(args, "--label");
+        let changes = options(args, "--change");
+        labels.extend(
+            changes
+                .iter()
+                .filter_map(|c| c.strip_prefix("LABEL ").map(str::to_owned)),
+        );
+        assert_eq!(labels, std::slice::from_ref(&label), "{args:?}");
+    }
+    for args in checked.starting(&["volume", "create"]) {
+        assert_ne!(
+            options(args, "--label"),
+            std::slice::from_ref(&label),
+            "{args:?}"
+        );
+    }
+    creating.len()
+}
+
+/// Another scope, another set of installed packages, another package source, another toolchain
+/// image, and another worktree each get a build cache volume of their own, under their own scope's
+/// label, and leave the first scope's volume in place and unmounted. A check of the first scope
+/// then mounts its own volume again.
+fn the_build_cache_follows_the_scope_and_what_compiled_it(stand_ins: &StandIns) {
+    let engine = fresh(stand_ins, "scoped-engine");
+    let volume = |scope: &str, vars: &[(&str, &OsStr)]| {
+        let checked = scoped(stand_ins, &engine, scope, vars);
+        checked.reached_the_harness();
+        for args in checked.starting(&["volume", "create"]) {
+            assert_eq!(options(args, "--label"), [format!("{LABEL}=scope-{scope}")]);
+        }
+        assert!(
+            checked.starting(&["volume", "rm"]).is_empty(),
+            "{:?}",
+            checked.commands
+        );
+        build_cache(&checked)
+    };
+    let first = volume("run-1", &[]);
+    let other_scope = volume("run-2", &[]);
+    assert!(
+        other_scope.starts_with("double-scope-run-2-target-"),
+        "{other_scope}"
+    );
+    let other_packages = volume("run-1", &[(PACKAGES, OsStr::new("stand-in-package-2"))]);
+    let other = stand_ins.dir.0.join("other-source.toml");
+    fs::write(
+        &other,
+        "[source.crates-io]\nreplace-with = \"other\"\n\n[source.other]\n\
+         registry = \"sparse+https://other.example.test/index/\"\n",
+    )
+    .unwrap();
+    let other_source = volume("run-1", &[("DOUBLE_CARGO_CONFIG", other.as_os_str())]);
+    let other_image = volume(
+        "run-1",
+        &[(IMAGE_ID, OsStr::new("sha256:another-stand-in"))],
+    );
+    // A second worktree of the same commit, at another path.
+    let elsewhere = stand_ins.dir.0.join("other-worktree");
+    let worktree = |args: &[&str]| {
+        let done = Command::new("git")
+            .current_dir(&stand_ins.root)
+            .arg("worktree")
+            .args(args)
+            .arg(&elsewhere)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+    };
+    worktree(&["add", "--detach"]);
+    let all = vec![(STATE, engine.as_os_str()), (SCOPE, OsStr::new("run-1"))];
+    let checked = stand_ins.check_in(&elsewhere, &all);
+    let reached = checked.code == Some(2) && checked.stderr.contains(REFUSED);
+    let other_worktree = reached.then(|| build_cache(&checked));
+    worktree(&["remove", "--force"]);
+    assert!(reached, "{}", checked.stderr);
+    let other_worktree = other_worktree.unwrap();
+    let mut all = vec![
+        first.clone(),
+        other_scope,
+        other_packages.clone(),
+        other_source.clone(),
+        other_image.clone(),
+        other_worktree.clone(),
+    ];
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 6, "{all:?}");
+    for kept in [
+        &other_packages,
+        &other_source,
+        &other_image,
+        &other_worktree,
+    ] {
+        assert!(kept.starts_with("double-scope-run-1-target-"), "{kept}");
+    }
+    assert_eq!(left(&engine, "volume").len(), 6);
+    assert_eq!(volume("run-1", &[]), first);
+    assert_eq!(left(&engine, "volume").len(), 6);
+}
+
+/// A check with a scope that fails keeps nothing but the scope's build cache. One that fails
+/// while it provisions, here on a write to its log, creates no build cache and leaves no
+/// resource. One whose cargo container the engine created and then failed removes that
+/// container and its image, and leaves the build cache.
+fn a_failed_check_leaves_only_the_scopes_build_cache(stand_ins: &StandIns) {
+    let engine = fresh(stand_ins, "failed-engine");
+    let kept = fresh(stand_ins, "failed-log");
+    let settings = stand_ins.settings();
+    let target = format!("run\t{}", kept.display());
+    let mut command = Command::new(env!("CARGO_BIN_EXE_acceptance"));
+    command.env(ENGINE, "remote").env(SERVICE, "");
+    let vars = [
+        (TOOLCHAIN, OsStr::new(STAND_IN_IMAGE)),
+        ("DOUBLE_CARGO_CONFIG", settings.as_os_str()),
+        (STATE, engine.as_os_str()),
+        (SCOPE, OsStr::new("run-1")),
+        (BREAK, OsStr::new(&target)),
+    ];
+    let report = kept.join("report.json");
+    let checked = stand_ins.run_suite(command, &vars, &stand_ins.suite, report.as_os_str());
+    assert!(
+        checked.stderr.contains("the provisioning log") && checked.containers().is_empty(),
+        "{}",
+        checked.stderr
+    );
+    for kind in ["container", "image", "volume"] {
+        assert!(left(&engine, kind).is_empty(), "{kind}: {}", checked.stderr);
+    }
+    let checked = scoped(
+        stand_ins,
+        &engine,
+        "run-1",
+        &[(FAIL_CREATED, OsStr::new("cargo"))],
+    );
+    assert_ne!(checked.code, Some(0), "{}", checked.stderr);
+    let volume = checked.starting(&["volume", "create"])[0]
+        .last()
+        .unwrap()
+        .clone();
+    assert!(left(&engine, "container").is_empty() && left(&engine, "image").is_empty());
+    assert_eq!(left(&engine, "volume").len(), 1, "{}", checked.stderr);
+    assert!(
+        checked.starting(&["volume", "rm"]).is_empty(),
+        "{:?}",
+        checked.commands
+    );
+    assert!(volume.starts_with("double-scope-run-1-target-"), "{volume}");
+}
+
+/// When a running container already mounts the scope's build cache, as another check of the
+/// scope's cargo container does, the check fails before it runs a cargo command, names the
+/// container, and leaves the volume.
+fn a_build_cache_in_use_fails_the_check(stand_ins: &StandIns) {
+    let engine = fresh(stand_ins, "busy-engine");
+    let first = scoped(stand_ins, &engine, "run-1", &[]);
+    first.reached_the_harness();
+    let volume = build_cache(&first);
+    let busy = "double-another-check-acceptance-cargo-0";
+    let checked = scoped(stand_ins, &engine, "run-1", &[(IN_USE, OsStr::new(busy))]);
+    assert_eq!(checked.code, Some(2), "{}", checked.stderr);
+    let listed = checked.starting(&["ps"]);
+    assert_eq!(listed.len(), 1, "{:?}", checked.commands);
+    assert_eq!(options(listed[0], "--filter"), [format!("volume={volume}")]);
+    assert!(
+        checked.stderr.contains(busy) && checked.stderr.contains("is in use"),
+        "{}",
+        checked.stderr
+    );
+    assert!(checked.containers().is_empty(), "{:?}", checked.commands);
+    assert!(
+        checked.starting(&["volume", "rm"]).is_empty(),
+        "{:?}",
+        checked.commands
+    );
+    assert_eq!(left(&engine, "volume").len(), 1);
+    assert!(left(&engine, "container").is_empty() && left(&engine, "image").is_empty());
+}
+
+/// A volume under the scope's name whose label names another owner is neither mounted nor
+/// removed: the check fails on the label before it runs a cargo command.
+fn a_build_cache_another_owner_labelled_is_refused(stand_ins: &StandIns) {
+    let engine = fresh(stand_ins, "foreign-engine");
+    scoped(stand_ins, &engine, "run-1", &[]).reached_the_harness();
+    let volume = engine.join("volume").join(&left(&engine, "volume")[0]);
+    fs::write(&volume, "scope-run-2").unwrap();
+    let checked = scoped(stand_ins, &engine, "run-1", &[]);
+    assert_eq!(checked.code, Some(2), "{}", checked.stderr);
+    assert!(
+        checked.stderr.contains("ownership label mismatch"),
+        "{}",
+        checked.stderr
+    );
+    assert!(checked.containers().is_empty(), "{:?}", checked.commands);
+    assert!(
+        checked.starting(&["volume", "rm"]).is_empty(),
+        "{:?}",
+        checked.commands
+    );
+    assert_eq!(fs::read_to_string(&volume).unwrap(), "scope-run-2");
+}
+
+/// A scope that can't be part of a volume's name is refused before any engine command.
+fn a_scope_that_cannot_name_a_volume_is_refused(stand_ins: &StandIns) {
+    let engine = fresh(stand_ins, "unnamed-engine");
+    for scope in [
+        "Run 1",
+        "-run",
+        "a-scope-name-longer-than-thirty-two-characters",
+    ] {
+        let checked = scoped(stand_ins, &engine, scope, &[]);
+        assert_eq!(checked.code, Some(2), "{scope}: {}", checked.stderr);
+        assert!(
+            checked.stderr.contains(SCOPE) && checked.stderr.contains("lowercase"),
+            "{scope}: {}",
+            checked.stderr
+        );
+        assert!(checked.commands.is_empty(), "{:?}", checked.commands);
     }
 }
 
