@@ -730,6 +730,10 @@ const TESTS: &[harness::Test] = &[
         adapter::acceptance_runs_on_the_evaluated_package,
     ),
     (
+        "the_provisioning_log_outlives_the_command",
+        adapter::the_provisioning_log_outlives_the_command,
+    ),
+    (
         "rejected_acceptance_keeps_its_exit_status",
         adapter::rejected_acceptance_keeps_its_exit_status,
     ),
@@ -784,6 +788,10 @@ const TESTS: &[harness::Test] = &[
     (
         "client_tests_refuse_a_selection_link_that_leads_nowhere",
         client_run::client_tests_refuse_a_selection_link_that_leads_nowhere,
+    ),
+    (
+        "client_tests_keep_the_provisioning_log",
+        client_run::client_tests_keep_the_provisioning_log,
     ),
     (
         "client_tests_read_only_their_own_scratch_report",

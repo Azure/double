@@ -5,7 +5,9 @@
 //!   `product` to `--image`, writes it to `--report`, prints it, records the report path in
 //!   `<suite>.report-path` and its arguments in `<suite>.args`, and exits with N. With
 //!   `"raw": TEXT` it writes TEXT as the report instead, with `"write": false` it writes no
-//!   report, and with `"abort": true` it aborts instead of exiting. Given
+//!   report, and with `"abort": true` it aborts instead of exiting. When the test wrote
+//!   `<suite>.provision-log`, it keeps that text beside the report as the build image's
+//!   provisioning log and names it in the report's `provision_log`, as the check does. Given
 //!   `--replay PLAN`, it answers with `<suite>.replay.json` if the test wrote one, or else the
 //!   replay fixture, with `product` set to `--image`, keeps the plan in `<suite>.plan.json` and its
 //!   arguments in `<suite>.replay-args`, and exits with 0.
@@ -229,6 +231,11 @@ pub(crate) fn acceptance() -> ExitCode {
     };
     let mut report = script["report"].clone();
     report["product"] = json!(image);
+    if let Ok(text) = fs::read_to_string(format!("{suite}.provision-log")) {
+        let log = Path::new(&report_path).with_file_name("provision-stand-in.log");
+        fs::write(&log, text).unwrap();
+        report["provision_log"] = json!(log);
+    }
     if let Some(raw) = script["raw"].as_str() {
         fs::write(report_path, raw).unwrap();
     } else if script["write"] != false {

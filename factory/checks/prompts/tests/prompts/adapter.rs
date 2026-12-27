@@ -57,6 +57,55 @@ pub(crate) fn acceptance_runs_on_the_evaluated_package() {
     assert!(ran.stderr.contains("Run ID: stand-in"), "{}", ran.stderr);
 }
 
+/// The build image's provisioning log, which the acceptance check keeps beside its report,
+/// outlives the folder the command hands the check for that report: after `--run-acceptance`
+/// and `--replay-demonstrations` return, the log their report names in `provision_log` is still
+/// there, with what the check wrote.
+pub(crate) fn the_provisioning_log_outlives_the_command() {
+    let tree = Tree::new("adapter-provision-log");
+    let suite = script_acceptance(&tree, 0, &fixture("run-acceptance"));
+    let written = "$ provision.sh system\nreached the configured repository\n";
+    fs::write(suite.with_extension("toml.provision-log"), written).unwrap();
+    let temp = tree.root.join("temp");
+    fs::create_dir_all(&temp).unwrap();
+    let temp_text = temp.to_str().unwrap();
+    let vars = [
+        ("TMPDIR", temp_text),
+        ("TMP", temp_text),
+        ("TEMP", temp_text),
+    ];
+    let evaluation = tree.write("evaluation", &fixture("check-and-repair"));
+    let docs = tree.write("docs", &fixture("write-service-docs"));
+    let accepted = tree.write("acceptance", &fixture("run-acceptance"));
+    let (evaluation, docs, accepted) = (
+        evaluation.to_str().unwrap(),
+        docs.to_str().unwrap(),
+        accepted.to_str().unwrap(),
+    );
+    for args in [
+        vec!["--run-acceptance", "--evaluation", evaluation],
+        vec![
+            "--replay-demonstrations",
+            "--docs",
+            docs,
+            "--evaluation",
+            evaluation,
+            "--acceptance",
+            accepted,
+        ],
+    ] {
+        let ran = tree.prompts_env(&args, &vars);
+        assert_eq!(ran.code, Some(0), "{}: {}", args[0], ran.stderr);
+        let report: Value = serde_json::from_str(&ran.stdout).unwrap();
+        let log = report["provision_log"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{}: no provision_log in {report}", args[0]));
+        let kept = fs::read_to_string(log)
+            .unwrap_or_else(|error| panic!("{}: {log} is gone: {error}", args[0]));
+        assert_eq!(kept, written, "{}", args[0]);
+    }
+}
+
 /// A rejection reaches the runner as a failed command with the report as its output.
 pub(crate) fn rejected_acceptance_keeps_its_exit_status() {
     let tree = Tree::new("adapter-reject");

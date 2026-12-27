@@ -412,6 +412,39 @@ pub(crate) fn client_tests_refuse_a_selection_link_that_leads_nowhere() {
     );
 }
 
+/// The build image's provisioning log, which the acceptance check keeps beside its report,
+/// outlives the folder the client tests hand the check for that report: the log the printed and
+/// the kept report name in `provision_log` is still there after the command returns.
+pub(crate) fn client_tests_keep_the_provisioning_log() {
+    let tree = Tree::new("client-run-provision-log");
+    script_acceptance(&tree, 0, &report(true));
+    let written = "$ provision.sh system\nreached the configured repository\n";
+    fs::write(
+        tree.work().join(SUITE).with_extension("toml.provision-log"),
+        written,
+    )
+    .unwrap();
+    let temp = tree.root.join("temp");
+    fs::create_dir_all(&temp).unwrap();
+    let temp_text = temp.to_str().unwrap();
+    let vars = [
+        ("TMPDIR", temp_text),
+        ("TMP", temp_text),
+        ("TEMP", temp_text),
+    ];
+    let ran = run_in(&tree, &returned("select-package"), &controls(), &vars);
+    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    let printed: Value = serde_json::from_str(&ran.stdout).unwrap();
+    let kept = fs::read_to_string(tree.root.join("state").join(REPORT)).unwrap();
+    let kept: Value = serde_json::from_str(&kept).unwrap();
+    assert_eq!(kept["provision_log"], printed["provision_log"]);
+    let log = printed["provision_log"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no provision_log in {printed}"));
+    let now = fs::read_to_string(log).unwrap_or_else(|error| panic!("{log} is gone: {error}"));
+    assert_eq!(now, written);
+}
+
 /// Runs the client tests in run `oi` with an acceptance check that fails and with one that
 /// passes, and asserts each is refused with a message that `says` why and leaves every report in
 /// `reports` as it was.
