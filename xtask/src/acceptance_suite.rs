@@ -147,6 +147,17 @@ const SUITES: &[Suite] = &[
         }),
     },
     Suite {
+        name: "event-hubs/python",
+        product: "event-hubs/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/event-hubs-python-client",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
+    },
+    Suite {
         name: "key-vault",
         product: "key-vault/Product.Containerfile",
         clients: &[client("localhost/key-vault-client", "Client.Containerfile")],
@@ -213,6 +224,17 @@ const SUITES: &[Suite] = &[
             fixture: azure::Fixture::ServiceBus,
             skips: Some(&SERVICE_BUS_SKIPS),
         }),
+    },
+    Suite {
+        name: "service-bus/python",
+        product: "service-bus/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/service-bus-python-client",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
     },
     Suite {
         name: "storage",

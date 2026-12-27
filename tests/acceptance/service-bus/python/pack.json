@@ -1,0 +1,88 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "python-send-and-settle",
+        "kind": "state-transition",
+        "initial_state": "A queue holds no messages.",
+        "action": "Send two messages with ServiceBusSender.send_messages. Receive the first, abandon it, receive it again, and complete it. Receive the second and dead-letter it with a reason. Then receive from the dead-letter queue.",
+        "expected_result": "The abandoned message comes back with a delivery count of 1. Every settlement returns without an error. The queue is then empty, and the dead-letter queue holds only the second message, with the reason.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/azure-servicebus_7.15.0/sdk/servicebus/azure-servicebus/azure/servicebus/_servicebus_receiver.py",
+          "license": "MIT",
+          "version": "7.15.0"
+        },
+        "comparison_rules": "Compare the bodies, the delivery count, and the dead-letter reason exactly.",
+        "api_version": "2026-01-01",
+        "conditions": "Use trusted HTTPS and AMQP over TLS on port 5671, no faults, and a Standard namespace with a synthetic tenant. Retries are off.",
+        "client": {
+          "name": "azure-servicebus",
+          "version": "7.15.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-topic-subscription",
+        "kind": "positive",
+        "initial_state": "A topic has one subscription with the default rule.",
+        "action": "Send a message to the topic with the sender of get_topic_sender, then receive and complete it with the receiver of get_subscription_receiver.",
+        "expected_result": "The subscription receives the message once.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/azure-servicebus_7.15.0/sdk/servicebus/azure-servicebus/azure/servicebus/_servicebus_client.py",
+          "license": "MIT",
+          "version": "7.15.0"
+        },
+        "comparison_rules": "Compare the body exactly.",
+        "api_version": "2026-01-01",
+        "conditions": "Use trusted HTTPS and AMQP over TLS on port 5671, no faults, and a Standard namespace with a synthetic tenant. Retries are off.",
+        "client": {
+          "name": "azure-servicebus",
+          "version": "7.15.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-wrong-key-refused",
+        "kind": "negative",
+        "initial_state": "A queue exists. The connection string has a generated key that the namespace does not have.",
+        "action": "Send one message with ServiceBusSender.send_messages.",
+        "expected_result": "The client raises ServiceBusAuthenticationError, and the message is not sent.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/azure-servicebus_7.15.0/sdk/servicebus/azure-servicebus/azure/servicebus/_servicebus_sender.py",
+          "license": "MIT",
+          "version": "7.15.0"
+        },
+        "comparison_rules": "Compare the exception type.",
+        "api_version": "2026-01-01",
+        "conditions": "Use trusted HTTPS and AMQP over TLS on port 5671, no faults, and a Standard namespace with a synthetic tenant. Retries are off.",
+        "client": {
+          "name": "azure-servicebus",
+          "version": "7.15.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-missing-queue-refused",
+        "kind": "negative",
+        "initial_state": "The namespace has no queue named absent. The connection string has the namespace's key.",
+        "action": "Send one message to absent with ServiceBusSender.send_messages.",
+        "expected_result": "The client raises ServiceBusAuthenticationError, because the namespace refuses the client's token for a queue that does not exist.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/azure-servicebus_7.15.0/sdk/servicebus/azure-servicebus/azure/servicebus/_servicebus_sender.py",
+          "license": "MIT",
+          "version": "7.15.0"
+        },
+        "comparison_rules": "Compare the exception type.",
+        "api_version": "2026-01-01",
+        "conditions": "Use trusted HTTPS and AMQP over TLS on port 5671, no faults, and a Standard namespace with a synthetic tenant. Retries are off.",
+        "client": {
+          "name": "azure-servicebus",
+          "version": "7.15.0"
+        }
+      }
+    }
+  ]
+}

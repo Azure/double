@@ -104,8 +104,9 @@ impl StreamHandler for Listener {
     fn serve(&self, connection: Connection) -> Serving {
         let handler = messaging::Session::new(Arc::clone(&self.hubs));
         // Azure.Messaging.EventHubs 5.12.2 opens its connection with MSSBCBS and no credentials,
-        // and then puts a shared access signature on the $cbs node.
-        let settings = Settings::new(NAME, &["MSSBCBS"])
+        // and azure-eventhub 5.15.1 for Python opens it with ANONYMOUS. Both then put a shared
+        // access signature on the $cbs node.
+        let settings = Settings::new(NAME, &["MSSBCBS", "ANONYMOUS"])
             .with_max_message_size(MAX_MESSAGE_SIZE)
             .with_recheck(RECHECK);
         let stream = connection.stream;

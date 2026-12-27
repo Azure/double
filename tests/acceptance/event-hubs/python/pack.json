@@ -1,0 +1,130 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "python-send-and-read",
+        "kind": "positive",
+        "initial_state": "An event hub with one partition holds no events.",
+        "action": "Send a batch of two events and a batch of one to partition 0 with EventHubProducerClient.send_batch, then read the partition from its start with EventHubConsumerClient.receive.",
+        "expected_result": "The consumer reads the three events in the order they were sent, with the sequence numbers 0, 1, and 2, and reports no error.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/azure-eventhub_5.15.1/sdk/eventhub/azure-eventhub/azure/eventhub/_consumer_client.py",
+          "license": "MIT",
+          "version": "5.15.1"
+        },
+        "comparison_rules": "Compare the bodies, their order, and the sequence numbers exactly.",
+        "api_version": "2026-01-01",
+        "conditions": "Use trusted HTTPS and AMQP over TLS on port 5671, no faults, and a Standard namespace with a synthetic tenant. Retries are off.",
+        "client": {
+          "name": "azure-eventhub",
+          "version": "5.15.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-event-over-receiver-limit",
+        "kind": "positive",
+        "initial_state": "An event hub with one partition holds three events, with bodies of 10, 5,000, and 20 bytes.",
+        "action": "Read partition 0 from its start with EventHubConsumerClient.receive. The client's own AMQP receiver is created with a max_message_size of 1,000 bytes, because no public option sets it.",
+        "expected_result": "The receiver's link states the limit of 1,000 bytes. The consumer reads the three events in order, with the sequence numbers 0, 1, and 2, and reports no error. Azure answered the same in a run on 2026-12-27, which https://github.com/Azure/double/pull/990 describes.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/azure-eventhub_5.15.1/sdk/eventhub/azure-eventhub/azure/eventhub/_pyamqp/client.py",
+          "license": "MIT",
+          "version": "5.15.1"
+        },
+        "comparison_rules": "Compare the limit, the bodies, their order, and the sequence numbers exactly.",
+        "api_version": "2026-01-01",
+        "conditions": "Use trusted HTTPS and AMQP over TLS on port 5671, no faults, and a Standard namespace with a synthetic tenant. Retries are off.",
+        "client": {
+          "name": "azure-eventhub",
+          "version": "5.15.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-wrong-key-refused",
+        "kind": "negative",
+        "initial_state": "An event hub exists. The connection string has a generated key that the namespace does not have.",
+        "action": "Send one event with EventHubProducerClient.send_batch.",
+        "expected_result": "The client raises AuthenticationError with the text 'CBS Token authentication failed', and the event is not sent.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/azure-eventhub_5.15.1/sdk/eventhub/azure-eventhub/azure/eventhub/_producer_client.py",
+          "license": "MIT",
+          "version": "5.15.1"
+        },
+        "comparison_rules": "Compare the exception type, and that the message contains the text. The status code in the message is not compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Use trusted HTTPS and AMQP over TLS on port 5671, no faults, and a Standard namespace with a synthetic tenant. Retries are off.",
+        "client": {
+          "name": "azure-eventhub",
+          "version": "5.15.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-missing-event-hub-refused",
+        "kind": "negative",
+        "initial_state": "The namespace has no event hub named absent. The connection string has the namespace's key.",
+        "action": "Send one event to absent with EventHubProducerClient.send_batch.",
+        "expected_result": "The client raises AuthenticationError with the text 'CBS Token authentication failed', and the event is not sent. The namespace refuses the client's token for an event hub that does not exist.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/azure-eventhub_5.15.1/sdk/eventhub/azure-eventhub/azure/eventhub/_producer_client.py",
+          "license": "MIT",
+          "version": "5.15.1"
+        },
+        "comparison_rules": "Compare the exception type, and that the message contains the text. The status code in the message is not compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Use trusted HTTPS and AMQP over TLS on port 5671, no faults, and a Standard namespace with a synthetic tenant. Retries are off.",
+        "client": {
+          "name": "azure-eventhub",
+          "version": "5.15.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-refused-event-reported",
+        "kind": "negative",
+        "initial_state": "The event hub strict has one partition and no events.",
+        "action": "Send an event with the message annotation x-custom, which Azure Double doesn't serve, and then an event without it, with EventHubProducerClient.send_batch.",
+        "expected_result": "The first send raises EventDataSendError, and its message names the annotation. The second send succeeds, and the partition holds only its event.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/azure-eventhub_5.15.1/sdk/eventhub/azure-eventhub/azure/eventhub/_pyamqp/client.py",
+          "license": "MIT",
+          "version": "5.15.1"
+        },
+        "comparison_rules": "Compare the exception type, that the message contains the text, and the partition's last sequence number.",
+        "api_version": "2026-01-01",
+        "conditions": "Use trusted HTTPS and AMQP over TLS on port 5671, no faults, and a Standard namespace with a synthetic tenant. Retries are off.",
+        "client": {
+          "name": "azure-eventhub",
+          "version": "5.15.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-connection-error-reported",
+        "kind": "negative",
+        "initial_state": "The event hub closed has one partition, and the client has sent it an event.",
+        "action": "Open the client's AMQP connection a second time through the client's own connection object, because no public method makes a service close the connection with an error. Then send another event with EventHubProducerClient.send_batch.",
+        "expected_result": "The send raises ConnectError, and its message contains 'The connection is already open.', which is the description of the error that closed the connection.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/azure-eventhub_5.15.1/sdk/eventhub/azure-eventhub/azure/eventhub/_pyamqp/_connection.py",
+          "license": "MIT",
+          "version": "5.15.1"
+        },
+        "comparison_rules": "Compare the exception type, and that the message contains the text.",
+        "api_version": "2026-01-01",
+        "conditions": "Use trusted HTTPS and AMQP over TLS on port 5671, no faults, and a Standard namespace with a synthetic tenant. Retries are off.",
+        "client": {
+          "name": "azure-eventhub",
+          "version": "5.15.1"
+        }
+      }
+    }
+  ]
+}

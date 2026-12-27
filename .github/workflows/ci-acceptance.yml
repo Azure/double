@@ -20,10 +20,12 @@ jobs:
         entry:
           - { suite: arm }
           - { suite: event-hubs }
+          - { suite: event-hubs/python }
           - { suite: graph }
           - { suite: graph/python }
           - { suite: key-vault }
           - { suite: service-bus }
+          - { suite: service-bus/python }
           - { suite: storage }
           - { suite: storage/blob }
           - { suite: storage/javascript }

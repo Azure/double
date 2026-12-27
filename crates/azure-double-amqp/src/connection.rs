@@ -162,6 +162,12 @@ const fn remaining(seen: u32, limit: u32, sent: u32) -> u32 {
     limit.saturating_sub(sent.wrapping_sub(seen))
 }
 
+/// The format codes of an empty list, a list whose size fits one byte, any other list, and null.
+const LIST0: u8 = 0x45;
+const LIST8: u8 = 0xc0;
+const LIST32: u8 = 0xd0;
+const NULL: u8 = 0x40;
+
 /// The state of one connection that a client opened.
 #[derive(Debug)]
 pub(crate) struct Connection<H> {
@@ -180,15 +186,72 @@ pub(crate) struct Connection<H> {
 }
 
 fn send(output: &mut Vec<u8>, channel: u16, performative: &Performative, payload: &[u8]) {
-    let mut body =
-        serde_amqp::to_vec(performative).expect("a performative this crate builds always encodes");
+    let mut body = encode_performative(performative);
     body.extend_from_slice(payload);
     output.extend(frame::encode(Kind::Amqp, channel, &body));
 }
 
+/// Encodes `performative` with every field that the specification lists for it. The encoder leaves
+/// out the null fields at the end, as the specification allows, but the Python clients
+/// azure-eventhub and azure-servicebus read fields by position and fail on a shorter list.
+fn encode_performative(performative: &Performative) -> Vec<u8> {
+    let fields: u8 = match performative {
+        Performative::Open(_) => 10,
+        Performative::Begin(_) => 8,
+        Performative::Attach(_) => 14,
+        Performative::Flow(_) | Performative::Transfer(_) => 11,
+        Performative::Disposition(_) => 6,
+        Performative::Detach(_) => 3,
+        Performative::End(_) | Performative::Close(_) => 1,
+    };
+    let short =
+        serde_amqp::to_vec(performative).expect("a performative this crate builds always encodes");
+    // The descriptor, and then a list with a count of its fields, whose type depends on its size.
+    let (descriptor, list) = short.split_at(3);
+    let (count, items) = match list[0] {
+        LIST0 => (0, &list[1..]),
+        LIST8 => (list[2], &list[3..]),
+        // A performative has far fewer than 256 fields, so the last byte of the count holds it.
+        _ => (list[8], &list[9..]),
+    };
+    let missing = usize::from(fields.saturating_sub(count));
+    let size = items.len() + missing;
+    let mut full = descriptor.to_vec();
+    if let Ok(size) = u8::try_from(size + 1) {
+        full.extend([LIST8, size, fields]);
+    } else {
+        let size = u32::try_from(size + 4).expect("a performative fits a 32-bit size");
+        full.push(LIST32);
+        full.extend(size.to_be_bytes());
+        full.extend(u32::from(fields).to_be_bytes());
+    }
+    full.extend_from_slice(items);
+    full.resize(full.len() + missing, NULL);
+    full
+}
+
+/// `error` with an empty map for its information when it has none. The Python clients azure-eventhub
+/// and azure-servicebus read the information of the error that closes a connection or rejects a
+/// message without checking that it's there.
+fn with_information(error: Error) -> Error {
+    Error {
+        info: error.info.or_else(|| Some(Box::default())),
+        ..error
+    }
+}
+
+/// The state that tells the client `outcome`.
+fn delivery_state(outcome: Outcome) -> DeliveryState {
+    DeliveryState::from(match outcome {
+        Outcome::Rejected(Rejected { error }) => Outcome::Rejected(Rejected {
+            error: error.map(with_information),
+        }),
+        other => other,
+    })
+}
+
 fn encode_transfer(transfer: &Transfer) -> Vec<u8> {
-    serde_amqp::to_vec(&Performative::Transfer(transfer.clone()))
-        .expect("a transfer always encodes")
+    encode_performative(&Performative::Transfer(transfer.clone()))
 }
 
 /// The attach that answers the client's, with the source or the target left out when the link
@@ -494,6 +557,7 @@ impl<H: Handler> Connection<H> {
 
     fn close(&mut self, error: Option<Error>) {
         self.detach_all();
+        let error = error.map(with_information);
         send(
             &mut self.output,
             0,
@@ -627,7 +691,9 @@ impl<H: Handler> Connection<H> {
             next_outgoing_id: session.next_outgoing_id,
             incoming_window: u32::MAX,
             outgoing_window: u32::MAX,
-            handle_max: Handle::default(),
+            // One below the default, because the encoder writes a default as null and the Python
+            // clients azure-eventhub and azure-servicebus compare this field with a number.
+            handle_max: Handle(u32::MAX - 1),
             offered_capabilities: None,
             desired_capabilities: None,
             properties: None,
@@ -848,7 +914,7 @@ impl<H: Handler> Connection<H> {
                 first: partial.delivery_id,
                 last: None,
                 settled: true,
-                state: Some(DeliveryState::from(outcome)),
+                state: Some(delivery_state(outcome)),
                 batchable: false,
             };
             send(
@@ -1007,7 +1073,7 @@ impl<H: Handler> Connection<H> {
                     first: id,
                     last: None,
                     settled: true,
-                    state: Some(DeliveryState::from(decided)),
+                    state: Some(delivery_state(decided)),
                     batchable: false,
                 };
                 send(
@@ -1250,4 +1316,44 @@ fn transfer_frames(
         &[last.as_slice(), rest].concat(),
     ));
     frames
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A list whose size fits one byte is encoded with one, and any other with four, also when the
+    /// null fields at the end are what makes the size too large for one byte.
+    #[test]
+    fn a_performative_with_all_its_fields_decodes_at_each_side_of_the_short_list_limit() {
+        for (size, code) in [(254_usize, LIST8), (255, LIST8), (256, LIST32)] {
+            // The size counts one byte for the number of fields, two before the text of the
+            // container's ID, and one for each of the other nine fields, which are null.
+            let open = Performative::Open(Open {
+                container_id: "c".repeat(size - 12),
+                hostname: None,
+                max_frame_size: MaxFrameSize::default(),
+                channel_max: ChannelMax::default(),
+                idle_time_out: None,
+                outgoing_locales: None,
+                incoming_locales: None,
+                offered_capabilities: None,
+                desired_capabilities: None,
+                properties: None,
+            });
+            let encoded = encode_performative(&open);
+            assert_eq!(encoded[3], code, "{size}");
+            let (length, fields) = if code == LIST8 {
+                (5 + usize::from(encoded[4]), u32::from(encoded[5]))
+            } else {
+                let number = |at: usize| {
+                    u32::from_be_bytes(encoded[at..at + 4].try_into().expect("four bytes"))
+                };
+                (8 + number(4) as usize, number(8))
+            };
+            assert_eq!((length, fields), (encoded.len(), 10), "{size}");
+            let decoded: Performative = serde_amqp::from_slice(&encoded).expect("the list decodes");
+            assert_eq!(format!("{decoded:?}"), format!("{open:?}"));
+        }
+    }
 }
