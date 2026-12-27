@@ -774,6 +774,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+    use crate::scratch::Scratch;
 
     /// A Podman whose sample stops before it writes any readiness output.
     #[derive(Debug, Default)]
@@ -807,13 +808,9 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
     fn runs_sharing_a_parent_read_only_their_own_readiness_and_exit_files() {
-        let parent = std::env::temp_dir().join(format!("contoso-isolation-{}", run_id()));
-        fs::create_dir_all(&parent).unwrap();
+        let scratch = Scratch::new("contoso", "isolation");
+        let parent = scratch.0.clone();
         let stale = [
             (
                 "sample.log",
@@ -874,7 +871,7 @@ mod tests {
                 "{name} changed"
             );
         }
-        fs::remove_dir_all(&parent).unwrap();
+        scratch.remove().expect("the scratch folder is removed");
     }
 
     #[test]
@@ -940,12 +937,9 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
     fn a_failed_check_with_an_unconfirmed_cleanup_is_unverified_and_keeps_both_reasons() {
-        let parent = std::env::temp_dir().join(format!("contoso-left-{}", run_id()));
+        let scratch = Scratch::new("contoso", "left");
+        let parent = scratch.path("output");
         let options = Options {
             browser_image: "fixture".into(),
             sample_image: "fixture".into(),
@@ -957,7 +951,6 @@ mod tests {
             workspace_root(),
             &mut Vec::new(),
         );
-        let _ = fs::remove_dir_all(&parent);
         let Outcome::Errored(reason) = &outcome else {
             panic!("expected an unverified result, which exits with status 2, got {outcome:?}");
         };
@@ -1051,12 +1044,9 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
     fn every_check_starts_its_containers_within_the_kernel_host_name_limit() {
-        let parent = std::env::temp_dir().join(format!("contoso-passing-{}", run_id()));
+        let scratch = Scratch::new("contoso", "passing");
+        let parent = scratch.path("output");
         let options = Options {
             browser_image: "fixture".into(),
             sample_image: "fixture".into(),
@@ -1064,17 +1054,13 @@ mod tests {
         };
         let mut engine = Passing::default();
         let outcome = execute(&mut engine, &options, workspace_root(), &mut Vec::new());
-        let _ = fs::remove_dir_all(&parent);
         assert!(matches!(outcome, Outcome::Passed), "{outcome:?}");
         assert_eq!(engine.hosts.len(), 3, "{:?}", engine.hosts);
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
     fn browser_outcome(browser: Browser) -> Outcome {
-        let parent = std::env::temp_dir().join(format!("contoso-browser-{}", run_id()));
+        let scratch = Scratch::new("contoso", "browser");
+        let parent = scratch.path("output");
         let options = Options {
             browser_image: "fixture".into(),
             sample_image: "fixture".into(),
@@ -1084,9 +1070,7 @@ mod tests {
             browser,
             ..Passing::default()
         };
-        let outcome = execute(&mut engine, &options, workspace_root(), &mut Vec::new());
-        let _ = fs::remove_dir_all(&parent);
-        outcome
+        execute(&mut engine, &options, workspace_root(), &mut Vec::new())
     }
 
     #[test]
@@ -1133,13 +1117,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
     fn the_browser_container_exits_with_the_checks_status_and_records_tees() {
         let script = |checks: &str, tee: &str| {
-            let fake = std::env::temp_dir().join(format!("contoso-wrapper-{}", run_id()));
+            let scratch = Scratch::new("contoso", "wrapper");
+            let fake = scratch.0.clone();
             let script = BROWSER_SCRIPT
                 .replace(
                     "node /run/browser/checks.mjs",
@@ -1147,7 +1128,6 @@ mod tests {
                 )
                 .replace("tee ", &format!("{tee} "))
                 .replace("/run/sample", &fake.to_string_lossy());
-            fs::create_dir_all(&fake).unwrap();
             let status = Command::new("bash")
                 .args(["-c", &script])
                 .stdout(Stdio::null())
@@ -1165,7 +1145,7 @@ mod tests {
                 read("browser-exit"),
                 read("browser-log-exit"),
             );
-            fs::remove_dir_all(&fake).unwrap();
+            scratch.remove().expect("the scratch folder is removed");
             result
         };
         assert_eq!(script("0", "tee"), (Some(0), "0".into(), "0".into()));
