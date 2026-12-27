@@ -8,7 +8,7 @@ connects over TLS and trusts only the product's root.
 import sys
 
 from azure.servicebus import ServiceBusClient, ServiceBusMessage, ServiceBusSubQueue
-from azure.servicebus.exceptions import ServiceBusAuthenticationError
+from azure.servicebus.exceptions import MessageNotFoundError, ServiceBusAuthenticationError, ServiceBusError
 
 from messaging_namespace import check, main, with_wrong_key
 
@@ -79,6 +79,36 @@ def test_wrong_key(namespace, root):
 
 def test_missing_queue(namespace, root):
     refused(namespace.connection_string(), "absent", root)
+
+
+# A sequence number that a new queue hasn't assigned.
+UNKNOWN = 987654321
+
+
+def raises(error_type, condition, status, call, *arguments):
+    """Checks the error of a `$management` request, whose text names the reply's condition and status."""
+    try:
+        call(*arguments)
+    except ServiceBusError as error:
+        expected = f"Error condition: {condition}. Status Code: {status}."
+        check(type(error) is error_type and expected in str(error), f"{type(error).__name__}: {error}")
+        return
+    raise AssertionError(f"{call.__name__} succeeded")
+
+
+def test_missing_deferred(namespace, root):
+    name = queue(namespace, "deferred")
+    with connect(namespace.connection_string(), root) as client, client.get_queue_receiver(name) as receiver:
+        raises(MessageNotFoundError, "com.microsoft:message-not-found", 500,
+               receiver.receive_deferred_messages, UNKNOWN)
+
+
+def test_missing_scheduled(namespace, root):
+    name = queue(namespace, "scheduled")
+    with connect(namespace.connection_string(), root) as client, client.get_queue_sender(name) as sender:
+        raises(MessageNotFoundError, "com.microsoft:message-not-found", 500,
+               sender.cancel_scheduled_messages, UNKNOWN)
+        raises(ServiceBusError, "amqp:not-allowed", 400, sender.cancel_scheduled_messages, UNKNOWN)
 
 
 if __name__ == "__main__":

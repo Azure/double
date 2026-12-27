@@ -104,9 +104,18 @@ pub(crate) enum Disposition {
     },
 }
 
-/// The sequence number a request names that no message it can take has.
+/// A request names a sequence number that no message it can take has.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct NoMessage(pub(crate) i64);
+pub(crate) struct NoMessage;
+
+/// Why a cancel removes nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NotCanceled {
+    /// A number names no message that a client scheduled, or two numbers name the same one.
+    Missing,
+    /// An earlier cancel that named this number was refused.
+    Refused(i64),
+}
 
 /// A message that a receiver takes, and the lock it holds on the message unless the message left
 /// the queue.
@@ -117,6 +126,17 @@ enum Passed {
     Nothing,
     Changed(Stored),
     Dropped,
+}
+
+/// Refuses a cancel of `sequences` when one is in `refused`.
+fn check_refused(refused: &BTreeSet<i64>, sequences: &[i64]) -> Result<(), NotCanceled> {
+    let named = sequences.iter().find(|sequence| refused.contains(sequence));
+    named.map_or(Ok(()), |sequence| Err(NotCanceled::Refused(*sequence)))
+}
+
+fn has_repeats(sequences: &[i64]) -> bool {
+    let mut seen = BTreeSet::new();
+    !sequences.iter().all(|sequence| seen.insert(sequence))
 }
 
 impl Bus {
@@ -203,13 +223,12 @@ impl Bus {
     }
 
     /// Removes the scheduled messages of the topic of `node` with the numbers `sequences`, or none
-    /// when a number names no message that a client scheduled. The result is `None` when the topic
-    /// doesn't exist.
+    /// as [`TopicContents::cancel`] describes. The result is `None` when the topic doesn't exist.
     pub(crate) fn cancel_topic(
         &self,
         node: &Node,
         sequences: &[i64],
-    ) -> Option<Result<(), NoMessage>> {
+    ) -> Option<Result<(), NotCanceled>> {
         self.change_topic_node(node, |contents, _, _| contents.cancel(sequences))
     }
 
@@ -325,38 +344,52 @@ impl Bus {
             }
             let messages = sequences
                 .iter()
-                .map(|sequence| deferred(contents, sequence).ok_or(NoMessage(*sequence)))
+                .map(|sequence| deferred(contents, sequence).ok_or(NoMessage))
                 .collect::<Result<_, _>>()?;
             Ok(self.take(contents, messages, now, settled))
         })
     }
 
     /// Removes the messages of `node` that a client scheduled with the numbers `sequences`, or
-    /// none when a number names no such message. A message whose scheduled time has come stays in
-    /// the queue. The result is `None` when the queue doesn't exist.
-    pub(crate) fn cancel(&self, node: &Node, sequences: &[i64]) -> Option<Result<(), NoMessage>> {
+    /// none when a number names no such message, or the same one as another. A message whose
+    /// scheduled time has come stays in the queue. As in Azure, canceling a canceled message again
+    /// succeeds until its scheduled time, and a number of a refused cancel can't be canceled later.
+    /// The result is `None` when the queue doesn't exist.
+    pub(crate) fn cancel(&self, node: &Node, sequences: &[i64]) -> Option<Result<(), NotCanceled>> {
         self.change_node(node, |contents, now| {
+            if node.dead {
+                return Err(NotCanceled::Missing);
+            }
             contents.activate(now);
+            check_refused(&contents.refused, sequences)?;
+            if contents.canceled.values().any(|due| *due <= now) {
+                Arc::make_mut(&mut contents.canceled).retain(|_, due| *due > now);
+            }
             let enqueued: BTreeSet<i64> = contents
                 .messages
                 .values()
                 .filter(|message| !message.dead)
                 .filter_map(|message| message.was)
                 .collect();
-            let is_pending = |sequence: &i64| {
-                let message = contents.messages.get(sequence);
-                message.is_some_and(|message| message.pending)
-            };
             let mut waiting = Vec::new();
+            let mut missing = has_repeats(sequences);
             for sequence in sequences {
-                if !node.dead && is_pending(sequence) {
-                    waiting.push(*sequence);
-                } else if node.dead || !enqueued.contains(sequence) {
-                    return Err(NoMessage(*sequence));
+                let message = contents.messages.get(sequence);
+                let due = message.and_then(|message| message.scheduled.filter(|_| message.pending));
+                if let Some(due) = due {
+                    waiting.push((*sequence, due));
+                } else {
+                    missing |=
+                        !contents.canceled.contains_key(sequence) && !enqueued.contains(sequence);
                 }
             }
-            for sequence in waiting {
+            if missing {
+                Arc::make_mut(&mut contents.refused).extend(sequences);
+                return Err(NotCanceled::Missing);
+            }
+            for (sequence, due) in waiting {
                 contents.remove(sequence);
+                Arc::make_mut(&mut contents.canceled).insert(sequence, due);
             }
             Ok(())
         })
@@ -764,13 +797,14 @@ impl TopicContents {
     }
 
     /// Removes the scheduled messages with the numbers `sequences`, or none when a number names no
-    /// message that waits for its time.
-    pub(crate) fn cancel(&mut self, sequences: &[i64]) -> Result<(), NoMessage> {
-        if let Some(missing) = sequences
-            .iter()
-            .find(|sequence| !self.pending.contains_key(*sequence))
-        {
-            return Err(NoMessage(*missing));
+    /// message that waits for its time, or the same one as another. As in Azure, a number of a
+    /// refused cancel can't be canceled later.
+    pub(crate) fn cancel(&mut self, sequences: &[i64]) -> Result<(), NotCanceled> {
+        check_refused(&self.refused, sequences)?;
+        let waits = |sequence: &i64| self.pending.contains_key(sequence);
+        if has_repeats(sequences) || !sequences.iter().all(waits) {
+            Arc::make_mut(&mut self.refused).extend(sequences);
+            return Err(NotCanceled::Missing);
         }
         for sequence in sequences {
             Arc::make_mut(&mut self.pending).remove(sequence);

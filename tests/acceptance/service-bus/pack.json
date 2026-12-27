@@ -1089,14 +1089,15 @@
         "id": "cancel-scheduled",
         "kind": "negative",
         "initial_state": "A new queue holds one active message, sent with SendMessageAsync.",
-        "action": "The test schedules one message well in the future with ScheduleMessageAsync (com.microsoft:schedule-message), which only gives it a sequence number to stay clear of; this case never cancels it. It then calls CancelScheduledMessageAsync (com.microsoft:cancel-scheduled-message) with an unknown sequence number, one the queue never assigned, and with the number of the active message, checking each for the reason MessageNotFound.",
-        "expected_result": "CancelScheduledMessageAsync of an unknown sequence number, and of the number of an active message, each throw ServiceBusException with Reason MessageNotFound. This case cancels no scheduled message; the case cancel-later does.",
+        "action": "The test schedules one message well in the future with ScheduleMessageAsync (com.microsoft:schedule-message), and calls CancelScheduledMessageAsync (com.microsoft:cancel-scheduled-message) with an unknown sequence number, one the queue never assigned, and with the number of the active message, checking each for the reason MessageNotFound. It cancels the unknown number again. It then cancels the scheduled message, and cancels it again with the same number.",
+        "expected_result": "CancelScheduledMessageAsync of an unknown sequence number, and of the number of an active message, each throw ServiceBusException with Reason MessageNotFound. The second cancel of the unknown number throws InvalidOperationException. The cancel of the scheduled message succeeds, and so does the second cancel of the same number.",
         "source": {
-          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpSender.cs#L575-L594",
-          "license": "MIT",
-          "version": "Azure.Messaging.ServiceBus 7.21.0"
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#cancel-scheduled-message",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Summary of the operation: a cancel names the sequence numbers of scheduled messages, and statusCode 200 means success, otherwise failed. The page doesn't give the answer for a number that names no scheduled message, or for a repeated cancel. Those answers are the ones in the runs against Azure on 2026-12-27 with azure-servicebus 7.15.0 and a Standard namespace, which https://github.com/Azure/double/pull/1023 records. The answer for the number of an active message is from the run of this suite against Azure on 2026-12-27 with Azure.Messaging.ServiceBus 7.21.0, which the same pull request records."
         },
-        "comparison_rules": "Compare each exception type and Reason exactly; error descriptions aren't compared. The sequence number ScheduleMessageAsync returns, and what later happens to the scheduled message, aren't compared.",
+        "comparison_rules": "Compare each exception type and Reason exactly; error descriptions aren't compared. Compare that neither cancel of the scheduled message raises an exception. The sequence number ScheduleMessageAsync returns, and what later happens to the scheduled message, aren't compared.",
         "api_version": "omitted",
         "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
         "client": {
@@ -1118,6 +1119,50 @@
           "version": "Azure.Messaging.ServiceBus 7.21.0"
         },
         "comparison_rules": "Compare that the cancel raises no exception. What happens to the message isn't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cancel-again-after-due",
+        "kind": "state-transition",
+        "initial_state": "A queue is empty, and no receiver is open.",
+        "action": "The test schedules a message 25 s ahead with ScheduleMessageAsync and cancels it at once with CancelScheduledMessageAsync. It waits until 10 s after the scheduled time with no receiver open, and cancels the same number two more times.",
+        "expected_result": "The first cancel succeeds. The second one throws ServiceBusException with Reason MessageNotFound, and the third one throws InvalidOperationException.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/message-sequencing#scheduled-messages",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Summary of the section: a scheduled message can be canceled before its scheduled time, which deletes it, and its sequence number is valid only while the message is scheduled. The section doesn't give the answers for the cancels after the scheduled time. Those answers are the ones in the runs against Azure on 2026-12-27 with azure-servicebus 7.15.0 and a Standard namespace, which https://github.com/Azure/double/pull/1023 records. Azure has no exact cutoff in these runs, so the case checks only 10 s after the scheduled time. The switch at the scheduled time itself is Azure Double's."
+        },
+        "comparison_rules": "Compare each exception type and Reason exactly. The errors' text isn't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cancel-several",
+        "kind": "state-transition",
+        "initial_state": "A queue is empty, and so is subscription a of a topic. Both are in a Standard namespace.",
+        "action": "For the queue and for the topic, the test schedules the messages kept-1, kept-2, and gone 40 s ahead with ScheduleMessagesAsync. With CancelScheduledMessagesAsync it cancels kept-1 together with an unknown number, and then kept-1 alone. It sends a cancel that names kept-2 twice, and then one that names it once. It cancels gone together with the unknown number, and then gone alone. The case fails if these cancels end less than 17 s before the scheduled time. At that time it receives from the queue and the subscription, and completes each message.",
+        "expected_result": "The cancel of kept-1 with the unknown number, and the one that names kept-2 twice, throw ServiceBusException with Reason MessageNotFound. The later cancels of kept-1 and of kept-2 alone, and the cancel of gone with the unknown number, throw InvalidOperationException. The cancel of gone alone succeeds. The queue and the subscription each deliver kept-1 and kept-2, and not gone.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#cancel-scheduled-message",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Summary of the operation: a cancel names the sequence numbers of scheduled messages, and statusCode 200 means success, otherwise failed. The page doesn't give the answer for a cancel that names a number without a message or one number twice, or say what happens to the other messages it names. Those answers are the ones in the runs against Azure on 2026-12-27 with azure-servicebus 7.15.0 and a Standard namespace, which https://github.com/Azure/double/pull/1023 records."
+        },
+        "comparison_rules": "Compare each exception type and Reason exactly. The errors' text isn't compared. Compare the MessageIds received exactly, in any order.",
         "api_version": "omitted",
         "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
         "client": {
@@ -1601,14 +1646,15 @@
         "id": "topic-schedule-cancel",
         "kind": "state-transition",
         "initial_state": "A Standard namespace with a topic and subscriptions a and b created through Resource Manager with default settings; all are empty.",
-        "action": "With Azure.Messaging.ServiceBus 7.21.0 a topic sender schedules sched-1 and sched-2 for 5 seconds later with ScheduleMessageAsync (schedule-message on the topic's $management node), cancels sched-2 with CancelScheduledMessageAsync before its time, waits 10 seconds, and receives from a and b with maxWaitTime 5 seconds until a receive returns null.",
-        "expected_result": "Each ScheduleMessageAsync returns a sequence number, the two numbers differ, and CancelScheduledMessageAsync succeeds. a and b each receive sched-1 once and never sched-2.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 a topic sender schedules sched-1 and sched-2 for 5 seconds later with ScheduleMessageAsync (schedule-message on the topic's $management node), cancels sched-2 with CancelScheduledMessageAsync before its time, cancels the same number two more times, waits 10 seconds, and receives from a and b with maxWaitTime 5 seconds until a receive returns null.",
+        "expected_result": "Each ScheduleMessageAsync returns a sequence number, the two numbers differ, the first CancelScheduledMessageAsync succeeds, the second throws ServiceBusException with Reason MessageNotFound, and the third throws InvalidOperationException. a and b each receive sched-1 once and never sched-2.",
         "source": {
-          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpSender.cs#L461-L489",
-          "license": "MIT",
-          "version": "Azure.Messaging.ServiceBus 7.21.0"
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/message-sequencing#scheduled-messages",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Summary of the section: a scheduled message can be canceled before its scheduled time, which deletes it, and its sequence number is valid only while the message is scheduled. The section doesn't give the answers for the second and third cancel. Those answers are the ones in the runs against Azure on 2026-12-27 with azure-servicebus 7.15.0 and a Standard namespace, which https://github.com/Azure/double/pull/1023 records."
         },
-        "comparison_rules": "Compare the MessageIds each subscription receives and the absence of exceptions exactly. Sequence numbers are generated: compare only that they are positive and distinct. The moment of delivery within the wait isn't compared.",
+        "comparison_rules": "Compare the MessageIds each subscription receives exactly. Compare that both schedules and the first cancel raise no exception, and compare the exception type and Reason of the second and third cancels exactly. Sequence numbers are generated: compare only that they are positive and distinct. The moment of delivery within the wait isn't compared.",
         "api_version": "omitted",
         "conditions": "Standard namespace; default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
         "client": {

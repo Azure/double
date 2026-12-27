@@ -699,7 +699,7 @@ fn the_test_program_gets_its_settings_outside_its_arguments_and_a_time_limit() {
     let args: Vec<_> = command.get_args().collect();
     assert_eq!(
         args[..7],
-        ["run", "--rm", "--init", "--timeout", "1800", "--env", "KEY"]
+        ["run", "--rm", "--init", "--timeout", "3600", "--env", "KEY"]
     );
     assert!(
         command

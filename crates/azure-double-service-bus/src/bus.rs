@@ -4,7 +4,7 @@
 //! subscriptions are one entry, so a message reaches every subscription or none, and deleting the
 //! topic deletes its subscriptions.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
@@ -95,6 +95,9 @@ pub(crate) struct TopicContents {
     pub(crate) last: i64,
     /// The scheduled messages that wait for their time, by the sequence number the topic gave them.
     pub(crate) pending: Arc<BTreeMap<i64, Arc<Stored>>>,
+    /// The numbers that a cancel named when it found no message for one of them. Azure refuses
+    /// every later cancel that names one of these.
+    pub(crate) refused: Arc<BTreeSet<i64>>,
     /// The time the topic first accepted each message ID, in lowercase, when it detects duplicates.
     pub(crate) seen: Arc<BTreeMap<Arc<str>, SystemTime>>,
     pub(crate) pruned: i64,
@@ -109,6 +112,7 @@ impl TopicContents {
             identity: Arc::new(()),
             last: 0,
             pending: Arc::default(),
+            refused: Arc::default(),
             seen: Arc::default(),
             pruned: 0,
             subscriptions: Arc::default(),
@@ -119,6 +123,7 @@ impl TopicContents {
         self.last == other.last
             && Arc::ptr_eq(&self.topic, &other.topic)
             && Arc::ptr_eq(&self.pending, &other.pending)
+            && Arc::ptr_eq(&self.refused, &other.refused)
             && Arc::ptr_eq(&self.seen, &other.seen)
             && Arc::ptr_eq(&self.subscriptions, &other.subscriptions)
     }
@@ -139,6 +144,12 @@ pub(crate) struct Contents {
     pub(crate) last: i64,
     /// The messages of the queue and its dead-letter queue, by sequence number.
     pub(crate) messages: Arc<BTreeMap<i64, Arc<Stored>>>,
+    /// The scheduled time of each scheduled message that a client canceled, by its sequence number,
+    /// until a cancel after that time.
+    pub(crate) canceled: Arc<BTreeMap<i64, SystemTime>>,
+    /// The numbers that a cancel named when it found no message for one of them, as in
+    /// [`TopicContents::refused`].
+    pub(crate) refused: Arc<BTreeSet<i64>>,
     /// The time the queue first accepted each message ID, in lowercase, when it detects
     /// duplicates. The service page describes how Azure compares them.
     pub(crate) seen: Arc<BTreeMap<Arc<str>, SystemTime>>,
@@ -177,6 +188,8 @@ impl Contents {
             identity: Arc::new(()),
             last: 0,
             messages: Arc::default(),
+            canceled: Arc::default(),
+            refused: Arc::default(),
             seen: Arc::default(),
             pruned: 0,
             rules: Arc::default(),
@@ -197,6 +210,8 @@ impl Contents {
         self.last == other.last
             && Arc::ptr_eq(&self.queue, &other.queue)
             && Arc::ptr_eq(&self.messages, &other.messages)
+            && Arc::ptr_eq(&self.canceled, &other.canceled)
+            && Arc::ptr_eq(&self.refused, &other.refused)
             && Arc::ptr_eq(&self.seen, &other.seen)
             && Arc::ptr_eq(&self.rules, &other.rules)
             && Arc::ptr_eq(&self.attached, &other.attached)

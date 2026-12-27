@@ -75,6 +75,8 @@ var tests = new Dictionary<string, Func<Task>>
     ["cancel-later"] = test_cancel_later,
     ["cancel-scheduled"] = test_cancel_scheduled,
     ["cancel-after-due"] = test_cancel_after_due,
+    ["cancel-again-after-due"] = test_cancel_again_after_due,
+    ["cancel-several"] = test_cancel_several,
     ["renew-lock"] = test_renew_lock,
     ["settle-after-complete"] = test_settle_after_complete,
     ["defer"] = test_defer,
@@ -1283,6 +1285,9 @@ static async Task test_cancel_scheduled()
     var unknown = Math.Max(active!.SequenceNumber, scheduled) + 1000;
     await Refused("cancel of an unknown number", () => sender.CancelScheduledMessageAsync(unknown), notFound);
     await Refused("cancel of an active message", () => sender.CancelScheduledMessageAsync(active.SequenceNumber), notFound);
+    await Refused<InvalidOperationException>("second cancel of the unknown number", () => sender.CancelScheduledMessageAsync(unknown));
+    await Calls.Record("cancel", sender.CancelScheduledMessageAsync(scheduled));
+    await Calls.Record("second cancel", sender.CancelScheduledMessageAsync(scheduled));
 }
 
 static async Task test_cancel_after_due()
@@ -1294,6 +1299,67 @@ static async Task test_cancel_after_due()
     var number = await sender.ScheduleMessageAsync(Work("due"), due);
     await Task.Delay(due - DateTimeOffset.UtcNow + TimeSpan.FromSeconds(10));
     await Calls.Record("cancel", sender.CancelScheduledMessageAsync(number));
+}
+
+static async Task test_cancel_again_after_due()
+{
+    var queue = await Fixture.Queue(TimeSpan.FromSeconds(30));
+    await using var client = await Fixture.Client();
+    await using var sender = client.CreateSender(queue);
+    // Azure can still deliver a message canceled shortly before its time, so the first cancel comes well before.
+    var due = DateTimeOffset.UtcNow.AddSeconds(25);
+    var number = await sender.ScheduleMessageAsync(Work("canceled"), due);
+    await Calls.Record("cancel", sender.CancelScheduledMessageAsync(number));
+    await Task.Delay(due - DateTimeOffset.UtcNow + TimeSpan.FromSeconds(10));
+    await Refused("second cancel", () => sender.CancelScheduledMessageAsync(number), Reason(ServiceBusFailureReason.MessageNotFound));
+    await Refused<InvalidOperationException>("third cancel", () => sender.CancelScheduledMessageAsync(number));
+}
+
+static async Task test_cancel_several()
+{
+    var queue = await Fixture.Queue(TimeSpan.FromSeconds(30));
+    var topicName = Fixture.Unique("topic-");
+    await Topics.Subscription(await Topics.Topic(topicName), "a");
+    await using var client = await Fixture.Client();
+    var queueDue = await CancelSeveral(client, queue, "queue");
+    var topicDue = await CancelSeveral(client, topicName, "topic");
+    await using var queueReceiver = client.CreateReceiver(queue, Fixture.PeekLock());
+    await using var topicReceiver = client.CreateReceiver(topicName, "a", Fixture.PeekLock());
+    await OnlyKept(queueReceiver, queueDue, "The queue");
+    await OnlyKept(topicReceiver, topicDue, "The subscription");
+}
+
+static async Task<DateTimeOffset> CancelSeveral(ServiceBusClient client, string entity, string kind)
+{
+    await using var sender = client.CreateSender(entity);
+    // Azure can still deliver a message canceled shortly before its time, so the cancels come well before.
+    var due = DateTimeOffset.UtcNow.AddSeconds(40);
+    var numbers = await sender.ScheduleMessagesAsync(new[] { Work("kept-1"), Work("kept-2"), Work("gone") }, due);
+    var (one, two, gone) = (numbers[0], numbers[1], numbers[2]);
+    var unknown = numbers.Max() + 1000;
+    var notFound = Reason(ServiceBusFailureReason.MessageNotFound);
+    await Refused($"{kind}: cancel of kept-1 and an unknown number", () => sender.CancelScheduledMessagesAsync(new[] { one, unknown }), notFound);
+    await Refused<InvalidOperationException>($"{kind}: cancel of kept-1", () => sender.CancelScheduledMessageAsync(one));
+    await Refused($"{kind}: cancel that names kept-2 twice", () => sender.CancelScheduledMessagesAsync(new[] { two, two }), notFound);
+    await Refused<InvalidOperationException>($"{kind}: cancel of kept-2", () => sender.CancelScheduledMessageAsync(two));
+    await Refused<InvalidOperationException>($"{kind}: cancel of gone and the refused number", () => sender.CancelScheduledMessagesAsync(new[] { gone, unknown }));
+    await Calls.Record($"{kind}: cancel of gone", sender.CancelScheduledMessageAsync(gone));
+    Check(DateTimeOffset.UtcNow < due - TimeSpan.FromSeconds(17), $"{kind}: the cancels came too late to compare.");
+    return due;
+}
+
+static async Task OnlyKept(ServiceBusReceiver receiver, DateTimeOffset due, string source)
+{
+    var wait = due - DateTimeOffset.UtcNow;
+    if (wait > TimeSpan.Zero) await Task.Delay(wait);
+    var ids = new List<string>();
+    while (ids.Count < 3 && await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(ids.Count < 2 ? 30 : 5)) is { } message)
+    {
+        ids.Add(message.MessageId);
+        await receiver.CompleteMessageAsync(message);
+    }
+    ids.Sort(StringComparer.Ordinal);
+    Check(ids.SequenceEqual(new[] { "kept-1", "kept-2" }), $"{source} delivered {string.Join(",", ids)}.");
 }
 
 // These four cases use the AMQP library of ServiceBusClient, which hides the modes, handles, and errors of its links and
@@ -2280,6 +2346,8 @@ static async Task test_topic_schedule_cancel()
     var two = await sender.ScheduleMessageAsync(Work("sched-2"), at);
     Check(one != two, "The two scheduled messages have the same sequence number.");
     await Calls.Record("cancel", sender.CancelScheduledMessageAsync(two));
+    await Refused("second cancel", () => sender.CancelScheduledMessageAsync(two), Reason(ServiceBusFailureReason.MessageNotFound));
+    await Refused<InvalidOperationException>("third cancel", () => sender.CancelScheduledMessageAsync(two));
     await Task.Delay(TimeSpan.FromSeconds(10));
     foreach (var name in new[] { "a", "b" })
     {

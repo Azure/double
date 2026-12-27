@@ -9,6 +9,8 @@ required = [
     "python-topic-subscription",
     "python-wrong-key-refused",
     "python-missing-queue-refused",
+    "python-missing-deferred-refused",
+    "python-missing-scheduled-refused",
 ]
 
 # The product starts as in the Service Bus suite.

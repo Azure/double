@@ -3011,8 +3011,8 @@
         "tests/acceptance/service-bus/python/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 95,
-        "passedRecorded": 88,
+        "requiredScenarios": 99,
+        "passedRecorded": 90,
         "clients": [
           "Azure.Identity 1.21.0",
           "Azure.ResourceManager 1.14.0",
@@ -3730,6 +3730,36 @@
           "service": "service-bus",
           "id": "cancel-after-due",
           "name": "Cancel after due",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "cancel-again-after-due",
+          "name": "Cancel again after due",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "cancel-several",
+          "name": "Cancel several",
           "apiVersion": null,
           "surface": "data-plane",
           "state": "emulated",

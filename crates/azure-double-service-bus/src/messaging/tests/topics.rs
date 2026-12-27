@@ -19,9 +19,9 @@ use azure_double_state::Precondition;
 use serde_json::{Value as Json, json};
 
 use super::{
-    HOST, HOUR, Session, add_namespace, after_other, annotation, asking, body_of, bus, cancel,
-    field, identified, key, living, management, now, numbered, put, receiver, refusal, schedule,
-    seconds, sender, session, with_action,
+    HOST, HOUR, Session, add_namespace, after_other, annotation, asking, assert_not_found,
+    assert_refused_before, body_of, bus, cancel, field, identified, key, living, management, now,
+    numbered, put, receiver, refusal, schedule, seconds, sender, session, with_action,
 };
 use crate::bus::{Bus, Contents, Entity, Namespace, Queue, Topic, TopicContents, entity_key};
 use crate::management::map;
@@ -386,13 +386,57 @@ fn a_scheduled_message_reaches_the_subscriptions_that_exist_when_it_is_due() {
         .unwrap();
     assert_eq!(scheduled.code, 200);
     assert_eq!(session.request(&node, &cancel(&[2])).unwrap().code, 200);
-    assert_eq!(session.request(&node, &cancel(&[99])).unwrap().code, 404);
+    assert_not_found(&session.request(&node, &cancel(&[99])).unwrap());
     assert_no_messages(&bodies(&bus, &subscription("early")));
 
     add_subscription(&bus, "late", everything());
     now(&bus, 60);
     for name in ["early", "late"] {
         assert_eq!(bodies(&bus, &subscription(name)), ["kept"]);
+    }
+}
+
+#[test]
+fn a_topics_message_is_canceled_once() {
+    let bus = bus();
+    add_topic(&bus, false, vec![("s", everything())]);
+    let mut session = session(&bus);
+    let node = management(EVENTS, 2);
+    session.attach(&node).unwrap();
+    let request = schedule(&[("canceled", 60)]);
+    assert_eq!(session.request(&node, &request).unwrap().code, 200);
+    assert_eq!(session.request(&node, &cancel(&[1])).unwrap().code, 200);
+    assert_not_found(&session.request(&node, &cancel(&[1])).unwrap());
+    assert_refused_before(&session.request(&node, &cancel(&[1])).unwrap(), 1);
+    now(&bus, 60);
+    assert_refused_before(&session.request(&node, &cancel(&[1])).unwrap(), 1);
+    assert_no_messages(&bodies(&bus, &subscription("s")));
+}
+
+#[test]
+fn a_topic_cancels_no_number_that_a_refused_cancel_named() {
+    // The number 5 is of a message that was sent active, and the topic gave no message 99.
+    for (numbers, bad) in [(&[1, 99][..], 99), (&[5, 1], 5), (&[1, 1], 1), (&[1, 2], 2)] {
+        let bus = bus();
+        add_topic(&bus, false, vec![("s", everything())]);
+        let mut session = session(&bus);
+        let node = management(EVENTS, 2);
+        session.attach(&node).unwrap();
+        let request = schedule(&[("1", 60), ("2", 60), ("3", 60), ("4", 60)]);
+        assert_eq!(session.request(&node, &request).unwrap().code, 200);
+        publish(&bus, vec![carrying("active", Vec::new())]);
+        assert_eq!(session.request(&node, &cancel(&[2])).unwrap().code, 200);
+        assert_not_found(&session.request(&node, &cancel(numbers)).unwrap());
+        for number in numbers {
+            let refused = session.request(&node, &cancel(&[*number])).unwrap();
+            assert_refused_before(&refused, *number);
+        }
+        // This refusal leaves the other number free.
+        let refused = session.request(&node, &cancel(&[3, bad])).unwrap();
+        assert_refused_before(&refused, bad);
+        assert_eq!(session.request(&node, &cancel(&[3, 4])).unwrap().code, 200);
+        now(&bus, 60);
+        assert_eq!(bodies(&bus, &subscription("s")), ["active", "1"]);
     }
 }
 
@@ -407,7 +451,7 @@ fn a_topic_finds_no_scheduled_message_after_its_time() {
     assert_eq!(scheduled.code, 200);
     now(&bus, 60);
 
-    assert_eq!(session.request(&node, &cancel(&[1])).unwrap().code, 404);
+    assert_not_found(&session.request(&node, &cancel(&[1])).unwrap());
     assert_eq!(bodies(&bus, &subscription("s")), ["due"]);
 }
 

@@ -38,8 +38,9 @@ const REGION: &str = "eastus";
 /// How many seconds the test program may run, so a program that hangs doesn't keep the resource
 /// group. It waits up to 5 minutes for a storage account or a Service Bus namespace or 10 minutes
 /// for a vault, a directory, or a role, up to 5.5 minutes for a signature that expired, and up to
-/// 2 minutes for each other deadline.
-const TIME_LIMIT: &str = "1800";
+/// 2 minutes for each other deadline. The `service-bus` suite's cases together can take more than
+/// 30 minutes.
+const TIME_LIMIT: &str = "3600";
 
 /// The tag that marks everything a run creates with that run. Azure reserves tag names that start
 /// with `azure`.

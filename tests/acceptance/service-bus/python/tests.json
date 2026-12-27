@@ -2,5 +2,7 @@
   "python-send-and-settle": ["tests/acceptance/service-bus/python/run.py::test_send_and_settle"],
   "python-topic-subscription": ["tests/acceptance/service-bus/python/run.py::test_topic"],
   "python-wrong-key-refused": ["tests/acceptance/service-bus/python/run.py::test_wrong_key"],
-  "python-missing-queue-refused": ["tests/acceptance/service-bus/python/run.py::test_missing_queue"]
+  "python-missing-queue-refused": ["tests/acceptance/service-bus/python/run.py::test_missing_queue"],
+  "python-missing-deferred-refused": ["tests/acceptance/service-bus/python/run.py::test_missing_deferred"],
+  "python-missing-scheduled-refused": ["tests/acceptance/service-bus/python/run.py::test_missing_scheduled"]
 }

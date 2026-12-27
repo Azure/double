@@ -154,7 +154,7 @@ The programs of the `managed-identity` suite run on the virtual machine instead,
 
 The task passes the subscription to every Azure CLI command, so it doesn't use the CLI's default subscription. It creates users, groups, and app registrations in the tenant of the subscription you pass. It turns off the CLI's telemetry and version check for those commands.
 
-A case that waits for a time limit, such as a message's expiration, fails if the wait takes more than two minutes. The `event-hubs` case `signature-expires-on-open-links` waits five and a half minutes after its signature expires before it opens new links, because Azure [accepts a signature for about five minutes after its expiry](services/event-hubs/README.md#differences-from-azure). The task stops each test program that runs for more than 30 minutes.
+A case that waits for a time limit, such as a message's expiration, fails if the wait takes more than two minutes. The `event-hubs` case `signature-expires-on-open-links` waits five and a half minutes after its signature expires before it opens new links, because Azure [accepts a signature for about five minutes after its expiry](services/event-hubs/README.md#differences-from-azure). The task stops each test program that runs for more than an hour.
 
 ## Clean up after an interrupted run
 
