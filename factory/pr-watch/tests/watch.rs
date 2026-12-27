@@ -1,0 +1,975 @@
+//! The watcher claims, reviews, and posts through the programs it drives.
+//!
+//! This test binary also plays `gh`, `runner`, and `pr-dispatch`. Before
+//! any test starts, `main` copies it under each of those names into a folder of its own, with the
+//! built watcher beside it, and each test runs that copy with the folder and Git's folder as its
+//! only `PATH` entries, so the watcher finds the stand-ins and the real Git. Started under one of
+//! those names, the binary records the call in the folder that `PR_WATCH_TEST_ANSWERS` names and
+//! answers from `<program>.json` there: a list of `[prefix, output, exit code, uses]`, of which it
+//! uses the first whose prefix starts the call's arguments joined by spaces and that hasn't answered
+//! `uses` times yet, where 0 means any number of times. The watcher's clock is fixed at `NOW`.
+#![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "A plain harness has no cfg(test), so it reports through standard output, and its \
+              tests and stand-ins fail by panicking, as libtest tests do."
+)]
+#[path = "../../../xtask/tests/support/executable_copy.rs"]
+mod executable_copy;
+#[path = "../../runner/tests/shared/harness.rs"]
+mod harness;
+
+use executable_copy::copy_executable;
+use serde_json::{Value, json};
+use std::{
+    env,
+    fs::{self, OpenOptions},
+    io::{self, ErrorKind, Write},
+    path::{Path, PathBuf},
+    process::{Command, ExitCode, Output, Stdio},
+};
+
+/// Names the test's folder, where the stand-ins find their answers and record their calls.
+const ANSWERS: &str = "PR_WATCH_TEST_ANSWERS";
+
+/// The programs this binary plays.
+const STAND_INS: [&str; 3] = ["gh", "runner", "pr-dispatch"];
+
+/// Where the stand-in runner's status says the review is, relative to the runner's state.
+const OUTPUT: &str = "runs/stand-in/steps/review/1";
+
+/// The time the watcher's clock reads in every test.
+const NOW: u64 = 1_800_000_000;
+
+/// How old a claim is when another watcher takes it over.
+const STALE: u64 = 3 * 60 * 60;
+
+const TESTS: &[harness::Test] = &[
+    (
+        "a_first_review_claims_the_head_and_edits_the_claim_into_the_review",
+        a_first_review_claims_the_head_and_edits_the_claim_into_the_review,
+    ),
+    (
+        "a_head_another_watcher_claimed_or_reviewed_is_skipped",
+        a_head_another_watcher_claimed_or_reviewed_is_skipped,
+    ),
+    (
+        "a_failed_run_removes_the_claim_and_counts_the_failure",
+        a_failed_run_removes_the_claim_and_counts_the_failure,
+    ),
+    (
+        "a_dry_run_prints_the_review_and_posts_nothing",
+        a_dry_run_prints_the_review_and_posts_nothing,
+    ),
+    (
+        "a_pull_request_pr_dispatch_doesnt_list_isnt_reviewed",
+        a_pull_request_pr_dispatch_doesnt_list_isnt_reviewed,
+    ),
+    (
+        "a_trusted_branch_without_the_workflow_is_skipped_before_a_claim",
+        a_trusted_branch_without_the_workflow_is_skipped_before_a_claim,
+    ),
+    (
+        "a_claim_three_hours_old_is_taken_over",
+        a_claim_three_hours_old_is_taken_over,
+    ),
+    (
+        "an_earlier_claim_posted_meanwhile_withdraws_mine",
+        an_earlier_claim_posted_meanwhile_withdraws_mine,
+    ),
+    (
+        "a_review_that_cant_be_posted_withdraws_the_claim",
+        a_review_that_cant_be_posted_withdraws_the_claim,
+    ),
+    (
+        "a_failed_dry_run_isnt_counted",
+        a_failed_dry_run_isnt_counted,
+    ),
+    (
+        "a_pull_request_that_moved_is_skipped_without_a_claim",
+        a_pull_request_that_moved_is_skipped_without_a_claim,
+    ),
+    (
+        "a_claim_whose_recheck_fails_is_withdrawn",
+        a_claim_whose_recheck_fails_is_withdrawn,
+    ),
+    (
+        "a_pull_request_that_moves_while_preparing_isnt_claimed",
+        a_pull_request_that_moves_while_preparing_isnt_claimed,
+    ),
+    (
+        "a_claim_that_cant_be_posted_removes_the_run_and_counts_the_failure",
+        a_claim_that_cant_be_posted_removes_the_run_and_counts_the_failure,
+    ),
+    (
+        "a_stacked_pull_request_runs_the_trusted_branchs_workflow",
+        a_stacked_pull_request_runs_the_trusted_branchs_workflow,
+    ),
+    (
+        "a_second_run_in_the_same_second_gets_its_own_name",
+        a_second_run_in_the_same_second_gets_its_own_name,
+    ),
+    (
+        "a_review_whose_run_names_are_all_taken_fails",
+        a_review_whose_run_names_are_all_taken_fails,
+    ),
+    (
+        "a_relative_state_directory_is_resolved_where_the_watcher_starts",
+        a_relative_state_directory_is_resolved_where_the_watcher_starts,
+    ),
+];
+
+/// A stand-in's answer: the prefix of the calls it answers, its output, its exit code, and how
+/// many times it answers, with 0 for any number.
+type Answer = (String, String, u8, u32);
+
+/// A test's folder: the source repository, the watcher's state, and the stand-ins' answers.
+struct Case {
+    dir: PathBuf,
+    base: String,
+    head: String,
+}
+
+impl Case {
+    /// A source repository whose `main` holds one commit, with the pr-review workflow, and whose pull request 7 adds two
+    /// commits on it, the second `head`. The stand-ins answer as GitHub, the runner, and
+    /// the dispatcher would for a first review of `head` that passes.
+    fn new(name: &str) -> Self {
+        let dir = fresh_dir(name);
+        let source = dir.join("source");
+        fs::create_dir(&source).unwrap();
+        git(&source, &["init", "--quiet", "--initial-branch=main"]);
+        let workflows = source.join("factory/workflows");
+        fs::create_dir_all(&workflows).unwrap();
+        fs::write(workflows.join("pr-review.yaml"), "name: pr-review\n").unwrap();
+        git(&source, &["add", "factory"]);
+        let base = commit(&source, "base");
+        commit(&source, "first");
+        let head = commit(&source, "head");
+        git(&source, &["update-ref", "refs/pull/7/head", &head]);
+        git(&source, &["reset", "--quiet", "--hard", &base]);
+        fs::create_dir(dir.join("answers")).unwrap();
+        let case = Self { dir, base, head };
+        case.queue("passed");
+        case.comments(&json!([]));
+        case.answer(
+            "gh",
+            &[
+                (
+                    "api graphql",
+                    json!({ "data": { "viewer": { "login": "reviewer" } } }).to_string(),
+                    0,
+                ),
+                ("api --paginate", case.read("comments"), 0),
+                (
+                    "pr view 7",
+                    json!({
+                        "title": "Add a thing",
+                        "body": "It adds a thing.",
+                        "baseRefName": "main",
+                        "headRefOid": case.head,
+                        "author": { "login": "author" },
+                    })
+                    .to_string(),
+                    0,
+                ),
+                ("api -X POST", json!({ "id": 55 }).to_string(), 0),
+                ("api -X PATCH", "{}".to_owned(), 0),
+                ("api -X DELETE", String::new(), 0),
+            ],
+        );
+        case.runner(0);
+
+        let review = json!({
+            "head": case.head,
+            "base": case.base,
+            "result": "no problems found",
+            "report": "### Contribution review: no problems found\n\nIt adds a thing.",
+        });
+        let output = case.state().join("runner").join(OUTPUT);
+        fs::create_dir_all(output.parent().unwrap()).unwrap();
+        fs::write(output, review.to_string()).unwrap();
+        case
+    }
+
+    fn state(&self) -> PathBuf {
+        self.dir.join("state")
+    }
+
+    fn answers(&self) -> PathBuf {
+        self.dir.join("answers")
+    }
+
+    /// Sets what `program` answers, each answer any number of times.
+    fn answer(&self, program: &str, answers: &[(&str, String, u8)]) {
+        let answers: Vec<Answer> = answers
+            .iter()
+            .map(|(prefix, output, code)| ((*prefix).to_owned(), output.clone(), *code, 0))
+            .collect();
+        self.answer_times(program, &answers);
+    }
+
+    /// What `program` answers now.
+    fn answers_of(&self, program: &str) -> Vec<Answer> {
+        serde_json::from_str(&self.read(&format!("{program}.json"))).unwrap()
+    }
+
+    /// Sets what `program` answers, each answer at most its last number of times, or any number
+    /// of times for 0.
+    fn answer_times(&self, program: &str, answers: &[Answer]) {
+        let answers: Vec<Value> = answers
+            .iter()
+            .map(|(prefix, output, code, uses)| json!([prefix, output, code, uses]))
+            .collect();
+        fs::write(
+            self.answers().join(format!("{program}.json")),
+            Value::Array(answers).to_string(),
+        )
+        .unwrap();
+    }
+
+    /// Makes the stand-in runner's `run` exit with `code`.
+    fn runner(&self, code: u8) {
+        let status = json!({
+            "status": if code == 0 { "complete" } else { "blocked" },
+            "results": [{ "output": OUTPUT, "passed": code == 0 }],
+        });
+        self.answer(
+            "runner",
+            &[
+                ("isolate", String::new(), 0),
+                ("run", "run `stand-in` is complete\n".to_owned(), code),
+                ("status", status.to_string(), 0),
+            ],
+        );
+    }
+
+    /// Makes `pr-dispatch` list pull request 7 at its head with `checks`.
+    fn queue(&self, checks: &str) {
+        let queue = json!([{ "number": 7, "head": self.head, "checks": checks }]);
+        self.answer("pr-dispatch", &[("", queue.to_string(), 0)]);
+    }
+
+    /// Sets the pull request's comments, as one page.
+    fn comments(&self, comments: &Value) {
+        fs::write(
+            self.answers().join("comments"),
+            json!([comments]).to_string(),
+        )
+        .unwrap();
+        if self.answers().join("gh.json").exists() {
+            let mut answers: Vec<Value> = serde_json::from_str(&self.read("gh.json")).unwrap();
+            answers[1] = json!(["api --paginate", self.read("comments"), 0, 0]);
+            fs::write(
+                self.answers().join("gh.json"),
+                Value::Array(answers).to_string(),
+            )
+            .unwrap();
+        }
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.answers().join(name)).unwrap_or_default()
+    }
+
+    /// Runs the watcher with `args`, then `-- copilot --allow-tool=write`.
+    fn run(&self, args: &[&str]) -> Output {
+        self.run_in(&self.dir, &self.state(), args)
+    }
+
+    /// Runs the watcher in `dir` with the state directory `state`, as [`Case::run`] does.
+    fn run_in(&self, dir: &Path, state: &Path, args: &[&str]) -> Output {
+        Command::new(programs().join(exe("pr-watch")))
+            .current_dir(dir)
+            .env("PR_WATCH_CLOCK", NOW.to_string())
+            .args(args)
+            .arg("--state")
+            .arg(state)
+            .arg("--source")
+            .arg(self.dir.join("source"))
+            .args(["--", "copilot", "--allow-tool=write"])
+            .env("PATH", search_path())
+            .env(ANSWERS, self.answers())
+            .env_remove("GH_PROMPT_DISABLED")
+            .env_remove("GH_TELEMETRY")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    }
+
+    /// The calls the stand-ins recorded, in order, each as the program and its arguments.
+    fn calls(&self) -> Vec<String> {
+        self.read("calls").lines().map(str::to_owned).collect()
+    }
+
+    /// The comment bodies the watcher sent to `gh`, in order.
+    fn bodies(&self) -> Vec<String> {
+        self.read("bodies")
+            .lines()
+            .map(|line| {
+                serde_json::from_str::<Value>(line).unwrap()["body"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    /// The `pull-request` input the runner received.
+    fn input(&self) -> Value {
+        serde_json::from_str(&self.read("pull-request")).unwrap()
+    }
+
+    fn called(&self, prefix: &str) -> bool {
+        self.calls().iter().any(|call| call.starts_with(prefix))
+    }
+}
+
+impl Drop for Case {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn a_first_review_claims_the_head_and_edits_the_claim_into_the_review() {
+    let case = Case::new("first");
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let head = &case.head;
+    let bodies = case.bodies();
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    assert!(
+        bodies[0].starts_with(&format!(
+            "<!-- pr-watch {{\"head\":\"{head}\",\"state\":\"reviewing\",\"at\":"
+        )),
+        "{}",
+        bodies[0]
+    );
+    assert!(bodies[0].contains("for @reviewer"), "{}", bodies[0]);
+    assert!(
+        bodies[1].starts_with(&format!(
+            "<!-- pr-watch {{\"head\":\"{head}\",\"state\":\"reviewed\",\"at\":"
+        )),
+        "{}",
+        bodies[1]
+    );
+    assert!(
+        bodies[1].contains("\n### Contribution review: no problems found\n\nIt adds a thing.\n")
+    );
+    assert!(bodies[1].contains("An AI agent (copilot"), "{}", bodies[1]);
+    assert!(case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X POST repos/Azure/double/issues/7/comments --input "));
+    assert!(case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X PATCH repos/Azure/double/issues/comments/55 --input "));
+    let run = case
+        .calls()
+        .into_iter()
+        .find(|call| call.starts_with("runner run "))
+        .unwrap();
+    assert!(
+        run.ends_with(" -- agent-dispatch copilot --allow-tool=write"),
+        "{run}"
+    );
+    let input = case.input();
+    assert_eq!(input["repository"], "Azure/double");
+    assert_eq!(input["number"], 7);
+    assert_eq!(input["head"], json!(head));
+    assert_eq!(input["base"], json!(case.base));
+    assert_eq!(input["checks"], "passed");
+    assert_eq!(input["description"], "It adds a thing.");
+    assert_eq!(input["earlier"], Value::Null);
+    assert_eq!(bundle_heads(&case), ["refs/heads/review-7"]);
+    let api: Vec<String> = case
+        .calls()
+        .into_iter()
+        .filter(|call| call.contains(" api "))
+        .collect();
+    assert_eq!(api.len(), 6, "{api:?}");
+    for call in api {
+        assert!(call.contains(" --hostname github.com"), "{call}");
+    }
+}
+
+fn a_pull_request_that_moves_while_preparing_isnt_claimed() {
+    let case = Case::new("moves");
+    let mut answers = case.answers_of("gh");
+    let view = answers
+        .iter()
+        .position(|answer| answer.0 == "pr view 7")
+        .unwrap();
+    answers[view].3 = 1;
+    let moved = answers[view].1.replace(&case.head, &case.base);
+    answers.insert(view + 1, ("pr view 7".to_owned(), moved, 0, 0));
+    case.answer_times("gh", &answers);
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains(&format!("the pull request moved to {}", case.base)),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(case.called("runner isolate"));
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X"));
+    assert!(!case.called("runner run"));
+    assert_eq!(case.bodies(), Vec::<String>::new());
+}
+
+fn a_claim_that_cant_be_posted_removes_the_run_and_counts_the_failure() {
+    let case = Case::new("unclaimed");
+    let mut answers = case.answers_of("gh");
+    for answer in &mut answers {
+        if answer.0 == "api -X POST" {
+            answer.2 = 1;
+        }
+    }
+    case.answer_times("gh", &answers);
+    let out = case.run(&["review", "7"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(case.called("runner isolate"));
+    assert!(!case.called("runner run"));
+    assert!(
+        !case.state().join("runs").read_dir().unwrap().any(|run| run
+            .unwrap()
+            .path()
+            .join("work")
+            .exists())
+    );
+    let count = case.state().join("failed").join(&case.head);
+    assert_eq!(fs::read_to_string(count).unwrap(), "1");
+}
+
+/// A pull request stacked on a branch whose workflow differs runs the trusted branch's
+/// workflow: the run's repository comes from `main`, and the target branch's commits reach the
+/// review only in the bundle.
+fn a_stacked_pull_request_runs_the_trusted_branchs_workflow() {
+    let case = Case::new("stacked");
+    let source = case.dir.join("source");
+    git(&source, &["switch", "--quiet", "-c", "feature"]);
+    fs::write(
+        source.join("factory/workflows/pr-review.yaml"),
+        "name: tampered\n",
+    )
+    .unwrap();
+    git(&source, &["add", "factory"]);
+    let target = commit(&source, "tamper with the workflow");
+    git(&source, &["switch", "--quiet", "-c", "stacked"]);
+    let head = commit(&source, "stacked");
+    git(&source, &["update-ref", "refs/pull/7/head", &head]);
+    git(&source, &["switch", "--quiet", "main"]);
+    for program in ["gh", "pr-dispatch"] {
+        let mut answers = case.answers_of(program);
+        for answer in &mut answers {
+            answer.1 = answer.1.replace(&case.head, &head);
+            answer.1 = answer
+                .1
+                .replace("\"baseRefName\":\"main\"", "\"baseRefName\":\"feature\"");
+        }
+        case.answer_times(program, &answers);
+    }
+    let output = case.state().join("runner").join(OUTPUT);
+    let review = fs::read_to_string(&output)
+        .unwrap()
+        .replace(&case.head, &head);
+    fs::write(&output, review).unwrap();
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let isolate = case
+        .calls()
+        .into_iter()
+        .find(|call| call.starts_with("runner isolate "))
+        .unwrap();
+    assert!(
+        isolate.contains(&format!(" --base {} ", case.base)),
+        "{isolate}"
+    );
+    assert_eq!(case.input()["base"], json!(target));
+    let runs: Vec<PathBuf> = fs::read_dir(case.state().join("runs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    let verified = git(
+        &source,
+        &[
+            "bundle",
+            "verify",
+            runs[0].join("commits.bundle").to_str().unwrap(),
+        ],
+    );
+    assert!(verified.contains(&case.base), "{verified}");
+    assert!(!verified.contains(&target), "{verified}");
+}
+
+/// Two reviews of a head in the same second keep their runs apart.
+fn a_second_run_in_the_same_second_gets_its_own_name() {
+    let case = Case::new("same-second");
+    for _ in 0..2 {
+        let out = case.run(&["review", "7", "--dry-run"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    }
+    let mut runs: Vec<String> = fs::read_dir(case.state().join("runs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    runs.sort();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert_eq!(runs[1], format!("{}-2", runs[0]));
+}
+
+/// When every name for a run is taken, the watcher fails rather than write into another run.
+fn a_review_whose_run_names_are_all_taken_fails() {
+    let case = Case::new("taken");
+    let name = format!("pr-7-{}-{NOW}", &case.head[..12]);
+    let runs = case.state().join("runs");
+    for n in 1..=100 {
+        let run = if n == 1 {
+            name.clone()
+        } else {
+            format!("{name}-{n}")
+        };
+        fs::create_dir_all(runs.join(run)).unwrap();
+    }
+    let out = case.run(&["review", "7"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("100 runs named"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(fs::read_dir(runs.join(&name)).unwrap().next().is_none());
+    assert!(!case.called("runner "));
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X POST"));
+}
+
+fn a_relative_state_directory_is_resolved_where_the_watcher_starts() {
+    let case = Case::new("relative");
+    let out = case.run_in(&case.dir, Path::new("state"), &["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(bundle_heads(&case), ["refs/heads/review-7"]);
+    let state = case.state();
+    for call in case
+        .calls()
+        .iter()
+        .filter(|call| call.starts_with("runner "))
+    {
+        let program_state = call
+            .split(' ')
+            .skip_while(|arg| *arg != "--state" && *arg != "--dir")
+            .nth(1);
+        if let Some(path) = program_state {
+            assert!(Path::new(path).starts_with(&state), "{call}");
+        }
+    }
+    assert_eq!(case.bodies().len(), 2);
+}
+
+fn a_head_another_watcher_claimed_or_reviewed_is_skipped() {
+    let case = Case::new("skipped");
+    let head = &case.head;
+    for state in ["reviewing", "reviewed"] {
+        let marker = format!(
+            "<!-- pr-watch {{\"head\":\"{head}\",\"state\":\"{state}\",\"at\":{NOW}}} -->\nBusy."
+        );
+        case.comments(&json!([member(1, &marker)]));
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert!(text(&out.stderr).contains(&format!("#7: skipped {head}")));
+    }
+    assert_eq!(case.bodies(), Vec::<String>::new());
+    assert!(!case.called("runner"));
+}
+
+fn a_failed_run_removes_the_claim_and_counts_the_failure() {
+    let case = Case::new("failed");
+    case.runner(1);
+    let out = case.run(&["review", "7"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(case.called(
+        "gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments/55"
+    ));
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X PATCH"));
+    let count = case.state().join("failed").join(&case.head);
+    assert_eq!(fs::read_to_string(&count).unwrap(), "1");
+    let out = case.run(&["review", "7"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(fs::read_to_string(&count).unwrap(), "2");
+    let runs = case
+        .calls()
+        .iter()
+        .filter(|call| call.starts_with("runner run "))
+        .count();
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("whose review failed 2 times here"));
+    let after = case
+        .calls()
+        .iter()
+        .filter(|call| call.starts_with("runner run "))
+        .count();
+    assert_eq!(runs, after);
+}
+
+fn a_dry_run_prints_the_review_and_posts_nothing() {
+    let case = Case::new("dry-run");
+    let out = case.run(&["review", "7", "--dry-run"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("\"state\":\"reviewed\""), "{stdout}");
+    assert!(stdout.contains("### Contribution review: no problems found"));
+    assert_eq!(case.bodies(), Vec::<String>::new());
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X"));
+}
+
+fn a_pull_request_pr_dispatch_doesnt_list_isnt_reviewed() {
+    let case = Case::new("unlisted");
+    case.answer("pr-dispatch", &[("", "[]".to_owned(), 0)]);
+    let out = case.run(&["review", "7"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("pull request #7 isn't ready for review"));
+    let calls = case.calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls[0].starts_with("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api graphql"));
+    assert_eq!(calls[1], "pr-dispatch ");
+}
+
+fn a_claim_three_hours_old_is_taken_over() {
+    let case = Case::new("stale");
+    let head = &case.head;
+    let claim = |at: u64| {
+        format!(
+            "<!-- pr-watch {{\"head\":\"{head}\",\"state\":\"reviewing\",\"at\":{at}}} -->\nBusy."
+        )
+    };
+    case.comments(&json!([member(1, &claim(NOW - STALE + 1))]));
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("skipped"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(!case.called("runner"));
+    case.comments(&json!([member(1, &claim(NOW - STALE))]));
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(case.bodies().len(), 2);
+}
+
+fn an_earlier_claim_posted_meanwhile_withdraws_mine() {
+    let case = Case::new("outranked");
+    let head = &case.head;
+    let theirs = format!(
+        "<!-- pr-watch {{\"head\":\"{head}\",\"state\":\"reviewing\",\"at\":{NOW}}} -->\nBusy."
+    );
+    let mut answers = case.answers_of("gh");
+    // The reads before the claim see no claim; the read after it sees theirs.
+    answers[1].3 = 2;
+    let later = json!([[member(3, &theirs)]]).to_string();
+    answers.insert(2, ("api --paginate".to_owned(), later, 0, 0));
+    case.answer_times("gh", &answers);
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("another watcher claimed it first"));
+    assert!(case.called(
+        "gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments/55"
+    ));
+    assert!(!case.called("runner run"));
+    assert_eq!(case.bodies().len(), 1);
+}
+
+fn a_review_that_cant_be_posted_withdraws_the_claim() {
+    let case = Case::new("unposted");
+    let mut answers = case.answers_of("gh");
+    for answer in &mut answers {
+        if answer.0 == "api -X PATCH" {
+            answer.2 = 1;
+        }
+    }
+    case.answer_times("gh", &answers);
+    let out = case.run(&["review", "7"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("cannot post the review, which is in "));
+    assert!(text(&out.stderr).contains("review.json"));
+    assert!(case.called(
+        "gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments/55"
+    ));
+    assert!(!case.state().join("failed").exists());
+}
+
+fn a_pull_request_that_moved_is_skipped_without_a_claim() {
+    let case = Case::new("moved");
+    let mut answers = case.answers_of("gh");
+    let base = case.base.clone();
+    for answer in &mut answers {
+        if answer.0 == "pr view 7" {
+            answer.1 = answer.1.replace(&case.head, &base);
+        }
+    }
+    case.answer_times("gh", &answers);
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains(&format!("the pull request moved to {base}")));
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X"));
+    assert!(!case.called("runner"));
+
+    let case = Case::new("moved-ref");
+    let base = case.base.clone();
+    git(
+        &case.dir.join("source"),
+        &["update-ref", "refs/pull/7/head", &base],
+    );
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains(&format!("the pull request moved to {base}")));
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X"));
+    assert!(!case.called("runner"));
+}
+
+fn a_claim_whose_recheck_fails_is_withdrawn() {
+    let case = Case::new("recheck");
+    let mut answers = case.answers_of("gh");
+    answers[1].3 = 2;
+    answers.insert(2, ("api --paginate".to_owned(), String::new(), 1, 0));
+    case.answer_times("gh", &answers);
+    let out = case.run(&["review", "7"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(case.called(
+        "gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments/55"
+    ));
+    assert!(!case.called("runner run"));
+    assert!(
+        !case.state().join("runs").read_dir().unwrap().any(|run| run
+            .unwrap()
+            .path()
+            .join("work")
+            .exists())
+    );
+}
+
+fn a_failed_dry_run_isnt_counted() {
+    let case = Case::new("dry-failure");
+    case.runner(1);
+    let out = case.run(&["review", "7", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!case.state().join("failed").exists());
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X"));
+}
+
+fn a_trusted_branch_without_the_workflow_is_skipped_before_a_claim() {
+    let case = Case::new("no-workflow");
+    let source = case.dir.join("source");
+    git(&source, &["rm", "--quiet", "-r", "factory"]);
+    commit(&source, "no workflow");
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr)
+            .contains("the trusted branch `main` has no factory/workflows/pr-review.yaml"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(case.bodies(), Vec::<String>::new());
+    assert!(!case.called("runner"));
+    assert!(!case.state().join("failed").exists());
+}
+
+/// A comment by a member of the repository, as GitHub returns it.
+fn member(id: u64, body: &str) -> Value {
+    json!({ "id": id, "body": body, "user": { "login": "member" }, "author_association": "MEMBER" })
+}
+
+/// The refs in the commits bundle of the case's only run.
+fn bundle_heads(case: &Case) -> Vec<String> {
+    let runs: Vec<PathBuf> = fs::read_dir(case.state().join("runs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let heads = git(
+        &case.dir,
+        &[
+            "bundle",
+            "list-heads",
+            runs[0].join("commits.bundle").to_str().unwrap(),
+        ],
+    );
+    let mut heads: Vec<String> = heads
+        .lines()
+        .map(|line| line.split(' ').nth(1).unwrap().to_owned())
+        .collect();
+    heads.sort();
+    heads
+}
+
+/// Runs Git in `dir` and returns its output.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", text(&out.stderr));
+    text(&out.stdout).trim().to_owned()
+}
+
+/// Commits a change to `file` with `message` and returns the commit.
+fn commit(dir: &Path, message: &str) -> String {
+    fs::write(dir.join("file"), format!("{message}\n")).unwrap();
+    git(dir, &["add", "file"]);
+    git(
+        dir,
+        &["commit", "--quiet", "--no-verify", "--message", message],
+    );
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+/// Creates a directory that didn't exist before, so the test removes only what it created.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn fresh_dir(name: &str) -> PathBuf {
+    let base = format!("pr-watch-{}-{name}", std::process::id());
+    for attempt in 0.. {
+        let dir = env::temp_dir().join(format!("{base}-{attempt}"));
+        match fs::create_dir(&dir) {
+            Ok(()) => return dir,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => panic!("cannot create {}: {error}", dir.display()),
+        }
+    }
+    unreachable!("the attempts never end")
+}
+
+/// The folder that holds the copies of the watcher and the stand-ins for this run.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn programs() -> PathBuf {
+    env::temp_dir().join(format!("pr-watch-{}-programs", std::process::id()))
+}
+
+fn exe(name: &str) -> String {
+    format!("{name}{}", env::consts::EXE_SUFFIX)
+}
+
+/// The folder of the stand-ins, then the folder of the host's Git.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn search_path() -> std::ffi::OsString {
+    let host = env::var_os("PATH").unwrap_or_default();
+    let git = env::split_paths(&host)
+        .find(|dir| dir.join(exe("git")).is_file())
+        .expect("Git on PATH");
+    env::join_paths([programs(), git]).unwrap()
+}
+
+/// Creates [`programs`] and copies the built watcher and this binary, under each stand-in's
+/// name, into it. `main` calls it before any test starts. It fails when the folder already
+/// exists rather than remove files that this run didn't create.
+fn copy_programs() -> io::Result<()> {
+    let dir = programs();
+    fs::create_dir(&dir)?;
+    let this = env::current_exe()?;
+    for name in STAND_INS {
+        copy_executable(&this, &dir.join(exe(name)));
+    }
+    copy_executable(
+        Path::new(env!("CARGO_BIN_EXE_pr-watch")),
+        &dir.join(exe("pr-watch")),
+    );
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    if let Some(program) = stand_in() {
+        return play(&program);
+    }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
+    let args: Vec<String> = env::args().skip(1).collect();
+    if let Err(error) = copy_programs() {
+        println!(
+            "cannot prepare {}: {error}. Remove it if no test run is using it.",
+            programs().display()
+        );
+        return ExitCode::FAILURE;
+    }
+    let code = harness::main(TESTS, &args);
+    let _ = fs::remove_dir_all(programs());
+    code
+}
+
+/// The stand-in this process was started as, if any.
+fn stand_in() -> Option<String> {
+    let exe = env::current_exe().ok()?;
+    let stem = exe.file_stem()?.to_str()?;
+    STAND_INS.contains(&stem).then(|| stem.to_owned())
+}
+
+/// Plays `program`: records the call, keeps the files it was given, and answers.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn play(program: &str) -> ExitCode {
+    let dir = PathBuf::from(env::var_os(ANSWERS).unwrap());
+    let args: Vec<String> = env::args().skip(1).collect();
+    let joined = args.join(" ");
+    let line = if program == "gh" {
+        let prompts = env::var("GH_PROMPT_DISABLED").unwrap_or_default();
+        let telemetry = env::var("GH_TELEMETRY").unwrap_or_default();
+        format!("gh GH_PROMPT_DISABLED={prompts} GH_TELEMETRY={telemetry} {joined}")
+    } else {
+        format!("{program} {joined}")
+    };
+    append(&dir.join("calls"), &line);
+    for pair in args.windows(2).filter(|pair| pair[0] == "--input") {
+        match pair[1].split_once('=') {
+            Some(("pull-request", file)) => {
+                fs::copy(file, dir.join("pull-request")).unwrap();
+            }
+            Some(_) => {}
+            None => append(&dir.join("bodies"), &fs::read_to_string(&pair[1]).unwrap()),
+        }
+    }
+    let answers: Vec<(String, String, u8, u32)> =
+        serde_json::from_str(&fs::read_to_string(dir.join(format!("{program}.json"))).unwrap())
+            .unwrap();
+    let used = |index: usize| dir.join(format!("{program}.{index}.used"));
+    let found = answers
+        .into_iter()
+        .enumerate()
+        .find(|(index, (prefix, _, _, uses))| {
+            let count: u32 =
+                fs::read_to_string(used(*index)).map_or(0, |count| count.parse().unwrap());
+            joined.starts_with(prefix.as_str()) && (*uses == 0 || count < *uses)
+        });
+    let Some((index, (_, output, code, _))) = found else {
+        eprintln!("the stand-in {program} has no answer for `{joined}`");
+        return ExitCode::from(9);
+    };
+    let count: u32 = fs::read_to_string(used(index)).map_or(0, |count| count.parse().unwrap());
+    fs::write(used(index), (count + 1).to_string()).unwrap();
+    io::stdout().write_all(output.as_bytes()).unwrap();
+    ExitCode::from(code)
+}
+
+fn append(file: &Path, line: &str) {
+    let mut out = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)
+        .unwrap();
+    writeln!(out, "{line}").unwrap();
+}

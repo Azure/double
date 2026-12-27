@@ -1,0 +1,494 @@
+//! Reviews an Azure Double pull request that is ready for review with the pr-review workflow,
+//! once for each head, and posts the report as a comment: docs/factory/pr-watch.md.
+//!
+//! Several people can run a watcher at once. Before a review, a watcher posts a comment that
+//! claims the head, and it edits that comment into the review when the review is done. Another
+//! watcher skips a head with a review or a recent claim.
+mod claim;
+#[path = "../../checks/pr-dispatch/src/gh.rs"]
+mod gh;
+mod github;
+mod options;
+mod process;
+mod review;
+mod world;
+
+use claim::{Decision, Reading, Trust};
+use options::{Command, Options};
+use serde::Deserialize;
+use std::{
+    env,
+    ffi::OsString,
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+use world::World;
+
+/// A claim this old or older is taken over. It is longer than a run can take: the workflow's
+/// two attempts of 30 minutes each, their checks, and the preparation.
+const STALE: u64 = 3 * 60 * 60;
+
+/// A head whose run failed this many times on this machine isn't tried again.
+const FAILURES: u32 = 2;
+
+/// The environment variable that sets the time, in seconds since the Unix epoch, for a test.
+const CLOCK: &str = "PR_WATCH_CLOCK";
+
+/// A pull request that `pr-dispatch` lists as ready for review.
+#[derive(Debug, Deserialize)]
+struct Ready {
+    number: u64,
+    head: String,
+    checks: String,
+}
+
+/// The command line, the surroundings, and the signed-in login, which every stage reads.
+struct Watcher {
+    options: Options,
+    world: World,
+    login: String,
+    trust: Trust,
+}
+
+fn main() -> ExitCode {
+    // The watcher runs programs in other folders, so a relative state path must not reach them.
+    let options = match options::parse(&arguments()).and_then(|mut options| {
+        options.state = std::path::absolute(&options.state)
+            .map_err(|error| format!("cannot resolve `{}`: {error}", options.state.display()))?;
+        Ok(options)
+    }) {
+        Ok(options) => options,
+        Err(error) => {
+            log(&format!("{error}\n{}", options::USAGE));
+            return ExitCode::from(2);
+        }
+    };
+    let world = match setting(CLOCK) {
+        Ok(clock) => World::new(clock),
+        Err(error) => {
+            log(&error);
+            return ExitCode::from(2);
+        }
+    };
+    match run(options, world) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            log(&error);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(options: Options, world: World) -> Result<(), String> {
+    let login = gh::login()?;
+    let mut logins = options.trust.clone();
+    logins.push(login.clone());
+    let watcher = Watcher {
+        options,
+        world,
+        login,
+        trust: Trust { logins },
+    };
+    match watcher.options.command {
+        Command::Review(number) => watcher.review_number(number),
+    }
+}
+
+impl Watcher {
+    /// Reviews pull request `number` now, when `pr-dispatch` lists it as ready.
+    fn review_number(&self, number: u64) -> Result<(), String> {
+        let ready = queue()?
+            .into_iter()
+            .find(|ready| ready.number == number)
+            .ok_or_else(|| {
+                format!(
+                    "pull request #{number} isn't ready for review: pr-dispatch doesn't list it"
+                )
+            })?;
+        self.consider(&ready)
+    }
+
+    /// Reviews `ready` unless another watcher reviewed or claimed its head.
+    fn consider(&self, ready: &Ready) -> Result<(), String> {
+        let number = ready.number;
+        let head = &ready.head;
+        if failures(&self.options.state, head) >= FAILURES {
+            log(&format!(
+                "#{number}: skipped {head}, whose review failed {FAILURES} times here"
+            ));
+            return Ok(());
+        }
+        let pull = github::pull(number)?;
+        if &pull.head_ref_oid != head {
+            log(&format!(
+                "#{number}: skipped {head}, the pull request moved to {}",
+                pull.head_ref_oid
+            ));
+            return Ok(());
+        }
+        let author = &pull.author.login;
+        if self.skip(number, head, author)?.is_some() {
+            return Ok(());
+        }
+        let Some((setup, prepared)) = self.prepare(ready, &pull)? else {
+            return Ok(());
+        };
+        self.claim_and_run(ready, author, &setup, &prepared)
+    }
+
+    /// Prepares the run of `pull`. Returns `None`, after logging why, when the head can't be
+    /// reviewed or another watcher claimed it meanwhile.
+    fn prepare(
+        &self,
+        ready: &Ready,
+        pull: &github::Pull,
+    ) -> Result<Option<(review::Setup<'_>, review::Prepared)>, String> {
+        let (number, head) = (ready.number, &ready.head);
+        let setup = review::Setup {
+            state: &self.options.state,
+            source: &self.options.source,
+            trusted: &self.options.trusted_branch,
+            agent: &self.options.agent,
+        };
+        let name = format!(
+            "pr-{number}-{}-{}",
+            &head[..head.len().min(12)],
+            self.world.now()
+        );
+        let run = reserve(&self.options.state.join("runs"), &name)?;
+        let reserved = self.options.state.join("runs").join(&run);
+        let request = review::Request {
+            number,
+            head,
+            checks: &ready.checks,
+            pull,
+            run,
+        };
+        let prepared = match review::prepare(&setup, request) {
+            Ok(review::Preparation::Ready(prepared)) => prepared,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&reserved);
+                return Err(error);
+            }
+            Ok(review::Preparation::Skip(why)) => {
+                let _ = fs::remove_dir_all(&reserved);
+                log(&format!("#{number}: skipped {head}, {why}"));
+                return Ok(None);
+            }
+        };
+        // Preparing takes a while, so look once more before claiming: the head may have moved,
+        // or another watcher may have claimed it.
+        let go = github::pull(number).and_then(|live| {
+            if &live.head_ref_oid == head {
+                Ok(self.skip(number, head, &pull.author.login)?.is_none())
+            } else {
+                log(&format!(
+                    "#{number}: skipped {head}, the pull request moved to {}",
+                    live.head_ref_oid
+                ));
+                Ok(false)
+            }
+        });
+        if go != Ok(true) {
+            review::discard(&prepared);
+        }
+        Ok(go?.then_some((setup, prepared)))
+    }
+
+    /// Claims the head, runs the review, and edits the claim into it. In a dry run it claims
+    /// nothing and prints the review.
+    fn claim_and_run(
+        &self,
+        ready: &Ready,
+        author: &str,
+        setup: &review::Setup<'_>,
+        prepared: &review::Prepared,
+    ) -> Result<(), String> {
+        let (number, head) = (ready.number, &ready.head);
+        let post = Post {
+            number,
+            head,
+            login: &self.login,
+            agent: &self.options.agent[0],
+            dir: prepared.dir(),
+        };
+        let claimed = if self.options.dry_run {
+            None
+        } else {
+            // A claim that can't be posted, for example on a locked conversation, counts as a
+            // failure, so the watcher doesn't prepare the head again on every look.
+            let id = post.claim(self.world.now()).inspect_err(|_| {
+                record_failure(&self.options.state, head);
+                review::discard(prepared);
+            })?;
+            let outranked = github::comments(number)
+                .map(|comments| claim::outranked(&comments, head, id, &self.reading(author)));
+            if outranked != Ok(false) {
+                post.withdraw(id);
+                review::discard(prepared);
+                return outranked.map(|_| {
+                    log(&format!(
+                        "#{number}: skipped {head}, another watcher claimed it first"
+                    ));
+                });
+            }
+            Some(id)
+        };
+        let result = review::run(setup, prepared).and_then(|review| {
+            if &review.head == head {
+                Ok(review)
+            } else {
+                Err(format!("the review read {}, not {head}", review.head))
+            }
+        });
+        let review = match result {
+            Ok(review) => review,
+            Err(error) => {
+                if let Some(id) = claimed {
+                    record_failure(&self.options.state, head);
+                    post.withdraw(id);
+                }
+                return Err(error);
+            }
+        };
+        let text = claim::reviewed(
+            head,
+            self.world.now(),
+            &review.report,
+            &self.login,
+            post.agent,
+        );
+        match claimed {
+            Some(id) => post.review(id, &text),
+            None => say(&text),
+        }
+    }
+
+    /// Why to skip `head` now, after logging it, or `None` to go on.
+    fn skip(&self, number: u64, head: &str, author: &str) -> Result<Option<&'static str>, String> {
+        Ok(match self.decide(number, head, author)? {
+            Decision::Skip(why) => {
+                log(&format!("#{number}: skipped {head}, {why}"));
+                Some(why)
+            }
+            Decision::Review => None,
+        })
+    }
+
+    /// Reads the pull request's comments and decides whether to review `head` now.
+    fn decide(&self, number: u64, head: &str, author: &str) -> Result<Decision, String> {
+        let comments = github::comments(number)?;
+        Ok(claim::decide(&comments, head, &self.reading(author)))
+    }
+
+    fn reading<'a>(&'a self, author: &'a str) -> Reading<'a> {
+        Reading {
+            now: self.world.now(),
+            stale: STALE,
+            trust: &self.trust,
+            author,
+        }
+    }
+}
+
+/// The comments a watcher posts for one head.
+struct Post<'a> {
+    number: u64,
+    head: &'a str,
+    login: &'a str,
+    agent: &'a str,
+    /// The run's folder, which keeps each comment as the watcher sent it.
+    dir: PathBuf,
+}
+
+impl Post<'_> {
+    /// Posts the claim, dated `at`, and returns the comment's ID.
+    fn claim(&self, at: u64) -> Result<u64, String> {
+        let text = claim::claim(self.head, at, self.login, self.agent);
+        let id = github::post(
+            self.number,
+            &write_body(&self.dir.join("claim.json"), &text)?,
+        )?;
+        log(&format!("#{}: claimed {}", self.number, self.head));
+        Ok(id)
+    }
+
+    /// Edits the claim `id` into the review `text`. When the review can't be saved or the edit
+    /// fails, it deletes the claim, so the head doesn't look taken, and says where a saved review
+    /// is.
+    fn review(&self, id: u64, text: &str) -> Result<(), String> {
+        let file = write_body(&self.dir.join("review.json"), text).inspect_err(|_| {
+            self.withdraw(id);
+        })?;
+        match github::edit(id, &file) {
+            Ok(()) => {
+                log(&format!(
+                    "#{}: posted the review of {}",
+                    self.number, self.head
+                ));
+                Ok(())
+            }
+            Err(error) => {
+                self.withdraw(id);
+                Err(format!(
+                    "cannot post the review, which is in {}: {error}",
+                    file.display()
+                ))
+            }
+        }
+    }
+
+    /// Deletes the claim `id`, logging a failure, since the claim only delays other watchers.
+    fn withdraw(&self, id: u64) {
+        if let Err(error) = github::delete(id) {
+            log(&format!(
+                "#{}: cannot remove the claim: {error}",
+                self.number
+            ));
+        }
+    }
+}
+
+/// The pull requests `pr-dispatch` lists as ready for review.
+fn queue() -> Result<Vec<Ready>, String> {
+    let out = process::run("pr-dispatch", &[], None, &[])?;
+    serde_json::from_slice(&out)
+        .map_err(|error| format!("pr-dispatch returned unexpected JSON: {error}"))
+}
+
+/// Writes a comment's text as the JSON body GitHub's API takes, and returns the file.
+fn write_body(file: &Path, body: &str) -> Result<PathBuf, String> {
+    let json = serde_json::json!({ "body": body });
+    fs::write(file, json.to_string())
+        .map_err(|error| format!("cannot write {}: {error}", file.display()))?;
+    Ok(file.to_path_buf())
+}
+
+/// Creates the run folder `name` in `runs`, or `name-2` up to `name-100` when another review,
+/// in this or another watcher sharing the state folder, holds it already. Creating the folder
+/// reserves the name, so two watchers never write into the same run.
+fn reserve(runs: &Path, name: &str) -> Result<String, String> {
+    fs::create_dir_all(runs)
+        .map_err(|error| format!("cannot create {}: {error}", runs.display()))?;
+    for n in 1..=100 {
+        let run = if n == 1 {
+            name.to_owned()
+        } else {
+            format!("{name}-{n}")
+        };
+        match fs::create_dir(runs.join(&run)) {
+            Ok(()) => return Ok(run),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(format!(
+                    "cannot create {}: {error}",
+                    runs.join(&run).display()
+                ));
+            }
+        }
+    }
+    Err(format!(
+        "100 runs named {name} already exist in {}",
+        runs.display()
+    ))
+}
+
+/// How many times the run that reviews `head` failed on this machine.
+fn failures(state: &Path, head: &str) -> u32 {
+    fs::read_to_string(state.join("failed").join(head))
+        .ok()
+        .and_then(|count| count.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+fn record_failure(state: &Path, head: &str) {
+    let dir = state.join("failed");
+    let count = failures(state, head) + 1;
+    // A count that can't be written only means the head is tried again.
+    let _ = fs::create_dir_all(&dir).and_then(|()| fs::write(dir.join(head), count.to_string()));
+}
+
+/// Writes `line` to standard output.
+fn say(line: &str) -> Result<(), String> {
+    writeln!(io::stdout().lock(), "{line}").map_err(|error| format!("cannot write: {error}"))
+}
+
+/// Writes `line` to standard error. A line that can't be written is dropped, so the watcher
+/// keeps working.
+pub(crate) fn log(line: &str) {
+    let _ = writeln!(io::stderr().lock(), "{line}");
+}
+
+/// The arguments after the program's name.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
+fn arguments() -> Vec<String> {
+    env::args_os()
+        .skip(1)
+        .map(|arg: OsString| arg.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// The whole number in the environment variable `name`, if it's set.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
+fn setting(name: &str) -> Result<Option<u64>, String> {
+    let Some(value) = env::var_os(name) else {
+        return Ok(None);
+    };
+    let value = value.to_string_lossy();
+    value
+        .parse()
+        .map(Some)
+        .map_err(|error| format!("`{name}` is `{value}`, which isn't a whole number: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reserve;
+    use std::{fs, sync::Barrier, thread};
+
+    /// Two callers that reserve the same name at the same moment, as two watchers sharing a
+    /// state folder do, both succeed and get folders of their own.
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test owns a scratch folder under the system's temporary directory"
+    )]
+    fn simultaneous_reservations_get_distinct_folders() {
+        // `reserve` creates the scratch root atomically too, so the test removes only its own.
+        let temp = std::env::temp_dir();
+        let root =
+            temp.join(reserve(&temp, &format!("pr-watch-reserve-{}", std::process::id())).unwrap());
+        for round in 0..20 {
+            let runs = root.join(round.to_string());
+            let barrier = Barrier::new(2);
+            let names: Vec<Result<String, String>> = thread::scope(|scope| {
+                let callers: Vec<_> = (0..2)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            barrier.wait();
+                            reserve(&runs, "pr-7-head-1")
+                        })
+                    })
+                    .collect();
+                callers
+                    .into_iter()
+                    .map(|caller| caller.join().unwrap())
+                    .collect()
+            });
+            let [Ok(first), Ok(second)] = names.as_slice() else {
+                panic!("{names:?}");
+            };
+            assert_ne!(first, second);
+            assert!(runs.join(first).is_dir() && runs.join(second).is_dir());
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
