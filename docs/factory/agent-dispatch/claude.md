@@ -7,14 +7,17 @@
 Give `claude` as the agent program, then the [options](../agent-dispatch.md#run-it), then the arguments for Claude Code:
 
 ```text
-runner run ... -- agent-dispatch claude --model MODEL --permission-mode acceptEdits
+runner run ... -- agent-dispatch claude --model MODEL
 ```
 
-`--program` is `claude` by default. `MODEL` is a Claude Code model name. Nobody answers a permission prompt during a run, so Claude Code denies a call that needs one. Grant only what the workflow's steps need:
+`--program` is `claude` by default. `MODEL` is a Claude Code model name.
 
-- `--permission-mode acceptEdits` is enough for a step that reads and edits files. It [approves](https://code.claude.com/docs/en/permission-modes) edits and common file commands, such as `mkdir` and `cp`, in `--workdir` and the directories `agent-dispatch` adds with `--add-dir`.
-- `--allowedTools` approves more, by [permission rule](https://code.claude.com/docs/en/permissions). For steps that build and commit, add `--allowedTools "Bash(cargo *),Bash(git *)"`. An agent whose definition grants `web` needs `WebFetch` and `WebSearch` in the list too. An allowed program can start others, so a rule isn't a sandbox.
-- `--permission-mode bypassPermissions` approves nearly every call. Use it only in an isolated container or virtual machine that holds nothing the run may not change or read.
+A step has the [permissions](https://code.claude.com/docs/en/permissions) your own Claude Code settings give it: the mode in `permissions.defaultMode` and the rules in `permissions.allow` and `permissions.deny`. `--safe-mode` leaves them on. It turns off your hooks, so a hook that approves or blocks calls has no effect; use a `deny` rule to block a call. Without `defaultMode`, a step starts in Manual mode, even if your terminal sessions start in auto mode. Claude Code ignores the `allow` rules in a project's `.claude/settings.json` until you trust that folder, and each run has a new working folder, so keep the rules a run needs in your user settings, `~/.claude/settings.json`, or `settings.json` in `CLAUDE_CONFIG_DIR` when you set that variable.
+
+Nobody answers a permission prompt during a run, so Claude Code denies a call your settings don't approve. To change the permissions for one run, or to give its steps the mode of the session that starts it, add Claude Code's own options, such as `--permission-mode acceptEdits` or `--allowedTools "Bash(cargo *),Bash(git *)"`. Two things matter when you choose them:
+
+- `acceptEdits` [approves](https://code.claude.com/docs/en/permission-modes#auto-approve-file-edits-with-acceptedits-mode) ordinary edits, and still denies a write to a [protected path](https://code.claude.com/docs/en/permission-modes#protected-paths) during a run, such as a file in `.cargo` or `.devcontainer`. An `allow` rule in your settings doesn't approve such a write either.
+- `bypassPermissions` approves nearly every call. Use it only in an isolated container or virtual machine that holds nothing the run may not change or read.
 
 ## What it adds to each call
 

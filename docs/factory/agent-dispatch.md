@@ -22,6 +22,8 @@ runner run ... -- agent-dispatch AGENT-PROGRAM [--program EXECUTABLE] [--plugin-
 
 The first argument that isn't one of these options starts the arguments passed on, so give the options before them.
 
+Each step runs with the permission settings of the person who starts the run. `agent-dispatch` adds no permission of its own, except to reach the [directories a work order needs](#what-it-does-for-each-work-order). The agent program reads that person's settings, as it does in any other call, and the arguments passed on change them for one run. An agent session that starts the run doesn't hand on a permission mode or an approval that holds only for that session, so give it as an argument. Each agent program's page says which settings and options count.
+
 To update a saved `copilot-dispatch` command, replace `copilot-dispatch` with `agent-dispatch copilot`, `--copilot` with `--program`, and `--credits-per-unit` with `--cents-per-unit`. The numbers stay the same, because one AI credit is one cent.
 
 ## Agent programs

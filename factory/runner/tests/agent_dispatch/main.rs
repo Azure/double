@@ -70,6 +70,7 @@ macro_rules! shared {
             dispatch::step_without_a_prompt_is_refused,
             dispatch::absent_agent_program_spends_nothing,
             dispatch::missing_agent_program_uses_no_attempt,
+            dispatch::permissions_are_the_launchers,
             models::model_for_agent_replaces_the_shared_model,
             models::malformed_model_for_is_refused,
             models::repair_attempt_runs_on_the_repair_model,

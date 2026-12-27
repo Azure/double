@@ -10,7 +10,9 @@ Give `copilot` as the agent program, then the [options](../agent-dispatch.md#run
 runner run ... -- agent-dispatch copilot --model MODEL --allow-all
 ```
 
-`--program` is `copilot` by default. `MODEL` is a Copilot model name. `--allow-all` is a permission option a run without a person needs: it lets Copilot work without asking for permission, so use it only where you accept that.
+`--program` is `copilot` by default. `MODEL` is a Copilot model name. `--allow-all` approves tools, paths, and URLs broadly, so use it only where you accept that. Deny rules and your organization's policy still apply. Nobody answers a permission prompt during a run, so Copilot denies a request that still needs one. To approve less, give `--allow-tool` rules instead, which `copilot help permissions` describes.
+
+Your own Copilot settings and the environment that starts the run reach each step, and some of them change what Copilot approves. For example, `allowedUrls` in your settings approves the URLs it lists. `COPILOT_ALLOW_ALL` approves every tool, as `--allow-all-tools` does, and not every path and URL; its value `true` also trusts the working folder and loads its hooks. `COPILOT_ASSISTED_APPROVAL` has a model review each request instead of approving it outright, which isn't a security boundary. `copilot help environment` and `copilot help config` describe these and others. Copilot saves an approval you give with "don't ask again" for one repository or directory, and each run has a new one, so don't count on such an approval in a run.
 
 ## What it adds to each call
 

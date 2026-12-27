@@ -130,14 +130,14 @@ The agent runs these commands for you. Run them yourself only when you want to d
    git -C ../factory-work rev-parse HEAD > ../inputs/target-base.txt
    ```
 
-4. From the working directory, start the run. What follows `--` names the agent program that carries out the steps. The example uses Copilot: replace `MODEL` with a Copilot model name, which [`agent-dispatch copilot`](agent-dispatch/copilot.md#run-it) passes to Copilot. `--allow-all` lets Copilot work without asking for permission, so use it only where you accept that.
+4. From the working directory, start the run. What follows `--` names the agent program that carries out the steps. The example uses Copilot: replace `MODEL` with a Copilot model name, which [`agent-dispatch copilot`](agent-dispatch/copilot.md#run-it) passes to Copilot. `--allow-all` approves tools, paths, and URLs broadly, so use it only where you accept that.
 
    ```shell
    cd ../factory-work
    runner run --state ../factory-state --run my-feature-1 --workflow factory/workflows/service-build.yaml --budget 1000 --workdir "$PWD" --input service=../inputs/service.txt --input use-case=../inputs/use-case.md --input target-base=../inputs/target-base.txt --input versions=../inputs/versions.txt --input references=../inputs/references.json -- agent-dispatch copilot --model MODEL --allow-all
    ```
 
-   To run the steps with Claude Code, end the command with `-- agent-dispatch claude --model MODEL --permission-mode acceptEdits --allowedTools "Bash(cargo *),Bash(git *),Bash(prompts *),Bash(podman *),Bash(curl *),WebFetch,WebSearch"`, where `MODEL` is a Claude Code model name. The options let Claude Code edit files, read the web, and run the listed commands: `prompts` is the factory's own check, and `podman` and `curl` build and call the product. Claude Code denies other calls that need permission. Steps also run the service's released clients, so add a rule for each command those clients need, such as `Bash(npm *)`, as [`agent-dispatch claude`](agent-dispatch/claude.md#run-it) describes.
+   To run the steps with Claude Code, end the command with `-- agent-dispatch claude --model MODEL`, where `MODEL` is a Claude Code model name. The steps have [the permissions your Claude Code settings give them](agent-dispatch/claude.md#run-it), and Claude Code denies the rest. A service build edits files, reads the web with `WebFetch` and `WebSearch`, and runs `cargo`, `git`, `prompts`, `podman`, `curl`, and the commands of the service's released clients, such as `npm`. If your settings don't approve these, add them there or as options at the end of the command. A write to a [protected path](agent-dispatch/claude.md#run-it) needs more than a rule.
 
    For a run that integrates an official implementation, add `--input package-decisions=../inputs/package-decisions.json --input test-decisions=../inputs/test-decisions.json` before `--`.
 

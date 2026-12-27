@@ -30,6 +30,32 @@ fn values<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
         .collect()
 }
 
+/// A step has the permissions of whoever starts the run: the call carries no option that changes
+/// them, unless the arguments for the agent program do.
+pub(crate) fn permissions_are_the_launchers() {
+    let scratch = Scratch::new("permissions");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    scratch.answer(&json!({ "output": PLAN }));
+    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options());
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let calls = scratch.calls();
+    for option in [
+        "allow",
+        "deny",
+        "disallow",
+        "permission",
+        "yolo",
+        "dangerously",
+    ] {
+        let flag = format!("--{option}");
+        assert!(
+            !calls[0].iter().any(|arg| arg.starts_with(&flag)),
+            "{flag}: {calls:?}"
+        );
+    }
+}
+
 /// The runner's agent step reaches Copilot as the plugin's agent, with the expanded prompt, a
 /// spending limit, and read access to its inputs. The JSON object that ends the agent's reply
 /// becomes the step's output, and Copilot's usage comes back as the step's spending.
