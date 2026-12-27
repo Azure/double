@@ -47,6 +47,7 @@ mod sample_infra;
 mod scratch;
 mod version;
 mod verus;
+mod watcher;
 mod workspace_lints;
 
 use std::env;

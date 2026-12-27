@@ -19,10 +19,11 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{self, Path, PathBuf};
-use std::process::{self, Command};
+use std::process::{Command, Stdio};
 
 use sha2::{Digest, Sha256, Sha512};
 
+use crate::watcher::{Watcher, unique_folder, unique_suffix};
 use crate::{cargo, workspace_root};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -311,8 +312,7 @@ fn locked_packages(lock: &Path) -> Result<Vec<Package>> {
 /// including `registry` and `replace-registry-host`, and stores the tarball by its locked digest.
 fn npm(lock: &Path, directory: &Path) -> Result<()> {
     let packages = locked_packages(lock)?;
-    let scratch = directory.join(format!(".npm-pack-{}", process::id()));
-    fs::create_dir_all(&scratch)?;
+    let scratch = unique_folder(directory, ".npm-pack")?;
     let result = packages
         .iter()
         .try_for_each(|package| pack(package, directory, &scratch));
@@ -390,8 +390,7 @@ fn deny(root: &Path, directory: &Path) -> Result<()> {
         .iter()
         .map(|(_, variable)| pin(variable))
         .collect::<Result<Vec<_>>>()?;
-    let scratch = directory.join(format!(".deny-{}", process::id()));
-    fs::create_dir_all(&scratch)?;
+    let scratch = unique_folder(directory, ".deny")?;
     let result = (|| {
         for ((machine, variable), sum) in DENY_RELEASES.iter().zip(&sums) {
             let blob = directory.join("sha256").join(sum);
@@ -472,12 +471,42 @@ fn succeeds(command: &mut Command) -> Result<()> {
     Ok(())
 }
 
-/// Downloads the system packages, and the packages they need that the pinned image lacks, from
-/// the image's own package repositories, in a container of that image. The task copies the
-/// scripts in and the downloads out, so the engine can run on another machine.
+/// Downloads the system packages, and the packages they need that the pinned image lacks, into a
+/// folder of this run's own, stores them, and removes the folder.
 fn system(root: &Path, directory: &Path) -> Result<()> {
+    let scratch = unique_folder(directory, ".system")?;
+    // A killed task would leave the folder.
+    let watcher = Watcher::start(&[OsStr::new("rm"), OsStr::new("-rf"), scratch.as_os_str()]);
+    let downloads = scratch.join("out");
+    let result =
+        download_system(root, &downloads).and_then(|()| store_system(&downloads, directory));
+    let removed = fs::remove_dir_all(&scratch);
+    watcher.release();
+    result?;
+    Ok(removed?)
+}
+
+/// Downloads the system packages into the new folder `downloads` from the pinned image's own
+/// package repositories, in a container of that image. The task copies the scripts in and the
+/// downloads out, so the engine can run on another machine.
+fn download_system(root: &Path, downloads: &Path) -> Result<()> {
     let image = fs::read_to_string(root.join("xtask/ci/azure-linux-image"))?;
-    let name = format!("double-input-cache-{}", process::id());
+    // The name only tells a person what the container is for. Another container can take it once
+    // this one is gone, so everything after `podman create` uses the ID.
+    let created = Command::new("podman")
+        .args(["create", "--name"])
+        .arg(format!("double-input-cache-{}", unique_suffix()))
+        .args([image.trim(), "bash", "/ci/provision.sh", "fill-system"])
+        .stderr(Stdio::inherit())
+        .output()?;
+    if !created.status.success() {
+        return Err(format!("podman create failed: {}", created.status).into());
+    }
+    let id = String::from_utf8(created.stdout)?;
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("podman create printed no container ID".into());
+    }
     let podman = |args: &[&OsStr]| -> Result<()> {
         let status = Command::new("podman").args(args).status()?;
         if !status.success() {
@@ -486,32 +515,22 @@ fn system(root: &Path, directory: &Path) -> Result<()> {
         Ok(())
     };
     let os = OsStr::new;
-    podman(&[
-        os("create"),
-        os("--name"),
-        os(&name),
-        os(image.trim()),
-        os("bash"),
-        os("/ci/provision.sh"),
-        os("fill-system"),
-    ])?;
-    let scratch = directory.join(format!(".system-{}", process::id()));
+    let remove = [os("rm"), os("--force"), os(id)];
+    // A killed task would leave the container.
+    let watcher = Watcher::start(&[os("podman"), remove[0], remove[1], remove[2]]);
     let result = (|| {
         podman(&[
             os("cp"),
             root.join("xtask/ci").as_os_str(),
-            os(&format!("{name}:/ci")),
+            os(&format!("{id}:/ci")),
         ])?;
-        podman(&[os("start"), os("--attach"), os(&name)]).map_err(|error| {
+        podman(&[os("start"), os("--attach"), os(id)]).map_err(|error| {
             format!("the image's package repositories couldn't supply the system packages: {error}")
         })?;
-        podman(&[os("cp"), os(&format!("{name}:/out")), scratch.as_os_str()])?;
-        store_system(&scratch, directory)
+        podman(&[os("cp"), os(&format!("{id}:/out")), downloads.as_os_str()])
     })();
-    let removed = podman(&[os("rm"), os("--force"), os(&name)]);
-    if scratch.exists() {
-        fs::remove_dir_all(&scratch)?;
-    }
+    let removed = podman(&remove);
+    watcher.release();
     result.and(removed)
 }
 
@@ -540,12 +559,13 @@ fn store_system(downloads: &Path, directory: &Path) -> Result<()> {
     }
     store(&directory.join("system").join(key), index.as_bytes())
 }
+
 /// Writes a cache file under a temporary name and renames it, so a reader sees the whole file or
 /// none.
 fn store(blob: &Path, bytes: &[u8]) -> Result<()> {
     let folder = blob.parent().ok_or("a cache file has no folder")?;
     fs::create_dir_all(folder)?;
-    let partial = folder.join(format!(".partial-{}", process::id()));
+    let partial = folder.join(format!(".partial-{}", unique_suffix()));
     fs::write(&partial, bytes)?;
     fs::rename(&partial, blob)?;
     Ok(())
