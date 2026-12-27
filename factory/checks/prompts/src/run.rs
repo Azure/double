@@ -271,19 +271,30 @@ fn own_folder(folder: &Path) -> Result<(), String> {
 }
 
 /// Refuses a package selection that resolves outside `run`, through a link anywhere on its path,
-/// so the client tests read the selection of the same run that keeps their report.
+/// so the client tests read the selection of the same run that keeps their report. A selection
+/// that doesn't exist is judged by the nearest folder on its path that does, so a missing
+/// selection in the run still lets the client tests clear the run's old report before they fail.
 fn selected_in(package: &Path, run: &Path) -> Result<(), String> {
-    let resolved = |path: &Path| {
-        fs::canonicalize(path)
-            .map_err(|error| format!("cannot resolve {}: {error}", path.display()))
+    let folder = fs::canonicalize(run)
+        .map_err(|error| format!("cannot resolve {}: {error}", run.display()))?;
+    let mut path = package;
+    let file = loop {
+        match fs::canonicalize(path) {
+            Ok(file) => break file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                path = path
+                    .parent()
+                    .ok_or_else(|| format!("cannot resolve {}: {error}", package.display()))?;
+            }
+            Err(error) => return Err(format!("cannot resolve {}: {error}", path.display())),
+        }
     };
-    let (file, folder) = (resolved(package)?, resolved(run)?);
     if file.starts_with(&folder) {
         Ok(())
     } else {
         Err(format!(
             "{} resolves to {}, outside {}",
-            package.display(),
+            path.display(),
             file.display(),
             run.display()
         ))
