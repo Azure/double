@@ -15,7 +15,7 @@ use azure_double_amqp::types::messaging::{
 use azure_double_amqp::types::primitives::{
     Array, Binary, OrderedMap, SimpleValue, Symbol, Timestamp, Uuid,
 };
-use azure_double_amqp::{Delivery, Direction, Handler as _, Link, Message, Response};
+use azure_double_amqp::{Delivery, Direction, Handler as _, Link, Message, Response, TOKEN_TYPES};
 use azure_double_provider::resources::{Admission, Resources};
 use azure_double_state::{Precondition, Store};
 use base64::Engine as _;
@@ -24,7 +24,7 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use ring::hmac;
 use serde_json::json;
 
-use super::{BATCH_FORMAT, DEAD_LETTER, Session, TOKEN_TYPES, scope_of};
+use super::{BATCH_FORMAT, DEAD_LETTER, Session};
 use crate::bus::{Bus, Contents, Namespace, Queue, State, Stored, queue_key};
 use crate::management::{MESSAGE_NOT_FOUND, map};
 use crate::messages::{DESCRIPTION, LOCK_LOST, REASON, guid_order};
@@ -212,20 +212,6 @@ fn a_session_receiver_is_refused_rather_than_served_as_an_ordinary_one() {
         AmqpError::NotFound.into()
     );
     session.attach(&receiver("/new")).unwrap();
-}
-
-#[test]
-fn a_resource_names_the_first_label_of_its_host_and_a_path() {
-    let scope = |namespace: &str, path: &str| Some((namespace.to_owned(), path.to_owned()));
-    assert_eq!(
-        scope_of("amqps://Orders.service-bus.azure-double.localhost/Queue/"),
-        scope("orders", "queue")
-    );
-    assert_eq!(
-        scope_of("sb://orders.servicebus.windows.net:5671"),
-        scope("orders", "")
-    );
-    assert_eq!(scope_of("amqps://localhost/queue"), None);
 }
 
 #[test]

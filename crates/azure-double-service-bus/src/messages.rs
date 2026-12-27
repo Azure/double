@@ -24,7 +24,7 @@ use azure_double_amqp::types::messaging::{
     ApplicationProperties, Header, MessageAnnotations, MessageId,
 };
 use azure_double_amqp::types::primitives::{OrderedMap, SimpleValue, Symbol, Timestamp};
-use azure_double_amqp::{Message, Outgoing};
+use azure_double_amqp::{Message, Outgoing, error, timestamp};
 
 use crate::bus::{Bus, Contents, Lock, Queue, State, Stored};
 
@@ -817,17 +817,6 @@ pub(crate) fn unserved(message: &Message) -> Option<String> {
         OwnedKey::Symbol(name) => Some(format!("the message annotation {}", name.as_str())),
         OwnedKey::Ulong(number) => Some(format!("the message annotation {number}")),
     })
-}
-
-pub(crate) fn timestamp(time: SystemTime) -> Timestamp {
-    let millis = time.duration_since(UNIX_EPOCH).map_or(0, |since| {
-        i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
-    });
-    Timestamp::from_milliseconds(millis)
-}
-
-pub(crate) fn error(condition: impl Into<ErrorCondition>, description: &str) -> Error {
-    Error::new(condition, Some(description.to_owned()), None)
 }
 
 pub(crate) fn lock_lost_error() -> Error {

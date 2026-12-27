@@ -10,29 +10,25 @@
 //! the frames in [AMQP 1.0 in Azure Service Bus and Event Hubs protocol
 //! guide](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-protocol-guide).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
 
 use azure_double_amqp::serde_amqp::Value;
 use azure_double_amqp::types::definitions::{AmqpError, Error, ErrorCondition, Fields};
 use azure_double_amqp::types::messaging::{Accepted, Outcome, Rejected};
 use azure_double_amqp::types::primitives::Symbol;
-use azure_double_amqp::{Delivery, Direction, Handler, Link, Message, PutToken, Response, Status};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
-use percent_encoding::percent_decode_str;
-use ring::hmac;
+use azure_double_amqp::{
+    Claims, Delivery, Direction, Handler, Link, Message, PutToken, Response, SigningRule, Status,
+    error, missing_entity, rejected,
+};
 
 use crate::bus::{Bus, ROOT_RULE, queue_key};
 use crate::management;
 use crate::messages::{
-    DESCRIPTION, Disposition, Node, QUEUE_GONE, REASON, Taken, changes_of, error, lock_lost_error,
+    DESCRIPTION, Disposition, Node, QUEUE_GONE, REASON, Taken, changes_of, lock_lost_error,
     optional_text, outgoing, unserved,
 };
 
-/// The token types a client puts on the `$cbs` node with a shared access signature.
-const TOKEN_TYPES: [&str; 2] = ["servicebus.windows.net:sastoken", "jwt"];
 const DEAD_LETTER: &str = "com.microsoft:dead-letter";
 const SESSION_FILTER: &str = "com.microsoft:session-filter";
 /// The message format of a batch, whose data sections each hold one encoded message, as the released
@@ -40,13 +36,10 @@ const SESSION_FILTER: &str = "com.microsoft:session-filter";
 /// [Azure.Messaging.ServiceBus](https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpMessageConverter.cs#L66-L129)).
 const BATCH_FORMAT: u32 = 0x8001_3700;
 
-/// What one connection knows: the namespace it opened, the namespace its client put a valid token
-/// for and the paths in it that its tokens cover, and the node of each link.
+/// What one connection knows: what its client's tokens cover, and the node of each link.
 pub(crate) struct Session {
     bus: Arc<Bus>,
-    namespace: Option<String>,
-    authorized: Option<String>,
-    scopes: BTreeSet<String>,
+    claims: Claims,
     links: HashMap<(u16, u32), Node>,
 }
 
@@ -54,101 +47,34 @@ impl Session {
     pub(crate) fn new(bus: Arc<Bus>) -> Self {
         Self {
             bus,
-            namespace: None,
-            authorized: None,
-            scopes: BTreeSet::new(),
+            claims: Claims::default(),
             links: HashMap::new(),
         }
     }
 
-    /// The name of the namespace a valid shared access signature `token` is for, and the path in
-    /// that namespace it covers, which is empty when it covers the whole namespace.
-    fn verify(&self, token: &str) -> Result<(String, String), &'static str> {
-        let body = token
-            .strip_prefix("SharedAccessSignature ")
-            .ok_or("The token isn't a shared access signature.")?;
-        let field = |name: &str| {
-            body.split('&')
-                .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
-        };
-        let (Some(resource), Some(signature), Some(expiry), Some(rule)) =
-            (field("sr"), field("sig"), field("se"), field("skn"))
-        else {
-            return Err("The shared access signature needs sr, sig, se and skn.");
-        };
-        let (namespace, path) = scope_of(&percent_decode_str(resource).decode_utf8_lossy())
-            .ok_or("The shared access signature's sr names no namespace.")?;
-        if let Some(opened) = &self.namespace
-            && !opened.eq_ignore_ascii_case(&namespace)
-        {
-            return Err("The shared access signature is for another namespace.");
-        }
-        let entry = self
-            .bus
-            .namespace(&namespace)
-            .ok_or("The namespace doesn't exist.")?;
-        if !rule.eq_ignore_ascii_case(ROOT_RULE) {
-            return Err("The namespace has no authorization rule of that name.");
-        }
-        let expiry: u64 = expiry.parse().map_err(|_number| "The se isn't a number.")?;
-        let now = self
-            .bus
-            .clock
-            .now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
-        if expiry <= now {
-            return Err("The shared access signature expired.");
-        }
-        let signature = STANDARD
-            .decode(percent_decode_str(signature).decode_utf8_lossy().as_bytes())
-            .map_err(|_base64| "The sig isn't base64.")?;
-        let signed = format!("{resource}\n{expiry}");
-        let valid = entry.keys.iter().any(|key| {
-            let key = hmac::Key::new(hmac::HMAC_SHA256, key.as_bytes());
-            hmac::verify(&key, signed.as_bytes(), &signature).is_ok()
-        });
-        if valid {
-            Ok((entry.name.to_ascii_lowercase(), path))
-        } else {
-            Err("The shared access signature's sig doesn't match a key of the rule.")
-        }
-    }
-
-    /// Adds what a valid `token` covers to what the connection can open. A token for another
-    /// namespace replaces the earlier ones. A token for a queue that doesn't exist gets `404`, as
-    /// Azure answers one.
+    /// Adds what a valid `token` covers to what the connection can open.
     fn authorize(&mut self, token_type: &str, token: &str) -> Status {
-        if !TOKEN_TYPES.contains(&token_type) {
-            return Status::new(400, format!("The token type '{token_type}' isn't served."));
-        }
-        match self.verify(token) {
-            Ok((namespace, path)) => {
-                let queue = path.split('/').next().unwrap_or_default();
-                if !queue.is_empty() && self.bus.queue(&namespace, queue).is_none() {
-                    return Status::new(404, missing_entity(&namespace, queue));
-                }
-                if self.authorized.as_ref() != Some(&namespace) {
-                    self.scopes.clear();
-                }
-                self.authorized = Some(namespace);
-                self.scopes.insert(path);
-                Status::new(202, "Accepted")
-            }
-            Err(reason) => Status::new(401, reason),
-        }
+        let bus = &self.bus;
+        let rule = |namespace: &str| {
+            Some(SigningRule {
+                name: ROOT_RULE,
+                keys: bus.namespace(namespace)?.keys.clone(),
+            })
+        };
+        let exists = |namespace: &str, queue: &str| bus.queue(namespace, queue).is_some();
+        self.claims
+            .authorize(token_type, token, bus.clock.now(), rule, exists)
+            .map_or_else(|refused| refused, |()| Status::new(202, "Accepted"))
     }
 
     /// The node `link` addresses, or the error that refuses the link. A link to the queue's
     /// `$management` node addresses the queue, or its dead-letter queue for
     /// `<queue>/$deadletterqueue/$management`.
     fn node_of(&self, link: &Link) -> Result<Node, Error> {
-        let Some(namespace) = self.authorized.as_deref() else {
-            return Err(error(
-                AmqpError::UnauthorizedAccess,
-                "Put a valid shared access signature on $cbs before attaching a link.",
-            ));
-        };
+        let namespace = self
+            .claims
+            .namespace()
+            .map_err(|reason| error(AmqpError::UnauthorizedAccess, reason))?;
         let address = link.address.as_deref().unwrap_or_default();
         let path = address.split_once("://").map_or(address, |(_, rest)| {
             rest.split_once('/').map_or("", |(_, path)| path)
@@ -182,9 +108,11 @@ impl Session {
         // A token for a queue covers the queue's nodes. The released JavaScript client signs the
         // address of the node itself, and such a token covers that node only.
         let node = path.trim_matches('/');
-        let covered = ["", queue, node]
-            .iter()
-            .any(|scope| self.scopes.contains(&scope.to_ascii_lowercase()));
+        let covered = self.claims.paths().any(|(path, _)| {
+            ["", queue, node]
+                .iter()
+                .any(|scope| scope.eq_ignore_ascii_case(path))
+        });
         if !covered {
             return Err(error(
                 AmqpError::UnauthorizedAccess,
@@ -195,7 +123,7 @@ impl Session {
         let Some(contents) = self.bus.contents(&key) else {
             return Err(error(
                 AmqpError::NotFound,
-                &missing_entity(namespace, queue),
+                &missing_entity(&format!("{namespace}/{queue}")),
             ));
         };
         if link.filters.iter().any(|filter| filter == SESSION_FILTER) {
@@ -225,10 +153,7 @@ impl Session {
 
 impl Handler for Session {
     fn open(&mut self, hostname: Option<&str>) -> Result<(), Error> {
-        self.namespace = hostname
-            .and_then(|host| host.split('.').next())
-            .filter(|label| !label.is_empty())
-            .map(str::to_ascii_lowercase);
+        self.claims.open(hostname);
         Ok(())
     }
 
@@ -390,32 +315,6 @@ fn fields(fields: &Fields) -> Vec<(String, Value)> {
         .iter()
         .map(|(name, value)| (name.as_str().to_owned(), value.clone()))
         .collect()
-}
-
-/// The namespace and the path an `sr` names, in lowercase: the first label of its host and what
-/// follows the host, as in `amqps://<namespace>.servicebus.windows.net/<queue>`. The path is empty
-/// when the `sr` names the whole namespace.
-fn scope_of(resource: &str) -> Option<(String, String)> {
-    let rest = resource
-        .split_once("://")
-        .map_or(resource, |(_, rest)| rest);
-    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let host = authority.split(':').next()?;
-    let label = host.split('.').next()?;
-    (!label.is_empty() && host.contains('.')).then(|| {
-        (
-            label.to_ascii_lowercase(),
-            path.trim_matches('/').to_ascii_lowercase(),
-        )
-    })
-}
-
-fn missing_entity(namespace: &str, queue: &str) -> String {
-    format!("The messaging entity '{namespace}/{queue}' could not be found.")
-}
-
-fn rejected(error: Error) -> Outcome {
-    Outcome::Rejected(Rejected { error: Some(error) })
 }
 
 #[cfg(test)]
