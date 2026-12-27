@@ -53,6 +53,7 @@ macro_rules! shared {
             outputs::output_file_beats_a_cut_off_reply,
             outputs::malformed_output_file_fails_at_its_position,
             outputs::reply_result_is_used_without_an_output_file,
+            dispatch::repair_artifacts_are_readable,
             dispatch::missing_usage_charges_the_reservation,
             dispatch::failed_agent_program_still_reports_its_spending,
             dispatch::reply_without_json_fails,
