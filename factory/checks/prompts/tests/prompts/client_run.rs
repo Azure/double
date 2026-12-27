@@ -314,7 +314,7 @@ pub(crate) fn client_tests_never_reach_another_run_through_a_link() {
     if linked(&state.join("runs/oi/client-view"), &other).is_empty() {
         return;
     }
-    never_reaches(&tree, &theirs, &kept);
+    never_reaches(&tree, &[(theirs.as_path(), kept.as_str())], "is a link");
 }
 
 /// A run folder that is itself a link to another run's folder is refused the same way, before
@@ -331,22 +331,53 @@ pub(crate) fn client_tests_never_reach_another_run_through_a_linked_run() {
     if linked(&runs.join("oi"), &other).is_empty() {
         return;
     }
-    never_reaches(&tree, &theirs, &kept);
+    never_reaches(&tree, &[(theirs.as_path(), kept.as_str())], "is a link");
+}
+
+/// A package selection whose path leads into another run's folder, through a link among run
+/// `oi`'s steps, is refused before anything is removed or written: the client tests never read
+/// one run's selection and keep the report in another, and neither run's report changes.
+pub(crate) fn client_tests_read_the_selection_only_in_the_run_that_keeps_the_report() {
+    let tree = Tree::new("client-run-redirected-package");
+    script_acceptance(&tree, 0, &report(true));
+    let state = tree.root.join("state");
+    let step = "steps/integrate-before-double/select-package";
+    let other = state.join("runs/other");
+    fs::create_dir_all(other.join(step)).unwrap();
+    fs::create_dir_all(other.join("client-view")).unwrap();
+    let theirs = other.join("client-view/client-tests.json");
+    let their_report = report(false).to_string();
+    fs::write(&theirs, &their_report).unwrap();
+    let ours = state.join(REPORT);
+    let our_report = json!({ "run": "an earlier attempt" }).to_string();
+    retain(&tree, REPORT, &our_report, STARTED);
+    let link = state.join("runs/oi").join(step);
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    if linked(&link, &other.join(step)).is_empty() {
+        return;
+    }
+    let reports = [
+        (theirs.as_path(), their_report.as_str()),
+        (ours.as_path(), our_report.as_str()),
+    ];
+    never_reaches(&tree, &reports, "outside");
 }
 
 /// Runs the client tests in run `oi` with an acceptance check that fails and with one that
-/// passes, and asserts each refuses the link and leaves the other run's report `theirs` as
-/// `kept`.
-fn never_reaches(tree: &Tree, theirs: &Path, kept: &str) {
+/// passes, and asserts each is refused with a message that `says` why and leaves every report in
+/// `reports` as it was.
+fn never_reaches(tree: &Tree, reports: &[(&Path, &str)], says: &str) {
     for (why, exit) in [("a failed acceptance run", 3), ("a client run", 0)] {
         script(tree, &json!({ "exit": exit, "report": report(true) }));
         let ran = run_in(tree, &returned("select-package"), &controls(), &[]);
         assert_eq!(ran.code, Some(2), "{why}: {}", ran.stderr);
         assert!(ran.stdout.is_empty(), "{why}: {}", ran.stdout);
-        assert!(ran.stderr.contains("is a link"), "{why}: {}", ran.stderr);
-        let now = fs::read_to_string(theirs)
-            .unwrap_or_else(|error| panic!("{why}: the other run's report is gone: {error}"));
-        assert_eq!(now, kept, "{why}: the other run's report changed");
+        assert!(ran.stderr.contains(says), "{why}: {}", ran.stderr);
+        for (path, kept) in reports {
+            let now = fs::read_to_string(path)
+                .unwrap_or_else(|error| panic!("{why}: {} is gone: {error}", path.display()));
+            assert_eq!(&now, kept, "{why}: {} changed", path.display());
+        }
     }
 }
 
