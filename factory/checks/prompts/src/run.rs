@@ -142,10 +142,10 @@ const CLIENT_REPORT: &str = "client-tests.json";
 /// package selection, prints it, and exits 0 whether or not the scenarios passed: the report is
 /// the evidence a later step classifies. A report counts as a run only with a run ID and a
 /// scenario a client runner reported. When the clients can't run (no `acceptance`, no engine, no
-/// local image, no pinned image, no suite or one outside the repository, no run, a client-view
-/// folder that is a link or leads outside the run, `acceptance` stopped, exited other than 0 or
-/// 1, wrote no report, or ran no client) it leaves no report, prints nothing, says why on
-/// standard error, and exits 2.
+/// local image, no pinned image, no suite or one outside the repository, no run, a run or
+/// client-view folder that is a link, a client-view that leads outside the run, `acceptance`
+/// stopped, exited other than 0 or 1, wrote no report, or ran no client) it leaves no report,
+/// prints nothing, says why on standard error, and exits 2.
 pub(crate) fn client_tests(
     package: &Path,
     controls: &Path,
@@ -233,24 +233,16 @@ fn run_clients(
     Ok(written)
 }
 
-/// The path of the report the client tests keep in `run`'s client-view folder. It refuses a
-/// client-view that is a link, that isn't a folder, or that resolves outside `run`, so the client
-/// tests never remove or write another run's report.
+/// The path of the report the client tests keep in `run`'s client-view folder. It refuses a run
+/// folder or a client-view that is a link or isn't a folder, and a client-view that resolves
+/// outside `run`, so the client tests never remove or write another run's report.
 fn kept_report(run: &Path) -> Result<PathBuf, String> {
+    own_folder(run)?;
     let view = run.join(CLIENT_VIEW);
     match fs::symlink_metadata(&view) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(format!("cannot read {}: {error}", view.display())),
-        Ok(found) if found.file_type().is_symlink() => {
-            return Err(format!(
-                "{} is a link; the client tests keep their report only in the run's own folder",
-                view.display()
-            ));
-        }
-        Ok(found) if !found.is_dir() => {
-            return Err(format!("{} isn't a folder", view.display()));
-        }
-        Ok(_) => {
+        _ => {
+            own_folder(&view)?;
             let inside = match (fs::canonicalize(&view), fs::canonicalize(run)) {
                 (Ok(view), Ok(run)) => view.starts_with(run),
                 _ => false,
@@ -261,6 +253,19 @@ fn kept_report(run: &Path) -> Result<PathBuf, String> {
         }
     }
     Ok(view.join(CLIENT_REPORT))
+}
+
+/// Refuses `folder` when it is a link, a junction included, or isn't a folder.
+fn own_folder(folder: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(folder) {
+        Err(error) => Err(format!("cannot read {}: {error}", folder.display())),
+        Ok(found) if found.file_type().is_symlink() => Err(format!(
+            "{} is a link; the client tests keep their report only in the run's own folder",
+            folder.display()
+        )),
+        Ok(found) if !found.is_dir() => Err(format!("{} isn't a folder", folder.display())),
+        Ok(_) => Ok(()),
+    }
 }
 
 /// Whether `suite` is a path relative to the repository that stays inside it: not absolute, and
