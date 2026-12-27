@@ -6,8 +6,11 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
-    sync::atomic::{AtomicUsize, Ordering},
 };
+
+#[path = "../../../../xtask/tests/support/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 
 const CASES: [&str; 5] = [
     "anonymous-rejected",
@@ -43,26 +46,15 @@ fn package(example: &str) -> PathBuf {
         .unwrap()
 }
 
-/// Numbers each check run in this process. Tests run on parallel threads with one process ID,
-/// so each run needs its own number to get its own report file.
-static RUNS: AtomicUsize = AtomicUsize::new(0);
-
 /// Runs the check on the tenant-store cases and returns its output and the report it wrote.
 fn check(example: &str) -> (Output, Value) {
     check_cases(example, "tenant-store")
 }
 
 /// Runs the check on one fixtures directory and returns its output and the report it wrote.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
 fn check_cases(example: &str, fixtures: &str) -> (Output, Value) {
-    let report = std::env::temp_dir().join(format!(
-        "factory-security-report-{}-{}-{example}.json",
-        std::process::id(),
-        RUNS.fetch_add(1, Ordering::Relaxed)
-    ));
+    let scratch = Scratch::new("factory-security", example);
+    let report = scratch.path("report.json");
     let out = Command::new(env!("CARGO_BIN_EXE_security"))
         .arg("--artifact")
         .arg(package(example))
@@ -76,7 +68,6 @@ fn check_cases(example: &str, fixtures: &str) -> (Output, Value) {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or(Value::Null);
-    let _ = fs::remove_file(&report);
     (out, value)
 }
 

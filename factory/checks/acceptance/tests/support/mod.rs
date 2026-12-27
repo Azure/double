@@ -4,10 +4,12 @@
 //! so the engine host's own default capability setting doesn't change the capabilities the
 //! containers start with, and no test changes the host's settings.
 
-use std::env;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+
+#[path = "../../../../../xtask/tests/support/scratch.rs"]
+mod scratch;
+pub(crate) use scratch::Scratch;
 
 /// Podman's default capabilities.
 pub const DEFAULTS: [&str; 11] = [
@@ -24,35 +26,22 @@ pub const DEFAULTS: [&str; 11] = [
     "SYS_CHROOT",
 ];
 
-/// Numbers each write, so concurrent tests never write the same temporary file.
-static WRITES: AtomicU64 = AtomicU64::new(0);
-
-/// A containers.conf file, one per test process and `name`, that sets the engine's default
-/// capabilities to `capabilities`. Each call writes a file of its own and renames it into
-/// place, so a check that another test started reads either the whole earlier file or the whole
-/// new one, and both hold the same text.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
-pub fn settings(name: &str, capabilities: &[&str]) -> PathBuf {
-    let directory = env::temp_dir();
-    let process = std::process::id();
-    let path = directory.join(format!("acceptance-engine-{process}-{name}.conf"));
-    let write = WRITES.fetch_add(1, Ordering::Relaxed);
-    let written = directory.join(format!("acceptance-engine-{process}-{name}.{write}"));
+/// Writes a containers.conf file into `scratch` that sets the engine's default capabilities to
+/// `capabilities`, and returns its path. The caller keeps `scratch` until every check that reads
+/// the file has ended.
+pub fn settings(scratch: &Scratch, capabilities: &[&str]) -> PathBuf {
+    let path = scratch.path("containers.conf");
     let list: Vec<String> = capabilities.iter().map(|c| format!("\"{c}\"")).collect();
     let text = format!(
         "[containers]\ndefault_capabilities = [{}]\n",
         list.join(", ")
     );
-    fs::write(&written, text).expect("write the engine settings");
-    fs::rename(&written, &path).expect("place the engine settings");
+    fs::write(&path, text).expect("write the engine settings");
     path
 }
 
 /// The engine settings with Podman's default capabilities, which every check in a test that
 /// expects acceptance runs with.
-pub fn defaults() -> PathBuf {
-    settings("defaults", &DEFAULTS)
+pub fn defaults(scratch: &Scratch) -> PathBuf {
+    settings(scratch, &DEFAULTS)
 }

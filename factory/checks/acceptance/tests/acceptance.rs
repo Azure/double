@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 mod executable;
 mod support;
 
+use support::Scratch;
+
 const IMAGE: &str = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545";
 const LABEL: &str = "org.azure.double.run";
 /// The tools image the sample suites name by tag.
@@ -53,17 +55,15 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
-fn scratch(name: &str) -> PathBuf {
-    env::temp_dir().join(format!("acceptance-{}-{name}", std::process::id()))
+/// A new folder for one check or one suite copy, removed when dropped.
+fn scratch(name: &str) -> Scratch {
+    Scratch::new("acceptance", name)
 }
 
-/// Writes a copy of a fixture suite with each `(from, to)` replacement applied once. The copy
-/// names the fixture's specification pack by its full path, since it lives in another directory.
-fn edited(name: &str, copy: &str, edits: &[(&str, &str)]) -> PathBuf {
+/// Writes a copy of a fixture suite into `scratch` with each `(from, to)` replacement applied
+/// once. The copy names the fixture's specification pack by its full path, since it lives in
+/// another directory.
+fn edited(scratch: &Scratch, name: &str, copy: &str, edits: &[(&str, &str)]) -> PathBuf {
     let mut text = fs::read_to_string(fixture(name)).expect("read the fixture suite");
     let line = text
         .lines()
@@ -76,21 +76,21 @@ fn edited(name: &str, copy: &str, edits: &[(&str, &str)]) -> PathBuf {
         assert!(text.contains(from), "{name} has no `{from}`");
         text = text.replacen(from, to, 1);
     }
-    let path = scratch(copy);
+    let path = scratch.path(copy);
     fs::write(&path, text).expect("write the edited suite");
     path
 }
 
-/// The check on `suite`, writing `report`, with Podman's default capabilities whatever the
-/// engine host's settings give its containers.
-fn command(suite: &Path, report: &Path) -> Command {
+/// The check on `suite`, writing `report`, with Podman's default capabilities in `settings`,
+/// whatever the engine host's settings give its containers.
+fn command(suite: &Path, report: &Path, settings: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_acceptance"));
     command
         .args(["--image", IMAGE, "--suite"])
         .arg(suite)
         .arg("--report")
         .arg(report)
-        .env("CONTAINERS_CONF_OVERRIDE", support::defaults());
+        .env("CONTAINERS_CONF_OVERRIDE", settings);
     command
 }
 
@@ -111,8 +111,10 @@ fn check(suite: &Path, name: &str) -> Checked {
 
 /// Runs the check on `suite` with the `extra` arguments and reads the report it writes.
 fn check_with(suite: &Path, name: &str, extra: &[&str]) -> Checked {
-    let report = scratch(&format!("{name}.json"));
-    let output = command(suite, &report)
+    let scratch = scratch(name);
+    let report = scratch.path("report.json");
+    let settings = support::defaults(&scratch);
+    let output = command(suite, &report, &settings)
         .args(extra)
         .output()
         .expect("start the acceptance check");
@@ -172,8 +174,10 @@ fn local_works_external_fails() {
     );
 
     // A product that never listens on its ready port fails the local half of the boundary.
+    let scratch = scratch("unready-suite");
     let unready = check(
         &edited(
+            &scratch,
             "pass.toml",
             "unready.toml",
             &[
@@ -231,8 +235,10 @@ fn no_credentials_or_socket() {
     }
 
     // The same inventory reports an engine socket handed to a client.
+    let scratch = scratch("socket-suite");
     let socket = check(
         &edited(
+            &scratch,
             "pass.toml",
             "socket.toml",
             &[(
@@ -256,8 +262,10 @@ fn no_credentials_or_socket() {
 fn client_versions_come_from_the_image() {
     // The pinned image holds Python 3.12.16. The app declares another version, so no client runs
     // and each required scenario has no result.
+    let scratch = scratch("versions-suite");
     let declared = check(
         &edited(
+            &scratch,
             "pass.toml",
             "versions.toml",
             &[(
@@ -335,8 +343,10 @@ fn counts_must_match() {
 #[test]
 fn runner_without_results_is_not_recorded_as_run() {
     // The runner exits 0 but leaves no file where the suite reads its results.
+    let scratch = scratch("absent-suite");
     let absent = check(
         &edited(
+            &scratch,
             "pass.toml",
             "absent.toml",
             &[(
@@ -494,6 +504,9 @@ struct Running {
     id: String,
     log: Option<JoinHandle<String>>,
     report: PathBuf,
+    /// The folder of the report and of the engine settings the check reads, kept until the check
+    /// ends.
+    _scratch: Scratch,
 }
 
 impl Running {
@@ -553,8 +566,10 @@ fn spawn(suite: &Path, name: &str) -> Running {
 
 /// Starts the check like `spawn`, with `search` as its `PATH` when given.
 fn spawn_on(suite: &Path, name: &str, search: Option<&OsStr>) -> Running {
-    let report = scratch(&format!("{name}.json"));
-    let mut command = command(suite, &report);
+    let scratch = scratch(name);
+    let report = scratch.path("report.json");
+    let settings = support::defaults(&scratch);
+    let mut command = command(suite, &report, &settings);
     if let Some(search) = search {
         command.env("PATH", search);
     }
@@ -583,6 +598,7 @@ fn spawn_on(suite: &Path, name: &str, search: Option<&OsStr>) -> Running {
         id: String::new(),
         log: Some(log),
         report,
+        _scratch: scratch,
     };
     running.id = receiver
         .recv_timeout(Duration::from_secs(300))
@@ -626,7 +642,9 @@ fn acceptance_is_hermetic() {
     let sentinel = Sentinel::new();
     let before = sentinel.snapshot();
     // Each runner holds its environment open long enough for the two runs to overlap.
+    let scratch = scratch("hold-suite");
     let suite = edited(
+        &scratch,
         "pass.toml",
         "hold.toml",
         &[(
@@ -673,10 +691,10 @@ fn acceptance_is_hermetic() {
         let status = run.child.wait().unwrap();
         let log = run.log.take().expect("the log is read once");
         let log = log.join().unwrap();
-        let (id, report) = (run.id.clone(), run.report.clone());
+        let id = run.id.clone();
         writeln!(io::stdout().lock(), "=== run {id}: {status}\n{log}").unwrap();
         assert!(status.success(), "{log}");
-        let report = read_report(&report, &log);
+        let report = read_report(&run.report, &log);
         assert_eq!(report["run"], id.as_str());
         for entry in report["inventory"].as_array().unwrap() {
             assert!(
@@ -947,7 +965,9 @@ fn resolved_locally(report: &Value) {
 fn declared_address_reaches_the_product() {
     let (pinned, id) = pinned_tools();
     let tools = format!("tools = \"{pinned}\"");
+    let scratch = scratch("added-suite");
     let suite = edited(
+        &scratch,
         "addresses.toml",
         "added.toml",
         &[(&format!("tools = \"{TOOLS}\""), &tools)],
@@ -1046,7 +1066,9 @@ fn undeclared_address_is_unreachable() {
     // same pinned tools image as the other address tests.
     let (pinned, _) = pinned_tools();
     let tools = format!("tools = \"{pinned}\"");
+    let scratch = scratch("undeclared-addresses-suite");
     let suite = edited(
+        &scratch,
         "addresses.toml",
         "undeclared-addresses.toml",
         &[
@@ -1089,7 +1111,9 @@ fn replay_reaches_a_declared_address() {
     // demonstration that calls a declared address reaches the product there, as a client does.
     let (pinned, id) = pinned_tools();
     let tools = format!("tools = \"{pinned}\"");
+    let scratch = scratch("replayed-suite");
     let suite = edited(
+        &scratch,
         "addresses.toml",
         "replayed.toml",
         &[(&format!("tools = \"{TOOLS}\""), &tools)],
@@ -1098,7 +1122,7 @@ fn replay_reaches_a_declared_address() {
         let call = format!("print(urllib.request.urlopen(\"{url}\").status)");
         format!("python3 -c 'import urllib.request; {call}'")
     });
-    let plan = scratch("replayed-plan.json");
+    let plan = scratch.path("plan.json");
     let text = json!({"setup": [], "demonstrations": demonstrations}).to_string();
     fs::write(&plan, text).expect("write the plan");
     let plan = plan.to_str().expect("a UTF-8 scratch path");

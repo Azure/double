@@ -1,12 +1,16 @@
 //! `--replay` on the command line: the arguments it refuses, and setup it refuses before any
 //! container starts. Neither needs Podman.
 
-use std::env;
 use std::fs;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use serde_json::{Value, json};
+
+#[path = "../../../../xtask/tests/support/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -14,17 +18,10 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
-fn scratch(name: &str) -> PathBuf {
-    env::temp_dir().join(format!("replay-{}-{name}", std::process::id()))
-}
-
 /// Writes `plan` and runs the check with `--replay` on it and `args` after.
 fn replay(name: &str, plan: &Value, args: &[&str]) -> Output {
-    let path = scratch(&format!("{name}-plan.json"));
+    let scratch = Scratch::new("replay", name);
+    let path = scratch.path("plan.json");
     fs::write(&path, plan.to_string()).expect("write the plan");
     Command::new(env!("CARGO_BIN_EXE_acceptance"))
         .arg("--replay")
@@ -78,7 +75,8 @@ fn setup_that_could_change_a_command_runs_nothing() {
         ),
         ("pythonpath", "export PYTHONPATH=/tmp/site"),
     ] {
-        let report = scratch(&format!("{name}-report.json"));
+        let scratch = Scratch::new("replay", &format!("{name}-report"));
+        let report = scratch.path("report.json");
         let output = replay(
             name,
             &plan(&["export ENDPOINT=http://127.0.0.1:8080", setup]),
@@ -104,4 +102,23 @@ fn setup_that_could_change_a_command_runs_nothing() {
             assert_eq!(shown["status"], Value::Null, "{name}: {report:#}");
         }
     }
+}
+
+/// A test that fails leaves nothing behind: the unwinding removes its scratch folder and the files
+/// in it.
+#[test]
+fn a_failed_test_removes_its_scratch_folder() {
+    let mut made = None;
+    let failed = panic::catch_unwind(AssertUnwindSafe(|| {
+        let scratch = Scratch::new("replay", "unwound");
+        let file = scratch.path("plan.json");
+        fs::write(&file, "{}").expect("write into the folder");
+        assert!(file.is_file());
+        made = Some(scratch.as_ref().to_path_buf());
+        // This unwinds like a failed assertion and prints no message.
+        panic::resume_unwind(Box::new("a failed assertion"));
+    }));
+    assert!(failed.is_err());
+    let made = made.expect("the folder was made");
+    assert!(!made.exists(), "{} is left behind", made.display());
 }
