@@ -10,12 +10,12 @@ use std::time::SystemTime;
 use azure_double_amqp::serde_amqp::Value;
 use azure_double_amqp::types::definitions::AmqpError;
 use azure_double_amqp::types::primitives::{Array, Binary, OrderedMap, Symbol, Uuid};
-use azure_double_amqp::{Message, Response};
+use azure_double_amqp::{Message, Response, timestamp};
 
 use crate::bus::{Bus, Stored};
 use crate::messages::{
     Changes, Disposition, NoMessage, Node, SCHEDULED_ANNOTATION, Taken, changes_of, optional_text,
-    outgoing, scheduled_time, text, timestamp, unserved,
+    outgoing, scheduled_time, text, unserved,
 };
 
 /// The `errorCondition` of a failed request for a sequence number that names no message the

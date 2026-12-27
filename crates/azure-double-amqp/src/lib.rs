@@ -8,8 +8,9 @@
 //! empty frames often enough for the client's idle timeout. It also answers claims-based
 //! authorization on the `$cbs` node, the way the
 //! [Service Bus AMQP protocol guide](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-protocol-guide#claims-based-authorization)
-//! describes it, where a client puts a token after a SASL exchange without credentials. It carries
-//! requests and responses on request-response nodes such as an entity's `$management` node, the way
+//! describes it, where a client puts a token after a SASL exchange without credentials. [`Claims`]
+//! checks the shared access signatures a client puts there. The connection also carries requests
+//! and responses on request-response nodes such as an entity's `$management` node, the way
 //! [AMQP request/response messaging](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response)
 //! describes them: the service answers each request, and the connection sends the response on the
 //! link that the request's reply-to names.
@@ -25,11 +26,13 @@
 //! answers the requests on request-response nodes.
 
 mod cbs;
+mod claims;
 mod connection;
 mod encoding;
 mod frame;
 mod message;
 mod request;
+mod values;
 
 use std::future::{pending, poll_fn};
 use std::pin::{Pin, pin};
@@ -45,9 +48,11 @@ use types::definitions::Error;
 use types::messaging::Outcome;
 
 pub use cbs::{PutToken, Status};
+pub use claims::{Claims, Grant, SigningRule, TOKEN_TYPES};
 pub use encoding::DecodeError;
 pub use message::{Message, Outgoing};
 pub use request::Response;
+pub use values::{error, missing_entity, rejected, timestamp};
 
 use connection::Connection;
 use frame::Reader;
