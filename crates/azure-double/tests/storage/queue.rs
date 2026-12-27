@@ -313,6 +313,89 @@ fn account_lists_follow_scope_and_account_lifetime() {
     }
 }
 
+#[test]
+fn account_patch_keeps_identity_keys_and_omitted_metadata() {
+    let server = start();
+    let arm = Arm::new(&server);
+    let path = format!("{}?api-version={ARM_VERSION}", account_path(GROUP, ACCOUNT));
+    let mut body = account_body();
+    body["tags"] = json!({"stage": "original", "extra": "original"});
+    let (status, mut current) = arm.put(GROUP, ACCOUNT, &body);
+    assert_eq!(status, 200);
+    assert_eq!(
+        current["properties"]["encryption"]["keySource"],
+        "Microsoft.Storage"
+    );
+    let (status, original_keys) = arm.list_keys(GROUP, ACCOUNT);
+    assert_eq!(status, 200);
+    assert_eq!(original_keys["keys"].as_array().map(Vec::len), Some(2));
+    for patch in [
+        json!({}),
+        json!({"sku": {"name": "Standard_GRS"}}),
+        json!({"tags": {"stage": "replacement"}}),
+        json!({
+            "sku": {"name": "Standard_LRS"},
+            "tags": {},
+            "properties": {"encryption": {"keySource": "Microsoft.Storage"}}
+        }),
+    ] {
+        if let Some(sku) = patch["sku"].get("name") {
+            current["sku"]["name"] = sku.clone();
+        }
+        if let Some(tags) = patch.get("tags") {
+            current["tags"] = tags.clone();
+        }
+        assert_eq!(arm.send("PATCH", &path, &patch), (200, current.clone()));
+        assert_eq!(arm.send("GET", &path, &Value::Null), (200, current.clone()));
+    }
+    let (status, keys) = arm.list_keys(GROUP, ACCOUNT);
+    assert_eq!(status, 200);
+    assert!(keys == original_keys, "PATCH changed the account keys");
+}
+
+#[test]
+fn account_patch_refuses_unsupported_inputs_without_changing_metadata() {
+    let server = start();
+    let arm = Arm::new(&server);
+    arm.create_account(ACCOUNT);
+    let path = format!("{}?api-version={ARM_VERSION}", account_path(GROUP, ACCOUNT));
+    let baseline = arm.send("GET", &path, &Value::Null);
+    for patch in [
+        json!({"tags": {"numeric": 1}}),
+        json!({"tags": {"long": "v".repeat(257)}}),
+        json!({"tags": {"k".repeat(129): "value"}}),
+        json!({"tags": (0..16).map(|n| (format!("tag{n}"), json!("value"))).collect::<serde_json::Map<_, _>>()}),
+        json!({"sku": {"name": "Standard_ZRS"}}),
+        json!({"location": "eastus"}),
+        json!({
+            "tags": {"stage": "must-not-apply"},
+            "properties": {"encryption": {"keySource": "Microsoft.Keyvault"}}
+        }),
+    ] {
+        let (status, body) = arm.send("PATCH", &path, &patch);
+        assert_eq!(status, 501, "{body}");
+        assert_eq!(body["error"]["code"], "NotImplemented");
+        assert_eq!(arm.send("GET", &path, &Value::Null), baseline);
+    }
+    for (query, expected, code) in [
+        ("unimplemented=setting", 501, "NotImplemented"),
+        (
+            "repeated=first&repeated=second",
+            400,
+            "InvalidRequestContent",
+        ),
+    ] {
+        let (status, body) = arm.send(
+            "PATCH",
+            &format!("{path}&{query}"),
+            &json!({"tags": {"stage": "must-not-apply"}}),
+        );
+        assert_eq!(status, expected, "{body}");
+        assert_eq!(body["error"]["code"], code);
+        assert_eq!(arm.send("GET", &path, &Value::Null), baseline);
+    }
+}
+
 /// Creates the storage account `name` through Resource Manager, and returns its two keys.
 pub(super) fn create_account(server: &Instance, name: &str) -> Vec<Vec<u8>> {
     Arm::new(server).create_account(name)

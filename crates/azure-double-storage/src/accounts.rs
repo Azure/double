@@ -23,6 +23,7 @@ use super::{blob, queue};
 pub(super) const NAME_CHECK: &str = "storage-account-check-name";
 pub(super) const CREATE: &str = "storage-account-create";
 pub(super) const GET: &str = "storage-account-get";
+pub(super) const UPDATE: &str = "storage-account-update";
 pub(super) const DELETE: &str = "storage-account-delete";
 pub(super) const KEY_LIST: &str = "storage-account-key-list";
 pub(super) const LIST: &str = "storage-account-list";
@@ -44,10 +45,8 @@ const SKUS: [&str; 6] = [
 /// The bytes in each generated key, which Azure Storage also uses: 512 bits.
 const KEY_BYTES: usize = 64;
 
-/// The Resource Manager routes of a storage account. They name no operation: the Storage
-/// resource-manager specification repeats operation IDs of the Queue Storage specification, such as
-/// `Queue_Create`, so coverage, which matches by ID, can't pin both.
-pub(super) fn routes() -> [Route; 7] {
+/// The Resource Manager routes of a storage account.
+pub(super) fn routes() -> [Route; 8] {
     [
         Route {
             id: NAME_CHECK,
@@ -67,6 +66,13 @@ pub(super) fn routes() -> [Route; 7] {
             id: GET,
             host: Host::ResourceManager,
             method: Method::GET,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}",
+            operation: None,
+        },
+        Route {
+            id: UPDATE,
+            host: Host::ResourceManager,
+            method: Method::PATCH,
             path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}",
             operation: None,
         },
@@ -105,7 +111,7 @@ pub(super) fn routes() -> [Route; 7] {
 pub(super) fn access(route: &str) -> Option<Access> {
     let action = match route {
         NAME_CHECK => "Microsoft.Storage/checkNameAvailability/read",
-        CREATE => "Microsoft.Storage/storageAccounts/write",
+        CREATE | UPDATE => "Microsoft.Storage/storageAccounts/write",
         GET | LIST | LIST_BY_GROUP => "Microsoft.Storage/storageAccounts/read",
         DELETE => "Microsoft.Storage/storageAccounts/delete",
         KEY_LIST => "Microsoft.Storage/storageAccounts/listKeys/action",
@@ -242,6 +248,7 @@ impl Accounts {
         match call.route {
             NAME_CHECK => self.check_name(call.request.body()),
             CREATE => self.create(path, name, call.request.body(), call.origins),
+            UPDATE => self.update(path, name, call.request.body(), wire::query(call.request)),
             GET => self.read(path, name, wire::query(call.request)),
             DELETE => self.delete(path, name),
             LIST | LIST_BY_GROUP => {
@@ -294,15 +301,31 @@ impl Accounts {
             Ok(generated) => Arc::new(generated),
             Err(refused) => return refused,
         };
-        let published = self.resources.commit(
-            id,
-            |admission| loop {
+        let published = self.commit(id, name, |admission| {
+            loop {
                 if let Some(written) =
                     self.attempt(id, name, &input, origins, &incarnation, admission)
                 {
                     return written;
                 }
-            },
+            }
+        });
+        match published {
+            Ok((Ok(resource), _)) => response::json(StatusCode::OK, &resource),
+            Ok((Err((status, code, message)), _)) => error(status, code, &message),
+            Err(refused) => refused,
+        }
+    }
+
+    fn commit<T: Clone>(
+        &self,
+        id: &str,
+        name: &str,
+        publish: impl FnOnce(Admission) -> Publication<T>,
+    ) -> Result<(T, Option<Version>), Response> {
+        self.resources.commit(
+            id,
+            publish,
             |(answer, version)| {
                 (
                     answer.clone(),
@@ -314,12 +337,7 @@ impl Accounts {
                     let _ = self.store.delete(name, Precondition::Matches(*version));
                 }
             },
-        );
-        match published {
-            Ok((Ok(resource), _)) => response::json(StatusCode::OK, &resource),
-            Ok((Err((status, code, message)), _)) => error(status, code, &message),
-            Err(refused) => refused,
-        }
+        )
     }
 
     /// Writes the account over the entry it reads under `name`, and returns what [`Resources::commit`]
@@ -332,7 +350,7 @@ impl Accounts {
         origins: &Origins,
         incarnation: &Arc<Incarnation>,
         admission: Admission,
-    ) -> Option<((Written, Option<Version>), Admission)> {
+    ) -> Option<Publication<Written>> {
         let current = self.store.get(name);
         let refused =
             |status, code, message| Some(((Err((status, code, message)), None), admission));
@@ -421,6 +439,52 @@ impl Accounts {
         )
     }
 
+    fn update(&self, id: &str, name: &str, body: &[u8], query: Option<Query>) -> Response {
+        let Some(query) = query else {
+            return invalid_content("Send query parameters exactly once as name=value pairs.");
+        };
+        if let Some(parameter) = query.keys().find(|name| name.as_str() != "api-version") {
+            return unsupported_update(parameter);
+        }
+        let patch = match AccountPatch::parse(body) {
+            Ok(patch) => patch,
+            Err(refused) => return refused,
+        };
+        let published = self.commit(id, name, |admission| {
+            while let Some(entry) = self.find(id, name) {
+                if admission.predates(&entry.value.admission) {
+                    break;
+                }
+                let document = match patch.apply(&entry.value.document) {
+                    Ok(document) => document,
+                    Err(refused) => return ((Err(refused), None), entry.value.admission),
+                };
+                if document == *entry.value.document {
+                    return (
+                        (Ok(Arc::clone(&entry.value.document)), None),
+                        entry.value.admission,
+                    );
+                }
+                let mut updated = Created::clone(&entry.value);
+                let stored = admission.replacing(Some(&entry.value.admission));
+                updated.admission = stored;
+                let document = Arc::new(document);
+                updated.document = Arc::clone(&document);
+                if let Ok(version) =
+                    self.store
+                        .put(name, updated, Precondition::Matches(entry.version))
+                {
+                    return ((Ok(document), Some(version)), stored);
+                }
+            }
+            ((Err(missing(name)), None), admission)
+        });
+        match published {
+            Ok((Ok(document), _)) => response::json(StatusCode::OK, &document),
+            Ok((Err(refused), _)) | Err(refused) => refused,
+        }
+    }
+
     fn list(&self, scope: &str) -> Response {
         let snapshot = self.store.snapshot();
         let accounts: Vec<&Value> = snapshot
@@ -466,10 +530,93 @@ impl Accounts {
 /// The answer to one create: the account's document, or an error's status, code and message.
 type Written = Result<Arc<Value>, (StatusCode, &'static str, String)>;
 
+type Publication<T> = ((T, Option<Version>), Admission);
+
+struct AccountPatch {
+    sku: Option<String>,
+    tags: Option<Value>,
+    properties: Option<Value>,
+}
+
+impl AccountPatch {
+    fn parse(body: &[u8]) -> Result<Self, Response> {
+        let Ok(Value::Object(mut body)) = serde_json::from_slice(body) else {
+            return Err(invalid_content("The update body must be a JSON object."));
+        };
+        let sku = match body.remove("sku") {
+            None => None,
+            Some(Value::Object(mut sku)) if sku.len() == 1 => match sku.remove("name") {
+                Some(Value::String(name)) => Some(name),
+                _ => return Err(unsupported_update("a SKU without a name")),
+            },
+            Some(_) => return Err(unsupported_update("this SKU object")),
+        };
+        let tags = match body.remove("tags") {
+            None => None,
+            Some(value) => {
+                let Some(tags) = string_tags(value).filter(|tags| {
+                    tags.len() <= 15
+                        && tags.iter().all(|(name, value)| {
+                            name.chars().count() <= 128
+                                && value
+                                    .as_str()
+                                    .is_some_and(|text| text.chars().count() <= 256)
+                        })
+                }) else {
+                    return Err(unsupported_update("tags outside the supported map limits"));
+                };
+                Some(Value::Object(tags))
+            }
+        };
+        let properties = body.remove("properties");
+        if let Some(name) = body.keys().next() {
+            return Err(unsupported_update(&format!("the property {name}")));
+        }
+        Ok(Self {
+            sku,
+            tags,
+            properties,
+        })
+    }
+
+    fn apply(&self, current: &Value) -> Result<Value, Response> {
+        if let Some(properties) = &self.properties {
+            match properties {
+                Value::Object(properties)
+                    if properties.iter().all(|(name, value)| {
+                        name == "encryption" && current["properties"].get(name) == Some(value)
+                    }) => {}
+                _ => return Err(unsupported_update("changes to account properties")),
+            }
+        }
+        let mut document = current.clone();
+        if let Some(sku) = &self.sku {
+            let old = current["sku"]["name"]
+                .as_str()
+                .expect("an account has a SKU");
+            if old != sku
+                && !matches!(
+                    (old, sku.as_str()),
+                    ("Standard_LRS", "Standard_GRS") | ("Standard_GRS", "Standard_LRS")
+                )
+            {
+                return Err(unsupported_update(&format!(
+                    "a transition from {old} to {sku}"
+                )));
+            }
+            document["sku"]["name"] = Value::String(sku.clone());
+        }
+        if let Some(tags) = &self.tags {
+            document["tags"] = tags.clone();
+        }
+        Ok(document)
+    }
+}
+
 /// Reads a create request. A property that would change how the account behaves, which the account
 /// can't honor, gets `501` and names it.
 fn input(body: &[u8]) -> Result<Input, Response> {
-    let Ok(Value::Object(body)) = serde_json::from_slice(body) else {
+    let Ok(Value::Object(mut body)) = serde_json::from_slice(body) else {
         return Err(invalid_content(
             "The request body must be a JSON storage account.",
         ));
@@ -518,20 +665,24 @@ fn input(body: &[u8]) -> Result<Input, Response> {
     Ok(Input {
         location: location.to_owned(),
         sku,
-        tags: tags(body.get("tags"))?,
+        tags: tags(body.remove("tags"))?,
     })
 }
 
 /// The request's tags: an object with a string for each name. `null` means no tags.
-fn tags(value: Option<&Value>) -> Result<Option<Value>, Response> {
+fn tags(value: Option<Value>) -> Result<Option<Value>, Response> {
     match value {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::Object(tags)) if tags.values().all(Value::is_string) => {
-            Ok(Some(Value::Object(tags.clone())))
-        }
-        Some(_) => Err(invalid_content(
-            "The tags must be an object of string values.",
-        )),
+        Some(value) => string_tags(value)
+            .map(|tags| Some(Value::Object(tags)))
+            .ok_or_else(|| invalid_content("The tags must be an object of string values.")),
+    }
+}
+
+fn string_tags(value: Value) -> Option<Map<String, Value>> {
+    match value {
+        Value::Object(tags) if tags.values().all(Value::is_string) => Some(tags),
+        _ => None,
     }
 }
 
@@ -548,6 +699,7 @@ fn document(id: &str, name: &str, input: &Input, origins: &Origins) -> Value {
         "kind": KIND,
         "sku": {"name": input.sku, "tier": "Standard"},
         "properties": {
+            "encryption": {"keySource": "Microsoft.Storage"},
             "provisioningState": "Succeeded",
             "primaryLocation": input.location,
             "primaryEndpoints": endpoints,
@@ -616,9 +768,77 @@ fn unsupported(case: &str) -> Response {
     )
 }
 
+fn unsupported_update(case: &str) -> Response {
+    error(
+        StatusCode::NOT_IMPLEMENTED,
+        "NotImplemented",
+        &format!("Azure Double doesn't implement StorageAccounts_Update with {case}."),
+    )
+}
+
 fn error(status: StatusCode, code: &str, message: &str) -> Response {
     response::json(
         status,
         &json!({"error": {"code": code, "message": message}}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use azure_double_provider::resources::Scopes;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Group {
+        confirmations: AtomicUsize,
+    }
+
+    impl Scopes for Group {
+        fn refuse_write(&self, _: &str, _: &Resources) -> Option<Response> {
+            None
+        }
+
+        fn enter(&self, _: &str, _: &Resources) -> Result<Option<u64>, Response> {
+            Ok(Some(1))
+        }
+
+        fn confirm(&self, _: &str, admission: &Admission, _: &Resources) -> Result<(), Response> {
+            let confirmation = self.confirmations.fetch_add(1, Ordering::Relaxed);
+            if confirmation >= 2 {
+                assert!(admission.confirmed);
+                assert_eq!(admission.write, 1);
+            }
+            if confirmation == 3 {
+                return Err(error(
+                    StatusCode::NOT_FOUND,
+                    "ResourceGroupNotFound",
+                    "The resource group could not be found.",
+                ));
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn patch_retracts_its_version_when_the_group_refuses_confirmation() {
+        let resources = Resources::default();
+        resources.govern("arm", Arc::new(Group::default()));
+        let accounts = Accounts::new(resources);
+        let name = "contosoqueues";
+        let id = "/subscriptions/s/resourceGroups/g/providers/Microsoft.Storage/storageAccounts/contosoqueues";
+        let created = accounts.create(
+            id,
+            name,
+            br#"{"location":"eastus","kind":"StorageV2","sku":{"name":"Standard_LRS"}}"#,
+            &Origins::default(),
+        );
+        assert_eq!(created.status(), StatusCode::OK);
+
+        let patched = accounts.update(id, name, br#"{"tags":{"team":"ops"}}"#, Some(Query::new()));
+        assert_eq!(patched.status(), StatusCode::NOT_FOUND);
+        assert!(accounts.store.get(name).is_none());
+    }
 }

@@ -350,22 +350,22 @@ def has_keys(value):
     return isinstance(value, list) and any(has_keys(child) for child in value)
 
 
-def membership(accounts, expected):
+def membership(accounts, expected, *, project=facts):
     assert len(accounts) == len(expected) and not has_keys(accounts)
-    actual = {account["id"].lower(): facts(account) for account in accounts}
+    actual = {account["id"].lower(): project(account) for account in accounts}
     assert actual == {account["id"].lower(): account for account in expected}
 
 
-def collection(body, expected):
+def collection(body, expected, *, project=facts):
     assert isinstance(body["value"], list) and not body.get("nextLink") and not has_keys(body)
-    membership(body["value"], expected)
+    membership(body["value"], expected, project=project)
 
 
-def observe_cli_get(result, url, status, logger):
-    """Read wire facts in memory without returning debug logs or header values."""
+def observe_cli_calls(result, url, logger, *, exact_query=False):
+    """Read matching wire calls without returning debug logs or header values."""
     expected = urlsplit(url)
     selected = False
-    content = False
+    content = None
     calls = []
     for line in result.stderr.splitlines():
         _, marker, text = line.partition(logger)
@@ -374,23 +374,33 @@ def observe_cli_get(result, url, status, logger):
         if text.startswith("Request URL: "):
             sent = urlsplit(text.removeprefix("Request URL: ").strip("'"))
             selected = sent.path.lower() == expected.path.lower()
-            content = False
+            content = None
             if selected:
                 assert (sent.scheme, sent.netloc) == (expected.scheme, expected.netloc)
-                assert parse_qs(sent.query).get("api-version") == [VERSION]
+                query = parse_qs(sent.query)
+                assert query.get("api-version") == [VERSION]
+                if exact_query:
+                    assert query == {"api-version": [VERSION]}
                 calls.append({"authorization": False})
         elif selected and text.startswith("Request method: "):
-            assert text.removeprefix("Request method: ").strip("'") == "GET"
+            calls[-1]["method"] = text.removeprefix("Request method: ").strip("'")
         elif selected and text.lstrip().lower().startswith(("'authorization':", '"authorization":')):
             calls[-1]["authorization"] = True
         elif selected and text.startswith("Response status: "):
             calls[-1]["status"] = int(text.removeprefix("Response status: "))
+        elif selected and text == "Request body:":
+            content = "request_body"
         elif selected and text == "Response content:":
-            content = True
+            content = "body"
         elif selected and content and text.startswith("{"):
-            calls[-1]["body"] = json.loads(text)
-            content = False
-    assert len(calls) == 1 and calls[0]["status"] == status
+            calls[-1][content] = json.loads(text)
+            content = None
+    return calls
+
+
+def observe_cli_get(result, url, status, logger):
+    calls = observe_cli_calls(result, url, logger)
+    assert [(call["method"], call["status"]) for call in calls] == [("GET", status)]
     return calls[0]
 
 
@@ -512,16 +522,18 @@ def sdk_lists(client, group, expected, **options):
 
 
 def data_call(account, key, method, url, status, body=None, headers=None):
-    with Pipeline(RequestsTransport(), [SharedKeyCredentialPolicy(account, key)]) as pipeline:
+    options = {"connection_verify": ROOT} if urlsplit(url).scheme == "https" else {}
+    version = "2026-10-06"
+    with Pipeline(RequestsTransport(**options), [SharedKeyCredentialPolicy(account, key)]) as pipeline:
         response = pipeline.run(HttpRequest(
             method, url, data=body, headers={
                 "x-ms-date": formatdate(usegmt=True),
-                "x-ms-version": "2026-10-06",
+                "x-ms-version": version,
                 **({"Content-Length": str(len(body))} if body else {}),
                 **(headers or {}),
             },
         )).http_response
-        assert response.status_code == status
+        assert response.status_code == status and response.headers["x-ms-version"] == version
         return response.body()
 
 
@@ -687,29 +699,34 @@ def test_cli_unauthenticated_storage_listing_gate():
     fixture.cleanup()
 
 
-def run(test):
-    with TemporaryDirectory(prefix="storage-lifecycle-") as home:
-        env = {**os.environ, **{
+def run_in_cli_profile(prefix, script, *args):
+    with TemporaryDirectory(prefix=prefix) as home:
+        env = {
+            **os.environ,
             "AZURE_CONFIG_DIR": home, "AZURE_EXTENSION_DIR": home + "/extensions",
             "AZURE_CORE_INSTANCE_DISCOVERY": "false", "AZURE_CORE_COLLECT_TELEMETRY": "false",
             "AZURE_CORE_CHECK_VERSION": "false", "AZURE_EXTENSION_USE_DYNAMIC_INSTALL": "no",
             "AZURE_LOGGING_ENABLE_LOG_FILE": "false", "REQUESTS_CA_BUNDLE": ROOT, "NO_PROXY": "*",
-        }}
+        }
         env.pop("AZURE_CLI_DISABLE_CONNECTION_VERIFICATION", None)
-        result = subprocess.run(
-            [sys.executable, __file__, "--case", test.__name__],
+        return subprocess.run(
+            [sys.executable, script, *args],
             env=env, capture_output=True, text=True, timeout=300,
         )
-        passed = result.returncode == 0
-        return {
-            "id": test.__name__.removeprefix("test_").replace("_", "-"),
-            "outcome": "passed" if passed else "failed",
-            "detail": result.stdout.strip() or (
-                "The released client matched the locked result." if passed
-                else "The released client did not complete."
-            ),
-            "tests": [f"tests/acceptance/storage/lifecycle/run.py::{test.__name__}"],
-        }
+
+
+def run(test):
+    result = run_in_cli_profile("storage-lifecycle-", __file__, "--case", test.__name__)
+    passed = result.returncode == 0
+    return {
+        "id": test.__name__.removeprefix("test_").replace("_", "-"),
+        "outcome": "passed" if passed else "failed",
+        "detail": result.stdout.strip() or (
+            "The released client matched the locked result." if passed
+            else "The released client did not complete."
+        ),
+        "tests": [f"tests/acceptance/storage/lifecycle/run.py::{test.__name__}"],
+    }
 
 
 if __name__ == "__main__":
