@@ -1,0 +1,62 @@
+name = "event-hubs"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["localhost", "ehacceptance.event-hubs.azure-double.localhost", "ehacceptancebasic.event-hubs.azure-double.localhost"]
+ready_seconds = 90
+required = [
+    "namespace-create-and-get",
+    "namespace-root-authorization-rule",
+    "namespace-list-keys",
+    "eventhub-create",
+    "eventhub-get",
+    "eventhub-list-by-namespace",
+    "eventhub-delete",
+    "consumer-group-create-and-list",
+    "amqp-native-listener-session",
+    "eventhub-properties-read",
+    "send-batch-read-partition-from-start",
+    "read-is-non-destructive",
+    "read-after-sequence-number",
+    "read-from-latest-position",
+    "send-by-partition-key",
+    "send-without-partition",
+    "partition-properties-after-send",
+    "partition-properties-empty",
+    "producer-missing-event-hub",
+    "consumer-missing-event-hub",
+    "wrong-key-refused",
+    "read-from-other-positions",
+    "events-spread-across-partitions",
+    "partition-properties-match-events",
+    "recreated-event-hub-is-empty",
+    "higher-owner-level-takes-over",
+    "reader-without-owner-level-refused",
+    "signature-for-another-event-hub-refused",
+    "expired-signature-refused",
+    "event-too-large-refused",
+    "event-hubs-take-turns-separately",
+    "sixth-reader-refused",
+    "equal-owner-level-takes-over",
+    "signature-expires-on-open-links",
+    "basic-event-too-large-refused",
+    "basic-consumer-group-refused",
+    "consumer-group-limit",
+    "event-hub-limit",
+]
+
+[excluded]
+"consumer-missing-consumer-group" = "Azure has no refusal to compare: measured, a reader of a consumer group that doesn't exist got the partition's events, though Azure.Messaging.EventHubs 5.12.2 has a reason, ResourceNotFound, for a missing consumer group. The crate's tests check that Azure Double refuses the link with amqp:not-found."
+"operation-outside-slice-refused" = "Open: Azure serves the operations outside the slice, such as idempotent publishing, so no source shows it refusing one, or the EventHubsException reason Azure.Messaging.EventHubs 5.12.2 would report, and the scenario isn't locked. The crate's tests and the request tests check that Azure Double refuses idempotent publishing with amqp:not-implemented."
+
+[product]
+ready = 5671
+args = ["start", "--event-hubs-origin", "amqps://*.event-hubs.azure-double.localhost:5671", "--output", "json"]
+
+[[client]]
+name = "dotnet-event-hubs"
+image = "localhost/event-hubs-client"
+results = "/tmp/results-event-hubs.json"
+args = ["--results", "/tmp/results-event-hubs.json"]
+versions = { "Azure.Identity" = "1.21.0", "Azure.ResourceManager" = "1.14.0", "Azure.ResourceManager.EventHubs" = "1.3.0", "Azure.Messaging.EventHubs" = "5.12.2" }
+version_command = ["dotnet", "/acceptance/EventHubsAcceptance.dll", "--versions"]

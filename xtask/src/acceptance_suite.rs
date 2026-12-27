@@ -132,6 +132,17 @@ const SUITES: &[Suite] = &[
         }),
     },
     Suite {
+        name: "event-hubs",
+        product: "event-hubs/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/event-hubs-client",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
+    },
+    Suite {
         name: "key-vault",
         product: "key-vault/Product.Containerfile",
         clients: &[client("localhost/key-vault-client", "Client.Containerfile")],

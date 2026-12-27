@@ -19,6 +19,7 @@ jobs:
       matrix:
         entry:
           - { suite: arm }
+          - { suite: event-hubs }
           - { suite: graph }
           - { suite: graph/python }
           - { suite: key-vault }

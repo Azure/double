@@ -105,12 +105,14 @@ dependencies = [
  "arc-swap",
  "aws-lc-rs",
  "azure-double-ambient",
+ "azure-double-amqp",
  "azure-double-app-configuration",
  "azure-double-arm",
  "azure-double-bearer",
  "azure-double-devops",
  "azure-double-directory",
  "azure-double-entra",
+ "azure-double-event-hubs",
  "azure-double-flags",
  "azure-double-guid",
  "azure-double-keyvault",
@@ -248,6 +250,19 @@ dependencies = [
  "ring",
  "serde_json",
  "time",
+]
+
+[[package]]
+name = "azure-double-event-hubs"
+version = "0.1.0"
+dependencies = [
+ "azure-double-ambient",
+ "azure-double-amqp",
+ "azure-double-provider",
+ "azure-double-state",
+ "base64 0.23.1",
+ "ring",
+ "serde_json",
 ]
 
 [[package]]
