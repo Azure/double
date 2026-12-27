@@ -142,10 +142,11 @@ const CLIENT_REPORT: &str = "client-tests.json";
 /// package selection, prints it, and exits 0 whether or not the scenarios passed: the report is
 /// the evidence a later step classifies. A report counts as a run only with a run ID and a
 /// scenario a client runner reported. When the clients can't run (no `acceptance`, no engine, no
-/// local image, no pinned image, no suite or one outside the repository, no run, a run or
-/// client-view folder that is a link, a client-view that leads outside the run, `acceptance`
-/// stopped, exited other than 0 or 1, wrote no report, or ran no client) it leaves no report,
-/// prints nothing, says why on standard error, and exits 2.
+/// local image, no pinned image, no suite or one outside the repository, no run, a package
+/// selection that resolves outside its run, a run or client-view folder that is a link, a
+/// client-view that leads outside the run, `acceptance` stopped, exited other than 0 or 1, wrote
+/// no report, or ran no client) it leaves no report, prints nothing, says why on standard error,
+/// and exits 2.
 pub(crate) fn client_tests(
     package: &Path,
     controls: &Path,
@@ -155,6 +156,7 @@ pub(crate) fn client_tests(
         .ok_or_else(|| format!("no run retains {}", package.display()))
         .and_then(|run| {
             let kept = kept_report(&run)?;
+            selected_in(package, &run)?;
             match fs::remove_file(&kept) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => {
                     return Err(format!("cannot remove {}: {error}", kept.display()));
@@ -265,6 +267,26 @@ fn own_folder(folder: &Path) -> Result<(), String> {
         )),
         Ok(found) if !found.is_dir() => Err(format!("{} isn't a folder", folder.display())),
         Ok(_) => Ok(()),
+    }
+}
+
+/// Refuses a package selection that resolves outside `run`, through a link anywhere on its path,
+/// so the client tests read the selection of the same run that keeps their report.
+fn selected_in(package: &Path, run: &Path) -> Result<(), String> {
+    let resolved = |path: &Path| {
+        fs::canonicalize(path)
+            .map_err(|error| format!("cannot resolve {}: {error}", path.display()))
+    };
+    let (file, folder) = (resolved(package)?, resolved(run)?);
+    if file.starts_with(&folder) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} resolves to {}, outside {}",
+            package.display(),
+            file.display(),
+            run.display()
+        ))
     }
 }
 
