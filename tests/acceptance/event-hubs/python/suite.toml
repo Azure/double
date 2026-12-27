@@ -1,0 +1,33 @@
+name = "event-hubs-python"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["localhost", "ehacceptance.event-hubs.azure-double.localhost"]
+ready_seconds = 90
+required = [
+    "python-send-and-read",
+    "python-event-over-receiver-limit",
+    "python-wrong-key-refused",
+    "python-missing-event-hub-refused",
+    "python-refused-event-reported",
+    "python-connection-error-reported",
+]
+
+# The product starts as in the Event Hubs suite.
+[product]
+ready = 5671
+args = ["start", "--event-hubs-origin", "amqps://*.event-hubs.azure-double.localhost:5671", "--output", "json"]
+
+[[client]]
+name = "python-event-hubs"
+image = "localhost/event-hubs-python-client"
+results = "/tmp/results-event-hubs-python.json"
+args = ["--results", "/tmp/results-event-hubs-python.json"]
+versions = { "azure-eventhub" = "5.15.1" }
+version_command = ["/locked/bin/python", "-c", '''
+from importlib.metadata import version
+import sys
+
+for name in sys.argv[1:]:
+    print(version(name))
+''']

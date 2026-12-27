@@ -353,7 +353,10 @@ impl Handler for Session {
         let settled = disposition_of(&outcome)
             .and_then(|disposition| self.bus.dispose(node, &[tag], &disposition));
         match (settled, outcome) {
-            (Ok(()), Outcome::Rejected(_)) => Outcome::Accepted(Accepted {}),
+            // The outcome comes back without the error that named the dead-letter reason: a client
+            // takes `rejected` with an error as a refusal (`check_disposition_outcome` in
+            // [receiver.py](https://github.com/Azure/azure-sdk-for-python/blob/azure-servicebus_7.15.0/sdk/servicebus/azure-servicebus/azure/servicebus/_pyamqp/receiver.py#L26-L66)).
+            (Ok(()), Outcome::Rejected(_)) => Outcome::Rejected(Rejected { error: None }),
             (Ok(()), other) => other,
             (Err(refused), _) => rejected(refused),
         }

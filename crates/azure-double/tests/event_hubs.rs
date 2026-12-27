@@ -8,7 +8,6 @@
 //! listener frame by frame, as Azure.Messaging.EventHubs 5.12.2 does. The acceptance suite in
 //! `tests/acceptance/event-hubs` drives it with that client.
 
-use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 
 use azure_double_amqp::serde_amqp::{self, Value as AmqpValue};
@@ -23,7 +22,6 @@ use azure_double_amqp::types::performatives::{
     Attach, Begin, ChannelMax, Detach, Flow, MaxFrameSize, Open, Performative, Transfer,
 };
 use azure_double_amqp::types::primitives::{Array, Binary, OrderedMap, SimpleValue, Symbol};
-use azure_double_amqp::types::sasl::{SaslCode, SaslInit, SaslOutcome};
 use azure_double_amqp::{Message, Outgoing};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -32,6 +30,7 @@ use rustls::pki_types::ServerName;
 use rustls::{ClientConnection, StreamOwned};
 use serde_json::{Value, json};
 
+use crate::support::amqp_client;
 use crate::support::authority::{form, random, send as post};
 use crate::support::child::HANG_LIMIT;
 use crate::support::instance::Instance;
@@ -562,8 +561,8 @@ fn a_basic_event_hub_has_only_the_default_consumer_group() {
 const WILDCARD: &str = "amqps://*.event-hubs.azure-double.localhost:0";
 /// The host name of [`NAMESPACE`] under [`WILDCARD`].
 const HOST: &str = "fixturehubs.event-hubs.azure-double.localhost";
-const AMQP: [u8; 8] = *b"AMQP\x00\x01\x00\x00";
-const SASL: [u8; 8] = *b"AMQP\x03\x01\x00\x00";
+/// The SASL mechanism that Azure.Messaging.EventHubs 5.12.2 signs in with.
+const MSSBCBS: &str = "MSSBCBS";
 /// The address the client's receiver on `$management` names, which each request's reply-to
 /// names too.
 const REPLY_TO: &str = "management-replies";
@@ -603,9 +602,9 @@ struct Amqp {
 
 impl Amqp {
     /// Connects to `port` on the loopback address, trusting the installation root, and names
-    /// [`HOST`] in the TLS handshake and the open. Signs in with MSSBCBS, as
-    /// Azure.Messaging.EventHubs 5.12.2 does, and begins a session on channel 0.
-    fn connect(state: &StateHome, port: u16) -> Self {
+    /// [`HOST`] in the TLS handshake and the open. Signs in with `mechanism`, and begins a session
+    /// on channel 0.
+    fn connect(state: &StateHome, port: u16, mechanism: &str) -> Self {
         let name = ServerName::try_from(HOST).expect("a server name");
         let connection =
             ClientConnection::new(client(&export_root(BIN, state)), name).expect("a TLS client");
@@ -616,22 +615,7 @@ impl Amqp {
         let mut amqp = Self {
             stream: StreamOwned::new(connection, socket),
         };
-        amqp.write(&SASL);
-        assert_eq!(amqp.header(), SASL);
-        let (kind, _, _) = amqp.frame();
-        assert_eq!(kind, 1, "the listener offers its SASL mechanisms");
-        let init = SaslInit {
-            mechanism: Symbol::from("MSSBCBS"),
-            initial_response: None,
-            hostname: Some(HOST.to_owned()),
-        };
-        amqp.send_frame(1, &serde_amqp::to_vec(&init).expect("the value encodes"));
-        let (kind, _, body) = amqp.frame();
-        assert_eq!(kind, 1);
-        let outcome: SaslOutcome = serde_amqp::from_slice(&body).expect("a SASL outcome");
-        assert_eq!(outcome.code, SaslCode::Ok);
-        amqp.write(&AMQP);
-        assert_eq!(amqp.header(), AMQP);
+        amqp_client::sign_in(&mut amqp.stream, HOST, mechanism);
         let open = Open {
             container_id: "event-hubs-request-test".to_owned(),
             hostname: Some(HOST.to_owned()),
@@ -661,57 +645,16 @@ impl Amqp {
         amqp
     }
 
-    fn write(&mut self, bytes: &[u8]) {
-        self.stream
-            .write_all(bytes)
-            .expect("the listener reads the client's bytes");
-        self.stream.flush().expect("the bytes are sent");
-    }
-
-    fn header(&mut self) -> [u8; 8] {
-        let mut header = [0; 8];
-        self.stream
-            .read_exact(&mut header)
-            .expect("the listener sends a protocol header");
-        header
-    }
-
-    /// Reads one frame: its type, channel, and body.
-    fn frame(&mut self) -> (u8, u16, Vec<u8>) {
-        let mut head = [0; 8];
-        self.stream
-            .read_exact(&mut head)
-            .expect("the listener sends a frame");
-        let size = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
-        let offset = usize::from(head[4]) * 4;
-        let mut rest = vec![0; size - 8];
-        self.stream
-            .read_exact(&mut rest)
-            .expect("the listener sends a whole frame");
-        let body = rest.split_off(offset - 8);
-        (head[5], u16::from_be_bytes([head[6], head[7]]), body)
-    }
-
-    fn send_frame(&mut self, kind: u8, body: &[u8]) {
-        let mut frame = u32::try_from(body.len() + 8)
-            .expect("the frame fits a 32-bit size")
-            .to_be_bytes()
-            .to_vec();
-        frame.extend_from_slice(&[2, kind, 0, 0]);
-        frame.extend_from_slice(body);
-        self.write(&frame);
-    }
-
     fn send(&mut self, performative: &Performative, payload: &[u8]) {
         let mut body = serde_amqp::to_vec(performative).expect("the value encodes");
         body.extend_from_slice(payload);
-        self.send_frame(0, &body);
+        amqp_client::send_frame(&mut self.stream, 0, &body);
     }
 
     /// Reads the next performative that isn't an empty frame or a flow, with its payload.
     fn receive(&mut self) -> (Performative, Vec<u8>) {
         loop {
-            let (kind, _, body) = self.frame();
+            let (kind, _, body) = amqp_client::frame(&mut self.stream);
             assert_eq!(kind, 0);
             if body.is_empty() {
                 continue;
@@ -721,9 +664,12 @@ impl Amqp {
             if matches!(performative, Performative::Flow(_)) {
                 continue;
             }
-            let length = serde_amqp::to_vec(&performative)
-                .expect("the value encodes")
-                .len();
+            // The descriptor, the format code of the list of fields, its size, and the list.
+            let length = match body[3] {
+                0xc0 => 5 + usize::from(body[4]),
+                0xd0 => 8 + u32::from_be_bytes([body[4], body[5], body[6], body[7]]) as usize,
+                code => panic!("{code:#x} isn't a list with fields"),
+            };
             return (performative, body[length..].to_vec());
         }
     }
@@ -1050,7 +996,7 @@ impl Hub {
 
     /// A connection with a signature for `telemetry`.
     fn connect(&self) -> Amqp {
-        let mut amqp = Amqp::connect(&self.state, self.port);
+        let mut amqp = Amqp::connect(&self.state, self.port, MSSBCBS);
         let token = signature(&format!("sb://{HOST}/telemetry"), &self.key);
         assert_eq!(amqp.put_token(&token), 200);
         amqp
@@ -1061,13 +1007,24 @@ fn string(text: &str) -> AmqpValue {
     AmqpValue::String(text.to_owned())
 }
 
+/// azure-eventhub 5.15.1 for Python signs in with ANONYMOUS, and then puts its token as the .NET
+/// client does.
+#[test]
+fn a_client_that_signs_in_with_anonymous_puts_its_token_over_amqp() {
+    let hub = Hub::start("event-hubs-anonymous");
+    let mut amqp = Amqp::connect(&hub.state, hub.port, "ANONYMOUS");
+    let token = signature(&format!("sb://{HOST}/telemetry"), &hub.key);
+    assert_eq!(amqp.put_token(&token), 200);
+    amqp.attach(0, Role::Sender, "writer", "telemetry");
+}
+
 /// The released client's READ request to `$management` has no body section and is sent settled,
 /// and the listener answers it from the request's application properties and the event hub that
 /// Resource Manager created.
 #[test]
 fn a_management_read_without_a_body_is_answered_over_amqp() {
     let hub = Hub::start("event-hubs-management");
-    let mut amqp = Amqp::connect(&hub.state, hub.port);
+    let mut amqp = Amqp::connect(&hub.state, hub.port, MSSBCBS);
     amqp.attach(0, Role::Sender, REPLY_TO, "$management");
     amqp.attach(1, Role::Receiver, "$management", REPLY_TO);
     amqp.credit(1, 10);
@@ -1265,7 +1222,7 @@ fn idempotent_publishing_is_refused_over_amqp() {
 #[test]
 fn a_link_is_limited_to_its_signature_and_ends_with_its_event_hub_over_amqp() {
     let hub = Hub::start("event-hubs-scope");
-    let mut amqp = Amqp::connect(&hub.state, hub.port);
+    let mut amqp = Amqp::connect(&hub.state, hub.port, MSSBCBS);
     let token = signature(&format!("sb://{HOST}/telemetry/Partitions/1"), &hub.key);
     assert_eq!(amqp.put_token(&token), 200);
     amqp.attach(0, Role::Sender, "writer", "telemetry/Partitions/1");

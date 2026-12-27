@@ -251,9 +251,9 @@ impl Client {
             }
             let performative: Performative =
                 serde_amqp::from_slice(&body).expect("the server\'s frame decodes");
-            let length = serde_amqp::to_vec(&performative)
-                .expect("the value encodes")
-                .len();
+            let (fields, length) = list(&body[3..]);
+            assert_eq!(fields, all_fields(&performative), "{performative:?}");
+            let length = 3 + length;
             return (channel, performative, body[length..].to_vec());
         }
     }
@@ -314,9 +314,12 @@ impl Client {
         self.send(0, begin(), &[]).await;
         let (channel, performative, _) = self.receive().await;
         assert_eq!(channel, 0);
-        assert!(
-            matches!(performative, Performative::Begin(begin) if begin.remote_channel == Some(0))
-        );
+        let Performative::Begin(begin) = performative else {
+            panic!("expected a begin, not {performative:?}");
+        };
+        assert_eq!(begin.remote_channel, Some(0));
+        // The encoder writes the default as null, which the Python clients can't compare.
+        assert_ne!(begin.handle_max, Handle::default());
     }
 
     async fn attach(&mut self, handle: u32, role: Role, address: &str) -> Attach {
@@ -465,7 +468,10 @@ impl Client {
         let (_, Performative::Close(close), _) = self.receive().await else {
             panic!("a close")
         };
-        assert_eq!(close.error.expect("an error").condition, condition.into());
+        let error = close.error.expect("an error");
+        assert_eq!(error.condition, condition.into());
+        // The Python clients read the information of this error without checking that it's there.
+        assert!(error.info.is_some());
     }
 
     async fn transfer(&mut self, handle: u32, delivery_id: u32, payload: &[u8], more: bool) {
@@ -484,6 +490,34 @@ impl Client {
         };
         self.send(0, Performative::Transfer(transfer), payload)
             .await;
+    }
+}
+
+/// The number of items in the list that `bytes` start with, and its encoded length.
+fn list(bytes: &[u8]) -> (usize, usize) {
+    match bytes[0] {
+        0x45 => (0, 1),
+        0xc0 => (usize::from(bytes[2]), 2 + usize::from(bytes[1])),
+        0xd0 => {
+            let number =
+                |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().expect("4 bytes"));
+            (number(5) as usize, 5 + number(1) as usize)
+        }
+        code => panic!("{code:#x} isn't a list"),
+    }
+}
+
+/// How many fields the specification lists for `performative`. The Python clients read
+/// fields by position, so the server sends each of them, null or not.
+fn all_fields(performative: &Performative) -> usize {
+    match performative {
+        Performative::Open(_) => 10,
+        Performative::Begin(_) => 8,
+        Performative::Attach(_) => 14,
+        Performative::Flow(_) | Performative::Transfer(_) => 11,
+        Performative::Disposition(_) => 6,
+        Performative::Detach(_) => 3,
+        Performative::End(_) | Performative::Close(_) => 1,
     }
 }
 
@@ -758,6 +792,8 @@ fn a_client_signs_in_sends_receives_and_settles() {
             panic!("rejected")
         };
         assert_eq!(error.condition, lock_lost());
+        // The Python clients read the information of a rejection without checking that it's there.
+        assert!(error.info.is_some());
 
         // Detaching a link tells the service, and so does ending the session for the rest.
         client.detach(3).await;
@@ -1079,6 +1115,8 @@ fn a_message_with_a_key_without_a_value_is_rejected() {
             panic!("rejected")
         };
         assert_eq!(error.condition, AmqpError::DecodeError.into());
+        // The Python clients read the information of a rejection without checking that it's there.
+        assert!(error.info.is_some());
         close(&mut client).await;
     });
 }

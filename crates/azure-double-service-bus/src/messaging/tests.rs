@@ -604,7 +604,7 @@ fn a_bare_rejection_dead_letters_without_a_reason() {
     assert!(session.transfer(&from, message()).is_accepted());
     let held = session.fetch(&to, 1).remove(0);
     let bare = Outcome::Rejected(Rejected { error: None });
-    assert!(session.settle(&to, &held.tag, bare).is_accepted());
+    assert_eq!(session.settle(&to, &held.tag, bare.clone()), bare);
     assert_eq!(session.fetch(&to, 1), []);
     let dead = Link::new(
         0,
@@ -1098,7 +1098,7 @@ fn a_mixed_case_management_address_reaches_the_dead_letter_queue() {
     assert!(session.transfer(&from, message()).is_accepted());
     let held = session.fetch(&to, 1).remove(0);
     let bare = Outcome::Rejected(Rejected { error: None });
-    assert!(session.settle(&to, &held.tag, bare).is_accepted());
+    assert_eq!(session.settle(&to, &held.tag, bare.clone()), bare);
     let address = "/new/$DeadLetterQueue/$Management/".to_owned();
     let node = Link::new(0, 5, Direction::FromClient, Some(address));
     session.attach(&node).unwrap();
@@ -1654,7 +1654,8 @@ fn a_dead_letter_reason_or_description_that_isnt_text_is_refused_and_keeps_the_l
     }
     assert!(messages(&bus)[0].lock.is_some());
     let absent = rejecting(REASON, Value::Null);
-    assert!(session.settle(&to, &held.tag, absent).is_accepted());
+    let confirmed = Outcome::Rejected(Rejected { error: None });
+    assert_eq!(session.settle(&to, &held.tag, absent), confirmed);
     let dead = dead_letters(&mut session);
     assert_eq!(session.fetch(&dead, 1).len(), 1);
 }

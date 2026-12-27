@@ -1,5 +1,6 @@
 //! The helpers the integration tests share.
 
+pub mod amqp_client;
 pub mod authority;
 pub mod canned_server;
 pub mod child;

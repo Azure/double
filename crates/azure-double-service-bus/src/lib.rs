@@ -103,8 +103,9 @@ impl StreamHandler for Listener {
     fn serve(&self, connection: Connection) -> Serving {
         let handler = messaging::Session::new(Arc::clone(&self.bus));
         // Azure.Messaging.ServiceBus 7.21.0 opens its connection with MSSBCBS and no credentials,
-        // and then puts a shared access signature on the $cbs node.
-        let settings = Settings::new(NAME, &["MSSBCBS"])
+        // and azure-servicebus 7.15.0 for Python opens it with ANONYMOUS. Both then put a shared
+        // access signature on the $cbs node.
+        let settings = Settings::new(NAME, &["MSSBCBS", "ANONYMOUS"])
             .with_max_message_size(MAX_MESSAGE_SIZE)
             .with_recheck(RECHECK);
         let stream = connection.stream;

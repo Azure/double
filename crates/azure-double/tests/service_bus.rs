@@ -9,10 +9,11 @@
 
 use std::net::TcpStream;
 
-use rustls::ClientConnection;
 use rustls::pki_types::ServerName;
+use rustls::{ClientConnection, StreamOwned};
 use serde_json::{Value, json};
 
+use crate::support::amqp_client;
 use crate::support::authority::{form, random, send as post};
 use crate::support::child::HANG_LIMIT;
 use crate::support::instance::Instance;
@@ -284,7 +285,8 @@ fn the_root_rule_lists_generated_keys_and_connection_strings() {
 }
 
 /// Under a wildcard origin, a connection string names a host that a client trusting only the
-/// installation root reaches, so the client needs no other address.
+/// installation root reaches, so the client needs no other address. The listener there accepts the
+/// SASL mechanisms of the released clients: MSSBCBS for .NET, and ANONYMOUS for Python.
 #[test]
 fn a_wildcard_origin_serves_the_host_name_in_a_connection_string() {
     let state = StateHome::new("service-bus-wildcard");
@@ -320,17 +322,21 @@ fn a_wildcard_origin_serves_the_host_name_in_a_connection_string() {
         .strip_prefix("amqps://*.service-bus.azure-double.localhost:")
         .and_then(|port| port.trim_end_matches('/').parse::<u16>().ok())
         .expect("the wildcard origin with its port");
-    let name = ServerName::try_from(host).expect("a server name");
-    let mut connection =
-        ClientConnection::new(client(&export_root(BIN, &state)), name).expect("a TLS client");
-    let mut socket = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
-    socket
-        .set_read_timeout(Some(HANG_LIMIT))
-        .expect("the timeout is valid");
-    while connection.is_handshaking() {
-        connection
-            .complete_io(&mut socket)
-            .expect("the certificate covers the namespace's host name");
+    for mechanism in ["MSSBCBS", "ANONYMOUS"] {
+        let name = ServerName::try_from(host.clone()).expect("a server name");
+        let mut connection =
+            ClientConnection::new(client(&export_root(BIN, &state)), name).expect("a TLS client");
+        let mut socket = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
+        socket
+            .set_read_timeout(Some(HANG_LIMIT))
+            .expect("the timeout is valid");
+        while connection.is_handshaking() {
+            connection
+                .complete_io(&mut socket)
+                .expect("the certificate covers the namespace's host name");
+        }
+        let mut stream = StreamOwned::new(connection, socket);
+        amqp_client::sign_in(&mut stream, &host, mechanism);
     }
 }
 
