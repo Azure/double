@@ -27,6 +27,9 @@ pub struct Message {
     pub properties: Option<Properties>,
     /// The application properties, when the message has them.
     pub application_properties: Option<ApplicationProperties>,
+    /// Whether the message has a footer. The bare message leaves it out, so a service that doesn't
+    /// deliver footers can refuse the message.
+    pub footer: bool,
     bare: Vec<u8>,
     /// Where the bare message holds its application properties, or the empty range where they
     /// belong when it has none.
@@ -52,12 +55,33 @@ impl Message {
     /// descriptor that isn't a section's, holds a value of another type, or doesn't decode, or
     /// the message has no body.
     pub fn decode(payload: &[u8]) -> Result<Self, DecodeError> {
+        let (message, body) = Self::decode_sections(payload)?;
+        if !body {
+            return Err(DecodeError("The message has no body.".to_owned()));
+        }
+        Ok(message)
+    }
+
+    /// Decodes the payload of a request that may have no body, because the service's requests carry
+    /// everything in their application properties.
+    ///
+    /// # Errors
+    ///
+    /// A [`DecodeError`] when the payload isn't a message: a section is out of order, has a
+    /// descriptor that isn't a section's, holds a value of another type, or doesn't decode.
+    pub(crate) fn decode_request(payload: &[u8]) -> Result<Self, DecodeError> {
+        Self::decode_sections(payload).map(|(message, _)| message)
+    }
+
+    /// Decodes the sections of `payload`, and tells whether it had a body.
+    fn decode_sections(payload: &[u8]) -> Result<(Self, bool), DecodeError> {
         let mut message = Self {
             format: 0,
             header: None,
             annotations: None,
             properties: None,
             application_properties: None,
+            footer: false,
             bare: Vec::new(),
             application: 0..0,
             value: None,
@@ -96,20 +120,20 @@ impl Message {
                         decode_section(bytes, "AMQP value")?;
                     message.value = Some(value.0);
                 }
-                Section::Footer => bare_end = range.start,
+                Section::Footer => {
+                    message.footer = true;
+                    bare_end = range.start;
+                }
             }
             if section >= Section::Properties && section != Section::Footer {
                 bare_start.get_or_insert(range.start);
             }
         }
-        if !body {
-            return Err(DecodeError("The message has no body.".to_owned()));
-        }
         let start = bare_start.unwrap_or(bare_end);
         message.bare = payload[start..bare_end].to_vec();
         message.application =
             application.map_or(0..0, |range| range.start - start..range.end - start);
-        Ok(message)
+        Ok((message, body))
     }
 
     /// The bare message: the properties, the application properties, and the body, as the
@@ -265,6 +289,17 @@ mod tests {
     }
 
     #[test]
+    fn a_footer_is_reported_and_left_out_of_the_bare_message() {
+        let mut payload = client_payload();
+        let without = Message::decode(&payload).unwrap();
+        assert!(!without.footer);
+        payload.extend([0x00, 0x53, 0x78, 0xc1, 1, 0]);
+        let with = Message::decode(&payload).unwrap();
+        assert!(with.footer);
+        assert_eq!(with.bare(), without.bare());
+    }
+
+    #[test]
     fn a_transferred_message_keeps_its_bare_message() {
         let payload = client_payload();
         let message = Message::decode(&payload).unwrap();
@@ -318,6 +353,44 @@ mod tests {
         assert_eq!(batch.data(), [inner.clone(), inner.clone()]);
         let first = Message::decode(&batch.data()[0]).unwrap();
         assert_eq!(first.data(), [b"work".to_vec()]);
+    }
+
+    #[test]
+    fn a_body_of_an_amqp_value_has_no_data_sections() {
+        let payload =
+            serde_amqp::to_vec(&fe2o3_amqp_types::messaging::AmqpValue(Value::Long(1))).unwrap();
+        let message = Message::decode(&payload).unwrap();
+        assert_eq!(message.data(), [] as [Vec<u8>; 0]);
+    }
+
+    #[test]
+    fn a_request_without_a_body_keeps_its_properties() {
+        let mut application = OrderedMap::new();
+        application.insert(
+            "operation".to_owned(),
+            SimpleValue::String("READ".to_owned()),
+        );
+        let mut payload = serde_amqp::to_vec(&Properties::default()).unwrap();
+        payload.extend(serde_amqp::to_vec(&ApplicationProperties(application)).unwrap());
+        let message = Message::decode_request(&payload).unwrap();
+        assert_eq!(
+            message
+                .application_properties
+                .as_ref()
+                .unwrap()
+                .0
+                .get("operation"),
+            Some(&SimpleValue::String("READ".to_owned()))
+        );
+        assert_eq!(message.bare(), payload);
+        assert_eq!(message.data(), [] as [Vec<u8>; 0]);
+    }
+
+    #[test]
+    fn a_request_whose_sections_are_out_of_order_is_refused() {
+        let mut payload = serde_amqp::to_vec(&ApplicationProperties::default()).unwrap();
+        payload.extend(serde_amqp::to_vec(&Properties::default()).unwrap());
+        Message::decode_request(&payload).unwrap_err();
     }
 
     #[test]

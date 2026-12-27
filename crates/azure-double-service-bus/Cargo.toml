@@ -23,6 +23,7 @@ serde_json = { workspace = true }
 base64 = { workspace = true }
 percent-encoding = { workspace = true }
 ring = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "rt", "time"] }
 
 [lints]
 workspace = true
