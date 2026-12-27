@@ -4,10 +4,11 @@
 use crate::{
     adapter::{SUITE, script_acceptance},
     late::{STARTED, retain},
+    protocols::linked,
     support::{CONTRACT, Checked, Tree, repo},
 };
 use serde_json::{Value, json};
-use std::fs;
+use std::{fs, path::PathBuf};
 
 /// Where run `oi` keeps the package selection and the controls the client tests read.
 const PACKAGE: &str = "runs/oi/steps/integrate-before-double/select-package/1";
@@ -292,6 +293,93 @@ pub(crate) fn acceptance_that_stops_abnormally_leaves_no_report() {
         let ran = run_in(&tree, &returned("select-package"), &controls(), &[]);
         unavailable(&tree, &ran, why);
     }
+}
+
+/// A run whose client-view folder is a link to another run's is refused before anything is
+/// removed or written: whether the acceptance check fails or passes, the other run's report
+/// stays as it was, and the client tests fail and say why.
+pub(crate) fn client_tests_never_reach_another_run_through_a_link() {
+    let tree = Tree::new("client-run-linked");
+    script_acceptance(&tree, 0, &report(true));
+    let state = tree.root.join("state");
+    let other = state.join("runs/other/client-view");
+    fs::create_dir_all(&other).unwrap();
+    let theirs = other.join("client-tests.json");
+    let kept = report(false).to_string();
+    fs::write(&theirs, &kept).unwrap();
+    fs::create_dir_all(state.join("runs/oi")).unwrap();
+    if linked(&state.join("runs/oi/client-view"), &other).is_empty() {
+        return;
+    }
+    for (why, exit) in [("a failed acceptance run", 3), ("a client run", 0)] {
+        script(&tree, &json!({ "exit": exit, "report": report(true) }));
+        let ran = run_in(&tree, &returned("select-package"), &controls(), &[]);
+        assert_eq!(ran.code, Some(2), "{why}: {}", ran.stderr);
+        assert!(ran.stdout.is_empty(), "{why}: {}", ran.stdout);
+        assert!(ran.stderr.contains("is a link"), "{why}: {}", ran.stderr);
+        let now = fs::read_to_string(&theirs)
+            .unwrap_or_else(|error| panic!("{why}: the other run's report is gone: {error}"));
+        assert_eq!(now, kept, "{why}: the other run's report changed");
+    }
+}
+
+/// The client tests hand the acceptance check a report path in a folder they create for that
+/// invocation inside the temporary directory, and remove the folder afterward. A report an
+/// interrupted earlier run left in the temporary directory is never read: when the check exits
+/// without writing a report, the client tests fail and keep nothing.
+pub(crate) fn client_tests_read_only_their_own_scratch_report() {
+    let tree = Tree::new("client-run-scratch");
+    script_acceptance(&tree, 0, &report(true));
+    let temp = tree.root.join("temp");
+    fs::create_dir_all(&temp).unwrap();
+    let temp_text = temp.to_str().unwrap();
+    let vars = [
+        ("TMPDIR", temp_text),
+        ("TMP", temp_text),
+        ("TEMP", temp_text),
+    ];
+    let recorded = tree.work().join(SUITE).with_extension("toml.report-path");
+
+    let ran = run_in(&tree, &returned("select-package"), &controls(), &vars);
+    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    let given = PathBuf::from(fs::read_to_string(&recorded).unwrap().trim());
+    let folder = given.parent().unwrap().to_path_buf();
+    assert_ne!(
+        folder,
+        temp,
+        "the report path {} is shared",
+        given.display()
+    );
+    assert!(
+        folder.starts_with(&temp),
+        "{} isn't in {}",
+        given.display(),
+        temp.display()
+    );
+    assert!(
+        !folder.exists(),
+        "the scratch folder {} was left",
+        folder.display()
+    );
+
+    let stale = report(true).to_string();
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&given, &stale).unwrap();
+    let name = given.file_name().unwrap().to_str().unwrap();
+    fs::write(temp.join(name), &stale).unwrap();
+    script(
+        &tree,
+        &json!({ "exit": 0, "report": report(true), "write": false }),
+    );
+    retain(&tree, REPORT, &stale, STARTED);
+    let ran = run_in(&tree, &returned("select-package"), &controls(), &vars);
+    unavailable(&tree, &ran, "a stale scratch report and none written");
+    let again = PathBuf::from(fs::read_to_string(&recorded).unwrap().trim());
+    assert_ne!(
+        again.parent(),
+        Some(folder.as_path()),
+        "the stale folder was reused"
+    );
 }
 
 /// The image is named by the package selection's digest, whatever the location gives after its

@@ -766,6 +766,14 @@ const TESTS: &[harness::Test] = &[
         client_run::acceptance_that_stops_abnormally_leaves_no_report,
     ),
     (
+        "client_tests_never_reach_another_run_through_a_link",
+        client_run::client_tests_never_reach_another_run_through_a_link,
+    ),
+    (
+        "client_tests_read_only_their_own_scratch_report",
+        client_run::client_tests_read_only_their_own_scratch_report,
+    ),
+    (
         "client_tests_name_the_image_by_the_package_digest",
         client_run::client_tests_name_the_image_by_the_package_digest,
     ),
