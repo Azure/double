@@ -115,12 +115,9 @@ impl Session {
         // A token for an entity, or for the topic of a subscription, covers the entity's nodes.
         // The released JavaScript client signs the address of the node itself, and such a token
         // covers that node only.
-        let covered = self.claims.paths().any(|(signed, _)| {
-            signed.is_empty()
-                || path.eq_ignore_ascii_case(signed)
-                || (1..=segments.len())
-                    .any(|count| segments[..count].join("/").eq_ignore_ascii_case(signed))
-        });
+        let covered = self.claims.names("")
+            || self.claims.names(path)
+            || (1..=segments.len()).any(|count| self.claims.names(&segments[..count].join("/")));
         let unserved = || {
             error(
                 AmqpError::NotImplemented,

@@ -389,15 +389,20 @@ mod tests {
 
     #[test]
     fn each_data_section_of_a_batch_is_kept() {
-        let inner = client_payload();
+        let first = client_payload();
+        let second = serde_amqp::to_vec(&Data(Binary::from(b"rest".to_vec()))).unwrap();
         let mut payload = serde_amqp::to_vec(&Properties::default()).unwrap();
-        for _ in 0..2 {
+        for inner in [&first, &second] {
             payload.extend(serde_amqp::to_vec(&Data(Binary::from(inner.clone()))).unwrap());
         }
         let batch = Message::decode(&payload).unwrap();
-        assert_eq!(batch.data(), [inner.clone(), inner.clone()]);
-        let first = Message::decode(&batch.data()[0]).unwrap();
-        assert_eq!(first.data(), [b"work".to_vec()]);
+        assert_eq!(batch.data(), [first, second]);
+        let bodies: Vec<_> = batch
+            .data()
+            .iter()
+            .map(|inner| Message::decode(inner).unwrap().data().to_vec())
+            .collect();
+        assert_eq!(bodies, [[b"work".to_vec()], [b"rest".to_vec()]]);
     }
 
     #[test]

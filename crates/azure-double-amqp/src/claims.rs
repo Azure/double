@@ -229,6 +229,13 @@ impl Claims {
             .iter()
             .map(|(path, expiry)| (path.as_str(), *expiry))
     }
+
+    /// Whether a signature is for `path` itself, in any letter case. A signature for the whole
+    /// namespace is for the empty path only.
+    #[must_use]
+    pub fn names(&self, path: &str) -> bool {
+        self.paths.contains_key(&path.to_ascii_lowercase())
+    }
 }
 
 /// The namespace and the path an `sr` names, in lowercase: the first label of its host and what
@@ -343,6 +350,14 @@ mod tests {
         assert_eq!(claims.namespace(), Ok("orders"));
         let paths: Vec<_> = claims.paths().collect();
         assert_eq!(paths, [("", 90), ("events/node", 60)]);
+        for (path, named) in [
+            ("", true),
+            ("EVENTS/node", true),
+            ("events", false),
+            ("events/node/other", false),
+        ] {
+            assert_eq!(claims.names(path), named, "{path}");
+        }
         let billing = signature("billing", "events", "first", 60);
         assert_eq!(put(&mut claims, TOKEN_TYPES[0], &billing), None);
         assert_eq!(claims.namespace(), Ok("billing"));
