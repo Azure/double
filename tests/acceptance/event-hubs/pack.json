@@ -1,0 +1,817 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "namespace-create-and-get",
+        "kind": "positive",
+        "initial_state": "The entra and arm doubles are running. The test has created a resource group through Azure.ResourceManager on the arm double, and the subscription has no Event Hubs namespace with the test's generated name.",
+        "action": "The test signs in with Azure Identity (ClientSecretCredential with AuthorityHost set to the entra double) and builds an ArmClient pointed at Azure Double. In the resource group it calls Azure.ResourceManager.EventHubs resourceGroup.GetEventHubsNamespaces().CreateOrUpdateAsync(WaitUntil.Completed, {namespaceName}, new EventHubsNamespaceData({location}) { Sku = Standard }), which sends PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}?api-version=2026-01-01 with an Authorization: Bearer header and polls until the operation finishes. Then it calls GetEventHubsNamespaceAsync({namespaceName}), which sends GET of the same path.",
+        "expected_result": "The PUT returns a status the specification declares for Namespaces_CreateOrUpdate (200, 201 with Azure-AsyncOperation, or 202 with Location), and the client's long-running operation completes with an Event Hubs namespace whose name is {namespaceName}, location is {location}, sku.name is Standard, and properties.provisioningState is Succeeded. The GET returns 200 with the same id, name, location, and provisioningState Succeeded, and properties.serviceBusEndpoint names the namespace host. No request of a test leaves the machine: the token, resource group, and namespace requests all reach the doubles on the local host.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/examples/NameSpaces/EHNameSpaceCreate.json",
+          "license": "MIT",
+          "version": "935d016fdc868bf6137c5c0935e11f88b9956f65"
+        },
+        "comparison_rules": "Compare name, location, sku.name, and properties.provisioningState exactly after substituting the test's names. Compare id after substituting subscription, resource group, and namespace. Any declared status (200, 201, 202) passes, and polling headers, the namespaceOperationResults URL, createdAt, updatedAt, and metricId aren't compared. The host in serviceBusEndpoint is compared only for being the namespace's host the double serves.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults. The process has no route off the machine, and every client endpoint points at Azure Double.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "namespace-root-authorization-rule",
+        "kind": "positive",
+        "initial_state": "namespace-create-and-get created the namespace. The test hasn't created any authorization rule.",
+        "action": "GetEventHubsNamespaceAuthorizationRuleAsync(\"RootManageSharedAccessKey\") on the namespace sends GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules/RootManageSharedAccessKey?api-version=2026-01-01.",
+        "expected_result": "200 with an authorization rule named RootManageSharedAccessKey whose properties.rights include Manage. The namespace created the rule by itself, so the test reads it without creating it.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/examples/NameSpaces/EHNameSpaceAuthorizationRuleGet.json",
+          "license": "MIT",
+          "version": "935d016fdc868bf6137c5c0935e11f88b9956f65"
+        },
+        "comparison_rules": "Compare name exactly, and check that properties.rights contains Manage. Other rights, the order of rights, and the id's casing beyond the substituted names aren't compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "namespace-list-keys",
+        "kind": "positive",
+        "initial_state": "namespace-create-and-get created the namespace. The double started with no settings naming a namespace, event hub, or key.",
+        "action": "GetKeysAsync() on the RootManageSharedAccessKey rule sends POST /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules/RootManageSharedAccessKey/listKeys?api-version=2026-01-01. The test reads the connection string and keys from the response.",
+        "expected_result": "200 with keyName RootManageSharedAccessKey, non-empty primaryKey and secondaryKey, primaryConnectionString Endpoint=sb://{namespace host}/;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey={primaryKey}, and secondaryConnectionString with the same Endpoint and SharedAccessKeyName and SharedAccessKey={secondaryKey}. EventHubsConnectionStringProperties.Parse accepts primaryConnectionString. The namespace host and keys come from the double's responses, and are never hard-coded in the double or supplied to it as startup settings. No request of a test leaves the machine.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/examples/NameSpaces/EHNameSpaceAuthorizationRuleListKey.json",
+          "license": "MIT",
+          "version": "935d016fdc868bf6137c5c0935e11f88b9956f65"
+        },
+        "comparison_rules": "Key values are generated: compare them only as non-empty, and check that each connection string's SharedAccessKey equals the matching key. Compare keyName and SharedAccessKeyName exactly. The Endpoint host must equal the host in the namespace's properties.serviceBusEndpoint, and its domain isn't compared with servicebus.windows.net. The test never writes a key into a test or a suite file.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults. The double starts with no configuration.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "eventhub-create",
+        "kind": "positive",
+        "initial_state": "namespace-create-and-get created the namespace, which has no event hub with the test's generated name.",
+        "action": "namespace.GetEventHubs().CreateOrUpdateAsync(WaitUntil.Completed, {eventHubName}, new EventHubData { PartitionCount = 4 }) sends PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}?api-version=2026-01-01 to create an event hub with partition count 4.",
+        "expected_result": "200 with an event hub named {eventHubName} whose properties.partitionCount is 4, the partition count the test chose. The operation finishes synchronously, without polling.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/examples/EventHubs/EHEventHubCreate.json",
+          "license": "MIT",
+          "version": "935d016fdc868bf6137c5c0935e11f88b9956f65"
+        },
+        "comparison_rules": "Compare name and properties.partitionCount exactly. createdAt, updatedAt, partitionIds values, the retention, and status aren't compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "eventhub-get",
+        "kind": "state-transition",
+        "initial_state": "eventhub-create created {eventHubName} with partitionCount 4.",
+        "action": "namespace.GetEventHubAsync({eventHubName}) sends GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}?api-version=2026-01-01 to read the event hub back.",
+        "expected_result": "200 with the event hub named {eventHubName}, and its partition count reads back as properties.partitionCount 4.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/examples/EventHubs/EHEventHubGet.json",
+          "license": "MIT",
+          "version": "935d016fdc868bf6137c5c0935e11f88b9956f65"
+        },
+        "comparison_rules": "Compare name and properties.partitionCount exactly. Timestamps and status aren't compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "eventhub-list-by-namespace",
+        "kind": "state-transition",
+        "initial_state": "eventhub-create created {eventHubName} with partitionCount 4 in the namespace.",
+        "action": "The test lists the namespace's event hubs: namespace.GetEventHubs().GetAllAsync() sends GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs?api-version=2026-01-01, follows any nextLink, and iterates every page.",
+        "expected_result": "The pages, followed through nextLink until a page has none, include {eventHubName} exactly once with properties.partitionCount 4.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/examples/EventHubs/EHEventHubListByNameSpace.json",
+          "license": "MIT",
+          "version": "935d016fdc868bf6137c5c0935e11f88b9956f65"
+        },
+        "comparison_rules": "Compare the set of names returned. Page boundaries, order, and other event hubs the test created aren't compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "eventhub-delete",
+        "kind": "state-transition",
+        "initial_state": "The namespace holds an event hub {deletedEventHubName} that the test created for this case with EventHubs_CreateOrUpdate.",
+        "action": "The test deletes it: eventHub.DeleteAsync(WaitUntil.Completed) sends DELETE /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{deletedEventHubName}?api-version=2026-01-01. Then the test lists the namespace's event hubs with GetAllAsync().",
+        "expected_result": "The DELETE returns 200 or 204, as the specification declares, and the operation completes. The list that follows no longer includes {deletedEventHubName}.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/examples/EventHubs/EHEventHubDelete.json",
+          "license": "MIT",
+          "version": "935d016fdc868bf6137c5c0935e11f88b9956f65"
+        },
+        "comparison_rules": "Either 200 or 204 passes. Compare the set of names in the later list.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "consumer-group-create-and-list",
+        "kind": "state-transition",
+        "initial_state": "eventhub-create created {eventHubName}. The event hub has only its default consumer group.",
+        "action": "The test creates a consumer group: eventHub.GetEventHubsConsumerGroups().CreateOrUpdateAsync(WaitUntil.Completed, {consumerGroupName}, new EventHubsConsumerGroupData()) sends PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups/{consumerGroupName}?api-version=2026-01-01. Then GetAllAsync() reads the list of the event hub's consumer groups with GET .../consumergroups?api-version=2026-01-01, following nextLink.",
+        "expected_result": "The PUT returns 200 with the consumer group named {consumerGroupName}. The list of the event hub's consumer groups includes {consumerGroupName} and $Default, each once.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/blob/afc761da4ba9874967117649f6643019426204a7/net/sdk/eventhub/Azure.ResourceManager.EventHubs/tests/SessionRecords/ConsumerGroupTests/GetAllConsumerGroups.json",
+          "license": "MIT",
+          "version": "afc761da4ba9874967117649f6643019426204a7"
+        },
+        "comparison_rules": "Compare consumer group names as a set; order and page boundaries aren't compared. createdAt, updatedAt, and userMetadata aren't compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "amqp-native-listener-session",
+        "kind": "positive",
+        "initial_state": "No Azure Event Hubs emulator or Azurite container is running. The double serves AMQP 1.0 on a listener of its own. eventhub-create created {eventHubName} with 4 partitions, and the test holds the connection string from namespace-list-keys.",
+        "action": "The suite starts only Azure Double; no step starts them, neither the Azure Event Hubs emulator container nor Azurite. The test creates EventHubProducerClient(connectionString, {eventHubName}), with EventHubConnectionOptions.CustomEndpointAddress set to the double's AMQP 1.0 listener of its own. It sends one event with SendAsync, then calls CloseAsync. The client performs SASL with mechanism MSSBCBS, then open, begin, CBS put-token on $cbs with type servicebus.windows.net:sastoken and a SharedAccessSignature for the event hub's audience, then attach of a sender link to /{eventHubName}, transfer of the event, and on close detach, end, and close.",
+        "expected_result": "The double, speaking AMQP 1.0 on a listener of its own, serves the whole session, and no step starts them: no Azure Event Hubs emulator or Azurite container is started or reached. The SASL outcome is ok, and the double answers open, begin, and attach with its own performatives. put-token answers status-code 200, and the transfer is settled with the accepted outcome, so SendAsync completes without an exception. CloseAsync completes with detach, end, and close and no error condition.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpConnectionScope.cs#L1215-L1229",
+          "license": "MIT",
+          "version": "5.12.2"
+        },
+        "comparison_rules": "Compare the client-level outcome (no exception from SendAsync and CloseAsync), the put-token status code, and the accepted disposition, and check that the suite's steps start no container. Container IDs, link names, frame sizes, idle timeouts, and the listener's port and TLS choice aren't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. Default EventHubsRetryOptions. No container runtime step runs.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "eventhub-properties-read",
+        "kind": "positive",
+        "initial_state": "eventhub-create created {eventHubName} with partitionCount 4. The test holds the connection string from namespace-list-keys.",
+        "action": "The test opens the released EventHubProducerClient with that connection string and {eventHubName}, and reads the event hub's properties with GetEventHubPropertiesAsync(). The client sends a request on $management with application properties name={eventHubName}, operation=READ, type=com.microsoft:eventhub, and security_token set to a SharedAccessSignature.",
+        "expected_result": "The response has status-code 200, and its body is a map with name, created_at, and partition_ids. The event hub's properties name the event hub: Name is {eventHubName}. PartitionIds holds 4 distinct partition IDs, as many as the test asked for.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpMessageConverter.cs#L132-L172",
+          "license": "MIT",
+          "version": "5.12.2"
+        },
+        "comparison_rules": "Compare Name exactly and the count and distinctness of PartitionIds. created_at is generated and compared only as present. The partition ID strings themselves aren't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. Default EventHubsRetryOptions.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "send-batch-read-partition-from-start",
+        "kind": "state-transition",
+        "initial_state": "eventhub-create created {eventHubName} with 4 partitions. The chosen partition {partitionId}, the first entry of the PartitionIds from eventhub-properties-read, holds no events.",
+        "action": "EventHubProducerClient creates a batch with CreateBatchOptions { PartitionId = {partitionId} }, adds three events, each with a distinct body and an application property \"index\" set to 0, 1, and 2, and sends the batch of events to the chosen partition with SendAsync. This attaches a sender to /{eventHubName}/Partitions/{partitionId}, and the client transfers one batch envelope. Then EventHubConsumerClient($Default, connectionString, {eventHubName}) calls ReadEventsFromPartitionAsync({partitionId}, EventPosition.Earliest) to read from its start, attaching a receiver to /{eventHubName}/ConsumerGroups/$Default/Partitions/{partitionId} with a selector filter and granting credit with flow. The test reads until it has three events.",
+        "expected_result": "SendAsync completes, with the batch settled with the accepted outcome. Reading from its start yields exactly the three events in the order they were sent. Each event has the same body and the same application property \"index\" it was sent with, and the x-opt-sequence-number annotation gives ascending sequence numbers. Each event also carries x-opt-offset and x-opt-enqueued-time.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpConnectionScope.cs#L680-L718",
+          "license": "MIT",
+          "version": "5.12.2"
+        },
+        "comparison_rules": "Compare bodies byte for byte, the application property names and values, and the order. Sequence numbers must strictly increase, but their values aren't compared. Offsets and enqueued times are generated and compared only as present.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. Default EventHubsRetryOptions; the read uses a MaximumWaitTime so it ends if events are missing.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "read-is-non-destructive",
+        "kind": "state-transition",
+        "initial_state": "send-batch-read-partition-from-start sent three events to {partitionId} and read them through $Default. consumer-group-create-and-list created {consumerGroupName} on the event hub.",
+        "action": "The test makes a second read from the start of the partition: EventHubConsumerClient($Default) calls ReadEventsFromPartitionAsync({partitionId}, EventPosition.Earliest) again. Then it makes a read through the other consumer group: EventHubConsumerClient({consumerGroupName}) reads the same partition from EventPosition.Earliest, attaching to /{eventHubName}/ConsumerGroups/{consumerGroupName}/Partitions/{partitionId}.",
+        "expected_result": "Reading doesn't remove an event. The second read from the start and the read through the other consumer group each yield the same three events, with the same bodies, application properties, order, and sequence numbers as the first read.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-hubs/event-hubs-features",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "Event Hubs retains events for the configured retention period regardless of consumption. Each consumer group reads the partition independently from a position it chooses, so reading an event doesn't delete it."
+        },
+        "comparison_rules": "Compare bodies, application properties, order, and sequence numbers with the first read. Enqueued times must equal the first read's values for the same event.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. Retention expiry is out of scope, so no event expires during the test.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "read-after-sequence-number",
+        "kind": "state-transition",
+        "initial_state": "send-batch-read-partition-from-start stored three events in {partitionId} with ascending sequence numbers s0 < s1 < s2, which the test read.",
+        "action": "EventHubConsumerClient($Default) calls ReadEventsFromPartitionAsync({partitionId}, EventPosition.FromSequenceNumber(s0, isInclusive: false)) to read from after a given sequence number. The receiver's selector filter is amqp.annotation.x-opt-sequence-number > s0.",
+        "expected_result": "The read from after a given sequence number yields only the later events, with sequence numbers s1 and s2 and their bodies and properties, in that order. The event with s0 isn't returned.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpFilter.cs#L56-L72",
+          "license": "MIT",
+          "version": "5.12.2"
+        },
+        "comparison_rules": "Compare the sequence numbers, bodies, and order. The read ends after MaximumWaitTime with no further event.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "read-from-latest-position",
+        "kind": "state-transition",
+        "initial_state": "{partitionId} already holds the three events from send-batch-read-partition-from-start.",
+        "action": "EventHubConsumerClient($Default) starts ReadEventsFromPartitionAsync({partitionId}, EventPosition.Latest, new ReadEventOptions { MaximumWaitTime = a short interval }) from the latest position. It waits until the enumerator yields an empty PartitionEvent, which shows the receiver is attached. Then EventHubProducerClient sends two new events to {partitionId}, and the reader continues until it has two events or its wait ends.",
+        "expected_result": "The read from the latest position gives only the two events sent after the read began, with their bodies, in send order. None of the three earlier events appears.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpFilter.cs#L56-L72",
+          "license": "MIT",
+          "version": "5.12.2"
+        },
+        "comparison_rules": "Compare bodies and order of the non-empty events. Empty PartitionEvents from MaximumWaitTime are ignored.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. The send starts only after the receiver link is attached.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "send-by-partition-key",
+        "kind": "positive",
+        "initial_state": "eventhub-create created {eventHubName} with 4 partitions. The test records each partition's last sequence number before sending.",
+        "action": "EventHubProducerClient sends three batches, each created with CreateBatchOptions { PartitionKey = \"{partitionKey}\" }, to a sender attached to /{eventHubName}. The batch envelope carries the x-opt-partition-key annotation. Then EventHubConsumerClient reads every partition with ReadEventsFromPartitionAsync from after its recorded position.",
+        "expected_result": "Every event sent with that partition key is read exactly once, and all of them arrive in one partition. Each event read has PartitionKey equal to {partitionKey}, from its x-opt-partition-key annotation.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpMessageConverter.cs#L354-L359",
+          "license": "MIT",
+          "version": "5.12.2"
+        },
+        "comparison_rules": "Check that the events form one set, all found in a single partition, and compare the partition key string exactly. Which partition receives them isn't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "send-without-partition",
+        "kind": "positive",
+        "initial_state": "eventhub-create created {eventHubName} with 4 partitions. The test records each partition's last sequence number before sending.",
+        "action": "EventHubProducerClient sends eight events, each with a distinct body and in its own SendAsync call, without a partition key or a partition ID, to a sender attached to /{eventHubName}. Then EventHubConsumerClient reads every partition of the event hub from after its recorded position.",
+        "expected_result": "The events sent without a partition key or a partition ID all arrive, across the event hub's partitions: each of the eight bodies is read, and none arrives twice.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpConnectionScope.cs#L436-L440",
+          "license": "MIT",
+          "version": "5.12.2"
+        },
+        "comparison_rules": "Compare the multiset of bodies read across all partitions with the bodies sent. How events spread across partitions isn't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "partition-properties-after-send",
+        "kind": "state-transition",
+        "initial_state": "send-batch-read-partition-from-start stored events in {partitionId}, and the last event read has sequence number sLast.",
+        "action": "EventHubProducerClient.GetPartitionPropertiesAsync({partitionId}) reads the partition's properties. The client sends a request on $management with name={eventHubName}, partition={partitionId}, operation=READ, type=com.microsoft:partition, and security_token set to a SharedAccessSignature.",
+        "expected_result": "The response has status-code 200. The partition's properties give Id {partitionId}, EventHubName {eventHubName}, and a last enqueued sequence number (LastEnqueuedSequenceNumber) equal to sLast. IsEmpty is false, so they say that the partition isn't empty.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpMessageConverter.cs#L201-L240",
+          "license": "MIT",
+          "version": "5.12.2"
+        },
+        "comparison_rules": "Compare Id, EventHubName, LastEnqueuedSequenceNumber, and IsEmpty exactly. BeginningSequenceNumber, LastEnqueuedOffset, and LastEnqueuedTime are compared only as present.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. No other sender writes to the partition between the read and this request.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "partition-properties-empty",
+        "kind": "positive",
+        "initial_state": "The test created a fresh event hub {emptyEventHubName} with 2 partitions through EventHubs_CreateOrUpdate, and no event has been sent to it.",
+        "action": "EventHubProducerClient.GetPartitionPropertiesAsync on the first of the event hub's partition IDs reads the partition's properties with a $management READ request of type com.microsoft:partition.",
+        "expected_result": "The response has status-code 200. The properties of a partition with no events say that it is empty: IsEmpty is true, both sequence numbers are -1, the offset is \"-1\", and the last enqueued time is 1970-01-01T00:00:00Z.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpMessageConverter.cs#L201-L240",
+          "license": "MIT",
+          "version": "5.12.2"
+        },
+        "comparison_rules": "Compare each value exactly. The source gives the fields, and their values were measured in Azure on 2026-12-26.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "producer-missing-event-hub",
+        "kind": "negative",
+        "initial_state": "The namespace exists, and the test holds its connection string from namespace-list-keys. The namespace has no event hub named {missingEventHubName}.",
+        "action": "The test opens a producer on an event hub that does not exist: EventHubProducerClient(connectionString, {missingEventHubName}) calls SendAsync with one event. The client attaches a sender link to /{missingEventHubName}.",
+        "expected_result": "SendAsync throws EventHubsException with Reason ResourceNotFound, and the client doesn't retry. No event is stored.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpError.cs#L276-L292",
+          "license": "MIT",
+          "version": "5.12.2"
+        },
+        "comparison_rules": "Compare the exception type and its Reason. The AMQP description text isn't compared beyond what the client needs to map it to ResourceNotFound: amqp:not-found with a description matching 'The messaging entity .* could not be found' or containing 'status-code: 404'.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. Default EventHubsRetryOptions.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "consumer-missing-event-hub",
+        "kind": "negative",
+        "initial_state": "The namespace exists, and the test holds its connection string. The namespace has no event hub named {missingEventHubName}.",
+        "action": "The test opens a consumer on an event hub that does not exist: EventHubConsumerClient($Default, connectionString, {missingEventHubName}) calls ReadEventsFromPartitionAsync(\"0\", EventPosition.Earliest) and moves to the first event. The client attaches a receiver to /{missingEventHubName}/ConsumerGroups/$Default/Partitions/0.",
+        "expected_result": "The read throws EventHubsException with Reason ResourceNotFound.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpError.cs#L276-L292",
+          "license": "MIT",
+          "version": "5.12.2"
+        },
+        "comparison_rules": "Compare the exception type and its Reason. The AMQP description text isn't compared beyond the client's ResourceNotFound match.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. Default EventHubsRetryOptions.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "wrong-key-refused",
+        "kind": "negative",
+        "initial_state": "eventhub-create created {eventHubName}. The test derives a connection string with a wrong key from the namespace-list-keys connection string by replacing its SharedAccessKey with a different, freshly generated base64 value. The test records {partitionId}'s last sequence number.",
+        "action": "EventHubProducerClient(wrongKeyConnectionString, {eventHubName}) sends a batch of two events to {partitionId}. The client signs its CBS put-token SharedAccessSignature with the wrong key. Then a consumer that uses the correct connection string reads {partitionId} from after the recorded sequence number.",
+        "expected_result": "The connection string with a wrong key is refused: SendAsync throws UnauthorizedAccessException, which the client maps from amqp:unauthorized-access. The read with the correct key finds none of the two events, so the events are not stored.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpError.cs#L242-L244",
+          "license": "MIT",
+          "version": "5.12.2"
+        },
+        "comparison_rules": "Compare the exception type, and that the later read returns no event before its MaximumWaitTime ends. The put-token status-description text isn't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. Default EventHubsRetryOptions. No key is written into the test or the scenario.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "read-from-other-positions",
+        "kind": "state-transition",
+        "initial_state": "The test created an event hub with four partitions and sent three events, event-0 to event-2, in one batch to {partitionId}. A second later it sent event-3 to the same partition.",
+        "action": "EventHubConsumerClient($Default) reads {partitionId} from four positions: FromSequenceNumber(s1, isInclusive: true), FromOffset(o1, isInclusive: false), FromOffset(o1, isInclusive: true), and FromEnqueuedTime(t2), where s1 and o1 belong to event-1 and t2 is one millisecond after the enqueued time of event-2.",
+        "expected_result": "The reads from the inclusive sequence number and the inclusive offset start at event-1. The read from the exclusive offset starts at event-2. The read from the enqueued time starts at event-3, because the client builds the filter amqp.annotation.x-opt-enqueued-time > t2, with t2 in whole milliseconds, and only event-3 is later.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpFilter.cs#L56-L72",
+          "license": "MIT",
+          "version": "5.12.2"
+        },
+        "comparison_rules": "Compare the sequence numbers and their order with a read from the start.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. No key is written into the test or the scenario.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "events-spread-across-partitions",
+        "kind": "state-transition",
+        "initial_state": "The test created an event hub with four partitions.",
+        "action": "EventHubProducerClient sends eight events, each in its own SendAsync call, without a partition key or a partition ID. EventHubConsumerClient then reads every partition from its start.",
+        "expected_result": "The events are assigned round robin, so each of the four partitions has two of the eight events.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-hubs/event-hubs-features",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "If you don't specify a partition key when publishing an event, a round-robin assignment is used."
+        },
+        "comparison_rules": "Compare the number of events in each partition. Which event a partition gets is not compared.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. No key is written into the test or the scenario.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "partition-properties-match-events",
+        "kind": "state-transition",
+        "initial_state": "The test created an event hub with four partitions and sent three events, event-0 to event-2, in one batch to {partitionId}.",
+        "action": "EventHubConsumerClient reads the three events, and EventHubProducerClient.GetPartitionPropertiesAsync({partitionId}) reads the partition's properties.",
+        "expected_result": "BeginningSequenceNumber is the first event's sequence number. LastEnqueuedSequenceNumber, LastEnqueuedOffsetString, and LastEnqueuedTime are those of the last event.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpMessageConverter.cs#L201-L240",
+          "license": "MIT",
+          "version": "5.12.2"
+        },
+        "comparison_rules": "Compare the four values exactly with the events read.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. No key is written into the test or the scenario.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "recreated-event-hub-is-empty",
+        "kind": "state-transition",
+        "initial_state": "The test created an event hub with four partitions and sent three events, event-0 to event-2, in one batch to {partitionId}. An EventHubProducerClient has a sender link open to {partitionId}.",
+        "action": "The test deletes the event hub with EventHubs_Delete, sends an event with the open producer, creates an event hub with the same name again, and sends another event with the same producer, again each second for up to 30 tries while the send throws ResourceNotFound. EventHubConsumerClient then reads {partitionId} from its start.",
+        "expected_result": "The send after the delete throws EventHubsException with Reason ResourceNotFound. The new event hub has only the event sent after it was created.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-hubs/exceptions-dotnet",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "Resource Not Found: The Event Hubs service couldn't find a resource such as an event hub, consumer group, or partition. It may have been deleted or that there's an issue with the Event Hubs service itself."
+        },
+        "comparison_rules": "Compare the exception type and its Reason, and the bodies read. The time from the create to the first send that completes is not compared.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. No key is written into the test or the scenario.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "higher-owner-level-takes-over",
+        "kind": "state-transition",
+        "initial_state": "The test created an event hub with four partitions and sent three events, event-0 to event-2, in one batch to {partitionId}.",
+        "action": "A reader opens {partitionId} without an owner level, a second with ReadEventOptions.OwnerLevel 1, and a third with OwnerLevel 2, all through $Default. Each reads an event before the next one opens. The producer then sends one more event to the partition.",
+        "expected_result": "The second reader disconnects the first, and the third disconnects the second: their next reads throw EventHubsException with Reason ConsumerDisconnected. The third reader keeps reading and gets the event sent after it took over.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-hubs/event-hubs-features#number-of-partitions",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "\"If a new epoch consumer connects with a higher owner level, the service disconnects the current owner with a ConsumerDisconnected error, and the new consumer takes over.\" In the next list item: \"Connecting an epoch consumer to a partition disconnects all non-epoch consumers on that partition.\""
+        },
+        "comparison_rules": "Compare the exception type and its Reason, and the bodies of the events the third reader gets, up to the new one. The AMQP condition and description are not compared.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. No key is written into the test or the scenario.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "reader-without-owner-level-refused",
+        "kind": "negative",
+        "initial_state": "The test created an event hub with four partitions and sent three events, event-0 to event-2, in one batch to {partitionId}. A reader with OwnerLevel 2 has the partition open through $Default.",
+        "action": "A reader without an owner level opens the same partition through $Default, and then a reader with OwnerLevel 1 does. The producer then sends one more event to the partition.",
+        "expected_result": "Each read throws EventHubsException with Reason ConsumerDisconnected. The reader with OwnerLevel 2 keeps reading and gets the event sent after the refusals.",
+        "source": {
+          "location": "https://learn.microsoft.com/dotnet/api/azure.messaging.eventhubs.consumer.readeventoptions.ownerlevel",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "\"When an exclusive reader is used, other readers which are non-exclusive or which have a lower owner level will either not be allowed to be created, if they already exist, will encounter an exception during the next attempted operation.\""
+        },
+        "comparison_rules": "Compare the exception type and its Reason, and the bodies of the events the owner gets, up to the new one. The AMQP condition and description are not compared.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. No key is written into the test or the scenario.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "signature-for-another-event-hub-refused",
+        "kind": "negative",
+        "initial_state": "The test created two event hubs with one partition each, and made a shared access signature with the namespace's key for the URI of the first.",
+        "action": "EventHubProducerClient and EventHubConsumerClient use the signature through AzureSasCredential, first to send to the first event hub, then to send to and read from the second.",
+        "expected_result": "The send to the first event hub completes. The send to and the read from the second throw UnauthorizedAccessException, and the second event hub stores no event.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-hubs/authenticate-shared-access-signature",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "A SAS token is valid for all resources prefixed with the <resourceURI> used in the signature-string."
+        },
+        "comparison_rules": "Compare the exception type and the number of events stored in each event hub.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. No key is written into the test or the scenario.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "expired-signature-refused",
+        "kind": "negative",
+        "initial_state": "The test created an event hub with one partition, and made a shared access signature for it with the namespace's key and an expiry ten minutes in the past.",
+        "action": "EventHubProducerClient sends an event and EventHubConsumerClient reads the partition, both with the signature through AzureSasCredential.",
+        "expected_result": "The send and the read throw UnauthorizedAccessException, and no event is stored.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-hubs/authenticate-shared-access-signature",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "When the token expires, the client loses its access to send or publish to the entity."
+        },
+        "comparison_rules": "Compare the exception type and the number of events stored.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. No key is written into the test or the scenario.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "event-too-large-refused",
+        "kind": "negative",
+        "initial_state": "The test created an event hub with one partition in the Standard namespace.",
+        "action": "EventHubProducerClient sends an event with a body of 1,000,000 bytes, and then one with a body of 1,048,577 bytes.",
+        "expected_result": "The first send completes. The second throws EventHubsException with Reason MessageSizeExceeded, and only the first event is stored. The client compares the event with the size that the link states and refuses it before it sends anything.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-hubs/event-hubs-quotas",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "The table of tier limits has the row \"Maximum size of Event Hubs publication\", with 256 KB for Basic and 1 MB for Standard. The page also says: \"Publishing events larger than the maximum threshold is rejected.\""
+        },
+        "comparison_rules": "Compare the exception type and its Reason, and the number and body size of the stored events.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. No key is written into the test or the scenario.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "event-hubs-take-turns-separately",
+        "kind": "state-transition",
+        "initial_state": "The test created two event hubs with two partitions each in one namespace.",
+        "action": "One EventHubProducerClient for each event hub sends four events, each in its own SendAsync call, without a partition key or a partition ID. The two clients take turns. EventHubConsumerClient then reads every partition from its start.",
+        "expected_result": "Each event hub assigns its own events round robin, so each of its two partitions has two of its four events.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-hubs/event-hubs-features",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "If you don't specify a partition key when publishing an event, a round-robin assignment is used."
+        },
+        "comparison_rules": "Compare the number of events in each partition. Which event a partition gets is not compared.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. No key is written into the test or the scenario.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sixth-reader-refused",
+        "kind": "negative",
+        "initial_state": "The test created an event hub with four partitions and sent three events, event-0 to event-2, in one batch to {partitionId}.",
+        "action": "Six readers without an owner level open {partitionId} through $Default, one after another. Each of the first five reads an event before the next one opens. The producer then sends one more event to the partition.",
+        "expected_result": "The first five readers open the partition. The sixth throws EventHubsException with Reason QuotaExceeded. The first reader gets the event sent after the refusal.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-hubs/event-hubs-features#number-of-partitions",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "\"Up to 5 non-epoch receivers can read the same partition concurrently within a consumer group.\""
+        },
+        "comparison_rules": "Compare the exception type and its Reason, and the bodies of the events the first reader gets, up to the new one. The AMQP condition and description are not compared.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. No key is written into the test or the scenario.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "equal-owner-level-takes-over",
+        "kind": "state-transition",
+        "initial_state": "The test created an event hub with four partitions and sent three events, event-0 to event-2, in one batch to {partitionId}.",
+        "action": "Two readers with ReadEventOptions.OwnerLevel 0 open {partitionId} through $Default, one after the other. Each reads an event, the first before the second opens. The producer then sends events to the partition one at a time until the first reader is disconnected, 12 at most.",
+        "expected_result": "The second reader disconnects the first, whose next reads throw EventHubsException with Reason ConsumerDisconnected. The second reader gets every event, up to the last one sent.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/TROUBLESHOOTING.md#L257-L264",
+          "license": "MIT",
+          "version": "5.12.2"
+        },
+        "comparison_rules": "Compare the exception type and its Reason, and the bodies of the events the second reader gets, up to the last one sent. How long the first reader keeps reading, and which events it gets until then, are not compared: Azure disconnects it some seconds after the second opens. The AMQP condition and description are not compared.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. No key is written into the test or the scenario.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "signature-expires-on-open-links",
+        "kind": "state-transition",
+        "initial_state": "The test created an event hub with one partition, and made a shared access signature for it with the namespace's key and an expiry 15 seconds ahead.",
+        "action": "EventHubProducerClient sends an event and EventHubConsumerClient reads it, both with the signature through AzureSasCredential. Once the service no longer accepts the expired signature, and with both links still open in the client, a new producer sends a second event and a new consumer reads, both with the same signature.",
+        "expected_result": "The first send and read complete. The new send and read throw UnauthorizedAccessException, and only the first event is stored.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-hubs/authenticate-shared-access-signature",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "When the token expires, the client loses its access to send or publish to the entity."
+        },
+        "comparison_rules": "Compare the exception type and the number of events stored. How long after its expiry the service accepts a signature, and when it ends the links that were open before the expiry, are not compared.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. No key is written into the test or the scenario.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "basic-event-too-large-refused",
+        "kind": "negative",
+        "initial_state": "The test created an event hub with one partition in a Basic namespace.",
+        "action": "EventHubProducerClient sends an event with a body of 250,000 bytes, and then one with a body of 300,000 bytes. The client refuses an event over the max-message-size of its link, which CreateBatchAsync returns as MaximumSizeInBytes. It then sends an event with the body after.",
+        "expected_result": "The first send completes. MaximumSizeInBytes is 262,144. The second throws EventHubsException with Reason MessageSizeExceeded. The third completes, and only the first and the third event are stored.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-hubs/event-hubs-quotas",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "The table of tier limits has the row \"Maximum size of Event Hubs publication\", with 256 KB for Basic and 1 MB for Standard. The page also says: \"Publishing events larger than the maximum threshold is rejected.\""
+        },
+        "comparison_rules": "Compare MaximumSizeInBytes, the exception type and its Reason, and the number and body sizes of the stored events.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults. No key is written into the test or the scenario.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "basic-consumer-group-refused",
+        "kind": "negative",
+        "initial_state": "The test created an event hub in a Basic namespace, with a retention of 24 hours. It has the consumer group $Default.",
+        "action": "EventHubsConsumerGroupCollection.CreateOrUpdateAsync creates one more consumer group, and GetAllAsync lists the consumer groups.",
+        "expected_result": "The create throws RequestFailedException with Status 400 and ErrorCode MessagingGatewayBadRequest, and the event hub has one consumer group.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-hubs/event-hubs-quotas",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "The table of tier limits has the row \"Number of consumer groups per event hub\", with 1 for Basic and 20 for Standard."
+        },
+        "comparison_rules": "Compare the exception type, its Status and ErrorCode, which were measured in Azure on 2026-12-26, and the number listed. The message is not compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "consumer-group-limit",
+        "kind": "negative",
+        "initial_state": "The test created an event hub in a Standard namespace. It has the consumer group $Default.",
+        "action": "EventHubsConsumerGroupCollection.CreateOrUpdateAsync creates 21 more consumer groups, one after another, and GetAllAsync lists the consumer groups.",
+        "expected_result": "The first 20 creates succeed. The last throws RequestFailedException with Status 409 and ErrorCode MessagingGatewayForbidden, and the event hub has 21 consumer groups with $Default.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-hubs/event-hubs-quotas",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "The table of tier limits has the row \"Number of consumer groups per event hub\", with 1 for Basic and 20 for Standard."
+        },
+        "comparison_rules": "Compare the exception type, its Status and ErrorCode, which were measured in Azure on 2026-12-26, and the number listed. The message is not compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "event-hub-limit",
+        "kind": "negative",
+        "initial_state": "The test has a Standard namespace and a Basic namespace, and neither has an event hub.",
+        "action": "In each namespace, EventHubCollection.CreateOrUpdateAsync creates 11 event hubs, one after another, with a retention of 24 hours in the Basic namespace, and GetAllAsync lists the event hubs.",
+        "expected_result": "The first ten creates succeed in each namespace. The last throws RequestFailedException with Status 409 and ErrorCode MessagingGatewayForbidden, and the namespace has ten event hubs.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-hubs/event-hubs-quotas",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "The table of tier limits has the row \"Number of event hubs per namespace\", with 10 for Basic and 10 for Standard."
+        },
+        "comparison_rules": "Compare the exception type, its Status and ErrorCode, which were measured in Azure on 2026-12-26, and the number listed. The message is not compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
+    }
+  ]
+}

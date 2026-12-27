@@ -38,6 +38,10 @@
       "title": "Azure Service Bus"
     },
     {
+      "id": "event-hubs",
+      "title": "Azure Event Hubs"
+    },
+    {
       "id": "mail",
       "title": "Mail"
     },
@@ -3865,6 +3869,674 @@
           "state": "discovered",
           "reason": "The use case names these later work outside this slice; they are refused, not faked. Support only proven behavior (docs/design/principles.md#p3-support-only-proven-behavior).",
           "source": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-messaging-overview",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
+    },
+    "event-hubs": {
+      "schema": 1,
+      "service": "event-hubs",
+      "title": "Azure Event Hubs",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/event-hubs/README.md",
+        "tests/acceptance/event-hubs/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 38,
+        "passedRecorded": 38,
+        "clients": [
+          "Azure.Identity 1.21.0",
+          "Azure.ResourceManager 1.14.0",
+          "Azure.ResourceManager.EventHubs 1.3.0",
+          "Azure.Messaging.EventHubs 5.12.2"
+        ]
+      },
+      "entries": [
+        {
+          "service": "event-hubs",
+          "id": "amqp-native-listener-session",
+          "name": "Amqp native listener session",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "eventhub-properties-read",
+          "name": "Eventhub properties read",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "send-batch-read-partition-from-start",
+          "name": "Send batch read partition from start",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "read-is-non-destructive",
+          "name": "Read is non destructive",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "read-after-sequence-number",
+          "name": "Read after sequence number",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "read-from-latest-position",
+          "name": "Read from latest position",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "send-by-partition-key",
+          "name": "Send by partition key",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "send-without-partition",
+          "name": "Send without partition",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "partition-properties-after-send",
+          "name": "Partition properties after send",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "partition-properties-empty",
+          "name": "Partition properties empty",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "producer-missing-event-hub",
+          "name": "Producer missing event hub",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "consumer-missing-event-hub",
+          "name": "Consumer missing event hub",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "wrong-key-refused",
+          "name": "Wrong key refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "read-from-other-positions",
+          "name": "Read from other positions",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "events-spread-across-partitions",
+          "name": "Events spread across partitions",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "partition-properties-match-events",
+          "name": "Partition properties match events",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "recreated-event-hub-is-empty",
+          "name": "Recreated event hub is empty",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "higher-owner-level-takes-over",
+          "name": "Higher owner level takes over",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "reader-without-owner-level-refused",
+          "name": "Reader without owner level refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "signature-for-another-event-hub-refused",
+          "name": "Signature for another event hub refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "expired-signature-refused",
+          "name": "Expired signature refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "event-too-large-refused",
+          "name": "Event too large refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "event-hubs-take-turns-separately",
+          "name": "Event hubs take turns separately",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "sixth-reader-refused",
+          "name": "Sixth reader refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "equal-owner-level-takes-over",
+          "name": "Equal owner level takes over",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "signature-expires-on-open-links",
+          "name": "Signature expires on open links",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "basic-event-too-large-refused",
+          "name": "Basic event too large refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "consumer-missing-consumer-group",
+          "name": "Consumer missing consumer group",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Azure, when measured, gave a reader of a consumer group that doesn't exist the partition's events, so the scenario has no refusal to compare. Azure Double refuses the reader with amqp:not-found, which the crate's tests check.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "operation-outside-slice-refused",
+          "name": "Operation outside slice refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario's validation is open: Azure serves the operations that the use case sets aside, such as idempotent publishing, so no recorded source shows it refusing one, and no source gives the EventHubsException reason to expect. The listener refuses idempotent publishing with amqp:not-implemented, which the request tests check.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "namespace-create-and-get",
+          "name": "Namespace create and get",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "namespace-root-authorization-rule",
+          "name": "Namespace root authorization rule",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "namespace-list-keys",
+          "name": "Namespace list keys",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "eventhub-create",
+          "name": "Eventhub create",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "eventhub-get",
+          "name": "Eventhub get",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "eventhub-list-by-namespace",
+          "name": "Eventhub list by namespace",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "eventhub-delete",
+          "name": "Eventhub delete",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "consumer-group-create-and-list",
+          "name": "Consumer group create and list",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "basic-consumer-group-refused",
+          "name": "Basic consumer group refused",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "consumer-group-limit",
+          "name": "Consumer group limit",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "event-hub-limit",
+          "name": "Event hub limit",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "token",
+          "name": "token over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "openid-configuration",
+          "name": "Openid configuration over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "subscriptions-list",
+          "name": "Subscriptions_List over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "resourcegroups-createorupdate",
+          "name": "ResourceGroups_CreateOrUpdate over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "eventprocessorclient-with-blob-checkpoints-partitionreceiver",
+          "name": "EventProcessorClient with Blob checkpoints, PartitionReceiver, idempotent and buffered publishing, retention expiry, Capture, schema registry, Kafka, HTTP data API, WebSockets, Entra ID data authorization, geo-replication, throttling, dedicated clusters, and other languages.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The use case puts these outside this slice. The listener refuses idempotent publishing with an AMQP error, and Differences from Azure describes the others. Applies Support only proven behavior (docs/design/principles.md#p3-support-only-proven-behavior).",
+          "source": "https://learn.microsoft.com/azure/event-hubs/event-hubs-features",
           "acceptance": {
             "result": "none",
             "clients": []

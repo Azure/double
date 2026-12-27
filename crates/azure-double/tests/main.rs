@@ -34,6 +34,7 @@ mod entra_https_metadata;
 mod entra_instance;
 mod entra_service_time;
 mod entra_tenancy;
+mod event_hubs;
 mod fault;
 mod flag;
 mod graph_bearer;

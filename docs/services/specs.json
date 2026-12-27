@@ -1606,6 +1606,493 @@
         }
       ],
       "short": "service-bus"
+    },
+    {
+      "api_version": "2026-01-01",
+      "commit": "935d016fdc868bf6137c5c0935e11f88b9956f65",
+      "files": [
+        "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json"
+      ],
+      "newest_stable": "2026-01-01",
+      "operations": [
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Operations_List",
+          "line": 88,
+          "method": "GET",
+          "path": "/providers/Microsoft.EventHub/operations"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Clusters_ListAvailableClusterRegion",
+          "line": 124,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventHub/availableClusterRegions"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_CheckNameAvailability",
+          "line": 157,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventHub/checkNameAvailability"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Clusters_ListBySubscription",
+          "line": 199,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventHub/clusters"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_List",
+          "line": 238,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventHub/namespaces"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Clusters_ListByResourceGroup",
+          "line": 277,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/clusters"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Clusters_Get",
+          "line": 319,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/clusters/{clusterName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Clusters_CreateOrUpdate",
+          "line": 365,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/clusters/{clusterName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Clusters_Update",
+          "line": 452,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/clusters/{clusterName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Clusters_Delete",
+          "line": 539,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/clusters/{clusterName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Clusters_ListNamespaces",
+          "line": 605,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/clusters/{clusterName}/namespaces"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Configuration_Get",
+          "line": 653,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/clusters/{clusterName}/quotaConfiguration/default"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Configuration_Patch",
+          "line": 699,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/clusters/{clusterName}/quotaConfiguration/default"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_ListByResourceGroup",
+          "line": 765,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_Get",
+          "line": 807,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_CreateOrUpdate",
+          "line": 854,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_Update",
+          "line": 947,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_Delete",
+          "line": 1027,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "ApplicationGroup_ListByNamespace",
+          "line": 1094,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/applicationGroups"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "ApplicationGroup_Get",
+          "line": 1146,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/applicationGroups/{applicationGroupName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "ApplicationGroup_CreateOrUpdateApplicationGroup",
+          "line": 1202,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/applicationGroups/{applicationGroupName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "ApplicationGroup_Delete",
+          "line": 1267,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/applicationGroups/{applicationGroupName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_ListAuthorizationRules",
+          "line": 1325,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_GetAuthorizationRule",
+          "line": 1377,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules/{authorizationRuleName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_CreateOrUpdateAuthorizationRule",
+          "line": 1432,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules/{authorizationRuleName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_DeleteAuthorizationRule",
+          "line": 1496,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules/{authorizationRuleName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_ListKeys",
+          "line": 1553,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules/{authorizationRuleName}/listKeys"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_RegenerateKeys",
+          "line": 1610,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules/{authorizationRuleName}/regenerateKeys"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "DisasterRecoveryConfigs_List",
+          "line": 1676,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/disasterRecoveryConfigs"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "DisasterRecoveryConfigs_Get",
+          "line": 1728,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/disasterRecoveryConfigs/{alias}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "DisasterRecoveryConfigs_CreateOrUpdate",
+          "line": 1784,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/disasterRecoveryConfigs/{alias}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "DisasterRecoveryConfigs_Delete",
+          "line": 1855,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/disasterRecoveryConfigs/{alias}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "DisasterRecoveryConfigs_ListAuthorizationRules",
+          "line": 1913,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/disasterRecoveryConfigs/{alias}/authorizationRules"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "DisasterRecoveryConfigs_GetAuthorizationRule",
+          "line": 1974,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/disasterRecoveryConfigs/{alias}/authorizationRules/{authorizationRuleName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "DisasterRecoveryConfigs_ListKeys",
+          "line": 2040,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/disasterRecoveryConfigs/{alias}/authorizationRules/{authorizationRuleName}/listKeys"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "DisasterRecoveryConfigs_BreakPairing",
+          "line": 2106,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/disasterRecoveryConfigs/{alias}/breakPairing"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "DisasterRecoveryConfigs_FailOver",
+          "line": 2161,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/disasterRecoveryConfigs/{alias}/failover"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "DisasterRecoveryConfigs_CheckNameAvailability",
+          "line": 2216,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/disasterRecoveryConfigs/checkNameAvailability"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "EventHubs_ListByNamespace",
+          "line": 2274,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "EventHubs_Get",
+          "line": 2346,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "EventHubs_CreateOrUpdate",
+          "line": 2402,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "EventHubs_Delete",
+          "line": 2476,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "EventHubs_ListAuthorizationRules",
+          "line": 2534,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/authorizationRules"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "EventHubs_GetAuthorizationRule",
+          "line": 2595,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/authorizationRules/{authorizationRuleName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "EventHubs_CreateOrUpdateAuthorizationRule",
+          "line": 2659,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/authorizationRules/{authorizationRuleName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "EventHubs_DeleteAuthorizationRule",
+          "line": 2732,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/authorizationRules/{authorizationRuleName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "EventHubs_ListKeys",
+          "line": 2798,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/authorizationRules/{authorizationRuleName}/listKeys"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "EventHubs_RegenerateKeys",
+          "line": 2864,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/authorizationRules/{authorizationRuleName}/regenerateKeys"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "ConsumerGroups_ListByEventHub",
+          "line": 2939,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "ConsumerGroups_Get",
+          "line": 3020,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups/{consumerGroupName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "ConsumerGroups_CreateOrUpdate",
+          "line": 3085,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups/{consumerGroupName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "ConsumerGroups_Delete",
+          "line": 3159,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups/{consumerGroupName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_Failover",
+          "line": 3226,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/failover"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_ListNetworkRuleSet",
+          "line": 3302,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/networkRuleSets"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_GetNetworkRuleSet",
+          "line": 3351,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/networkRuleSets/default"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "Namespaces_CreateOrUpdateNetworkRuleSet",
+          "line": 3398,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/networkRuleSets/default"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "NetworkSecurityPerimeterConfiguration_List",
+          "line": 3456,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/networkSecurityPerimeterConfigurations"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "NetworkSecurityPerimeterConfigurations_GetResourceAssociationName",
+          "line": 3505,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/networkSecurityPerimeterConfigurations/{resourceAssociationName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "NetworkSecurityPerimeterConfigurations_CreateOrUpdate",
+          "line": 3561,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/networkSecurityPerimeterConfigurations/{resourceAssociationName}/reconcile"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "PrivateEndpointConnections_List",
+          "line": 3633,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/privateEndpointConnections"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "PrivateEndpointConnections_Get",
+          "line": 3688,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/privateEndpointConnections/{privateEndpointConnectionName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "PrivateEndpointConnections_CreateOrUpdate",
+          "line": 3745,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/privateEndpointConnections/{privateEndpointConnectionName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "PrivateEndpointConnections_Delete",
+          "line": 3823,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/privateEndpointConnections/{privateEndpointConnectionName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "PrivateLinkResources_Get",
+          "line": 3900,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/privateLinkResources"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "SchemaRegistry_ListByNamespace",
+          "line": 3952,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/schemagroups"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "SchemaRegistry_Get",
+          "line": 4024,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/schemagroups/{schemaGroupName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "SchemaRegistry_CreateOrUpdate",
+          "line": 4080,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/schemagroups/{schemaGroupName}"
+        },
+        {
+          "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "id": "SchemaRegistry_Delete",
+          "line": 4145,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/schemagroups/{schemaGroupName}"
+        }
+      ],
+      "short": "event-hubs"
     }
   ]
 }

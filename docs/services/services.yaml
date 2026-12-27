@@ -224,3 +224,18 @@ services:
       api_version: "2026-01-01"
       files:
         - specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json
+  - short: event-hubs
+    name: Azure Event Hubs
+    aliases: []
+    provider_crate: azure-double-event-hubs
+    paths:
+      - crates/azure-double/tests/event_hubs.rs
+      - crates/azure-double/tests/event_hubs/**
+      - docs/services/event-hubs/**
+      - tests/acceptance/event-hubs/**
+    spec:
+      name: Microsoft.EventHub
+      commit: 935d016fdc868bf6137c5c0935e11f88b9956f65
+      api_version: "2026-01-01"
+      files:
+        - specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json
