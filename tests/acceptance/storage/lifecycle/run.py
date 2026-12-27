@@ -3,19 +3,27 @@
 import importlib.metadata
 import json
 import os
+from email.utils import formatdate
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import traceback
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
+from xml.etree import ElementTree
 
 from azure.cli.core import get_default_cli
 from azure.cli.core.azclierror import AzCLIError
 from azure.cli.core._profile import Profile
 from azure.cli.core.commands.client_factory import get_mgmt_service_client
+from azure.cli.core.util import send_raw_request
 from azure.core.exceptions import HttpResponseError
+from azure.core.pipeline import Pipeline
+from azure.core.pipeline.policies import BearerTokenCredentialPolicy
+from azure.core.pipeline.transport import HttpRequest, RequestsTransport
 from azure.mgmt.storage import StorageManagementClient
+from azure.storage.blob._shared.authentication import SharedKeyCredentialPolicy
 
 
 ARM = "https://localhost:7401"
@@ -39,26 +47,29 @@ def succeeded(*args):
 
 
 class Fixture:
-    def __init__(self, group):
+    def __init__(self, group, subscription=None):
         self.group = group
-        self.seed = json.loads(Path(SEED).read_text())
-        self.subscription = self.seed["subscriptions"][0]["subscriptionId"]
-        app = self.seed["applications"][0]
-        succeeded(
-            "cloud", "register", "--name", "AzureDouble",
-            "--endpoint-resource-manager", ARM,
-            "--endpoint-active-directory", "https://localhost:7402",
-            "--endpoint-active-directory-resource-id", AUDIENCE,
-            "--endpoint-microsoft-graph-resource-id", "https://localhost:7403/",
-            "--endpoint-management", AUDIENCE,
-            "--skip-endpoint-discovery",
-        )
-        succeeded("cloud", "set", "--name", "AzureDouble")
-        succeeded(
-            "login", "--service-principal", "--username", app["appId"],
-            "--password", app["passwordCredentials"][0]["secretText"],
-            "--tenant", self.seed["organization"]["id"],
-        )
+        if subscription is None:
+            seed = json.loads(Path(SEED).read_text())
+            subscription = seed["subscriptions"][0]["subscriptionId"]
+            app = seed["applications"][0]
+            succeeded(
+                "cloud", "register", "--name", "AzureDouble",
+                "--endpoint-resource-manager", ARM,
+                "--endpoint-active-directory", "https://localhost:7402",
+                "--endpoint-active-directory-resource-id", AUDIENCE,
+                "--endpoint-microsoft-graph-resource-id", "https://localhost:7403/",
+                "--endpoint-management", AUDIENCE,
+                "--skip-endpoint-discovery",
+            )
+            succeeded("cloud", "set", "--name", "AzureDouble")
+            succeeded(
+                "login", "--service-principal", "--username", app["appId"],
+                "--password", app["passwordCredentials"][0]["secretText"],
+                "--tenant", seed["organization"]["id"],
+            )
+            succeeded("account", "set", "--subscription", subscription)
+        self.subscription = subscription
         succeeded("group", "create", "--name", group, "--location", "westus")
 
     def path(self, name):
@@ -66,10 +77,13 @@ class Fixture:
                 f"/providers/Microsoft.Storage/storageAccounts/{name}")
 
     def put(self, name, purpose):
+        return self.create(name, "westus", f"purpose={purpose}")
+
+    def create(self, name, location, tag):
         return succeeded(
             "storage", "account", "create", "--name", name, "--resource-group", self.group,
-            "--location", "westus", "--kind", "StorageV2", "--sku", "Standard_LRS",
-            "--tags", f"purpose={purpose}",
+            "--location", location, "--kind", "StorageV2", "--sku", "Standard_LRS",
+            "--tags", tag,
         )
 
     def check_name(self, name):
@@ -322,13 +336,364 @@ def test_hermetic_storage_lifecycle():
     print(json.dumps({"apiVersion": VERSION, "status": 200, "networkInterfaces": ["lo"], "account": wire}))
 
 
+def list_url(fixture, group=None):
+    scope = f"/subscriptions/{fixture.subscription}"
+    if group is not None:
+        scope += f"/resourceGroups/{group}"
+    return f"{ARM}{scope}/providers/Microsoft.Storage/storageAccounts?api-version={VERSION}"
+
+
+def has_keys(value):
+    if isinstance(value, dict):
+        return any(key.lower() in {"keys", "key1", "key2", "accountkey"}
+                   or has_keys(child) for key, child in value.items())
+    return isinstance(value, list) and any(has_keys(child) for child in value)
+
+
+def membership(accounts, expected):
+    assert len(accounts) == len(expected) and not has_keys(accounts)
+    actual = {account["id"].lower(): facts(account) for account in accounts}
+    assert actual == {account["id"].lower(): account for account in expected}
+
+
+def collection(body, expected):
+    assert isinstance(body["value"], list) and not body.get("nextLink") and not has_keys(body)
+    membership(body["value"], expected)
+
+
+def observe_cli_get(result, url, status, logger):
+    """Read wire facts in memory without returning debug logs or header values."""
+    expected = urlsplit(url)
+    selected = False
+    content = False
+    calls = []
+    for line in result.stderr.splitlines():
+        _, marker, text = line.partition(logger)
+        if not marker:
+            continue
+        if text.startswith("Request URL: "):
+            sent = urlsplit(text.removeprefix("Request URL: ").strip("'"))
+            selected = sent.path.lower() == expected.path.lower()
+            content = False
+            if selected:
+                assert (sent.scheme, sent.netloc) == (expected.scheme, expected.netloc)
+                assert parse_qs(sent.query).get("api-version") == [VERSION]
+                calls.append({"authorization": False})
+        elif selected and text.startswith("Request method: "):
+            assert text.removeprefix("Request method: ").strip("'") == "GET"
+        elif selected and text.lstrip().lower().startswith(("'authorization':", '"authorization":')):
+            calls[-1]["authorization"] = True
+        elif selected and text.startswith("Response status: "):
+            calls[-1]["status"] = int(text.removeprefix("Response status: "))
+        elif selected and text == "Response content:":
+            content = True
+        elif selected and content and text.startswith("{"):
+            calls[-1]["body"] = json.loads(text)
+            content = False
+    assert len(calls) == 1 and calls[0]["status"] == status
+    return calls[0]
+
+
+def cli_list(fixture, expected, group=None):
+    options = [] if group is None else ["--resource-group", group]
+    result = az("storage", "account", "list", *options, "--debug")
+    assert result.returncode == 0, "Storage list command failed"
+    collection(observe_cli_get(result, list_url(fixture, group), 200, DEBUG)["body"], expected)
+    membership(json.loads(result.stdout), expected)
+
+
+def create_listing_account(fixture, name, location, marker):
+    fixture.create(name, location, f"marker={marker}")
+    shown, wire = fixture.observe("GET", name, 200)
+    assert facts(shown) == wire
+    assert wire["id"].lower() == fixture.path(name).lower()
+    assert wire["name"] == name and wire["type"] == "Microsoft.Storage/storageAccounts"
+    assert wire["location"] == wire["primaryLocation"] == location
+    assert wire["kind"] == "StorageV2"
+    assert wire["sku"] == {"name": "Standard_LRS", "tier": "Standard"}
+    assert wire["tags"] == {"marker": marker} and wire["provisioningState"] == "Succeeded"
+    assert wire["primaryEndpoints"]["queue"] == f"http://localhost:7406/{name}/"
+    return wire
+
+
+def test_cli_scoped_storage_account_documents():
+    foreign_subscription = str(uuid4())
+    east = Fixture("listing-east", additional_subscription=foreign_subscription)
+    west = Fixture("listing-west", east.subscription)
+    accounts = [
+        create_listing_account(east, "listingeastone", "eastus", "one"),
+        create_listing_account(east, "listingeasttwo", "eastus2", "two"),
+        create_listing_account(west, "listingwestone", "westus", "three"),
+    ]
+    succeeded("account", "set", "--subscription", foreign_subscription)
+    foreign = Fixture(east.group, foreign_subscription)
+    assert foreign.subscription != east.subscription
+    foreign_account = create_listing_account(foreign, "listingforeignone", "westus", "foreign")
+    succeeded("account", "set", "--subscription", east.subscription)
+    cli_list(east, accounts[:2], east.group)
+    cli_list(west, accounts[2:], west.group)
+    cli_list(east, accounts[:2], east.group.upper())
+    cli_list(east, accounts)
+    shown = succeeded("storage", "account", "show", "--resource-group", foreign.group,
+                      "--name", foreign_account["name"], "--subscription", foreign.subscription)
+    assert facts(shown) == foreign_account
+    for fixture, documents in ((east, accounts[:2]), (west, accounts[2:])):
+        for account in documents:
+            fixture.observe("DELETE", account["name"], 200)
+        fixture.cleanup()
+    succeeded("account", "set", "--subscription", foreign.subscription)
+    foreign.observe("DELETE", foreign_account["name"], 200)
+    foreign.cleanup()
+
+
+def test_cli_empty_storage_account_collections():
+    empty = Fixture("emptygroup")
+    populated = Fixture("populatedgroup", empty.subscription)
+    original = create_listing_account(populated, "listinglast", "westus", "last")
+    cli_list(empty, [], empty.group)
+    cli_list(populated, [original])
+    populated.observe("DELETE", "listinglast", 200)
+    cli_list(empty, [])
+    empty.cleanup()
+    populated.cleanup()
+
+
+def cli_keys(fixture, name):
+    keys = succeeded("storage", "account", "keys", "list", "--account-name", name,
+                     "--resource-group", fixture.group)
+    assert len(keys) == 2 and {key["keyName"] for key in keys} == {"key1", "key2"}
+    assert all(key["value"] for key in keys)
+    return {key["keyName"]: key["value"] for key in keys}
+
+
+def test_cli_list_after_storage_account_delete_and_recreate():
+    group = Fixture("listing-target")
+    other = Fixture("listing-control", group.subscription)
+    target, sibling, control = "listingtarget", "listingsibling", "listingcontrol"
+    original = create_listing_account(group, target, "westus", "before")
+    same_group = create_listing_account(group, sibling, "westus", "sibling")
+    other_group = create_listing_account(other, control, "eastus", "control")
+    target_keys, sibling_keys, control_keys = (
+        cli_keys(group, target), cli_keys(group, sibling), cli_keys(other, control)
+    )
+    cli_list(group, [original, same_group], group.group)
+    cli_list(group, [original, same_group, other_group])
+    group.observe("DELETE", target, 200)
+    group.observe("GET", target, 404)
+    cli_list(group, [same_group], group.group)
+    cli_list(group, [same_group, other_group])
+    assert group.check_name(target)
+    replacement = create_listing_account(group, target, "westus", "after")
+    assert replacement == {**original, "tags": {"marker": "after"}}
+    assert set(cli_keys(group, target).values()).isdisjoint(target_keys.values())
+    assert cli_keys(group, sibling) == sibling_keys and cli_keys(other, control) == control_keys
+    assert group.observe("GET", sibling, 200)[1] == same_group
+    assert other.observe("GET", control, 200)[1] == other_group
+    cli_list(group, [replacement, same_group], group.group)
+    cli_list(group, [replacement, same_group, other_group])
+    group.observe("DELETE", target, 200)
+    group.observe("DELETE", sibling, 200)
+    other.observe("DELETE", control, 200)
+    group.cleanup()
+    other.cleanup()
+
+
+def sdk_keys(client, group, name):
+    keys = client.list_keys(group, name)["keys"]
+    assert len(keys) == 2 and {key.key_name for key in keys} == {"key1", "key2"}
+    assert all(key.value for key in keys)
+    return {key.key_name: key.value for key in keys}
+
+
+def sdk_lists(client, group, expected, **options):
+    membership([account.as_dict() for account in client.list(**options)], expected)
+    membership([account.as_dict() for account in client.list_by_resource_group(group, **options)],
+               expected)
+
+
+def data_call(account, key, method, url, status, body=None, headers=None):
+    with Pipeline(RequestsTransport(), [SharedKeyCredentialPolicy(account, key)]) as pipeline:
+        response = pipeline.run(HttpRequest(
+            method, url, data=body, headers={
+                "x-ms-date": formatdate(usegmt=True),
+                "x-ms-version": "2026-10-06",
+                **({"Content-Length": str(len(body))} if body else {}),
+                **(headers or {}),
+            },
+        )).http_response
+        assert response.status_code == status
+        return response.body()
+
+
+def test_sdk_list_after_repeat_storage_account_put():
+    fixture = Fixture("listing-repeat")
+    client = fixture.sdk()
+    group, name = fixture.group, "listingrepeat"
+    assert client.check_name_availability(availability(name)).name_available
+
+    def put(marker):
+        client.begin_create(group, name, {**parameters(), "tags": {"marker": marker}}).result()
+        current = facts(client.get_properties(group, name).as_dict())
+        assert current["id"].lower() == fixture.path(name).lower()
+        assert current["tags"] == {"marker": marker}
+        assert current["primaryEndpoints"]["queue"] == f"http://localhost:7406/{name}/"
+        sdk_lists(client, group, [current])
+        return current
+
+    original = put("before")
+    assert not client.check_name_availability(availability(name)).name_available
+    keys = sdk_keys(client, group, name)
+    key = keys["key1"]
+    container = f"http://localhost:7407/{name}/listing"
+    blob = f"{container}/original"
+    queue = f"http://localhost:7406/{name}/listing"
+    payload = b"Original blob"
+    message = b"Original queue message"
+    data_call(name, key, "PUT", f"{container}?restype=container", 201)
+    data_call(name, key, "PUT", blob, 201, payload, {"x-ms-blob-type": "BlockBlob"})
+    data_call(name, key, "PUT", queue, 201)
+    data_call(name, key, "POST", f"{queue}/messages", 201,
+              b"<QueueMessage><MessageText>" + message + b"</MessageText></QueueMessage>",
+              {"Content-Type": "application/xml"})
+
+    current = put("after")
+    assert current == {**original, "tags": {"marker": "after"}}
+    assert sdk_keys(client, group, name) == keys
+    assert data_call(name, key, "GET", blob, 200) == payload
+    received = ElementTree.fromstring(data_call(name, key, "GET", f"{queue}/messages?peekonly=true", 200))
+    assert [entry.findtext("MessageText") for entry in received] == [message.decode()]
+    client.delete(group, name)
+    sdk_lists(client, group, [])
+    fixture.cleanup()
+
+
+def test_cli_rest_storage_account_list_wire():
+    first = Fixture("listing-rest")
+    other = Fixture("listing-rest-other", first.subscription)
+    one = create_listing_account(first, "listingrestone", "westus", "one")
+    two = create_listing_account(other, "listingresttwo", "eastus", "two")
+    for group, expected in ((None, [one, two]), (first.group, [one])):
+        url = list_url(first, group)
+        result = az("rest", "--method", "get", "--url", url, "--debug")
+        assert result.returncode == 0, "Authenticated az rest list failed"
+        observed = observe_cli_get(result, url, 200, "cli.azure.cli.core.util: ")
+        assert observed["authorization"]
+        collection(observed["body"], expected)
+        collection(json.loads(result.stdout), expected)
+    first.observe("DELETE", one["name"], 200)
+    other.observe("DELETE", two["name"], 200)
+    first.cleanup()
+    other.cleanup()
+
+
+def test_cli_core_raw_storage_account_list_wire():
+    empty = Fixture("listing-raw-empty")
+    populated = Fixture("listing-raw-populated", empty.subscription)
+    account = create_listing_account(populated, "listingrawcore", "westus", "raw")
+    context = get_default_cli()
+    context.data["command"] = "rest"
+    for group, expected in ((None, [account]), (empty.group, [])):
+        url = list_url(empty, group)
+        response = send_raw_request(context, "GET", url)
+        assert response.status_code == 200 and response.request.url == url
+        assert response.request.headers.get("Authorization", "").startswith("Bearer ")
+        collection(response.json(), expected)
+    populated.observe("DELETE", account["name"], 200)
+    empty.cleanup()
+    populated.cleanup()
+
+
+def test_cli_core_managed_storage_account_list_lifecycle():
+    fixture = Fixture("listing-core")
+    client = get_mgmt_service_client(
+        get_default_cli(), StorageManagementClient, subscription_id=fixture.subscription,
+        api_version=VERSION, connection_verify=ROOT, retry_total=0,
+    ).storage_accounts
+    group, name = fixture.group, "listingcore"
+    observed = []
+
+    def record(response):
+        request = response.http_request
+        url = urlsplit(request.url)
+        assert request.headers.get("Authorization", "").startswith("Bearer ")
+        assert (url.scheme, url.netloc) == ("https", urlsplit(ARM).netloc)
+        assert parse_qs(url.query).get("api-version") == [VERSION]
+        observed.append((request.method, url.path.lower()))
+
+    options = {"raw_response_hook": record}
+    assert client.check_name_availability(availability(name), **options).name_available
+    client.begin_create(group, name, parameters(), **options).result()
+    account = facts(client.get_properties(group, name, **options).as_dict())
+    assert account["id"].lower() == fixture.path(name).lower() and account["name"] == name
+    keys = client.list_keys(group, name, **options)["keys"]
+    assert {key.key_name for key in keys} == {"key1", "key2"} and all(key.value for key in keys)
+    sdk_lists(client, group, [account], **options)
+    client.delete(group, name, **options)
+    sdk_lists(client, group, [], **options)
+    assert len(observed) == 9
+    assert observed[4:] == [
+        ("GET", urlsplit(list_url(fixture)).path.lower()),
+        ("GET", urlsplit(list_url(fixture, group)).path.lower()),
+        ("DELETE", fixture.path(name).lower()),
+        ("GET", urlsplit(list_url(fixture)).path.lower()),
+        ("GET", urlsplit(list_url(fixture, group)).path.lower()),
+    ]
+    fixture.cleanup()
+
+
+def test_azure_core_pipeline_storage_account_list_lifecycle():
+    fixture = Fixture("listing-pipeline")
+    credential, _, _ = Profile(cli_ctx=get_default_cli()).get_login_credentials()
+    name = "listingpipeline"
+    account = f"{ARM}{fixture.path(name)}"
+    check = f"{ARM}/subscriptions/{fixture.subscription}/providers/Microsoft.Storage/checkNameAvailability"
+    policy = BearerTokenCredentialPolicy(credential, AUDIENCE + ".default")
+    with Pipeline(RequestsTransport(connection_verify=ROOT), [policy]) as pipeline:
+        def send(method, url, status, body=None):
+            response = pipeline.run(HttpRequest(
+                method, url, headers={"Content-Type": "application/json"} if body else None,
+                data=json.dumps(body) if body else None,
+            )).http_response
+            assert response.status_code == status
+            return json.loads(response.text()) if response.body() else None
+
+        version = f"?api-version={VERSION}"
+        assert send("POST", check + version, 200, availability(name))["nameAvailable"]
+        send("PUT", account + version, 200, parameters())
+        current = facts(send("GET", account + version, 200))
+        assert current["id"].lower() == fixture.path(name).lower()
+        keys = send("POST", account + "/listKeys" + version, 200)["keys"]
+        assert {key["keyName"] for key in keys} == {"key1", "key2"} and all(key["value"] for key in keys)
+        urls = [list_url(fixture), list_url(fixture, fixture.group)]
+        for url in urls:
+            collection(send("GET", url, 200), [current])
+        send("DELETE", account + version, 200)
+        for url in urls:
+            collection(send("GET", url, 200), [])
+    fixture.cleanup()
+
+
+def test_cli_unauthenticated_storage_listing_gate():
+    fixture = Fixture("listing-unauthenticated")
+    for group in (None, fixture.group):
+        url = list_url(fixture, group)
+        result = az("rest", "--skip-authorization-header", "--method", "get", "--url", url, "--debug")
+        assert result.returncode != 0
+        observed = observe_cli_get(result, url, 401, "cli.azure.cli.core.util: ")
+        assert not observed["authorization"]
+        error = observed["body"]["error"]
+        assert error["code"] == "AuthenticationFailed"
+        assert "authorization" in error["message"].lower() and "missing" in error["message"].lower()
+    fixture.cleanup()
+
+
 def run(test):
     with TemporaryDirectory(prefix="storage-lifecycle-") as home:
         env = {**os.environ, **{
             "AZURE_CONFIG_DIR": home, "AZURE_EXTENSION_DIR": home + "/extensions",
             "AZURE_CORE_INSTANCE_DISCOVERY": "false", "AZURE_CORE_COLLECT_TELEMETRY": "false",
             "AZURE_CORE_CHECK_VERSION": "false", "AZURE_EXTENSION_USE_DYNAMIC_INSTALL": "no",
-            "REQUESTS_CA_BUNDLE": ROOT, "NO_PROXY": "*",
+            "AZURE_LOGGING_ENABLE_LOG_FILE": "false", "REQUESTS_CA_BUNDLE": ROOT, "NO_PROXY": "*",
         }}
         env.pop("AZURE_CLI_DISABLE_CONNECTION_VERIFICATION", None)
         result = subprocess.run(
@@ -356,8 +721,12 @@ if __name__ == "__main__":
              test_delete_present_then_absent, test_management_sdk_recreate_and_scope_keys,
              test_cli_core_management_bearer, test_hermetic_storage_lifecycle)
     if sys.argv[1] == "--case":
+        test = next((test for test in tests if test.__name__ == sys.argv[2]), None)
+        if test is None:
+            print("Unknown lifecycle case; use the listing driver for listing cases.")
+            sys.exit(2)
         try:
-            next(test for test in tests if test.__name__ == sys.argv[2])()
+            test()
         except (AssertionError, AttributeError, AzCLIError, HttpResponseError, KeyError, OSError,
                 TypeError, ValueError, subprocess.TimeoutExpired) as error:
             # Record a location, not request headers, exception messages or response content.
@@ -365,5 +734,8 @@ if __name__ == "__main__":
                         if frame.filename == __file__)
             print(f"{type(error).__name__} in lifecycle driver at line {line}.")
             sys.exit(1)
+    elif sys.argv[1] == "--listing":
+        print("Use the listing driver for listing cases.")
+        sys.exit(2)
     else:
         Path(sys.argv[1]).write_text(json.dumps({"cases": [run(test) for test in tests]}))

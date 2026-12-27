@@ -2717,10 +2717,11 @@
         "tests/acceptance/storage/suite.toml",
         "tests/acceptance/storage/blob/suite.toml",
         "tests/acceptance/storage/javascript/suite.toml",
-        "tests/acceptance/storage/lifecycle/suite.toml"
+        "tests/acceptance/storage/lifecycle/suite.toml",
+        "tests/acceptance/storage/listing/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 72,
+        "requiredScenarios": 81,
         "passedRecorded": 16,
         "clients": [
           "Azure.Storage.Common 12.29.1",
