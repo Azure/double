@@ -787,7 +787,7 @@ fn artifact_check_with_podman() {
         text(&again.stderr)
     );
 
-    refuses_an_image_podman_already_has(&scratch, &release.dir, &image, &tag);
+    leaves_an_image_podman_already_has(&scratch, &release.dir, &image, &tag);
 
     let result = xtask(&["artifact-check", "--dir", dir]);
     let passed: Vec<String> = release_checks()
@@ -825,7 +825,7 @@ fn layers(image: &str, scratch: &Scratch) -> Vec<String> {
 
 /// Loads the image file that `cargo xtask image` saved, and asserts that it has one layer, the
 /// executable, and no base image under it. Removes the loaded image afterwards, whether or not
-/// the check of its layers fails: `cargo xtask image` refuses to build while Podman has the tag.
+/// the check of its layers fails: `artifact-check` refuses to load while Podman has the tag.
 /// It first fails on purpose after a load, and checks that the failure left no image.
 fn assert_built_on_nothing(scratch: &Scratch, file: &Path, tag: &str) {
     // The failure this test triggers. Any other panic is passed on.
@@ -902,9 +902,9 @@ impl Drop for Placeholder {
 }
 
 /// Builds another image named `tag`, from the pinned Azure Linux 4 image with only a label added,
-/// and checks that `artifact-check` fails its image checks and `cargo xtask image` refuses to build,
-/// both without touching that image. `dir` holds the release with `image`.
-fn refuses_an_image_podman_already_has(scratch: &Scratch, dir: &Path, image: &str, tag: &str) {
+/// and checks that `artifact-check` fails its image checks and `cargo xtask image` still writes its
+/// file, both without touching that image. `dir` holds the release with `image`.
+fn leaves_an_image_podman_already_has(scratch: &Scratch, dir: &Path, image: &str, tag: &str) {
     let context = scratch.path("placeholder");
     fs::create_dir_all(&context).expect("the context directory");
     let base = fs::read_to_string(workspace().join("xtask/ci/azure-linux-image"))
@@ -950,7 +950,7 @@ fn refuses_an_image_podman_already_has(scratch: &Scratch, dir: &Path, image: &st
         "{stdout}"
     );
 
-    // The image task, given the same files without the image, refuses to build over the name.
+    // The image task, given the same files without the image, doesn't use the name in Podman.
     let fresh = scratch.path("without-image");
     fs::create_dir_all(&fresh).expect("the directory");
     let mut sums = String::new();
@@ -967,14 +967,11 @@ fn refuses_an_image_podman_already_has(scratch: &Scratch, dir: &Path, image: &st
         fs::copy(dir.join(name), fresh.join(name)).expect("the file is copied");
     }
     fs::write(fresh.join("SHA256SUMS"), sums).expect("the sums are written");
-    let built = xtask(&["image", "--dir", utf8(&fresh)]);
-    assert_eq!(built.status.code(), Some(1));
+    succeeded(&xtask(&["image", "--dir", utf8(&fresh)]), "image");
     assert!(
-        text(&built.stderr).contains(&format!("Podman already has {tag}.")),
-        "{}",
-        text(&built.stderr)
+        fresh.join(image).exists(),
+        "the image task wrote no {image}"
     );
-    assert!(!fresh.join(image).exists(), "the image task wrote {image}");
     assert_eq!(id("the placeholder after the checks"), before);
     drop(placeholder);
 }

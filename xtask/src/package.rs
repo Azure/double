@@ -17,7 +17,7 @@ mod image;
 
 #[cfg(test)]
 pub(crate) use image::test_image;
-pub use image::{USER as IMAGE_USER, check_image, image_arch, image_name, image_tag};
+pub use image::{USER as IMAGE_USER, check_image, image_arch, image_name, image_tag, rename_image};
 
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
