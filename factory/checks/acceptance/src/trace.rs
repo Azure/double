@@ -61,7 +61,7 @@ pub fn trace(suite: &Suite, pack: &Path, cargo: &Cargo) -> Result<(Value, Vec<St
 fn validate(pack: &Path, cargo: &Cargo) -> Result<Vec<Value>, String> {
     let input = File::open(pack).map_err(|e| format!("{}: {e}", pack.display()))?;
     let out = cargo
-        .command()
+        .command()?
         .args([
             "run",
             "-q",

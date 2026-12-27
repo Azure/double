@@ -90,7 +90,7 @@ fn check() -> Result<bool, String> {
         addresses(&args, &suite)?;
     }
     // What the check created for its build image is removed when the check returns.
-    let (cargo, build) = if args.build_image {
+    let (mut cargo, mut build) = if args.build_image {
         let kept = args
             .report
             .as_ref()
@@ -100,16 +100,43 @@ fn check() -> Result<bool, String> {
     } else {
         (Cargo::Host, None)
     };
-    let log = build.as_ref().and_then(factory_build_image::Build::log);
-    if let Some(plan) = &plan {
-        return replayed(&args, &suite, plan, &cargo, log);
+    loop {
+        let outcome = match &plan {
+            Some(plan) => replayed(&args, &suite, plan, &cargo)?,
+            None => accepted(&args, &suite, &cargo)?,
+        };
+        // A pass with a build cache that other checks can write doesn't stand: the whole check runs
+        // again with an empty one of its own, and only that outcome is reported.
+        if outcome.reasons.is_empty()
+            && let Some(build) = &mut build
+            && let Some(fresh) = build.fresh(&cargo)?
+        {
+            show(&fresh, build);
+            cargo = fresh;
+            continue;
+        }
+        let log = build.as_ref().and_then(factory_build_image::Build::log);
+        return finish(&args, outcome, log);
     }
+}
+
+/// What one run of the check found: its report without the verdict, the verdict's name, `accepted`
+/// or `replayed`, the reasons against it, and a one-line summary.
+struct Outcome {
+    report: Value,
+    key: &'static str,
+    reasons: Vec<String>,
+    summary: String,
+}
+
+/// Runs the suite on the product, with the check's cargo commands run by `cargo`.
+fn accepted(args: &Args, suite: &suite::Suite, cargo: &Cargo) -> Result<Outcome, String> {
     let pack = args
         .suite
         .parent()
         .unwrap_or(Path::new(""))
         .join(&suite.pack);
-    let (trace, untraced) = trace::trace(&suite, &pack, &cargo)?;
+    let (trace, untraced) = trace::trace(suite, &pack, cargo)?;
     let clients: Vec<Value> = suite
         .client
         .iter()
@@ -121,17 +148,22 @@ fn check() -> Result<bool, String> {
     if !untraced.is_empty() {
         // No client runs, so every required scenario counts as missing. The trace reasons say
         // why; the per-scenario "has no result" reasons would only repeat that no client ran.
-        let counts = verdict::score(&suite, &[], &mut Vec::new());
+        let counts = verdict::score(suite, &[], &mut Vec::new());
         for (key, value) in counts.as_object().into_iter().flatten() {
             report[key] = value.clone();
         }
         let summary = "required scenarios don't trace to the specification pack; no client ran";
-        return finish(&args, report, &untraced, summary, ("accepted", log));
+        return Ok(Outcome {
+            report,
+            key: "accepted",
+            reasons: untraced,
+            summary: summary.to_owned(),
+        });
     }
     if !args.build_image {
-        addresses(&args, &suite)?;
+        addresses(args, suite)?;
     }
-    let mut run = Run::start(&cargo)?;
+    let mut run = Run::start(cargo)?;
     let _ = writeln!(io::stderr(), "Run ID: {}", run.id);
     report["run"] = json!(run.id);
     report["engine"] = json!(podman(&["--version"]).unwrap_or_default());
@@ -143,7 +175,7 @@ fn check() -> Result<bool, String> {
     };
     let exercised = session::exercise(
         &product,
-        &suite,
+        suite,
         &args.timeout,
         &mut run,
         &mut report,
@@ -158,7 +190,7 @@ fn check() -> Result<bool, String> {
     if let Err(error) = run.cleanup() {
         reasons.push(error);
     }
-    let counts = verdict::score(&suite, &cases, &mut reasons);
+    let counts = verdict::score(suite, &cases, &mut reasons);
     for (key, value) in counts.as_object().into_iter().flatten() {
         report[key] = value.clone();
     }
@@ -170,9 +202,14 @@ fn check() -> Result<bool, String> {
     let summary = format!("required {}: {summary}", counts["required"]);
     // A product that fails its own suite already fails; the control would show nothing.
     if reasons.is_empty() && args.control {
-        control::control(&suite, &args.timeout, &cargo, &mut report, &mut reasons);
+        control::control(suite, &args.timeout, cargo, &mut report, &mut reasons);
     }
-    finish(&args, report, &reasons, &summary, ("accepted", log))
+    Ok(Outcome {
+        report,
+        key: "accepted",
+        reasons,
+        summary,
+    })
 }
 
 /// Provisions the build image for the current directory, keeping its log in `kept`, and shows
@@ -183,6 +220,13 @@ fn build_image(
 ) -> Result<(Cargo, factory_build_image::Build), String> {
     let (cargo, build) =
         factory_build_image::build_image(Path::new("."), kept, disable_selinux_labels)?;
+    show(&cargo, &build);
+    Ok((cargo, build))
+}
+
+/// Shows the pack validator's and run harness's commands as `cargo` runs them, on standard error
+/// and in the provisioning log.
+fn show(cargo: &Cargo, build: &factory_build_image::Build) {
     for (role, command) in [
         ("pack validator", cargo.shown(false)),
         ("run harness", cargo.shown(true)),
@@ -191,7 +235,6 @@ fn build_image(
         let _ = writeln!(io::stderr(), "{line}");
         build.note(&line);
     }
-    Ok((cargo, build))
 }
 
 /// Refuses the suite's address setup unless it runs the operator's approved tools image on
@@ -223,7 +266,13 @@ fn refused_setup(
         "setup": {"commands": plan.setup, "status": 2, "output": refused.join("\n")},
         "demonstrations": replay::transcript(plan, "", "")});
     let summary = "replayed no command, because the setup isn't one the replay runs";
-    finish(args, report, &[], summary, ("replayed", None))
+    let outcome = Outcome {
+        report,
+        key: "replayed",
+        reasons: Vec::new(),
+        summary: summary.to_owned(),
+    };
+    finish(args, outcome, None)
 }
 
 /// Replays the demonstrations in `plan`, whose setup the replay runs, on the product, and reports
@@ -233,8 +282,7 @@ fn replayed(
     suite: &suite::Suite,
     plan: &replay::Plan,
     cargo: &Cargo,
-    log: Option<&Path>,
-) -> Result<bool, String> {
+) -> Result<Outcome, String> {
     if !args.build_image {
         addresses(args, suite)?;
     }
@@ -273,20 +321,25 @@ fn replayed(
         plan.demonstrations.len(),
         plan.setup.len()
     );
-    finish(args, report, &reasons, &summary, ("replayed", log))
+    Ok(Outcome {
+        report,
+        key: "replayed",
+        reasons,
+        summary,
+    })
 }
 
 /// Writes the report unless it goes to standard output only, prints it, and prints the verdict,
-/// `key` or `not key`, and its reasons to standard error. `key` also names the report's verdict
-/// field, and `log`, the build image's provisioning log, is named in the report as
+/// the outcome's `key` or `not key`, and its reasons to standard error. `key` also names the
+/// report's verdict field, and `log`, the build image's provisioning log, is named in the report as
 /// `provision_log`.
-fn finish(
-    args: &Args,
-    mut report: Value,
-    reasons: &[String],
-    summary: &str,
-    (key, log): (&str, Option<&Path>),
-) -> Result<bool, String> {
+fn finish(args: &Args, outcome: Outcome, log: Option<&Path>) -> Result<bool, String> {
+    let Outcome {
+        mut report,
+        key,
+        reasons,
+        summary,
+    } = outcome;
     if let Some(log) = log {
         report["provision_log"] = json!(log);
     }
@@ -304,7 +357,7 @@ fn finish(
     };
     let mut stderr = io::stderr().lock();
     let _ = writeln!(stderr, "{summary}\n{verdict}");
-    for reason in reasons {
+    for reason in &reasons {
         let _ = writeln!(stderr, "  {reason}");
     }
     Ok(reasons.is_empty())

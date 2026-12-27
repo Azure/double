@@ -1443,6 +1443,17 @@ pub(crate) fn check_claim(
     check_claim_with(tree, (base, head), claim, flags, |_| {})
 }
 
+/// Runs the check as [`check_claim`] does, with `vars` in its environment.
+pub(crate) fn check_claim_under(
+    tree: &Tree,
+    base: &str,
+    head: &str,
+    claim: &str,
+    vars: &[(&str, &str)],
+) -> Checked {
+    claimed(tree, (base, head), claim, (&[], vars), |_| {})
+}
+
 /// Runs the check as [`check_claim`] does, after `change` edits the build's output. The
 /// scenarios still lock each scenario the recorded build implemented.
 pub(crate) fn check_claim_with(
@@ -1450,6 +1461,16 @@ pub(crate) fn check_claim_with(
     (base, head): (&str, &str),
     claim: &str,
     flags: &[&str],
+    change: impl Fn(&mut Value),
+) -> Checked {
+    claimed(tree, (base, head), claim, (flags, &[]), change)
+}
+
+fn claimed(
+    tree: &Tree,
+    (base, head): (&str, &str),
+    claim: &str,
+    (flags, vars): (&[&str], &[(&str, &str)]),
     change: impl Fn(&mut Value),
 ) -> Checked {
     let mut build = recorded();
@@ -1466,7 +1487,7 @@ pub(crate) fn check_claim_with(
     let mut args = arguments(tree, &output, &build, &current(tree), "graph", &based);
     args.extend(flags.iter().map(|flag| (*flag).to_owned()));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    tree.prompts_env(&args, &[])
+    tree.prompts_env(&args, vars)
 }
 
 fn refuses(result: &Checked, path: &str) {
