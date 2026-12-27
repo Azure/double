@@ -74,4 +74,4 @@ pub use document::{Imported, Problem};
 pub use error::MailError;
 pub use mailbox::{AddressSummary, Delivery, Mailbox, Page};
 pub use manage::Mail;
-pub use message::{Draft, Message};
+pub use message::{Attachment, Draft, Message};

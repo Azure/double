@@ -6,10 +6,12 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use azure_double_ambient::ServiceClock;
-use azure_double_mail::{AddressSummary, Draft, MailError, Mailbox};
+use azure_double_mail::{AddressSummary, Attachment, Draft, MailError, Mailbox};
 
 const ALEX: &str = "alex@contoso.example";
 const BLAIR: &str = "blair@contoso.example";
+const CASEY: &str = "casey@contoso.example";
+const DREW: &str = "drew@contoso.example";
 const SENDER: &str = "azure-noreply@contoso.example";
 
 /// A mailbox whose clock is stopped at `seconds` after the Unix epoch, with the clock itself, so
@@ -92,6 +94,238 @@ fn a_delivered_message_keeps_every_field_of_its_draft() {
     assert_eq!(message.source, "monitor");
     assert_eq!(message.related.as_deref(), Some("alerts/high-cpu"));
     assert!(!message.read);
+}
+
+#[test]
+fn a_bcc_recipient_gets_a_copy_and_no_other_copy_lists_a_bcc_address() {
+    let (mailbox, _) = mailbox_at(1_000);
+    let draft = alert(ALEX).to(BLAIR).cc(CASEY).bcc(DREW);
+
+    let delivered = mailbox.deliver(draft).expect("the draft is delivered");
+
+    let reached: Vec<&str> = delivered
+        .iter()
+        .map(|delivery| delivery.address.as_str())
+        .collect();
+    assert_eq!(reached, [ALEX, BLAIR, CASEY, DREW]);
+    for address in [ALEX, BLAIR, CASEY] {
+        let copy = mailbox.get(address, 1).expect("the copy is in the inbox");
+        assert_eq!(copy.to, [ALEX, BLAIR], "{address}");
+        assert_eq!(copy.cc, [CASEY], "{address}");
+        assert!(copy.bcc.is_empty(), "{address} sees {:?}", copy.bcc);
+        assert!(
+            !format!("{copy:?}").contains(DREW),
+            "{address}'s copy names the bcc recipient: {copy:?}"
+        );
+    }
+    let hidden = mailbox.get(DREW, 1).expect("the bcc recipient has a copy");
+    assert_eq!(hidden.subject, "Alert fired");
+    assert_eq!(hidden.to, [ALEX, BLAIR]);
+    assert_eq!(hidden.cc, [CASEY]);
+    assert_eq!(hidden.bcc, [DREW]);
+}
+
+#[test]
+fn each_bcc_recipient_sees_its_own_address_and_no_other_bcc_address() {
+    let (mailbox, _) = mailbox_at(1_000);
+    let draft = alert(ALEX).bcc(" Casey@Contoso.Example ").bcc(DREW);
+
+    mailbox.deliver(draft).expect("the draft is delivered");
+
+    let casey = mailbox.get(CASEY, 1).expect("Casey has a copy");
+    let drew = mailbox.get(DREW, 1).expect("Drew has a copy");
+    assert_eq!(casey.bcc, ["Casey@Contoso.Example"]);
+    assert_eq!(drew.bcc, [DREW]);
+}
+
+#[test]
+fn a_draft_with_only_bcc_recipients_is_delivered_to_each() {
+    let (mailbox, _) = mailbox_at(1_000);
+    let draft = Draft::new("monitor", SENDER, "Alert fired", "t")
+        .bcc(ALEX)
+        .bcc(BLAIR);
+
+    let delivered = mailbox.deliver(draft).expect("the draft is delivered");
+
+    assert_eq!(delivered.len(), 2);
+    let copy = mailbox.get(BLAIR, 1).expect("Blair has a copy");
+    assert!(copy.to.is_empty() && copy.cc.is_empty());
+    assert_eq!(copy.bcc, [BLAIR]);
+}
+
+#[test]
+fn an_address_in_to_and_bcc_gets_one_copy() {
+    let (mailbox, _) = mailbox_at(1_000);
+
+    let delivered = mailbox
+        .deliver(alert(ALEX).bcc("ALEX@contoso.example"))
+        .expect("the draft is delivered");
+
+    assert_eq!(delivered.len(), 1);
+    assert_eq!(ids(&mailbox, ALEX, None, 10), [1]);
+    let copy = mailbox.get(ALEX, 1).expect("Alex has a copy");
+    assert_eq!(copy.to, [ALEX]);
+    assert_eq!(copy.bcc, ["ALEX@contoso.example"]);
+}
+
+#[test]
+fn a_message_keeps_its_reply_to_addresses_and_they_get_no_copy() {
+    let (mailbox, _) = mailbox_at(1_000);
+    let draft = alert(ALEX)
+        .reply_to(" Support@Contoso.Example ")
+        .reply_to(BLAIR);
+
+    mailbox.deliver(draft).expect("the draft is delivered");
+
+    let message = mailbox.get(ALEX, 1).expect("the message is in the inbox");
+    assert_eq!(message.reply_to, ["Support@Contoso.Example", BLAIR]);
+    assert_eq!(
+        mailbox.addresses(),
+        [AddressSummary {
+            address: ALEX.to_owned(),
+            messages: 1,
+            unread: 1
+        }]
+    );
+}
+
+#[test]
+fn a_message_keeps_its_headers_in_the_order_the_sender_added_them() {
+    let (mailbox, _) = mailbox_at(1_000);
+    let draft = alert(ALEX)
+        .header("x-order-id", "1001")
+        .header("X-Priority", "")
+        .header("x-order-id", "1002");
+
+    mailbox.deliver(draft).expect("the draft is delivered");
+
+    let message = mailbox.get(ALEX, 1).expect("the message is in the inbox");
+    assert_eq!(
+        message.headers,
+        [
+            ("x-order-id".to_owned(), "1001".to_owned()),
+            ("X-Priority".to_owned(), String::new()),
+            ("x-order-id".to_owned(), "1002".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn every_recipient_gets_the_attachments_with_their_bytes() {
+    let (mailbox, _) = mailbox_at(1_000);
+    let invoice = Attachment::new("invoice.txt", "text/plain", "Invoice 1001");
+    let image = Attachment::new("pixel.bin", "application/octet-stream", vec![0, 159, 255]);
+    let draft = alert(ALEX)
+        .cc(BLAIR)
+        .bcc(DREW)
+        .attach(invoice.clone())
+        .attach(image.clone());
+
+    mailbox.deliver(draft).expect("the draft is delivered");
+
+    for address in [ALEX, BLAIR, DREW] {
+        let copy = mailbox.get(address, 1).expect("the copy is in the inbox");
+        assert_eq!(
+            copy.attachments,
+            [invoice.clone(), image.clone()],
+            "{address}"
+        );
+    }
+    let first = &mailbox.get(ALEX, 1).expect("the copy").attachments[0];
+    assert_eq!(first.name, "invoice.txt");
+    assert_eq!(first.content_type, "text/plain");
+    assert_eq!(first.content, b"Invoice 1001");
+}
+
+#[test]
+fn a_message_without_the_optional_fields_has_none_of_them() {
+    let (mailbox, _) = mailbox_at(1_000);
+
+    mailbox
+        .deliver(alert(ALEX))
+        .expect("the draft is delivered");
+
+    let message = mailbox.get(ALEX, 1).expect("the message is in the inbox");
+    assert_eq!(message.bcc, Vec::<String>::new());
+    assert_eq!(message.reply_to, Vec::<String>::new());
+    assert_eq!(message.headers, []);
+    assert_eq!(message.attachments, []);
+}
+
+#[test]
+fn reading_a_message_keeps_its_headers_and_attachments() {
+    let (mailbox, _) = mailbox_at(1_000);
+    let draft = alert(ALEX)
+        .bcc(ALEX)
+        .reply_to(BLAIR)
+        .header("x-order-id", "1001")
+        .attach(Attachment::new("invoice.txt", "text/plain", "Invoice 1001"));
+    mailbox.deliver(draft).expect("the draft is delivered");
+    let unread = mailbox.get(ALEX, 1).expect("the message is in the inbox");
+
+    let read = mailbox.mark_read(ALEX, 1).expect("the message is read");
+
+    assert!(read.read);
+    assert_eq!(read.bcc, unread.bcc);
+    assert_eq!(read.reply_to, unread.reply_to);
+    assert_eq!(read.headers, unread.headers);
+    assert_eq!(read.attachments, unread.attachments);
+}
+
+#[test]
+fn a_bad_bcc_or_reply_to_address_is_refused_with_its_field_and_reaches_no_inbox() {
+    let (mailbox, _) = mailbox_at(1_000);
+
+    assert_eq!(
+        mailbox.deliver(alert(ALEX).bcc("drew")).map(|_| ()),
+        Err(MailError::InvalidAddress {
+            field: "bcc",
+            address: "drew".to_owned(),
+            reason: "it has no '@'"
+        })
+    );
+    let refused = mailbox
+        .deliver(alert(ALEX).reply_to("Support <support@contoso.example>"))
+        .expect_err("the draft is refused");
+    assert_eq!(
+        refused,
+        MailError::InvalidAddress {
+            field: "reply-to",
+            address: "Support <support@contoso.example>".to_owned(),
+            reason: "it has a character that an address can't have"
+        }
+    );
+    assert_eq!(
+        refused.to_string(),
+        "The reply-to address 'Support <support@contoso.example>' isn't an email address: it has a character that an address can't have. Use an address such as name@contoso.example."
+    );
+    assert_eq!(mailbox.addresses(), []);
+}
+
+#[test]
+fn a_header_or_an_attachment_without_a_name_is_refused_and_reaches_no_inbox() {
+    let (mailbox, _) = mailbox_at(1_000);
+
+    let header = mailbox
+        .deliver(alert(ALEX).header(" ", "1001"))
+        .expect_err("the header has no name");
+    let attachment = mailbox
+        .deliver(alert(ALEX).attach(Attachment::new("", "text/plain", "Invoice 1001")))
+        .expect_err("the attachment has no name");
+
+    assert_eq!(header, MailError::UnnamedHeader);
+    assert!(
+        header.to_string().contains("Give each header a name"),
+        "{header}"
+    );
+    assert_eq!(attachment, MailError::UnnamedAttachment);
+    assert!(
+        attachment
+            .to_string()
+            .contains("Give each attachment a file name"),
+        "{attachment}"
+    );
+    assert_eq!(mailbox.addresses(), []);
 }
 
 #[test]

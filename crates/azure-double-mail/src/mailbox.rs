@@ -86,11 +86,15 @@ impl Mailbox {
         }
     }
 
-    /// Delivers a copy of `draft` to the inbox of each `to` and `cc` address, creating the inbox
-    /// if the address has none, and returns where each copy went, in recipient order.
+    /// Delivers a copy of `draft` to the inbox of each `to`, `cc`, and `bcc` address, creating the
+    /// inbox if the address has none, and returns where each copy went, in recipient order: `to`,
+    /// then `cc`, then `bcc`.
     ///
     /// An address that appears twice, in any case, gets one copy. Every copy has the time of the
-    /// clock when the call started.
+    /// clock when the call started. Each copy lists every `to` and `cc` address. A copy's `bcc`
+    /// lists only its own inbox's address, as the draft wrote it in `bcc`, so it never
+    /// lists another `bcc` recipient. An address that the draft also names elsewhere, such as in
+    /// `to` or `reply_to`, still shows there.
     ///
     /// The checks come before the first write. The writes then go inbox by inbox, each against the
     /// version of the inbox it read, and a write that finds the inbox changed reads it again and
@@ -102,21 +106,26 @@ impl Mailbox {
     /// # Errors
     ///
     /// Returns [`MailError`] if the draft has no source or no recipient, if any address isn't an
-    /// email address, if the service clock is before 1970 or after 9999 and so gives no received
-    /// time a message can hold, or if a recipient's inbox has used every message id up to
-    /// 9,007,199,254,740,991. No inbox keeps a copy of a refused delivery: the checks come before
-    /// the first write, and a copy that a delivery wrote before it lost the last id of another
-    /// inbox to a concurrent delivery is deleted again, even if marked read, though its id
-    /// stays used. A replacement installed by an import is not deleted by rollback.
+    /// email address, if a header or an attachment has no name, if the service clock is before
+    /// 1970 or after 9999 and so gives no received time a message can hold, or if a recipient's
+    /// inbox has used every message id up to 9,007,199,254,740,991. No inbox keeps a copy of a
+    /// refused delivery: the checks come before the first write, and a copy that a delivery wrote
+    /// before it lost the last id of another inbox to a concurrent delivery is deleted again, even
+    /// if marked read, though its id stays used. A replacement installed by an import is not
+    /// deleted by rollback.
     pub fn deliver(&self, draft: Draft) -> Result<Vec<Delivery>, MailError> {
         if draft.source.trim().is_empty() {
             return Err(MailError::MissingSource);
         }
         address::key("from", &draft.from)?;
         let mut recipients: Vec<String> = Vec::new();
-        for (field, addresses) in [("to", &draft.to), ("cc", &draft.cc)] {
+        let mut hidden: Vec<(String, String)> = Vec::new();
+        for (field, addresses) in [("to", &draft.to), ("cc", &draft.cc), ("bcc", &draft.bcc)] {
             for text in addresses {
                 let key = address::key(field, text)?;
+                if field == "bcc" {
+                    hidden.push((key.clone(), text.trim().to_owned()));
+                }
                 if !recipients.contains(&key) {
                     recipients.push(key);
                 }
@@ -124,6 +133,19 @@ impl Mailbox {
         }
         if recipients.is_empty() {
             return Err(MailError::NoRecipients);
+        }
+        for text in &draft.reply_to {
+            address::key("reply-to", text)?;
+        }
+        if draft.headers.iter().any(|(name, _)| name.trim().is_empty()) {
+            return Err(MailError::UnnamedHeader);
+        }
+        if draft
+            .attachments
+            .iter()
+            .any(|attachment| attachment.name.trim().is_empty())
+        {
+            return Err(MailError::UnnamedAttachment);
         }
         let received_at = self.clock.now();
         if !can_hold(received_at) {
@@ -140,9 +162,13 @@ impl Mailbox {
             from: draft.from.trim().to_owned(),
             to: trimmed(&draft.to),
             cc: trimmed(&draft.cc),
+            bcc: Vec::new(),
+            reply_to: trimmed(&draft.reply_to),
             subject: draft.subject,
             text: draft.text,
             html: draft.html,
+            headers: draft.headers,
+            attachments: draft.attachments,
             received_at,
             read: false,
             source: draft.source.trim().to_owned(),
@@ -156,7 +182,12 @@ impl Mailbox {
         }
         let mut deliveries = Vec::new();
         for address in recipients {
-            match self.append(&address, &copy) {
+            let own: Vec<String> = hidden
+                .iter()
+                .filter(|(key, _)| *key == address)
+                .map(|(_, written)| written.clone())
+                .collect();
+            match self.append(&address, &copy, &own) {
                 Ok((id, generation)) => deliveries.push((Delivery { address, id }, generation)),
                 Err(refused) => {
                     for (Delivery { address, id }, generation) in deliveries {
@@ -178,8 +209,8 @@ impl Mailbox {
         self.inboxes.get(key).map_or(1, |inbox| inbox.value.next_id)
     }
 
-    /// Adds a copy of `message` to the inbox under `key`, with the inbox's next id, and returns
-    /// the id and the inbox generation that assigned it.
+    /// Adds a copy of `message` to the inbox under `key`, with the inbox's next id and with `bcc`
+    /// as its `bcc` addresses, and returns the id and the inbox generation that assigned it.
     ///
     /// The write takes no lock. It names the inbox version it read, and when another delivery
     /// published first, it reads the inbox again and retries, so each delivery gets its own id.
@@ -188,7 +219,12 @@ impl Mailbox {
     ///
     /// Returns [`MailError::NoIdLeft`] if the inbox has used every id up to [`HIGHEST_ID`]. The
     /// inbox is then unchanged.
-    fn append(&self, key: &str, message: &Message) -> Result<(u64, Arc<()>), MailError> {
+    fn append(
+        &self,
+        key: &str,
+        message: &Message,
+        bcc: &[String],
+    ) -> Result<(u64, Arc<()>), MailError> {
         loop {
             let (precondition, mut inbox) = match self.inboxes.get(key) {
                 Some(current) => (
@@ -206,6 +242,7 @@ impl Mailbox {
             inbox.next_id += 1;
             inbox.messages.push(Arc::new(Message {
                 id,
+                bcc: bcc.to_vec(),
                 ..message.clone()
             }));
             let generation = Arc::clone(&inbox.generation);

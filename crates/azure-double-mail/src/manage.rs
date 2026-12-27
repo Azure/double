@@ -19,7 +19,7 @@ use azure_double_provider::{
 };
 use serde_json::{Map, Value};
 
-use crate::document::message_document;
+use crate::document::{message_document, message_summary};
 use crate::{MailError, Mailbox, Message};
 
 const LIST: &str = "mail-list";
@@ -100,6 +100,18 @@ const CC: Field = always(
     Kind::List,
     "A JSON array of the email addresses in 'cc', empty when there are none.",
 );
+const BCC: Field = Field {
+    name: "bcc",
+    kind: Kind::List,
+    required: false,
+    summary: "A JSON array with the inbox's own address, when the sender wrote it in 'bcc'. A delivery never lists another recipient here. An import keeps the addresses its document gives.",
+};
+const REPLY_TO: Field = Field {
+    name: "replyTo",
+    kind: Kind::List,
+    required: false,
+    summary: "A JSON array of the email addresses a reply goes to, when the sender gave any.",
+};
 const SUBJECT: Field = always("subject", Kind::Text, "The subject line.");
 const TEXT: Field = always("text", Kind::Text, "The plain-text body.");
 const HTML: Field = Field {
@@ -107,6 +119,18 @@ const HTML: Field = Field {
     kind: Kind::Text,
     required: false,
     summary: "The HTML body, when the sender gave one. It is untrusted markup: show it in a sandboxed frame or as text, never as part of the page.",
+};
+const HEADERS: Field = Field {
+    name: "headers",
+    kind: Kind::List,
+    required: false,
+    summary: "A JSON array of the sender's own headers, each an object with 'name' and 'value', when the sender gave any.",
+};
+const ATTACHMENTS: Field = Field {
+    name: "attachments",
+    kind: Kind::List,
+    required: false,
+    summary: "A JSON array of the files the message carries, each an object with 'name', 'contentType', and 'content', the file's bytes in Base64, when the sender gave any.",
 };
 const RECEIVED_AT: Field = always(
     "receivedAt",
@@ -142,9 +166,13 @@ const MESSAGE_OUT: &[Field] = &[
     FROM,
     TO,
     CC,
+    BCC,
+    REPLY_TO,
     SUBJECT,
     TEXT,
     HTML,
+    HEADERS,
+    ATTACHMENTS,
     RECEIVED_AT,
     READ_FLAG,
     SOURCE,
@@ -242,7 +270,7 @@ fn operations() -> Vec<Operation> {
         },
         Operation {
             id: SHOW,
-            summary: "Show one message in an inbox, with its text and HTML bodies.",
+            summary: "Show one message in an inbox, with its bodies, headers, and attachments.",
             noun: "mail",
             verb: "show",
             method: Method::GET,
@@ -421,13 +449,7 @@ fn list(mailbox: &Mailbox, call: &Manage<'_>, address: &str) -> Result<Reply, Ma
     Ok(Reply::List(
         page.messages
             .iter()
-            .map(|message| {
-                let mut fields = message_document(message);
-                for left_out in [CC.name, TEXT.name, HTML.name] {
-                    fields.remove(left_out);
-                }
-                unversioned(fields)
-            })
+            .map(|message| unversioned(message_summary(message)))
             .collect(),
     ))
 }

@@ -8,12 +8,14 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use azure_double_ambient::ServiceClock;
-use azure_double_mail::{Draft, Mail, Mailbox};
+use azure_double_mail::{Attachment, Draft, Mail, Mailbox};
 use azure_double_provider::{Manage, ManagementError, Origins, Output, Provider, Reply};
 use serde_json::{Map, Value, json};
 
 const ALEX: &str = "alex.lee@contoso.example";
 const BLAIR: &str = "blair.ng@contoso.example";
+const CASEY: &str = "casey.diaz@contoso.example";
+const DREW: &str = "drew.kim@contoso.example";
 const SENDER: &str = "azure-noreply@contoso.example";
 const SEED: &str = include_str!("seed/contoso.json");
 
@@ -302,6 +304,130 @@ fn show_returns_the_whole_message_and_leaves_out_what_it_lacks() {
             "source": "monitor"
         })
     );
+}
+
+#[test]
+fn a_bcc_recipient_has_the_message_and_no_other_recipient_is_shown_a_bcc_address() {
+    let fixture = fixture();
+    fixture
+        .mailbox
+        .deliver(
+            Draft::new("orders", SENDER, "Order 1001", "Your order shipped.")
+                .to(ALEX)
+                .to(BLAIR)
+                .cc(CASEY)
+                .bcc(DREW),
+        )
+        .expect("delivered");
+
+    for address in [ALEX, BLAIR, CASEY, DREW] {
+        let listed = fixture.list("mail-list", &json!({ "address": address }));
+        assert_eq!(listed.len(), 1, "{address} has one copy");
+        assert_eq!(listed[0]["subject"], "Order 1001", "{address}");
+        let shown = fixture.item("mail-show", &json!({ "address": address, "id": "1" }));
+        assert_eq!(shown["to"], json!([ALEX, BLAIR]), "{address}");
+        assert_eq!(shown["cc"], json!([CASEY]), "{address}");
+        if address == DREW {
+            assert_eq!(shown["bcc"], json!([DREW]));
+        } else {
+            let read = fixture.item("mail-read", &json!({ "address": address, "id": "1" }));
+            for reply in [&listed[0], &shown, &read] {
+                assert_eq!(reply.get("bcc"), None, "{address}: {reply}");
+                assert!(
+                    !reply.to_string().contains(DREW),
+                    "{address} is shown the bcc recipient: {reply}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn show_returns_the_reply_to_addresses_the_headers_and_the_attachments_and_a_list_leaves_them_out()
+{
+    let fixture = fixture();
+    fixture
+        .mailbox
+        .deliver(
+            Draft::new("orders", SENDER, "Invoice 1001", "See the file.")
+                .to(ALEX)
+                .bcc(ALEX)
+                .reply_to("support@contoso.example")
+                .header("x-order-id", "1001")
+                .attach(Attachment::new("invoice.txt", "text/plain", "Invoice 1001")),
+        )
+        .expect("delivered");
+
+    let shown = fixture.item("mail-show", &json!({ "address": ALEX, "id": "1" }));
+    let listed = fixture.list("mail-list", &json!({ "address": ALEX }));
+
+    assert_eq!(
+        shown,
+        json!({
+            "id": 1, "from": SENDER, "to": [ALEX], "cc": [], "bcc": [ALEX],
+            "replyTo": ["support@contoso.example"], "subject": "Invoice 1001",
+            "text": "See the file.",
+            "headers": [{ "name": "x-order-id", "value": "1001" }],
+            "attachments": [{
+                "name": "invoice.txt", "contentType": "text/plain", "content": "SW52b2ljZSAxMDAx"
+            }],
+            "receivedAt": "2025-03-01T09:00:00Z", "read": false, "source": "orders"
+        })
+    );
+    assert_eq!(
+        listed,
+        [json!({
+            "id": 1, "from": SENDER, "to": [ALEX], "subject": "Invoice 1001",
+            "receivedAt": "2025-03-01T09:00:00Z", "read": false, "source": "orders"
+        })]
+    );
+}
+
+#[test]
+fn a_message_with_every_optional_field_has_the_fields_and_kinds_show_declares() {
+    let fixture = fixture();
+    fixture
+        .mailbox
+        .deliver(
+            Draft::new("orders", SENDER, "Invoice 1001", "See the file.")
+                .bcc(ALEX)
+                .reply_to("support@contoso.example")
+                .header("x-order-id", "1001")
+                .attach(Attachment::new("invoice.txt", "text/plain", "Invoice 1001")),
+        )
+        .expect("delivered");
+    let operations = fixture.mail.management();
+
+    for id in ["mail-show", "mail-read"] {
+        let operation = operations
+            .iter()
+            .find(|operation| operation.id == id)
+            .expect("the operation is declared");
+        let Output::Item(fields) = operation.output else {
+            panic!("{id} declares no item");
+        };
+        let reply = fixture.item(id, &json!({ "address": ALEX, "id": "1" }));
+        let object = reply.as_object().expect("a reply is an object");
+        for name in ["bcc", "replyTo", "headers", "attachments"] {
+            let field = fields
+                .iter()
+                .find(|field| field.name == name)
+                .unwrap_or_else(|| panic!("{id} declares '{name}'"));
+            assert!(!field.required, "{id}: '{name}' is optional");
+            assert!(
+                field.kind.accepts(&object[name]),
+                "{id}: '{name}' is declared {} but the reply has {}",
+                field.kind.name(),
+                object[name]
+            );
+        }
+        for name in object.keys() {
+            assert!(
+                fields.iter().any(|field| field.name == name),
+                "{id}: the reply has '{name}', which the operation doesn't declare"
+            );
+        }
+    }
 }
 
 #[test]
