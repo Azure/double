@@ -19,7 +19,7 @@ use azure_double_provider::resources::{Resources, Scopes, is_under};
 use azure_double_provider::response::json;
 use azure_double_provider::{
     Access, Admission, Ask, Authorizer, Bytes, Call, Decision, Dispatch, Host, Plane, Principal,
-    Provider, Reason, Refusal, Response, Route, Standard, Verdict,
+    Provider, Reason, Refusal, Response, Route, Standard, Verdict, routes,
 };
 use serde_json::{Value, json as value};
 
@@ -59,35 +59,31 @@ struct Widgets {
 
 const WIDGET: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Example/widgets/{widgetName}";
 
+routes! {
+    /// A request that [`Widgets`] answers. `Plain` declares no access.
+    enum WidgetRoute<'a> on ResourceManager {
+        #[route(PUT, WIDGET)]
+        Put { subscriptionId, resourceGroupName, widgetName } = "widget-put",
+        #[route(GET, WIDGET)]
+        Get { subscriptionId, resourceGroupName, widgetName } = "widget-get",
+        #[route(DELETE, WIDGET)]
+        Delete { subscriptionId, resourceGroupName, widgetName } = "widget-delete",
+        #[route(GET, "/subscriptions/{subscriptionId}/plain")]
+        Plain { subscriptionId } = "plain",
+    }
+}
+
 impl Provider for Widgets {
     fn routes(&self) -> Vec<Route> {
-        [
-            ("widget-put", Method::PUT, WIDGET),
-            ("widget-get", Method::GET, WIDGET),
-            ("widget-delete", Method::DELETE, WIDGET),
-            (
-                "plain",
-                Method::GET,
-                "/subscriptions/{subscriptionId}/plain",
-            ),
-        ]
-        .into_iter()
-        .map(|(id, method, path)| Route {
-            id,
-            host: Host::ResourceManager,
-            method,
-            path,
-            operation: None,
-        })
-        .collect()
+        WidgetRoute::routes()
     }
 
     fn access(&self, call: &Call<'_>) -> Option<Access> {
-        let action = match call.route {
-            "widget-put" => "Microsoft.Example/widgets/write",
-            "widget-get" => "Microsoft.Example/widgets/read",
-            "widget-delete" => "Microsoft.Example/widgets/delete",
-            _ => return None,
+        let action = match WidgetRoute::of(call)? {
+            WidgetRoute::Put { .. } => "Microsoft.Example/widgets/write",
+            WidgetRoute::Get { .. } => "Microsoft.Example/widgets/read",
+            WidgetRoute::Delete { .. } => "Microsoft.Example/widgets/delete",
+            WidgetRoute::Plain { .. } => return None,
         };
         Some(Access {
             action,
@@ -98,15 +94,22 @@ impl Provider for Widgets {
 
     fn handle(&self, call: &Call<'_>) -> Response {
         self.handled.fetch_add(1, Ordering::SeqCst);
-        let status = if call.route == "widget-put" {
-            StatusCode::CREATED
-        } else {
-            StatusCode::OK
+        let route = WidgetRoute::of(call).expect("one of the widget routes");
+        let status = match route {
+            WidgetRoute::Put { .. } => StatusCode::CREATED,
+            WidgetRoute::Get { .. } | WidgetRoute::Delete { .. } | WidgetRoute::Plain { .. } => {
+                StatusCode::OK
+            }
         };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the answer shows which route matched"
+        )]
+        let id = route.id().text();
         let mut response = json(
             status,
             &value!({
-                "route": call.route,
+                "route": id,
                 "admitted": call.admitted.as_ref().map(|principal| &principal.object_id),
                 "ifMatch": call.request.headers().get("if-match")
                     .and_then(|tag| tag.to_str().ok()),
@@ -136,14 +139,12 @@ fn unsupported_widget_version(sent: &[&str]) -> Response {
 struct Relay(Host);
 
 impl Provider for Relay {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "`routes!` takes only a host that is known when the test compiles"
+    )]
     fn routes(&self) -> Vec<Route> {
-        vec![Route {
-            id: "relay",
-            host: self.0,
-            method: Method::POST,
-            path: "/relay",
-            operation: None,
-        }]
+        vec![Route::new("relay", self.0, Method::POST, "/relay", None)]
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
@@ -209,6 +210,14 @@ impl Scopes for Closing {
 
 const GADGET: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Example/gadgets/{gadgetName}";
 
+routes! {
+    /// A request that [`Gadgets`] answers.
+    enum GadgetRoute<'a> on ResourceManager {
+        #[route(PUT, GADGET)]
+        Put { subscriptionId, resourceGroupName, gadgetName } = "gadget-put",
+    }
+}
+
 /// A resource type that only this test declares, `Microsoft.Example/gadgets`, whose `PUT` handler
 /// runs its own checks: it asks its gate whether the caller may write, and answers `201` when the
 /// gate lets the write through.
@@ -216,13 +225,7 @@ struct Gadgets;
 
 impl Provider for Gadgets {
     fn routes(&self) -> Vec<Route> {
-        vec![Route {
-            id: "gadget-put",
-            host: Host::ResourceManager,
-            method: Method::PUT,
-            path: GADGET,
-            operation: None,
-        }]
+        GadgetRoute::routes()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {

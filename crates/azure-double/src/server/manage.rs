@@ -110,7 +110,7 @@ async fn answer(
     if operation.changes_state() {
         check_content_type(&parts.headers)?;
         refuse_unversioned_if_match(operation, entry.versioned, &parts.headers)?;
-        let limit = body_limit(&*entry.provider, operation.id);
+        let limit = body_limit(entry.provider.operation_body_limit(operation.id));
         let body = read(&parts.headers, body, limit).await?;
         add_body(operation, &body, &mut input)?;
         if_match = version(&parts.headers)?;

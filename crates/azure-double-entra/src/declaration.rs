@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use azure_double_directory::DIRECTORY;
 use azure_double_provider::registry::{Built, CLOCK, Declaration, Handle};
+use azure_double_provider::routes::RouteId;
 use azure_double_provider::{
     Call, CommandGroup, Host, Manage, ManagementError, Operation, Provider, Reply, Response, Route,
     http,
@@ -60,8 +61,12 @@ impl Provider for Shared {
         self.0.handle(call)
     }
 
-    fn body_limit(&self, id: &str) -> usize {
-        self.0.body_limit(id)
+    fn body_limit(&self, route: RouteId) -> usize {
+        self.0.body_limit(route)
+    }
+
+    fn operation_body_limit(&self, operation: &str) -> usize {
+        self.0.operation_body_limit(operation)
     }
 
     fn intercept(

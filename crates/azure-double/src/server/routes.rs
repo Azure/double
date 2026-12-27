@@ -130,14 +130,12 @@ mod tests {
     struct Declares(Host, &'static str);
 
     impl Provider for Declares {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "`routes!` takes only a host and a path that are known when the test compiles"
+        )]
         fn routes(&self) -> Vec<Route> {
-            vec![Route {
-                id: "declared",
-                host: self.0,
-                method: Method::GET,
-                path: self.1,
-                operation: None,
-            }]
+            vec![Route::new("declared", self.0, Method::GET, self.1, None)]
         }
 
         fn handle(&self, _call: &Call<'_>) -> Response {

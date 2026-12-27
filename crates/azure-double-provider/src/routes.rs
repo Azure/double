@@ -1,11 +1,15 @@
 //! The [`routes!`](crate::routes!) macro, which declares a provider's routes as an enum.
 
+use std::fmt;
+
+use crate::Call;
+
 /// Declares a provider's routes on one host as an enum with a variant for each route.
 ///
 /// The macro writes the enum and three functions on it. `routes()` returns the list for
 /// [`Provider::routes`](crate::Provider::routes). `of(call)` returns the variant of the route that
 /// the server matched, or `None` for a route outside the enum. `id()` returns a variant's
-/// [`Route::id`](crate::Route::id), such as for
+/// [`RouteId`](crate::routes::RouteId), such as for
 /// [`Provider::body_limit`](crate::Provider::body_limit). Write each `match` on the enum without a
 /// `_` branch, so the provider doesn't compile while a route has no handler.
 ///
@@ -71,6 +75,14 @@
 ///     }
 /// }
 /// ```
+///
+/// A provider doesn't compile when it reads the ID of the matched route from a `Call`:
+///
+/// ```compile_fail
+/// fn is_list(call: &azure_double_provider::Call<'_>) -> bool {
+///     call.route == "item-list"
+/// }
+/// ```
 #[macro_export]
 macro_rules! routes {
     (
@@ -96,18 +108,19 @@ macro_rules! routes {
             );
         )+
 
+        #[allow(clippy::disallowed_methods, reason = "the text becomes a route only here")]
         impl $($generics)* $name $($generics)* {
             /// The routes, in the order of their declaration.
             #[must_use]
             $vis fn routes() -> Vec<$crate::Route> {
                 vec![$($(
-                    $crate::Route {
-                        id: $id,
-                        host: $crate::Host::$host,
-                        method: $crate::http::Method::$method,
-                        path: $path,
-                        operation: None$(.or(Some($operation)))?,
-                    },
+                    $crate::Route::new(
+                        $id,
+                        $crate::Host::$host,
+                        $crate::http::Method::$method,
+                        $path,
+                        None$(.or(Some($operation)))?,
+                    ),
                 )+)+]
             }
 
@@ -115,7 +128,7 @@ macro_rules! routes {
             #[must_use]
             #[deny(unreachable_patterns, reason = "each variant has its own ID")]
             $vis fn of(call: &$crate::Call<$life>) -> Option<Self> {
-                match call.route {
+                match $crate::routes::matched(call) {
                     $($id => Some(Self::$variant $({ $($field: call.param(stringify!($field))?),+ })?),)+
                     _ => None,
                 }
@@ -123,9 +136,9 @@ macro_rules! routes {
 
             /// The ID of this route.
             #[must_use]
-            $vis const fn id(&self) -> &'static str {
+            $vis const fn id(&self) -> $crate::routes::RouteId {
                 match self {
-                    $(Self::$variant { .. } => $id,)+
+                    $(Self::$variant { .. } => $crate::routes::RouteId::new($id),)+
                 }
             }
         }
@@ -150,6 +163,57 @@ macro_rules! routes {
             $vis enum $name on $host { $($routes)+ }
         }
     };
+}
+
+/// The ID of a route that [`routes!`](crate::routes!) declares.
+///
+/// Two routes with the same [`Route::id`](crate::Route::id) have equal IDs. An ID doesn't compare
+/// with text:
+///
+/// ```compile_fail
+/// azure_double_provider::routes! {
+///     enum Items on Graph {
+///         #[route(GET, "/items")]
+///         List = "item-list",
+///     }
+/// }
+/// assert!(Items::List.id() == "item-list");
+/// ```
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct RouteId(&'static str);
+
+impl RouteId {
+    /// The ID with the text `id`, which [`routes!`](crate::routes!) and the server take from a
+    /// declared route.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn new(id: &'static str) -> Self {
+        Self(id)
+    }
+
+    /// The [`Route::id`](crate::Route::id), for code that prints it, such as in an error message.
+    ///
+    /// Clippy refuses a call unless an `#[expect(clippy::disallowed_methods)]` attribute gives the
+    /// reason for it.
+    #[must_use]
+    pub const fn text(self) -> &'static str {
+        self.0
+    }
+}
+
+/// Leaves out the text, which only [`RouteId::text`] gives.
+impl fmt::Debug for RouteId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RouteId").finish_non_exhaustive()
+    }
+}
+
+/// The [`Route::id`](crate::Route::id) of the route that `call` matched, for the `of` that
+/// [`routes!`](crate::routes!) writes.
+#[doc(hidden)]
+#[must_use]
+pub fn matched(call: &Call<'_>) -> &'static str {
+    call.route
 }
 
 /// Whether each of `paths` captures `names`, in that order.

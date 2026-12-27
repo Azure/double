@@ -25,13 +25,15 @@ impl Provider for Serves {
 }
 
 fn route(id: &'static str, method: Method, path: &'static str) -> Route {
-    Route {
-        id,
-        host: Host::ResourceManager,
-        method,
-        path,
-        operation: None,
-    }
+    route_on(Host::ResourceManager, id, method, path)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "each test passes the routes that it declares as values"
+)]
+fn route_on(host: Host, id: &'static str, method: Method, path: &'static str) -> Route {
+    Route::new(id, host, method, path, None)
 }
 
 /// A service named `name` that serves `routes` on the Resource Manager host.
@@ -240,14 +242,12 @@ fn routes_that_address_no_provider_resource_stay_out_of_the_table() {
             route("collection-put", Method::PUT, COLLECTION),
             route("collection-patch", Method::PATCH, COLLECTION),
             route("collection-delete", Method::DELETE, COLLECTION),
-            Route {
-                host: Host::Graph,
-                ..route(
-                    "graph",
-                    Method::GET,
-                    "/subscriptions/{subscriptionId}/providers/Contoso.Widgets/widgets",
-                )
-            },
+            route_on(
+                Host::Graph,
+                "graph",
+                Method::GET,
+                "/subscriptions/{subscriptionId}/providers/Contoso.Widgets/widgets",
+            ),
         ],
     )])
     .expect("the routes don't overlap");

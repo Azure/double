@@ -14,6 +14,7 @@
 //! resource types.
 
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::io::{self, Write};
 use std::net::IpAddr;
 use std::process::ExitCode;
@@ -50,7 +51,10 @@ pub use resource_manager::{ADMISSION, Access, Admission, Dispatch, ResourceManag
 pub use trust::TrustError;
 
 /// The largest request body, in bytes, that a route or a management operation receives, unless its
-/// provider declares a larger one with [`Provider::body_limit`]. A larger body gets 413.
+/// provider declares a larger one. A larger body gets 413.
+///
+/// A provider declares a larger one with [`Provider::body_limit`] for a route and with
+/// [`Provider::operation_body_limit`] for a management operation.
 ///
 /// The limit only bounds the memory a request can take. It is above the request sizes that
 /// Microsoft documents for Azure Resource Manager deployments and Microsoft Graph profile photos,
@@ -82,11 +86,16 @@ pub trait Provider: Send + Sync {
         None
     }
 
-    /// The largest request body, in bytes, that the route or management operation receives whose
-    /// [`Route::id`] or [`Operation::id`] is `id`. A route and an operation with one id share the
-    /// answer. The server reads a body up to this size into memory, answers a larger one with 413,
-    /// and reads a value below [`BODY_LIMIT`] as [`BODY_LIMIT`], the default.
-    fn body_limit(&self, _id: &str) -> usize {
+    /// The largest request body, in bytes, that `route` receives. The server reads a body up to
+    /// this size into memory, answers a larger one with 413, and reads a value below
+    /// [`BODY_LIMIT`] as [`BODY_LIMIT`], the default.
+    fn body_limit(&self, _route: routes::RouteId) -> usize {
+        BODY_LIMIT
+    }
+
+    /// The largest request body, in bytes, that the management operation whose [`Operation::id`]
+    /// is `operation` receives, as [`Provider::body_limit`] declares it for a route.
+    fn operation_body_limit(&self, _operation: &str) -> usize {
         BODY_LIMIT
     }
 
@@ -157,11 +166,27 @@ pub trait Provider: Send + Sync {
 }
 
 /// One HTTP route: a method and a path template on one host.
+///
+/// A provider declares its routes with [`routes!`], so that it doesn't compile while a route has no
+/// handler. It doesn't compile when it writes a `Route` itself:
+///
+/// ```compile_fail
+/// use azure_double_provider::http::Method;
+/// use azure_double_provider::{Host, Route};
+///
+/// let list = Route {
+///     id: "item-list",
+///     host: Host::Graph,
+///     method: Method::GET,
+///     path: "/items",
+///     operation: None,
+/// };
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Route {
-    /// Names the route in [`Call::route`], so a provider knows which of its routes matched, and in
-    /// the request log. A provider that declares its routes with [`routes!`] matches an enum
-    /// instead of this text.
+    /// Names the route in the request log. The enum that [`routes!`] writes tells a provider which
+    /// of its routes matched.
     pub id: &'static str,
     /// The listener and host name that serve the route.
     pub host: Host,
@@ -182,6 +207,27 @@ pub struct Route {
     /// for a route that answers no operation of such a specification. Several routes can answer
     /// one operation, such as a path and its trailing-slash alias.
     pub operation: Option<&'static str>,
+}
+
+impl Route {
+    /// The route with these fields, for the list that [`routes!`] writes.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn new(
+        id: &'static str,
+        host: Host,
+        method: http::Method,
+        path: &'static str,
+        operation: Option<&'static str>,
+    ) -> Self {
+        Self {
+            id,
+            host,
+            method,
+            path,
+            operation,
+        }
+    }
 }
 
 /// Whether the literal template segments `first` and `second` match the same request segment. With
@@ -498,11 +544,11 @@ pub fn origin_parts(origin: &str) -> (&str, &str, u16) {
 ///
 /// A new field can be added without breaking a provider: the struct is `#[non_exhaustive]`, so a
 /// provider reads its fields and builds one, in a test, with [`Call::new`].
-#[derive(Debug)]
 #[non_exhaustive]
 pub struct Call<'a> {
-    /// The [`Route::id`] of the matched route.
-    pub route: &'static str,
+    /// The [`Route::id`] of the matched route, which a provider gets as a variant of the enum that
+    /// [`routes!`] writes.
+    route: &'static str,
     /// The segments captured by the route's `{name}` segments, in template order.
     pub params: &'a [(&'static str, String)],
     /// The request, with its body read in full.
@@ -519,6 +565,21 @@ pub struct Call<'a> {
     /// `None` for any other route. The server sets it after the checks pass, with
     /// [`Call::with_admitted`]; no header of the request can.
     pub admitted: Option<Principal>,
+}
+
+/// Shows every field but the ID of the route, which a provider gets as a variant of the enum that
+/// [`routes!`] writes.
+impl fmt::Debug for Call<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Call")
+            .field("params", &self.params)
+            .field("request", &self.request)
+            .field("origins", &self.origins)
+            .field("gate", &self.gate)
+            .field("resource_manager", &self.resource_manager)
+            .field("admitted", &self.admitted)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> Call<'a> {

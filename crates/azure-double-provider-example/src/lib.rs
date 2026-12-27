@@ -41,6 +41,7 @@ use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::StatusCode;
 use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::routes::RouteId;
 use azure_double_provider::{
     BODY_LIMIT, Bytes, Call, CommandGroup, Host, Manage, ManagementError, Operation, Provider,
     Reply, Response, Route, usage_error,
@@ -179,8 +180,16 @@ impl Provider for Example {
         }
     }
 
-    fn body_limit(&self, id: &str) -> usize {
-        if id == PortalRoute::EchoLargeBody.id() || id == manage::IMPORT {
+    fn body_limit(&self, route: RouteId) -> usize {
+        if route == PortalRoute::EchoLargeBody.id() {
+            LARGE_BODY_LIMIT
+        } else {
+            BODY_LIMIT
+        }
+    }
+
+    fn operation_body_limit(&self, operation: &str) -> usize {
+        if operation == manage::IMPORT {
             LARGE_BODY_LIMIT
         } else {
             BODY_LIMIT

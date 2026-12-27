@@ -1,6 +1,6 @@
 //! The `routes!` macro from another crate, as a provider uses it.
 
-use azure_double_provider::routes::captures;
+use azure_double_provider::routes::{captures, matched};
 use azure_double_provider::{Bytes, Call, Gate, Host, Origins, Principal, Request, Route, routes};
 use http::Method;
 
@@ -29,36 +29,35 @@ routes! {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the expected list doesn't come from the macro that the test checks"
+)]
 fn the_list_has_each_declared_method_and_path_in_order() {
-    let route = |id, method, path| Route {
-        id,
-        host: Host::ResourceManager,
-        method,
-        path,
-        operation: None,
+    let route = |id, method, path, operation| {
+        Route::new(id, Host::ResourceManager, method, path, operation)
     };
     let list = "/subscriptions/{subscriptionId}/widgets";
     let widget = "/subscriptions/{subscriptionId}/widgets/{widgetName}";
     assert_eq!(
         Widgets::routes(),
         [
-            Route {
-                operation: Some("Widgets_List"),
-                ..route("widget-list", Method::GET, list)
-            },
+            route("widget-list", Method::GET, list, Some("Widgets_List")),
             route(
                 "widget-list",
                 Method::GET,
-                "/subscriptions/{subscriptionId}/widgets/"
+                "/subscriptions/{subscriptionId}/widgets/",
+                None
             ),
-            route("widget", Method::GET, widget),
-            route("widget", Method::PUT, widget),
+            route("widget", Method::GET, widget, None),
+            route("widget", Method::PUT, widget, None),
             route(
                 "widget-count",
                 Method::POST,
-                "/widgets:count(color={color})"
+                "/widgets:count(color={color})",
+                None
             ),
-            route("widget-all", Method::GET, "/widgets"),
+            route("widget-all", Method::GET, "/widgets", None),
         ]
     );
 }
@@ -115,10 +114,31 @@ fn an_enum_whose_paths_capture_nothing_takes_no_lifetime() {
     assert_eq!(Health::routes()[0].host, Host::KeyVault);
 }
 
+/// The attribute fails the lint if Clippy allows `matched`, with which a provider could read the ID
+/// of its route as text.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test shows that Clippy refuses `matched` outside the macro"
+)]
+fn clippy_refuses_to_read_the_id_of_the_matched_route() {
+    let request = Request::new(Bytes::new());
+    let (origins, gate) = (Origins::new(Vec::new()), Gate::standard());
+    let call = Call::new("health-live", &[], &request, &origins, &gate);
+    assert_eq!(matched(&call), "health-live");
+}
+
 #[test]
 fn a_variant_gives_its_id() {
-    assert_eq!(Widgets::All.id(), "widget-all");
-    assert_eq!(Widgets::Count { color: "red" }.id(), "widget-count");
+    let red = Widgets::Count { color: "red" }.id();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test reads the text of an ID"
+    )]
+    let text = red.text();
+    assert_eq!(text, "widget-count");
+    assert_eq!(red, Widgets::Count { color: "blue" }.id());
+    assert_ne!(red, Widgets::All.id());
 }
 
 #[test]
