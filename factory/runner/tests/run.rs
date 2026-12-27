@@ -108,6 +108,10 @@ impl Scratch {
 
     /// The short minute for a scratch folder that holds the file `minute`, which a test of the
     /// time limit writes, and no setting for any other.
+    #[cfg_attr(
+        not(unix),
+        expect(clippy::unused_self, reason = "only Unix reads the folder")
+    )]
     fn minute(&self) -> Option<(&'static str, &'static str)> {
         #[cfg(unix)]
         if self.root.join("minute").exists() {

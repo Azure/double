@@ -207,6 +207,10 @@ fn share(private: &Path, directory: &Path) -> io::Result<()> {
 /// On Windows the caller chooses an output parent with private ACLs and a Podman share that the
 /// containers' non-root users can write to.
 #[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "it matches the Unix version, which can fail"
+)]
 fn share(_private: &Path, _directory: &Path) -> io::Result<()> {
     Ok(())
 }

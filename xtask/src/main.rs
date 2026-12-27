@@ -19,7 +19,7 @@ mod crate_table;
 mod deny;
 mod dev_container;
 mod engine;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "../tests/support/executable.rs"]
 mod executable;
 mod factory_windows;
