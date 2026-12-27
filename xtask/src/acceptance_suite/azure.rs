@@ -13,6 +13,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
+use std::iter;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -23,6 +24,7 @@ use crate::version;
 
 mod directory;
 mod entra;
+mod group_application;
 mod machine;
 mod vault;
 
@@ -35,7 +37,8 @@ const CLI_OPT_OUTS: [(&str, &str); 2] = [
 const REGION: &str = "eastus";
 /// How many seconds the test program may run, so a program that hangs doesn't keep the resource
 /// group. It waits up to 5 minutes for a storage account or a Service Bus namespace or 10 minutes
-/// for a vault or directory, and up to 2 minutes for each deadline.
+/// for a vault, a directory, or a role, up to 5.5 minutes for a signature that expired, and up to
+/// 2 minutes for each other deadline.
 const TIME_LIMIT: &str = "1800";
 
 /// The tag that marks everything a run creates with that run. Azure reserves tag names that start
@@ -168,6 +171,8 @@ pub(super) enum Fixture {
     Machine,
     /// A Service Bus namespace that exists, with its connection string.
     ServiceBus,
+    /// An application that can create Event Hubs namespaces in the resource group.
+    EventHubs,
 }
 
 impl Fixture {
@@ -184,6 +189,7 @@ impl Fixture {
                 "Microsoft.Network",
             ],
             Self::ServiceBus => &["Microsoft.ServiceBus"],
+            Self::EventHubs => &["Microsoft.EventHub"],
         }
     }
 }
@@ -204,9 +210,10 @@ struct Names {
 }
 
 impl Names {
-    /// Storage account, key vault, and Service Bus namespace names are unique across Azure. An
-    /// account's name has 3 to 24 lowercase letters and digits. A vault's name can also be that, and
-    /// so can a namespace's name when it starts with a letter and has at least 6 characters.
+    /// The names of storage accounts, key vaults, and Service Bus and Event Hubs namespaces are
+    /// unique across Azure. An account's name has 3 to 24 lowercase letters and digits. A vault's
+    /// name can also be that, and so can a namespace's name when it starts with a letter and has at
+    /// least 6 characters.
     fn new(random: u64, run: u64, password: u64) -> Self {
         Self {
             group: format!("azure-double-acceptance-{random:016x}"),
@@ -235,6 +242,19 @@ impl Results {
             joined
         })
     }
+
+    /// The joined results without the run's private values, as the report and the output show them.
+    fn publish(
+        all: impl IntoIterator<Item = Self>,
+        names: &Names,
+        settings: &[Setting],
+    ) -> Option<Self> {
+        let mut results = Self::join(all)?;
+        for case in &mut results.cases {
+            case.hide(names, settings);
+        }
+        Some(results)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -244,6 +264,23 @@ struct Case {
     detail: String,
     tests: Vec<String>,
     responses: Vec<String>,
+}
+
+impl Case {
+    /// Replaces the names of what the run created and the settings of its programs, which hold the
+    /// subscription, the tenant, and secrets. A failure's detail can quote an address that has them.
+    fn hide(&mut self, names: &Names, settings: &[Setting]) {
+        let names = [("group", &names.group), ("name", &names.account)];
+        let settings = settings.iter().map(|(name, value)| (*name, value));
+        for (name, value) in names.into_iter().chain(settings) {
+            if value == REGION {
+                continue;
+            }
+            for text in iter::once(&mut self.detail).chain(&mut self.responses) {
+                *text = text.replace(value.as_str(), &format!("<{name}>"));
+            }
+        }
+    }
 }
 
 /// What a run leaves behind. It holds no subscription, tenant, account, vault, namespace, key, or
@@ -306,7 +343,8 @@ pub(super) fn run(
                 test(folder, image, *program, settings)?
             });
         }
-        let results = Results::join(all).ok_or("the suite has no program for Azure")?;
+        let results =
+            Results::publish(all, &names, settings).ok_or("the suite has no program for Azure")?;
         let text = serde_json::to_string_pretty(&Report {
             suite: suite.name,
             commit: &commit,
@@ -658,6 +696,15 @@ fn announce(out: &mut impl Write, names: &Names, fixture: Fixture) -> io::Result
     if fixture == Fixture::Vault {
         writeln!(out, "{}", vault_announcement(names))?;
     }
+    if fixture == Fixture::EventHubs {
+        writeln!(
+            out,
+            "The run also creates the application {group} in the subscription's Microsoft Entra \
+             tenant, tagged {tag}. If you stop the run, follow {CLEANUP}. Delete the application's \
+             app registration and service principal permanently, only after you check that each \
+             has exactly this tag."
+        )?;
+    }
     if fixture == Fixture::Machine {
         writeln!(
             out,
@@ -720,6 +767,10 @@ fn create(
         Fixture::ServiceBus => {
             let connection = create_namespace(az, names)?;
             Ok(vec![("SERVICE_BUS_AZURE_CONNECTION", connection)])
+        }
+        Fixture::EventHubs => {
+            let role = "Azure Event Hubs Data Owner";
+            group_application::create(az, names, &mut made.objects, role)
         }
     }
 }

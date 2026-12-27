@@ -511,7 +511,7 @@
         "id": "recreated-event-hub-is-empty",
         "kind": "state-transition",
         "initial_state": "The test created an event hub with four partitions and sent three events, event-0 to event-2, in one batch to {partitionId}. An EventHubProducerClient has a sender link open to {partitionId}.",
-        "action": "The test deletes the event hub with EventHubs_Delete, sends an event with the open producer, creates an event hub with the same name again, and sends another event with the same producer, again each second for up to 30 tries while the send throws ResourceNotFound. EventHubConsumerClient then reads {partitionId} from its start.",
+        "action": "The test deletes the event hub with EventHubs_Delete, sends an event with the open producer, again up to four times in Azure while the send throws OperationCanceledException, creates an event hub with the same name again, and sends another event with the same producer, again each second for up to 30 tries while the send throws ResourceNotFound. EventHubConsumerClient then reads {partitionId} from its start.",
         "expected_result": "The send after the delete throws EventHubsException with Reason ResourceNotFound. The new event hub has only the event sent after it was created.",
         "source": {
           "location": "https://learn.microsoft.com/azure/event-hubs/exceptions-dotnet",
@@ -519,7 +519,7 @@
           "retrieved_on": "2026-12-26",
           "content": "Resource Not Found: The Event Hubs service couldn't find a resource such as an event hub, consumer group, or partition. It may have been deleted or that there's an issue with the Event Hubs service itself."
         },
-        "comparison_rules": "Compare the exception type and its Reason, and the bodies read. The time from the create to the first send that completes is not compared.",
+        "comparison_rules": "Compare the exception type and its Reason, and the bodies read. The time from the create to the first send that completes is not compared, and neither is a send to Azure that the client cancels while Azure closes the link.",
         "api_version": "omitted",
         "conditions": "Default ambient conditions; no injected faults. No key is written into the test or the scenario.",
         "client": {

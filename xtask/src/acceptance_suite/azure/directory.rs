@@ -84,7 +84,7 @@ pub(super) fn prepare(
     names: &Names,
     made: &mut entra::Made,
 ) -> Result<Vec<Setting>, Box<dyn Error>> {
-    let tenant = entra::tenant(az, made)?;
+    let (_, tenant) = entra::subscription_and_tenant(az, made)?;
     let domain = az(&[
         "rest",
         "--method",

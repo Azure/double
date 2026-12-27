@@ -140,7 +140,14 @@ const SUITES: &[Suite] = &[
             from_product: true,
         }],
         input: None,
-        azure: None,
+        azure: Some(azure::Client {
+            programs: &[azure::Program::Dotnet {
+                folder: ".",
+                assembly: "EventHubsAcceptance.dll",
+            }],
+            fixture: azure::Fixture::EventHubs,
+            skips: None,
+        }),
     },
     Suite {
         name: "key-vault",

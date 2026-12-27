@@ -1,5 +1,9 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -65,15 +69,33 @@ var tests = new Dictionary<string, Func<Task>>
 };
 if (args is ["--results", var results])
 {
+    DateTimeOffset? started = null;
+    // An exception from Azure can hold the IDs of the subscription and the tenant, so only its kind is printed.
+    if (AzureTarget.Current != null && await Failure(async () => started = await Fixture.WaitForAzure()) is { } unready)
+    {
+        Console.Error.WriteLine($"Azure isn't ready for the cases: {unready}");
+        return 1;
+    }
     var cases = new List<object>();
     foreach (var test in tests)
     {
+        Calls.Seen.Clear();
         // A failed cleanup fails its case too, and the results file still gets every case.
         var failure = await Failure(test.Value);
+        var responses = Calls.Seen.ToArray();
         if (await Failure(Fixture.DeleteEventHubs) is { } cleanup) failure = $"{failure} The cleanup failed: {cleanup}".TrimStart();
-        cases.Add(Result(test.Key, failure == null ? "passed" : "failed", failure ?? "The released clients matched the expected result."));
+        cases.Add(Result(test.Key, failure == null ? "passed" : "failed", failure ?? "The released clients matched the expected result.", responses));
     }
-    File.WriteAllText(results, JsonSerializer.Serialize(new { cases }));
+    object report = started == null
+        ? new { cases }
+        : new
+        {
+            started,
+            versions = new[] { "Azure.Identity", "Azure.ResourceManager", "Azure.ResourceManager.EventHubs", "Azure.Messaging.EventHubs" }
+                .ToDictionary(name => name, Version),
+            cases,
+        };
+    File.WriteAllText(results, JsonSerializer.Serialize(report));
     return 0;
 }
 // An unhandled exception leaves the process running in the driver image, so a failing test reports
@@ -90,8 +112,13 @@ catch (Exception error)
 return 0;
 
 static string TestName(string id) => "test_" + id.Replace('-', '_');
-static object Result(string id, string outcome, string detail) =>
-    new { id, outcome, detail, tests = new[] { $"tests/acceptance/event-hubs/Program.cs::{TestName(id)}" } };
+static object Result(string id, string outcome, string detail, string[] responses)
+{
+    var tests = new[] { $"tests/acceptance/event-hubs/Program.cs::{TestName(id)}" };
+    return AzureTarget.Current == null
+        ? new { id, outcome, detail, tests }
+        : new { id, outcome, detail, tests, responses };
+}
 
 // Runs the action, and returns what went wrong or null.
 static async Task<string?> Failure(Func<Task> action)
@@ -131,7 +158,7 @@ static void Check(bool condition, string failure)
 static async Task test_namespace_create_and_get()
 {
     var group = await Fixture.Group();
-    var name = Fixture.Unique("ehcreate");
+    var name = Fixture.CreatedNamespaceName;
     Recorder.Seen.Clear();
     var data = new EventHubsNamespaceData(Fixture.Location) { Sku = new EventHubsSku(EventHubsSkuName.Standard) };
     var created = (await group.GetEventHubsNamespaces().CreateOrUpdateAsync(WaitUntil.Completed, name, data)).Value;
@@ -146,7 +173,7 @@ static async Task test_namespace_create_and_get()
         read.Data.ProvisioningState == "Succeeded", $"Namespaces_Get read {read.Id} in state {read.Data.ProvisioningState}.");
     Check(Recorder.Seen.LastOrDefault(seen => seen.Method == "GET" && seen.Path.EndsWith($"/namespaces/{name}"))?.Status == 200,
         "Namespaces_Get didn't answer 200.");
-    Check(new Uri(read.Data.ServiceBusEndpoint).Host == $"{name}.event-hubs.azure-double.localhost",
+    Check(new Uri(read.Data.ServiceBusEndpoint).Host == name + Fixture.HostSuffix,
         $"The serviceBusEndpoint is {read.Data.ServiceBusEndpoint}.");
 }
 
@@ -331,7 +358,7 @@ static async Task test_read_from_latest_position()
     var empties = 0;
     using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(60));
     await foreach (var item in consumer.ReadEventsFromPartitionAsync(partition, EventPosition.Latest,
-        new ReadEventOptions { MaximumWaitTime = TimeSpan.FromSeconds(1) }, cancel.Token))
+        new ReadEventOptions { MaximumWaitTime = Fixture.Wait }, cancel.Token))
     {
         if (item.Data == null)
         {
@@ -467,7 +494,7 @@ static async Task test_wrong_key_refused()
     var connection = await Fixture.ConnectionString();
     var key = EventHubsConnectionStringProperties.Parse(connection).SharedAccessKey;
     var wrong = connection.Replace(key, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
-    await using (var producer = new EventHubProducerClient(wrong, hub, Fixture.ProducerOptions(connection)))
+    await using (var producer = new RecordedProducer(wrong, hub, Fixture.ProducerOptions(connection)))
     {
         try
         {
@@ -555,7 +582,19 @@ static async Task test_recreated_event_hub_is_empty()
     var toPartition = new SendEventOptions { PartitionId = partition };
     await producer.SendAsync(new[] { new EventData("before") }, toPartition);
     await (await space.GetEventHubAsync(hub)).Value.DeleteAsync(WaitUntil.Completed);
-    await ExpectNotFound(() => producer.SendAsync(new[] { new EventData("between") }, toPartition));
+    // Azure closes the open link when it deletes the event hub, and the client can throw a send at that moment as canceled.
+    var canceled = AzureTarget.Current == null ? 0 : 4;
+    for (var tries = 0; ; tries++)
+    {
+        try
+        {
+            await ExpectNotFound(() => producer.SendAsync(new[] { new EventData("between") }, toPartition));
+            break;
+        }
+        catch (OperationCanceledException) when (tries < canceled)
+        {
+        }
+    }
     await space.GetEventHubs().CreateOrUpdateAsync(WaitUntil.Completed, hub, new EventHubData { PartitionCount = 4 });
     // The links of a new event hub can take a few seconds to open in Azure.
     for (var tries = 1; ; tries++)
@@ -592,9 +631,13 @@ static async Task ExpectDisconnected(Func<Task> action, string which)
 static async Task<IAsyncEnumerator<PartitionEvent>> OpenReader(EventHubConsumerClient consumer, string partition, long? level,
     CancellationToken cancel)
 {
-    var options = new ReadEventOptions { OwnerLevel = level, MaximumWaitTime = TimeSpan.FromSeconds(1) };
+    var options = new ReadEventOptions { OwnerLevel = level, MaximumWaitTime = Fixture.Wait };
     var reader = consumer.ReadEventsFromPartitionAsync(partition, EventPosition.Earliest, options, cancel).GetAsyncEnumerator(cancel);
-    Check(await reader.MoveNextAsync() && reader.Current.Data?.EventBody.ToString() == "event-0",
+    // In Azure, the first waits can end before the event arrives.
+    var more = AzureTarget.Current == null ? 0 : 5;
+    var moved = await reader.MoveNextAsync();
+    for (var wait = 0; wait < more && moved && reader.Current.Data == null; wait++) moved = await reader.MoveNextAsync();
+    Check(moved && reader.Current.Data?.EventBody.ToString() == "event-0",
         $"The reader with owner level {level} didn't get the first event.");
     return reader;
 }
@@ -622,7 +665,7 @@ static async Task SendTo(string hub, string partition, string body)
 static async Task Expect(IAsyncEnumerator<PartitionEvent> reader, params string[] bodies)
 {
     var got = new List<string>();
-    // A read that waits a second for nothing yields no event.
+    // A read that waits for nothing yields no event.
     for (var read = 0; read < 20 && got.Count < bodies.Length; read++)
         if (await reader.MoveNextAsync() && reader.Current.Data is { } item) got.Add(item.EventBody.ToString());
     Check(got.SequenceEqual(bodies), $"The reader that keeps the partition got {string.Join(", ", got)} after the new event.");
@@ -744,6 +787,10 @@ static async Task test_expired_signature_refused()
     await using (var consumer = await Fixture.SignedConsumer(hub, signature))
         await ExpectUnauthorized(() => Fixture.First(consumer, "0"), "read with an expired signature");
     Check((await Fixture.Read(hub, "0", EventPosition.Earliest, 2)).Count == 0, "A refused event was stored.");
+    // The report tells a refused read from one that found no events.
+    var reads = Calls.Seen.Where(call => call.StartsWith("read ")).ToList();
+    Check(reads.SequenceEqual(new[] { "read failed with UnauthorizedAccessException after 0 events", "read returned 0 events" }),
+        $"The recorded reads are {string.Join(", ", reads)}.");
 }
 
 static async Task test_signature_expires_on_open_links()
@@ -751,15 +798,14 @@ static async Task test_signature_expires_on_open_links()
     var hub = await Fixture.EventHub(1);
     var expires = DateTimeOffset.UtcNow.AddSeconds(15);
     var signature = await Fixture.Signature(hub, expires);
-    using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+    using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(60) + Fixture.AfterExpiry);
     await using var producer = await Fixture.SignedProducer(hub, signature);
     await using var consumer = await Fixture.SignedConsumer(hub, signature);
     await producer.SendAsync(new[] { new EventData("event-0") });
     var reader = await OpenReader(consumer, "0", null, cancel.Token);
     Check(DateTimeOffset.UtcNow < expires, "The signature expired before the links opened.");
-    // The service reads whole seconds. Azure accepts an expired signature for about five minutes more,
-    // and keeps the open links for longer than that, so the case opens new ones.
-    await Task.Delay(expires - DateTimeOffset.UtcNow + TimeSpan.FromSeconds(3));
+    // The service reads whole seconds. Azure keeps the open links for some minutes more, so the case opens new ones.
+    await Task.Delay(expires - DateTimeOffset.UtcNow + Fixture.AfterExpiry);
     await using (var late = await Fixture.SignedProducer(hub, signature))
         await ExpectUnauthorized(() => late.SendAsync(new[] { new EventData("refused") }), "send after the signature expired");
     await using (var late = await Fixture.SignedConsumer(hub, signature))
@@ -851,18 +897,35 @@ static async Task test_event_too_large_refused()
     Check(stored.Count == 1 && stored[0].EventBody.ToMemory().Length == 1_000_000, $"{stored.Count} events were stored.");
 }
 
+// The Azure resource group that an Azure run tests in, and an application that can use Event Hubs in it.
+sealed record AzureTarget(string Subscription, string Group, string Region, string Namespace, string Tenant, string Client, string Secret)
+{
+    // Null in a run against Azure Double.
+    public static readonly AzureTarget? Current = Setting("SUBSCRIPTION") is not { } subscription ? null
+        : new(subscription, Setting("GROUP")!, Setting("REGION")!, Setting("NAMESPACE")!, Setting("TENANT")!, Setting("CLIENT")!, Setting("SECRET")!);
+
+    static string? Setting(string name) => Environment.GetEnvironmentVariable("ACCEPTANCE_AZURE_" + name);
+}
+
 sealed record SyntheticTenant(string Id, string Application, string Secret, string Subscription);
 
 // The test's tenant and resource group, and a namespace with its connection string for each tier, created once.
 static class Fixture
 {
-    public static readonly AzureLocation Location = AzureLocation.WestUS;
+    public static readonly AzureLocation Location = AzureTarget.Current is { } azure ? new(azure.Region) : AzureLocation.WestUS;
+    public static readonly string HostSuffix = AzureTarget.Current == null ? ".event-hubs.azure-double.localhost" : ".servicebus.windows.net";
+    // How long a read waits for the next event. Azure takes longer to open a link.
+    public static readonly TimeSpan Wait = TimeSpan.FromSeconds(AzureTarget.Current == null ? 2 : 5);
+    // How long after its expiry a signature is still accepted, at most. Azure accepts one for about five minutes.
+    public static readonly TimeSpan AfterExpiry = TimeSpan.FromSeconds(AzureTarget.Current == null ? 3 : 330);
     static readonly string Portal = Environment.GetEnvironmentVariable("EVENT_HUBS_PORTAL") ?? "http://127.0.0.1:7400/";
     static readonly string Arm = Environment.GetEnvironmentVariable("EVENT_HUBS_RESOURCE_MANAGER") ?? "https://localhost:7401/";
     static readonly string Authority = Environment.GetEnvironmentVariable("EVENT_HUBS_AUTHORITY") ?? "https://localhost:7402/";
     // The suite's name server knows the host names of these namespaces.
-    const string NamespaceName = "ehacceptance";
-    const string BasicNamespaceName = "ehacceptancebasic";
+    static readonly string NamespaceName = AzureTarget.Current?.Namespace ?? "ehacceptance";
+    static readonly string BasicNamespaceName = NamespaceName + "basic";
+    // In Azure, this name starts with the run's own name, which the report leaves out.
+    public static readonly string CreatedNamespaceName = NamespaceName + "create";
     const string ResourceManagerApplication = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
     public static string Unique(string prefix) => prefix + Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
     static Task<SyntheticTenant>? tenant;
@@ -918,8 +981,51 @@ static class Fixture
 
     public static Task<ResourceGroupResource> Group() => group ??= CreateGroup();
 
+    static ArmClient AzureClient(AzureTarget azure)
+    {
+        var options = new ArmClientOptions();
+        options.AddPolicy(new Recorder(), HttpPipelinePosition.PerRetry);
+        return new ArmClient(new ClientSecretCredential(azure.Tenant, azure.Client, azure.Secret), azure.Subscription, options);
+    }
+
+    static ResourceGroupResource AzureGroup(AzureTarget azure, string name) =>
+        AzureClient(azure).GetResourceGroupResource(ResourceGroupResource.CreateResourceIdentifier(azure.Subscription, name));
+
+    // Azure takes a while to apply the application's role. Checks that the role ends at the resource group, and returns
+    // Azure's time of the first answer.
+    public static async Task<DateTimeOffset> WaitForAzure()
+    {
+        var azure = AzureTarget.Current!;
+        var waited = Stopwatch.StartNew();
+        Response answer;
+        while (true)
+        {
+            try
+            {
+                answer = (await AzureGroup(azure, azure.Group).GetEventHubsNamespaces().ExistsAsync(NamespaceName)).GetRawResponse();
+                break;
+            }
+            catch (Exception error) when (error is RequestFailedException { Status: 401 or 403 } or AuthenticationFailedException &&
+                waited.Elapsed < TimeSpan.FromMinutes(10))
+            {
+                Console.Error.WriteLine($"Waiting for the application's role: {error.GetType().Name}");
+                await Task.Delay(TimeSpan.FromSeconds(10));
+            }
+        }
+        try
+        {
+            await AzureGroup(azure, azure.Group + "-other").GetEventHubsNamespaces().ExistsAsync(NamespaceName);
+            throw new ScenarioFailure("The application can read outside the run's resource group.");
+        }
+        catch (RequestFailedException error) when (error.Status == 403)
+        {
+        }
+        return answer.Headers.Date ?? throw new ScenarioFailure("Azure's response has no Date header.");
+    }
+
     static async Task<ResourceGroupResource> CreateGroup()
     {
+        if (AzureTarget.Current is { } azure) return AzureGroup(azure, azure.Group);
         var created = await Tenant();
         var credential = new ClientSecretCredential(created.Id, created.Application, created.Secret,
             new ClientSecretCredentialOptions { AuthorityHost = new Uri(Authority), DisableInstanceDiscovery = true });
@@ -948,7 +1054,30 @@ static class Fixture
     static async Task<string> ReadConnectionString(bool basic)
     {
         var rule = (await (await Namespace(basic)).GetEventHubsNamespaceAuthorizationRuleAsync("RootManageSharedAccessKey")).Value;
-        return (await rule.GetKeysAsync()).Value.PrimaryConnectionString;
+        var connection = (await rule.GetKeysAsync()).Value.PrimaryConnectionString;
+        if (AzureTarget.Current != null) await WaitForHost(EventHubsConnectionStringProperties.Parse(connection).FullyQualifiedNamespace);
+        return connection;
+    }
+
+    // Waits until a new namespace's host takes connections. Its name can take a while to resolve, and the clients don't retry.
+    static async Task WaitForHost(string host)
+    {
+        var waited = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                using var client = new TcpClient();
+                using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await client.ConnectAsync(host, 5671, cancel.Token);
+                return;
+            }
+            catch (Exception error) when (error is SocketException or OperationCanceledException && waited.Elapsed < TimeSpan.FromMinutes(5))
+            {
+                Console.Error.WriteLine($"Waiting for the namespace's host: {error.GetType().Name}");
+                await Task.Delay(TimeSpan.FromSeconds(5));
+            }
+        }
     }
 
     // The most that the Basic tier allows, which is less than the retention of an event hub whose request names none.
@@ -990,23 +1119,27 @@ static class Fixture
     public static async Task<EventHubProducerClient> SignedProducer(string hub, AzureSasCredential signature)
     {
         var connection = await ConnectionString();
-        return new EventHubProducerClient(EventHubsConnectionStringProperties.Parse(connection).FullyQualifiedNamespace, hub, signature,
+        return new RecordedProducer(EventHubsConnectionStringProperties.Parse(connection).FullyQualifiedNamespace, hub, signature,
             ProducerOptions(connection));
     }
 
     public static async Task<EventHubConsumerClient> SignedConsumer(string hub, AzureSasCredential signature)
     {
         var connection = await ConnectionString();
-        return new EventHubConsumerClient(EventHubConsumerClient.DefaultConsumerGroupName,
+        return new RecordedConsumer(EventHubConsumerClient.DefaultConsumerGroupName,
             EventHubsConnectionStringProperties.Parse(connection).FullyQualifiedNamespace, hub, signature,
             new EventHubConsumerClientOptions { ConnectionOptions = ConnectionOptions(connection), RetryOptions = Retry() });
     }
 
-    // The double's AMQP 1.0 listener for the namespace that `connection` names.
-    static EventHubConnectionOptions ConnectionOptions(string connection) => new()
+    // Connects to the double's AMQP 1.0 listener for the namespace that `connection` names. An Azure run uses the client's
+    // own address.
+    static EventHubConnectionOptions ConnectionOptions(string connection)
     {
-        CustomEndpointAddress = new Uri($"amqps://{EventHubsConnectionStringProperties.Parse(connection).FullyQualifiedNamespace}:5671"),
-    };
+        var options = new EventHubConnectionOptions();
+        if (AzureTarget.Current == null)
+            options.CustomEndpointAddress = new Uri($"amqps://{EventHubsConnectionStringProperties.Parse(connection).FullyQualifiedNamespace}:5671");
+        return options;
+    }
 
     static EventHubsRetryOptions Retry() => new() { MaximumRetries = 0, TryTimeout = TimeSpan.FromSeconds(30) };
 
@@ -1016,28 +1149,34 @@ static class Fixture
     public static async Task<EventHubProducerClient> Producer(string hub, bool basic = false)
     {
         var connection = await ConnectionString(basic);
-        return new EventHubProducerClient(connection, hub, ProducerOptions(connection));
+        return new RecordedProducer(connection, hub, ProducerOptions(connection));
     }
 
     public static async Task<EventHubConsumerClient> Consumer(string hub, string group = EventHubConsumerClient.DefaultConsumerGroupName,
         bool basic = false)
     {
         var connection = await ConnectionString(basic);
-        return new EventHubConsumerClient(group, connection, hub,
+        return new RecordedConsumer(group, connection, hub,
             new EventHubConsumerClientOptions { ConnectionOptions = ConnectionOptions(connection), RetryOptions = Retry() });
     }
 
-    // Reads the partition from `position` until it has `most` events or a wait of 2 seconds passes with none.
+    // Reads the partition from `position` until it has `most` events or `Wait` passes with none. In Azure, the first waits
+    // can end before an event arrives, so an empty partition takes several.
     public static async Task<List<EventData>> Read(string hub, string partition, EventPosition position, int most,
         string group = EventHubConsumerClient.DefaultConsumerGroupName, bool basic = false)
     {
         await using var consumer = await Consumer(hub, group, basic);
         var read = new List<EventData>();
+        var more = AzureTarget.Current == null ? 0 : 5;
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         await foreach (var item in consumer.ReadEventsFromPartitionAsync(partition, position,
-            new ReadEventOptions { MaximumWaitTime = TimeSpan.FromSeconds(2) }, cancel.Token))
+            new ReadEventOptions { MaximumWaitTime = Wait }, cancel.Token))
         {
-            if (item.Data == null) break;
+            if (item.Data == null)
+            {
+                if (read.Count > 0 || more-- == 0) break;
+                continue;
+            }
             read.Add(item.Data);
             if (read.Count >= most) break;
         }
@@ -1049,7 +1188,7 @@ static class Fixture
     {
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         await foreach (var _ in consumer.ReadEventsFromPartitionAsync(partition, EventPosition.Earliest,
-            new ReadEventOptions { MaximumWaitTime = TimeSpan.FromSeconds(2) }, cancel.Token))
+            new ReadEventOptions { MaximumWaitTime = Wait }, cancel.Token))
             break;
     }
 }
@@ -1059,8 +1198,105 @@ sealed class Recorder : HttpPipelineSynchronousPolicy
 {
     public static readonly List<Seen> Seen = new();
 
-    public override void OnReceivedResponse(HttpMessage message) =>
-        Seen.Add(new Seen(message.Request.Method.ToString(), message.Request.Uri.Path, message.Response.Status));
+    public override void OnReceivedResponse(HttpMessage message)
+    {
+        var (method, path, status) = (message.Request.Method.ToString(), message.Request.Uri.Path, message.Response.Status);
+        Seen.Add(new Seen(method, path, status));
+        // The report holds no resource name, so it gets only the kinds of the resources in the path.
+        var kinds = path.Split('/', StringSplitOptions.RemoveEmptyEntries).SkipWhile(part => part != "Microsoft.EventHub").Skip(1)
+            .Where((_, index) => index % 2 == 0);
+        Calls.Seen.Enqueue($"{method} {string.Join("/", kinds)} answered {status}");
+    }
+}
+
+// Records how each call of the running case ended, and changes nothing.
+static class Calls
+{
+    public static readonly ConcurrentQueue<string> Seen = new();
+
+    public static async Task<T> Record<T>(string call, Func<Task<T>> action)
+    {
+        try
+        {
+            var result = await action();
+            Seen.Enqueue($"{call} succeeded");
+            return result;
+        }
+        catch (Exception error)
+        {
+            Refused(call, error);
+            throw;
+        }
+    }
+
+    public static void Refused(string call, Exception error, string after = "") =>
+        Seen.Enqueue($"{call} failed with {error.GetType().Name}" + (error is EventHubsException { Reason: var reason } ? $" {reason}" : "")
+            + after);
+}
+
+sealed class RecordedProducer : EventHubProducerClient
+{
+    public RecordedProducer(string connection, string hub, EventHubProducerClientOptions options) : base(connection, hub, options) { }
+
+    public RecordedProducer(string host, string hub, AzureSasCredential signature, EventHubProducerClientOptions options)
+        : base(host, hub, signature, options) { }
+
+    static async Task<bool> Done(Task task)
+    {
+        await task;
+        return true;
+    }
+
+    public override Task SendAsync(IEnumerable<EventData> events, SendEventOptions options, CancellationToken cancel = default) =>
+        Calls.Record("send", () => Done(base.SendAsync(events, options, cancel)));
+
+    public override Task SendAsync(EventDataBatch batch, CancellationToken cancel = default) =>
+        Calls.Record("send", () => Done(base.SendAsync(batch, cancel)));
+
+    public override Task<EventHubProperties> GetEventHubPropertiesAsync(CancellationToken cancel = default) =>
+        Calls.Record("event hub properties", () => base.GetEventHubPropertiesAsync(cancel));
+
+    public override Task<PartitionProperties> GetPartitionPropertiesAsync(string partition, CancellationToken cancel = default) =>
+        Calls.Record("partition properties", () => base.GetPartitionPropertiesAsync(partition, cancel));
+}
+
+sealed class RecordedConsumer : EventHubConsumerClient
+{
+    public RecordedConsumer(string group, string connection, string hub, EventHubConsumerClientOptions options)
+        : base(group, connection, hub, options) { }
+
+    public RecordedConsumer(string group, string host, string hub, AzureSasCredential signature, EventHubConsumerClientOptions options)
+        : base(group, host, hub, signature, options) { }
+
+    public override async IAsyncEnumerable<PartitionEvent> ReadEventsFromPartitionAsync(string partition, EventPosition position,
+        ReadEventOptions options, [EnumeratorCancellation] CancellationToken cancel = default)
+    {
+        var events = 0;
+        var failed = false;
+        await using var reader = base.ReadEventsFromPartitionAsync(partition, position, options, cancel).GetAsyncEnumerator(cancel);
+        try
+        {
+            while (true)
+            {
+                try
+                {
+                    if (!await reader.MoveNextAsync()) break;
+                }
+                catch (Exception error)
+                {
+                    failed = true;
+                    Calls.Refused("read", error, $" after {events} events");
+                    throw;
+                }
+                if (reader.Current.Data != null) events++;
+                yield return reader.Current;
+            }
+        }
+        finally
+        {
+            if (!failed) Calls.Seen.Enqueue($"read returned {events} events");
+        }
+    }
 }
 
 sealed record Seen(string Method, string Path, int Status);
