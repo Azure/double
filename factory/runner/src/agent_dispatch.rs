@@ -545,11 +545,18 @@ fn readable(order: &Value, prompt: Option<&Path>, result: &Path) -> BTreeSet<Pat
 }
 
 /// The directories the agent reads beyond the working directory: each input directory, or the
-/// directory holding each input file.
+/// directory holding each input file, and the same for each artifact a repair task names. The
+/// prompt gives a repair task's artifacts by path, and the output a failed check rejected holds
+/// detail the check's quoted findings leave out, such as the repairs an evaluation wrote.
 fn reachable(order: &Value) -> BTreeSet<PathBuf> {
     let inputs = order["inputs"].as_object().into_iter().flatten();
-    let inputs = inputs.filter_map(|(_, path)| path.as_str()).map(Path::new);
+    let inputs = inputs.map(|(_, path)| path);
+    let repairs = order["repairs"].as_array().into_iter().flatten();
+    let artifacts = repairs.flat_map(|repair| repair["artifacts"].as_array().into_iter().flatten());
     let mut dirs: BTreeSet<PathBuf> = inputs
+        .chain(artifacts)
+        .filter_map(Value::as_str)
+        .map(Path::new)
         .filter_map(|path| {
             if path.is_dir() {
                 Some(path)

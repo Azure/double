@@ -150,6 +150,53 @@ pub(crate) fn a_unit_is_ten_ai_credits_by_default() {
     assert_eq!(scratch.status("per-unit")["budget"], budget);
 }
 
+/// A repair task names the output its failed check rejected, and the prompt gives that file's
+/// path. The check quotes only its findings, so what the rejected output says beyond them, such
+/// as the repairs an evaluation wrote, reaches the agent only when it can read the file. The
+/// agent gets the directory of each artifact a repair task names. It doesn't get the directory
+/// of a step that no input or repair task names.
+pub(crate) fn repair_artifacts_are_readable() {
+    let scratch = Scratch::new("artifacts");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    let steps = scratch.state.join("runs").join("solo").join("steps");
+    let (rejected, unrelated) = (steps.join("check"), steps.join("publish"));
+    for dir in [&rejected, &unrelated] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let evaluation = rejected.join("1");
+    fs::write(
+        &evaluation,
+        r#"{"repairs":[{"defect":"The list is unsorted."}]}"#,
+    )
+    .unwrap();
+    scratch.answer(&json!({ "output": PLAN, "nano": 1_000_000_000_u64 }));
+    let mut order = scratch.order(Some(&prompt));
+    order["repairs"] = json!([{
+        "step": "check",
+        "attempt": 1,
+        "expected": "every scenario passes",
+        "actual": "check: scenario-failed: list-sorted: failed",
+        "artifacts": [evaluation],
+        "role": "Sage",
+    }]);
+    let out = scratch.dispatch(&order, &options());
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let calls = scratch.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let added = values(&calls[0], "--add-dir");
+    assert!(
+        added.iter().any(|path| same(Path::new(path), &rejected)),
+        "{} isn't in {added:?}",
+        rejected.display()
+    );
+    assert!(
+        !added.iter().any(|path| same(Path::new(path), &unrelated)),
+        "{added:?}"
+    );
+}
+
 /// Windows limits a command line to 32,767 characters, and a step's prompt with its repair
 /// tasks can be longer. A long prompt goes to a file in the attempt's directory, in a directory
 /// the agent may read, and Copilot gets a short prompt that points to it. The dispatch report
