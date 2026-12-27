@@ -2,12 +2,10 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import json
-import os
 from pathlib import Path
 import secrets
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import traceback
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -66,22 +64,14 @@ class Fixture(lifecycle.Fixture):
             "--endpoint-management", lifecycle.AUDIENCE, "--skip-endpoint-discovery",
         )
         succeeded("cloud", "set", "--name", "AzureDouble")
-        succeeded("login", "--service-principal", "--username", app, "--password", secret,
+        succeeded("login", "--service-principal", "--username", app, f"--password={secret}",
                   "--tenant", tenant)
         succeeded("account", "set", "--subscription", subscription)
 
 
 def run_case(case_id):
     test_name = "test_" + case_id.replace("-", "_")
-    with TemporaryDirectory(prefix="storage-listing-") as config:
-        env = {**os.environ, "AZURE_CONFIG_DIR": config, "AZURE_EXTENSION_DIR": config + "/extensions",
-               "AZURE_CORE_INSTANCE_DISCOVERY": "false", "AZURE_CORE_COLLECT_TELEMETRY": "false",
-               "AZURE_CORE_CHECK_VERSION": "false", "AZURE_EXTENSION_USE_DYNAMIC_INSTALL": "no",
-               "AZURE_LOGGING_ENABLE_LOG_FILE": "false", "REQUESTS_CA_BUNDLE": lifecycle.ROOT,
-               "NO_PROXY": "*"}
-        env.pop("AZURE_CLI_DISABLE_CONNECTION_VERIFICATION", None)
-        result = subprocess.run([sys.executable, __file__, "--case", test_name], env=env,
-                                capture_output=True, text=True, timeout=300)
+    result = lifecycle.run_in_cli_profile("storage-listing-", __file__, "--case", test_name)
     return {
         "id": case_id,
         "outcome": "passed" if result.returncode == 0 else "failed",

@@ -262,6 +262,10 @@ Run the separate nine-case locked suite with `cargo xtask acceptance-suite stora
 
 Azure validation remains open. The missing-header case shows the existing Resource Manager gate, not account-level role enforcement or an insufficient-claims challenge. Pagination fixtures, PATCH, new data-plane operations, and per-principal role assignment evaluation are outside this listing slice. The original incomplete lifecycle gate remains unchanged.
 
+### Account Metadata Updates
+
+Use `StorageAccounts_Update` at `api-version=2026-09-01` to replace or clear an account's tags and switch between `Standard_LRS` and `Standard_GRS`. PATCH preserves omitted fields, account keys, and existing Blob and Queue contents. Account GET and both lists show the updated document. [Account Metadata Updates](account-updates.md) describes the request limits, client commands, and separate 13-case suite.
+
 <!-- operations:start -->
 Azure Double implements 19 of 86 operations of Azure Storage 2026-10-06, from [azure-rest-api-specs at a0af72e](https://github.com/Azure/azure-rest-api-specs/tree/a0af72e72c4467678f58e404670c18a3f00ce2e1).
 

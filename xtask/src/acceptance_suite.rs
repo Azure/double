@@ -202,6 +202,17 @@ const SUITES: &[Suite] = &[
         azure: None,
     },
     Suite {
+        name: "storage/update",
+        product: "storage/listing/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/storage-account-metadata-acceptance-cli",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
+    },
+    Suite {
         name: "storage/blob",
         product: "storage/Product.Containerfile",
         clients: &[Client {
