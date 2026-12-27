@@ -69,7 +69,7 @@ pub(crate) fn acceptance(evaluation: &Path, contract: u8) -> Result<ExitCode, St
         .args(["--image", &image, "--suite", &suite, "--report"])
         .arg(&report)
         .arg("--control");
-    finish(command, &report)
+    finish(command, &scratch, &report)
 }
 
 /// Replays the demonstrations of the page the docs output names on the image the acceptance
@@ -111,7 +111,7 @@ pub(crate) fn replay(
         .arg(&plan)
         .args(["--image", &image, "--suite", &suite, "--report"])
         .arg(&report);
-    finish(command, &report)
+    finish(command, &scratch, &report)
 }
 
 fn json(path: &Path) -> Result<Value, String> {
@@ -213,14 +213,14 @@ fn run_clients(
     let status = command
         .status()
         .map_err(|error| format!("cannot start `acceptance`: {error}"));
-    let written = fs::read(&report);
+    let written = fs::read(&report).map(|written| keep_log(written, &scratch));
     drop(scratch);
     match status?.code() {
         Some(0 | 1) => {}
         Some(code) => return Err(format!("`acceptance` couldn't run the suite (exit {code})")),
         None => return Err("`acceptance` was stopped".to_owned()),
     }
-    let written = written.map_err(|error| format!("`acceptance` wrote no report: {error}"))?;
+    let written = written.map_err(|error| format!("`acceptance` wrote no report: {error}"))??;
     reached(&written)?;
     let view = run.join(CLIENT_VIEW);
     fs::create_dir_all(&view)
@@ -417,15 +417,46 @@ impl Drop for Scratch {
     }
 }
 
-/// Runs the `acceptance` command, prints the report it wrote to `report`, or its standard output
-/// when it wrote none, and returns its exit status.
-fn finish(mut command: Command, report: &Path) -> Result<ExitCode, String> {
+/// The report `written` after the build image's provisioning log, which `acceptance` keeps
+/// beside its report and names in `provision_log`, is moved out of `scratch` to the temporary
+/// directory, under the scratch folder's name and its own, and `provision_log` names it there, so
+/// the log outlives `scratch`. A report that isn't JSON, or names no log in `scratch`, is
+/// returned as it was.
+fn keep_log(written: Vec<u8>, scratch: &Scratch) -> Result<Vec<u8>, String> {
+    let Ok(mut report) = serde_json::from_slice::<Value>(&written) else {
+        return Ok(written);
+    };
+    let Some(log) = report["provision_log"].as_str().map(PathBuf::from) else {
+        return Ok(written);
+    };
+    let Some(name) = log.file_name().filter(|_| log.starts_with(&scratch.0)) else {
+        return Ok(written);
+    };
+    let mut kept = scratch.0.clone().into_os_string();
+    kept.push("-");
+    kept.push(name);
+    let kept = PathBuf::from(kept);
+    fs::rename(&log, &kept).map_err(|error| {
+        format!(
+            "cannot keep the provisioning log {}: {error}",
+            log.display()
+        )
+    })?;
+    report["provision_log"] = json!(kept);
+    serde_json::to_vec_pretty(&report).map_err(|error| format!("cannot print the report: {error}"))
+}
+
+/// Runs the `acceptance` command, prints the report it wrote to `report` in `scratch`, or its
+/// standard output when it wrote none, with the provisioning log kept, and returns its exit
+/// status.
+fn finish(mut command: Command, scratch: &Scratch, report: &Path) -> Result<ExitCode, String> {
     let ran = command
         .stderr(Stdio::inherit())
         .output()
         .map_err(|error| format!("cannot run `acceptance`: {error}"))?;
     let written = fs::read(report).unwrap_or(ran.stdout);
     let _ = fs::remove_file(report);
+    let written = keep_log(written, scratch)?;
     let mut stdout = io::stdout().lock();
     stdout
         .write_all(&written)
