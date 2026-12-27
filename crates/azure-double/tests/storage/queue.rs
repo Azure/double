@@ -178,6 +178,68 @@ fn account_body() -> Value {
     json!({"location": "westus", "kind": "StorageV2", "sku": {"name": "Standard_LRS"}})
 }
 
+#[test]
+fn account_read_reflects_repeat_put_without_keys() {
+    let server = start();
+    let arm = Arm::new(&server);
+    let path = format!("{}?api-version={ARM_VERSION}", account_path(GROUP, ACCOUNT));
+    for tag in ["before", "after"] {
+        let mut input = account_body();
+        input["tags"] = json!({"purpose": tag});
+        let (status, written) = arm.put(GROUP, ACCOUNT, &input);
+        assert_eq!(status, 200);
+        let (status, read) = arm.send("GET", &path, &Value::Null);
+        assert_eq!(status, 200);
+        assert_eq!(read, written);
+        assert_eq!(read["tags"], input["tags"]);
+        assert!(read.get("keys").is_none() && read["properties"].get("keys").is_none());
+    }
+}
+
+#[test]
+fn account_read_refuses_unsupported_expansion() {
+    let server = start();
+    let arm = Arm::new(&server);
+    arm.create_account(ACCOUNT);
+    for query in ["$expand=geoReplicationStats", "%24expand=blobRestoreStatus"] {
+        let path = format!(
+            "{}?api-version={ARM_VERSION}&{query}",
+            account_path(GROUP, ACCOUNT)
+        );
+        let (status, body) = arm.send("GET", &path, &Value::Null);
+        assert_eq!(status, 501);
+        assert_eq!(body["error"]["code"], "NotImplemented");
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("$expand")
+        );
+    }
+}
+
+#[test]
+fn account_delete_releases_its_group_and_name() {
+    let server = start();
+    let arm = Arm::new(&server);
+    let keys = arm.create_account(ACCOUNT);
+    let path = format!("{}?api-version={ARM_VERSION}", account_path(GROUP, ACCOUNT));
+    let group =
+        format!("/subscriptions/{SUBSCRIPTION}/resourcegroups/{GROUP}?api-version=2024-11-01");
+    assert_eq!(arm.send("DELETE", &group, &Value::Null).0, 501);
+    assert_eq!(arm.send("GET", &path, &Value::Null).0, 200);
+
+    assert_eq!(arm.send("DELETE", &path, &Value::Null).0, 200);
+    assert_eq!(arm.send("DELETE", &path, &Value::Null).0, 204);
+    let (status, missing) = arm.send("GET", &path, &Value::Null);
+    assert_eq!(status, 404);
+    assert_eq!(missing["error"]["code"], "ResourceNotFound");
+    let new_keys = arm.create_account(ACCOUNT);
+    assert!(new_keys.iter().all(|key| !keys.contains(key)));
+    assert_eq!(arm.send("DELETE", &path, &Value::Null).0, 200);
+    assert_eq!(arm.send("DELETE", &group, &Value::Null).0, 202);
+}
+
 /// Creates the storage account `name` through Resource Manager, and returns its two keys.
 pub(super) fn create_account(server: &Instance, name: &str) -> Vec<Vec<u8>> {
     Arm::new(server).create_account(name)

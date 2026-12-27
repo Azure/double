@@ -25,6 +25,7 @@ jobs:
           - { suite: storage }
           - { suite: storage/blob }
           - { suite: storage/javascript }
+          - { suite: storage/lifecycle }
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0

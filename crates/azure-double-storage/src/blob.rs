@@ -140,11 +140,15 @@ pub(super) fn routes() -> Vec<Route> {
 pub(super) struct Blobs {
     clock: ServiceClock,
     accounts: Accounts,
-    contents: Contents,
+}
+
+struct BlobRequest<'a> {
+    clock: &'a ServiceClock,
+    contents: &'a Contents,
 }
 
 /// The stored containers and blobs.
-struct Contents {
+pub(super) struct Contents {
     /// Each account's containers, keyed by the account name, a slash, and the container name.
     containers: Store<Container>,
     /// Each blob, keyed by its container's scope and the blob name.
@@ -171,11 +175,7 @@ struct Blob {
 
 impl Blobs {
     pub(super) fn new(clock: ServiceClock, accounts: Accounts) -> Self {
-        Self {
-            clock,
-            accounts,
-            contents: Contents::new(),
-        }
+        Self { clock, accounts }
     }
 
     pub(super) fn handle(&self, call: &Call<'_>) -> Response {
@@ -231,12 +231,13 @@ impl Blobs {
             return not_modeled(request);
         }
         let account = parameter(call, "account");
-        if let Some(refused) = self
+        let incarnation = match self
             .accounts
             .authorize(call, Host::Blob, action, &account, &query)
         {
-            return refused;
-        }
+            Ok(incarnation) => incarnation,
+            Err(refused) => return refused,
+        };
         if wire::header(request.headers(), "x-ms-version") != API_VERSION {
             return error(
                 StatusCode::NOT_IMPLEMENTED,
@@ -270,8 +271,12 @@ impl Blobs {
         {
             return refused;
         }
+        let blob = BlobRequest {
+            clock: &self.clock,
+            contents: &incarnation.blobs,
+        };
         if action == "list-containers" {
-            return self.list_containers(call, &account, &query);
+            return blob.list_containers(call, &account, &query);
         }
         let name = parameter(call, "container");
         if !valid_name(&name) {
@@ -283,13 +288,15 @@ impl Blobs {
         }
         let container = format!("{account}/{name}");
         match action {
-            "create-container" => self.create_container(&container),
-            "delete-container" => self.delete_container(&container),
-            "list-blobs" => self.list_blobs(call, &container, &query),
-            _ => self.blob(call, action, &container, &blob_name(call)),
+            "create-container" => blob.create_container(&container),
+            "delete-container" => blob.delete_container(&container),
+            "list-blobs" => blob.list_blobs(call, &container, &query),
+            _ => blob.blob(call, action, &container, &blob_name(call)),
         }
     }
+}
 
+impl BlobRequest<'_> {
     fn create_container(&self, key: &str) -> Response {
         let modified = self.clock.now();
         match self.contents.create_container(key, modified) {
@@ -474,7 +481,7 @@ impl Blobs {
 }
 
 impl Contents {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             containers: Store::new(),
             blobs: Store::new(),

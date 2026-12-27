@@ -168,6 +168,29 @@ const SUITES: &[Suite] = &[
         }),
     },
     Suite {
+        name: "storage/lifecycle",
+        product: "storage/Product.Containerfile",
+        clients: &[
+            Client {
+                image: "localhost/storage-lifecycle-cli",
+                containerfile: "Client.Containerfile",
+                from_product: true,
+            },
+            Client {
+                image: "localhost/storage-lifecycle-queue",
+                containerfile: "../Client.Containerfile",
+                from_product: true,
+            },
+            Client {
+                image: "localhost/storage-lifecycle-blob",
+                containerfile: "../blob/Client.Containerfile",
+                from_product: true,
+            },
+        ],
+        input: None,
+        azure: None,
+    },
+    Suite {
         name: "storage/blob",
         product: "storage/Product.Containerfile",
         clients: &[Client {

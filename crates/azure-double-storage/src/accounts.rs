@@ -9,18 +9,21 @@ use azure_double_provider::Access;
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::resources::{self, Admission, Holdings, Resources};
 use azure_double_provider::{
-    Ask, Call, Decision, Host, Origins, Plane, Principal, Refusal, Request, Response, Route, Stage,
-    Verdict, response, secret,
+    Ask, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Route, Stage, Verdict,
+    response, secret,
 };
-use azure_double_state::{Precondition, Store, Version};
+use azure_double_state::{Precondition, Store, Version, Versioned};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 
 use super::wire::{self, Account, Query};
+use super::{blob, queue};
 
 pub(super) const NAME_CHECK: &str = "storage-account-check-name";
 pub(super) const CREATE: &str = "storage-account-create";
+pub(super) const GET: &str = "storage-account-get";
+pub(super) const DELETE: &str = "storage-account-delete";
 pub(super) const KEY_LIST: &str = "storage-account-key-list";
 
 /// The `api-version` that Azure CLI 2.94.1 and `Azure.ResourceManager.Storage` 1.9.0 send.
@@ -42,7 +45,7 @@ const KEY_BYTES: usize = 64;
 /// The Resource Manager routes of a storage account. They name no operation: the Storage
 /// resource-manager specification repeats operation IDs of the Queue Storage specification, such as
 /// `Queue_Create`, so coverage, which matches by ID, can't pin both.
-pub(super) fn routes() -> [Route; 3] {
+pub(super) fn routes() -> [Route; 5] {
     [
         Route {
             id: NAME_CHECK,
@@ -55,6 +58,20 @@ pub(super) fn routes() -> [Route; 3] {
             id: CREATE,
             host: Host::ResourceManager,
             method: Method::PUT,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}",
+            operation: None,
+        },
+        Route {
+            id: GET,
+            host: Host::ResourceManager,
+            method: Method::GET,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}",
+            operation: None,
+        },
+        Route {
+            id: DELETE,
+            host: Host::ResourceManager,
+            method: Method::DELETE,
             path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}",
             operation: None,
         },
@@ -73,6 +90,8 @@ pub(super) fn access(route: &str) -> Option<Access> {
     let action = match route {
         NAME_CHECK => "Microsoft.Storage/checkNameAvailability/read",
         CREATE => "Microsoft.Storage/storageAccounts/write",
+        GET => "Microsoft.Storage/storageAccounts/read",
+        DELETE => "Microsoft.Storage/storageAccounts/delete",
         KEY_LIST => "Microsoft.Storage/storageAccounts/listKeys/action",
         _ => return None,
     };
@@ -103,13 +122,18 @@ pub(super) struct Accounts {
 struct Created {
     id: String,
     location: String,
-    keys: Arc<Keys>,
+    document: Arc<Value>,
+    incarnation: Arc<Incarnation>,
     admission: Admission,
 }
 
-struct Keys {
+/// The keys and data of one account lifetime. Requests already using a deleted account
+/// can finish against this state without writing to a replacement account.
+pub(super) struct Incarnation {
     account: Account,
     values: [String; 2],
+    pub(super) blobs: blob::Contents,
+    pub(super) queues: queue::Contents,
 }
 
 /// The parts of a create request that the account keeps.
@@ -143,23 +167,7 @@ impl Accounts {
         Self { store, resources }
     }
 
-    /// Whether `request` carries a Shared Key signature by one of the keys of the created account
-    /// `path_account`.
-    pub(super) fn verifies(&self, request: &Request, path_account: &str, query: &Query) -> bool {
-        self.store.get(path_account).is_some_and(|entry| {
-            self.resources
-                .reachable(&entry.value.id, &entry.value.admission)
-                && entry
-                    .value
-                    .keys
-                    .account
-                    .verifies(request, path_account, query)
-        })
-    }
-
-    /// Hands the gate the result of verifying the Shared Key signature of a data-plane `call` to
-    /// `account` on `host`, and returns the refusal when the gate denies it. A request without an
-    /// `Authorization` header gets the status and error code that Azure gives it.
+    /// Verifies the signature and returns the same account incarnation for the data request.
     pub(super) fn authorize(
         &self,
         call: &Call<'_>,
@@ -167,11 +175,17 @@ impl Accounts {
         action: &str,
         account: &str,
         query: &Query,
-    ) -> Option<Response> {
-        let verdict = if self.verifies(call.request, account, query) {
-            Verdict::Accepted(Principal::verified(account.to_owned(), None))
-        } else {
-            let response = if call.request.headers().contains_key("authorization") {
+    ) -> Result<Arc<Incarnation>, Response> {
+        let result = self
+            .store
+            .get(account)
+            .filter(|entry| {
+                self.resources
+                    .reachable(&entry.value.id, &entry.value.admission)
+                    && entry.value.incarnation.account.verifies(call.request, account, query)
+            })
+            .map(|entry| Arc::clone(&entry.value.incarnation))
+            .ok_or_else(|| if call.request.headers().contains_key("authorization") {
                 wire::error(
                     StatusCode::FORBIDDEN,
                     "AuthenticationFailed",
@@ -183,12 +197,14 @@ impl Accounts {
                     "NoAuthenticationInformation",
                     "Server failed to authenticate the request. Sign it with Shared Key, the only authorization that Azure Double accepts for Storage.",
                 )
-            };
-            Verdict::Refused(Refusal {
-                response,
+            });
+        let verdict = match &result {
+            Ok(_) => Verdict::Accepted(Principal::verified(account.to_owned(), None)),
+            Err(response) => Verdict::Refused(Refusal {
+                response: response.clone(),
                 stage: Stage::Authentication,
                 accept_all: None,
-            })
+            }),
         };
         match call.gate.decide(Ask {
             plane: Plane::Data,
@@ -198,8 +214,8 @@ impl Accounts {
             scope: call.request.uri().path(),
             verdict,
         }) {
-            Decision::Deny { response, .. } => Some(response),
-            Decision::Allow { .. } => None,
+            Decision::Deny { response, .. } => Err(response),
+            Decision::Allow { .. } => result,
         }
     }
 
@@ -210,6 +226,8 @@ impl Accounts {
         match call.route {
             NAME_CHECK => self.check_name(call.request.body()),
             CREATE => self.create(path, name, call.request.body(), call.origins),
+            GET => self.read(path, name, wire::query(call.request)),
+            DELETE => self.delete(path, name),
             _ => self.keys(path.rsplit_once('/').map_or(path, |(id, _)| id), name),
         }
     }
@@ -251,14 +269,16 @@ impl Accounts {
             Ok(input) => input,
             Err(refused) => return refused,
         };
-        let keys = match generate(name) {
-            Ok(keys) => Arc::new(keys),
+        let incarnation = match generate(name) {
+            Ok(generated) => Arc::new(generated),
             Err(refused) => return refused,
         };
         let published = self.resources.commit(
             id,
             |admission| loop {
-                if let Some(written) = self.attempt(id, name, &input, origins, &keys, admission) {
+                if let Some(written) =
+                    self.attempt(id, name, &input, origins, &incarnation, admission)
+                {
                     return written;
                 }
             },
@@ -289,7 +309,7 @@ impl Accounts {
         name: &str,
         input: &Input,
         origins: &Origins,
-        keys: &Arc<Keys>,
+        incarnation: &Arc<Incarnation>,
         admission: Admission,
     ) -> Option<((Written, Option<Version>), Admission)> {
         let current = self.store.get(name);
@@ -321,7 +341,7 @@ impl Accounts {
                 );
             }
         }
-        let resource = document(id, name, input, origins);
+        let document = Arc::new(document(id, name, input, origins));
         let stored = admission.replacing(current.as_ref().map(|entry| &entry.value.admission));
         let precondition = current.as_ref().map_or(Precondition::Absent, |entry| {
             Precondition::Matches(entry.version)
@@ -329,11 +349,15 @@ impl Accounts {
         let account = Created {
             id: id.to_owned(),
             location: input.location.clone(),
-            keys: current.map_or_else(|| Arc::clone(keys), |entry| Arc::clone(&entry.value.keys)),
+            document: Arc::clone(&document),
+            incarnation: current.map_or_else(
+                || Arc::clone(incarnation),
+                |entry| Arc::clone(&entry.value.incarnation),
+            ),
             admission: stored,
         };
         let version = self.store.put(name, account, precondition).ok()?;
-        Some(((Ok(resource), Some(version)), stored))
+        Some(((Ok(document), Some(version)), stored))
     }
 
     /// Marks the account `name` confirmed if it is still the one written at `version`, and returns
@@ -350,20 +374,52 @@ impl Accounts {
             .ok()
     }
 
-    fn keys(&self, id: &str, name: &str) -> Response {
-        let Some(entry) = self.store.get(name).filter(|entry| {
+    fn find(&self, id: &str, name: &str) -> Option<Versioned<Created>> {
+        self.store.get(name).filter(|entry| {
             entry.value.id.eq_ignore_ascii_case(id)
                 && self.resources.reachable(id, &entry.value.admission)
-        }) else {
+        })
+    }
+
+    fn read(&self, id: &str, name: &str, query: Option<Query>) -> Response {
+        let Some(query) = query else {
+            return invalid_content("Send query parameters exactly once as name=value pairs.");
+        };
+        if let Some(parameter) = query.keys().find(|name| name.as_str() != "api-version") {
             return error(
-                StatusCode::NOT_FOUND,
-                "ResourceNotFound",
-                &format!("The Resource '{TYPE}/{name}' was not found."),
+                StatusCode::NOT_IMPLEMENTED,
+                "NotImplemented",
+                &format!(
+                    "Azure Double doesn't implement StorageAccounts_GetProperties with {parameter}."
+                ),
             );
+        }
+        self.find(id, name).map_or_else(
+            || missing(name),
+            |entry| response::json(StatusCode::OK, &entry.value.document),
+        )
+    }
+
+    fn delete(&self, id: &str, name: &str) -> Response {
+        while let Some(entry) = self.find(id, name) {
+            if self
+                .store
+                .delete(name, Precondition::Matches(entry.version))
+                .is_ok()
+            {
+                return wire::empty(StatusCode::OK);
+            }
+        }
+        wire::empty(StatusCode::NO_CONTENT)
+    }
+
+    fn keys(&self, id: &str, name: &str) -> Response {
+        let Some(entry) = self.find(id, name) else {
+            return missing(name);
         };
         let keys: Vec<_> = ["key1", "key2"]
             .into_iter()
-            .zip(&entry.value.keys.values)
+            .zip(&entry.value.incarnation.values)
             .map(|(key_name, value)| {
                 json!({"keyName": key_name, "value": value, "permissions": "FULL"})
             })
@@ -373,7 +429,7 @@ impl Accounts {
 }
 
 /// The answer to one create: the account's document, or an error's status, code and message.
-type Written = Result<Value, (StatusCode, &'static str, String)>;
+type Written = Result<Arc<Value>, (StatusCode, &'static str, String)>;
 
 /// Reads a create request. A property that would change how the account behaves, which the account
 /// can't honor, gets `501` and names it.
@@ -486,7 +542,7 @@ fn taken(name: &str) -> String {
 }
 
 /// Generates the two keys of the account `name`.
-fn generate(name: &str) -> Result<Keys, Response> {
+fn generate(name: &str) -> Result<Incarnation, Response> {
     let mut keys = [[0; KEY_BYTES]; 2];
     for key in &mut keys {
         *key = secret::bytes().map_err(|failure| {
@@ -497,10 +553,20 @@ fn generate(name: &str) -> Result<Keys, Response> {
             )
         })?;
     }
-    Ok(Keys {
+    Ok(Incarnation {
         account: Account::new(name, [&keys[0], &keys[1]]),
         values: keys.map(|key| STANDARD.encode(key)),
+        blobs: blob::Contents::new(),
+        queues: queue::Contents::new(),
     })
+}
+
+fn missing(name: &str) -> Response {
+    error(
+        StatusCode::NOT_FOUND,
+        "ResourceNotFound",
+        &format!("The Resource '{TYPE}/{name}' was not found."),
+    )
 }
 
 fn invalid_content(message: &str) -> Response {

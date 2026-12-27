@@ -129,6 +129,9 @@ pub(super) fn routes() -> Vec<Route> {
 pub(super) struct Queues {
     clock: ServiceClock,
     accounts: Accounts,
+}
+
+pub(super) struct Contents {
     /// Each account's queues, keyed by the account name, a slash, and the queue name.
     store: Store<Queue>,
 }
@@ -174,11 +177,7 @@ impl Deadline {
 
 impl Queues {
     pub(super) fn new(clock: ServiceClock, accounts: Accounts) -> Self {
-        Self {
-            clock,
-            accounts,
-            store: Store::new(),
-        }
+        Self { clock, accounts }
     }
 
     pub(super) fn handle(&self, call: &Call<'_>) -> Response {
@@ -202,12 +201,13 @@ impl Queues {
         }
         let account = parameter(call, "account");
         let clock = self.clock.progress();
-        if let Some(refused) = self
+        let incarnation = match self
             .accounts
             .authorize(call, Host::Queue, action, &account, &query)
         {
-            return refused;
-        }
+            Ok(incarnation) => incarnation,
+            Err(refused) => return refused,
+        };
 
         let parameters: &[&str] = match action {
             "list" => &["comp", "prefix"],
@@ -237,7 +237,7 @@ impl Queues {
             return not_modeled(call.request);
         }
         if action == "list" {
-            return self.list(&account, &query);
+            return incarnation.queues.list(&account, &query);
         }
         let name = parameter(call, "queue");
         if !valid_name(&name) {
@@ -247,7 +247,17 @@ impl Queues {
                 "The queue name is invalid.",
             );
         }
-        self.queue(call, &format!("{account}/{name}"), action, &query, &clock)
+        incarnation
+            .queues
+            .queue(call, &format!("{account}/{name}"), action, &query, &clock)
+    }
+}
+
+impl Contents {
+    pub(super) fn new() -> Self {
+        Self {
+            store: Store::new(),
+        }
     }
 
     fn queue(
