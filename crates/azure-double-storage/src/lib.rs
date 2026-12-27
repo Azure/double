@@ -1,7 +1,7 @@
 //! The Azure Storage provider for Azure Double.
 //!
 //! The crate declares the `storage` service on [`Host::Blob`], [`Host::Queue`] and
-//! [`Host::ResourceManager`]. Resource Manager creates storage accounts and lists their keys, and
+//! [`Host::ResourceManager`]. Resource Manager creates, reads and deletes accounts and lists their keys, and
 //! the Blob Storage and Queue Storage listeners serve path-style requests with Shared Key
 //! authentication for those accounts.
 

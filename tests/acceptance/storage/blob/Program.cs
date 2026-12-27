@@ -16,6 +16,7 @@ using Azure.ResourceManager.Storage.Models;
 using Azure.Storage;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
+using Azure.Storage.Blobs.Specialized;
 
 if (args is ["--versions", ..])
 {
@@ -56,10 +57,17 @@ var skippedOnAzure = new Dictionary<string, string>
     ["arm-create-storage-account"] = NoResourceManager,
     ["arm-list-storage-account-keys"] = NoResourceManager,
 };
-if (args is ["--results", var results])
+if (args is [("--results" or "--lifecycle-results"), var results])
 {
     var started = OnAzure() ? WaitForAccount() : (DateTimeOffset?)null;
-    var cases = tests.Select(test =>
+    var selected = args[0] == "--lifecycle-results"
+        ? new Dictionary<string, Action>
+        {
+            ["blob-recreate-isolation"] = test_blob_recreate_isolation,
+            ["dotnet-arm-storage-lifecycle"] = test_dotnet_arm_storage_lifecycle,
+        }
+        : tests;
+    var cases = selected.Select(test =>
     {
         Responses.Seen.Clear();
         if (started != null && skippedOnAzure.TryGetValue(test.Key, out var reason))
@@ -67,7 +75,7 @@ if (args is ["--results", var results])
         try
         {
             test.Value();
-            return Result(test.Key, "passed", "The released Blob client matched the expected result.");
+            return Result(test.Key, "passed", "The released client matched the expected result.");
         }
         catch (RequestFailedException error)
         {
@@ -214,7 +222,7 @@ static string Token()
         .GetProperty("access_token").GetString()!;
 }
 
-static ArmClient Arm()
+static ArmClient Arm(HttpPipelinePolicy? observer = null)
 {
     var options = new ArmClientOptions
     {
@@ -223,20 +231,22 @@ static ArmClient Arm()
     };
     options.Retry.MaxRetries = 0;
     options.SetApiVersion(ResourceGroupResource.ResourceType, "2024-11-01");
+    if (observer != null) options.AddPolicy(observer, HttpPipelinePosition.PerRetry);
     return new ArmClient(new IssuedToken(Token()), Subscription, options);
 }
 
 // Creates the storage account through Azure Resource Manager in the resource group, as an application
 // does in Azure. The application and its secret are the synthetic ones tenant.json seeds.
-static StorageAccountResource CreateAccount(string account)
+static StorageAccountResource CreateAccount(string account, string? marker = null)
 {
     var groups = Arm().GetSubscriptionResource(SubscriptionResource.CreateResourceIdentifier(Subscription))
         .GetResourceGroups();
     var group = groups.CreateOrUpdate(WaitUntil.Completed, "blob-acceptance",
         new ResourceGroupData(AzureLocation.WestUS)).Value;
-    return group.GetStorageAccounts().CreateOrUpdate(WaitUntil.Completed, account,
-        new StorageAccountCreateOrUpdateContent(
-            new StorageSku(StorageSkuName.StandardLrs), StorageKind.StorageV2, AzureLocation.WestUS)).Value;
+    var content = new StorageAccountCreateOrUpdateContent(
+        new StorageSku(StorageSkuName.StandardLrs), StorageKind.StorageV2, AzureLocation.WestUS);
+    if (marker != null) content.Tags["marker"] = marker;
+    return group.GetStorageAccounts().CreateOrUpdate(WaitUntil.Completed, account, content).Value;
 }
 
 // Returns the generated key1 of the account. In a run against Azure Double, it creates the account once.
@@ -308,6 +318,102 @@ static void test_arm_create_storage_account()
     Check(data.Name == account && data.Location == AzureLocation.WestUS && data.Kind == StorageKind.StorageV2 &&
         data.Sku.Name == StorageSkuName.StandardLrs && data.ProvisioningState == StorageProvisioningState.Succeeded,
         "The created storage account's name, location, kind, SKU, and provisioning state.");
+}
+
+static void test_dotnet_arm_storage_lifecycle()
+{
+    const string groupName = "dotnet-lifecycle";
+    var accountName = "lifecycle" + Guid.NewGuid().ToString("N")[..12];
+    var subscriptionId = SubscriptionResource.CreateResourceIdentifier(Subscription);
+    var endpoint = Local("BLOB_RESOURCE_MANAGER", "https://localhost:7401/");
+    var trace = new ArmTrace();
+    var subscription = Arm(trace).GetSubscriptionResource(subscriptionId);
+    var group = subscription.GetResourceGroups()
+        .CreateOrUpdate(WaitUntil.Completed, groupName, new ResourceGroupData(AzureLocation.WestUS)).Value;
+    trace.Requests.Clear();
+    var availability = subscription.CheckStorageAccountNameAvailability(
+        new StorageAccountNameAvailabilityContent(accountName, StorageAccountResource.ResourceType));
+    Check(availability.Value.IsNameAvailable == true, "The unused account name is available.");
+
+    var account = group.GetStorageAccounts().CreateOrUpdate(
+        WaitUntil.Completed, accountName, new StorageAccountCreateOrUpdateContent(
+            new StorageSku(StorageSkuName.StandardLrs), StorageKind.StorageV2, AzureLocation.WestUS)).Value;
+    var expected = StorageAccountResource.CreateResourceIdentifier(Subscription, groupName, accountName);
+    var data = account.Get().Value.Data;
+    Check(data.Id == expected && data.Name == accountName && data.Location == AzureLocation.WestUS &&
+        data.Kind == StorageKind.StorageV2 && data.Sku.Name == StorageSkuName.StandardLrs,
+        "The account has the requested identity, location, kind, and SKU.");
+    Check(account.GetKeys().Select(key => key.KeyName).Order().SequenceEqual(["key1", "key2"]),
+        "List the two account key names.");
+
+    account.Delete(WaitUntil.Completed);
+    account.Delete(WaitUntil.Completed);
+    try
+    {
+        account.Get();
+        throw new ScenarioFailure("GET found a deleted account.");
+    }
+    catch (RequestFailedException error) when (error.Status == 404 && error.ErrorCode == "ResourceNotFound")
+    {
+    }
+
+    string Address(string resource) =>
+        $"{endpoint.GetLeftPart(UriPartial.Authority)}{resource.ToLowerInvariant()}?api-version=2026-09-01";
+    Check(trace.Requests.SequenceEqual([
+        ("POST", Address($"{subscriptionId}/providers/Microsoft.Storage/checkNameAvailability"), 200, true),
+        ("PUT", Address(expected.ToString()), 200, true),
+        ("GET", Address(expected.ToString()), 200, true),
+        ("POST", Address($"{expected}/listKeys"), 200, true),
+        ("DELETE", Address(expected.ToString()), 200, true),
+        ("DELETE", Address(expected.ToString()), 204, true),
+        ("GET", Address(expected.ToString()), 404, true),
+    ]), "ARM sends the expected requests with a bearer token and does not poll after DELETE.");
+}
+
+static void test_blob_recreate_isolation()
+{
+    const string target = "lifecycleblobtarget";
+    const string control = "lifecycleblobcontrol";
+    var targetAccount = CreateAccount(target);
+    var controlAccount = CreateAccount(control);
+    var oldKeys = targetAccount.GetKeys().Select(key => key.Value).ToArray();
+    Check(oldKeys.Length == 2, "Read both original account keys.");
+
+    BlockBlobClient Blob(string account, string key, bool create)
+    {
+        var options = new BlobClientOptions();
+        options.Retry.MaxRetries = 0;
+        var endpoint = new Uri(Endpoint(), $"/{account}/lifecycle");
+        var container = new BlobContainerClient(endpoint, new StorageSharedKeyCredential(account, key), options);
+        if (create) Check(container.Create().GetRawResponse().Status == 201, "Create the lifecycle container.");
+        return container.GetBlockBlobClient("payload");
+    }
+
+    var original = Blob(target, oldKeys[0], true);
+    var unrelated = Blob(control, controlAccount.GetKeys().First().Value, true);
+    byte[] targetBytes = [1, 2, 3];
+    byte[] controlBytes = [4, 5, 6];
+    using var targetContent = new MemoryStream(targetBytes);
+    using var controlContent = new MemoryStream(controlBytes);
+    original.Upload(targetContent);
+    unrelated.Upload(controlContent);
+    Check(original.DownloadContent().Value.Content.ToArray().SequenceEqual(targetBytes), "Read the target payload.");
+    Check(unrelated.DownloadContent().Value.Content.ToArray().SequenceEqual(controlBytes), "Read the control payload.");
+
+    var updated = CreateAccount(target, "updated");
+    Check(updated.Data.Tags["marker"] == "updated", "Repeat PUT changed the target tags.");
+    Check(updated.GetKeys().Select(key => key.Value).SequenceEqual(oldKeys), "Repeat PUT preserved the target keys.");
+    Check(original.DownloadContent().Value.Content.ToArray().SequenceEqual(targetBytes),
+        "The original client reads the target payload after repeat PUT.");
+    Check(unrelated.DownloadContent().Value.Content.ToArray().SequenceEqual(controlBytes),
+        "Repeat PUT preserved the unrelated payload.");
+
+    targetAccount.Delete(WaitUntil.Completed);
+    var replacement = Blob(target, CreateAccount(target).GetKeys().First().Value, true);
+    foreach (var key in oldKeys)
+        Reject(() => Blob(target, key, false).DownloadContent(), 403, "AuthenticationFailed");
+    Reject(() => replacement.DownloadContent(), 404, "BlobNotFound");
+    Check(unrelated.DownloadContent().Value.Content.ToArray().SequenceEqual(controlBytes), "The control payload changed.");
 }
 
 static void test_arm_list_storage_account_keys()
@@ -566,6 +672,20 @@ sealed class Responses : HttpPipelineSynchronousPolicy
     {
         var code = message.Response.Headers.TryGetValue("x-ms-error-code", out var value) ? $" {value}" : "";
         Seen.Add($"{message.Request.Method} {message.Response.Status}{code}");
+    }
+}
+
+sealed class ArmTrace : HttpPipelineSynchronousPolicy
+{
+    public List<(string Method, string Url, int Status, bool Bearer)> Requests { get; } = [];
+
+    public override void OnReceivedResponse(HttpMessage message)
+    {
+        var uri = message.Request.Uri.ToUri();
+        var url = $"{uri.GetLeftPart(UriPartial.Authority)}{uri.AbsolutePath.ToLowerInvariant()}{uri.Query}";
+        var bearer = message.Request.Headers.TryGetValue("Authorization", out var value) &&
+            value.StartsWith("Bearer ", StringComparison.Ordinal);
+        Requests.Add((message.Request.Method.ToString(), url, message.Response.Status, bearer));
     }
 }
 
