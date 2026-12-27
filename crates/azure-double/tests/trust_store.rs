@@ -40,12 +40,14 @@ mod unseeded;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::net::ToSocketAddrs as _;
 use std::os::unix::fs::{PermissionsExt as _, chown};
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+use std::panic;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::thread;
 
 use azure_double_tls::InstallationRoot;
 use child::{Child, HANG_LIMIT};
@@ -80,9 +82,11 @@ const BUILD_TIME: (&str, &str) = ("SOURCE_DATE_EPOCH", "1");
 const REBUILT: &str = "Rebuilt the system certificate bundle, which now matches the trust store.";
 
 /// One test's claim on the container's trust store. Creating it fails when another test holds
-/// it, so tests that run at once fail instead of mixing their changes.
+/// it, so tests that run at once fail instead of mixing their changes. The claim is a lock on an
+/// open file, which the system releases when the file closes, so a test that is killed doesn't
+/// leave a claim that fails every later run.
 struct TrustStoreClaim {
-    lock: PathBuf,
+    _lock: fs::File,
     state_home: PathBuf,
 }
 
@@ -102,21 +106,26 @@ impl TrustStoreClaim {
             "0",
             "trust-store tests run as root"
         );
-        let lock = std::env::temp_dir().join("azure-double-trust-store-test.lock");
-        match fs::OpenOptions::new()
+        let path = std::env::temp_dir().join("azure-double-trust-store-test.lock");
+        let lock = fs::OpenOptions::new()
             .write(true)
-            .create_new(true)
-            .open(&lock)
-        {
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .unwrap_or_else(|error| panic!("could not open the trust store's claim: {error}"));
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => {
                 panic!("another test holds the trust store; run with --test-threads=1")
             }
-            Err(error) => panic!("could not claim the trust store: {error}"),
+            Err(fs::TryLockError::Error(error)) => {
+                panic!("could not claim the trust store: {error}")
+            }
         }
-        // From here on, dropping the claim releases the lock, even when a step below panics.
+        // From here on, dropping the claim closes the file, which releases the lock, even when a
+        // step below panics.
         let claim = Self {
-            lock,
+            _lock: lock,
             state_home: PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("trust-{test}")),
         };
         if claim.state_home.exists() {
@@ -174,10 +183,51 @@ impl TrustStoreClaim {
     }
 }
 
-impl Drop for TrustStoreClaim {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.lock);
+/// Set in the copy of this test binary that holds the claim until it's killed.
+const HOLDS_CLAIM: &str = "AZURE_DOUBLE_TEST_HOLDS_TRUST_STORE_CLAIM";
+/// What that copy prints once it holds the claim.
+const CLAIMED: &str = "claimed the trust store";
+
+/// Starts a copy of this test binary that takes the claim and holds it, kills the copy, and takes
+/// the claim again.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn a_killed_test_leaves_no_claim() {
+    if std::env::var_os(HOLDS_CLAIM).is_some() {
+        let _claim = TrustStoreClaim::new("claim-holder");
+        io::stdout()
+            .write_all(format!("{CLAIMED}\n").as_bytes())
+            .expect("standard output is open");
+        // Long enough for the test to kill this process, and an end for a copy nothing killed.
+        thread::sleep(HANG_LIMIT * 6);
+        return;
     }
+    let mut holder = Child::spawn(
+        Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", "a_killed_test_leaves_no_claim", "--nocapture"])
+            .env(HOLDS_CLAIM, "1"),
+    );
+    // The harness can print the test's name on the same line, before the test prints.
+    while !holder
+        .line_within(HANG_LIMIT * 3)
+        .trim_end()
+        .ends_with(CLAIMED)
+    {}
+    let refused = panic::catch_unwind(|| TrustStoreClaim::new("claim-while-held"))
+        .err()
+        .expect("a claim succeeded while another process held the trust store");
+    assert_eq!(
+        refused.downcast_ref::<&str>(),
+        Some(&"another test holds the trust store; run with --test-threads=1")
+    );
+
+    // Dropping the process kills it, so it runs no cleanup of its own.
+    drop(holder);
+
+    let _claim = TrustStoreClaim::new("claim-after-kill");
 }
 
 /// Stands in for the rebuild program while it lives: a script at the program's path counts
@@ -648,6 +698,59 @@ fn a_user_other_than_root_changes_no_trust_store() {
     assert_eq!(changes(&before, &trust_stores()), Vec::<String>::new());
 }
 
+/// A Debian CA tool a test puts at `tool`, and the anchor directory it created for it, if any.
+/// Dropping it removes both.
+struct LegacyTool<'a> {
+    tool: &'a Path,
+    anchors: Option<&'a Path>,
+}
+
+impl Drop for LegacyTool<'_> {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.tool);
+        if let Some(anchors) = self.anchors {
+            let _ = fs::remove_dir_all(anchors);
+        }
+    }
+}
+
+/// Panics while a guard holds a stand-in tool and its directory, both in a scratch directory, and
+/// checks that the panic removed them. A guard with no directory leaves the directory alone.
+#[test]
+fn a_panic_removes_the_legacy_tool_and_its_directory() {
+    // The failure this test triggers. Any other panic is passed on.
+    struct Injected;
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("trust-legacy-tool-guard");
+    if scratch.exists() {
+        fs::remove_dir_all(&scratch).expect("the old scratch directory is removable");
+    }
+    let tool = scratch.join("update-ca-certificates");
+    let anchors = scratch.join("ca-certificates");
+    for created in [Some(anchors.as_path()), None] {
+        fs::create_dir_all(&anchors).expect("the anchor directory");
+        let failure = panic::catch_unwind(|| {
+            let _added = LegacyTool {
+                tool: &tool,
+                anchors: created,
+            };
+            executable::write_executable(&tool, "#!/bin/sh\nexit 1\n");
+            assert!(tool.exists(), "the stand-in tool is in place");
+            panic::resume_unwind(Box::new(Injected));
+        })
+        .expect_err("the closure always fails");
+        if !failure.is::<Injected>() {
+            panic::resume_unwind(failure);
+        }
+        assert!(!tool.exists(), "the panic left the tool");
+        assert_eq!(
+            anchors.exists(),
+            created.is_none(),
+            "the guard removes the directory only when the test created it"
+        );
+    }
+    fs::remove_dir_all(&scratch).expect("the scratch directory is removed");
+}
+
 #[test]
 fn unavailable_azure_linux_tool_does_not_use_a_debian_tool() {
     let claim = TrustStoreClaim::new("unsupported");
@@ -658,7 +761,12 @@ fn unavailable_azure_linux_tool_does_not_use_a_debian_tool() {
     let legacy = Path::new("/usr/sbin/update-ca-certificates");
     assert!(!legacy.exists(), "the AL4 image has no Debian CA tool");
     let legacy_anchors = Path::new("/usr/local/share/ca-certificates");
-    let created_directory = !legacy_anchors.exists();
+    // Removes what the test adds when it ends, even when a step below panics: a later run in
+    // this container asserts that the Debian tool is absent.
+    let added = LegacyTool {
+        tool: legacy,
+        anchors: (!legacy_anchors.exists()).then_some(legacy_anchors),
+    };
     fs::create_dir_all(legacy_anchors).expect("the legacy anchor directory");
     let marker = claim.state_home.join("legacy-tool-ran");
     executable::write_executable(
@@ -671,10 +779,8 @@ fn unavailable_azure_linux_tool_does_not_use_a_debian_tool() {
     let ran = marker.exists();
     let state_created = claim.state().exists();
     let changed = changes(&staged, &trust_stores());
-    fs::remove_file(legacy).expect("the legacy tool is removed");
-    if created_directory {
-        fs::remove_dir_all(legacy_anchors).expect("the test's legacy directory is removed");
-    }
+    drop(added);
+    assert!(!legacy.exists(), "the legacy tool is removed");
     drop(refresh);
 
     assert!(!ran, "no trust command runs a Debian CA tool on AL4");
