@@ -53,6 +53,8 @@ required = [
     "cancel-later",
     "cancel-scheduled",
     "cancel-after-due",
+    "cancel-again-after-due",
+    "cancel-several",
     "renew-lock",
     "settle-after-complete",
     "defer",

@@ -654,8 +654,7 @@ fn a_number_that_names_no_deferred_or_scheduled_message_is_not_found() {
     for number in [1, 99] {
         for request in [receive_deferred(&[number], 1), cancel(&[number])] {
             let response = session.request(&node, &request).unwrap();
-            assert_eq!(response.code, 404, "{:?} {number}", request.operation());
-            assert_eq!(response.condition.as_deref(), Some(MESSAGE_NOT_FOUND));
+            assert_not_found(&response);
         }
     }
     assert_eq!(messages(&bus).len(), 1);
@@ -855,8 +854,7 @@ fn a_deferred_receive_with_one_bad_number_takes_no_message() {
             let refused = session
                 .request(&node, &receive_deferred(numbers, mode))
                 .unwrap();
-            assert_eq!(refused.code, 404, "{numbers:?} in mode {mode}");
-            assert_eq!(refused.condition.as_deref(), Some(MESSAGE_NOT_FOUND));
+            assert_not_found(&refused);
         }
     }
     let received = session
@@ -902,7 +900,7 @@ fn a_deferred_message_expires_when_a_client_asks_for_it() {
         let peeked = session.request(&node, &peek(0, 10)).unwrap();
         assert_eq!(carried(&peeked).len(), 1);
         let refused = session.request(&node, &receive_deferred(&[1], 1)).unwrap();
-        assert_eq!(refused.code, 404);
+        assert_not_found(&refused);
         let dead = dead_letters(&mut session);
         let letters = session.fetch(&dead, 10).len();
         assert_eq!(letters, usize::from(dead_letter_on_expiry));
@@ -923,7 +921,7 @@ fn an_expired_deferred_message_expires_wherever_a_refused_request_names_it() {
         let refused = session
             .request(&node, &receive_deferred(numbers, 0))
             .unwrap();
-        assert_eq!(refused.code, 404, "{numbers:?}");
+        assert_not_found(&refused);
         let dead = dead_letters(&mut session);
         let letters: Vec<_> = session.fetch(&dead, 10).iter().map(numbered).collect();
         assert_eq!(letters.len(), 1, "{numbers:?}");
@@ -1203,15 +1201,104 @@ fn cancel(numbers: &[i64]) -> Message {
 fn a_cancel_removes_every_message_it_names_or_none() {
     let bus = bus();
     let (mut session, _, to, node) = attached(&bus);
-    let request = schedule(&[("one", 5), ("two", 5)]);
+    let request = schedule(&[("one", 5), ("two", 5), ("three", 5), ("four", 5)]);
     session.request(&node, &request).unwrap();
     let refused = session.request(&node, &cancel(&[1, 2, 99])).unwrap();
-    assert_eq!(refused.code, 404);
-    assert_eq!(messages(&bus).len(), 2);
-    assert_eq!(session.request(&node, &cancel(&[1, 2])).unwrap().code, 200);
-    assert_eq!(session.request(&node, &cancel(&[1])).unwrap().code, 404);
+    assert_not_found(&refused);
+    assert_eq!(messages(&bus).len(), 4);
+    assert_eq!(session.request(&node, &cancel(&[3, 4])).unwrap().code, 200);
     now(&bus, 6);
-    assert_eq!(session.fetch(&to, 10), []);
+    let bodies: Vec<_> = session.fetch(&to, 10).iter().map(numbered).collect();
+    assert_eq!(bodies.len(), 2);
+    assert_eq!((&*bodies[0].0, &*bodies[1].0), ("one", "two"));
+}
+
+/// Checks that `answer` says that a number names no message the request can take.
+fn assert_not_found(answer: &Response) {
+    assert_eq!(answer.code, 500);
+    assert_eq!(answer.condition.as_deref(), Some(MESSAGE_NOT_FOUND));
+    let description = "Messages not found. One or more sequence numbers missing.";
+    assert_eq!(answer.description.as_deref(), Some(description));
+}
+
+/// Checks that `answer` refuses a cancel because an earlier refused one named `sequence`.
+fn assert_refused_before(answer: &Response, sequence: i64) {
+    assert_eq!(answer.code, 400);
+    assert_eq!(answer.condition.as_deref(), Some("amqp:not-allowed"));
+    let description = format!(
+        "The scheduled message with SequenceNumber = {sequence} is already being cancelled."
+    );
+    assert_eq!(answer.description, Some(description));
+}
+
+#[test]
+fn a_second_cancel_of_a_message_succeeds_until_its_scheduled_time() {
+    let bus = bus();
+    let (mut session, _, to, node) = attached(&bus);
+    let request = schedule(&[("canceled", 5), ("mixed", 5), ("kept", 5)]);
+    session.request(&node, &request).unwrap();
+    for numbers in [&[1][..], &[1], &[1, 2], &[2, 1]] {
+        let canceled = session.request(&node, &cancel(numbers)).unwrap();
+        assert_eq!(canceled.code, 200, "{numbers:?}");
+    }
+    let dead = management("/new/$deadletterqueue", 5);
+    session.attach(&dead).unwrap();
+    assert_not_found(&session.request(&dead, &cancel(&[1])).unwrap());
+    now(&bus, 5);
+    // The number 3 is of a message that came due, which a cancel leaves in the queue.
+    assert_eq!(session.request(&node, &cancel(&[3])).unwrap().code, 200);
+    assert_not_found(&session.request(&node, &cancel(&[1])).unwrap());
+    for numbers in [&[1][..], &[3, 1]] {
+        let refused = session.request(&node, &cancel(numbers)).unwrap();
+        assert_refused_before(&refused, 1);
+    }
+    assert_eq!(session.request(&node, &cancel(&[3])).unwrap().code, 200);
+    assert_eq!(session.fetch(&to, 10).len(), 1);
+}
+
+#[test]
+fn a_queue_cancels_no_number_that_a_refused_cancel_named() {
+    // The number 6 is of a message that was sent active, and the queue gave no message 99.
+    for (numbers, bad) in [
+        (&[1, 99][..], 99),
+        (&[99, 1], 99),
+        (&[1, 6], 6),
+        (&[1, 1], 1),
+        (&[2, 1, 99], 99),
+    ] {
+        let bus = bus();
+        let (mut session, from, to, node) = attached(&bus);
+        let bodies = [("1", 5), ("2", 5), ("3", 5), ("4", 5), ("5", 5)];
+        session.request(&node, &schedule(&bodies)).unwrap();
+        assert!(session.transfer(&from, message()).is_accepted());
+        assert_eq!(session.request(&node, &cancel(&[2])).unwrap().code, 200);
+        assert_not_found(&session.request(&node, &cancel(numbers)).unwrap());
+        for number in numbers {
+            let refused = session.request(&node, &cancel(&[*number])).unwrap();
+            assert_refused_before(&refused, *number);
+        }
+        // This refusal leaves the other number free.
+        let refused = session.request(&node, &cancel(&[3, bad])).unwrap();
+        assert_refused_before(&refused, bad);
+        assert_eq!(session.request(&node, &cancel(&[3, 4])).unwrap().code, 200);
+        now(&bus, 5);
+        assert_eq!(session.fetch(&to, 10).len(), 3, "{numbers:?}");
+    }
+}
+
+#[test]
+fn a_queue_created_again_forgets_each_cancel() {
+    let bus = bus();
+    let (mut session, _, _, node) = attached(&bus);
+    session.request(&node, &schedule(&[("one", 5)])).unwrap();
+    assert_eq!(session.request(&node, &cancel(&[1])).unwrap().code, 200);
+    assert_not_found(&session.request(&node, &cancel(&[2])).unwrap());
+    delete_queue(&bus, &bus.namespace("orders").unwrap(), "new");
+    add_queue(&bus, "orders", "new");
+    let (mut session, _, _, node) = attached(&bus);
+    for number in [1, 2] {
+        assert_not_found(&session.request(&node, &cancel(&[number])).unwrap());
+    }
 }
 
 #[test]
@@ -1224,7 +1311,7 @@ fn a_cancel_after_the_scheduled_time_succeeds_and_leaves_the_message() {
     let held = session.fetch(&to, 1).remove(0);
     assert_eq!(numbered(&held), ("due".to_owned(), 2));
     // The number the message has now isn't the one it was scheduled with.
-    assert_eq!(session.request(&node, &cancel(&[2])).unwrap().code, 404);
+    assert_not_found(&session.request(&node, &cancel(&[2])).unwrap());
 }
 
 #[test]
@@ -1237,7 +1324,7 @@ fn a_dead_letter_queue_schedules_nothing() {
     assert_eq!(session.request(&dead, &request).unwrap().code, 501);
     assert!(messages(&bus).is_empty());
     session.request(&node, &request).unwrap();
-    assert_eq!(session.request(&dead, &cancel(&[1])).unwrap().code, 404);
+    assert_not_found(&session.request(&dead, &cancel(&[1])).unwrap());
     now(&bus, 5);
     assert_eq!(session.fetch(&to, 1).len(), 1);
 }
@@ -1881,13 +1968,23 @@ fn a_request_for_two_messages_changes_none_after_another_takes_the_second() {
     let accepted = Outcome::Accepted(Accepted {});
     assert!(session.settle(&to, &one, accepted).is_accepted());
 
-    let request = schedule(&[("first", 5), ("second", 5)]);
+    let request = schedule(&[("first", 10), ("second", 5)]);
     let scheduled = session.request(&node, &request).unwrap();
     assert_eq!(field(&scheduled, "sequence-numbers"), longs(&[3, 4]));
-    let cancellation = ask_once(&bus, cancel(&[4]), 200);
-    let refused = after_other(cancellation, || session.request(&node, &cancel(&[3, 4])));
-    assert_eq!(refused.unwrap().code, 404);
-    assert_eq!(session.request(&node, &cancel(&[3])).unwrap().code, 200);
+    let receipt = {
+        let bus = Arc::clone(&bus);
+        move || {
+            now(&bus, 5);
+            let (mut session, _, to, _) = attached(&bus);
+            let second = session.fetch(&to, 1).remove(0);
+            let accepted = Outcome::Accepted(Accepted {});
+            assert!(session.settle(&to, &second.tag, accepted).is_accepted());
+        }
+    };
+    let refused = after_other(receipt, || session.request(&node, &cancel(&[3, 4])));
+    assert_not_found(&refused.unwrap());
+    let left: Vec<_> = messages(&bus).iter().map(|left| left.sequence).collect();
+    assert_eq!(left, [3]);
 }
 
 #[test]

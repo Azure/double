@@ -16,8 +16,8 @@ use azure_double_amqp::{Message, Response, timestamp};
 
 use crate::bus::{Bus, Stored};
 use crate::messages::{
-    Changes, Disposition, Kind, NoMessage, Node, SCHEDULED_ANNOTATION, Taken, changes_of,
-    optional_text, outgoing, scheduled_time, text, unserved,
+    Changes, Disposition, Kind, NoMessage, Node, NotCanceled, SCHEDULED_ANNOTATION, Taken,
+    changes_of, optional_text, outgoing, scheduled_time, text, unserved,
 };
 use crate::rules::{self, Rule};
 
@@ -37,6 +37,7 @@ const PROPERTIES: &str = "properties-to-modify";
 /// released .NET client reports as `MessagingEntityAlreadyExists`.
 const ALREADY_EXISTS: &str = "com.microsoft:entity-already-exists";
 const NOT_FOUND: &str = "amqp:not-found";
+const NOT_ALLOWED: &str = "amqp:not-allowed";
 /// What Azure answers to an `add-rule` request with a filter or an action it refuses, as the
 /// `rule-manager` scenario recorded it.
 const UNABLE: &str = "The service was unable to process the request; please retry the operation.";
@@ -264,18 +265,22 @@ impl Request<'_> {
     }
 
     /// Removes every message the request names, or none when a number names no message that a
-    /// client scheduled. A message whose scheduled time has come stays in the queue.
+    /// client scheduled. A message whose scheduled time has come stays in the queue. A canceled
+    /// message can be canceled again only in a queue, and only until its scheduled time.
     fn cancel(&self) -> Result<Response, Refused> {
         self.not_subscription()?;
-        let numbers = distinct(self.numbers("sequence-numbers")?);
-        let cancelled = if self.node.kind == Kind::Topic {
+        let numbers = self.numbers("sequence-numbers")?;
+        let canceled = if self.node.kind == Kind::Topic {
             self.bus.cancel_topic(self.node, &numbers)
         } else {
             self.bus.cancel(self.node, &numbers)
         };
-        cancelled
+        canceled
             .ok_or_else(queue_gone)?
-            .map_err(|missing| not_found("scheduled", &missing))?;
+            .map_err(|refused| match refused {
+                NotCanceled::Missing => messages_not_found(),
+                NotCanceled::Refused(sequence) => refused_before(sequence),
+            })?;
         Ok(ok(Value::Null))
     }
 
@@ -303,7 +308,7 @@ impl Request<'_> {
             .bus
             .receive_deferred(self.node, &numbers, settled)
             .ok_or_else(queue_gone)?
-            .map_err(|missing| not_found("deferred", &missing))?;
+            .map_err(|NoMessage| messages_not_found())?;
         let item = |(message, lock): &Taken| {
             let bytes = encoded(message, lock.as_ref().map(|lock| lock.until));
             let mut item = vec![("message", Value::Binary(bytes))];
@@ -540,11 +545,17 @@ fn lock_lost() -> Refused {
     refused(410, "The lock supplied is invalid.")
 }
 
-/// The answer to a request for `missing`, which names no message that is `kind`.
-fn not_found(kind: &str, missing: &NoMessage) -> Refused {
-    let NoMessage(sequence) = missing;
-    let response = Response::new(404, Value::Null).with_condition(MESSAGE_NOT_FOUND);
-    Refused(Box::new(response.with_description(format!(
-        "The {kind} message with the sequence number {sequence} wasn't found."
-    ))))
+/// What Azure answers to a cancel that names `sequence` after a refused one did. The released .NET
+/// client reports it as an `InvalidOperationException`.
+fn refused_before(sequence: i64) -> Refused {
+    let description = format!(
+        "The scheduled message with SequenceNumber = {sequence} is already being cancelled."
+    );
+    refused_with(400, NOT_ALLOWED, description)
+}
+
+/// What Azure answers to a request that names a sequence number no message it can take has.
+fn messages_not_found() -> Refused {
+    let description = "Messages not found. One or more sequence numbers missing.";
+    refused_with(500, MESSAGE_NOT_FOUND, description)
 }

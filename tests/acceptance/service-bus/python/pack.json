@@ -83,6 +83,50 @@
           "version": "7.15.0"
         }
       }
+    },
+    {
+      "case": {
+        "id": "python-missing-deferred-refused",
+        "kind": "negative",
+        "initial_state": "A new queue is empty and never assigned the sequence number 987654321.",
+        "action": "Receive the deferred message 987654321 with ServiceBusReceiver.receive_deferred_messages.",
+        "expected_result": "The receive raises MessageNotFoundError with the condition com.microsoft:message-not-found and the status 500.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#receive-by-sequence-number",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Summary of the operation: a receive names the sequence numbers of deferred messages, and statusCode 200 means success, otherwise failed. It doesn't give the status or condition of a failure. Those are the ones in the runs against Azure on 2026-12-27 with azure-servicebus 7.15.0 and a Standard namespace, which https://github.com/Azure/double/pull/1023 records."
+        },
+        "comparison_rules": "Compare the exception type exactly, and the condition and status that the exception's text names. The description isn't compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Use trusted HTTPS and AMQP over TLS on port 5671, no faults, and a Standard namespace with a synthetic tenant. Retries are off.",
+        "client": {
+          "name": "azure-servicebus",
+          "version": "7.15.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-missing-scheduled-refused",
+        "kind": "negative",
+        "initial_state": "A new queue is empty and never assigned the sequence number 987654321.",
+        "action": "Cancel the scheduled message 987654321 two times with ServiceBusSender.cancel_scheduled_messages.",
+        "expected_result": "The first cancel raises MessageNotFoundError with the condition com.microsoft:message-not-found and the status 500. The second raises ServiceBusError with the condition amqp:not-allowed and the status 400.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#cancel-scheduled-message",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Summary of the operation: a cancel names the sequence numbers of scheduled messages, and statusCode 200 means success, otherwise failed. It doesn't give the status or condition of a failure. Those are the ones in the runs against Azure on 2026-12-27 with azure-servicebus 7.15.0 and a Standard namespace, which https://github.com/Azure/double/pull/1023 records."
+        },
+        "comparison_rules": "Compare the exception type exactly, and the condition and status that the exception's text names. The description isn't compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Use trusted HTTPS and AMQP over TLS on port 5671, no faults, and a Standard namespace with a synthetic tenant. Retries are off.",
+        "client": {
+          "name": "azure-servicebus",
+          "version": "7.15.0"
+        }
+      }
     }
   ]
 }
