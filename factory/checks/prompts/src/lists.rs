@@ -1,7 +1,7 @@
 //! The parts of the repository's lists that a build may change with the crate or the suite it adds.
 //! A test in `xtask` compares each list with the files it lists, so a build that adds one without
 //! its entry fails that test.
-use crate::late::text_at;
+use crate::late::{git, text_at};
 use std::path::Path;
 
 /// The page whose crate table has a row for each crate that `cargo xtask pages` finds, and the
@@ -63,7 +63,18 @@ pub(crate) fn beside_suites(
     })
 }
 
-/// `files` without `path` when the text that `rest` leaves of it is the same at both commits.
+/// Whether `path` is a regular file that isn't executable at `commit`. Git records that as the
+/// mode `100644`.
+fn plain_file(root: &Path, commit: &str, path: &str) -> Result<bool, String> {
+    let listing = ["ls-tree", "--full-tree", "--format=%(objectmode)"];
+    let mode = git(root, &[&listing[..], &[commit, "--", path]].concat())
+        .map_err(|error| format!("{path} at {commit}: cannot look up the file: {error}"))?;
+    Ok(mode.trim_ascii() == b"100644")
+}
+
+/// `files` without `path` when the file is a plain one at both commits and the text that `rest`
+/// leaves of it is the same at both. A commit that changes its mode keeps the path, and so does
+/// one that puts anything else in its place, such as a directory, whose text is never read.
 fn beside(
     root: &Path,
     base: &str,
@@ -72,7 +83,8 @@ fn beside(
     path: &str,
     rest: impl Fn(&str) -> Option<Vec<String>>,
 ) -> Result<Vec<String>, String> {
-    if files.iter().any(|file| file == path) {
+    let listed = files.iter().any(|file| file == path);
+    if listed && plain_file(root, base, path)? && plain_file(root, commit, path)? {
         let before = text_at(root, base, path)?.and_then(|text| rest(&text));
         let after = text_at(root, commit, path)?.and_then(|text| rest(&text));
         if before.is_some() && before == after {

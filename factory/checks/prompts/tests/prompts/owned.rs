@@ -434,6 +434,59 @@ pub(crate) fn a_build_changes_only_the_crate_table_of_the_architecture_page() {
             PAGE,
         );
     }
+
+    // The page's file mode isn't part of the crate table, so a commit that changes it is
+    // refused, whether it also adds a row or changes nothing else.
+    let work = tree.work();
+    for (page, change) in [
+        (
+            architecture(row, "After."),
+            "List a crate and change the mode",
+        ),
+        (architecture("", "After."), "Change only the mode"),
+    ] {
+        write(&tree, PAGE, &page);
+        git(&work, &["add", "--all"]);
+        git(&work, &["update-index", "--chmod=+x", PAGE]);
+        git(
+            &work,
+            &["commit", "--quiet", "--no-verify", "--message", change],
+        );
+        let changed = git(&work, &["rev-parse", "HEAD"]);
+        refuses(
+            &check_under(&tree, &base, &changed, "graph", UNBUILT, &[]),
+            PAGE,
+        );
+    }
+
+    // The page is executable at the last commit above. A commit that keeps that mode and only
+    // lists a crate is refused too: the build may edit a plain file, not any file whose mode
+    // stays the same.
+    let executable = git(&work, &["rev-parse", "HEAD"]);
+    write(&tree, PAGE, &architecture(row, "After."));
+    git(&work, &["add", "--all"]);
+    git(&work, &["update-index", "--chmod=+x", PAGE]);
+    let message = "List a crate in an executable page";
+    git(
+        &work,
+        &["commit", "--quiet", "--no-verify", "--message", message],
+    );
+    let listed = git(&work, &["rev-parse", "HEAD"]);
+    refuses(
+        &check_under(&tree, &executable, &listed, "graph", UNBUILT, &[]),
+        PAGE,
+    );
+
+    // A directory in the page's place has no crate table, so the page and the file in the
+    // directory are both refused.
+    fs::remove_file(work.join(PAGE)).unwrap();
+    write(&tree, &format!("{PAGE}/inner.md"), "Text.\n");
+    let replaced = commit(&work, "Replace the page with a directory");
+    let result = check_under(&tree, &base, &replaced, "graph", UNBUILT, &[]);
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    let refused = |path: &str| format!("build-the-fake: path-not-owned: {path}");
+    let expected = [refused(PAGE), refused(&format!("{PAGE}/inner.md"))].join("\n");
+    assert_eq!(result.stderr.trim(), expected);
 }
 
 /// A repair keeps the suite that check-and-repair committed and its entries in the lists of
