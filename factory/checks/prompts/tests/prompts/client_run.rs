@@ -381,6 +381,37 @@ pub(crate) fn client_tests_without_the_selection_clear_the_run_report() {
     unavailable(&tree, &ran, "no package selection in the run");
 }
 
+/// A package selection that is a link leading nowhere, here to a missing selection in another
+/// run, can't be shown to be inside run `oi`: the client tests refuse it before they remove
+/// anything, so the run's earlier report stays as it was.
+pub(crate) fn client_tests_refuse_a_selection_link_that_leads_nowhere() {
+    let tree = Tree::new("client-run-dangling-package");
+    script_acceptance(&tree, 0, &report(true));
+    retain(&tree, "runs/oi/record/1.json", r#"{"results":[]}"#, STARTED);
+    retain(&tree, CONTROLS, &controls().to_string(), STARTED);
+    let earlier = report(true).to_string();
+    retain(&tree, REPORT, &earlier, STARTED);
+    let state = tree.root.join("state");
+    let elsewhere = state.join("runs/other/steps/integrate-before-double/select-package");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let link = state.join(PACKAGE);
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    if linked(&link, &elsewhere.join("1")).is_empty() {
+        return;
+    }
+    let ran = run_client_tests(&tree, &[]);
+    let now = fs::read_to_string(state.join(REPORT))
+        .unwrap_or_else(|error| panic!("the run's earlier report is gone: {error}"));
+    assert_eq!(now, earlier, "the run's earlier report changed");
+    assert_eq!(ran.code, Some(2), "{}", ran.stderr);
+    assert!(ran.stdout.is_empty(), "{}", ran.stdout);
+    assert!(
+        ran.stderr.contains("a link that leads nowhere"),
+        "{}",
+        ran.stderr
+    );
+}
+
 /// Runs the client tests in run `oi` with an acceptance check that fails and with one that
 /// passes, and asserts each is refused with a message that `says` why and leaves every report in
 /// `reports` as it was.

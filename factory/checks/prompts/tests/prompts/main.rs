@@ -782,6 +782,10 @@ const TESTS: &[harness::Test] = &[
         client_run::client_tests_without_the_selection_clear_the_run_report,
     ),
     (
+        "client_tests_refuse_a_selection_link_that_leads_nowhere",
+        client_run::client_tests_refuse_a_selection_link_that_leads_nowhere,
+    ),
+    (
         "client_tests_read_only_their_own_scratch_report",
         client_run::client_tests_read_only_their_own_scratch_report,
     ),
