@@ -2,6 +2,9 @@
 
 #[path = "support/manifests.rs"]
 mod manifests;
+#[path = "support/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 
 use std::env;
 use std::fs;
@@ -130,18 +133,16 @@ fn failed_acceptance(failure: &str) -> (Output, String) {
         .map(|dir| dir.join(format!("{runtime}{}", env::consts::EXE_SUFFIX)))
         .find(|path| path.is_file())
         .expect("the engine executable");
-    let scratch =
-        env::temp_dir().join(format!("double-ci-engine-{}-{failure}", std::process::id()));
-    fs::create_dir(&scratch).expect("create the engine proxy directory");
+    let scratch = Scratch::new("double-ci-engine", failure);
     checked(
         &Command::new("rustc")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/ci_engine.rs"))
             .args(["--edition=2024", "-o"])
-            .arg(scratch.join(format!("{runtime}{}", env::consts::EXE_SUFFIX)))
+            .arg(scratch.path(&format!("{runtime}{}", env::consts::EXE_SUFFIX)))
             .output()
             .expect("compile the engine proxy"),
     );
-    let paths: Vec<PathBuf> = [scratch.clone()]
+    let paths: Vec<PathBuf> = [scratch.0.clone()]
         .into_iter()
         .chain(env::split_paths(&path))
         .collect();
@@ -157,7 +158,7 @@ fn failed_acceptance(failure: &str) -> (Output, String) {
         .env("DOUBLE_TEST_CI_STEPS", "fmt")
         .output()
         .expect("run the isolated CI command");
-    fs::remove_dir_all(scratch).expect("remove the engine proxy directory");
+    scratch.remove().expect("remove the engine proxy directory");
     let output = String::from_utf8_lossy(&result.stdout);
     writeln!(io::stdout().lock(), "{output}").expect("write the isolated CI output");
     writeln!(

@@ -42,6 +42,9 @@ mod rust_files;
 mod rust_modules;
 mod sample;
 mod sample_infra;
+#[cfg(test)]
+#[path = "../tests/support/scratch.rs"]
+mod scratch;
 mod version;
 mod verus;
 mod workspace_lints;

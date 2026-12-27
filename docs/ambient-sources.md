@@ -126,7 +126,7 @@ Service code reads configuration only from what the instance declares, and the e
 The Clippy configuration rejects calls to `std::env::var`, `var_os`, `vars`, `args`, `temp_dir`, `home_dir`, and `current_dir`, except in the functions that hold an exception. The two entry points above hold one each. Code outside the services reads them under an `#[expect]` attribute, scoped to the smallest item that needs the source, whose reason names the source:
 
 - A build script reads the configuration Cargo declares in its environment variables, in one function such as `cargo_directory` in [`crates/azure-double/build.rs`](../crates/azure-double/build.rs).
-- A test's scratch directory lives in the system's temporary directory, which the test harness owns.
+- A test's scratch directory lives in the system's temporary directory, which the test harness owns. An `xtask` test makes its directory with `Scratch` in [`xtask/tests/support/scratch.rs`](../xtask/tests/support/scratch.rs), which holds the exception, so the test needs none of its own. Dropping the `Scratch` removes the directory, also when an assertion fails, and discards a failure to remove it. A test that must fail when it leaves its directory behind ends with `Scratch::remove`, which returns that failure.
 - Contributor tooling, such as `xtask`, reads its own command line and environment, which are its configuration interface.
 
 To add an environment variable for the library's code, add a `Variable` to `environment.rs` and read it with `Environment::get`. To add a setting for Microsoft Graph, read it in `graph_settings`, add it to Graph's `Settings`, and list it in the Graph settings table. Graph's settings move to `environment.rs` when Graph becomes its own crate.
