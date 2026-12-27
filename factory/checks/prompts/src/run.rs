@@ -143,10 +143,10 @@ const CLIENT_REPORT: &str = "client-tests.json";
 /// the evidence a later step classifies. A report counts as a run only with a run ID and a
 /// scenario a client runner reported. When the clients can't run (no `acceptance`, no engine, no
 /// local image, no pinned image, no suite or one outside the repository, no run, a package
-/// selection that resolves outside its run, a run or client-view folder that is a link, a
-/// client-view that leads outside the run, `acceptance` stopped, exited other than 0 or 1, wrote
-/// no report, or ran no client) it leaves no report, prints nothing, says why on standard error,
-/// and exits 2.
+/// selection that resolves outside its run or through a link that leads nowhere, a run or
+/// client-view folder that is a link, a client-view that leads outside the run, `acceptance`
+/// stopped, exited other than 0 or 1, wrote no report, or ran no client) it leaves no report,
+/// prints nothing, says why on standard error, and exits 2.
 pub(crate) fn client_tests(
     package: &Path,
     controls: &Path,
@@ -274,6 +274,8 @@ fn own_folder(folder: &Path) -> Result<(), String> {
 /// so the client tests read the selection of the same run that keeps their report. A selection
 /// that doesn't exist is judged by the nearest folder on its path that does, so a missing
 /// selection in the run still lets the client tests clear the run's old report before they fail.
+/// A part of the path that is there but doesn't resolve, a link that leads nowhere, is refused:
+/// where it would lead can't be shown to be inside `run`.
 fn selected_in(package: &Path, run: &Path) -> Result<(), String> {
     let folder = fs::canonicalize(run)
         .map_err(|error| format!("cannot resolve {}: {error}", run.display()))?;
@@ -282,6 +284,13 @@ fn selected_in(package: &Path, run: &Path) -> Result<(), String> {
         match fs::canonicalize(path) {
             Ok(file) => break file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if fs::symlink_metadata(path).is_ok() {
+                    return Err(format!(
+                        "{} is a link that leads nowhere, so it can't be shown to be inside {}",
+                        path.display(),
+                        run.display()
+                    ));
+                }
                 path = path
                     .parent()
                     .ok_or_else(|| format!("cannot resolve {}: {error}", package.display()))?;
