@@ -3,6 +3,9 @@
 use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;
 use std::env;
+use std::ffi::OsStr;
+#[cfg(unix)]
+use std::ffi::OsString;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead, BufReader, Write};
@@ -15,6 +18,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+#[cfg(unix)]
+#[path = "../../../../xtask/tests/support/executable.rs"]
+mod executable;
 mod support;
 
 const IMAGE: &str = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545";
@@ -476,16 +482,85 @@ fn host_settings() -> Vec<(PathBuf, u64)> {
     files
 }
 
+/// A started acceptance check, which runs in its own process group on Unix. Dropping it while
+/// the check still runs kills the check and, on Unix, every process in its group. It waits up
+/// to 10 seconds for the group to empty, and then runs `cargo xtask run cleanup` for the run
+/// once the check has printed its ID. A test that fails by an assertion drops it. A test that
+/// is killed from outside drops nothing, so its check keeps running and removes what the run
+/// owns when it ends.
 struct Running {
     child: Child,
+    /// The run's ID, empty until the check prints it.
     id: String,
-    log: JoinHandle<String>,
+    log: Option<JoinHandle<String>>,
     report: PathBuf,
 }
 
+impl Running {
+    /// Kills every process in the check's group and waits up to 10 seconds for the group to
+    /// empty. A `podman` command the check started is in the group, so it can't ask the engine
+    /// for a resource afterward.
+    #[cfg(unix)]
+    fn stop(&mut self) {
+        let group = format!("-{}", self.child.id());
+        let signal = |signal: &str| {
+            Command::new("kill")
+                .args([signal, "--", &group])
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        signal("-KILL");
+        let _ = self.child.wait();
+        // A killed process stays in its group until its new parent collects it, so poll for up
+        // to 10 seconds.
+        for _ in 0..100 {
+            if !signal("-0") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // A check that has ended may have a group ID that already names another group.
+        if !matches!(self.child.try_wait(), Ok(None)) {
+            return;
+        }
+        self.stop();
+        // A killed check removes nothing itself. The test already reports its own failure, so
+        // a cleanup failure here has nowhere to go.
+        if !self.id.is_empty() {
+            let _ = Command::new("cargo")
+                .args(["xtask", "run", "cleanup", &self.id, "--runtime", "podman"])
+                .current_dir(root())
+                .status();
+        }
+    }
+}
+
 fn spawn(suite: &Path, name: &str) -> Running {
+    spawn_on(suite, name, None)
+}
+
+/// Starts the check like `spawn`, with `search` as its `PATH` when given.
+fn spawn_on(suite: &Path, name: &str, search: Option<&OsStr>) -> Running {
     let report = scratch(&format!("{name}.json"));
-    let mut child = command(suite, &report)
+    let mut command = command(suite, &report);
+    if let Some(search) = search {
+        command.env("PATH", search);
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
@@ -503,15 +578,16 @@ fn spawn(suite: &Path, name: &str) -> Running {
         }
         text
     });
-    let id = receiver
+    let mut running = Running {
+        child,
+        id: String::new(),
+        log: Some(log),
+        report,
+    };
+    running.id = receiver
         .recv_timeout(Duration::from_secs(300))
         .expect("the check prints its run ID");
-    Running {
-        child,
-        id,
-        log,
-        report,
-    }
+    running
 }
 
 /// The names of the resources a run recorded, read from its current manifest: the
@@ -593,15 +669,11 @@ fn acceptance_is_hermetic() {
     }
 
     let mut owned = Vec::new();
-    for run in runs {
-        let Running {
-            mut child,
-            id,
-            log,
-            report,
-        } = run;
-        let status = child.wait().unwrap();
+    for mut run in runs {
+        let status = run.child.wait().unwrap();
+        let log = run.log.take().expect("the log is read once");
         let log = log.join().unwrap();
+        let (id, report) = (run.id.clone(), run.report.clone());
         writeln!(io::stdout().lock(), "=== run {id}: {status}\n{log}").unwrap();
         assert!(status.success(), "{log}");
         let report = read_report(&report, &log);
@@ -630,6 +702,155 @@ fn acceptance_is_hermetic() {
     assert_eq!(conflict.kind(), io::ErrorKind::AddrInUse);
     assert_eq!(listener.local_addr().unwrap(), address);
     assert_eq!(host_settings(), settings);
+}
+
+/// The stand-in `podman`, after the lines that set `PATH` and `state`. It passes the first
+/// `run` command, which starts the product, to the real program. It holds the second one: it
+/// creates `held`, waits about a minute without calling the engine, and exits 1. It passes every
+/// other call to the real program.
+#[cfg(unix)]
+const HELD: &str = r#"if [ "$1" = run ] && ! mkdir "$state/passed" 2>/dev/null && mkdir "$state/held" 2>/dev/null; then
+  polls=0
+  while [ "$polls" -lt 600 ]; do
+    sleep 0.1
+    polls=$((polls + 1))
+  done
+  echo "stand-in podman held this command" >&2
+  exit 1
+fi
+exec podman "$@"
+"#;
+
+/// A stand-in `podman` that the check finds first on its `PATH` and that holds the check's
+/// second `podman run` open, so a test can fail while that command runs and the product
+/// container exists.
+#[cfg(unix)]
+struct Held {
+    root: PathBuf,
+}
+
+#[cfg(unix)]
+impl Held {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
+    fn new(test: &str) -> Self {
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("acceptance-{}-{test}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (bin, state) = (root.join("bin"), root.join("state"));
+        fs::create_dir_all(&bin).expect("create the stand-in folder");
+        fs::create_dir_all(&state).expect("create the stand-in state folder");
+        let path = env::var("PATH").expect("the test has a PATH");
+        let quoted = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
+        let script = format!(
+            "#!/bin/sh\nPATH={}; export PATH\nstate={}\n{HELD}",
+            quoted(&path),
+            quoted(&state.display().to_string())
+        );
+        executable::write_executable(&bin.join("podman"), &script);
+        Self { root }
+    }
+
+    /// The `PATH` that puts the stand-in first.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
+    fn path(&self) -> OsString {
+        let mut path = self.root.join("bin").into_os_string();
+        path.push(":");
+        path.push(env::var_os("PATH").expect("the test has a PATH"));
+        path
+    }
+
+    /// Whether the stand-in holds a `podman run` command.
+    fn holds(&self) -> bool {
+        self.root.join("state/held").exists()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// What the forced-failure test unwinds with, so it can tell its own failure from any other.
+#[cfg(unix)]
+struct Injected;
+
+/// The IDs of the containers that carry the label of run `id`, running or not.
+#[cfg(unix)]
+fn labeled_containers(id: &str) -> String {
+    let filter = format!("label={LABEL}={id}");
+    let listed = podman(&["container", "ls", "-a", "-q", "--filter", &filter]);
+    listed.trim().to_owned()
+}
+
+/// A test that fails while a `podman run` command the check started is held open leaves no
+/// process in the check's group and nothing the run owns. The product container exists when the
+/// test fails, so only the guard's cleanup removes it. The held command is a stand-in that only
+/// the kill of the whole group stops, so killing the check alone leaves the group alive.
+#[cfg(unix)]
+#[test]
+fn a_failed_test_stops_the_check_and_removes_what_its_run_owns() {
+    let suite = fixture("pass.toml");
+    let held = Held::new("unwound");
+    let mut started = None;
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut run = spawn_on(&suite, "unwound", Some(&held.path()));
+        started = Some((run.id.clone(), run.child.id(), String::new()));
+        // Poll every 100 milliseconds for up to five minutes.
+        for poll in 0.. {
+            assert!(poll < 3000, "the check never ran a second `podman run`");
+            if held.holds() {
+                break;
+            }
+            if let Some(status) = run.child.try_wait().unwrap() {
+                let log = run.log.take().expect("the log is read once");
+                let log = log.join().unwrap();
+                panic!("the check ended before its second `podman run`: {status}\n{log}");
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        // The check ran the second command only after the first one started the product.
+        started = Some((run.id.clone(), run.child.id(), labeled_containers(&run.id)));
+        // This unwinds like a failed assertion and prints no message.
+        std::panic::resume_unwind(Box::new(Injected));
+    }));
+    let failure = failed.expect_err("the test body fails");
+    assert!(
+        failure.is::<Injected>(),
+        "the test failed before the check's second `podman run` was held"
+    );
+    let (id, group, product) = started.expect("the check started");
+    assert_ne!(product, "", "no product container existed for {id}");
+    assert_eq!(
+        product.lines().count(),
+        1,
+        "more than the product container existed for {id}: {product}"
+    );
+    let alive = Command::new("kill")
+        .args(["-0", "--", &format!("-{group}")])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(
+        !alive.success(),
+        "a process in the check's group still runs"
+    );
+    assert_eq!(labeled_containers(&id), "", "container left behind by {id}");
+    for kind in ["network", "volume", "image"] {
+        let filter = format!("label={LABEL}={id}");
+        let mut args = vec![kind, "ls", "-q", "--filter", &filter];
+        if kind == "image" {
+            args.push("-a");
+        }
+        assert_eq!(podman(&args).trim(), "", "{kind} left behind by {id}");
+    }
 }
 
 /// The tools image by digest, from `ACCEPTANCE_TOOLS_IMAGE`, and the image ID Podman gives it.

@@ -1,8 +1,17 @@
 //! Work that never started or was interrupted after a charge doesn't use up a step's attempts;
 //! an interruption charged nothing does, because the budget can't bound its reruns.
-use crate::support::{BUILD, PLAN, Scratch, start_args, text};
+use crate::support::{BUILD, PLAN, Runner, Scratch, stand_in_runs, start_args, text};
 use serde_json::{Value, json};
-use std::{fmt::Write as _, fs, process::Child};
+use std::{
+    fmt::Write as _,
+    fs,
+    io::Read as _,
+    panic::{self, AssertUnwindSafe},
+    process::ChildStderr,
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
 
 /// The attempt number of each work order the stand-in received for `step`.
 fn attempts(scratch: &Scratch, step: &str) -> Vec<Value> {
@@ -148,13 +157,164 @@ pub(crate) fn missing_dispatch_program_names_path() {
 
 /// Kills the runner while the stand-in hangs in `build`, then lets that stand-in finish and
 /// rearms the markers for the next hang.
-pub(crate) fn interrupt_build(scratch: &Scratch, mut runner: Child) {
+pub(crate) fn interrupt_build(scratch: &Scratch, mut runner: Runner) {
     scratch.wait_while_running(&mut runner, "started");
     runner.kill().unwrap();
     runner.wait().unwrap();
     scratch.release();
     scratch.wait_for("done");
     scratch.rearm();
+}
+
+/// What a forced-failure test unwinds with, so it can tell its own failure from any other.
+struct Injected;
+
+/// Starts a run whose stand-in hangs in `build` after `pause` milliseconds, waits until that
+/// stand-in runs, and then fails like a test's assertion with the runner still held. The
+/// runner's drop waits `patience` polls when one is given. Returns the runner's error output.
+fn fail_while_build_hangs(scratch: &Scratch, pause: u64, patience: Option<usize>) -> ChildStderr {
+    // Only the first stand-in pauses, so the attempts after the release end at once.
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "hang": true, "pause": pause }, { "hang": true }],
+    }));
+    let started = scratch.script.with_extension("json.started");
+    let log = scratch.script.with_extension("json.log");
+    let mut stderr = None;
+    let failed = panic::catch_unwind(AssertUnwindSafe(|| {
+        let mut runner = scratch.spawn("unwound", "30");
+        if let Some(patience) = patience {
+            runner.patience = patience;
+        }
+        if pause == 0 {
+            scratch.wait_while_running(&mut runner, "started");
+        } else {
+            // About sixty seconds of polls for the second work order, which is `build`'s. Its
+            // stand-in ends the line just before it pauses.
+            for poll in 0.. {
+                assert!(poll < 1200, "the runner never dispatched `build`");
+                assert_eq!(runner.try_wait().unwrap(), None, "the runner exited");
+                let orders = fs::read_to_string(&log).unwrap_or_default();
+                if orders.matches('\n').count() == 2 {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            assert!(!started.exists(), "the stand-in didn't pause");
+        }
+        stderr = runner.stderr.take();
+        // This unwinds like a failed assertion and prints no message.
+        panic::resume_unwind(Box::new(Injected));
+    }));
+    let failure = failed.expect_err("the test body fails");
+    assert!(
+        failure.is::<Injected>(),
+        "the test failed before its stand-in hung"
+    );
+    stderr.unwrap()
+}
+
+/// Checks from outside that the stand-ins finished and the runner, which held `stderr`, ended.
+fn nothing_runs(scratch: &Scratch, mut stderr: ChildStderr) {
+    assert!(
+        scratch.script.with_extension("json.done").exists(),
+        "the stand-in never finished"
+    );
+    assert!(!stand_in_runs(&scratch.script), "a stand-in still runs");
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text);
+        let _ = send.send(());
+    });
+    assert!(
+        receive.recv_timeout(Duration::from_secs(10)).is_ok(),
+        "the runner still runs"
+    );
+}
+
+/// A test that fails while its runner waits on a hanging stand-in leaves neither running: the
+/// stand-in is released and finishes, and the runner ends.
+pub(crate) fn failed_test_stops_the_runner_and_releases_the_stand_in() {
+    let scratch = Scratch::new("unwound");
+    let stderr = fail_while_build_hangs(&scratch, 0, None);
+    nothing_runs(&scratch, stderr);
+}
+
+/// The same failure waits for a stand-in that runs but creates `started` only six seconds
+/// later.
+pub(crate) fn failed_test_waits_for_a_stand_in_that_has_not_reported() {
+    let scratch = Scratch::new("unreported");
+    let stderr = fail_while_build_hangs(&scratch, 6000, None);
+    nothing_runs(&scratch, stderr);
+}
+
+/// A stand-in that outlives the failing test's wait keeps its scratch folder, finds its release
+/// marker there, and finishes.
+pub(crate) fn failed_test_keeps_the_folder_of_a_stand_in_that_outlives_it() {
+    let scratch = Scratch::new("outlived");
+    // Two waits of two polls each end well before the stand-in's five-second pause does.
+    let stderr = fail_while_build_hangs(&scratch, 5000, Some(2));
+    let (root, script) = (scratch.root.clone(), scratch.script.clone());
+    drop(scratch);
+    assert!(root.exists(), "the folder went while its stand-in ran");
+    // About twenty seconds of polls.
+    for poll in 0.. {
+        assert!(poll < 400, "the stand-in never finished");
+        if !stand_in_runs(&script) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(script.with_extension("json.done").exists());
+    drop(stderr);
+    let _ = fs::remove_dir_all(root);
+}
+
+/// A stand-in that has started but has created no `running` file when the failing test's wait
+/// ends keeps its scratch folder too. It then starts, finds its release marker there, and
+/// finishes.
+pub(crate) fn failed_test_keeps_the_folder_of_a_stand_in_that_has_not_reported_it_runs() {
+    let scratch = Scratch::new("unstarted");
+    scratch.answers(&json!({ "plan": [{ "hang": true }] }));
+    let late = scratch.script.with_extension("json.late");
+    fs::write(&late, "").unwrap();
+    let mut stderr = None;
+    let failed = panic::catch_unwind(AssertUnwindSafe(|| {
+        let mut runner = scratch.spawn("unstarted", "30");
+        // Two waits of two polls each end while the stand-in still waits to start.
+        runner.patience = 2;
+        scratch.wait_while_running(&mut runner, "spawned");
+        assert!(!stand_in_runs(&scratch.script), "the stand-in didn't wait");
+        stderr = runner.stderr.take();
+        // This unwinds like a failed assertion and prints no message.
+        panic::resume_unwind(Box::new(Injected));
+    }));
+    let failure = failed.expect_err("the test body fails");
+    assert!(
+        failure.is::<Injected>(),
+        "the test failed before its stand-in started"
+    );
+    let (root, script) = (scratch.root.clone(), scratch.script.clone());
+    drop(scratch);
+    assert!(
+        root.exists(),
+        "the folder went while its stand-in waited to start"
+    );
+    assert!(!stand_in_runs(&script), "the stand-in didn't wait");
+    assert!(!script.with_extension("json.started").exists());
+    fs::remove_file(&late).unwrap();
+    // About twenty seconds of polls for the stand-in to start, find its release, and end.
+    let done = script.with_extension("json.done");
+    for poll in 0.. {
+        assert!(poll < 400, "the stand-in never finished");
+        if done.exists() && !stand_in_runs(&script) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    drop(stderr);
+    let _ = fs::remove_dir_all(root);
 }
 
 /// An interrupted agent attempt whose step says `rerun` runs again, even after more

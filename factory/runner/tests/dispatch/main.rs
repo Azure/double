@@ -136,6 +136,22 @@ const TESTS: &[harness::Test] = &[
         interruption::missing_dispatch_program_names_path,
     ),
     (
+        "failed_test_stops_the_runner_and_releases_the_stand_in",
+        interruption::failed_test_stops_the_runner_and_releases_the_stand_in,
+    ),
+    (
+        "failed_test_waits_for_a_stand_in_that_has_not_reported",
+        interruption::failed_test_waits_for_a_stand_in_that_has_not_reported,
+    ),
+    (
+        "failed_test_keeps_the_folder_of_a_stand_in_that_outlives_it",
+        interruption::failed_test_keeps_the_folder_of_a_stand_in_that_outlives_it,
+    ),
+    (
+        "failed_test_keeps_the_folder_of_a_stand_in_that_has_not_reported_it_runs",
+        interruption::failed_test_keeps_the_folder_of_a_stand_in_that_has_not_reported_it_runs,
+    ),
+    (
         "interrupted_work_reruns_past_attempt_limit",
         interruption::interrupted_work_reruns_past_attempt_limit,
     ),
