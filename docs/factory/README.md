@@ -436,6 +436,8 @@ The [workflow directory](workflows/README.md) maps contributor requests, upstrea
 
 [`factory/workflows/official-integration.yaml`](../../factory/workflows/official-integration.yaml) runs [official integration](workflows/official-integration.md), which the service build's `official-integration` and `integrate-before-double` call steps run in the service build's own run. Its step prompts are in [`factory/prompts/official-integration/`](../../factory/prompts/official-integration/), and the `prompts` check holds each step's output to its schema and to the rules in [`official.rs`](../../factory/checks/prompts/src/official.rs). [Blocks and how to clear them](workflows/official-integration.md#blocks-and-how-to-clear-them) says what holds the run and what resumes it.
 
+[`factory/workflows/pr-review.yaml`](../../factory/workflows/pr-review.yaml) runs [Review a pull request](workflows/pr-review.md). Its step prompt is in [`factory/prompts/pr-review/`](../../factory/prompts/pr-review/), and the `prompts` check holds the step's output to its schema and to the rules in [`review.rs`](../../factory/checks/prompts/src/review.rs). The workflow passes `--contract 22`.
+
 ## Checks and required artifacts
 
 The [pull request dispatcher](checks/pr-dispatch.md) lists review candidates for maintainers. It runs separately from the service build workflows. It isn't a check: it exits with 0 whenever it prints the queue, including pull requests whose checks failed.
