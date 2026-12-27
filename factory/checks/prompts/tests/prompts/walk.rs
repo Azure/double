@@ -8,10 +8,10 @@ use crate::{
     external::scope_with_arm_operations,
     questions::{DECLINED, asked, declined_question},
     rerun::prior,
-    stand_in::retain_evidence,
+    stand_in::{self, retain_evidence},
     support::{
-        CONTRACT, Tree, WORKFLOW, authorized, both_scope, checked, fixture, official_scope, repo,
-        scenario,
+        CONTRACT, Checked, Tree, WORKFLOW, authorized, both_scope, checked, fixture,
+        official_scope, repo, scenario,
     },
 };
 use serde_json::{Map, Value, json};
@@ -674,6 +674,11 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
 
 /// The checked output a step's latest attempt kept in run `run`.
 fn kept(walk: &Walk, run: &str, step: &str) -> Value {
+    serde_json::from_slice(&fs::read(kept_path(walk, run, step)).unwrap()).unwrap()
+}
+
+/// The file that holds the checked output a step's latest attempt kept in run `run`.
+fn kept_path(walk: &Walk, run: &str, step: &str) -> PathBuf {
     let runs = walk.tree.root.join("state/runs");
     let dir = runs.join(run).join("steps").join(step);
     let latest = fs::read_dir(&dir)
@@ -681,8 +686,7 @@ fn kept(walk: &Walk, run: &str, step: &str) -> Value {
         .filter_map(|entry| entry.unwrap().file_name().to_str()?.parse::<u32>().ok())
         .max()
         .unwrap();
-    let bytes = fs::read(dir.join(latest.to_string())).unwrap();
-    serde_json::from_slice(&bytes).unwrap()
+    dir.join(latest.to_string())
 }
 
 /// An all-HTTP run that passed build-protocol-crates takes newer prompts as a new target base
@@ -772,6 +776,288 @@ pub(crate) fn resumed_run_builds_on_a_verified_factory_update() {
     git(&work, &ancestor);
     assert_eq!(git(&work, &["rev-parse", "HEAD"]), registered);
     assert_eq!(fs::read_to_string(&prompt).unwrap(), newer);
+}
+
+/// `path` as Git's configuration and command line both take it on every platform.
+fn slashed(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
+/// A run on the `double` outcome that stopped before build-protocol-crates, with its working
+/// directory at the target base it recorded.
+struct Stopped {
+    walk: Walk,
+    base: String,
+    /// The official repository, whose `main` has moved on to `later` with a change to the
+    /// service's source.
+    official: PathBuf,
+    later: String,
+    /// A commit above `later` that only the run's own `main` has.
+    own: String,
+}
+
+impl Stopped {
+    const RUN: &str = "rg-later";
+
+    fn new(name: &str) -> Self {
+        let walk = Walk::new(name, &fixture("references"), &[]);
+        stand_in::install_git(&walk.tree);
+        let work = walk.tree.work();
+        let base = git(&work, &["rev-parse", "HEAD"]);
+        let official = walk.tree.root.join("official.git");
+        let recorded = walk.tree.root.join("files/target-base.txt");
+        fs::write(recorded, format!("{base}\n")).unwrap();
+        walk.start(Self::RUN, false);
+        let mut stopped = Self {
+            walk,
+            base,
+            official,
+            later: String::new(),
+            own: String::new(),
+        };
+        stopped.run_until("build-protocol-crates");
+        assert_eq!(stopped.walk.steps(), AGENT_STEPS[..3]);
+        assert_eq!(git(&work, &["rev-parse", "HEAD"]), stopped.base);
+
+        let source = work.join("src/lib.rs");
+        fs::write(&source, "//! Changed on the trunk.\n").unwrap();
+        stopped.later = commit_all(&work, "Change the service on the trunk");
+        let copy = stopped.official.display().to_string();
+        git(&work, &["clone", "--quiet", "--bare", ".", &copy]);
+        fs::write(&source, "//! Changed only here.\n").unwrap();
+        stopped.own = commit_all(&work, "Change the service in the run");
+        git(&work, &["checkout", "--quiet", "--detach", &stopped.base]);
+        stopped
+    }
+
+    fn run_until(&self, step: &str) {
+        let out = self
+            .walk
+            .runner_command()
+            .args(["run", "--state", &self.walk.state(), "--run", Self::RUN])
+            .args(["--stop-before", step, "--"])
+            .arg(env::current_exe().unwrap())
+            .arg("dispatch")
+            .arg(&self.walk.script)
+            .output()
+            .unwrap();
+        let out = checked(&out);
+        assert_eq!(out.code, Some(4), "{}{}", out.stdout, out.stderr);
+    }
+
+    /// A target base file that names `commit`.
+    fn target(&self, commit: &str) -> String {
+        let file = self.walk.tree.root.join(format!("files/{commit}.txt"));
+        fs::write(&file, format!("{commit}\n")).unwrap();
+        file.display().to_string()
+    }
+
+    /// Runs the update check with `--before-build` for `run` and the update `to`, with the
+    /// repository at `official` standing in for the official one and `vars` in the environment.
+    fn update(&self, run: &str, to: &str, official: &Path, vars: &[(&str, &str)]) -> Checked {
+        stand_in::serve_official(&self.walk.tree, &slashed(official));
+        let (state, to) = (self.walk.state(), self.target(to));
+        let mut args = vec!["--target-base-update", "--before-build", "--target", "main"];
+        args.extend(["--state", &state, "--run", run, "--to", &to]);
+        self.walk.tree.prompts_env(&args, vars)
+    }
+
+    fn updated(&self, to: &str) -> Checked {
+        self.update(Self::RUN, to, &self.official, &[])
+    }
+}
+
+/// A run that stopped before build-protocol-crates takes a later commit of `main` as its target
+/// base although that commit changes the service's source, which the update check refuses without
+/// `--before-build`. The scope, discovery, and scenarios are reused and pass their checks again on
+/// the later tree, and build-protocol-crates and register-service start from the later commit.
+pub(crate) fn stopped_run_takes_a_later_base_before_it_builds() {
+    let stopped = Stopped::new("walk-later");
+    let (walk, later) = (&stopped.walk, stopped.later.as_str());
+    let work = walk.tree.work();
+    let (recorded, later_file) = (stopped.target(&stopped.base), stopped.target(later));
+    let update = ["--target-base-update", "--from", &recorded, "--to"];
+    let refused = walk.tree.prompts(&[&update[..], &[&later_file]].concat());
+    refused.names("target-base-update: path-not-factory: src/lib.rs");
+    let passed = stopped.updated(later);
+    assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
+
+    git(&work, &["checkout", "--quiet", "-B", "main", later]);
+    let supplied = format!("target-base={later_file}");
+    walk.runner(Stopped::RUN, "supply", &["--input", &supplied]);
+    for step in &AGENT_STEPS[..3] {
+        walk.runner(Stopped::RUN, "revalidate", &["--step", step]);
+    }
+    walk.start_builds_at(later);
+    stopped.run_until("build-the-fake");
+
+    assert_eq!(walk.steps(), AGENT_STEPS[..4]);
+    let order = walk.orders().pop().unwrap();
+    let given = order["inputs"]["target-base"].as_str().unwrap();
+    assert_eq!(fs::read_to_string(given).unwrap().trim(), later);
+    let crates = kept(walk, Stopped::RUN, "build-protocol-crates");
+    assert_eq!(crates["base"], later);
+    assert_eq!(crates["commit"], later);
+    let registration = kept(walk, Stopped::RUN, "register-service");
+    assert_eq!(registration["base"], later);
+}
+
+/// With `--before-build` the working directory must be at the recorded base with nothing changed:
+/// a changed file, an untracked file that Git is told not to show, and a `HEAD` above the base are
+/// each refused.
+pub(crate) fn later_base_needs_a_clean_working_directory() {
+    let stopped = Stopped::new("walk-later-clean");
+    let work = stopped.walk.tree.work();
+    let source = work.join("src/lib.rs");
+    let before = fs::read_to_string(&source).unwrap();
+    fs::write(&source, "//! Changed by hand.\n").unwrap();
+    let changed = stopped.updated(&stopped.later);
+    changed.names("target-base-update: worktree-changed: src/lib.rs");
+    fs::write(&source, &before).unwrap();
+
+    let notes = work.join("notes");
+    fs::create_dir(&notes).unwrap();
+    fs::write(notes.join("one.txt"), "One.\n").unwrap();
+    git(&work, &["config", "status.showUntrackedFiles", "no"]);
+    let untracked = stopped.updated(&stopped.later);
+    untracked.names("target-base-update: worktree-changed: notes/one.txt");
+    fs::remove_dir_all(&notes).unwrap();
+
+    git(&work, &["checkout", "--quiet", "--detach", &stopped.later]);
+    stopped.updated(&stopped.later).names(&format!(
+        "target-base-update: work-above-base: HEAD is {}, not the run's target base {}",
+        stopped.later, stopped.base
+    ));
+}
+
+/// With `--before-build` the run's record must show a run that waits to begin
+/// build-protocol-crates on the `double` outcome: another outcome, a run that is at another step,
+/// one that has begun the building step, and one that already ran it are each refused, and a run
+/// without a record fails.
+pub(crate) fn later_base_needs_a_run_that_built_nothing() {
+    let stopped = Stopped::new("walk-later-unbuilt");
+    let refused = |code: &str| {
+        let prefix = format!("target-base-update: {code}");
+        stopped.updated(&stopped.later).names(&prefix);
+    };
+    let kept_scope = kept_path(&stopped.walk, Stopped::RUN, "select-scope");
+    let scope = fs::read(&kept_scope).unwrap();
+    for outcome in ["both", "official"] {
+        let mut other: Value = serde_json::from_slice(&scope).unwrap();
+        other["outcome"] = json!(outcome);
+        fs::write(&kept_scope, other.to_string()).unwrap();
+        refused("outcome-not-double: ");
+    }
+    let mut named: Value = serde_json::from_slice(&scope).unwrap();
+    named["outcome"] = json!("double");
+    fs::write(&kept_scope, named.to_string()).unwrap();
+    let passed = stopped.updated(&stopped.later);
+    assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
+    fs::write(&kept_scope, scope).unwrap();
+
+    let absent = stopped.update("rg-absent", &stopped.later, &stopped.official, &[]);
+    assert_eq!(absent.code, Some(2), "{}", absent.stderr);
+    let reason = "cannot read the run's record";
+    assert!(absent.stderr.contains(reason), "{}", absent.stderr);
+
+    stopped.walk.start("rg-new", false);
+    let new = stopped.update("rg-new", &stopped.later, &stopped.official, &[]);
+    new.names("target-base-update: run-not-stopped: run `rg-new` isn't waiting to begin");
+    stopped.walk.runner(Stopped::RUN, "next", &[]);
+    refused("run-not-stopped: run `rg-later` isn't waiting to begin");
+    stopped.run_until("build-the-fake");
+    refused("run-not-stopped: run `rg-later` already ran step `build-protocol-crates`");
+}
+
+/// With `--before-build` the update must be a later commit of the official `main`: the recorded
+/// base itself, a commit that doesn't descend from it, and one that only the run's own `main` has
+/// are refused, and the check fails when it can't read the official repository.
+pub(crate) fn later_base_must_be_on_the_official_main() {
+    let stopped = Stopped::new("walk-later-main");
+    let work = stopped.walk.tree.work();
+    let tree = format!("{}^{{tree}}", stopped.base);
+    let unrelated = git(&work, &["commit-tree", "-m", "Unrelated", &tree]);
+    let back = stopped.updated(&unrelated);
+    back.names("target-base-update: update-not-descendant");
+    let same = stopped.updated(&stopped.base);
+    same.names("target-base-update: update-not-later");
+    let own = stopped.updated(&stopped.own);
+    own.names("target-base-update: update-not-on-main");
+    let unread = stopped.update(Stopped::RUN, &stopped.later, &work.join("absent"), &[]);
+    assert_eq!(unread.code, Some(2), "{}", unread.stderr);
+    let reason = "cannot read `main` of https://github.com/Azure/double";
+    assert!(unread.stderr.contains(reason), "{}", unread.stderr);
+}
+
+/// With `--before-build` the operator must name the branch the run's change targets, and any
+/// branch but `main` is refused, even when the update is a commit of the official `main`.
+pub(crate) fn later_base_needs_a_change_that_targets_main() {
+    let stopped = Stopped::new("walk-later-target");
+    stand_in::serve_official(&stopped.walk.tree, &slashed(&stopped.official));
+    let (state, to) = (stopped.walk.state(), stopped.target(&stopped.later));
+    let update = |target: &[&str]| {
+        let mut args = vec!["--target-base-update", "--before-build"];
+        args.extend(["--state", &state, "--run", Stopped::RUN, "--to", &to]);
+        args.extend(target);
+        stopped.walk.tree.prompts(&args)
+    };
+    let passed = update(&["--target", "main"]);
+    assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
+    for other in ["release/1.0", "Main", "refs/heads/main", "main ", ""] {
+        let refused = update(&["--target", other]);
+        refused.names("target-base-update: target-not-main");
+        assert!(refused.stderr.contains(other), "{}", refused.stderr);
+    }
+    let unnamed = update(&[]);
+    assert_eq!(unnamed.code, Some(2), "{}", unnamed.stderr);
+    let message = "`--target` is required";
+    assert!(unnamed.stderr.contains(message), "{}", unnamed.stderr);
+}
+
+/// The update check clones the official address and reads that clone, whatever Git settings it
+/// inherits. Here a user configuration file and `GIT_CONFIG_` variables each replace the address
+/// with the run's own repository, and `GIT_DIR` names that repository, whose `main` has a commit
+/// the official one doesn't.
+pub(crate) fn later_base_ignores_inherited_git_settings() {
+    let stopped = Stopped::new("walk-later-settings");
+    let work = slashed(&stopped.walk.tree.work());
+    let served = slashed(&stopped.official);
+    let files = stopped.walk.tree.root.join("files");
+    let user = files.join(".gitconfig");
+    let shared = files.join("git/config");
+    // The stand-in replaces the official address before Git reads it, so both are redirected.
+    let official = stand_in::OFFICIAL;
+    let planted = format!("[url \"{work}\"]\n\tinsteadOf = {official}\n\tinsteadOf = {served}\n");
+    fs::create_dir_all(files.join("git")).unwrap();
+    fs::write(&user, &planted).unwrap();
+    fs::write(&shared, &planted).unwrap();
+    let (user, home) = (slashed(&user), slashed(&files));
+    let empty = slashed(&stopped.walk.tree.root.join("no-home"));
+    let key = format!("url.{work}.insteadOf");
+    let own_repository = format!("{work}/.git");
+    let settings: [&[(&str, &str)]; 5] = [
+        // Git finds the user's file through each of these when no variable names one.
+        &[("HOME", &home), ("XDG_CONFIG_HOME", &empty)],
+        &[("HOME", &empty), ("XDG_CONFIG_HOME", &home)],
+        &[("GIT_CONFIG_GLOBAL", &user)],
+        &[
+            ("GIT_CONFIG_COUNT", "2"),
+            ("GIT_CONFIG_KEY_0", &key),
+            ("GIT_CONFIG_VALUE_0", official),
+            ("GIT_CONFIG_KEY_1", &key),
+            ("GIT_CONFIG_VALUE_1", &served),
+        ],
+        &[("GIT_DIR", &own_repository)],
+    ];
+    for vars in settings {
+        let update = |to: &str| stopped.update(Stopped::RUN, to, &stopped.official, vars);
+        update(&stopped.own).names("target-base-update: update-not-on-main");
+        let passed = update(&stopped.later);
+        assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
+    }
+    let clones = stand_in::git_clones(&stopped.walk.tree);
+    let expected = "clone --quiet --bare --filter=tree:0 --single-branch --branch main https://github.com/Azure/double main";
+    assert_eq!(clones, [expected; 10]);
 }
 
 /// The update check takes only full commit IDs. A branch name resolves to wherever the branch

@@ -1494,6 +1494,30 @@ const TESTS: &[harness::Test] = &[
         walk::resumed_run_builds_on_a_verified_factory_update,
     ),
     (
+        "stopped_run_takes_a_later_base_before_it_builds",
+        walk::stopped_run_takes_a_later_base_before_it_builds,
+    ),
+    (
+        "later_base_needs_a_clean_working_directory",
+        walk::later_base_needs_a_clean_working_directory,
+    ),
+    (
+        "later_base_needs_a_run_that_built_nothing",
+        walk::later_base_needs_a_run_that_built_nothing,
+    ),
+    (
+        "later_base_must_be_on_the_official_main",
+        walk::later_base_must_be_on_the_official_main,
+    ),
+    (
+        "later_base_needs_a_change_that_targets_main",
+        walk::later_base_needs_a_change_that_targets_main,
+    ),
+    (
+        "later_base_ignores_inherited_git_settings",
+        walk::later_base_ignores_inherited_git_settings,
+    ),
+    (
         "target_base_update_takes_only_commit_ids",
         walk::target_base_update_takes_only_commit_ids,
     ),
@@ -1857,6 +1881,9 @@ const TESTS: &[harness::Test] = &[
     reason = "the test harness owns its environment, arguments, and scratch directories"
 )]
 fn main() -> ExitCode {
+    if stand_in::started_as_git() {
+        return stand_in::git();
+    }
     if stand_in::started_as_cargo() {
         return stand_in::cargo();
     }

@@ -259,21 +259,30 @@ fn reported(root: &Path, base: &str, commit: &str, dependencies: &[&Value]) -> V
     defects
 }
 
+/// The commit that `HEAD` names in the working directory at `root`, and each line
+/// `git status --porcelain` prints there: one for every changed tracked file and every untracked
+/// file, whatever the operator's Git configuration shows by default.
+pub(crate) fn working_directory(root: &Path) -> Result<(String, Vec<String>), String> {
+    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+    let head = text(git(root, &["rev-parse", "HEAD"])?).trim().to_owned();
+    let status = ["-c", "core.quotepath=off", "status", "--porcelain"];
+    let status = text(git(
+        root,
+        &[&status[..], &["--untracked-files=all"]].concat(),
+    )?);
+    Ok((head, status.lines().map(str::to_owned).collect()))
+}
+
 /// A defect when the service worktree at `root` isn't at `commit` with nothing uncommitted:
 /// no changed tracked file and no untracked one. The service build starts from the files on
 /// disk, and Cargo reads the workspace from them.
 pub(crate) fn checked_out(root: &Path, commit: &str) -> Option<Defect> {
-    let head = match git(root, &["rev-parse", "HEAD"]) {
-        Ok(head) => String::from_utf8_lossy(&head).trim().to_owned(),
+    let (head, status) = match working_directory(root) {
+        Ok(found) => found,
         Err(error) => return Some(defect("worktree-unchecked", error)),
     };
-    let status = match git(root, &["status", "--porcelain", "--untracked-files=all"]) {
-        Ok(status) => status,
-        Err(error) => return Some(defect("worktree-unchecked", error)),
-    };
-    let status = String::from_utf8_lossy(&status);
     let reason = if head == commit {
-        let line = status.lines().next()?;
+        let line = status.first()?;
         format!("`git status` reports `{}`", line.trim_end())
     } else {
         format!("it is at {head}")
@@ -323,9 +332,8 @@ fn resolved_path(path: &Path) -> Result<PathBuf, String> {
     })
 }
 
-/// The directory this check creates to hold its snapshots, removed with everything in it when
-/// dropped.
-struct Scratch(PathBuf);
+/// A directory a check creates for itself, removed with everything in it when dropped.
+pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -353,6 +361,12 @@ fn create_new(parent: &Path, stem: &str) -> Result<PathBuf, String> {
         "cannot create a new directory named {stem} under {}",
         parent.display()
     ))
+}
+
+/// A new directory of a check's own under the system's temporary directory, for work that Cargo
+/// doesn't do.
+pub(crate) fn temporary_directory(stem: &str) -> Result<Scratch, String> {
+    create_new(&temporary(), stem).map(Scratch)
 }
 
 /// A new directory of this check's own for the snapshots, created under the system's temporary

@@ -36,6 +36,36 @@ A run keeps the workflow it started with. A run whose workflow passes select-sco
 
 In select-scope, record the client version as published. For example, use `"version": "1.0.0b1"` for a Python client published with that version. In discover-behavior, record each client dependency's version the same way. The [shared release schema](../../../factory/workflows/schemas/common.schema.json) checks both version strings.
 
+## Lock the scenarios now and build later
+
+A run on the `double` outcome can stop when its scenarios are locked and build later. Select scope, discover behavior, and write and validate scenarios read the service, the use case, the versions, and the references, and none of them reads the target base or commits to the working directory. The steps from build protocol crates on build the package in the pinned image, so the machine limits how many of them run at once. Stopping at the locked scenarios lets several services reach that point side by side, and each one builds when the machine is free.
+
+1. Start the run as [Run the factory yourself](../one-shot.md#run-the-factory-yourself) says, with `--stop-before build-protocol-crates` before the `--` that precedes the dispatch program. `--stop-before` takes one step, and under the `official` and `both` outcomes the scope leads to official integration, which runs client tests before the scenarios, so this procedure fits the `double` outcome. The run prints each step as it goes, then the step it stopped before, and exits with status 4:
+
+   ```console
+   dispatching step `select-scope`, attempt 1
+   step `select-scope` passed its check
+   dispatching step `discover-behavior`, attempt 1
+   step `discover-behavior` failed its check
+   dispatching step `discover-behavior`, attempt 2
+   step `discover-behavior` passed its check
+   dispatching step `write-and-validate-scenarios`, attempt 1
+   step `write-and-validate-scenarios` passed its check
+   {"stopped":{"before":"build-protocol-crates"}}
+   ```
+
+   This output is from a run for [Azure Resource Manager](https://learn.microsoft.com/azure/azure-resource-manager/management/overview) deployments. `runner status` then shows the run as `running` with `build-protocol-crates` as its current step, and the working directory's `HEAD` is still the target base.
+2. Read the scope and the scenarios in the run's state folder, under `runs/RUN/steps/select-scope/` and `runs/RUN/steps/write-and-validate-scenarios/`, before the build spends anything on them. A run that blocks instead prints what it needs, as [blocked runs and the run record](../../../factory/runner/README.md#blocked-runs-and-the-run-record) describes.
+3. To build on the same target base, continue the run with `runner run --state STATE --run RUN -- PROGRAM [ARG]...`. The three passed steps are reused without another dispatch or charge.
+4. To build on a later commit of `main`, first give the run that commit as its target base, in the procedure for a run that committed no work under [Checking service behavior](../README.md#checking-service-behavior), then continue the run. With `--before-build` the update check passes for a later commit that changes files outside the factory's own, which it refuses without the flag. The check itself verifies that the run stopped before it built anything and that the commit is on `main`. `--target` names the branch the run's change targets, which the run's record doesn't hold, and the check refuses any branch but `main`. This output is from a copy of the run above as it was when it stopped, with a later commit of `main` fetched into its working directory:
+
+   ```console
+   $ prompts --target-base-update --before-build --target main --state STATE --run RUN --to TO
+   the update is a later commit of `main`, and the run stopped before it built anything
+   ```
+
+A question that the build asks scope or discovery later still [routes back](../README.md#questions-route-back) to that step, because the run keeps one workflow from scope to publication.
+
 ## Document a finished run
 
 A service-build run whose pinned workflow predates the write-service-docs step finishes without a service page. Its page is written afterwards by a separate run, [`service-docs.yaml`](../../../factory/workflows/service-docs.yaml), in the same state folder. That run dispatches the production prompt, applies the production check, and replays the page's demonstrations on the image the finished run accepted, so the page meets the same rules as one written in a full run. Its check and replay pass `--contract 14`, so the check's `cargo xtask coverage` and `cargo xtask lint-content` and the replay's acceptance cargo commands run in the pinned build image, never with the host's cargo; the check applies every rule up to contract 14, including the docs output's `setup` field. The accepted image must still be in the local image store, and `acceptance` must be on `PATH` beside `prompts`.

@@ -362,7 +362,13 @@
 //!   `target-base-update: CODE: DETAIL` line per defect: `target-base-not-commit` when the
 //!   first line of `--from` or `--to` isn't a commit's full ID, such as a branch name or an
 //!   annotated tag's ID, `target-base-unresolved`, `update-not-descendant`, or
-//!   `path-not-factory` for each other path the update changes.
+//!   `path-not-factory` for each other path the update changes. With `--before-build`
+//!   and a run's `--state` and `--run` in place of `--from`, the update may change any path, and
+//!   the check instead requires what `update.rs` says, from the run's record, its working
+//!   directory, and the official repository: `run-not-stopped`, `outcome-not-double`,
+//!   `update-not-later`, `work-above-base`, `worktree-changed` for each changed path, or
+//!   `update-not-on-main`. `--target` is the branch the operator says the run's change targets,
+//!   which the record doesn't hold, and any branch but `main` is `target-not-main`.
 //!   Exit status 2 is a usage, file, or Git error.
 mod coverage;
 mod crates;
@@ -430,6 +436,8 @@ const USAGE: &str =
                 [--contract N]
        prompts --service-links DIR
        prompts --target-base-update --from FILE --to FILE
+       prompts --target-base-update --before-build --target BRANCH --state DIR --run RUN
+                --to FILE
        prompts --xtask-coverage [--check | --refresh]";
 
 /// One defect in a step's output: a stable code and what it concerns.
@@ -544,7 +552,7 @@ enum Mode {
         dir: PathBuf,
     },
     TargetBaseUpdate {
-        from: PathBuf,
+        from: update::From,
         to: PathBuf,
     },
     XtaskCoverage {
@@ -573,6 +581,7 @@ fn arguments() -> Result<Mode, String> {
             "--register-service" => register = true,
             "--copy-input" => copy = true,
             "--target-base-update" => update = true,
+            "--before-build" => drop(flags.insert(flag, String::new())),
             "--xtask-coverage" => xtask = true,
             "--draft" => draft = true,
             "--check" | "--refresh" => task_flags.push(flag),
@@ -584,7 +593,8 @@ fn arguments() -> Result<Mode, String> {
                 shared.push(path);
             }
             "--workflow" | "--step" | "--output" | "--contract" | "--evaluation"
-            | "--service-links" | "--docs" | "--acceptance" | "--from" | "--to" => {
+            | "--service-links" | "--docs" | "--acceptance" | "--from" | "--to" | "--state"
+            | "--run" | "--target" => {
                 let value = args.next().ok_or(format!("`{flag}` needs a value"))?;
                 if flags.insert(flag.clone(), value).is_some() {
                     return Err(format!("`{flag}` is given twice"));
@@ -613,7 +623,7 @@ fn arguments() -> Result<Mode, String> {
         return Err("`--details` applies only to `--coverage-matrix`".to_owned());
     }
     let mode = if update {
-        update_mode(&inputs, take("--from"), take("--to"))?
+        update_mode(&inputs, &mut flags)?
     } else if matrix {
         Mode::Matrix {
             inputs,
@@ -653,10 +663,8 @@ fn arguments() -> Result<Mode, String> {
             draft,
         }
     };
-    match flags.keys().next() {
-        Some(flag) => Err(format!("`{flag}` doesn't apply here")),
-        None => Ok(mode),
-    }
+    let unused = |flag: &String| Err(format!("`{flag}` doesn't apply here"));
+    flags.keys().next().map_or(Ok(mode), unused)
 }
 
 /// The name and file after `--input`.
@@ -684,18 +692,27 @@ fn copy_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
     }
 }
 
-/// The `--target-base-update` mode, given `--from` and `--to` and no input.
+/// The `--target-base-update` mode, given `--to` and either `--from` or `--before-build` with
+/// `--target`, `--state`, and `--run`, all taken from `flags`, and no input.
 fn update_mode(
     inputs: &[(String, PathBuf)],
-    from: Result<String, String>,
-    to: Result<String, String>,
+    flags: &mut std::collections::BTreeMap<String, String>,
 ) -> Result<Mode, String> {
     if !inputs.is_empty() {
-        return Err("`--target-base-update` takes only `--from` and `--to`".to_owned());
+        return Err("`--target-base-update` takes no `--input`".to_owned());
     }
+    let mut take = |flag: &str| flags.remove(flag).ok_or(format!("`{flag}` is required"));
     Ok(Mode::TargetBaseUpdate {
-        from: from?.into(),
-        to: to?.into(),
+        to: take("--to")?.into(),
+        from: if take("--before-build").is_ok() {
+            update::From::Run {
+                target: take("--target")?,
+                state: take("--state")?.into(),
+                run: take("--run")?,
+            }
+        } else {
+            update::From::File(take("--from")?.into())
+        },
     })
 }
 
@@ -1431,15 +1448,30 @@ fn register_service(scope: &Path, crates: &Path) -> Result<ExitCode, String> {
     }
 }
 
-/// Checks that the target base `to` names may replace the one `from` names on a run in
-/// progress, in the repository whose root is the working directory.
-fn target_base_update(from: &Path, to: &Path) -> Result<ExitCode, String> {
+/// Checks that the target base `to` names may replace the one `from` gives on a run in
+/// progress.
+fn target_base_update(from: &update::From, to: &Path) -> Result<ExitCode, String> {
     let read = |path: &Path| {
         fs::read_to_string(path).map_err(|error| format!("cannot read {}: {error}", path.display()))
     };
-    let (from, to) = (read(from)?, read(to)?);
-    let defects = update::check(Path::new("."), &from, &to)?;
-    let passed = "the update descends from the target base and changes only factory files";
+    let to = read(to)?;
+    let (defects, passed) = match from {
+        update::From::File(from) => (
+            update::check(Path::new("."), &read(from)?, &to, false)?,
+            "the update descends from the target base and changes only factory files",
+        ),
+        update::From::Run { target, state, run } => (
+            if let Some(defect) = update::other_target(target) {
+                vec![defect]
+            } else {
+                match update::stopped(state, run)? {
+                    Ok((workdir, base)) => update::check(&workdir, &read(&base)?, &to, true)?,
+                    Err(defect) => vec![defect],
+                }
+            },
+            "the update is a later commit of `main`, and the run stopped before it built anything",
+        ),
+    };
     Ok(report("target-base-update", defects, passed))
 }
 
