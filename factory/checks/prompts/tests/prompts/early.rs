@@ -147,6 +147,10 @@ pub(crate) fn usage_errors_exit_2() {
     assert_eq!(missing.code, Some(2), "{}", missing.stderr);
     let bare = tree.prompts(&[]);
     assert_eq!(bare.code, Some(2), "{}", bare.stderr);
+    let misplaced = tree.prompts(&["--service-links", "docs/services", "--before-build"]);
+    assert_eq!(misplaced.code, Some(2), "{}", misplaced.stderr);
+    let message = "`--before-build` doesn't apply here";
+    assert!(misplaced.stderr.contains(message), "{}", misplaced.stderr);
 }
 
 /// An experience served by a Microsoft emulator or local runtime routes the whole build to
