@@ -1,6 +1,6 @@
 //! The watcher claims, reviews, and posts through the programs it drives.
 //!
-//! This test binary also plays `gh`, `runner`, and `pr-dispatch`. Before
+//! This test binary also plays `gh`, `runner`, `pr-dispatch`, and `contribution-review`. Before
 //! any test starts, `main` copies it under each of those names into a folder of its own, with the
 //! built watcher beside it, and each test runs that copy with the folder and Git's folder as its
 //! only `PATH` entries, so the watcher finds the stand-ins and the real Git. Started under one of
@@ -34,7 +34,7 @@ use std::{
 const ANSWERS: &str = "PR_WATCH_TEST_ANSWERS";
 
 /// The programs this binary plays.
-const STAND_INS: [&str; 3] = ["gh", "runner", "pr-dispatch"];
+const STAND_INS: [&str; 4] = ["gh", "runner", "pr-dispatch", "contribution-review"];
 
 /// Where the stand-in runner's status says the review is, relative to the runner's state.
 const OUTPUT: &str = "runs/stand-in/steps/review/1";
@@ -57,6 +57,10 @@ const TESTS: &[harness::Test] = &[
     (
         "a_failed_run_removes_the_claim_and_counts_the_failure",
         a_failed_run_removes_the_claim_and_counts_the_failure,
+    ),
+    (
+        "a_re_review_sends_the_earlier_review_its_head_and_the_fix",
+        a_re_review_sends_the_earlier_review_its_head_and_the_fix,
     ),
     (
         "a_dry_run_prints_the_review_and_posts_nothing",
@@ -150,6 +154,18 @@ const TESTS: &[harness::Test] = &[
         "a_relative_state_directory_is_resolved_where_the_watcher_starts",
         a_relative_state_directory_is_resolved_where_the_watcher_starts,
     ),
+    (
+        "a_re_review_keeps_the_earlier_base_after_the_target_is_rewritten",
+        a_re_review_keeps_the_earlier_base_after_the_target_is_rewritten,
+    ),
+    (
+        "a_re_review_whose_earlier_head_is_gone_reviews_from_the_start",
+        a_re_review_whose_earlier_head_is_gone_reviews_from_the_start,
+    ),
+    (
+        "a_re_review_whose_fix_cant_be_checked_reviews_from_the_start",
+        a_re_review_whose_fix_cant_be_checked_reviews_from_the_start,
+    ),
 ];
 
 /// A stand-in's answer: the prefix of the calls it answers, its output, its exit code, and how
@@ -160,12 +176,13 @@ type Answer = (String, String, u8, u32);
 struct Case {
     dir: PathBuf,
     base: String,
+    earlier: String,
     head: String,
 }
 
 impl Case {
     /// A source repository whose `main` holds one commit, with the pr-review workflow, and whose pull request 7 adds two
-    /// commits on it, the second `head`. The stand-ins answer as GitHub, the runner, and
+    /// commits on it: `earlier`, then `head`. The stand-ins answer as GitHub, the runner, and
     /// the dispatcher would for a first review of `head` that passes.
     fn new(name: &str) -> Self {
         let dir = fresh_dir(name);
@@ -177,12 +194,17 @@ impl Case {
         fs::write(workflows.join("pr-review.yaml"), "name: pr-review\n").unwrap();
         git(&source, &["add", "factory"]);
         let base = commit(&source, "base");
-        commit(&source, "first");
+        let earlier = commit(&source, "earlier");
         let head = commit(&source, "head");
         git(&source, &["update-ref", "refs/pull/7/head", &head]);
         git(&source, &["reset", "--quiet", "--hard", &base]);
         fs::create_dir(dir.join("answers")).unwrap();
-        let case = Self { dir, base, head };
+        let case = Self {
+            dir,
+            base,
+            earlier,
+            head,
+        };
         case.queue("passed");
         case.comments(&json!([]));
         case.answer(
@@ -218,7 +240,10 @@ impl Case {
             ],
         );
         case.runner(0);
-
+        case.answer(
+            "contribution-review",
+            &[("--base", "The fix changed `file`.".to_owned(), 1)],
+        );
         let review = json!({
             "head": case.head,
             "base": case.base,
@@ -426,6 +451,7 @@ fn a_first_review_claims_the_head_and_edits_the_claim_into_the_review() {
     assert_eq!(input["description"], "It adds a thing.");
     assert_eq!(input["earlier"], Value::Null);
     assert_eq!(bundle_heads(&case), ["refs/heads/review-7"]);
+    assert!(!case.called("contribution-review"));
     let api: Vec<String> = case
         .calls()
         .into_iter()
@@ -653,6 +679,115 @@ fn a_failed_run_removes_the_claim_and_counts_the_failure() {
         .filter(|call| call.starts_with("runner run "))
         .count();
     assert_eq!(runs, after);
+}
+
+fn a_re_review_sends_the_earlier_review_its_head_and_the_fix() {
+    // A named base outside the earlier head's history, as the target's newer tip and the
+    // current head are, or none, falls back to where the earlier head left the target.
+    for named in [None, Some("tip"), Some("outside")] {
+        let case = Case::new("re-review");
+        let earlier = &case.earlier;
+        let tip = commit(&case.dir.join("source"), "target moved on");
+        let base_line = match named {
+            Some("tip") => format!("\n\nReviewed head `{earlier}` against base `{tip}`."),
+            Some(_) => format!(
+                "\n\nReviewed head `{earlier}` against base `{}`.",
+                case.head
+            ),
+            None => String::new(),
+        };
+        let report =
+            format!("### Contribution review: changes needed\n\nFix the thing.{base_line}");
+        let body = format!(
+            "<!-- pr-watch {{\"head\":\"{earlier}\",\"state\":\"reviewed\",\"at\":5}} -->\n{report}\n\n---\n<sub>A note.</sub>\n"
+        );
+        case.comments(&json!([member(1, &body)]));
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let earlier_base = &case.base;
+        assert_eq!(
+            case.input()["earlier"],
+            json!({
+                "head": earlier,
+                "base": earlier_base,
+                "report": report,
+                "fix": "The fix changed `file`.",
+            }),
+            "{named:?}"
+        );
+        assert_eq!(case.input()["base"], json!(case.base));
+        let check = case
+            .calls()
+            .into_iter()
+            .find(|call| call.starts_with("contribution-review "))
+            .unwrap();
+        assert_eq!(
+            check,
+            format!(
+                "contribution-review --base {tip} --head review-7 --since {earlier} --since-base {earlier_base}"
+            )
+        );
+        assert_eq!(
+            bundle_heads(&case),
+            ["refs/heads/earlier-7", "refs/heads/review-7"]
+        );
+    }
+}
+
+/// A stacked pull request's target branch was force-pushed after the earlier review: the base
+/// that review names is no longer in the target's history, but is in the earlier head's, so the
+/// earlier change still starts there and leaves out the old target commit.
+fn a_re_review_keeps_the_earlier_base_after_the_target_is_rewritten() {
+    let case = Case::new("re-review-rewritten");
+    let source = case.dir.join("source");
+    let lower = commit(&source, "lower");
+    let earlier = commit(&source, "earlier on lower");
+    git(&source, &["update-ref", "refs/heads/old", &earlier]);
+    git(&source, &["reset", "--quiet", "--hard", &case.base]);
+    let rewritten = commit(&source, "lower rewritten");
+    let report = format!(
+        "### Contribution review: changes needed\n\nReviewed head `{earlier}` against base `{lower}`."
+    );
+    let body = format!(
+        "<!-- pr-watch {{\"head\":\"{earlier}\",\"state\":\"reviewed\",\"at\":5}} -->\n{report}\n"
+    );
+    case.comments(&json!([member(1, &body)]));
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(case.input()["earlier"]["base"], json!(lower));
+    assert!(case.called(&format!(
+        "contribution-review --base {rewritten} --head review-7 --since {earlier} --since-base {lower}"
+    )));
+}
+fn a_re_review_whose_earlier_head_is_gone_reviews_from_the_start() {
+    let case = Case::new("re-review-gone");
+    let gone = "0123456789abcdef0123456789abcdef01234567";
+    let body = format!(
+        "<!-- pr-watch {{\"head\":\"{gone}\",\"state\":\"reviewed\",\"at\":5}} -->\nOld review.\n"
+    );
+    case.comments(&json!([member(1, &body)]));
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("reviewing from the start"));
+    assert_eq!(case.input().get("earlier"), Some(&Value::Null));
+    assert!(!case.called("contribution-review "));
+    assert_eq!(bundle_heads(&case), ["refs/heads/review-7"]);
+}
+
+fn a_re_review_whose_fix_cant_be_checked_reviews_from_the_start() {
+    let case = Case::new("re-review-unchecked");
+    let earlier = &case.earlier;
+    let body = format!(
+        "<!-- pr-watch {{\"head\":\"{earlier}\",\"state\":\"reviewed\",\"at\":5}} -->\nOld review.\n"
+    );
+    case.comments(&json!([member(1, &body)]));
+    case.answer("contribution-review", &[("--base", String::new(), 1)]);
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("reviewing from the start"));
+    assert!(case.called("contribution-review --base"));
+    assert_eq!(case.input().get("earlier"), Some(&Value::Null));
+    assert_eq!(bundle_heads(&case), ["refs/heads/review-7"]);
 }
 
 fn a_dry_run_prints_the_review_and_posts_nothing() {

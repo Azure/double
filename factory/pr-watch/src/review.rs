@@ -7,9 +7,10 @@
 //! docs/factory/workflows/pr-review.md describes. The workflow, the prompt, the agent, and the
 //! checks come from the trusted branch, so a pull request stacked on a branch nobody reviewed
 //! can't supply anything that runs; that branch's commits reach the agent only in the bundle.
+use crate::claim::Earlier;
 use crate::process::{self, text};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -21,6 +22,7 @@ pub(crate) struct Request<'a> {
     pub(crate) head: &'a str,
     pub(crate) checks: &'a str,
     pub(crate) pull: &'a crate::github::Pull,
+    pub(crate) earlier: Option<Earlier>,
     /// The run's name, unique in the state directory.
     pub(crate) run: String,
 }
@@ -75,7 +77,7 @@ const WORKFLOW: &str = "factory/workflows/pr-review.yaml";
 
 /// Fetches the pull request, its target branch, and the trusted branch and prepares the run, as far as it can go
 /// before a watcher claims the head.
-pub(crate) fn prepare(setup: &Setup<'_>, request: Request<'_>) -> Result<Preparation, String> {
+pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Preparation, String> {
     let repository = repository(setup)?;
     let number = request.number;
     let branch = &request.pull.base_ref_name;
@@ -117,25 +119,24 @@ pub(crate) fn prepare(setup: &Setup<'_>, request: Request<'_>) -> Result<Prepara
     let trusted = text("git", &["rev-parse", &trusted], Some(&repository))?;
     // The bundle holds every commit the trusted branch lacks, the target branch's among them.
     let trusted_base = text("git", &["merge-base", &local, &trusted], Some(&repository))?;
-
+    let earlier = request
+        .earlier
+        .take()
+        .and_then(|earlier| fetch_earlier(setup, &repository, number, &target, earlier));
     let dir = setup.state.join("runs").join(&request.run);
     fs::create_dir_all(&dir)
         .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
     let bundle = dir.join("commits.bundle");
-    let exclude = format!("^{trusted_base}");
-    git(
-        &repository,
-        &[
-            "bundle",
-            "create",
-            "--quiet",
-            path(&bundle)?,
-            &local,
-            &exclude,
-        ],
-    )?;
+    let mut refs = vec![local.clone()];
+    if earlier.is_some() {
+        refs.push(format!("earlier-{number}"));
+    }
+    refs.push(format!("^{trusted_base}"));
+    let mut args = vec!["bundle", "create", "--quiet", path(&bundle)?];
+    args.extend(refs.iter().map(String::as_str));
+    git(&repository, &args)?;
     let input = dir.join("pull-request.json");
-    write_input(&input, &request, &base)?;
+    write_input(&input, &request, &base, earlier.as_ref())?;
     let work = dir.join("work");
     process::run(
         "runner",
@@ -197,9 +198,106 @@ fn repository(setup: &Setup<'_>) -> Result<PathBuf, String> {
     Ok(mirror)
 }
 
+/// An earlier review, the base it read, and what the contribution-review check reports the fix
+/// changed.
+struct Again {
+    earlier: Earlier,
+    base: String,
+    fix: String,
+}
+
+/// Fetches the earlier head into `earlier-NUMBER` and reports what the fix changed with the
+/// contribution-review check, against the tip of the `target` branch, with the earlier change
+/// starting at the base the earlier review read. Returns the earlier review
+/// with its base and that report, or `None` when the earlier head can't be fetched or checked,
+/// and the review becomes a first review.
+fn fetch_earlier(
+    setup: &Setup<'_>,
+    mirror: &Path,
+    number: u64,
+    target: &str,
+    earlier: Earlier,
+) -> Option<Again> {
+    let reference = format!("+{}:refs/heads/earlier-{number}", earlier.head);
+    let fetched = git(
+        mirror,
+        &["fetch", "--quiet", "--no-tags", setup.source, &reference],
+    );
+    let found = fetched.and_then(|()| {
+        let base = earlier_base(mirror, &earlier, target)?;
+        let head = format!("review-{number}");
+        let args = [
+            "--base",
+            target,
+            "--head",
+            &head,
+            "--since",
+            &earlier.head,
+            "--since-base",
+            &base,
+        ];
+        let (code, report) = process::output("contribution-review", &args, Some(mirror), &[])?;
+        let report = String::from_utf8_lossy(&report).trim().to_owned();
+        // Exit code 1 with a report means code changed without tests or documentation, which
+        // the re-review reads. Without a report, the check failed.
+        match code {
+            Some(0 | 1) if !report.is_empty() => Ok((base, report)),
+            _ => Err(format!(
+                "contribution-review exited with {code:?} and no report"
+            )),
+        }
+    });
+    match found {
+        Ok((base, fix)) => Some(Again { earlier, base, fix }),
+        Err(error) => {
+            crate::log(&format!(
+                "#{number}: reviewing from the start, because the earlier head {} can't be read: {error}",
+                earlier.head
+            ));
+            None
+        }
+    }
+}
+
+/// The base the earlier review read: the one its report names, when that commit is in the
+/// earlier head's history, even if the target branch was rewritten since, or else where the
+/// earlier head left the target branch.
+fn earlier_base(mirror: &Path, earlier: &Earlier, target: &str) -> Result<String, String> {
+    let named = earlier
+        .report
+        .split_once(" against base `")
+        .and_then(|(_, rest)| rest.split_once('`'))
+        .map(|(base, _)| base)
+        .filter(|base| base.len() == 40 && base.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    if let Some(base) = named {
+        let held = process::output(
+            "git",
+            &["merge-base", "--is-ancestor", base, &earlier.head],
+            Some(mirror),
+            &[],
+        )?;
+        if held.0 == Some(0) {
+            return Ok(base.to_owned());
+        }
+    }
+    text("git", &["merge-base", &earlier.head, target], Some(mirror))
+}
+
 /// Writes the `pull-request` input.
-/// The watcher runs first reviews, so `earlier` is `null`.
-fn write_input(file: &Path, request: &Request<'_>, base: &str) -> Result<(), String> {
+fn write_input(
+    file: &Path,
+    request: &Request<'_>,
+    base: &str,
+    earlier: Option<&Again>,
+) -> Result<(), String> {
+    let earlier = earlier.map_or(Value::Null, |again| {
+        json!({
+            "head": again.earlier.head,
+            "base": again.base,
+            "report": again.earlier.report,
+            "fix": again.fix,
+        })
+    });
     let input = json!({
         "repository": crate::gh::REPOSITORY,
         "number": request.number,
@@ -208,7 +306,7 @@ fn write_input(file: &Path, request: &Request<'_>, base: &str) -> Result<(), Str
         "head": request.head,
         "base": base,
         "checks": request.checks,
-        "earlier": null,
+        "earlier": earlier,
     });
     fs::write(file, format!("{input:#}\n"))
         .map_err(|error| format!("cannot write {}: {error}", file.display()))
