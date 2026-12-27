@@ -31,8 +31,9 @@ pub(crate) fn create(
     repository: &Repository,
     clock: &ServiceClock,
     call: &Call<'_>,
+    route: PullRequestsRoute<'_>,
 ) -> Result<Value, Response> {
-    let input: Input = input(call)?;
+    let input: Input = input(call, route.id())?;
     if input.title.trim().is_empty()
         || input.title.len() > 4096
         || input

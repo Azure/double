@@ -13,7 +13,10 @@ use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use super::{ORGANIZATION, PROJECT, Pipeline, Pipelines, Urls, field, number, pipeline_missing};
+use super::{
+    ORGANIZATION, PROJECT, Pipeline, PipelineRoute, Pipelines, Urls, field, number,
+    pipeline_missing,
+};
 use crate::protocol::{error, input, json_response, organization_url, service_time, unsupported};
 
 /// The results `devops pipeline run complete` accepts, as the `RunResult` enumeration names them.
@@ -213,12 +216,13 @@ impl Pipelines {
     pub(super) fn run_pipeline(
         &self,
         call: &Call<'_>,
+        route: PipelineRoute<'_>,
         organization: &str,
         project: &str,
         pipeline: &str,
     ) -> Response {
         let urls = Urls::new(&organization_url(call), project);
-        let request: RunInput = match input(call) {
+        let request: RunInput = match input(call, route.id()) {
             Ok(request) => request,
             Err(response) => return response,
         };

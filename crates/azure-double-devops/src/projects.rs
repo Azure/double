@@ -4,13 +4,28 @@ use std::collections::BTreeMap;
 
 use azure_double_ambient::Randomness;
 use azure_double_provider::http::StatusCode;
-use azure_double_provider::{Call, Response};
+use azure_double_provider::{Call, Response, routes};
 use azure_double_state::{Precondition, Store};
 use serde_json::{Value, json};
 
 use crate::protocol::{error, json_response, organization_url, query, unsupported};
 
 const KEY: &str = "projects";
+
+routes! {
+    /// A request that creates, lists, or reads projects, or reads the operation that created one.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum ProjectRoute<'a> on DevOps {
+        #[route(POST, "/{organization}/_apis/projects")]
+        Create { organization } = "devops.projects.create",
+        #[route(GET, "/{organization}/_apis/projects")]
+        List { organization } = "devops.projects.list",
+        #[route(GET, "/{organization}/_apis/projects/{projectId}")]
+        Get { organization, projectId } = "devops.projects.get",
+        #[route(GET, "/{organization}/_apis/operations/{operationId}")]
+        GetOperation { organization, operationId } = "devops.operations.get",
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct Projects {
@@ -86,7 +101,22 @@ impl Projects {
         Self { store }
     }
 
-    pub(crate) fn create(&self, call: &Call<'_>) -> Response {
+    pub(crate) fn handle(&self, call: &Call<'_>, route: ProjectRoute<'_>) -> Response {
+        match route {
+            ProjectRoute::Create { organization } => self.create(call, organization),
+            ProjectRoute::List { organization } => self.list(organization),
+            ProjectRoute::Get {
+                organization,
+                projectId,
+            } => self.get(call, organization, projectId),
+            ProjectRoute::GetOperation {
+                organization,
+                operationId,
+            } => self.operation(call, organization, operationId),
+        }
+    }
+
+    fn create(&self, call: &Call<'_>, organization: &str) -> Response {
         let input: Value = match serde_json::from_slice(call.request.body()) {
             Ok(input) => input,
             Err(_) => {
@@ -100,9 +130,6 @@ impl Projects {
         if let Err(response) = check_input(&input) {
             return response;
         }
-        let organization = call
-            .param("organization")
-            .expect("the route captures organization");
         let base = organization_url(call);
         loop {
             let current = self.store.get(KEY).expect("the database is initialized");
@@ -152,9 +179,8 @@ impl Projects {
         }
     }
 
-    pub(crate) fn list(&self, call: &Call<'_>) -> Response {
+    fn list(&self, organization: &str) -> Response {
         let current = self.store.get(KEY).expect("the database is initialized");
-        let organization = call.param("organization").expect("organization");
         let values: Vec<_> = current
             .value
             .organizations
@@ -170,7 +196,7 @@ impl Projects {
         )
     }
 
-    pub(crate) fn get(&self, call: &Call<'_>) -> Response {
+    fn get(&self, call: &Call<'_>, organization: &str, id: &str) -> Response {
         if query(call, "includeHistory").is_some_and(|value| value != "false")
             || query(call, "includeCapabilities")
                 .is_some_and(|value| value != "false" && value != "true")
@@ -179,7 +205,7 @@ impl Projects {
                 "Project history and non-boolean capability selection are outside this scenario.",
             );
         }
-        let Some(mut project) = self.find(call, "projectId", |org| &org.projects) else {
+        let Some(mut project) = self.find(organization, id, |org| &org.projects) else {
             return error(
                 StatusCode::NOT_FOUND,
                 "AzureDoubleProjectNotFound",
@@ -192,13 +218,13 @@ impl Projects {
         json_response(StatusCode::OK, &project)
     }
 
-    pub(crate) fn operation(&self, call: &Call<'_>) -> Response {
+    fn operation(&self, call: &Call<'_>, organization: &str, id: &str) -> Response {
         if query(call, "pluginId").is_some() {
             return unsupported(
                 "Plugin-specific operations are outside this experimental scenario.",
             );
         }
-        self.find(call, "operationId", |org| &org.operations)
+        self.find(organization, id, |org| &org.operations)
             .map_or_else(
                 || {
                     error(
@@ -213,16 +239,13 @@ impl Projects {
 
     fn find(
         &self,
-        call: &Call<'_>,
-        parameter: &str,
+        organization: &str,
+        id: &str,
         entries: fn(&Organization) -> &BTreeMap<String, Value>,
     ) -> Option<Value> {
         let current = self.store.get(KEY)?;
-        let org = current
-            .value
-            .organizations
-            .get(call.param("organization")?)?;
-        entries(org).get(call.param(parameter)?).cloned()
+        let org = current.value.organizations.get(organization)?;
+        entries(org).get(id).cloned()
     }
 }
 

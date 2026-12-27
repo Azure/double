@@ -150,7 +150,7 @@ impl Pipelines {
                 organization,
                 projectId,
                 pipelineId,
-            } => self.run_pipeline(call, organization, projectId, pipelineId),
+            } => self.run_pipeline(call, route, organization, projectId, pipelineId),
             PipelineRoute::ListRuns {
                 organization,
                 projectId,

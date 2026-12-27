@@ -1,7 +1,7 @@
 //! The `routes!` macro from another crate, as a provider uses it.
 
 use azure_double_provider::routes::captures;
-use azure_double_provider::{Bytes, Call, Gate, Host, Origins, Request, Route, routes};
+use azure_double_provider::{Bytes, Call, Gate, Host, Origins, Principal, Request, Route, routes};
 use http::Method;
 
 routes! {
@@ -81,6 +81,29 @@ fn a_call_gives_its_route_with_the_text_that_the_client_sent() {
     );
     assert_eq!(route("widget-all"), Some(Widgets::All));
     assert_eq!(route("another-route"), None);
+}
+
+#[test]
+fn a_call_with_other_params_keeps_its_route_and_its_caller() {
+    let named = [
+        ("subscriptionId", "dev".to_owned()),
+        ("widgetName", "Blue".to_owned()),
+    ];
+    let request = Request::new(Bytes::new());
+    let (origins, gate) = (Origins::new(Vec::new()), Gate::standard());
+    let caller = Principal::verified("caller".to_owned(), None);
+    let call = Call::new("widget", &named, &request, &origins, &gate).with_admitted(caller.clone());
+    let mut numbered = named.clone();
+    numbered[1].1 = "7".to_owned();
+    let call = call.with_params(&numbered);
+    assert_eq!(
+        Widgets::of(&call),
+        Some(Widgets::Widget {
+            subscriptionId: "dev",
+            widgetName: "7"
+        })
+    );
+    assert_eq!(call.admitted, Some(caller));
 }
 
 #[test]

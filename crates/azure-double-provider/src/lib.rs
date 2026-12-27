@@ -562,6 +562,20 @@ impl<'a> Call<'a> {
         self
     }
 
+    /// The same call with `params` as its captured segments, as when a provider has replaced a
+    /// name in the path with its ID.
+    #[must_use]
+    pub fn with_params<'b>(&self, params: &'b [(&'static str, String)]) -> Call<'b>
+    where
+        'a: 'b,
+    {
+        Call {
+            params,
+            admitted: self.admitted.clone(),
+            ..*self
+        }
+    }
+
     /// Returns the segment captured by `{name}`, or `None` if the route has no such segment.
     #[must_use]
     pub fn param(&self, name: &str) -> Option<&'a str> {
