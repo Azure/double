@@ -242,3 +242,54 @@ fn a_service_principal_whose_id_isnt_returned_is_found_and_deleted() {
         assert_eq!(deleted, [principal(), both(ONE)].concat(), "{answer}");
     }
 }
+
+#[test]
+fn errors_dont_show_the_ids_of_an_application() {
+    let mut made = Made::default();
+    made.plan(Kind::ServicePrincipal, 1);
+    made.plan(Kind::Application, 1);
+    let mut az = |args: &[&str]| {
+        let new = args[4].ends_with("/applications");
+        Ok(if new {
+            format!("{ONE} {OTHER} secret")
+        } else {
+            TWO.to_owned()
+        })
+    };
+    create_application(&mut az, &Names::new(0xab, 0xcd, 0xef), &mut made, GROUP)
+        .expect("an application");
+    assert_eq!(
+        made.hide(&format!("The role of {TWO} for {OTHER} failed.")),
+        "The role of <principal> for <client> failed."
+    );
+    assert_eq!(
+        made.hide(&format!("{ONE} failed.")),
+        "<application> failed."
+    );
+}
+
+#[test]
+fn a_failed_deletion_doesnt_show_the_id_of_the_object() {
+    for known in [true, false] {
+        let mut made = Made::default();
+        made.plan(Kind::Application, 1);
+        if known {
+            made.add(Kind::Application, ONE).expect("an ID");
+        }
+        let mut az = |args: &[&str]| {
+            if args[2] == "get" {
+                Ok(format!("{ONE} {TAGS}"))
+            } else {
+                Err(format!("DELETE {} failed.", args[4]))
+            }
+        };
+        let error = made
+            .remove(&mut az, &Names::new(0xab, 0xcd, 0xef))
+            .expect_err("a failed deletion");
+        assert!(
+            error.contains("/applications/<application> failed."),
+            "{error}"
+        );
+        assert!(!error.contains(ONE), "{error}");
+    }
+}

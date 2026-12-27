@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use super::{
-    Account, Case, Fixture, Names, Program, Results, announce_and_create, cli_command,
+    Account, Case, Fixture, Names, Program, REGION, Results, announce_and_create, cli_command,
     in_test_tenant, problems, required, test_command, with_fixture, with_token,
 };
 
@@ -185,6 +185,31 @@ fn a_test_program_gets_only_the_addresses_and_key_of_its_account() {
     }
 }
 
+/// A failure's detail can quote an address with the subscription's ID, and people share the report.
+#[test]
+fn a_case_loses_the_run_s_private_values() {
+    let settings = [
+        (
+            "ACCEPTANCE_AZURE_SUBSCRIPTION",
+            "the-subscription".to_owned(),
+        ),
+        ("ACCEPTANCE_AZURE_REGION", REGION.to_owned()),
+    ];
+    let mut case = Case {
+        id: "case".into(),
+        outcome: "failed".into(),
+        detail: format!("/subscriptions/the-subscription/resourceGroups/{GROUP} in {REGION}"),
+        tests: Vec::new(),
+        responses: vec!["PUT double00000000000000abbasic".into()],
+    };
+    case.hide(&Names::new(0xab, 0xcd, 0xef), &settings);
+    assert_eq!(
+        case.detail,
+        "/subscriptions/<ACCEPTANCE_AZURE_SUBSCRIPTION>/resourceGroups/<group> in eastus"
+    );
+    assert_eq!(case.responses, ["PUT <name>basic"]);
+}
+
 #[test]
 fn a_service_bus_program_gets_only_the_connection_string_of_its_namespace() {
     let connection = "Endpoint=sb://bus.example/;SharedAccessKeyName=name;SharedAccessKey=key";
@@ -285,6 +310,27 @@ fn a_suites_programs_share_one_report() {
 }
 
 #[test]
+fn published_results_have_no_private_values() {
+    let results: Results = serde_json::from_value(serde_json::json!({
+        "started": "first",
+        "versions": {},
+        "cases": [{
+            "id": "case",
+            "outcome": "failed",
+            "detail": format!("{GROUP} the-key"),
+            "tests": [],
+            "responses": ["GET the-key"],
+        }],
+    }))
+    .expect("results");
+    let settings = [("KEY", "the-key".to_owned())];
+    let published =
+        Results::publish([results], &Names::new(0xab, 0xcd, 0xef), &settings).expect("results");
+    assert_eq!(published.cases[0].detail, "<group> <KEY>");
+    assert_eq!(published.cases[0].responses, ["GET <KEY>"]);
+}
+
+#[test]
 fn a_failed_test_program_still_deletes_the_group() {
     let (result, commands) = run(working, Err("the program failed"));
     assert_eq!(result, Err("the program failed".to_owned()));
@@ -346,6 +392,7 @@ fn another_tenant_creates_nothing() {
         Fixture::BlobAccount,
         Fixture::Vault,
         Fixture::Directory,
+        Fixture::EventHubs,
     ] {
         for tenant in ["cd", ""] {
             let (error, commands) = refusal(fixture, Ok(tenant));
@@ -431,6 +478,14 @@ fn every_run_says_its_names_and_tag_before_it_creates_anything() {
         "service principal permanently",
     ]
     .as_slice();
+    let application = [
+        "the application azure-double-acceptance-00000000000000ab in",
+        "Entra tenant, tagged acceptance-run=00000000000000cd",
+        "service principal permanently",
+        CHECK,
+        GUIDE,
+    ]
+    .as_slice();
     let directory = [
         GROUP,
         TAGGED,
@@ -445,6 +500,7 @@ fn every_run_says_its_names_and_tag_before_it_creates_anything() {
         (Fixture::BlobAccount, &[group]),
         (Fixture::Vault, &[group, vault, principal]),
         (Fixture::Machine, &[group, vault]),
+        (Fixture::EventHubs, &[group, application]),
         (Fixture::Directory, &[directory]),
     ] {
         let written = written_before_creating(fixture);

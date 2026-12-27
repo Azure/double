@@ -145,11 +145,11 @@ pub(super) struct Application {
     pub(super) principal: String,
 }
 
-/// Reads the subscription's tenant ID, and keeps it and the subscription's ID out of errors.
-pub(super) fn tenant(
+/// Reads the subscription's and its tenant's ID, and keeps both out of errors.
+pub(super) fn subscription_and_tenant(
     az: &mut impl FnMut(&[&str]) -> Result<String, String>,
     made: &mut Made,
-) -> Result<String, Box<dyn Error>> {
+) -> Result<(String, String), Box<dyn Error>> {
     let ids = az(&[
         "account",
         "show",
@@ -163,7 +163,7 @@ pub(super) fn tenant(
         .ok_or("The Azure CLI didn't return the subscription's and the tenant's ID.")?;
     made.keep_private(subscription, "<subscription>");
     made.keep_private(tenant, "<tenant>");
-    Ok(tenant.to_owned())
+    Ok((subscription.to_owned(), tenant.to_owned()))
 }
 
 /// What the run puts on everything it creates. Its value is random on its own, so an object that
@@ -212,16 +212,44 @@ pub(super) fn create_application(
         return Err("The Azure CLI didn't return the application's IDs and secret.".into());
     };
     made.add(kind, id)?;
+    made.keep_private(id, "<application>");
+    made.keep_private(client, "<client>");
     let kind = Kind::ServicePrincipal;
     let url = format!("{GRAPH}/{}", kind.path());
     let body = format!(r#"{{"appId":"{client}","tags":["{tag}"]}}"#);
     let principal = retry(az, &post(&url, &body, "id"))?;
     made.add(kind, &principal)?;
+    made.keep_private(&principal, "<principal>");
     Ok(Application {
         client: client.to_owned(),
         secret: secret.to_owned(),
         principal,
     })
+}
+
+/// Gives a service principal a role at `scope`. Azure can take a while to know a new principal.
+pub(super) fn assign_role(
+    az: &mut impl FnMut(&[&str]) -> Result<String, String>,
+    role: &str,
+    principal: &str,
+    scope: &str,
+) -> Result<(), String> {
+    let args = [
+        "role",
+        "assignment",
+        "create",
+        "--role",
+        role,
+        "--assignee-object-id",
+        principal,
+        "--assignee-principal-type",
+        "ServicePrincipal",
+        "--scope",
+        scope,
+        "--output",
+        "none",
+    ];
+    retry(az, &args).map(drop)
 }
 
 /// Deletes the objects of a kind. When the run doesn't know the IDs of all `count` objects, it
@@ -283,7 +311,9 @@ fn delete(
             format!("{GRAPH}/directory/deletedItems/{id}"),
         ] {
             if let Err(error) = retry(az, &["rest", "--method", "delete", "--url", &url]) {
-                problems.push(error);
+                // The error can quote the address, also of an object that only the search found.
+                let shown = format!("<{}>", kind.name());
+                problems.push(error.replace(&id.to_string(), &shown));
                 break;
             }
         }
