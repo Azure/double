@@ -60,6 +60,12 @@ fn run_in(tree: &Tree, package: &Value, controls: &Value, vars: &[(&str, &str)])
     retain(tree, "runs/oi/record/1.json", r#"{"results":[]}"#, STARTED);
     retain(tree, PACKAGE, &package.to_string(), STARTED);
     retain(tree, CONTROLS, &controls.to_string(), STARTED);
+    run_client_tests(tree, vars)
+}
+
+/// Runs the client tests on run `oi`'s package selection and controls, as they are, with the
+/// environment variables `vars`.
+fn run_client_tests(tree: &Tree, vars: &[(&str, &str)]) -> Checked {
     let state = tree.root.join("state");
     let (package, controls) = (state.join(PACKAGE), state.join(CONTROLS));
     tree.prompts_env(
@@ -361,6 +367,18 @@ pub(crate) fn client_tests_read_the_selection_only_in_the_run_that_keeps_the_rep
         (ours.as_path(), our_report.as_str()),
     ];
     never_reaches(&tree, &reports, "outside");
+}
+
+/// A run that keeps no package selection at the path given still loses an earlier attempt's
+/// report: the client tests clear it, then fail because there is no selection to read.
+pub(crate) fn client_tests_without_the_selection_clear_the_run_report() {
+    let tree = Tree::new("client-run-no-selection");
+    script_acceptance(&tree, 0, &report(true));
+    retain(&tree, "runs/oi/record/1.json", r#"{"results":[]}"#, STARTED);
+    retain(&tree, CONTROLS, &controls().to_string(), STARTED);
+    retain(&tree, REPORT, &report(true).to_string(), STARTED);
+    let ran = run_client_tests(&tree, &[]);
+    unavailable(&tree, &ran, "no package selection in the run");
 }
 
 /// Runs the client tests in run `oi` with an acceptance check that fails and with one that
