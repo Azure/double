@@ -376,6 +376,7 @@ dependencies = [
  "percent-encoding",
  "ring",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

@@ -30,6 +30,8 @@ use crate::management::{MESSAGE_NOT_FOUND, map};
 use crate::messages::{DESCRIPTION, LOCK_LOST, REASON, guid_order};
 use crate::namespaces::{delete_queue, put_queue};
 
+mod wire;
+
 const START: SystemTime = UNIX_EPOCH;
 const HOST: &str = "orders.service-bus.azure-double.localhost";
 const HOUR: u64 = 3600;

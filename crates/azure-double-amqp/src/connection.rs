@@ -33,6 +33,10 @@ const MIN_MAX_FRAME_SIZE: u32 = 512;
 /// The credit that Azure Double gives a client's sending link, and gives again when half is used.
 const LINK_CREDIT: u32 = 100;
 
+/// The most deliveries that one call asks the handler for, whatever credit the client gives, so a
+/// large credit doesn't put all that it allows in memory at once.
+const MAX_FETCH: u32 = 100;
+
 /// How many replies may wait on a link for a client to give credit and a window for them.
 const MAX_REPLIES: usize = 1000;
 
@@ -69,6 +73,7 @@ struct LinkState {
     delivery_count: u32,
     credit: u32,
     drain: bool,
+    max_message_size: Option<u64>,
     /// The target address of a reply link, which a request names as its reply-to.
     reply_address: Option<String>,
     replies: VecDeque<Outgoing>,
@@ -188,7 +193,7 @@ fn encode_transfer(transfer: &Transfer) -> Vec<u8> {
 
 /// The attach that answers the client's, with the source or the target left out when the link
 /// is refused, so the client expects the detach that follows, and with the largest message the
-/// service accepts, when the settings give one.
+/// service accepts on the link, when the handler or the settings give one.
 fn attach_reply(
     attach: Attach,
     direction: Direction,
@@ -257,6 +262,45 @@ fn target_address(attach: &Attach) -> Option<String> {
         )]
         _ => None,
     })
+}
+
+/// The link that an attach from the client opens.
+fn link(channel: u16, attach: &Attach, direction: Direction) -> Link {
+    let source = attach.source.as_ref();
+    let (address, (filters, filter_values)) = match direction {
+        Direction::FromClient => (target_address(attach), (Vec::new(), Vec::new())),
+        Direction::ToClient => (
+            source.and_then(|source| source.address.clone()),
+            source
+                .and_then(|source| source.filter.as_ref())
+                .into_iter()
+                .flat_map(|filters| filters.iter())
+                .map(|(name, value)| (name.0.clone(), value.clone()))
+                .unzip(),
+        ),
+    };
+    Link {
+        channel,
+        handle: attach.handle.0,
+        name: attach.name.clone(),
+        direction,
+        address,
+        settled_on_send: attach.snd_settle_mode == SenderSettleMode::Settled,
+        filters,
+        filter_values,
+        properties: attach
+            .properties
+            .iter()
+            .flat_map(|properties| properties.iter())
+            .map(|(name, value)| (name.0.clone(), value.clone()))
+            .collect(),
+        desired_capabilities: attach
+            .desired_capabilities
+            .iter()
+            .flat_map(|capabilities| capabilities.0.iter())
+            .map(|capability| capability.0.clone())
+            .collect(),
+    }
 }
 
 /// The node that a link with `address` going `direction` reaches.
@@ -601,33 +645,8 @@ impl<H: Handler> Connection<H> {
             Role::Sender => Direction::FromClient,
             Role::Receiver => Direction::ToClient,
         };
-        let target_address = target_address(&attach);
-        let address = match direction {
-            Direction::FromClient => target_address.clone(),
-            Direction::ToClient => attach
-                .source
-                .as_ref()
-                .and_then(|source| source.address.clone()),
-        };
-        let filters = match direction {
-            Direction::FromClient => Vec::new(),
-            Direction::ToClient => attach
-                .source
-                .iter()
-                .filter_map(|source| source.filter.as_ref())
-                .flat_map(|filters| filters.keys())
-                .map(|name| name.0.clone())
-                .collect(),
-        };
-        let link = Link {
-            channel,
-            handle: attach.handle.0,
-            name: attach.name.clone(),
-            direction,
-            address,
-            settled_on_send: attach.snd_settle_mode == SenderSettleMode::Settled,
-            filters,
-        };
+        let link = link(channel, &attach, direction);
+        let reply_address = target_address(&attach);
         let node = node_of(link.address.as_deref(), direction);
         if session.links.contains_key(&link.handle) || session.detached.contains(&link.handle) {
             let description = format!("The handle {} is in use.", link.handle);
@@ -641,8 +660,12 @@ impl<H: Handler> Connection<H> {
             Ok(())
         };
         let refused = result.is_err();
+        let max_message_size = (handled && !refused)
+            .then(|| self.handler.max_message_size(&link))
+            .flatten()
+            .or(self.max_message_size);
         let initial_delivery_count = attach.initial_delivery_count;
-        let mut reply = attach_reply(attach, direction, refused, self.max_message_size);
+        let mut reply = attach_reply(attach, direction, refused, max_message_size);
         if node == Node::Replies {
             // Whatever the client asked for, each reply is sent settled.
             reply.snd_settle_mode = SenderSettleMode::Settled;
@@ -674,7 +697,8 @@ impl<H: Handler> Connection<H> {
                 Direction::ToClient => 0,
             },
             drain: false,
-            reply_address: target_address,
+            max_message_size,
+            reply_address,
             replies: VecDeque::new(),
             link,
         };
@@ -782,7 +806,7 @@ impl<H: Handler> Connection<H> {
         });
         partial.settled |= transfer.settled.unwrap_or(false);
         let size = (partial.payload.len() + payload.len()) as u64;
-        if let Some(limit) = self.max_message_size
+        if let Some(limit) = state.max_message_size
             && limit > 0
             && size > limit
             && !transfer.aborted
@@ -804,7 +828,14 @@ impl<H: Handler> Connection<H> {
         if transfer.aborted {
             return self.renew_credit(channel, handle);
         }
-        let (outcome, full) = match Message::decode(&partial.payload) {
+        let decoded = if state.node == Node::Requests
+            && self.handler.takes_requests_without_a_body(&state.link)
+        {
+            Message::decode_request(&partial.payload)
+        } else {
+            Message::decode(&partial.payload)
+        };
+        let (outcome, full) = match decoded {
             Err(error) => (rejected(AmqpError::DecodeError, error.0), None),
             Ok(mut message) => {
                 message.format = partial.format;
@@ -1083,11 +1114,13 @@ impl<H: Handler> Connection<H> {
     }
 
     /// Detaches the links that the handler ends, then sends what each link that sends to the
-    /// client has credit for, and the client's window has room for: the `$cbs` replies, and the
-    /// deliveries that the handler has.
-    pub(crate) fn pump(&mut self) {
+    /// client has credit for, and the client's window has room for: the replies of `$cbs` and of
+    /// request-response nodes, and the deliveries that the handler has. Returns whether a link got
+    /// [`MAX_FETCH`] of them, so the handler may have more for it.
+    pub(crate) fn pump(&mut self) -> bool {
+        let mut more = false;
         if self.phase != Phase::Opened {
-            return;
+            return more;
         }
         self.check_links();
         for (channel, session) in &mut self.sessions {
@@ -1101,7 +1134,7 @@ impl<H: Handler> Connection<H> {
                 // Each delivery takes at least one frame, so asking for no more than the window has
                 // room for keeps the rest with the service, where another client can get them.
                 let room = if session.waiting.is_empty() {
-                    state.credit.min(session.window)
+                    state.credit.min(session.window).min(MAX_FETCH)
                 } else {
                     0
                 };
@@ -1118,8 +1151,9 @@ impl<H: Handler> Connection<H> {
                     deliveries = self.handler.fetch(&state.link, room);
                     deliveries.truncate(room as usize);
                 }
-                // More may wait only when the window allowed less than the credit, and all that it
-                // allowed is used. A window of 0 can't tell, so a drain then waits for the window.
+                more |= deliveries.len() == MAX_FETCH as usize;
+                // More may wait only when the room is less than the credit, and all of it is used. A
+                // window of 0 can't tell, so a drain then waits for the window.
                 let limited = room < credit && deliveries.len() == room as usize;
                 let settled = state.node == Node::Replies || state.link.settled_on_send;
                 for delivery in deliveries {
@@ -1182,6 +1216,7 @@ impl<H: Handler> Connection<H> {
                 }
             }
         }
+        more
     }
 }
 

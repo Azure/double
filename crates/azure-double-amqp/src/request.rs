@@ -2,7 +2,8 @@
 //! way [AMQP request/response messaging](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response)
 //! describes them: a client sends a request on a link to the node, names the target address of its
 //! own link from the node as the request's reply-to, and gets the response on that link, with the
-//! request's message ID as its correlation ID and an HTTP status code as `statusCode`.
+//! request's message ID as its correlation ID and an HTTP status code as `statusCode`, or as
+//! `status-code` from a service that sends [`StatusNames::Hyphenated`].
 
 use fe2o3_amqp_types::messaging::{ApplicationProperties, Header, Properties};
 use fe2o3_amqp_types::primitives::{OrderedMap, SimpleValue, Symbol};
@@ -41,17 +42,40 @@ fn path(address: &str) -> &str {
         .trim_matches('/')
 }
 
+/// The names of the application properties that carry a response's status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusNames {
+    /// `statusCode`, `statusDescription`, and `errorCondition`, as Service Bus sends them.
+    CamelCase,
+    /// `status-code`, `status-description`, and `error-condition`, the names that the released
+    /// .NET client of Event Hubs reads, in `AmqpResponse.cs` of
+    /// [Azure.Messaging.EventHubs](https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpResponse.cs#L14-L22).
+    Hyphenated,
+}
+
+impl StatusNames {
+    /// The names of the status code, the description, and the condition.
+    const fn all(self) -> [&'static str; 3] {
+        match self {
+            Self::CamelCase => ["statusCode", "statusDescription", "errorCondition"],
+            Self::Hyphenated => ["status-code", "status-description", "error-condition"],
+        }
+    }
+}
+
 /// A request-response node's answer to a request.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Response {
-    /// The `statusCode` application property: an HTTP status code.
+    /// The names under which the response sends its code, description, and condition.
+    pub names: StatusNames,
+    /// The status code, an HTTP one, which is sent as an int.
     pub code: i32,
-    /// The `statusDescription` application property, when there is one.
+    /// The description of the status, when there is one.
     pub description: Option<String>,
-    /// The `errorCondition` application property, a symbol such as
-    /// `com.microsoft:message-not-found`, when there is one. The released .NET client reads it to
-    /// choose the error it reports for a failed request, in `AmqpExceptionHelper.cs` of
+    /// The error condition, a symbol such as `com.microsoft:message-not-found`, when there is one.
+    /// The released .NET client of Service Bus reads it as `errorCondition` to choose the error it
+    /// reports for a failed request, in `AmqpExceptionHelper.cs` of
     /// [Azure.Messaging.ServiceBus](https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpExceptionHelper.cs).
     pub condition: Option<String>,
     /// The body: one AMQP value, usually a map, or null when the response has none.
@@ -59,10 +83,12 @@ pub struct Response {
 }
 
 impl Response {
-    /// A response with `code` and `body`, without a description.
+    /// A response with `code` and `body`, without a description, that sends its status under
+    /// [`StatusNames::CamelCase`].
     #[must_use]
     pub const fn new(code: i32, body: Value) -> Self {
         Self {
+            names: StatusNames::CamelCase,
             code,
             description: None,
             condition: None,
@@ -70,14 +96,21 @@ impl Response {
         }
     }
 
-    /// Adds `description` as the `statusDescription`.
+    /// Sends the status under `names`.
+    #[must_use]
+    pub const fn with_names(mut self, names: StatusNames) -> Self {
+        self.names = names;
+        self
+    }
+
+    /// Adds `description` as the description of the status.
     #[must_use]
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
         self.description = Some(description.into());
         self
     }
 
-    /// Adds `condition` as the `errorCondition`.
+    /// Adds `condition` as the error condition.
     #[must_use]
     pub fn with_condition(mut self, condition: impl Into<String>) -> Self {
         self.condition = Some(condition.into());
@@ -98,17 +131,18 @@ pub(crate) fn reply(request: &Message, response: &Response) -> Result<Outgoing, 
         to: request_properties.reply_to,
         ..Properties::default()
     };
+    let [code, description_name, condition_name] = response.names.all();
     let mut application = OrderedMap::new();
-    application.insert("statusCode".to_owned(), SimpleValue::Int(response.code));
+    application.insert(code.to_owned(), SimpleValue::Int(response.code));
     if let Some(description) = &response.description {
         application.insert(
-            "statusDescription".to_owned(),
+            description_name.to_owned(),
             SimpleValue::String(description.clone()),
         );
     }
     if let Some(condition) = &response.condition {
         application.insert(
-            "errorCondition".to_owned(),
+            condition_name.to_owned(),
             SimpleValue::Symbol(Symbol::from(condition.as_str())),
         );
     }
@@ -252,5 +286,32 @@ mod tests {
             )))
         );
         assert_eq!(status.0.get("statusCode"), Some(&SimpleValue::Int(404)));
+    }
+
+    #[test]
+    fn a_response_sends_its_status_only_under_the_names_it_chooses() {
+        let camel_case = ["statusCode", "statusDescription", "errorCondition"];
+        let hyphenated = ["status-code", "status-description", "error-condition"];
+        let response = Response::new(404, Value::Null)
+            .with_description("Missing")
+            .with_condition("service:condition");
+        assert_eq!(response.names, StatusNames::CamelCase);
+        for (response, names) in [
+            (response.clone(), camel_case),
+            (response.with_names(StatusNames::Hyphenated), hyphenated),
+        ] {
+            let bytes = reply(&empty_request(), &response).unwrap().encode();
+            let sent = Message::decode(&bytes.unwrap()).unwrap();
+            let sent = sent.application_properties.unwrap().0;
+            assert_eq!(sent.len(), names.len(), "{sent:?}");
+            assert_eq!(
+                names.map(|name| sent.get(name).cloned()),
+                [
+                    Some(SimpleValue::Int(404)),
+                    Some(SimpleValue::String("Missing".to_owned())),
+                    Some(SimpleValue::Symbol(Symbol::from("service:condition"))),
+                ]
+            );
+        }
     }
 }
