@@ -62,14 +62,14 @@ fn acceptance_check(contract: u8) -> Result<Command, String> {
 pub(crate) fn acceptance(evaluation: &Path, contract: u8) -> Result<ExitCode, String> {
     let (image, suite) = package(evaluation)?;
     let image = image.ok_or("the evaluation records no package.image")?;
-    let scratch = Scratch::new("acceptance")?;
+    let mut scratch = Scratch::new("acceptance")?;
     let report = scratch.file("report.json");
     let mut command = acceptance_check(contract)?;
     command
         .args(["--image", &image, "--suite", &suite, "--report"])
         .arg(&report)
         .arg("--control");
-    finish(command, &scratch, &report)
+    finish(command, &report)
 }
 
 /// Replays the demonstrations of the page the docs output names on the image the acceptance
@@ -97,7 +97,7 @@ pub(crate) fn replay(
     if image.is_empty() {
         return Err("the acceptance report records no product".to_owned());
     }
-    let scratch = Scratch::new("replay")?;
+    let mut scratch = Scratch::new("replay")?;
     let plan = scratch.file("plan.json");
     fs::write(
         &plan,
@@ -111,7 +111,7 @@ pub(crate) fn replay(
         .arg(&plan)
         .args(["--image", &image, "--suite", &suite, "--report"])
         .arg(&report);
-    finish(command, &scratch, &report)
+    finish(command, &report)
 }
 
 fn json(path: &Path) -> Result<Value, String> {
@@ -201,7 +201,7 @@ fn run_clients(
             "the controls' suite isn't a repository path: {suite}"
         ));
     }
-    let scratch = Scratch::new("client-tests")?;
+    let mut scratch = Scratch::new("client-tests")?;
     let report = scratch.file("report.json");
     let mut command = acceptance_check(contract)?;
     command
@@ -213,14 +213,14 @@ fn run_clients(
     let status = command
         .status()
         .map_err(|error| format!("cannot start `acceptance`: {error}"));
-    let written = fs::read(&report).map(|written| keep_log(written, &scratch));
+    let written = fs::read(&report);
     drop(scratch);
     match status?.code() {
         Some(0 | 1) => {}
         Some(code) => return Err(format!("`acceptance` couldn't run the suite (exit {code})")),
         None => return Err("`acceptance` was stopped".to_owned()),
     }
-    let written = written.map_err(|error| format!("`acceptance` wrote no report: {error}"))??;
+    let written = written.map_err(|error| format!("`acceptance` wrote no report: {error}"))?;
     reached(&written)?;
     let view = run.join(CLIENT_VIEW);
     fs::create_dir_all(&view)
@@ -370,10 +370,16 @@ fn pinned(selection: &Value) -> Result<String, String> {
 }
 
 /// A folder this invocation creates in the temporary directory for the files it hands
-/// `acceptance`, open only to its user where the platform has permissions, and removed when
-/// dropped. A name already taken, even by a folder an interrupted run with the same process ID
-/// left, is skipped, so a file read from the folder is one this invocation's command wrote.
-struct Scratch(PathBuf);
+/// `acceptance`, open only to its user where the platform has permissions. A name already taken,
+/// even by a folder an interrupted run with the same process ID left, is skipped, so a file read
+/// from the folder is one this invocation's command wrote. When dropped, it removes the files it
+/// handed out, and the folder once nothing else is in it: the build image's provisioning log,
+/// which `acceptance` keeps beside its report and names on standard error before it provisions,
+/// stays at the path it was named, whether or not the check wrote a report.
+struct Scratch {
+    folder: PathBuf,
+    files: Vec<PathBuf>,
+}
 
 impl Scratch {
     /// Creates a new folder named for `purpose` and this process.
@@ -392,7 +398,12 @@ impl Scratch {
                 std::process::id()
             ));
             match builder.create(&folder) {
-                Ok(()) => return Ok(Self(folder)),
+                Ok(()) => {
+                    return Ok(Self {
+                        folder,
+                        files: Vec::new(),
+                    });
+                }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => {
                     return Err(format!("cannot create {}: {error}", folder.display()));
@@ -405,58 +416,32 @@ impl Scratch {
         ))
     }
 
-    /// The file `name` in the folder.
-    fn file(&self, name: &str) -> PathBuf {
-        self.0.join(name)
+    /// The file `name` in the folder, which the folder removes when dropped.
+    fn file(&mut self, name: &str) -> PathBuf {
+        let file = self.folder.join(name);
+        self.files.push(file.clone());
+        file
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        for file in &self.files {
+            let _ = fs::remove_file(file);
+        }
+        let _ = fs::remove_dir(&self.folder);
     }
 }
 
-/// The report `written` after the build image's provisioning log, which `acceptance` keeps
-/// beside its report and names in `provision_log`, is moved out of `scratch` to the temporary
-/// directory, under the scratch folder's name and its own, and `provision_log` names it there, so
-/// the log outlives `scratch`. A report that isn't JSON, or names no log in `scratch`, is
-/// returned as it was.
-fn keep_log(written: Vec<u8>, scratch: &Scratch) -> Result<Vec<u8>, String> {
-    let Ok(mut report) = serde_json::from_slice::<Value>(&written) else {
-        return Ok(written);
-    };
-    let Some(log) = report["provision_log"].as_str().map(PathBuf::from) else {
-        return Ok(written);
-    };
-    let Some(name) = log.file_name().filter(|_| log.starts_with(&scratch.0)) else {
-        return Ok(written);
-    };
-    let mut kept = scratch.0.clone().into_os_string();
-    kept.push("-");
-    kept.push(name);
-    let kept = PathBuf::from(kept);
-    fs::rename(&log, &kept).map_err(|error| {
-        format!(
-            "cannot keep the provisioning log {}: {error}",
-            log.display()
-        )
-    })?;
-    report["provision_log"] = json!(kept);
-    serde_json::to_vec_pretty(&report).map_err(|error| format!("cannot print the report: {error}"))
-}
-
-/// Runs the `acceptance` command, prints the report it wrote to `report` in `scratch`, or its
-/// standard output when it wrote none, with the provisioning log kept, and returns its exit
-/// status.
-fn finish(mut command: Command, scratch: &Scratch, report: &Path) -> Result<ExitCode, String> {
+/// Runs the `acceptance` command, prints the report it wrote to `report`, or its standard output
+/// when it wrote none, and returns its exit status.
+fn finish(mut command: Command, report: &Path) -> Result<ExitCode, String> {
     let ran = command
         .stderr(Stdio::inherit())
         .output()
         .map_err(|error| format!("cannot run `acceptance`: {error}"))?;
     let written = fs::read(report).unwrap_or(ran.stdout);
     let _ = fs::remove_file(report);
-    let written = keep_log(written, scratch)?;
     let mut stdout = io::stdout().lock();
     stdout
         .write_all(&written)
