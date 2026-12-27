@@ -142,6 +142,17 @@ fn a_variant_gives_its_id() {
 }
 
 #[test]
+fn the_debug_output_of_a_call_or_an_id_leaves_out_the_id() {
+    let request = Request::new(Bytes::new());
+    let (origins, gate) = (Origins::new(Vec::new()), Gate::standard());
+    let call = Call::new("health-live", &[], &request, &origins, &gate);
+    let id = Health::Live.id();
+    for output in [format!("{call:?}"), format!("{id:?}")] {
+        assert!(!output.contains("health-live"), "{output}");
+    }
+}
+
+#[test]
 fn the_fields_are_the_captures_of_every_path_in_order() {
     let cases: [(&[&str], &[&str], bool); 10] = [
         (&["/a"], &[], true),
