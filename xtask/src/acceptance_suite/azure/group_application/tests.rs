@@ -5,10 +5,7 @@ const GROUP: &str = "azure-double-acceptance-00000000000000ab";
 /// Answers a command as a subscription in which everything works.
 fn working(command: &str) -> &'static str {
     let answers = [
-        (
-            "provider show --namespace Microsoft.EventHub ",
-            "Registered",
-        ),
+        ("provider show ", "Registered"),
         ("group exists ", "false"),
         ("account show ", "subscription-id tenant-id"),
         (
@@ -30,7 +27,15 @@ fn working(command: &str) -> &'static str {
 /// neither behind, also when the program fails.
 #[test]
 fn a_program_gets_an_application_with_one_role_on_the_group() {
-    for failure in [None, Some("the program failed")] {
+    let event_hubs = (Fixture::EventHubs, "Azure Event Hubs Data Owner");
+    let service_bus = (Fixture::ServiceBus, "Azure Service Bus Data Owner");
+    for (fixture, role, failure) in
+        [event_hubs, service_bus]
+            .into_iter()
+            .flat_map(|(fixture, role)| {
+                [None, Some("the program failed")].map(|failure| (fixture, role, failure))
+            })
+    {
         let mut commands = Vec::new();
         let mut az = |args: &[&str]| {
             let command = args.join(" ");
@@ -39,7 +44,7 @@ fn a_program_gets_an_application_with_one_role_on_the_group() {
             Ok(answer)
         };
         let names = Names::new(0xab, 0xcd, 0xef);
-        let result = with_fixture(&mut az, &names, "Test", Fixture::EventHubs, |settings| {
+        let result = with_fixture(&mut az, &names, "Test", fixture, |settings| {
             failure.map_or_else(|| Ok(settings.to_vec()), |error| Err(error.into()))
         });
         let expected = [
@@ -67,7 +72,7 @@ fn a_program_gets_an_application_with_one_role_on_the_group() {
         assert_eq!(
             roles,
             [&format!(
-                "role assignment create --role Azure Event Hubs Data Owner --assignee-object-id \
+                "role assignment create --role {role} --assignee-object-id \
                  00000000-0000-0000-0000-000000000001 --assignee-principal-type ServicePrincipal \
                  --scope /subscriptions/subscription-id/resourceGroups/{GROUP} --output none \
                  --subscription Test"

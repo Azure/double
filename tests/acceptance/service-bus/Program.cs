@@ -81,16 +81,9 @@ var tests = new Dictionary<string, Func<Task>>
     ["receive-deferred-several"] = test_receive_deferred_several,
 };
 // The cases an Azure run skips, each with its reason. Every other case must get the same answer from Azure.
-const string callsResourceManager =
-    "The case calls Resource Manager, and the Azure run gives the driver only the connection string of a temporary namespace.";
 const string notRecorded = "No run against Azure recorded this answer, so the case checks only Azure Double.";
 var skippedOnAzure = new Dictionary<string, string>
 {
-    ["namespace-create-long-running"] = callsResourceManager,
-    ["authorization-rule-list-keys"] = callsResourceManager,
-    ["queue-create"] = callsResourceManager,
-    ["queue-read-list-delete"] = callsResourceManager,
-    ["queue-settings-round-trip"] = callsResourceManager,
     ["queue-update-ends-links"] = notRecorded,
     ["detached-link-late-settlement"] = notRecorded,
     ["management-replies-settled"] = notRecorded,
@@ -100,14 +93,21 @@ var skippedOnAzure = new Dictionary<string, string>
 };
 if (args is ["--results", var results])
 {
-    var started = Fixture.AzureConnection == null ? (DateTimeOffset?)null : await Fixture.WaitForNamespace();
-    var cases = await RunCases(tests, skippedOnAzure, onAzure: started != null);
+    DateTimeOffset? started = null;
+    // An exception from Azure can hold the IDs of the subscription and the tenant, so only its kind is printed.
+    if (AzureTarget.Current != null && await Failure(async () => started = await Fixture.WaitForAzure()) is { } unready)
+    {
+        Console.Error.WriteLine($"Azure isn't ready for the cases: {unready}");
+        return 1;
+    }
+    var cases = await RunCases(tests, skippedOnAzure, onAzure: AzureTarget.Current != null);
     object report = started == null
         ? new { cases }
         : new
         {
             started,
-            versions = new[] { "Azure.Messaging.ServiceBus" }.ToDictionary(name => name, Version),
+            versions = new[] { "Azure.Identity", "Azure.ResourceManager", "Azure.ResourceManager.ServiceBus", "Azure.Messaging.ServiceBus" }
+                .ToDictionary(name => name, Version),
             cases,
         };
     File.WriteAllText(results, JsonSerializer.Serialize(report));
@@ -140,27 +140,8 @@ static async Task<List<object>> RunCases(
             cases.Add(Result(test.Key, "skipped", reason));
             continue;
         }
-        try
-        {
-            await test.Value();
-            cases.Add(Result(test.Key, "passed", "The released clients matched the expected result."));
-        }
-        catch (RequestFailedException error)
-        {
-            cases.Add(Result(test.Key, "failed", $"Unexpected Resource Manager status {error.Status}, code {error.ErrorCode}."));
-        }
-        catch (ServiceBusException error)
-        {
-            cases.Add(Result(test.Key, "failed", $"Unexpected ServiceBusException with reason {error.Reason}."));
-        }
-        catch (ScenarioFailure error)
-        {
-            cases.Add(Result(test.Key, "failed", error.Message));
-        }
-        catch (Exception error)
-        {
-            cases.Add(Result(test.Key, "failed", error.GetType().Name));
-        }
+        var failure = await Failure(test.Value);
+        cases.Add(Result(test.Key, failure == null ? "passed" : "failed", failure ?? "The released clients matched the expected result."));
     }
     return cases;
 }
@@ -191,11 +172,37 @@ static async Task CheckSkips(IEnumerable<string> ids, Dictionary<string, string>
     }
 }
 
+// Runs the action, and returns what went wrong or null.
+static async Task<string?> Failure(Func<Task> action)
+{
+    try
+    {
+        await action();
+        return null;
+    }
+    catch (RequestFailedException error)
+    {
+        return $"Unexpected Resource Manager status {error.Status}, code {error.ErrorCode}.";
+    }
+    catch (ServiceBusException error)
+    {
+        return $"Unexpected ServiceBusException with reason {error.Reason}.";
+    }
+    catch (ScenarioFailure error)
+    {
+        return error.Message;
+    }
+    catch (Exception error)
+    {
+        return error.GetType().Name;
+    }
+}
+
 static string TestName(string id) => "test_" + id.Replace('-', '_');
 static object Result(string id, string outcome, string detail)
 {
     var tests = new[] { $"tests/acceptance/service-bus/Program.cs::{TestName(id)}" };
-    return Fixture.AzureConnection == null
+    return AzureTarget.Current == null
         ? new { id, outcome, detail, tests }
         : new { id, outcome, detail, tests, responses = Calls.Seen.ToArray() };
 }
@@ -212,14 +219,14 @@ static void Check(bool condition, string failure)
 static async Task test_namespace_create_long_running()
 {
     var group = await Fixture.Group();
-    var name = Fixture.Unique("sbcreate");
+    var name = Fixture.NewNamespaceName("create");
     Recorder.Seen.Clear();
     var data = new ServiceBusNamespaceData(Fixture.Location) { Sku = new ServiceBusSku(ServiceBusSkuName.Standard) };
     var created = (await group.GetServiceBusNamespaces().CreateOrUpdateAsync(WaitUntil.Completed, name, data)).Value;
     var put = Recorder.Seen.FirstOrDefault(seen => seen.Method == "PUT" && seen.Path.EndsWith($"/namespaces/{name}"));
     Check(put != null, "The client sent no namespace PUT.");
     Check(put!.Status == 201, $"The namespace PUT answered {put.Status}.");
-    var subscription = (await Fixture.Tenant()).Subscription;
+    var subscription = await Fixture.SubscriptionId();
     foreach (var header in new[] { put.AsyncOperation, put.Location })
         Check(header != null && new Uri(header).AbsolutePath.StartsWith(
                 $"/subscriptions/{subscription}/providers/Microsoft.ServiceBus/locations/") &&
@@ -288,7 +295,7 @@ static async Task test_authorization_rule_list_keys()
     Check(parsed.SharedAccessKeyName == "RootManageSharedAccessKey", $"The key name is {parsed.SharedAccessKeyName}.");
     Check(parsed.SharedAccessKey == keys.PrimaryKey, "The connection string's key isn't the primary key.");
     var group = await Fixture.Group();
-    var other = (await group.GetServiceBusNamespaces().CreateOrUpdateAsync(WaitUntil.Completed, Fixture.Unique("sbother"),
+    var other = (await group.GetServiceBusNamespaces().CreateOrUpdateAsync(WaitUntil.Completed, Fixture.NewNamespaceName("other"),
         new ServiceBusNamespaceData(Fixture.Location) { Sku = new ServiceBusSku(ServiceBusSkuName.Standard) })).Value;
     var otherKeys = (await (await other.GetServiceBusNamespaceAuthorizationRuleAsync("RootManageSharedAccessKey")).Value.GetKeysAsync()).Value;
     Check(otherKeys.PrimaryKey != keys.PrimaryKey, "Two namespaces have the same primary key.");
@@ -1402,9 +1409,16 @@ static async Task test_receive_deferred_several()
 // the product starts: its tenant, application, client secret, and subscription are generated here.
 sealed record SyntheticTenant(string Id, string Application, string Secret, string Subscription);
 
-// The test's tenant, resource group, namespace, and connection string, created once. In a run against
-// Azure the namespace already exists, and the service's own administration client creates the queues,
-// because the driver gets no Azure sign-in.
+// The Azure resource group that an Azure run tests in, and an application that can use Service Bus in it.
+sealed record AzureTarget(string Subscription, string Group, string Region, string Namespace, string Tenant, string Client, string Secret)
+{
+    // Null in a run against Azure Double.
+    public static readonly AzureTarget? Current = Setting("SUBSCRIPTION") is not { } subscription ? null
+        : new(subscription, Setting("GROUP")!, Setting("REGION")!, Setting("NAMESPACE")!, Setting("TENANT")!, Setting("CLIENT")!, Setting("SECRET")!);
+
+    static string? Setting(string name) => Environment.GetEnvironmentVariable("ACCEPTANCE_AZURE_" + name);
+}
+
 // The values the driver generates. With SERVICE_BUS_SEED set to an integer, they come from that seed and
 // the driver prints each name and identifier to standard error, so a run can be reproduced; otherwise they
 // come from the operating system's random source.
@@ -1430,28 +1444,71 @@ static class Generated
     }
 }
 
+// The test's tenant, resource group, namespace, and connection string, created once.
 static class Fixture
 {
-    // The connection string of the temporary Azure namespace that an Azure run tests, or null in a run
-    // against Azure Double.
-    public static readonly string? AzureConnection = Environment.GetEnvironmentVariable("SERVICE_BUS_AZURE_CONNECTION");
-    public static readonly AzureLocation Location = AzureLocation.WestUS;
+    public static readonly AzureLocation Location = AzureTarget.Current is { } azure ? new(azure.Region) : AzureLocation.WestUS;
     static readonly string Portal = Environment.GetEnvironmentVariable("SERVICE_BUS_PORTAL") ?? "http://127.0.0.1:7400/";
     static readonly string Arm = Environment.GetEnvironmentVariable("SERVICE_BUS_RESOURCE_MANAGER") ?? "https://localhost:7401/";
     static readonly string Authority = Environment.GetEnvironmentVariable("SERVICE_BUS_AUTHORITY") ?? "https://localhost:7402/";
     // The suite's name server knows the host name of this namespace.
-    const string NamespaceName = "sbacceptance";
+    static readonly string NamespaceName = AzureTarget.Current?.Namespace ?? "sbacceptance";
     // The application ID of Azure Resource Manager, whose service principal names are the audience
     // of the token the driver requests.
     const string ResourceManagerApplication = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
     public static string Unique(string prefix) => Generated.Name(prefix + Convert.ToHexString(Generated.Bytes(4)).ToLowerInvariant());
+    // A name for another namespace. In Azure it starts with the run's own name, which the report replaces.
+    public static string NewNamespaceName(string suffix) =>
+        AzureTarget.Current is { } azure ? azure.Namespace + suffix : Unique("sb" + suffix);
     static Task<SyntheticTenant>? tenant;
     static Task<SubscriptionResource>? subscription;
     static Task<ResourceGroupResource>? group;
     static Task<ServiceBusNamespaceResource>? space;
     static Task<string>? connection;
 
-    public static Task<SyntheticTenant> Tenant() => tenant ??= CreateTenant();
+    public static async Task<string> SubscriptionId() => AzureTarget.Current?.Subscription ?? (await Tenant()).Subscription;
+
+    static ResourceGroupResource AzureGroup(AzureTarget azure, string name)
+    {
+        var options = new ArmClientOptions();
+        options.AddPolicy(new Recorder(), HttpPipelinePosition.PerRetry);
+        var arm = new ArmClient(new ClientSecretCredential(azure.Tenant, azure.Client, azure.Secret), azure.Subscription, options);
+        return arm.GetResourceGroupResource(ResourceGroupResource.CreateResourceIdentifier(azure.Subscription, name));
+    }
+
+    // Azure takes a while to apply the application's role. Checks that the role ends at the resource group, and returns
+    // Azure's time of the first answer.
+    public static async Task<DateTimeOffset> WaitForAzure()
+    {
+        var azure = AzureTarget.Current!;
+        var waited = Stopwatch.StartNew();
+        Response answer;
+        while (true)
+        {
+            try
+            {
+                answer = (await AzureGroup(azure, azure.Group).GetServiceBusNamespaces().ExistsAsync(NamespaceName)).GetRawResponse();
+                break;
+            }
+            catch (Exception error) when (error is RequestFailedException { Status: 401 or 403 } or AuthenticationFailedException &&
+                waited.Elapsed < TimeSpan.FromMinutes(10))
+            {
+                Console.Error.WriteLine($"Waiting for the application's role: {error.GetType().Name}");
+                await Task.Delay(TimeSpan.FromSeconds(10));
+            }
+        }
+        try
+        {
+            await AzureGroup(azure, azure.Group + "-other").GetServiceBusNamespaces().ExistsAsync(NamespaceName);
+            throw new ScenarioFailure("The application can read outside the run's resource group.");
+        }
+        catch (RequestFailedException error) when (error.Status == 403)
+        {
+        }
+        return answer.Headers.Date ?? throw new ScenarioFailure("Azure's response has no Date header.");
+    }
+
+    static Task<SyntheticTenant> Tenant() => tenant ??= CreateTenant();
 
     static async Task<SyntheticTenant> CreateTenant()
     {
@@ -1512,8 +1569,9 @@ static class Fixture
 
     public static Task<ResourceGroupResource> Group() => group ??= CreateGroup();
 
-    static async Task<ResourceGroupResource> CreateGroup() =>
-        (await (await Subscription()).GetResourceGroups().CreateOrUpdateAsync(WaitUntil.Completed, "sb-acceptance",
+    static async Task<ResourceGroupResource> CreateGroup() => AzureTarget.Current is { } azure
+        ? AzureGroup(azure, azure.Group)
+        : (await (await Subscription()).GetResourceGroups().CreateOrUpdateAsync(WaitUntil.Completed, "sb-acceptance",
             new ResourceGroupData(Location))).Value;
 
     public static Task<ServiceBusNamespaceResource> Namespace() => space ??= CreateNamespace();
@@ -1522,22 +1580,26 @@ static class Fixture
         (await (await Group()).GetServiceBusNamespaces().CreateOrUpdateAsync(WaitUntil.Completed, NamespaceName,
             new ServiceBusNamespaceData(Location) { Sku = new ServiceBusSku(ServiceBusSkuName.Standard) })).Value;
 
-    static ServiceBusAdministrationClient Administration() => new(AzureConnection);
+    public static Task<string> ConnectionString() => connection ??= ReadConnectionString();
 
-    // A new namespace's host name and key take a while to work everywhere. Returns Azure's time of the first answer.
-    public static async Task<DateTimeOffset> WaitForNamespace()
+    static async Task<string> ReadConnectionString()
     {
-        if (!ServiceBusConnectionStringProperties.Parse(AzureConnection).FullyQualifiedNamespace
-                .EndsWith(".servicebus.windows.net", StringComparison.Ordinal))
-            throw new ScenarioFailure("Use the connection string of an Azure Service Bus namespace.");
+        var rule = (await (await Namespace()).GetServiceBusNamespaceAuthorizationRuleAsync("RootManageSharedAccessKey")).Value;
+        var connection = (await rule.GetKeysAsync()).Value.PrimaryConnectionString;
+        if (AzureTarget.Current != null) await WaitForNamespace(connection);
+        return connection;
+    }
+
+    // A new namespace's host name and key take a while to work everywhere in Azure.
+    static async Task WaitForNamespace(string connection)
+    {
         var waited = Stopwatch.StartNew();
         while (true)
         {
             try
             {
-                var answer = await Administration().GetNamespacePropertiesAsync();
-                return answer.GetRawResponse().Headers.Date
-                    ?? throw new ScenarioFailure("Azure's response has no Date header.");
+                await new ServiceBusAdministrationClient(connection).GetNamespacePropertiesAsync();
+                return;
             }
             catch (Exception error) when (error is ServiceBusException or RequestFailedException or UnauthorizedAccessException &&
                 waited.Elapsed < TimeSpan.FromMinutes(5))
@@ -1546,15 +1608,6 @@ static class Fixture
                 await Task.Delay(TimeSpan.FromSeconds(5));
             }
         }
-    }
-
-    public static Task<string> ConnectionString() =>
-        connection ??= AzureConnection is { } azure ? Task.FromResult(azure) : ReadConnectionString();
-
-    static async Task<string> ReadConnectionString()
-    {
-        var rule = (await (await Namespace()).GetServiceBusNamespaceAuthorizationRuleAsync("RootManageSharedAccessKey")).Value;
-        return (await rule.GetKeysAsync()).Value.PrimaryConnectionString;
     }
 
     // A new queue, so no message another case left behind reaches this one.
@@ -1569,17 +1622,6 @@ static class Fixture
     public static async Task CreateQueue(string name, TimeSpan lockDuration, int maxDeliveryCount = 10,
         bool deadLetterOnExpiry = false, TimeSpan? duplicateWindow = null)
     {
-        if (AzureConnection != null)
-        {
-            var options = new CreateQueueOptions(name)
-            {
-                LockDuration = lockDuration, MaxDeliveryCount = maxDeliveryCount,
-                DeadLetteringOnMessageExpiration = deadLetterOnExpiry, RequiresDuplicateDetection = duplicateWindow != null,
-            };
-            if (duplicateWindow is { } window) options.DuplicateDetectionHistoryTimeWindow = window;
-            await Administration().CreateQueueAsync(options);
-            return;
-        }
         var data = new ServiceBusQueueData
         {
             LockDuration = lockDuration, MaxDeliveryCount = maxDeliveryCount,
@@ -1590,34 +1632,18 @@ static class Fixture
     }
 
     // Changes the lock duration and the maximum delivery count of a queue whose other settings are the defaults.
-    public static async Task UpdateQueue(string name, TimeSpan lockDuration, int maxDeliveryCount)
-    {
-        if (AzureConnection == null)
-        {
-            await CreateQueue(name, lockDuration, maxDeliveryCount);
-            return;
-        }
-        var queue = (await Administration().GetQueueAsync(name)).Value;
-        queue.LockDuration = lockDuration;
-        queue.MaxDeliveryCount = maxDeliveryCount;
-        await Administration().UpdateQueueAsync(queue);
-    }
+    public static Task UpdateQueue(string name, TimeSpan lockDuration, int maxDeliveryCount) =>
+        CreateQueue(name, lockDuration, maxDeliveryCount);
 
     public static async Task DeleteQueue(string name)
     {
-        if (AzureConnection != null)
-            await Administration().DeleteQueueAsync(name);
-        else
-            await (await (await Namespace()).GetServiceBusQueueAsync(name)).Value.DeleteAsync(WaitUntil.Completed);
+        await (await (await Namespace()).GetServiceBusQueueAsync(name)).Value.DeleteAsync(WaitUntil.Completed);
     }
 
     public static async Task<List<string>> QueueNames()
     {
         var names = new List<string>();
-        if (AzureConnection != null)
-            await foreach (var queue in Administration().GetQueuesAsync()) names.Add(queue.Name);
-        else
-            await foreach (var queue in (await Namespace()).GetServiceBusQueues().GetAllAsync()) names.Add(queue.Data.Name);
+        await foreach (var queue in (await Namespace()).GetServiceBusQueues().GetAllAsync()) names.Add(queue.Data.Name);
         return names;
     }
 
@@ -1631,7 +1657,7 @@ static class Fixture
     public static ServiceBusReceiverOptions PeekLock() => new() { ReceiveMode = ServiceBusReceiveMode.PeekLock, PrefetchCount = 0 };
 }
 
-// Records how each messaging call of the running case ended, and changes nothing.
+// Records how each call of the running case ended, and changes nothing.
 static class Calls
 {
     public static readonly List<string> Seen = new();
@@ -1683,6 +1709,10 @@ sealed class Recorder : HttpPipelineSynchronousPolicy
         response.Headers.TryGetValue("Location", out var location);
         Seen.Add(new Seen(message.Request.Method.ToString(), message.Request.Uri.Path, response.Status,
             asyncOperation, location, response.Content?.ToString() ?? ""));
+        // The report holds no resource name, so it gets only the kinds of the resources in the path.
+        var kinds = message.Request.Uri.Path.Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .SkipWhile(part => part != "Microsoft.ServiceBus").Skip(1).Where((_, index) => index % 2 == 0);
+        Calls.Seen.Add($"{message.Request.Method} {string.Join("/", kinds)} answered {response.Status}");
     }
 }
 

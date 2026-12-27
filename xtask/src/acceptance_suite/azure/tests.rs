@@ -211,48 +211,6 @@ fn a_case_loses_the_run_s_private_values() {
 }
 
 #[test]
-fn a_service_bus_program_gets_only_the_connection_string_of_its_namespace() {
-    let connection = "Endpoint=sb://bus.example/;SharedAccessKeyName=name;SharedAccessKey=key";
-    let mut commands = Vec::new();
-    let mut az = |args: &[&str]| {
-        let command = args.join(" ");
-        let answer = match command.as_str() {
-            show if show.starts_with("provider show --namespace Microsoft.ServiceBus ") => {
-                "Registered"
-            }
-            exists if exists.starts_with("group exists ") => "false",
-            list if list.starts_with("servicebus namespace authorization-rule keys list ") => {
-                connection
-            }
-            _ => "",
-        };
-        commands.push(command);
-        Ok(answer.to_owned())
-    };
-    let names = Names::new(0xab, 0xcd, 0xef);
-    let settings = with_fixture(&mut az, &names, "Test", Fixture::ServiceBus, |settings| {
-        Ok(settings.to_vec())
-    })
-    .expect("a run");
-    assert_eq!(
-        settings,
-        [("SERVICE_BUS_AZURE_CONNECTION", connection.to_owned())]
-    );
-    let [_, _, _, create, list, delete] = commands.as_slice() else {
-        panic!("six commands, not {commands:?}");
-    };
-    assert_eq!(
-        create,
-        &format!(
-            "servicebus namespace create --name double00000000000000ab --resource-group {GROUP} \
-             --location eastus --sku Standard --output none --subscription Test"
-        )
-    );
-    assert!(list.contains(" --namespace-name double00000000000000ab "));
-    assert!(delete.starts_with(&format!("group delete --name {GROUP} ")));
-}
-
-#[test]
 fn each_program_starts_with_its_own_runtime() {
     for (program, start) in [
         (
@@ -501,6 +459,7 @@ fn every_run_says_its_names_and_tag_before_it_creates_anything() {
         (Fixture::Vault, &[group, vault, principal]),
         (Fixture::Machine, &[group, vault]),
         (Fixture::EventHubs, &[group, application]),
+        (Fixture::ServiceBus, &[group, application]),
         (Fixture::Directory, &[directory]),
     ] {
         let written = written_before_creating(fixture);
