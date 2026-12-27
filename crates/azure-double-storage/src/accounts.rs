@@ -25,6 +25,8 @@ pub(super) const CREATE: &str = "storage-account-create";
 pub(super) const GET: &str = "storage-account-get";
 pub(super) const DELETE: &str = "storage-account-delete";
 pub(super) const KEY_LIST: &str = "storage-account-key-list";
+pub(super) const LIST: &str = "storage-account-list";
+pub(super) const LIST_BY_GROUP: &str = "storage-account-list-by-group";
 
 /// The `api-version` that Azure CLI 2.94.1 and `Azure.ResourceManager.Storage` 1.9.0 send.
 const API_VERSION: &str = "2026-09-01";
@@ -45,7 +47,7 @@ const KEY_BYTES: usize = 64;
 /// The Resource Manager routes of a storage account. They name no operation: the Storage
 /// resource-manager specification repeats operation IDs of the Queue Storage specification, such as
 /// `Queue_Create`, so coverage, which matches by ID, can't pin both.
-pub(super) fn routes() -> [Route; 5] {
+pub(super) fn routes() -> [Route; 7] {
     [
         Route {
             id: NAME_CHECK,
@@ -82,6 +84,20 @@ pub(super) fn routes() -> [Route; 5] {
             path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}/listKeys",
             operation: None,
         },
+        Route {
+            id: LIST,
+            host: Host::ResourceManager,
+            method: Method::GET,
+            path: "/subscriptions/{subscriptionId}/providers/Microsoft.Storage/storageAccounts",
+            operation: None,
+        },
+        Route {
+            id: LIST_BY_GROUP,
+            host: Host::ResourceManager,
+            method: Method::GET,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts",
+            operation: None,
+        },
     ]
 }
 
@@ -90,7 +106,7 @@ pub(super) fn access(route: &str) -> Option<Access> {
     let action = match route {
         NAME_CHECK => "Microsoft.Storage/checkNameAvailability/read",
         CREATE => "Microsoft.Storage/storageAccounts/write",
-        GET => "Microsoft.Storage/storageAccounts/read",
+        GET | LIST | LIST_BY_GROUP => "Microsoft.Storage/storageAccounts/read",
         DELETE => "Microsoft.Storage/storageAccounts/delete",
         KEY_LIST => "Microsoft.Storage/storageAccounts/listKeys/action",
         _ => return None,
@@ -228,6 +244,11 @@ impl Accounts {
             CREATE => self.create(path, name, call.request.body(), call.origins),
             GET => self.read(path, name, wire::query(call.request)),
             DELETE => self.delete(path, name),
+            LIST | LIST_BY_GROUP => {
+                self.list(path.rsplitn(4, '/').nth(3).expect(
+                    "a collection route ends in /providers/Microsoft.Storage/storageAccounts",
+                ))
+            }
             _ => self.keys(path.rsplit_once('/').map_or(path, |(id, _)| id), name),
         }
     }
@@ -398,6 +419,20 @@ impl Accounts {
             || missing(name),
             |entry| response::json(StatusCode::OK, &entry.value.document),
         )
+    }
+
+    fn list(&self, scope: &str) -> Response {
+        let snapshot = self.store.snapshot();
+        let accounts: Vec<&Value> = snapshot
+            .iter()
+            .map(|(_, entry)| &entry.value)
+            .filter(|account| {
+                resources::is_under(&account.id, scope)
+                    && self.resources.reachable(&account.id, &account.admission)
+            })
+            .map(|account| account.document.as_ref())
+            .collect();
+        response::json(StatusCode::OK, &json!({"value": accounts}))
     }
 
     fn delete(&self, id: &str, name: &str) -> Response {

@@ -240,6 +240,79 @@ fn account_delete_releases_its_group_and_name() {
     assert_eq!(arm.send("DELETE", &group, &Value::Null).0, 202);
 }
 
+#[test]
+fn account_lists_follow_scope_and_account_lifetime() {
+    let server = start();
+    let arm = Arm::new(&server);
+    let collection = |scope: &str| {
+        format!(
+            "/subscriptions/{SUBSCRIPTION}{scope}/providers/Microsoft.Storage/storageAccounts?api-version={ARM_VERSION}"
+        )
+    };
+    let subscription = collection("");
+    let group = collection("/resourceGroups/QUEUE-GROUP");
+    let other_group = collection("/resourceGroups/other-group");
+    let account = |group, name| format!("{}?api-version={ARM_VERSION}", account_path(group, name));
+    let read = |path: &str| {
+        let (status, body) = arm.send("GET", path, &Value::Null);
+        assert_eq!(status, 200, "{body}");
+        body
+    };
+    let listed = |path: &str| {
+        let body = read(path);
+        assert!(body.get("nextLink").is_none());
+        let mut items = body["value"].as_array().expect("an array").clone();
+        for item in &items {
+            assert!(item.get("keys").is_none() && item["properties"].get("keys").is_none());
+        }
+        items.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
+        items
+    };
+    assert_eq!(listed(&group), Vec::<Value>::new());
+    let target_name = "listtarget";
+    let control_name = "listcontrol";
+    let target_path = account(GROUP, target_name);
+    let control_path = account("other-group", control_name);
+    assert_eq!(arm.put("other-group", control_name, &account_body()).0, 200);
+    let control = read(&control_path);
+
+    for marker in ["before", "updated", "recreated"] {
+        let mut input = account_body();
+        input["tags"] = json!({"marker": marker});
+        assert_eq!(arm.put(GROUP, target_name, &input).0, 200);
+        let target = read(&target_path);
+        assert_eq!(target["tags"], input["tags"]);
+        assert_eq!(listed(&group).as_slice(), std::slice::from_ref(&target));
+        assert_eq!(
+            listed(&other_group).as_slice(),
+            std::slice::from_ref(&control)
+        );
+        assert_eq!(listed(&subscription), [control.clone(), target]);
+        if marker != "before" {
+            assert_eq!(arm.send("DELETE", &target_path, &Value::Null).0, 200);
+            assert_eq!(listed(&group), Vec::<Value>::new());
+            assert_eq!(
+                listed(&subscription).as_slice(),
+                std::slice::from_ref(&control)
+            );
+        }
+    }
+    assert_eq!(arm.send("DELETE", &control_path, &Value::Null).0, 200);
+    assert_eq!(listed(&subscription), Vec::<Value>::new());
+
+    for path in [subscription, group] {
+        let refused = post(server.endpoint("resourceManager"), "GET", &path, "", &[]);
+        assert_eq!(refused.status, 401);
+        let body = refused.json();
+        assert_eq!(body["error"]["code"], "AuthenticationFailed");
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("'Authorization' header is missing"))
+        );
+    }
+}
+
 /// Creates the storage account `name` through Resource Manager, and returns its two keys.
 pub(super) fn create_account(server: &Instance, name: &str) -> Vec<Vec<u8>> {
     Arm::new(server).create_account(name)
