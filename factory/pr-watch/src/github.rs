@@ -1,6 +1,6 @@
 //! The watcher's GitHub CLI calls: a pull request, its comments, and the comments the watcher
 //! posts, edits, and deletes.
-use crate::claim::Comment;
+use crate::claim::{Comment, User};
 use crate::gh::{self, REPOSITORY};
 use serde::Deserialize;
 
@@ -24,6 +24,15 @@ pub(crate) struct Author {
     pub(crate) login: String,
 }
 
+/// Who opened a pull request, as GitHub's REST API returns it.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Opener {
+    #[serde(default)]
+    pub(crate) user: Option<User>,
+    #[serde(default)]
+    pub(crate) author_association: String,
+}
+
 #[derive(Deserialize)]
 struct Created {
     id: u64,
@@ -40,6 +49,17 @@ pub(crate) fn pull(number: u64) -> Result<Pull, String> {
         &format!("github.com/{REPOSITORY}"),
         "--json",
         "title,body,baseRefName,headRefOid,author",
+    ])
+}
+
+/// Who opened the pull request `number`, and their association with the repository, which
+/// `gh pr view` doesn't report.
+pub(crate) fn opener(number: u64) -> Result<Opener, String> {
+    gh::json(&[
+        "api",
+        &format!("repos/{REPOSITORY}/pulls/{number}"),
+        HOST[0],
+        HOST[1],
     ])
 }
 
