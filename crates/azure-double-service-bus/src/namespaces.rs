@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use crate::bus::{Bus, Namespace, Queue, ROOT_RULE, queue_key};
+use crate::bus::{Bus, Contents, Namespace, Queue, ROOT_RULE, queue_key};
 
 const NAMESPACE_PUT: &str = "service-bus-namespace-put";
 const NAMESPACE_GET: &str = "service-bus-namespace-get";
@@ -40,34 +40,36 @@ const KEY_BYTES: usize = 32;
 /// `SBQueueProperties` definition of the pinned specification gives them.
 const LOCK_DURATION: Duration = Duration::from_secs(60);
 const MAX_DELIVERY_COUNT: u32 = 10;
+/// The duplicate detection history window a queue has when its request names none, and the
+/// shortest and longest it allows, as `SBQueueProperties` of the pinned specification gives them.
+const DUPLICATE_WINDOW: Duration = Duration::from_secs(600);
+const SHORTEST_DUPLICATE_WINDOW: Duration = Duration::from_secs(20);
+const LONGEST_DUPLICATE_WINDOW: Duration = Duration::from_hours(7 * 24);
 /// The longest lock duration that `SBQueueProperties` allows.
 const LONGEST_LOCK_DURATION: Duration = Duration::from_secs(300);
 /// The longest time that a duration of the specification holds, which stands for no limit.
 const NO_LIMIT: &str = "P10675199DT2H48M5.4775807S";
 /// The writable properties of a queue that Azure Double has no behavior for, each with the one
 /// value that asks for none: the default Azure gives a queue of a Standard namespace.
-const QUEUE_DEFAULTS: [(&str, Neutral); 12] = [
+const QUEUE_DEFAULTS: [(&str, Neutral); 9] = [
     ("autoDeleteOnIdle", Neutral::Text(NO_LIMIT)),
-    ("deadLetteringOnMessageExpiration", Neutral::Flag(false)),
     ("defaultMessageTimeToLive", Neutral::Text(NO_LIMIT)),
-    (
-        "duplicateDetectionHistoryTimeWindow",
-        Neutral::Text("PT10M"),
-    ),
     ("enableBatchedOperations", Neutral::Flag(true)),
     ("enableExpress", Neutral::Flag(false)),
     ("enablePartitioning", Neutral::Flag(false)),
     ("maxMessageSizeInKilobytes", Neutral::Number(256)),
     ("maxSizeInMegabytes", Neutral::Number(1024)),
-    ("requiresDuplicateDetection", Neutral::Flag(false)),
     ("requiresSession", Neutral::Flag(false)),
     ("status", Neutral::Text("Active")),
 ];
 /// The queue properties that [`put_queue`] reads, and the ones the specification marks as
 /// read-only, which a client can send back as it read them.
-const QUEUE_KNOWN: [&str; 8] = [
+const QUEUE_KNOWN: [&str; 11] = [
     "lockDuration",
     "maxDeliveryCount",
+    "deadLetteringOnMessageExpiration",
+    "requiresDuplicateDetection",
+    "duplicateDetectionHistoryTimeWindow",
     "accessedAt",
     "countDetails",
     "createdAt",
@@ -628,28 +630,31 @@ fn keys_document(namespace: &Namespace, origins: &Origins) -> Value {
     })
 }
 
-pub(crate) fn put_queue(bus: &Bus, namespace: &Namespace, name: &str, body: &[u8]) -> Response {
+/// The queue `name` that `body` describes, or the response that refuses it.
+fn read_queue(namespace: &Namespace, name: &str, body: &[u8]) -> Result<Queue, Response> {
     let served = |byte: u8| byte.is_ascii_alphanumeric() || b".-_".contains(&byte);
     if !name.bytes().all(served) {
-        return error(
+        return Err(error(
             StatusCode::NOT_IMPLEMENTED,
             "NotImplemented",
             &format!(
                 "Azure Double doesn't implement Queues_CreateOrUpdate with the name '{name}'; use letters, digits, periods, hyphens and underscores."
             ),
-        );
+        ));
     }
     let body: Value = if body.is_empty() {
         json!({})
     } else {
         match serde_json::from_slice(body) {
             Ok(body) => body,
-            Err(_) => return invalid_content("The request body must be a JSON queue."),
+            Err(_) => return Err(invalid_content("The request body must be a JSON queue.")),
         }
     };
     let properties = &body["properties"];
     if !is_properties(properties) {
-        return invalid_content("The properties of a queue must be a JSON object.");
+        return Err(invalid_content(
+            "The properties of a queue must be a JSON object.",
+        ));
     }
     if let Some(refused) = unserved(
         "Queues_CreateOrUpdate",
@@ -657,16 +662,16 @@ pub(crate) fn put_queue(bus: &Bus, namespace: &Namespace, name: &str, body: &[u8
         &QUEUE_DEFAULTS,
         &QUEUE_KNOWN,
     ) {
-        return refused;
+        return Err(refused);
     }
     let lock_duration = match &properties["lockDuration"] {
         Value::Null => LOCK_DURATION,
         value => match value.as_str().and_then(parse_duration) {
             Some(duration) if duration <= LONGEST_LOCK_DURATION => duration,
             _ => {
-                return invalid_content(&format!(
+                return Err(invalid_content(&format!(
                     "The lockDuration {value} isn't an ISO 8601 duration of up to 5 minutes, such as PT30S."
-                ));
+                )));
             }
         },
     };
@@ -674,19 +679,118 @@ pub(crate) fn put_queue(bus: &Bus, namespace: &Namespace, name: &str, body: &[u8
         Value::Null => MAX_DELIVERY_COUNT,
         value => match value.as_u64().and_then(|count| u32::try_from(count).ok()) {
             Some(count) if count > 0 => count,
-            _ => return invalid_content("The maxDeliveryCount must be a positive integer."),
+            _ => {
+                return Err(invalid_content(
+                    "The maxDeliveryCount must be a positive integer.",
+                ));
+            }
         },
     };
-    let queue = Queue {
+    let flag = |name: &str| match &properties[name] {
+        Value::Null => Ok(false),
+        Value::Bool(value) => Ok(*value),
+        _ => Err(invalid_content(&format!(
+            "The {name} must be true or false."
+        ))),
+    };
+    let dead_letter_on_expiry = flag("deadLetteringOnMessageExpiration")?;
+    let requires_duplicate_detection = flag("requiresDuplicateDetection")?;
+    let duplicate_window = match &properties["duplicateDetectionHistoryTimeWindow"] {
+        Value::Null => DUPLICATE_WINDOW,
+        value => match value.as_str().and_then(parse_duration) {
+            Some(window)
+                if (SHORTEST_DUPLICATE_WINDOW..=LONGEST_DUPLICATE_WINDOW).contains(&window) =>
+            {
+                window
+            }
+            _ => {
+                return Err(invalid_content(&format!(
+                    "The duplicateDetectionHistoryTimeWindow {value} isn't an ISO 8601 duration from 20 seconds to 7 days, such as PT10M."
+                )));
+            }
+        },
+    };
+    if requires_duplicate_detection && namespace.sku == "Basic" {
+        return Err(invalid_content(
+            "A queue in a Basic namespace can't set requiresDuplicateDetection to true.",
+        ));
+    }
+    Ok(Queue {
         id: format!("{}/queues/{name}", namespace.id),
         name: name.to_owned(),
         lock_duration,
         max_delivery_count,
-        incarnation: bus.next_incarnation(),
+        dead_letter_on_expiry,
+        requires_duplicate_detection,
+        duplicate_window,
+    })
+}
+
+/// The first setting that `new` changes from `old` and that an update can't change.
+fn fixed_setting(old: &Queue, new: &Queue) -> Option<&'static str> {
+    [
+        (
+            old.dead_letter_on_expiry != new.dead_letter_on_expiry,
+            "deadLetteringOnMessageExpiration",
+        ),
+        (
+            old.requires_duplicate_detection != new.requires_duplicate_detection,
+            "requiresDuplicateDetection",
+        ),
+        (
+            old.duplicate_window != new.duplicate_window,
+            "duplicateDetectionHistoryTimeWindow",
+        ),
+    ]
+    .into_iter()
+    .find_map(|(changed, name)| changed.then_some(name))
+}
+
+/// Creates the queue `name`, or gives the queue that exists the lock duration and the delivery
+/// limit of the request. An update keeps the queue's identity, so its messages stay. As Azure does,
+/// an update that changes a setting ends the messages' locks, without counting a delivery, and the
+/// links that receive from the queue. An update to the same settings ends nothing.
+pub(crate) fn put_queue(bus: &Bus, namespace: &Namespace, name: &str, body: &[u8]) -> Response {
+    let queue = match read_queue(namespace, name, body) {
+        Ok(queue) => queue,
+        Err(refused) => return refused,
     };
-    let document = queue_document(&queue);
-    bus.put_queue(&queue_key(&namespace.name, name), &queue);
-    response::json(StatusCode::OK, &document)
+    let key = queue_key(&namespace.name, name);
+    loop {
+        let (contents, condition) = match bus.queues.get(&key) {
+            None => (Contents::new(queue.clone()), Precondition::Absent),
+            Some(existing) => {
+                let old = &existing.value.queue;
+                if let Some(setting) = fixed_setting(old, &queue) {
+                    return error(
+                        StatusCode::NOT_IMPLEMENTED,
+                        "NotImplemented",
+                        &format!(
+                            "Azure Double doesn't implement Queues_CreateOrUpdate with a new {setting} for an existing queue."
+                        ),
+                    );
+                }
+                let mut contents = Contents::clone(&existing.value);
+                // The old limit still applies to a delivery that failed before the update.
+                contents.sweep(bus.clock.now(), false);
+                if old.lock_duration != queue.lock_duration
+                    || old.max_delivery_count != queue.max_delivery_count
+                {
+                    contents.unlock();
+                    contents.queue = Arc::new(Queue {
+                        lock_duration: queue.lock_duration,
+                        max_delivery_count: queue.max_delivery_count,
+                        ..Queue::clone(old)
+                    });
+                }
+                (contents, Precondition::Matches(existing.version))
+            }
+        };
+        let document = queue_document(&contents.queue);
+        if bus.queues.put(&key, contents, condition).is_ok() {
+            return response::json(StatusCode::OK, &document);
+        }
+    }
 }
 
 fn list_queues(bus: &Bus, namespace: &Namespace) -> Response {
@@ -696,7 +800,7 @@ fn list_queues(bus: &Bus, namespace: &Namespace) -> Response {
         .snapshot()
         .iter()
         .filter(|(key, _)| key.starts_with(&prefix))
-        .map(|(key, entry)| (key.to_owned(), queue_document(&entry.value)))
+        .map(|(key, entry)| (key.to_owned(), queue_document(&entry.value.queue)))
         .collect();
     queues.sort_by(|left, right| left.0.cmp(&right.0));
     let value: Vec<_> = queues.into_iter().map(|(_, document)| document).collect();
@@ -706,12 +810,9 @@ fn list_queues(bus: &Bus, namespace: &Namespace) -> Response {
 /// Deletes the queue and every message in it. A queue that doesn't exist gets `204`.
 pub(crate) fn delete_queue(bus: &Bus, namespace: &Namespace, name: &str) -> Response {
     let key = queue_key(&namespace.name, name);
-    let deleted = bus.remove_queue(&key);
-    if let Some(queue) = &deleted {
-        bus.delete_messages(&key, queue);
-    }
+    let deleted = bus.queues.delete(&key, Precondition::None).unwrap_or(false);
     let mut answer = Response::default();
-    *answer.status_mut() = if deleted.is_some() {
+    *answer.status_mut() = if deleted {
         StatusCode::OK
     } else {
         StatusCode::NO_CONTENT
@@ -727,6 +828,9 @@ fn queue_document(queue: &Queue) -> Value {
         "properties": {
             "lockDuration": format_duration(queue.lock_duration),
             "maxDeliveryCount": queue.max_delivery_count,
+            "deadLetteringOnMessageExpiration": queue.dead_letter_on_expiry,
+            "requiresDuplicateDetection": queue.requires_duplicate_detection,
+            "duplicateDetectionHistoryTimeWindow": format_duration(queue.duplicate_window),
             "requiresSession": false,
             "status": "Active",
         },

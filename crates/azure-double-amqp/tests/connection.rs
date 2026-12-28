@@ -2044,3 +2044,18 @@ fn a_detached_links_deliveries_are_forgotten() {
         close(&mut client).await;
     });
 }
+
+#[test]
+fn an_attach_to_a_transaction_coordinator_closes_the_connection() {
+    run(async |mut client, _events| {
+        client.open(65536, None).await;
+        // An attach named `t` with handle 0 as a sender, whose target is a coordinator.
+        let fields = [
+            0xa1, 1, b't', 0x43, 0x42, 0x40, 0x40, 0x00, 0x53, 0x28, 0x45, 0x00, 0x53, 0x30, 0x45,
+        ];
+        let mut attach = vec![0x00, 0x53, 0x12, 0xc0, 16, 7];
+        attach.extend(fields);
+        client.send_frame(0, 0, &attach).await;
+        client.expect_close(AmqpError::DecodeError).await;
+    });
+}

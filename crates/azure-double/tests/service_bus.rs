@@ -394,8 +394,6 @@ fn a_queue_setting_without_behavior_is_refused_by_name() {
     let queue = path("/queues/orders");
     for (name, value) in [
         ("requiresSession", json!(true)),
-        ("requiresDuplicateDetection", json!(true)),
-        ("deadLetteringOnMessageExpiration", json!(true)),
         ("defaultMessageTimeToLive", json!("PT10S")),
         ("autoDeleteOnIdle", json!("PT5M")),
         ("status", json!("SendDisabled")),
@@ -496,4 +494,108 @@ fn a_namespace_setting_without_behavior_is_refused_by_name() {
     assert_refused(&arm, &path(""), &moved, 409, "westus");
     let queue = json!({"properties": "PT30S"});
     assert_refused(&arm, &path("/queues/orders"), &queue, 400, "properties");
+}
+
+#[test]
+fn a_queue_keeps_its_dead_lettering_and_duplicate_detection_settings() {
+    let server = Instance::start(BIN, &["--service-bus-port", "0"]);
+    let arm = Arm::new(&server);
+    create_namespace(&arm);
+    let queue = path("/queues/settings");
+    let body = json!({"properties": {
+        "deadLetteringOnMessageExpiration": true,
+        "requiresDuplicateDetection": true,
+        "duplicateDetectionHistoryTimeWindow": "PT20S"
+    }});
+    let (status, created) = arm.send("PUT", &queue, &body);
+    assert_eq!(status, 200, "{created}");
+    let (status, read) = arm.send("GET", &queue, &Value::Null);
+    assert_eq!(status, 200, "{read}");
+    for answer in [&created, &read] {
+        let properties = &answer["properties"];
+        assert_eq!(properties["deadLetteringOnMessageExpiration"], true);
+        assert_eq!(properties["requiresDuplicateDetection"], true);
+        assert_eq!(properties["duplicateDetectionHistoryTimeWindow"], "PT20S");
+    }
+    let (status, defaults) = arm.send("PUT", &path("/queues/plain"), &json!({}));
+    assert_eq!(status, 200, "{defaults}");
+    assert_eq!(defaults["properties"]["requiresDuplicateDetection"], false);
+    assert_eq!(
+        defaults["properties"]["duplicateDetectionHistoryTimeWindow"],
+        "PT10M"
+    );
+    for window in [json!("PT19S"), json!("P8D"), json!(20)] {
+        let body = json!({"properties": {"duplicateDetectionHistoryTimeWindow": window}});
+        assert_refused(
+            &arm,
+            &queue,
+            &body,
+            400,
+            "duplicateDetectionHistoryTimeWindow",
+        );
+    }
+}
+
+#[test]
+fn a_queue_takes_a_new_lock_duration_and_delivery_limit_and_refuses_other_changes() {
+    let server = Instance::start(BIN, &["--service-bus-port", "0"]);
+    let arm = Arm::new(&server);
+    create_namespace(&arm);
+    let queue = path("/queues/settings");
+    let body = json!({"properties": {"lockDuration": "PT30S", "maxDeliveryCount": 3}});
+    let (status, created) = arm.send("PUT", &queue, &body);
+    assert_eq!(status, 200, "{created}");
+    let (status, again) = arm.send("PUT", &queue, &body);
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(again, created);
+    for (name, value) in [
+        ("deadLetteringOnMessageExpiration", json!(true)),
+        ("requiresDuplicateDetection", json!(true)),
+        ("duplicateDetectionHistoryTimeWindow", json!("PT20S")),
+    ] {
+        let mut changed = body.clone();
+        changed["properties"][name] = value;
+        assert_refused(&arm, &queue, &changed, 501, name);
+    }
+    let (status, read) = arm.send("GET", &queue, &Value::Null);
+    assert_eq!(status, 200, "{read}");
+    assert_eq!(read, created);
+    let mut expected = created;
+    for (name, value) in [
+        ("lockDuration", json!("PT31S")),
+        ("maxDeliveryCount", json!(4)),
+    ] {
+        let mut changed = json!({"properties": {}});
+        for name in ["lockDuration", "maxDeliveryCount"] {
+            changed["properties"][name] = expected["properties"][name].clone();
+        }
+        changed["properties"][name] = value.clone();
+        expected["properties"][name] = value;
+        let (status, updated) = arm.send("PUT", &queue, &changed);
+        assert_eq!(status, 200, "{updated}");
+        assert_eq!(updated, expected);
+        let (status, read) = arm.send("GET", &queue, &Value::Null);
+        assert_eq!(status, 200, "{read}");
+        assert_eq!(read, expected);
+    }
+    // A setting that the request leaves out goes back to its default.
+    let (status, reset) = arm.send("PUT", &queue, &json!({"properties": {}}));
+    assert_eq!(status, 200, "{reset}");
+    assert_eq!(reset["properties"]["lockDuration"], "PT1M");
+    assert_eq!(reset["properties"]["maxDeliveryCount"], 10);
+}
+
+#[test]
+fn a_basic_namespace_refuses_a_queue_with_duplicate_detection() {
+    let server = Instance::start(BIN, &["--service-bus-port", "0"]);
+    let arm = Arm::new(&server);
+    create_namespace(&arm);
+    let basic = json!({"location": "westus", "sku": {"name": "Basic"}});
+    let (status, updated) = arm.send("PUT", &path(""), &basic);
+    assert_eq!(status, 200, "{updated}");
+    let body = json!({"properties": {"requiresDuplicateDetection": true}});
+    let queue = path("/queues/basic");
+    assert_refused(&arm, &queue, &body, 400, "requiresDuplicateDetection");
+    let (status, created) = arm.send("PUT", &queue, &json!({}));
+    assert_eq!(status, 200, "{created}");
 }

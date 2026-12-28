@@ -2,40 +2,19 @@
   "scenarios": [
     {
       "case": {
-        "id": "provision-resource-group",
-        "kind": "positive",
-        "initial_state": "The product runs with the entra and arm doubles and the Service Bus double, with no Azure subscription and no outbound network. A service principal and subscription exist in the doubles; no Service Bus resource exists.",
-        "action": "The test signs in to Azure Double with the Azure Identity client library: ClientSecretCredential with AuthorityHost set to the entra double gets a token for https://management.azure.com/.default. With that credential, ArmClient (Azure.ResourceManager 1.14.0), configured with ArmClientOptions.SetApiVersion(ResourceGroupResource.ResourceType, \"2024-11-01\"), creates a resource group: ResourceGroupCollection.CreateOrUpdateAsync(WaitUntil.Completed, name, new ResourceGroupData(location)), which sends PUT /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}?api-version=2024-11-01 with Authorization: Bearer.",
-        "expected_result": "The credential gets its token from the entra double, and CreateOrUpdateAsync returns a ResourceGroupResource whose Data.Name is the requested name and Data.Location the requested location. No request of a test leaves the machine: every request goes to the doubles on the loopback interface.",
-        "source": {
-          "location": "https://github.com/Azure/azure-sdk-for-net/blob/20650984a4054fe812c415898c0593415c97da06/sdk/resourcemanager/Azure.ResourceManager/src/Resources/Generated/RestOperations/ResourceGroupsRestOperations.cs#L51-L70",
-          "license": "MIT",
-          "version": "Azure.ResourceManager 1.14.0"
-        },
-        "comparison_rules": "Compare the resource group name and location exactly. The resource ID's subscription segment is the doubles' generated subscription ID; compare its shape /subscriptions/{guid}/resourceGroups/{name}. Ignore the access token's value and expiry.",
-        "api_version": "2024-11-01",
-        "conditions": "ClientSecretCredential with AuthorityHost pointing at the entra double and DisableInstanceDiscovery true; ArmClient with the arm double as its endpoint over https; ArmClientOptions sets the resource group API version to 2024-11-01 because the client's default, 2022-09-01, isn't served by the arm double, which provides this operation; default ArmClientOptions otherwise.",
-        "client": {
-          "name": "Azure.ResourceManager",
-          "version": "1.14.0"
-        }
-      }
-    },
-    {
-      "case": {
         "id": "namespace-create-long-running",
         "kind": "positive",
-        "initial_state": "The resource group from provision-resource-group exists. No Service Bus namespace exists in it. The test holds an ArmClient signed in through the entra double.",
-        "action": "With Azure.ResourceManager.ServiceBus 1.2.0, the test creates a Service Bus namespace: ServiceBusNamespaceCollection.CreateOrUpdateAsync(WaitUntil.Completed, generated name, ServiceBusNamespaceData with location and sku Standard), which sends PUT .../providers/Microsoft.ServiceBus/namespaces/{namespaceName}?api-version=2026-01-01 with Authorization: Bearer, polls, and reads the namespace with Namespaces_Get.",
-        "expected_result": "The PUT answers 201 with Azure-AsyncOperation and Location headers pointing at /subscriptions/{subscriptionId}/providers/Microsoft.ServiceBus/locations/{location}/namespaceOperationResults/{operationId}; polling the Azure-AsyncOperation URL answers with the operation's name and status alone and reaches status Succeeded; the final GET answers 200, and CreateOrUpdateAsync returns a ServiceBusNamespaceResource whose Data.Name is the requested name, Data.Location the requested location, Data.Sku.Name Standard, and Data.ProvisioningState Succeeded.",
+        "initial_state": "The product runs with the entra and arm doubles and the native Service Bus double, with no Azure subscription and no outbound network. The test has signed in with Azure Identity (ClientSecretCredential with AuthorityHost set to the entra double) and created a resource group through the arm double. No Service Bus namespace exists.",
+        "action": "With an ArmClient that holds the Azure Identity credential, the test gets a token for Azure Resource Manager from the entra double, without reaching Microsoft Entra ID, and creates a namespace in the resource group with Azure.ResourceManager.ServiceBus 1.2.0: ServiceBusNamespaceCollection.CreateOrUpdateAsync(WaitUntil.Completed, generated name, ServiceBusNamespaceData with location and sku Standard), which sends PUT .../providers/Microsoft.ServiceBus/namespaces/{namespaceName}?api-version=2026-01-01 with Authorization: Bearer, polls, and reads the namespace with Namespaces_Get. No request of a test leaves the machine.",
+        "expected_result": "The PUT answers 201 with Azure-AsyncOperation and Location headers pointing at /subscriptions/{subscriptionId}/providers/Microsoft.ServiceBus/locations/{location}/namespaceOperationResults/{operationId}; polling the Azure-AsyncOperation URL answers with the operation's name and status alone and reaches status Succeeded; the final GET answers 200, and CreateOrUpdateAsync returns a ServiceBusNamespaceResource whose Data.Name is the requested name, Data.Location the requested location, Data.Sku.Name Standard, and Data.ProvisioningState Succeeded. Every request, including the token request, goes to the doubles on the loopback interface.",
         "source": {
           "location": "https://github.com/Azure/azure-sdk-assets/blob/e12a01ee91fd65f2ef9b0f1b6c820302bc6b6b0c/net/sdk/servicebus/Azure.ResourceManager.ServiceBus/tests/SessionRecords/QueueTests/CreateDeleteQueue.json",
           "license": "MIT",
           "version": "e12a01ee91fd65f2ef9b0f1b6c820302bc6b6b0c"
         },
-        "comparison_rules": "Compare name, location, sku name, provisioning state, and the 201 and 200 status codes exactly. The operation ID in the polling URLs, createdAt, updatedAt, metricId, and the resource ID's subscription segment are generated: compare only their format (GUID or ISO 8601 UTC date-time). serviceBusEndpoint's host is the double's; compare only that it is present. The number of polls isn't compared.",
+        "comparison_rules": "Compare name, location, sku name, provisioning state, and the 201 and 200 status codes exactly. The operation ID in the polling URLs, createdAt, updatedAt, metricId, and the resource ID's subscription segment are generated: compare only their format (GUID or ISO 8601 UTC date-time). serviceBusEndpoint's host is the double's; compare only that it is present. The number of polls and the access token's value and expiry aren't compared.",
         "api_version": "2026-01-01",
-        "conditions": "WaitUntil.Completed; default ArmClientOptions; the test picks the location and the namespace name at run time.",
+        "conditions": "WaitUntil.Completed; default ArmClientOptions with the arm double as endpoint over https; ClientSecretCredential with AuthorityHost pointing at the entra double and DisableInstanceDiscovery true; the test picks the location and namespace name at run time.",
         "client": {
           "name": "Azure.ResourceManager.ServiceBus",
           "version": "1.2.0"
@@ -47,14 +26,14 @@
         "id": "authorization-rule-list-keys",
         "kind": "positive",
         "initial_state": "The namespace from namespace-create-long-running exists. The test has supplied no key, namespace name, or connection string to the double at startup.",
-        "action": "The test reads the RootManageSharedAccessKey rule with ServiceBusNamespaceResource.GetServiceBusNamespaceAuthorizationRuleAsync(\"RootManageSharedAccessKey\") (GET .../AuthorizationRules/RootManageSharedAccessKey?api-version=2026-01-01), then calls GetKeysAsync on it (POST .../AuthorizationRules/RootManageSharedAccessKey/listKeys?api-version=2026-01-01), both with Authorization: Bearer, and parses primaryConnectionString with ServiceBusConnectionStringProperties.Parse.",
-        "expected_result": "The GET answers 200 with the rule named RootManageSharedAccessKey whose rights include Listen, Send, and Manage. listKeys answers 200 with keyName RootManageSharedAccessKey, a non-empty primaryKey and secondaryKey, and a generated connection string in primaryConnectionString whose Endpoint names the namespace host, SharedAccessKeyName is RootManageSharedAccessKey, and SharedAccessKey equals primaryKey. The keys are created by the double when the namespace is created, never hard-coded or supplied to the double as startup settings: two namespaces get different primary keys.",
+        "action": "The test reads the RootManageSharedAccessKey rule with ServiceBusNamespaceResource.GetServiceBusNamespaceAuthorizationRuleAsync(\"RootManageSharedAccessKey\") (GET .../AuthorizationRules/RootManageSharedAccessKey?api-version=2026-01-01), then calls GetKeysAsync on it (POST .../AuthorizationRules/RootManageSharedAccessKey/listKeys?api-version=2026-01-01), both with Authorization: Bearer, and parses the connection string in primaryConnectionString with ServiceBusConnectionStringProperties.Parse.",
+        "expected_result": "The GET answers 200 with the rule named RootManageSharedAccessKey whose rights include Listen, Send, and Manage. listKeys answers 200 with keyName RootManageSharedAccessKey, a non-empty primaryKey and secondaryKey, and a generated connection string in primaryConnectionString whose Endpoint names the namespace host, SharedAccessKeyName is RootManageSharedAccessKey, and SharedAccessKey equals primaryKey. The keys are created by the double when the namespace is created: two namespaces get different primary keys.",
         "source": {
           "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json#L750-L790",
           "license": "MIT",
           "version": "2026-01-01 (package-2026-01)"
         },
-        "comparison_rules": "Compare the rule name, keyName, and the presence of the three rights exactly. primaryKey and secondaryKey are generated: compare only that they are non-empty base64 strings and that they differ between namespaces. In primaryConnectionString compare SharedAccessKeyName and SharedAccessKey exactly; the Endpoint is sb:// with the double's AMQP listener as host and port, and the string may carry UseDevelopmentEmulator=true, a key the client's connection-string parser reads. Never print or store the key values.",
+        "comparison_rules": "Compare the rule name, keyName, and the presence of the three rights exactly. primaryKey and secondaryKey are generated: compare only that they are non-empty base64 strings and differ between namespaces. In primaryConnectionString compare SharedAccessKeyName and SharedAccessKey exactly; the Endpoint is sb:// with the double's AMQP listener as host and port, and the string may carry UseDevelopmentEmulator=true. Never print or store the key values.",
         "api_version": "2026-01-01",
         "conditions": "Default ArmClientOptions; the namespace was created by the test in the same run.",
         "client": {
@@ -75,9 +54,30 @@
           "license": "MIT",
           "version": "2026-01-01 (package-2026-01)"
         },
-        "comparison_rules": "Compare name, lockDuration, maxDeliveryCount, and the 200 status exactly. createdAt, updatedAt, accessedAt, and the resource ID's subscription segment are generated: compare only their format. Other properties the test didn't set aren't compared.",
+        "comparison_rules": "Compare name, lockDuration, maxDeliveryCount, and the 200 status exactly. createdAt, updatedAt, accessedAt, and the resource ID's subscription segment are generated: compare only their format. Properties the test didn't set aren't compared.",
         "api_version": "2026-01-01",
         "conditions": "Default ArmClientOptions; the queue name is generated by the test at run time.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "queue-settings-round-trip",
+        "kind": "positive",
+        "initial_state": "The namespace from namespace-create-long-running exists. The test holds an ArmClient signed in through the entra double.",
+        "action": "The test creates queues with Azure.ResourceManager.ServiceBus, each with ServiceBusQueueCollection.CreateOrUpdateAsync(WaitUntil.Completed, generated name, data) (PUT .../queues/{queueName}?api-version=2026-01-01, Authorization: Bearer). The first sets a maximum delivery count (MaxDeliveryCount = 2), dead-lettering on message expiration (DeadLetteringOnMessageExpiration = true), duplicate detection (RequiresDuplicateDetection = true) with its history window (DuplicateDetectionHistoryTimeWindow = 20 seconds), and a lock duration (LockDuration = 10 seconds). After the test reads them back, it puts the first queue again with MaxDeliveryCount = 3, LockDuration = 15 seconds, and the other settings unchanged. The second queue sets MaxDeliveryCount = 1, LockDuration = 5 seconds, DeadLetteringOnMessageExpiration = false, and RequiresDuplicateDetection = false. After each PUT, the test reads the settings back with ServiceBusQueueCollection.GetAsync (GET .../queues/{queueName}?api-version=2026-01-01).",
+        "expected_result": "Each PUT answers 200 and each GET answers 200. For the first queue, both the create response and the read back give MaxDeliveryCount 2, DeadLetteringOnMessageExpiration true, RequiresDuplicateDetection true, DuplicateDetectionHistoryTimeWindow 20 seconds, and LockDuration 10 seconds. After the update, both responses give MaxDeliveryCount 3 and LockDuration 15 seconds, and the other settings as before. For the second, both give MaxDeliveryCount 1, LockDuration 5 seconds, DeadLetteringOnMessageExpiration false, and RequiresDuplicateDetection false.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json#L6584-L6665",
+          "license": "MIT",
+          "version": "2026-01-01 (package-2026-01)"
+        },
+        "comparison_rules": "Compare the five settings as the client parses them (TimeSpan, int, bool) exactly, so ISO 8601 duration spelling (PT10S or PT0H0M10S) isn't compared. createdAt, updatedAt, accessedAt, and resource IDs compare by format only. Properties the test didn't set aren't compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ArmClientOptions; the 20-second history window is the documented minimum; queue names are generated at run time.",
         "client": {
           "name": "Azure.ResourceManager.ServiceBus",
           "version": "1.2.0"
@@ -89,14 +89,14 @@
         "id": "queue-read-list-delete",
         "kind": "state-transition",
         "initial_state": "The queue from queue-create exists with lockDuration PT30S and maxDeliveryCount 10.",
-        "action": "The test reads the queue back with its settings (ServiceBusQueueCollection.GetAsync, GET .../queues/{queueName}), lists the namespace's queues and finds it (GetAllAsync, GET .../queues, following nextLink until it is null), deletes it (ServiceBusQueueResource.DeleteAsync(WaitUntil.Completed), DELETE .../queues/{queueName}), and lists the namespace's queues again; every request carries api-version=2026-01-01 and Authorization: Bearer.",
+        "action": "The test reads the queue back (ServiceBusQueueCollection.GetAsync, GET .../queues/{queueName}), lists the namespace's queues and finds it (GetAllAsync, GET .../queues, following nextLink until it is null), deletes it (ServiceBusQueueResource.DeleteAsync(WaitUntil.Completed), DELETE .../queues/{queueName}), and lists the namespace's queues again; every request carries api-version=2026-01-01 and Authorization: Bearer.",
         "expected_result": "GET answers 200 with the queue's name, lockDuration PT30S, and maxDeliveryCount 10. The list answers 200, and the queues it returns include one with the queue's name. DELETE answers 200 or 204, and DeleteAsync completes without an exception. The list after the delete doesn't include the queue.",
         "source": {
           "location": "https://github.com/Azure/azure-sdk-for-net/blob/60451e6a58817a6b7f2a85bb11174516de68b311/sdk/servicebus/Azure.ResourceManager.ServiceBus/src/Generated/RestOperations/QueuesRestOperations.cs#L289-L343",
           "license": "MIT",
           "version": "Azure.ResourceManager.ServiceBus 1.2.0"
         },
-        "comparison_rules": "Compare names, lockDuration, maxDeliveryCount, and membership in the list exactly. Accept 200 or 204 for the delete, as the client does. Whether the list arrives in one page or several isn't compared; timestamps and resource IDs compare by format only.",
+        "comparison_rules": "Compare names, lockDuration (as a TimeSpan), maxDeliveryCount, and membership in the list exactly. Accept 200 or 204 for the delete, as the client does. Whether the list arrives in one page or several isn't compared; timestamps and resource IDs compare by format only.",
         "api_version": "2026-01-01",
         "conditions": "Default ArmClientOptions; the namespace holds only queues the test created.",
         "client": {
@@ -109,15 +109,15 @@
       "case": {
         "id": "send-receive-peek-lock",
         "kind": "positive",
-        "initial_state": "A queue with lockDuration PT30S, created through Queues_CreateOrUpdate, is empty. The test holds the generated connection string that Namespaces_ListKeys returned. The run has no Azure subscription and no outbound network; the Azure Service Bus emulator container and its SQL Server container are not part of the run, and no step starts them.",
-        "action": "The application sends work to an Azure Service Bus queue and receives it with the released .NET client: it opens ServiceBusClient with the connection string, reaching the native Service Bus double, which speaks AMQP 1.0 on a listener of its own (SASL MSSBCBS, open, begin, CBS put-token with a SharedAccessSignature signed with the key, attach). A ServiceBusSender sends one message with a body of the bytes of \"hello\", message ID \"message-1\", and application property \"kind\" = \"work\". A ServiceBusReceiver in peek-lock mode (ReceiveMode PeekLock, PrefetchCount 0) calls ReceiveMessageAsync with maxWaitTime 10 seconds, which grants link credit with flow and receives the transfer.",
-        "expected_result": "SendMessageAsync completes without an exception. ReceiveMessageAsync returns a ServiceBusReceivedMessage with the same body, message ID \"message-1\", and application property \"kind\" = \"work\"; it has a sequence number (SequenceNumber from x-opt-sequence-number), a delivery count of 1 (DeliveryCount, header delivery-count 0 plus 1), a lock token that isn't empty (LockToken from the 16-byte delivery tag, not Guid.Empty), and LockedUntil later than EnqueuedTime. The exchange succeeds with no Azure subscription and no outbound network: no request leaves the machine, and the Azure Service Bus emulator and SQL Server containers aren't running because no step starts them.",
+        "initial_state": "A queue with lockDuration PT30S, created through Queues_CreateOrUpdate on the native Service Bus double, is empty. The test holds the generated connection string that Namespaces_ListKeys returned. The run has no Azure subscription and no outbound network.",
+        "action": "Tests use that native double: the Azure Service Bus emulator container and its SQL Server container are not part of the run, and no step starts them. With the released .NET client Azure.Messaging.ServiceBus 7.21.0, the application opens ServiceBusClient with the connection string (SASL MSSBCBS, open, begin, CBS put-token with a SharedAccessSignature signed with the key, attach), with no Azure subscription and no outbound network. A ServiceBusSender sends messages: one message with a body of the bytes of \"hello\", message ID \"message-1\", and application property \"kind\" = \"work\". A ServiceBusReceiver receives them in peek-lock mode (ReceiveMode PeekLock, PrefetchCount 0) with ReceiveMessageAsync and maxWaitTime 10 seconds, which grants link credit with flow and receives the transfer. This is part of the existing suite, so Everything it does today keeps working.",
+        "expected_result": "SendMessageAsync succeeds, and ReceiveMessageAsync returns the message with DeliveryCount 1.",
         "source": {
           "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpMessageConverter.cs#L137-L160",
           "license": "MIT",
           "version": "Azure.Messaging.ServiceBus 7.21.0"
         },
-        "comparison_rules": "Compare body bytes, MessageId, the application property, and DeliveryCount exactly. SequenceNumber is generated: compare only that it is a non-negative integer. LockToken is generated: compare only that it is a GUID other than Guid.Empty. EnqueuedTime and LockedUntil are UTC times from the double's clock: compare only that LockedUntil is after EnqueuedTime. The SAS token and key values aren't compared or recorded.",
+        "comparison_rules": "Compare that the send raises no exception and DeliveryCount exactly; the returned body, MessageId, and application property equal what was sent. SequenceNumber and LockToken are generated: compare only that SequenceNumber is a non-negative integer and LockToken is a GUID other than Guid.Empty. The SAS token and key values aren't compared or recorded.",
         "api_version": "omitted",
         "conditions": "Default ServiceBusClientOptions except as the connection string selects the transport: AMQP over TCP to the double's listener, TLS on 5671 or, with UseDevelopmentEmulator=true, plain AMQP on the listener's port.",
         "client": {
@@ -131,14 +131,14 @@
         "id": "complete-message",
         "kind": "state-transition",
         "initial_state": "The receiver from send-receive-peek-lock holds the locked message \"message-1\"; the queue holds no other message.",
-        "action": "The test completes the received message with ServiceBusReceiver.CompleteMessageAsync, which sends disposition accepted, settled, on the message's delivery tag. Then a later receive with a short wait: ReceiveMessageAsync with maxWaitTime 2 seconds. Then the test disposes the receiver, sender, and ServiceBusClient, which detach the links, end the session, and close the connection.",
-        "expected_result": "CompleteMessageAsync completes without an exception. A later receive with a short wait returns no message: ReceiveMessageAsync returns null. Disposing the receiver, sender, and client completes without an exception.",
+        "action": "The test completes them: ServiceBusReceiver.CompleteMessageAsync on the received message, which sends disposition accepted, settled, on the message's delivery tag. Then ReceiveMessageAsync with maxWaitTime 2 seconds. Then the test disposes the receiver, sender, and ServiceBusClient, which detach the links, end the session, and close the connection.",
+        "expected_result": "CompleteMessageAsync succeeds, and a later receive returns no message.",
         "source": {
           "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs#L646-L715",
           "license": "MIT",
           "version": "Azure.Messaging.ServiceBus 7.21.0"
         },
-        "comparison_rules": "Compare that complete raises no exception, that the second receive returns null, and that disposal raises no exception. The time the second receive takes isn't compared beyond its 2-second wait.",
+        "comparison_rules": "Compare that complete raises no exception and that the later receive returns null; disposal raises no exception. The time the second receive takes isn't compared beyond its 2-second wait.",
         "api_version": "omitted",
         "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0; the lock is still valid when the test completes the message.",
         "client": {
@@ -153,14 +153,14 @@
         "kind": "state-transition",
         "initial_state": "A queue with lockDuration PT30S holds one message, sent as in send-receive-peek-lock. The test holds the generated connection string.",
         "action": "A first ServiceBusReceiver in peek-lock mode receives the message and doesn't settle it. While its lock lasts, a second ServiceBusReceiver on the same queue, from a second ServiceBusClient, calls ReceiveMessageAsync with maxWaitTime 2 seconds, granting credit with flow.",
-        "expected_result": "The first receive returns the message. The locked message isn't given to a second receiver while its lock lasts: the second ReceiveMessageAsync returns null.",
+        "expected_result": "While the first receiver holds the lock, a second receiver gets no message.",
         "source": {
           "location": "https://learn.microsoft.com/azure/service-bus-messaging/message-transfers-locks-settlement#peeklock",
           "license": "CC-BY-4.0",
           "retrieved_on": "2026-12-25",
           "content": "Summary of the PeekLock section: in peek-lock mode the broker locks the received message so other receivers can't receive it, until the receiver settles it or the lock expires."
         },
-        "comparison_rules": "Compare that the first receive returns the message and the second returns null. The second receive runs well inside the 30-second lock; its duration isn't compared beyond its 2-second wait.",
+        "comparison_rules": "Compare that the first receive returns the message and the second returns null. Its duration isn't compared beyond the 2-second wait.",
         "api_version": "omitted",
         "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0 on both receivers.",
         "client": {
@@ -174,14 +174,14 @@
         "id": "lock-expiry",
         "kind": "state-transition",
         "initial_state": "The test has created a queue through Queues_CreateOrUpdate with lockDuration PT5S and maxDeliveryCount 10, and sent one message with message ID \"message-2\" to it.",
-        "action": "On the queue with its short lock duration, a ServiceBusReceiver in peek-lock mode receives the message, the test lets the lock expire by waiting past LockedUntil, then calls CompleteMessageAsync on it, which sends disposition accepted on its delivery tag. Then the receiver calls ReceiveMessageAsync with maxWaitTime 10 seconds.",
-        "expected_result": "The first receive returns the message with DeliveryCount 1. After the test lets the lock expire, CompleteMessageAsync throws ServiceBusException with Reason MessageLockLost (the service rejects the disposition with com.microsoft:message-lock-lost). The next receive returns the same message with a higher delivery count: the same MessageId \"message-2\" and SequenceNumber, DeliveryCount 2, and a new LockToken.",
+        "action": "A ServiceBusReceiver in peek-lock mode receives the message; the double lets locks expire, so the test waits past LockedUntil, then calls CompleteMessageAsync on it, which sends disposition accepted on its delivery tag. Then the receiver calls ReceiveMessageAsync with maxWaitTime 10 seconds.",
+        "expected_result": "After the lock expires, CompleteMessageAsync throws ServiceBusException with Reason MessageLockLost, and the next receive returns the message with DeliveryCount 2.",
         "source": {
           "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs#L692-L715",
           "license": "MIT",
           "version": "Azure.Messaging.ServiceBus 7.21.0"
         },
-        "comparison_rules": "Compare the exception Reason, MessageId, SequenceNumber, and DeliveryCount exactly. LockToken is generated: compare only that the second differs from the first and isn't Guid.Empty. The wait past the lock is measured on the test's clock and isn't compared.",
+        "comparison_rules": "Compare the exception type, Reason, MessageId, and DeliveryCount exactly. LockToken is generated: compare only that the second differs from the first. The wait is measured on the test's clock.",
         "api_version": "omitted",
         "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0; the queue's lockDuration is PT5S.",
         "client": {
@@ -236,9 +236,9 @@
       "case": {
         "id": "send-missing-queue",
         "kind": "negative",
-        "initial_state": "The namespace from namespace-create-long-running exists and has no queue named \"missing-queue\". The test holds the generated connection string.",
+        "initial_state": "The namespace exists and has no queue named \"missing-queue\". The test holds the generated connection string.",
         "action": "A ServiceBusSender for queue \"missing-queue\" sends one message with SendMessageAsync; the client attaches a sender link with target /missing-queue.",
-        "expected_result": "SendMessageAsync throws ServiceBusException with Reason MessagingEntityNotFound (the service refuses the link with amqp:not-found). No queue named \"missing-queue\" appears in the namespace.",
+        "expected_result": "SendMessageAsync throws ServiceBusException with Reason MessagingEntityNotFound.",
         "source": {
           "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpExceptionHelper.cs#L100-L127",
           "license": "MIT",
@@ -259,15 +259,845 @@
         "kind": "negative",
         "initial_state": "An empty queue with lockDuration PT30S exists. The test holds the generated connection string and derives from it a connection string whose SharedAccessKey is a different base64 key of the same length.",
         "action": "With the connection string with the wrong key, a ServiceBusSender sends one message with message ID \"message-3\"; the client sends CBS put-token with a SharedAccessSignature signed with the wrong key. Then a ServiceBusReceiver opened with the correct generated connection string calls ReceiveMessageAsync with maxWaitTime 2 seconds.",
-        "expected_result": "The wrong key is refused: SendMessageAsync throws UnauthorizedAccessException (the service answers put-token with amqp:unauthorized-access). Its message is not stored: the receive with the correct connection string returns null.",
+        "expected_result": "SendMessageAsync with the wrong key throws UnauthorizedAccessException, and a receive with the right key returns no message.",
         "source": {
           "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpExceptionHelper.cs#L123-L127",
           "license": "MIT",
           "version": "Azure.Messaging.ServiceBus 7.21.0"
         },
-        "comparison_rules": "Compare the exception type and that the receive returns null. The number of retries before the exception surfaces and the error description text aren't compared. Neither key is recorded.",
+        "comparison_rules": "Compare the exception type and that the receive returns null. Retry count and error description text aren't compared. Neither key is recorded.",
         "api_version": "omitted",
-        "conditions": "ServiceBusClientOptions.RetryOptions.MaxRetries 0 for the sender's client, so the refusal surfaces without backoff; defaults otherwise.",
+        "conditions": "ServiceBusClientOptions.RetryOptions.MaxRetries 0 for the sender's client; defaults otherwise.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "abandon-redelivers",
+        "kind": "state-transition",
+        "initial_state": "A queue created through Queues_CreateOrUpdate with lockDuration PT10S and maxDeliveryCount 10 holds m1 and then m2, sent in that order. The test holds the generated connection string.",
+        "action": "A peek-lock receiver receives m1 and m2. The test abandons m1 with AbandonMessageAsync and a changed application property (propertiesToModify note=again; disposition modified). The next receives check that m1 comes back with the same sequence number, a higher delivery count, a new lock token, and the changed properties, before a message that was sent after it (m2). Then CompleteMessageAsync with the abandoned delivery checks for the reason MessageLockLost.",
+        "expected_result": "On a queue with a 10 s lock and a maximum delivery count of 10, holding m1 and then m2: AbandonMessageAsync of m1 with the property note=again succeeds. The next receive returns m1 again, before m2, with sequence number 1, delivery count 2, another lock token, and the property note=again. The receive after it returns m2. CompleteMessageAsync with the abandoned delivery throws ServiceBusException with Reason MessageLockLost.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs#L1081-L1100",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare order, MessageId, DeliveryCount, the property, and the exception Reason exactly. SequenceNumber compares as the first number the queue assigned (1 on a new queue). LockToken compares only as differing from the first and not Guid.Empty.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0; a new queue, so sequence numbers start at 1.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "max-delivery-count-dead-letters",
+        "kind": "state-transition",
+        "initial_state": "A queue created through Queues_CreateOrUpdate with maxDeliveryCount 2 holds one message.",
+        "action": "On the queue with a maximum delivery count of 2, the test receives and abandons the message twice, receives once more, then opens a receiver on the dead-letter queue (ServiceBusReceiverOptions.SubQueue = SubQueue.DeadLetter) and receives from it, checking for the reason MaxDeliveryCountExceeded.",
+        "expected_result": "On a queue with a maximum delivery count of 2: a message abandoned twice was received with delivery counts 1 and 2, and a third receive returns no message. The dead-letter queue returns it with the same message ID and sequence number, DeadLetterReason MaxDeliveryCountExceeded, and DeadLetterErrorDescription 'Message could not be consumed after 2 delivery attempts.'. Its DeliveryCount is 3.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-dead-letter-queues#maximum-delivery-count",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "When a message's delivery count exceeds the queue's MaxDeliveryCount, Service Bus moves it to the dead-letter queue with DeadLetterReason MaxDeliveryCountExceeded."
+        },
+        "comparison_rules": "Compare delivery counts, MessageId, SequenceNumber, DeadLetterReason, and DeadLetterErrorDescription exactly.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "max-delivery-count-by-lock-expiry",
+        "kind": "state-transition",
+        "initial_state": "A queue created through Queues_CreateOrUpdate with maxDeliveryCount 1 and lockDuration PT5S holds one message.",
+        "action": "The test receives the message once and doesn't settle it, so the lock of its last allowed delivery expires; it receives again, then receives from the dead-letter queue with SubQueue.DeadLetter, checking for the reason MaxDeliveryCountExceeded.",
+        "expected_result": "On a queue with a maximum delivery count of 1 and a 5 s lock: a message received once, whose lock then expires, isn't received again. The dead-letter queue returns it with DeadLetterReason MaxDeliveryCountExceeded, DeadLetterErrorDescription 'Message could not be consumed after 1 delivery attempts.', and DeliveryCount 2.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-dead-letter-queues#maximum-delivery-count",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "A message whose delivery count exceeds MaxDeliveryCount, after abandons or lock expiry, moves to the dead-letter queue with DeadLetterReason MaxDeliveryCountExceeded."
+        },
+        "comparison_rules": "Compare DeadLetterReason, DeadLetterErrorDescription, and DeliveryCount exactly; the wait past the lock is on the test's clock.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "max-delivery-count-lowered",
+        "kind": "state-transition",
+        "initial_state": "A queue created with maxDeliveryCount 10 and lockDuration PT30S holds one message.",
+        "action": "The test receives and abandons the message three times, closes the receiver, and updates the queue to maxDeliveryCount 2. A new receiver receives the message, abandons it, and receives again. The test then receives from the dead-letter queue.",
+        "expected_result": "The first three deliveries have the delivery counts 1, 2, and 3. After the update, the message is received once more, with DeliveryCount 4. After that abandon, a receive returns no message, and the dead-letter queue returns the message with DeadLetterReason MaxDeliveryCountExceeded.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-dead-letter-queues#maximum-delivery-count",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "Summary of the section: a message whose delivery count exceeds MaxDeliveryCount, after abandons or lock expiry, moves to the dead-letter queue with DeadLetterReason MaxDeliveryCountExceeded. The section doesn't say what happens to a waiting message when an update lowers the limit. That answer is the one in the runs against Azure on 2026-12-27 with azure-servicebus 7.15.0 and a Standard namespace, which https://github.com/Azure/double/pull/985 records."
+        },
+        "comparison_rules": "Compare the delivery counts, SequenceNumber, and DeadLetterReason exactly.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "queue-update-ends-locks",
+        "kind": "state-transition",
+        "initial_state": "A queue created with maxDeliveryCount 10 and lockDuration PT30S holds one message.",
+        "action": "The test receives the message, updates the queue with the settings it already has, and renews the lock. It then updates the queue to maxDeliveryCount 9 and completes the message. A new receiver receives the message and completes it.",
+        "expected_result": "The renewal after the first update succeeds. The complete after the second update throws ServiceBusException with Reason MessageLockLost. The new receiver gets the same message with DeliveryCount 1, so the lost lock counted no delivery, and its complete succeeds. The source gives only how the client reports a lost lock. In runs against Azure on 2026-12-27 with azure-servicebus 7.15.0, which PR 985 records, an update with the same settings kept the lock 3 of 3 times, and a new value ended the lock and counted no delivery 6 of 6 times.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpExceptionHelper.cs#L149-L177",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare the exception type and Reason, MessageId, and DeliveryCount exactly.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "queue-update-ends-links",
+        "kind": "state-transition",
+        "initial_state": "A queue created with maxDeliveryCount 10 and lockDuration PT30S. One AMQP connection has a receiver link to the queue, one to its dead-letter queue, and a sender link to the queue.",
+        "action": "The test updates the queue with the settings it already has, and waits five seconds. It then updates the queue to maxDeliveryCount 9, waits until the receiver links end, and sends one message on the sender link.",
+        "expected_result": "The first update ends no link. After the second update, the service detaches both receiver links with amqp:link:detach-forced, and accepts the message on the sender link. The source gives only the meaning of the condition. In runs against Azure on 2026-12-27 with azure-servicebus 7.15.0, which PR 985 records, a new value ended the link of a receiver on the queue 6 of 6 times. No run recorded the condition, the receiver on the dead-letter queue, or the sender.",
+        "source": {
+          "location": "https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#type-link-error",
+          "license": "OASIS specification terms; short quotation for reference",
+          "version": "AMQP 1.0, OASIS Standard, 29 October 2012"
+        },
+        "comparison_rules": "Compare the error conditions and the send's outcome exactly. Error descriptions aren't compared.",
+        "api_version": "omitted",
+        "conditions": "One connection of Microsoft.Azure.Amqp, the AMQP library of Azure.Messaging.ServiceBus. A new session for each link; the receiver links are in peek-lock mode with a credit of 10.",
+        "client": {
+          "name": "Microsoft.Azure.Amqp",
+          "version": "2.7.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dead-letter-explicit",
+        "kind": "state-transition",
+        "initial_state": "A queue holds one message with application property kind=work. A second message is held for the no-reason check.",
+        "action": "The test dead-letters a received message with DeadLetterMessageAsync with a reason (Unreadable), a description (\"The body isn't JSON.\"), and a changed application property (note=bad; disposition rejected with com.microsoft:dead-letter). It receives from the main queue, then receives it from the dead-letter queue with the released client's SubQueue.DeadLetter option and checks its body, message ID, sequence number, the reason and description. It also dead-letters the second message without a reason, and completes the dead letter.",
+        "expected_result": "DeadLetterMessageAsync with the reason Unreadable, the description \"The body isn't JSON.\", and the property note=bad succeeds, and the main queue returns no message afterwards. The dead-letter queue returns the message with its body, message ID, sequence number, and own property kind=work, the property note=bad, that DeadLetterReason and DeadLetterErrorDescription, which are also application properties of those names, DeadLetterSource null, state Active, and DeliveryCount 1. A message dead-lettered without a reason has null for both. CompleteMessageAsync of the dead letter succeeds.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs#L965-L980",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare body, MessageId, SequenceNumber, properties, DeadLetterReason, DeadLetterErrorDescription, DeadLetterSource, State, and DeliveryCount exactly.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dead-letter-complete-removes",
+        "kind": "state-transition",
+        "initial_state": "A queue's dead-letter queue holds one message that the test dead-lettered with DeadLetterMessageAsync; the main queue is empty.",
+        "action": "A receiver with SubQueue.DeadLetter receives the dead letter and completes it with CompleteMessageAsync (disposition accepted). Completing it there removes it: the test then receives from the dead-letter queue again with maxWaitTime 2 seconds and peeks it with PeekMessageAsync.",
+        "expected_result": "CompleteMessageAsync succeeds. Completing it there removes it: the later receive from the dead-letter queue returns null, and the peek returns null.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-dead-letter-queues",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "Messages remain in the dead-letter queue until an application retrieves them from it and completes them; there's no automatic cleanup."
+        },
+        "comparison_rules": "Compare that complete raises no exception and that both the receive and the peek return null.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dead-letter-a-dead-letter",
+        "kind": "negative",
+        "initial_state": "A queue's dead-letter queue holds one message.",
+        "action": "A receiver with SubQueue.DeadLetter receives the message and calls DeadLetterMessageAsync on it, then calls CompleteMessageAsync on it.",
+        "expected_result": "DeadLetterMessageAsync on a message received from the dead-letter queue throws InvalidOperationException. A later CompleteMessageAsync of that message succeeds.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs#L965-L980",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare the exception type and that complete raises no exception; the exception message isn't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dead-letter-abandon",
+        "kind": "state-transition",
+        "initial_state": "A queue created with maxDeliveryCount 1 has one message in its dead-letter queue.",
+        "action": "Three times, a receiver with SubQueue.DeadLetter receives the message and abandons it with AbandonMessageAsync.",
+        "expected_result": "On a queue with a maximum delivery count of 1, a message in the dead-letter queue that is abandoned stays there. Three receives, each followed by an abandon, return it each time with DeliveryCount 1.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs#L1081-L1100",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare that each receive returns the same MessageId and DeliveryCount exactly.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "renew-lock",
+        "kind": "state-transition",
+        "initial_state": "A queue created with lockDuration PT10S holds two messages.",
+        "action": "The test receives a message, waits 5 s, and renews the lock with RenewMessageLockAsync (com.microsoft:renew-lock on $management), checking that the lock ends later than before; after the first LockedUntil it checks that completing the message after the first end succeeds. It receives the second message, lets its lock expire, and renews it, checking for the reason MessageLockLost.",
+        "expected_result": "On a queue with a 10 s lock, RenewMessageLockAsync 5 s after the receive moves LockedUntil to 10 s after the request, later than before. CompleteMessageAsync after the first LockedUntil succeeds. RenewMessageLockAsync after a lock has expired throws ServiceBusException with Reason MessageLockLost.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs#L1278-L1300",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "LockedUntil compares within 1 s of 10 s after the renew request and must be after the first LockedUntil. Compare the exception Reason exactly.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "settle-after-complete",
+        "kind": "negative",
+        "initial_state": "A receiver holds a message it has completed with CompleteMessageAsync.",
+        "action": "On the same delivery, the test calls CompleteMessageAsync, DeadLetterMessageAsync, DeferMessageAsync, RenewMessageLockAsync, and AbandonMessageAsync, then receives.",
+        "expected_result": "After a message was completed, CompleteMessageAsync, DeadLetterMessageAsync, DeferMessageAsync, and RenewMessageLockAsync on the same delivery each throw ServiceBusException with Reason MessageLockLost. AbandonMessageAsync succeeds and brings no message back.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpExceptionHelper.cs#L149-L177",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare each exception Reason exactly, that abandon raises no exception, and that the receive returns null.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "settle-from-another-receiver",
+        "kind": "state-transition",
+        "initial_state": "A queue holds two messages. One ServiceBusClient opens two receivers.",
+        "action": "Receiver A receives the first message and receiver B completes it. Receiver A receives the second message and is closed; a later receiver completes it. Then a receive.",
+        "expected_result": "A message received by one receiver is completed by another receiver of the same client, and a message whose receiver was closed is completed by a later receiver. Both calls succeed, and the queue is empty afterwards.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs#L1024-L1075",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare that both completes raise no exception and that a receive returns null afterwards. Whether the settlement travels on the link or through update-disposition isn't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "detached-link-late-settlement",
+        "kind": "state-transition",
+        "initial_state": "A queue with lockDuration PT30S holds one message.",
+        "action": "A receiver link gets the message, and closes without settling it. A second receiver link opens in the same session and gets the same handle. The test then sends a disposition that accepts the first link's delivery, attaches a third link, and peeks at the queue with ServiceBusClient.",
+        "expected_result": "The disposition changes nothing, so the peek returns the message. The source says that an updated state must be applied only when the delivery's link hasn't been closed or detached with an error. No run against Azure recorded this answer.",
+        "source": {
+          "location": "https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#type-disposition",
+          "license": "OASIS specification terms; short quotation for reference",
+          "version": "AMQP 1.0, OASIS Standard, 29 October 2012"
+        },
+        "comparison_rules": "Compare the MessageId that the peek returns, and that the second link has the first link's handle.",
+        "api_version": "omitted",
+        "conditions": "One connection of Microsoft.Azure.Amqp, the AMQP library of Azure.Messaging.ServiceBus. One session for the three links, in peek-lock mode with a credit of 10. The service has read the disposition when it answers the third attach, because it reads the frames of a session in order.",
+        "client": {
+          "name": "Microsoft.Azure.Amqp",
+          "version": "2.7.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "management-replies-settled",
+        "kind": "positive",
+        "initial_state": "A queue exists.",
+        "action": "The test opens a receiver link, which asks for messages that the receiver settles, from the queue's $management node.",
+        "expected_result": "The service's attach has snd-settle-mode settled. The source says that the mode in the sender's attach is the one in use. No run against Azure recorded this answer.",
+        "source": {
+          "location": "https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#type-attach",
+          "license": "OASIS specification terms; short quotation for reference",
+          "version": "AMQP 1.0, OASIS Standard, 29 October 2012"
+        },
+        "comparison_rules": "Compare the settlement mode of the service's attach exactly.",
+        "api_version": "omitted",
+        "conditions": "One connection of Microsoft.Azure.Amqp, the AMQP library of Azure.Messaging.ServiceBus. The link asks for snd-settle-mode unsettled.",
+        "client": {
+          "name": "Microsoft.Azure.Amqp",
+          "version": "2.7.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "management-link-queue-delete",
+        "kind": "state-transition",
+        "initial_state": "A queue exists. One AMQP connection has a sender link and a receiver link to the queue's $management node.",
+        "action": "The test deletes the queue and waits until both links end.",
+        "expected_result": "The service detaches both links with amqp:not-found. No run against Azure recorded this answer.",
+        "source": {
+          "location": "https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#type-amqp-error",
+          "license": "OASIS specification terms; short quotation for reference",
+          "version": "AMQP 1.0, OASIS Standard, 29 October 2012"
+        },
+        "comparison_rules": "Compare the error conditions exactly. Error descriptions aren't compared.",
+        "api_version": "omitted",
+        "conditions": "One connection of Microsoft.Azure.Amqp, the AMQP library of Azure.Messaging.ServiceBus. A new session for each link.",
+        "client": {
+          "name": "Microsoft.Azure.Amqp",
+          "version": "2.7.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "expiry-without-dead-lettering",
+        "kind": "state-transition",
+        "initial_state": "A queue created with deadLetteringOnMessageExpiration false is empty.",
+        "action": "The test sends a message with a time to live of 3 s (ServiceBusMessage.TimeToLive, the AMQP header ttl), then a second message, waits 6 s, receives, and receives from the dead-letter queue, checking that the expired message isn't received, the message is gone, and the dead-letter queue stays empty.",
+        "expected_result": "On a queue without dead-lettering on message expiration, a message with a time to live of 3 s isn't received 6 s after it was sent, and the message sent after it is. The dead-letter queue returns no message.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Primitives/ServiceBusMessage.cs#L295-L310",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare MessageIds received and that the dead-letter receive returns null.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "expiry-with-dead-lettering",
+        "kind": "state-transition",
+        "initial_state": "A queue created with deadLetteringOnMessageExpiration true is empty.",
+        "action": "On the queue with dead-lettering on message expiration, the test sends a message with a time to live of 3 s, waits 6 s, receives, then receives from the dead-letter queue, checking for the reason TTLExpiredException.",
+        "expected_result": "On a queue with dead-lettering on message expiration, a message with a time to live of 3 s isn't received 6 s after it was sent. The dead-letter queue returns it with the same message ID and sequence number, DeadLetterReason TTLExpiredException, DeadLetterErrorDescription 'The message expired and was dead lettered.', a time to live of 3 s, and DeliveryCount 1.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-dead-letter-queues#time-to-live",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "With dead-lettering on expiration enabled, expiring messages move to the dead-letter queue with DeadLetterReason TTLExpiredException."
+        },
+        "comparison_rules": "Compare MessageId, SequenceNumber, DeadLetterReason, DeadLetterErrorDescription, TimeToLive, and DeliveryCount exactly.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "expiry-while-locked",
+        "kind": "state-transition",
+        "initial_state": "A queue created with lockDuration PT15S is empty.",
+        "action": "The test sends two messages with a time to live of 5 s, receives both at once, waits 7 s, completes one and abandons the other, then receives.",
+        "expected_result": "Two messages with a time to live of 5 s are received at once on a queue with a 15 s lock. 7 s later, CompleteMessageAsync of one and AbandonMessageAsync of the other both succeed, and a later receive returns no message.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Primitives/ServiceBusMessage.cs#L295-L310",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare that both settlements raise no exception and the later receive returns null.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "defer",
+        "kind": "state-transition",
+        "initial_state": "A queue created with lockDuration PT10S holds one message.",
+        "action": "The test receives the message and defers it with DeferMessageAsync and property note=later (disposition modified, undeliverable-here). It checks that A later receive doesn't return it, peeks it, then checks that Receiving it by its sequence number returns it with a lock (ReceiveDeferredMessageAsync, com.microsoft:receive-by-sequence-number). It abandons it (com.microsoft:update-disposition), receives, receives it by sequence number again, completes it, and checks that completing it removes it by receiving that number again, expecting MessageNotFound.",
+        "expected_result": "On a queue with a 10 s lock, DeferMessageAsync with the property note=later succeeds, and a receive returns no message. A peek shows the message with state Deferred, DeliveryCount 1, and note=later. ReceiveDeferredMessageAsync with its sequence number returns it with state Deferred, DeliveryCount 2, and a lock token. After AbandonMessageAsync, a receive returns no message, and ReceiveDeferredMessageAsync returns the message again with DeliveryCount 3. CompleteMessageAsync then succeeds, and ReceiveDeferredMessageAsync of that number throws ServiceBusException with Reason MessageNotFound.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs#L1497-L1530",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare State, DeliveryCount, the property, receive results, and the exception Reason exactly. LockToken compares only as not Guid.Empty.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "receive-deferred-refused",
+        "kind": "negative",
+        "initial_state": "A queue holds one deferred message, already received once with ReceiveDeferredMessageAsync and still locked, and one active message that isn't deferred.",
+        "action": "The test calls ReceiveDeferredMessageAsync with an unknown sequence number, with the number of the locked deferred message, and with the number of a message that isn't deferred, checking for the reason MessageNotFound.",
+        "expected_result": "ReceiveDeferredMessageAsync throws ServiceBusException with Reason MessageNotFound for an unknown sequence number, for a deferred message that is locked by an earlier ReceiveDeferredMessageAsync, and for an active message that isn't deferred.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpExceptionHelper.cs#L149-L177",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare each exception type and Reason exactly; descriptions aren't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "receive-deferred-several",
+        "kind": "negative",
+        "initial_state": "A queue holds four deferred messages, each received once.",
+        "action": "The test calls ReceiveDeferredMessagesAsync with the numbers of the first two messages and a number the queue never assigned, first with a receiver in receive-and-delete mode and then with one in peek-lock mode. The peek-lock receiver then calls it with the numbers of the other two messages and completes both.",
+        "expected_result": "Each call with the unknown number throws ServiceBusException with Reason MessageNotFound. The last call returns the other two messages with a delivery count of 2, and each complete succeeds.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#receive-by-sequence-number",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "A receive by sequence number names an array of numbers. A status code of 200 means success, and any other status code means the request failed."
+        },
+        "comparison_rules": "Compare each exception type and Reason, the message IDs, and the delivery counts exactly. The order of the returned messages is not compared.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock and ReceiveAndDelete; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "duplicate-detection",
+        "kind": "state-transition",
+        "initial_state": "A queue created with requiresDuplicateDetection true and duplicateDetectionHistoryTimeWindow PT20S is empty.",
+        "action": "On the queue with duplicate detection, the test sends a message, then a second message with the same message ID and another body inside the history window, checking it is accepted and dropped. It receives and completes the first, then sends that ID again, checking it is dropped after the first one was completed. It sends the ID in upper case, checking it is dropped too. It waits 45 s after the last send and sends that ID again: After the window, a message with that ID arrives.",
+        "expected_result": "On a queue with duplicate detection and a history window of 20 s, a second send with the same message ID and another body succeeds, and only the first message is received, with the first body. After the first is completed, another send with that ID inside the window succeeds and nothing is received. So does a send with that ID in upper case. Once the window has passed (45 s after the last send), a message with that ID is received with sequence number 5, because each dropped message used a number.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/duplicate-detection#how-it-works",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "With duplicate detection, a send whose MessageId was already logged in the history window is accepted and the message is dropped."
+        },
+        "comparison_rules": "Compare that sends raise no exception, received bodies, the last sequence number, and receive results exactly.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "duplicate-detection-ignores-case",
+        "kind": "state-transition",
+        "initial_state": "A queue created with requiresDuplicateDetection true holds nothing; the test has sent a message with ID 'same' and received it.",
+        "action": "Inside the history window, the test sends a message with ID 'SAME' and receives.",
+        "expected_result": "On a queue with duplicate detection, a message whose ID differs from an earlier one inside the history window only in letter case ('same' and 'SAME') is dropped as a duplicate: the send succeeds and nothing is received.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/duplicate-detection#how-it-works",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "Duplicate detection tracks the MessageId of each message sent in the history window and drops later messages with a logged MessageId. The page doesn't mention letter case."
+        },
+        "comparison_rules": "Compare that the send raises no exception and the receive returns null.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "peek",
+        "kind": "positive",
+        "initial_state": "A queue is empty; the test then sends m1, m2, and m3 and another receiver locks m1.",
+        "action": "The test peeks at the queue's messages without locking them (com.microsoft:peek-message): PeekMessageAsync on the empty queue (returns no message on an empty queue), then successive PeekMessageAsync calls, which goes on from the last message it returned, then PeekMessagesAsync(10, 2), showing a peek can start from a sequence number, then CompleteMessageAsync on a peeked message. A peek shows locked, scheduled, and deferred messages too: this case checks the locked m1; cancel-later checks a scheduled one and defer a deferred one.",
+        "expected_result": "PeekMessageAsync on an empty queue returns null. With m1, m2, and m3 in the queue and m1 locked by another receiver, successive PeekMessageAsync calls return m1, m2, m3, and then null, each in state Active with DeliveryCount 0 and an empty lock token. PeekMessagesAsync(10, 2) returns m2 and m3. CompleteMessageAsync of a peeked message throws InvalidOperationException.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs#L1170-L1185",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare order, MessageIds, State, DeliveryCount, LockToken (Guid.Empty), and the exception type exactly.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; a new queue, so sequence numbers start at 1.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "receive-and-delete",
+        "kind": "positive",
+        "initial_state": "A queue holds one message.",
+        "action": "A receiver in receive-and-delete mode (ReceiveMode ReceiveAndDelete, attach settle mode settled) receives the message, calls CompleteMessageAsync on it, then a peek-lock receiver receives, checking it is gone from the queue at once.",
+        "expected_result": "A receiver in ReceiveAndDelete mode returns the message with DeliveryCount 1 and an empty lock token. CompleteMessageAsync of it throws InvalidOperationException. A peek-lock receiver on the queue then returns no message.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpConnectionScope.cs#L700-L730",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare DeliveryCount, LockToken (Guid.Empty), the exception type, and the null receive exactly.",
+        "api_version": "omitted",
+        "conditions": "ReceiveMode ReceiveAndDelete for the first receiver; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "send-batch",
+        "kind": "positive",
+        "initial_state": "A new queue is empty.",
+        "action": "The test sends several messages in one batch: SendMessagesAsync with three messages (one transfer in the batched message format). It receives each of them, then calls CreateMessageBatchAsync and reads MaxSizeInBytes.",
+        "expected_result": "SendMessagesAsync with three messages succeeds, and they are received in the order they were given, with sequence numbers 1, 2, and 3. CreateMessageBatchAsync gives a batch whose MaxSizeInBytes is 262144.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpMessageConverter.cs#L66-L100",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare order, MessageIds, sequence numbers, and MaxSizeInBytes exactly.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; Standard namespace; a new queue.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "message-too-large",
+        "kind": "negative",
+        "initial_state": "A queue on a Standard namespace is empty.",
+        "action": "The test sends a message larger than the queue's limit (a 300 KB body), checking for the reason MessageSizeExceeded, then a message with a 200 KB body.",
+        "expected_result": "SendMessageAsync of a message with a 300 KB body throws ServiceBusException with Reason MessageSizeExceeded. SendMessageAsync of one with a 200 KB body succeeds.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpSender.cs#L300-L316",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare the exception type and Reason exactly, and that the second send raises no exception. Whether the client or the service raises the refusal isn't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; Standard namespace.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "redelivery-order",
+        "kind": "state-transition",
+        "initial_state": "A queue created with lockDuration PT5S holds m1, m2, and m3.",
+        "action": "The test receives m1, lets its lock expire, then receives three times.",
+        "expected_result": "On a queue with a 5 s lock holding m1, m2, and m3: after the lock of m1 expires, the next receives return m1 with DeliveryCount 2, then m2, then m3.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/message-transfers-locks-settlement#peeklock",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-25",
+          "content": "When a peek-lock lock expires, the message becomes available again for delivery."
+        },
+        "comparison_rules": "Compare order, MessageIds, and DeliveryCount exactly.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "session-receiver-on-plain-queue",
+        "kind": "negative",
+        "initial_state": "A queue created with requiresSession false is empty.",
+        "action": "The test sends a message with a SessionId, opens a session receiver with AcceptSessionAsync and with AcceptNextSessionAsync (attach with com.microsoft:session-filter), checking for InvalidOperationException, then checks that a plain receiver on the same queue works afterwards.",
+        "expected_result": "Sending a message with a SessionId to a queue that doesn't require sessions succeeds. AcceptSessionAsync and AcceptNextSessionAsync on that queue each throw InvalidOperationException whose message says that a sessionful message receiver cannot be created on an entity that does not require sessions. A plain receiver then returns the message with its SessionId.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpExceptionHelper.cs#L110-L121",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare exception types exactly; the exception message compares as containing 'sessionful message receiver cannot be created on an entity that does not require sessions' case-insensitively. Compare SessionId exactly.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "missing-queue-operations",
+        "kind": "negative",
+        "initial_state": "The namespace has no queue named \"missing-queue\".",
+        "action": "For queue \"missing-queue\", the test calls ReceiveMessageAsync, PeekMessageAsync, SendMessageAsync, and ScheduleMessageAsync.",
+        "expected_result": "In a namespace without the queue, ReceiveMessageAsync, PeekMessageAsync, SendMessageAsync, and ScheduleMessageAsync each throw ServiceBusException with Reason MessagingEntityNotFound.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpExceptionHelper.cs#L100-L127",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare each exception type and Reason exactly; descriptions aren't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; RetryOptions.MaxRetries 0 is allowed so the refusal surfaces without backoff.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "schedule-due",
+        "kind": "state-transition",
+        "initial_state": "A new queue is empty.",
+        "action": "The test schedules a message for a later time with ScheduleMessageAsync (com.microsoft:schedule-message), checks that a receive before that time doesn't return it, then checks that a receive after that time returns it.",
+        "expected_result": "ScheduleMessageAsync on an empty queue returns the sequence number 1. A receive before the due time returns no message. A receive after it returns the message with its message ID, DeliveryCount 1, a lock token, and a new sequence number, 2. Its ScheduledEnqueueTime is the time the client asked for, and its EnqueuedTime is within 1 s before that time or later.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpSender.cs#L461-L489",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare sequence numbers, MessageId, and DeliveryCount exactly. State isn't compared, because Azure returns a scheduled message as Scheduled or as Active. ScheduledEnqueueTime compares to the requested time at millisecond precision; EnqueuedTime compares as no earlier than 1 s before it. LockToken compares only as not Guid.Empty.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "schedule-by-property",
+        "kind": "state-transition",
+        "initial_state": "A queue is empty.",
+        "action": "The test sends with SendMessageAsync one message whose ScheduledEnqueueTime has passed and one whose ScheduledEnqueueTime is a few seconds ahead (x-opt-scheduled-enqueue-time annotation), and receives.",
+        "expected_result": "SendMessageAsync of a message whose ScheduledEnqueueTime has already passed makes it receivable at once, with state Active. SendMessageAsync of a message whose ScheduledEnqueueTime is a few seconds ahead delivers it only after that time.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Primitives/ServiceBusMessage.cs#L410-L416",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare the state of the message whose time has passed, and receive timing relative to ScheduledEnqueueTime (not before it), exactly. The state of the message received after its time isn't compared, because Azure returns it as Scheduled or as Active.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "schedule-order",
+        "kind": "state-transition",
+        "initial_state": "A queue is empty, and no receiver is open.",
+        "action": "The test schedules \"second\" 8 s ahead and then \"first\" 4 s ahead with ScheduleMessageAsync, waits until both times have passed with no receiver open, sends \"third\" with SendMessageAsync, and receives three messages.",
+        "expected_result": "The receives return \"first\", \"second\", and \"third\", in that order, with increasing sequence numbers.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/message-sequencing#scheduled-messages",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "When a scheduled message becomes active, it is appended to the queue as if it had been enqueued at that instant, with a new sequence number."
+        },
+        "comparison_rules": "Compare the order of the message IDs exactly. Sequence numbers compare only as increasing.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "schedule-numbers",
+        "kind": "state-transition",
+        "initial_state": "A queue is empty.",
+        "action": "The test sends with SendMessageAsync a message whose ScheduledEnqueueTime is a few seconds ahead, then one whose ScheduledEnqueueTime has passed, and receives both.",
+        "expected_result": "The message whose time has passed is received at once with sequence number 2 and state Active. The other message is received after its time with sequence number 3. Its state isn't compared, because Azure returns it as Scheduled or as Active.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Primitives/ServiceBusMessage.cs#L410-L416",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare message IDs, sequence numbers, and the State of the message received at once exactly. The State of the other message isn't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "schedule-time-to-live",
+        "kind": "state-transition",
+        "initial_state": "A queue without dead-lettering on message expiration is empty.",
+        "action": "The test schedules \"kept\" 10 s ahead with a time to live of 8 s, and \"expired\" half a second later with a time to live of 3 s. It receives 1 s after the first scheduled time and completes the message, then receives again after the second message's time to live has passed.",
+        "expected_result": "The first receive returns \"kept\" with a time to live of 8 s, although more than 8 s passed since the test scheduled it. The second receive returns no message.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/message-expiration#scheduled-messages",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "The time to live of a scheduled message counts from the time the message is enqueued as scheduled, instead of the time it was sent."
+        },
+        "comparison_rules": "Compare message IDs, TimeToLive, and the empty receive exactly.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cancel-later",
+        "kind": "state-transition",
+        "initial_state": "A new queue holds one message scheduled well in the future with ScheduleMessageAsync.",
+        "action": "The test peeks and sees it in the state Scheduled, then cancels it with CancelScheduledMessageAsync (com.microsoft:cancel-scheduled-message), and peeks again. A peek shows locked, scheduled, and deferred messages: this case checks the scheduled one.",
+        "expected_result": "A peek shows the scheduled message with sequence number 1, state Scheduled, DeliveryCount 0, and an empty lock token. CancelScheduledMessageAsync of that number, called well before the due time and after the message shows in a peek, succeeds. A peek afterwards returns no message.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpSender.cs#L575-L594",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare SequenceNumber, State, DeliveryCount, LockToken (Guid.Empty), and the null peek exactly. Whether the message still arrives at its due time isn't compared, because Azure can deliver a canceled message.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cancel-scheduled",
+        "kind": "negative",
+        "initial_state": "A new queue holds one active message, sent with SendMessageAsync.",
+        "action": "The test schedules one message well in the future with ScheduleMessageAsync (com.microsoft:schedule-message), which only gives it a sequence number to stay clear of; this case never cancels it. It then calls CancelScheduledMessageAsync (com.microsoft:cancel-scheduled-message) with an unknown sequence number, one the queue never assigned, and with the number of the active message, checking each for the reason MessageNotFound.",
+        "expected_result": "CancelScheduledMessageAsync of an unknown sequence number, and of the number of an active message, each throw ServiceBusException with Reason MessageNotFound. This case cancels no scheduled message; the case cancel-later does.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpSender.cs#L575-L594",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare each exception type and Reason exactly; error descriptions aren't compared. The sequence number ScheduleMessageAsync returns, and what later happens to the scheduled message, aren't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cancel-after-due",
+        "kind": "state-transition",
+        "initial_state": "A queue is empty, and no receiver is open.",
+        "action": "The test schedules a message 3 s ahead with ScheduleMessageAsync, waits until 10 s after that time with no receiver open, and calls CancelScheduledMessageAsync with the number the schedule returned.",
+        "expected_result": "CancelScheduledMessageAsync succeeds.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpSender.cs#L575-L594",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare that the cancel raises no exception. What happens to the message isn't compared.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
         "client": {
           "name": "Azure.Messaging.ServiceBus",
           "version": "7.21.0"

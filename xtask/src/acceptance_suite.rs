@@ -35,12 +35,16 @@ const APPROVAL: &str = "ACCEPTANCE_TOOLS_IMAGE";
 
 /// The cases that the Service Bus driver skips on Azure, in the order of its own table, which gives
 /// the reasons.
-const SERVICE_BUS_SKIPS: [&str; 6] = [
-    "provision-resource-group",
+const SERVICE_BUS_SKIPS: [&str; 10] = [
     "namespace-create-long-running",
     "authorization-rule-list-keys",
     "queue-create",
     "queue-read-list-delete",
+    "queue-settings-round-trip",
+    "queue-update-ends-links",
+    "detached-link-late-settlement",
+    "management-replies-settled",
+    "management-link-queue-delete",
     "entity-recreate-old-links",
 ];
 
