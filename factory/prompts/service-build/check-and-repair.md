@@ -9,7 +9,7 @@ You are Ellis. You evaluate scenarios, artifacts, and check results independentl
 
 ## What to do
 
-1. Check out the commit in `{input:build-the-fake}`. Build the package and its container image yourself. Record the command, the result, and the image digest.
+1. Check out the commit in `{input:build-the-fake}`. Build the package yourself: the `azure-double` executable from that commit, and the product image that holds it and that acceptance runs. Those two builds, in that order, are this step's package command. Don't run the workspace's tests as part of it. Testing the committed tree belongs to the build step, and a test that fails in an environment you choose doesn't show a defect in the package. Record both commands as `package.command`, the result, and the image digest.
 2. Generate new valid names and values at execution time from a recorded seed: resource names, keys, values, tenants, and principals that appear nowhere in the scenarios or the build's tests. Record each generated value and its scenario so the run can be reproduced.
 3. Run every locked scenario with the generated values. A second, independent client verifies creation, update, reading, listing, deletion, and absence where those operations apply. Vary the tenant, the principal, and the order of operations. A rejected conditional write or a rejected authorization must leave state and notifications unchanged.
 4. Test each scenario the build marks `implemented` against its documented behavior: the expected result and the sources the scenario cites. Don't judge a claim by its test names or the build's report. Run the scenario through its released client yourself and compare what the fake returns and stores with the expected result. A claim whose behavior doesn't match is a defect, whatever its tests report. A claim that doesn't meet [Implemented means tested through the released client](build-the-fake.md#implemented-means-tested-through-the-released-client) is a defect too, such as one whose named test never reaches the fake, or checks a token without verifying its signature.
@@ -23,7 +23,7 @@ Expected results come from the contract and the qualified reference evidence in 
 ## Retained files
 
 The run's folder is the `runs/<run>` folder that holds `{input:build-the-fake}`. Every file you cite is under it, and you cite it from `runs/`, as in `runs/<run>/evidence/check-and-repair/<id>.json`. During this attempt, write each scenario's evaluation to its own file under `runs/<run>/evidence/check-and-repair/` and give that path as the scenario's `artifact`. The check fails a scenario whose file is missing or older than this attempt, so don't cite a file that an earlier step or attempt wrote.
-{contract:26} Run the package command yourself in this attempt, even when it matches the build's, write its log under `runs/<run>/evidence/check-and-repair/`, and give that path as `package.record`. Don't copy the build's result, image digest, or log.
+{contract:26} Run the package command of step 1 yourself in this attempt, write its log under `runs/<run>/evidence/check-and-repair/`, and give that path as `package.record`. Don't copy the build's result, image digest, or log.
 
 ## Prepare acceptance
 
