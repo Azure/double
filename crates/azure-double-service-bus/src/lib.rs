@@ -1,10 +1,11 @@
 //! The `service-bus` provider for Azure Double.
 //!
-//! Resource Manager creates Service Bus namespaces and their queues, and lists the keys of each
-//! namespace's `RootManageSharedAccessKey` rule. The Service Bus listener speaks AMQP 1.0, through
-//! [`azure_double_amqp`], to clients that sign in with a shared access signature made with one of
-//! those keys: they send messages to a queue, now or for a scheduled time, and receive and settle
-//! them in peek-lock mode or remove them as they receive them.
+//! Resource Manager creates Service Bus namespaces, their queues, topics, subscriptions and rules,
+//! and lists the keys of each namespace's `RootManageSharedAccessKey` rule. The Service Bus
+//! listener speaks AMQP 1.0, through [`azure_double_amqp`], to clients that sign in with a shared
+//! access signature made with one of those keys: they send messages to a queue or a topic, now or
+//! for a scheduled time, and receive and settle them from a queue or a subscription in peek-lock
+//! mode or remove them as they receive them. A subscription's rules select the copies it gets.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,6 +21,9 @@ mod management;
 mod messages;
 mod messaging;
 mod namespaces;
+mod rules;
+mod sql;
+mod topics;
 
 use bus::Bus;
 
@@ -27,7 +31,7 @@ use bus::Bus;
 const NAME: &str = "service-bus";
 
 /// The service's one-line summary.
-const SUMMARY: &str = "Serves Azure Service Bus queues over AMQP 1.0 for namespaces created through Resource Manager.";
+const SUMMARY: &str = "Serves Azure Service Bus queues, topics, subscriptions and rules over AMQP 1.0 for namespaces created through Resource Manager.";
 
 /// The listener that speaks AMQP 1.0.
 const LISTENER: Host = Host::Named("serviceBus");

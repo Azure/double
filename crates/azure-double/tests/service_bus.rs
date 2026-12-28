@@ -599,3 +599,5 @@ fn a_basic_namespace_refuses_a_queue_with_duplicate_detection() {
     let (status, created) = arm.send("PUT", &queue, &json!({}));
     assert_eq!(status, 200, "{created}");
 }
+
+mod topics;

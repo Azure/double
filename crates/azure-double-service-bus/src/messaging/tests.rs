@@ -15,7 +15,9 @@ use azure_double_amqp::types::messaging::{
 use azure_double_amqp::types::primitives::{
     Array, Binary, OrderedMap, SimpleValue, Symbol, Timestamp, Uuid,
 };
-use azure_double_amqp::{Delivery, Direction, Handler as _, Link, Message, Response, TOKEN_TYPES};
+use azure_double_amqp::{
+    Delivery, Direction, Handler as _, Link, Message, Response, Status, TOKEN_TYPES,
+};
 use azure_double_provider::resources::{Admission, Resources};
 use azure_double_state::{Precondition, Store};
 use base64::Engine as _;
@@ -25,11 +27,12 @@ use ring::hmac;
 use serde_json::json;
 
 use super::{BATCH_FORMAT, DEAD_LETTER, Session};
-use crate::bus::{Bus, Contents, Namespace, Queue, State, Stored, queue_key};
+use crate::bus::{Bus, Contents, Entity, Namespace, Queue, State, Stored, entity_key};
 use crate::management::{MESSAGE_NOT_FOUND, map};
 use crate::messages::{DESCRIPTION, LOCK_LOST, REASON, guid_order};
 use crate::namespaces::{delete_queue, put_queue};
 
+mod topics;
 mod wire;
 
 const START: SystemTime = UNIX_EPOCH;
@@ -48,28 +51,38 @@ fn bus() -> Arc<Bus> {
     clock.stop(None).unwrap();
     clock.set(START, None).unwrap();
     let mut bus = Bus::new(clock, Resources::default());
-    Arc::get_mut(&mut bus).unwrap().queues = Store::with_yield_point(interleave);
+    Arc::get_mut(&mut bus).unwrap().entities = Store::with_yield_point(interleave);
     for name in ["orders", "billing"] {
-        let namespace = Namespace {
-            id: format!("/namespaces/{name}"),
-            name: name.to_owned(),
-            location: "westus".to_owned(),
-            sku: "Standard".to_owned(),
-            tags: serde_json::Value::Null,
-            keys: [format!("{name}-primary"), format!("{name}-secondary")],
-            operation: String::new(),
-            created: START,
-            updated: START,
-            admission: Admission::default(),
-        };
-        bus.namespaces
-            .put(name, namespace, Precondition::Absent)
-            .unwrap();
+        add_namespace(&bus, name, "first");
         for queue in ["new", "old"] {
             add_queue(&bus, name, queue);
         }
     }
     bus
+}
+
+/// Creates the namespace `name` with the operation `operation`, which no other namespace has.
+fn add_namespace(bus: &Bus, name: &str, operation: &str) {
+    let namespace = Namespace {
+        id: format!("/namespaces/{name}"),
+        name: name.to_owned(),
+        location: "westus".to_owned(),
+        sku: "Standard".to_owned(),
+        tags: serde_json::Value::Null,
+        keys: [format!("{name}-primary"), format!("{name}-secondary")],
+        operation: operation.to_owned(),
+        created: START,
+        updated: START,
+        admission: Admission::default(),
+    };
+    bus.namespaces
+        .put(name, namespace, Precondition::Absent)
+        .unwrap();
+}
+
+/// The store key of the queue or topic `entity` of the namespace `orders`.
+fn key(bus: &Bus, entity: &str) -> String {
+    entity_key(&bus.namespace("orders").unwrap(), entity)
 }
 
 fn add_queue(bus: &Bus, namespace: &str, name: &str) {
@@ -81,29 +94,43 @@ fn add_queue(bus: &Bus, namespace: &str, name: &str) {
         dead_letter_on_expiry: true,
         requires_duplicate_detection: true,
         duplicate_window: seconds(20),
+        default_ttl: None,
+        dead_letter_on_filter_exceptions: false,
+        enable_batched_operations: true,
+        created: UNIX_EPOCH,
+        updated: UNIX_EPOCH,
     };
-    bus.queues
+    bus.entities
         .put(
-            &queue_key(namespace, name),
-            Contents::new(queue),
+            &entity_key(&bus.namespace(namespace).unwrap(), name),
+            Entity::Queue(Contents::new(queue)),
             Precondition::Absent,
         )
         .unwrap();
 }
 
+/// Every queue, in the order of its key.
+fn queues(bus: &Bus) -> Vec<Contents> {
+    let entities = bus.entities.snapshot();
+    let queues = entities
+        .iter()
+        .filter_map(|(_, entry)| match &*entry.value {
+            Entity::Queue(contents) => Some(contents.clone()),
+            Entity::Topic(_) => None,
+        });
+    queues.collect()
+}
+
 /// Every message of every queue, in the order of its queue and its sequence number.
 fn messages(bus: &Bus) -> Vec<Arc<Stored>> {
-    let queues = bus.queues.snapshot();
-    let messages = queues
-        .iter()
-        .flat_map(|(_, entry)| entry.value.messages.values());
+    let queues = queues(bus);
+    let messages = queues.iter().flat_map(|queue| queue.messages.values());
     messages.cloned().collect()
 }
 
 /// How many message IDs the queues remember to detect duplicates.
 fn remembered(bus: &Bus) -> usize {
-    let queues = bus.queues.snapshot();
-    queues.iter().map(|(_, entry)| entry.value.seen.len()).sum()
+    queues(bus).iter().map(|queue| queue.seen.len()).sum()
 }
 
 type Action = Box<dyn FnMut()>;
@@ -154,6 +181,17 @@ fn counts_during<T>(bus: &Arc<Bus>, request: impl FnOnce() -> T) -> Vec<usize> {
 /// The status of putting a signature over `resource`, made with `key`, that expires `expiry`
 /// seconds after [`START`].
 fn put(session: &mut Session, resource: &str, key: &str, expiry: u64) -> i32 {
+    put_for(session, resource, resource, key, expiry).code
+}
+
+/// Puts a token signed for `resource` on `$cbs` for the node `audience`.
+fn put_for(
+    session: &mut Session,
+    resource: &str,
+    audience: &str,
+    key: &str,
+    expiry: u64,
+) -> Status {
     let encode = |text: &str| utf8_percent_encode(text, NON_ALPHANUMERIC).to_string();
     let resource = encode(resource);
     let key = hmac::Key::new(hmac::HMAC_SHA256, key.as_bytes());
@@ -162,7 +200,7 @@ fn put(session: &mut Session, resource: &str, key: &str, expiry: u64) -> i32 {
     let token = format!(
         "SharedAccessSignature sr={resource}&sig={signature}&se={expiry}&skn=RootManageSharedAccessKey"
     );
-    session.authorize(TOKEN_TYPES[0], &token).code
+    session.authorize(TOKEN_TYPES[0], &token, audience)
 }
 
 /// A connection to `orders` whose signature covers the whole namespace.
@@ -213,6 +251,24 @@ fn a_session_receiver_is_refused_rather_than_served_as_an_ordinary_one() {
         session.attach(&receiver("/missing")).unwrap_err().condition,
         AmqpError::NotFound.into()
     );
+    session.attach(&receiver("/new")).unwrap();
+}
+
+#[test]
+fn a_token_put_for_a_missing_entity_grants_nothing() {
+    let mut session = Session::new(bus());
+    session.open(Some(HOST)).unwrap();
+    let resource = format!("sb://{HOST}/");
+    let audience = format!("amqps://{HOST}:5671/missing");
+    let status = put_for(&mut session, &resource, &audience, "orders-primary", HOUR);
+    assert_eq!(status.code, 404);
+    assert_eq!(
+        session.attach(&receiver("/new")).unwrap_err().condition,
+        AmqpError::UnauthorizedAccess.into()
+    );
+    let audience = format!("amqps://{HOST}:5671/new");
+    let status = put_for(&mut session, &resource, &audience, "orders-primary", HOUR);
+    assert_eq!(status.code, 202);
     session.attach(&receiver("/new")).unwrap();
 }
 
@@ -382,7 +438,9 @@ fn a_message_isnt_stored_in_a_deleted_queue() {
     let mut session = session(&bus);
     let link = sender("/new");
     session.attach(&link).unwrap();
-    bus.queues.delete("orders/new", Precondition::None).unwrap();
+    bus.entities
+        .delete(&key(&bus, "new"), Precondition::None)
+        .unwrap();
     let (condition, _) = refusal(session.transfer(&link, message()));
     assert_eq!(condition, AmqpError::NotFound.into());
     assert_eq!(messages(&bus).len(), 0);
@@ -629,10 +687,10 @@ fn dead_letters(session: &mut Session) -> Link {
 
 /// Changes the settings of the queue `new`.
 fn change_queue(bus: &Bus, change: impl Fn(&mut Queue)) {
-    let key = queue_key("orders", "new");
-    let mut contents = Contents::clone(&bus.queues.get(&key).unwrap().value);
-    change(Arc::make_mut(&mut contents.queue));
-    bus.queues.put(&key, contents, Precondition::None).unwrap();
+    bus.change(&key(bus, "new"), |contents, _| {
+        change(Arc::make_mut(&mut contents.queue));
+    })
+    .unwrap();
 }
 
 /// A `$management` request of `operation` whose body is a map of `fields`.
@@ -1899,7 +1957,7 @@ fn a_queue_created_during_the_delete_of_an_earlier_one_keeps_its_messages() {
     let create = {
         let bus = Arc::clone(&bus);
         move || {
-            if bus.queue("orders", "new").is_none() {
+            if !bus.has_entity("orders", "new") {
                 add_queue(&bus, "orders", "new");
                 let (mut session, from, _, _) = attached(&bus);
                 session.transfer(&from, identified("same", b"new"));
@@ -1911,7 +1969,7 @@ fn a_queue_created_during_the_delete_of_an_earlier_one_keeps_its_messages() {
     create();
     let old = session.transfer(&from, identified("other", b"old"));
     assert_eq!(refusal(old).0, AmqpError::NotFound.into());
-    assert_eq!(session.fetch(&to, 10), []);
+    assert_eq!(session.fetch(&to, 10).len(), 0);
     let (mut session, from, to, _) = attached(&bus);
     let sent = session.transfer(&from, identified("same", b"again"));
     assert!(sent.is_accepted());
@@ -2165,7 +2223,8 @@ fn a_send_during_an_update_of_the_queue_is_kept() {
     let sent = move || assert!(session.transfer(&from, message()).is_accepted());
     after_other(sent, || update(&other, "PT1M", 3));
     assert_eq!(messages(&bus).len(), 1);
-    assert_eq!(bus.queue("orders", "new").unwrap().max_delivery_count, 3);
+    let namespace = bus.namespace("orders").unwrap();
+    assert_eq!(bus.queue(&namespace, "new").unwrap().max_delivery_count, 3);
     let mut second = self::session(&bus);
     second.attach(&to).unwrap();
     assert_eq!(second.fetch(&to, 1).len(), 1);
@@ -2219,4 +2278,39 @@ fn an_abandon_of_a_held_and_a_lost_lock_unlocks_the_held_message() {
             }
         }
     }
+}
+
+#[test]
+fn a_token_for_a_node_of_a_missing_entity_names_the_node() {
+    let mut session = Session::new(bus());
+    session.open(Some(HOST)).unwrap();
+    let namespace = format!("sb://{HOST}/");
+    for (audience, description) in [
+        (
+            format!("amqps://{HOST}:5671/missing-topic"),
+            format!("The messaging entity 'sb://{HOST}/missing-topic' could not be found."),
+        ),
+        (
+            format!("amqps://{HOST}/missing-topic/Subscriptions/s/$management"),
+            format!(
+                "The messaging entity 'sb://{HOST}/missing-topic/Subscriptions/s/$management' could not be found."
+            ),
+        ),
+    ] {
+        let status = put_for(&mut session, &namespace, &audience, "orders-primary", HOUR);
+        assert_eq!(status.code, 404, "{audience}");
+        assert_eq!(status.description.as_deref(), Some(description.as_str()));
+    }
+    for audience in [format!("amqps://{HOST}/new"), format!("amqps://{HOST}/")] {
+        let status = put_for(&mut session, &namespace, &audience, "orders-primary", HOUR);
+        assert_eq!(status.code, 202, "{audience}");
+    }
+    let refused = put_for(
+        &mut session,
+        &namespace,
+        &format!("amqps://{HOST}/missing-topic"),
+        "billing-primary",
+        HOUR,
+    );
+    assert_eq!(refused.code, 401);
 }

@@ -1,6 +1,6 @@
 # Run acceptance suites against Azure
 
-`cargo xtask acceptance-suite <suite> --azure <subscription> --test-tenant <tenant-id>` runs an acceptance suite's client tests against Azure instead of Azure Double. A case that passes shows that Azure gives the answer the suite expects from Azure Double. The expected answers are the same in both runs. The setup and a few waits differ, and in Azure the Event Hubs suite repeats a canceled send up to four times.
+`cargo xtask acceptance-suite <suite> --azure <subscription> --test-tenant <tenant-id>` runs an acceptance suite's client tests against Azure instead of Azure Double. A case that passes shows that Azure gives the answer the suite expects from Azure Double. The expected answers are the same in both runs, and a run against Azure skips a case when Azure's rule is unresolved or when no run recorded Azure's answer. The setup and a few waits differ, and in Azure the Event Hubs suite repeats a canceled send up to four times.
 
 Run it yourself, with your own Azure sign-in. Continuous integration doesn't run it and holds no Azure credential.
 
@@ -142,7 +142,7 @@ For the `event-hubs` suite, the task creates an empty resource group, and an app
 
 For the `managed-identity` suite, the group holds a Linux virtual machine, because only a program inside Azure can reach the endpoint that gives out a managed identity's tokens. The machine has a system-assigned and a user-assigned identity. It has no public IP address, so nothing on the internet can connect to it. The group also holds a key vault, and only the system-assigned identity gets a role on it, `Key Vault Secrets Officer`. The task deletes the vault permanently after it deletes the group. Azure deletes the identities' service principals with the identities.
 
-For the `service-bus` suite, the task creates the same as for the `event-hubs` suite, and the service principal's one role is `Azure Service Bus Data Owner`. The test program creates three Service Bus namespaces in the Standard tier, and queues for the cases that need them.
+For the `service-bus` suite, the task creates the same as for the `event-hubs` suite, and the service principal's one role is `Azure Service Bus Data Owner`. The test program creates three Service Bus namespaces in the Standard tier, and the queues, topics, subscriptions, and rules that the cases need.
 
 For a Graph suite, the task creates objects whose names start with `azure-double-acceptance-` and 16 random hexadecimal digits. The two users are disabled, so nobody can sign in as them. The groups have at most one member each, a user or another group of the run. One application gets the Microsoft Graph permission `Directory.Read.All`, and the other gets no permission. The test program can't change the directory. Microsoft Entra ID keeps a deleted object for a time, so the task deletes each object, and then deletes it permanently. It deletes the applications first.
 

@@ -215,17 +215,17 @@
       "case": {
         "id": "entity-recreate-old-links",
         "kind": "state-transition",
-        "initial_state": "A queue with lockDuration PT30S exists. One AMQP connection has a sender link and a receiver link to the queue. One message has gone through the pair, and the receiver still has credit.",
-        "action": "The test deletes the queue, creates it again at once with the same name, and sends on the old sender link. ServiceBusClient then sends one message to the new queue, and receives until the queue is empty.",
-        "expected_result": "The send on the old link fails with amqp:not-found. The old receiver link gets no message. The new queue has only the message that ServiceBusClient sent. Both old links end with amqp:not-found. This is Azure Double's own choice, and the case checks only Azure Double. Azure's rule is unresolved: in one run on 2026-12-27, which PR 1002 records, the old links of a queue that was created again at once served the new queue.",
+        "initial_state": "A Standard namespace with a queue, and a topic with a subscription. One AMQP connection has a sender link and a receiver link to the queue, a sender link to the topic, and a receiver link to the subscription. One message has gone through each pair, and the receivers still have credit.",
+        "action": "The test deletes the queue, creates it again at once with the same name, and sends on the old sender link. It does the same with the topic and its subscription. ServiceBusClient then sends one message to the new queue and one to the new topic.",
+        "expected_result": "Each send on an old link fails with amqp:not-found. The old receiver links get no message. The new queue and the new subscription each have only the message that ServiceBusClient sent. All four old links end with amqp:not-found. This is Azure Double's own choice, and the case checks only Azure Double. Azure's rule is unresolved: in one run on 2026-12-27, which PR 1002 records, the old links of a queue that was created again at once served the new queue. No run recorded Azure's answer for a topic or a subscription.",
         "source": {
           "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpExceptionHelper.cs#L100-L127",
           "license": "MIT",
           "version": "Azure.Messaging.ServiceBus 7.21.0"
         },
         "comparison_rules": "Compare the outcomes, error conditions, and message lists of Azure Double exactly. Error descriptions aren't compared. The source shows only how the client names amqp:not-found, not when Azure ends the links, so a pass isn't evidence of Azure's behavior.",
-        "api_version": "omitted",
-        "conditions": "One connection of Microsoft.Azure.Amqp, the AMQP library of Azure.Messaging.ServiceBus, with a new session for each link; the receiver link is in peek-lock mode with a credit of 10.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ArmClientOptions; one connection of Microsoft.Azure.Amqp, the AMQP library of Azure.Messaging.ServiceBus, with a new session for each link; the receiver links are in peek-lock mode with a credit of 10. A run against Azure skips this case.",
         "client": {
           "name": "Microsoft.Azure.Amqp",
           "version": "2.7.0"
@@ -292,6 +292,28 @@
         "client": {
           "name": "Azure.Messaging.ServiceBus",
           "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "abandon-with-a-lost-lock",
+        "kind": "state-transition",
+        "initial_state": "A queue with lockDuration PT10S and maxDeliveryCount 10 holds the message lost. A peek-lock receiver of ServiceBusClient received it, waited until its lock expired, and received it again, so its first lock token is lost. The receiver then received the message held, which has a delivery count of 1.",
+        "action": "On a connection of the AMQP library, the test sends com.microsoft:update-disposition to the queue's $management node, with the disposition status abandoned and two lock tokens: the one of held, and the first one of lost. The receiver then receives and completes the next message.",
+        "expected_result": "The response has the status code 200. The next message is held, with another lock token and a delivery count that is still 1, so the abandon unlocked it and counted no delivery. Its complete succeeds. The source gives only the request and the status code of a success. In runs against Azure on 2026-12-27, which PR 985 records, Azure answered such an abandon with 200, unlocked the held message, and counted no delivery, 9 of 9 times.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#update-disposition-status",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-28",
+          "content": "An update-disposition request carries a disposition-status and lock-tokens, an array of the lock tokens to update. A status code of 200 means success, and any other status code means the request failed."
+        },
+        "comparison_rules": "Compare the status code, MessageId, and DeliveryCount exactly. LockToken compares only as differing from the first one.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0; one connection of Microsoft.Azure.Amqp, the AMQP library of Azure.Messaging.ServiceBus, signed in for the namespace.",
+        "client": {
+          "name": "Microsoft.Azure.Amqp",
+          "version": "2.7.0"
         }
       }
     },
@@ -1098,6 +1120,823 @@
         "comparison_rules": "Compare that the cancel raises no exception. What happens to the message isn't compared.",
         "api_version": "omitted",
         "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "namespace-lifecycle",
+        "kind": "state-transition",
+        "initial_state": "A resource group, created through the arm double, exists in the test's subscription. ArmClient is built over a ClientSecretCredential from Azure.Identity 1.21.0 (DisableInstanceDiscovery set) whose token for https://management.azure.com/.default the registered entra double issues. The run has no Azure subscription and no outbound network.",
+        "action": "With Azure.ResourceManager.ServiceBus 1.2.0 the test creates a Standard namespace in the resource group with CreateOrUpdateAsync(WaitUntil.Completed), reads it back with GetAsync, lists the resource group's namespaces with GetServiceBusNamespaces(), deletes it with DeleteAsync(WaitUntil.Completed), and reads it again.",
+        "expected_result": "The PUT answers 201 with Azure-AsyncOperation and Location headers under /subscriptions/{subscriptionId}/providers/Microsoft.ServiceBus/locations/{location}/namespaceOperationResults/{id}; the client polls to succeeded and returns the namespace with its name and sku Standard. GET answers 200. The list answers 200, contains the namespace, and has no nextLink. DELETE answers 202 with Azure-AsyncOperation and Location headers; the client polls to completion. The later GET fails with RequestFailedException status 404 and error code NamespaceNotFound.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json#L296-L507",
+          "license": "MIT",
+          "version": "2026-01-01 (package-2026-01)"
+        },
+        "comparison_rules": "Compare status codes, the presence of the Azure-AsyncOperation and Location headers, the namespace name, sku name, and the 404 error code exactly. Operation IDs in the polling URLs, the namespace id, createdAt, updatedAt, serviceBusEndpoint, and the error message text are generated or host-specific and aren't compared beyond being present. The bearer token isn't compared or recorded.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ArmClientOptions for Microsoft.ServiceBus resources (api-version 2026-01-01); the resource group is set up before the case through the arm double; WaitUntil.Completed.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "namespace-connection-string",
+        "kind": "positive",
+        "initial_state": "A Standard namespace created through Namespaces_CreateOrUpdate on the native double exists. ArmClient uses the token the entra double issues.",
+        "action": "With Azure.ResourceManager.ServiceBus 1.2.0 the test gets the namespace authorization rule RootManageSharedAccessKey and calls GetKeysAsync on it (POST .../AuthorizationRules/RootManageSharedAccessKey/listKeys).",
+        "expected_result": "GET answers 200 with name RootManageSharedAccessKey. listKeys answers 200 with keyName RootManageSharedAccessKey and non-empty primaryKey, secondaryKey, primaryConnectionString, and secondaryConnectionString. primaryConnectionString holds Endpoint, SharedAccessKeyName=RootManageSharedAccessKey, and SharedAccessKey equal to primaryKey.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json#L750-L790",
+          "license": "MIT",
+          "version": "2026-01-01 (package-2026-01)"
+        },
+        "comparison_rules": "Compare status codes, the rule name, keyName, and the connection-string key names exactly. The key values and the Endpoint host are generated by the double and are never compared, recorded, or written to a file; compare only that they are non-empty and that SharedAccessKey equals primaryKey.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ArmClientOptions for Microsoft.ServiceBus resources; the keys are created by the double and read through the API, never from configuration.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "queue-resource-regression",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace on the native double has no queue.",
+        "action": "With Azure.ResourceManager.ServiceBus 1.2.0 the test creates a queue with lockDuration PT30S, reads it back, lists the namespace's queues, deletes it, and lists the queues again, as the existing queue suite does, so Everything it does today keeps working.",
+        "expected_result": "PUT answers 200 with properties.lockDuration PT30S. GET answers 200 with the same lockDuration. The list answers 200 and contains the queue. DELETE succeeds, and the later list doesn't contain the queue.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json#L2600-L2830",
+          "license": "MIT",
+          "version": "2026-01-01 (package-2026-01)"
+        },
+        "comparison_rules": "Compare status codes, the queue name, and lockDuration exactly. id, createdAt, updatedAt, and accessedAt are generated and compared only for presence. DELETE may answer 200 or 204 as the specification allows.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ArmClientOptions for Microsoft.ServiceBus resources.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "queue-messaging-regression",
+        "kind": "state-transition",
+        "initial_state": "A queue created through Queues_CreateOrUpdate on the native double is empty. The test holds the connection string Namespaces_ListKeys returned. The run has no Azure subscription and no outbound network.",
+        "action": "Tests use that native double; the Azure Service Bus emulator and its SQL Server container are not part of the run, and no step starts them. With the released .NET client Azure.Messaging.ServiceBus 7.21.0 the application opens ServiceBusClient with the connection string (SASL MSSBCBS, open, begin, CBS put-token, attach), sends message-1 with body \"hello\" to the queue, receives it in peek-lock mode with maxWaitTime 10 seconds, completes it, receives again with maxWaitTime 2 seconds, and disposes the receiver, sender, and client (detach, end, close). Everything it does today keeps working.",
+        "expected_result": "SendMessageAsync succeeds; ReceiveMessageAsync returns message-1 with body \"hello\" and DeliveryCount 1; CompleteMessageAsync succeeds; the second receive returns null; disposal raises no exception.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs#L646-L715",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare MessageId, body, DeliveryCount, the null second receive, and the absence of exceptions exactly. SequenceNumber, LockToken, EnqueuedTime, and LockedUntil are generated: SequenceNumber is a non-negative integer and LockToken a non-empty GUID. The SAS token and key aren't compared or recorded.",
+        "api_version": "omitted",
+        "conditions": "Default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0; AMQP over TCP, TLS on 5671 or, with UseDevelopmentEmulator=true, plain AMQP on the listener's port.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "topic-resource",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace in a resource group the arm double serves; the namespace has no topic.",
+        "action": "With Azure.ResourceManager.ServiceBus 1.2.0 the test creates a topic without settings twice, reads each of them back, lists them, updates the topic's time to live, size, batching, and ordering, creates subscriptions and reads subscriptionCount, gets a missing topic, deletes them, and deletes a missing topic, comparing the status codes and defaults Azure gives. No request of a test leaves the machine.",
+        "expected_result": "Creating a topic without settings answers 200, also the second time, and the properties are: maxMessageSizeInKilobytes 256, defaultMessageTimeToLive P10675199DT2H48M5.4775807S, maxSizeInMegabytes 1024, requiresDuplicateDetection false, duplicateDetectionHistoryTimeWindow PT10M, enableBatchedOperations true, sizeInBytes 0, status Active, supportOrdering true, autoDeleteOnIdle P10675199DT2H48M5.4775807S, enablePartitioning false, enableExpress false, createdAt, updatedAt, accessedAt 0001-01-01T00:00:00, subscriptionCount 0, and countDetails with five counts of 0. The body has id, name, type Microsoft.ServiceBus/namespaces/topics, and location, and no eTag. An update changes the time to live, the size, batching, and ordering. GET of a missing topic answers 404 with the code EntityNotFound and the message 'Topic does not exist'. The list is ordered by name. DELETE answers 200, and 204 for a missing topic. subscriptionCount counts the topic's subscriptions.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json#L3340-L3519",
+          "license": "MIT",
+          "version": "2026-01-01 (package-2026-01)"
+        },
+        "comparison_rules": "Compare status codes, property values, type, error code, and error message exactly. createdAt and updatedAt are generated: compare only that they are UTC date-times and updatedAt is not before createdAt. id is compared by its path segments with the double's subscription, resource group, and namespace names; location equals the namespace's location. Topic names are generated per run.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ArmClientOptions for Microsoft.ServiceBus resources.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "topic-refused-settings",
+        "kind": "negative",
+        "initial_state": "A Standard namespace with a topic created without settings.",
+        "action": "With Azure.ResourceManager.ServiceBus 1.2.0 the test sends each refused topic setting: turning on duplicate detection on an existing topic, autoDeleteOnIdle 1 minute, maxSizeInMegabytes 1500, a maxMessageSizeInKilobytes, status ReceiveDisabled, the name 'bad name!', a GET of a missing topic, and a subscription PUT in a deleted topic, and compares the status codes.",
+        "expected_result": "Creating a topic, by setting: [update topic to duplicate detection] -> refused with 400 MessagingGatewayBadRequest: SubCode=40000. The value for the requires duplicate detection property of an existing Topic cannot be changed.. [auto delete 1 minute] -> refused with 400 MessagingGatewayBadRequest: SubCode=40000. The value supplied must be between 00:05:00 and 10675199.02:48:05.4775807. Parameter name: AutoDeleteOnIdle Actual value was 00:01:00. ExceptionDescription: The value supplied must be between 00:05:00 and 10675199.02:48:05.4775807. Parameter name: AutoDeleteOnIdle Actual value was 00:01:00. [max size 1500] -> refused with 400 MessagingGatewayBadRequest: SubCode=40000. The specified value 1500 is invalid. The property MaxSizeInMegabytes, must be one of the following values: 1024;2048;3072;4096;5120.. [max message size] -> refused with 400 MessagingGatewayBadRequest: SubCode=40000. Bad Request.. [status ReceiveDisabled] -> refused with 400 MessagingGatewayBadRequest: SubCode=40000. Entity 'Status' cannot be set to 'ReceiveDisabled' for '<name>:Topic:topic-1d39bbbc'. ExceptionDescription: Entity 'Status' cannot be set to 'ReceiveDisabled' for '<name>:Topic:topic-1d39bbbc'.. [bad name] -> refused with 400 InvalidEntityName: EntityName 'bad name!' is Invalid.. [get missing topic] -> refused with 404 EntityNotFound: Topic does not exist. [create subscription in a deleted topic] -> refused with 404 MessagingGatewayNotFoundStatusCode: The incoming request is not recognized as a namespace policy put request..",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json#L6906-L6999",
+          "license": "MIT",
+          "version": "2026-01-01 (package-2026-01)"
+        },
+        "comparison_rules": "Compare each status code and error code exactly. Compare error messages exactly after replacing <name> with the double's namespace name and topic-1d39bbbc with the topic name the double's run generated; a trailing tracking ID or timestamp Azure appends to a message isn't compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ArmClientOptions for Microsoft.ServiceBus resources.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "subscription-resource",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace with a topic that has no subscription.",
+        "action": "With Azure.ResourceManager.ServiceBus 1.2.0 the test creates subscriptions without settings, updates one, reads one with another case of its name, lists the subscriptions, lists the new subscription's rules, gets a missing subscription, deletes them, deletes a missing subscription, creates one with a 50-character name, and lists the subscriptions of a missing topic.",
+        "expected_result": "Creating a subscription without settings answers 200, and the properties are: isClientAffine false, lockDuration PT1M, requiresSession false, defaultMessageTimeToLive P10675199DT2H48M5.4775807S, deadLetteringOnMessageExpiration false, deadLetteringOnFilterEvaluationExceptions true, messageCount 0, maxDeliveryCount 10, status Active, enableBatchedOperations true, createdAt, updatedAt, accessedAt, countDetails with five counts of 0, and autoDeleteOnIdle P10675199DT2H48M5.4775807S. An update replaces every setting, so one that it leaves out gets its default again. A GET with another case of the name finds it, and answers with the name as the request spelled it. The list keeps the name's own case and is ordered by name without regard to case. A new subscription has one rule, $Default. GET of a missing subscription answers 404 with the code SubscriptionNotFound and the message 'Subscription does not exist'. DELETE answers 200, and 204 for a missing subscription. A name can have 50 characters. Listing the subscriptions of a missing topic answers 200 with an empty list.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json#L4019-L4225",
+          "license": "MIT",
+          "version": "2026-01-01 (package-2026-01)"
+        },
+        "comparison_rules": "Compare status codes, property values, names, list order, rule names, error code, and error message exactly. createdAt, updatedAt, and accessedAt are generated: compare only that they are UTC date-times. Subscription and topic names are generated per run.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ArmClientOptions for Microsoft.ServiceBus resources.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "subscription-refused-settings",
+        "kind": "negative",
+        "initial_state": "A Standard namespace with a topic and a subscription created without settings.",
+        "action": "With Azure.ResourceManager.ServiceBus 1.2.0 the test sends each refused subscription setting: changing requiresSession, lockDuration 6 minutes, maxDeliveryCount 0, a 51-character name, the name 'bad name!', isClientAffine true, a GET of a missing subscription, and a rule PUT in a deleted subscription, and compares the status codes.",
+        "expected_result": "Creating or updating a subscription, by setting: [subscription change session] -> refused with 400 MessagingGatewayBadRequest: BR0012The value for the RequiresSession property of an existing Subscription cannot be changed.. [lock 6 minutes] -> refused with 400 MessagingGatewayBadRequest: The supplied lock time exceeds the allowed maximum of '5' minutes.. [max delivery 0] -> refused with 400 InvalidResourceDefinitionBadRequest: Error mapping types. Mapping types: SubscriptionArmDescription -> SubscriptionDescription Microsoft.AzureMessaging.ResourceProvider.Gateway.ArmEntities.ServiceBus.V202401.SubscriptionArmDescription -> Microsoft.ServiceBus.Messaging.SubscriptionDescription Type Map configurati. [name of 51] -> refused with 400 MessagingGatewayBadRequest: Value cannot be null. Parameter name: entityInfo.. [bad name] -> refused with 400 MessagingGatewayBadRequest: 'sb://<name>.servicebus.windows.net/topic-a0af05c9/subscriptions/bad%20name!?api-version=2024-05' contains character(s) that is not allowed by Service Bus. Entity segments can contain only letters, numbers, periods (.), hyphens (-), and underscores (_).. [client affine] -> refused with 400 MessagingGatewayBadRequest: Client-Affine subscriptions are not supported in the current tier. Parameter name: IsClientAffine.. [get missing subscription] -> refused with 404 SubscriptionNotFound: Subscription does not exist. [create rule in a deleted subscription] -> refused with 404 MessagingGatewayNotFoundStatusCode: The messaging entity '<name>:Topic:topic-a0af05c9|Plain|r' could not be found..",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json#L6764-L6863",
+          "license": "MIT",
+          "version": "2026-01-01 (package-2026-01)"
+        },
+        "comparison_rules": "Compare each status code and error code exactly. Compare error messages exactly after replacing <name> with the double's namespace name, topic-a0af05c9 with the topic name the double's run generated, and the host in the bad-name message with the double's namespace host; a trailing tracking ID or timestamp isn't compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ArmClientOptions for Microsoft.ServiceBus resources.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "subscription-update-in-use-refused",
+        "kind": "negative",
+        "initial_state": "A Standard namespace with a topic and a subscription created with lockDuration PT5M and maxDeliveryCount 10.",
+        "action": "A receiver of the subscription waits one second for a message, and gets none. While it is open, the test updates the subscription to maxDeliveryCount 9, reads it, and updates it with the settings it already has. It closes the receiver, sends a message to the topic on the same connection, and updates the subscription to maxDeliveryCount 9. It then receives the message with a new receiver in peek-lock mode, closes that receiver without settling the message, and sends another message on the same connection. While the lock is held, it updates the subscription to maxDeliveryCount 8, reads it, and updates it with the settings it already has.",
+        "expected_result": "The update that changes a setting while a receiver is open, and the one that changes a setting while a message is locked, each get 501 NotImplemented with the message: Azure Double doesn't implement Subscriptions_CreateOrUpdate with a changed setting while a receiver is open or a message is locked. Each read after them answers the maxDeliveryCount from before. Each update with the same settings succeeds, and so does the changed update after the first receiver closed. Each send after a receiver closes shows that the service handled the close. The 501 is Azure Double's own answer. The source defines the update, and doesn't say what it does to open receivers and held locks. No run against Azure recorded it.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json#L4085-L4159",
+          "license": "MIT",
+          "version": "2026-01-01 (package-2026-01)"
+        },
+        "comparison_rules": "Compare the status codes, the error codes, the error messages, and maxDeliveryCount of Azure Double exactly. A pass isn't evidence of Azure's behavior.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ArmClientOptions for Microsoft.ServiceBus resources; Azure.Messaging.ServiceBus 7.21.0 for the sender and the receivers. A run against Azure skips this case.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "rule-resource",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace with a topic and a new subscription created through Resource Manager.",
+        "action": "With Azure.ResourceManager.ServiceBus 1.2.0 the test gets the $Default rule, creates a SQL rule, a SQL rule without filterType, an empty rule, a correlation rule, an empty correlation rule, a rule with both filters, replaces a SQL rule by a correlation rule, creates a rule with a 51-character name, lists the rules, and creates $Default again, comparing the status codes and the rule bodies.",
+        "expected_result": "By operation on a new subscription, through Resource Manager: get $Default => 200 | create sql rule => 200 | sql rule without type => ok | empty rule => ok | correlation rule => ok | empty correlation rule => THREW RequestFailedException 400 MessagingGatewayBadRequest: At least one system or user property must be set for a correlation filter. | both filters => ok | replace sql by correlation => ok | rule name of 51 => THREW RequestFailedException 400 MessagingGatewayBadRequest: The entity name 'Rule' cannot exceed '50' characters. Parameter name: entityName. | list rules => both,correlation,empty,notype,sql | create $Default again => 200. The body of a rule has id, name, type Microsoft.ServiceBus/namespaces/topics/subscriptions/rules, location, and properties with action ({} without one, or sqlExpression and compatibilityLevel 20), filterType SqlFilter or CorrelationFilter, and sqlFilter (sqlExpression, compatibilityLevel 20) or correlationFilter (correlationId, messageId, to, replyTo, label, sessionId, replyToSessionId, contentType, properties). GET adds an empty parameters object to sqlFilter. A rule without a filter gets the SQL filter 1=1. A rule with both filters and no type keeps the SQL one.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json#L4315-L4545",
+          "license": "MIT",
+          "version": "2026-01-01 (package-2026-01)"
+        },
+        "comparison_rules": "Compare status codes, exception types, error codes, messages, list order, and rule body fields exactly. id is compared by its path segments with the double's names; location equals the namespace's location.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ArmClientOptions for Microsoft.ServiceBus resources.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "default-rule",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace with a topic and a new subscription created through Resource Manager.",
+        "action": "Through Resource Manager with Azure.ResourceManager.ServiceBus 1.2.0, the test lists the rules of the new subscription, whose $Default rule selects every message (1=1), then adds r1, creates $Default again, adds r2, replaces $Default, adds r1 on a replaced $Default, tries a refused rule, deletes the last rule, and updates the subscription without rules, listing the rules after each step.",
+        "expected_result": "Through Resource Manager: new: $Default=1=1 | after r1: r1=a = 1 | after $Default is created again: r1=a = 1 | after r2: r1=a = 1,r2=a = 2 | after $Default is replaced: | after r1 on a replaced $Default: r1=a = 1 | refused rule => THREW RequestFailedException 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= , Additional details= syntax error, unexpected EOF] | after a refused rule: $Default=1=1 | after the last rule is deleted: | after an update of the subscription without rules:.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/topic-filters",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "Each newly created subscription has an initial default subscription rule with the true filter, so the subscription receives every message until rules change."
+        },
+        "comparison_rules": "Compare the rule names and SQL expressions listed after each step, their order, and the refusal's exception type, status, error code, and message exactly.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ArmClientOptions for Microsoft.ServiceBus resources.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "names-and-recreate",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace with a queue and a topic that has a subscription s holding a message old; the test holds the connection string Namespaces_ListKeys returned.",
+        "action": "With Azure.ResourceManager.ServiceBus 1.2.0 the test creates a queue with the topic's name and a topic with the queue's name, because A topic and a queue of one namespace can't share a name, and gets the topic with its name in another case. With Azure.Messaging.ServiceBus 7.21.0 it receives old from s, keeps a receiver and a sender open, deletes the subscription and then the topic through Resource Manager, and uses them. It does the same with an open receiver and an open sender of the queue. It recreates the subscription and the topic and reads their messages and subscriptions, checking that Deleting a topic deletes its subscriptions and deleting a subscription deletes its rules and messages.",
+        "expected_result": "By operation: queue with a topic's name => THREW RequestFailedException 400 MessagingGatewayBadRequest: SubCode=40000. Bad Request. | topic with a queue's name => THREW RequestFailedException 400 MessagingGatewayBadRequest: SubCode=40000. Bad Request. | topic name in another case => TOPIC-7CA08934 | before => old | receive on open receiver after the subscription's delete => THREW ServiceBusException MessagingEntityNotFound: The messaging entity '<name>:Topic:topic-7ca08934|s' could not be found. | recreated subscription => | send on open sender after the topic's delete => THREW ServiceBusException MessagingEntityNotFound: Put token failed. status-code: 404, status-description: The messaging entity 'sb://<name>.servicebus.windows.net/topic-7ca08934' could not be found. | receive on open receiver after the queue's delete => THREW ServiceBusException MessagingEntityNotFound: Put token failed. status-code: 404, status-description: The messaging entity 'sb://<name>.servicebus.windows.net/queue-4b192c8d' could not be found. | send on open sender after the queue's delete => the same exception and message | subscriptions of the recreated topic => 0 | messages of the recreated topic =>. So a recreated topic or subscription has no message, subscription, or rule of the old one.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-queues-topics-subscriptions",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "Queues and topics are messaging entities of a namespace; a topic's subscriptions are virtual queues that receive copies of the messages sent to the topic."
+        },
+        "comparison_rules": "Compare exception types, status codes, failure reasons, error codes, and message lists exactly. Replace <name> with the double's namespace name, the namespace host with the double's host, and topic-7ca08934 (TOPIC-7CA08934 in another case) and queue-4b192c8d with the topic and queue names the double's run generated; a trailing tracking ID or timestamp in an AMQP error description isn't compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ArmClientOptions and ServiceBusClientOptions; receivers in PeekLock with PrefetchCount 0.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "namespace-recreate",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace, created through Namespaces_CreateOrUpdate, with the queues kept and other. One ServiceBusClient with an AzureNamedKeyCredential has sent a message to kept with the namespace's first key.",
+        "action": "The test deletes the namespace and creates it again with the same name and queues, so it has new keys. With the open client it opens a new link to each queue, first with the first key and then with the second key. The client puts a token on $cbs for each new link.",
+        "expected_result": "With the first key, a send to each queue fails with UnauthorizedAccessException. After AzureNamedKeyCredential.Update, the client sends to both queues. Each queue has only the message sent with the second key.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-protocol-guide",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "The tokens are scoped to the current client and anchored on the current connection, meaning the server drops any retained tokens when the connection drops."
+        },
+        "comparison_rules": "Compare exception types and the message lists exactly. Error descriptions aren't compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ArmClientOptions; ServiceBusClientOptions with MaxRetries 0; the tokens are shared access signatures of RootManageSharedAccessKey that are valid for an hour.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "namespace-recreate-old-signature",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace, created through Namespaces_CreateOrUpdate, with the queues kept and other. One AMQP connection has put a shared access signature for the whole namespace, made with its first key, on $cbs, and has sent a message to kept.",
+        "action": "The test deletes the namespace and creates it again with the same name and queues, so it has new keys. On the same connection it opens a new link to each queue without a new signature. It then puts a signature made with the second key on $cbs and opens a new link to each queue again.",
+        "expected_result": "Each link that relies on the first signature is refused with amqp:unauthorized-access. After the second signature, a send to each queue is accepted. Each queue has only the message sent after the second signature. This is Azure Double's own choice, and the case checks only Azure Double. Azure's rule is unresolved. The source says that a changed key makes its signatures invalid, and that ongoing connections keep working until they expire. In one run on 2026-12-27, which PR 1002 records, Azure let a new link rely on the first signature. Azure Double refuses it, because the namespace that the signature covered no longer exists.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-sas",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-28",
+          "content": "If you regenerate or change a key in the policy, all previously issued tokens based on that key become instantly invalid. However, ongoing connections that are based on such tokens continue to work until the tokens expire."
+        },
+        "comparison_rules": "Compare the outcomes, error conditions, and message lists of Azure Double exactly. Error descriptions aren't compared. The source doesn't cover a namespace that was deleted, so a pass isn't evidence of Azure's behavior.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ArmClientOptions; one connection of Microsoft.Azure.Amqp, the AMQP library of Azure.Messaging.ServiceBus, with a new session for each link; the signatures are of RootManageSharedAccessKey and valid for an hour. A run against Azure skips this case.",
+        "client": {
+          "name": "Microsoft.Azure.Amqp",
+          "version": "2.7.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "basic-tier",
+        "kind": "negative",
+        "initial_state": "A Basic namespace created through Namespaces_CreateOrUpdate on the native double.",
+        "action": "With Azure.ResourceManager.ServiceBus 1.2.0 the test creates a topic in the Basic namespace, lists its topics, and gets a topic, because Creating a topic in a Basic namespace is refused as in Azure.",
+        "expected_result": "In a Basic namespace: topic in Basic => THREW RequestFailedException 400 MessagingGatewayBadRequest: SubCode=40000. Cannot operate on type Topic because the namespace '<name>basic' is using 'Basic' tier. ExceptionDescription: Cannot operate on type Topic because the namespace '<name>basic' is using 'Basic' tier. | list topics in Basic => 0 | get topic in Basic => THREW RequestFailedException 404 EntityNotFound: Topic does not exist.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-quickstart-topics-subscriptions-portal",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "The Basic tier doesn't support topics and subscriptions; use the Standard or Premium tier."
+        },
+        "comparison_rules": "Compare exception types, status codes, error codes, the list count, and messages exactly after replacing '<name>basic' with the Basic namespace name the double's run generated.",
+        "api_version": "2026-01-01",
+        "conditions": "Basic namespace; default ArmClientOptions for Microsoft.ServiceBus resources.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "fan-out",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace with a topic that has no subscription; the test holds the connection string Namespaces_ListKeys returned. The run has no Azure subscription and no outbound network.",
+        "action": "Tests use that native double: the Azure Service Bus emulator and its SQL Server container are not part of the run, and no step starts them. The application publishes messages to an Azure Service Bus topic with the released .NET client Azure.Messaging.ServiceBus 7.21.0, with no Azure subscription and no outbound network, and each of its subscriptions receives the messages that its rules select ($Default). It sends one message to the topic first, so A message sent to a topic without a subscription is accepted. It then creates three subscriptions a, b, and c through Resource Manager, to check that a subscription created later doesn't receive it, sends one, two, and three, and checks that Each subscription receives its own copy: a completes its first message, b abandons its own, a completes with another subscription's receiver, and every subscription is drained, so completing the copy in one subscription leaves the copies in the others.",
+        "expected_result": "A message sent to a topic without a subscription is accepted, and subscriptions created later don't get it, but it takes the topic's enqueued sequence number 1. Subscriptions a, b, and c then each get their own copy of the messages one, two, and three. a got [one seq=1 enq=2 n=1 subject=s type=t props=k:Int32=1] | b got [one seq=1 enq=2 n=1 subject=s type=t props=k:Int32=1] | complete with another subscription's receiver => THREW ServiceBusException MessageLockLost: The lock supplied is invalid. Either the lock expired, or the message has already been removed from the queue. | left in a: [two seq=2 enq=3 n=1] [three seq=3 enq=4 n=1] | left in b: [one seq=1 enq=2 n=2 subject=s type=t props=k:Int32=1] [two seq=2 enq=3 n=1] [three seq=3 enq=4 n=1] | left in c: [one seq=1 enq=2 n=1 subject=s type=t props=k:Int32=1] [two seq=2 enq=3 n=1] [three seq=3 enq=4 n=1]. Before the drain, a completed its first message, and b abandoned its own. In these lines, seq is SequenceNumber, enq is EnqueuedSequenceNumber, n is DeliveryCount, dlq is the dead-letter reason, description, and source, and props are the application properties.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-queues-topics-subscriptions#topics-and-subscriptions",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "Each published message is made available to each subscription registered with the topic; a subscription resembles a virtual queue that receives copies of the messages sent to the topic."
+        },
+        "comparison_rules": "Compare MessageId bodies, SequenceNumber, EnqueuedSequenceNumber, DeliveryCount, Subject, ContentType, application properties with their types, the order of messages, and the exception type, failure reason, and message exactly. LockToken, EnqueuedTime, and LockedUntil are generated and not compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0; subscriptions a, b, and c created through Resource Manager with default settings after the first send.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "subscription-messages",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace with a topic and a subscription work created through Resource Manager with maxDeliveryCount 2; the test holds the connection string Namespaces_ListKeys returned.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 the test opens ServiceBusClient (SASL MSSBCBS, open, begin, CBS put-token), sends m1 to m4 to the topic, and receives from work in peek-lock mode: m1 is dead-lettered with reason why and description because (dead-lettering), m2 is deferred and received again with ReceiveDeferredMessageAsync (deferral), m3's lock is renewed so locks renewed, and m4 is abandoned until it reaches the maximum delivery count; then it reads the dead letters of work from work/$DeadLetterQueue.",
+        "expected_result": "On a subscription with a maximum delivery count of 2: dead-letter => [m1 seq=1 enq=1 n=1] | defer => [m2 seq=2 enq=2 n=2 state=Deferred] | renew => [m3 seq=3 enq=3 n=1] | max delivery => [m4 seq=4 enq=4 n=1] [m4 seq=4 enq=4 n=2] | dead letters of work => [m1 seq=1 enq=1 n=1 dlq=why/because/ props=DeadLetterReason:String=why,DeadLetterErrorDescription:String=because] [m4 seq=4 enq=4 n=3 dlq=MaxDeliveryCountExceeded/Message could not be consumed after 2 delivery attempts./ props=extra:Int32=1,DeadLetterReason:String=MaxDeliveryCountExceeded,DeadLetterErrorDescription:String=Message could not be consumed after 2 delivery attempts.]. So a message that is abandoned twice moves to the subscription's dead-letter queue with DeliveryCount 3. In these lines, seq is SequenceNumber, enq is EnqueuedSequenceNumber, n is DeliveryCount, dlq is the dead-letter reason, description, and source, and props are the application properties.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs#L965-L980",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare MessageId, SequenceNumber, EnqueuedSequenceNumber, DeliveryCount, State, dead-letter reason, description, and source, and application properties with their types exactly. LockToken, EnqueuedTime, LockedUntil, and the renewed lock's new expiry are generated: the renewed LockedUntil is later than the one before renewal.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0; the subscription is created before the case with maxDeliveryCount 2.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "expiry",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace with a topic and subscriptions created through Resource Manager: expire and expire-drop with a default time to live of 5 seconds, expire and own with dead-lettering on message expiration, and failing whose only rule is the filter 1 / 0 = 1 and which doesn't dead-letter on filter evaluation exceptions.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 the test sends plain and short (time to live 3 seconds) to the topic, peeks at once (peeking; both messages are peeked), waits 8 seconds for expiry, then reads each subscription's active queue and then each dead-letter queue, to check that an expired message moves to the dead-letter queue of that subscription only, where dead-lettering on message expiration is on.",
+        "expected_result": "Two messages: plain, and short with a time to live of 3 seconds. The subscriptions expire and expire-drop have a default time to live of 5 seconds, expire and own dead-letter on expiration, and failing has the only filter 1 / 0 = 1 and doesn't dead-letter on filter evaluation exceptions. After 8 seconds, each active queue was read first, and then each dead-letter queue: peek at once: [plain seq=1 enq=1 n=0] [short seq=2 enq=2 n=0 ttl=00:00:03] | active of expire => | active of expire-drop => | active of own => [plain seq=1 enq=1 n=1] | active of failing => | dead letters of expire => [plain seq=1 enq=1 n=1 ttl=00:00:05 dlq=TTLExpiredException/The message expired and was dead lettered./ props=DeadLetterReason:String=TTLExpiredException,DeadLetterErrorDescription:String=The message expired and was dead lettered.] [short seq=2 enq=2 n=1 ttl=00:00:03 dlq=TTLExpiredException/The message expired and was dead lettered./ props=DeadLetterReason:String=TTLExpiredException,DeadLetterErrorDescription:String=The message expired and was dead lettered.] | dead letters of expire-drop => | dead letters of own => [short seq=2 enq=2 n=1 ttl=00:00:03 dlq=TTLExpiredException/The message expired and was dead lettered./ props=DeadLetterReason:String=TTLExpiredException,DeadLetterErrorDescription:String=The message expired and was dead lettered.] | dead letters of failing =>. In these lines, seq is SequenceNumber, enq is EnqueuedSequenceNumber, n is DeliveryCount, dlq is the dead-letter reason, description, and source, and props are the application properties.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-dead-letter-queues",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "When dead-lettering on message expiration is enabled on a queue or subscription, expiring messages move to its dead-letter queue with the reason TTLExpiredException."
+        },
+        "comparison_rules": "Compare MessageIds, SequenceNumber, EnqueuedSequenceNumber, DeliveryCount, TimeToLive, dead-letter reason and description, application properties, and empty queues exactly. Expiry is checked after the 8-second wait; the exact moment a message expires within that wait isn't compared. EnqueuedTime and ExpiresAt are generated.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; subscriptions are created before the case with the settings in the initial state; the wait is 8 seconds of wall-clock time.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "subscription-receive-and-delete",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace with a topic and one subscription s created through Resource Manager with default settings; both are empty.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 the test sends rad-1 to the topic, receives from s with a receiver in receive-and-delete mode (ReceiveMode ReceiveAndDelete), then receives again from s with a peek-lock receiver and maxWaitTime 2 seconds, and peeks s.",
+        "expected_result": "The receive-and-delete receiver returns rad-1. The later peek-lock receive returns null, and the peek returns no message, because the receive removed the message from the subscription.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpConnectionScope.cs#L700-L730",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare the MessageId, the null receive, and the empty peek exactly. SequenceNumber and EnqueuedTime are generated and not compared.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "subscription-deferred-complete",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace with a topic and one subscription s created through Resource Manager with default settings; both are empty.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 the test sends d-1 to the topic, receives it from s in peek-lock mode, defers it, receives it with ReceiveDeferredMessageAsync by its sequence number, completes the message it received by sequence number (update-disposition on s/$management), and peeks s.",
+        "expected_result": "DeferMessageAsync succeeds. ReceiveDeferredMessageAsync returns d-1 with State Deferred. CompleteMessageAsync succeeds, so the message is completed. The peek returns no message.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpReceiver.cs#L1024-L1075",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare the MessageId, State, the absence of exceptions, and the empty peek exactly. SequenceNumber and LockToken are generated; the sequence number passed to ReceiveDeferredMessageAsync is the one the first receive returned.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "batch-and-size",
+        "kind": "negative",
+        "initial_state": "A Standard namespace with a topic and subscriptions created through Resource Manager with default settings.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 the test sends one batch of messages to the topic with CreateMessageBatchAsync and SendMessagesAsync and checks that each subscription receives all of them; then it sends a message of 307208 bytes, larger than the topic's limit.",
+        "expected_result": "Each subscription gets every message of a batch. CreateMessageBatchAsync reports MaxSizeInBytes 262144. A message of 307208 bytes throws ServiceBusException with Reason MessageSizeExceeded.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpSender.cs#L300-L316",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare the messages each subscription receives by MessageId, MaxSizeInBytes, the exception type, and Reason exactly. The exception message text isn't compared.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "schedule",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace with a topic and subscriptions a and b created through Resource Manager.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 the test schedules a message to a topic for a later time with ScheduleMessageAsync, schedules and cancels another before its time (Canceling it before that time removes it), cancels an unknown sequence number, peeks the subscriptions before the time, creates a subscription late through Resource Manager after scheduling, and after the time checks that each subscription receives it after that time (scheduling).",
+        "expected_result": "ScheduleMessageAsync on a topic returns a sequence number of the topic. CancelScheduledMessageAsync before the time removes the message, and canceling an unknown number throws ServiceBusException with Reason MessageNotFound. Peeking a subscription doesn't show a scheduled message before its time. After it, each subscription gets the message, also a subscription created after scheduling: scheduled in a => [later seq=2 enq=5 n=1 state=Scheduled] | scheduled in b => [later seq=2 enq=5 n=1 state=Scheduled] | scheduled in late => [later seq=1 enq=5 n=1 state=Scheduled]. In these lines, seq is SequenceNumber, enq is EnqueuedSequenceNumber, n is DeliveryCount, dlq is the dead-letter reason, description, and source, and props are the application properties.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#schedule-message",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "Schedules messages; the response carries the sequence numbers of the scheduled messages, which cancel-scheduled-message takes."
+        },
+        "comparison_rules": "Compare MessageId, SequenceNumber, EnqueuedSequenceNumber, DeliveryCount, State, the exception type, and Reason exactly. The sequence number ScheduleMessageAsync returns is compared only as a positive integer. The scheduled time is a few seconds after the send; the moment of delivery within the wait isn't compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; the late subscription is created through Resource Manager with default settings after scheduling and before the scheduled time.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "topic-schedule-cancel",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace with a topic and subscriptions a and b created through Resource Manager with default settings; all are empty.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 a topic sender schedules sched-1 and sched-2 for 5 seconds later with ScheduleMessageAsync (schedule-message on the topic's $management node), cancels sched-2 with CancelScheduledMessageAsync before its time, waits 10 seconds, and receives from a and b with maxWaitTime 5 seconds until a receive returns null.",
+        "expected_result": "Each ScheduleMessageAsync returns a sequence number, the two numbers differ, and CancelScheduledMessageAsync succeeds. a and b each receive sched-1 once and never sched-2.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpSender.cs#L461-L489",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare the MessageIds each subscription receives and the absence of exceptions exactly. Sequence numbers are generated: compare only that they are positive and distinct. The moment of delivery within the wait isn't compared.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; ReceiveMode PeekLock; PrefetchCount 0.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "topic-duplicate-detection",
+        "kind": "positive",
+        "initial_state": "A Standard namespace with a topic created through Resource Manager with requiresDuplicateDetection true and the default duplicateDetectionHistoryTimeWindow PT10M, and subscriptions created with default settings.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 the test sends two messages with the same message ID same to the topic, inside the history window of duplicate detection, and receives from each subscription, to check that the second is accepted and dropped for all subscriptions.",
+        "expected_result": "On a topic with duplicate detection, two sends with the message ID same both succeed, and each subscription gets one message, with sequence number 1.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/duplicate-detection",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-25",
+          "content": "With duplicate detection on, a message whose MessageId was already sent within the detection history time window is accepted and dropped."
+        },
+        "comparison_rules": "Compare that both sends succeed, the number of messages each subscription receives, their MessageId, and SequenceNumber exactly.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; both sends within the history window.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "correlation-filter",
+        "kind": "positive",
+        "initial_state": "A Standard namespace with a topic; the test holds the connection string Namespaces_ListKeys returned.",
+        "action": "The test creates, through Resource Manager, one subscription per correlation filter, each with that filter as its only rule, and with Azure.Messaging.ServiceBus 7.21.0 sends full (with every system property and the application properties), bare, and empty (with an empty to and subject) to the topic, then receives from each subscription, to check that each subscription receives only the messages whose values all equal the filter's. It also creates a correlation filter without a value.",
+        "expected_result": "The topic gets one message with MessageId full, CorrelationId c1, To to1, ReplyTo reply1, Subject red, SessionId session1, ReplyToSessionId rs1, ContentType text/plain, and the application properties text='a', int=int 5, long=long 5, double=2.5, bool=true, and date=a DateTime; one message bare without any; and one message empty whose to and subject are empty. A correlation filter selects the first when all its values equal the message's: on correlation ID, message ID, to, reply-to, subject, session ID, reply-to session ID, content type, subject and correlation ID together, and a property of the same type and value for text, int, long, double, bool, and date. Property names ignore case, so TEXT='a' selects it. It doesn't select it with another case of a value (C1, RED, text='A'), when one of two values differs, when the property is missing, or when the type differs: int as long 5, as string '5', or as double 5.0. No filter selects bare. A filter with an empty to selects empty only, and one with an empty subject selects nothing. A filter without a value is refused with 400: At least one system or user property must be set for a correlation filter.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/topic-filters#correlation-filters",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "A correlation filter matches when every property it specifies equals the message's value; the comparison of string values is case-sensitive."
+        },
+        "comparison_rules": "Compare which messages each subscription receives by MessageId, and the refusal's status and message, exactly. The date property's value is generated per run and compared by equality with the one sent.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ArmClientOptions and ServiceBusClientOptions; subscriptions created through Resource Manager with default settings and the filter as their only rule.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sql-system-properties",
+        "kind": "positive",
+        "initial_state": "A Standard namespace with a topic and, for each SQL filter of this case, a subscription created through Resource Manager whose only rule is that filter and which dead-letters on filter evaluation exceptions.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 the test sends m1 to m7 to the topic and reads each subscription and its dead-letter queue. The SQL filter of each subscription tests sys. system properties with comparisons and LIKE and IS NULL, to check that the subscription receives the messages that Azure would select.",
+        "expected_result": "The subscription dead-letters on filter evaluation exceptions. The topic gets m1 (color='red', size=int 10, price=double 2.5, flag=true, big=long 6000000000, 'my prop'=int 1, guid=a Guid, subject 'subject1', correlation ID 'c1', to 'to1', reply-to 'r1', content type 'ct'), m2 (color='blue', size=long 20, flag=false), m3 (no properties), m4 (color=\"it's\", size=string '10'), m5 (color=null, size=double 10.0), m6 (color='RED', size=decimal 10), and m7 (color='a%b', size=byte 10). A dead-lettered message has DeadLetterReason FilterException and the DeadLetterErrorDescription in parentheses. Each filter, and the messages the subscription received: [sys.MessageId = 'm1'] -> m1. [sys.label = 'subject1'] -> m1. [sys.Label = 'subject1'] -> m1. [sys.CorrelationId = 'c1'] -> m1. [sys.To = 'to1'] -> m1. [sys.ReplyTo = 'r1'] -> m1. [sys.DeliveryCount = 0] -> none. [sys.ContentType = 'ct'] -> m1. [sys.MessageId LIKE 'm%'] -> m1,m2,m3,m4,m5,m6,m7. [sys.SessionId IS NULL] -> m1,m2,m3,m4,m5,m6,m7. [sys.Label IS NULL] -> m2,m3,m4,m5,m6,m7. [sys.EnqueuedTimeUtc > '2020-01-01'] -> none; dead-lettered m1,m2,m3,m4,m5,m6,m7 (Operator '>' cannot be applied to operands of type 'System.DateTime' and 'string'). [sys.SequenceNumber > 0] -> m1,m2,m3,m4,m5,m6,m7.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-messaging-sql-filter",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "A SQL filter is a conditional expression over the sys. system properties and user properties of a message, with comparisons, LIKE, IN, IS NULL, EXISTS, AND, OR, NOT, and arithmetic."
+        },
+        "comparison_rules": "Compare, for each filter, the set of MessageIds the subscription received, the set dead-lettered, DeadLetterReason, and DeadLetterErrorDescription exactly. The guid property's value is the one sent.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; subscriptions created before the case with deadLetteringOnFilterEvaluationExceptions true (the default) and the filter as their only rule.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sql-missing-and-null",
+        "kind": "positive",
+        "initial_state": "A Standard namespace with a topic and, for each SQL filter of this case, a subscription created through Resource Manager whose only rule is that filter and which dead-letters on filter evaluation exceptions.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 the test sends m1 to m7 to the topic and reads each subscription and its dead-letter queue. Each SQL filter tests application properties when a property is missing, null, or of another type, with IS NULL, EXISTS, NOT, AND, and OR.",
+        "expected_result": "The subscription dead-letters on filter evaluation exceptions. The topic gets m1 (color='red', size=int 10, price=double 2.5, flag=true, big=long 6000000000, 'my prop'=int 1, guid=a Guid, subject 'subject1', correlation ID 'c1', to 'to1', reply-to 'r1', content type 'ct'), m2 (color='blue', size=long 20, flag=false), m3 (no properties), m4 (color=\"it's\", size=string '10'), m5 (color=null, size=double 10.0), m6 (color='RED', size=decimal 10), and m7 (color='a%b', size=byte 10). A dead-lettered message has DeadLetterReason FilterException and the DeadLetterErrorDescription in parentheses. Each filter, and the messages the subscription received: [nope = 1] -> none. [nope = 1 AND 1 = 1] -> none. [NOT nope = 1] -> none. [color IS NULL] -> m3,m5. [color IS NOT NULL] -> m1,m2,m4,m6,m7. [EXISTS(color)] -> m1,m2,m4,m5,m6,m7. [NOT EXISTS(color)] -> m3. [nope IS NULL] -> m1,m2,m3,m4,m5,m6,m7. [nope = 1 OR 1 = 1] -> m1,m2,m3,m4,m5,m6,m7. [color = NULL] -> m5.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-messaging-sql-filter",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "A missing user property evaluates as unknown under three-valued AND and OR; IS NULL is true for a missing or null property; EXISTS tests whether a property exists."
+        },
+        "comparison_rules": "Compare, for each filter, the set of MessageIds the subscription received and the set dead-lettered exactly.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; subscriptions created before the case with deadLetteringOnFilterEvaluationExceptions true and the filter as their only rule.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sql-text",
+        "kind": "positive",
+        "initial_state": "A Standard namespace with a topic and, for each SQL filter of this case, a subscription created through Resource Manager whose only rule is that filter and which dead-letters on filter evaluation exceptions.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 the test sends m1 to m7 to the topic and reads each subscription and its dead-letter queue. Each SQL filter compares text application properties with comparisons, LIKE with ESCAPE, IN, NOT, delimited names, user., and property().",
+        "expected_result": "The subscription dead-letters on filter evaluation exceptions. The topic gets m1 (color='red', size=int 10, price=double 2.5, flag=true, big=long 6000000000, 'my prop'=int 1, guid=a Guid, subject 'subject1', correlation ID 'c1', to 'to1', reply-to 'r1', content type 'ct'), m2 (color='blue', size=long 20, flag=false), m3 (no properties), m4 (color=\"it's\", size=string '10'), m5 (color=null, size=double 10.0), m6 (color='RED', size=decimal 10), and m7 (color='a%b', size=byte 10). A dead-lettered message has DeadLetterReason FilterException and the DeadLetterErrorDescription in parentheses. Each filter, and the messages the subscription received: [color > 'a'] -> none; dead-lettered m1,m2,m4,m6,m7 (Operator '>' cannot be applied to operands of type 'string' and 'string'); dead-lettered m5 (Operator '>' cannot be applied to operands of type '<null>' and 'string'). [color LIKE '_ed'] -> m1. [color = 'red'] -> m1. [COLOR = 'red'] -> m1. [NOT (color = 'red')] -> m2,m4,m5,m6,m7. [color <> 'red'] -> m2,m4,m5,m6,m7. [color NOT LIKE 'r%'] -> m2,m4,m5,m6,m7. [NOT color = 'red'] -> m2,m4,m5,m6,m7. [color LIKE 'R%'] -> m6. [color LIKE 'r%'] -> m1. [color != 'red'] -> m2,m4,m5,m6,m7. [color = 'RED'] -> m6. [color LIKE 'a!%b' ESCAPE '!'] -> m7. [color IN ('red', 'blue')] -> m1,m2. [color NOT IN ('red')] -> m2,m4,m5,m6,m7. [\"my prop\" = 1] -> m1. [[my prop] = 1] -> m1. [color = 'it''s'] -> m4. [user.color = 'red'] -> m1. [guid = 'a0a0a0a0-0000-0000-0000-000000000001'] -> m1. [property('color') = 'red'] -> m1. [property('my prop') = 1] -> m1. [p('color') = 'red'] -> m1.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-messaging-sql-filter",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "The grammar defines comparisons, [NOT] LIKE with an optional ESCAPE, [NOT] IN, delimited identifiers, the user. scope, and the property() function; property names are case-insensitive."
+        },
+        "comparison_rules": "Compare, for each filter, the set of MessageIds the subscription received, the set dead-lettered, and DeadLetterErrorDescription exactly.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; subscriptions created before the case with deadLetteringOnFilterEvaluationExceptions true and the filter as their only rule; guid is sent as a0a0a0a0-0000-0000-0000-000000000001.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sql-arithmetic",
+        "kind": "positive",
+        "initial_state": "A Standard namespace with a topic and, for each SQL filter of this case, a subscription created through Resource Manager whose only rule is that filter and which dead-letters on filter evaluation exceptions.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 the test sends m1 to m7 to the topic and reads each subscription and its dead-letter queue. Each SQL filter applies arithmetic (+, -, *, /, %, unary minus) to application properties of several numeric and text types.",
+        "expected_result": "The subscription dead-letters on filter evaluation exceptions. The topic gets m1 (color='red', size=int 10, price=double 2.5, flag=true, big=long 6000000000, 'my prop'=int 1, guid=a Guid, subject 'subject1', correlation ID 'c1', to 'to1', reply-to 'r1', content type 'ct'), m2 (color='blue', size=long 20, flag=false), m3 (no properties), m4 (color=\"it's\", size=string '10'), m5 (color=null, size=double 10.0), m6 (color='RED', size=decimal 10), and m7 (color='a%b', size=byte 10). A dead-lettered message has DeadLetterReason FilterException and the DeadLetterErrorDescription in parentheses. Each filter, and the messages the subscription received: [size + 5 = 15] -> m1,m5,m6,m7; dead-lettered m4 (Operator '==' cannot be applied to operands of type 'string' and 'long'). [size / 3 = 3] -> m1,m7; dead-lettered m4 (Operator '/' cannot be applied to operands of type 'string' and 'long'). [size - 5 = 5] -> m1,m5,m6,m7; dead-lettered m4 (Operator '-' cannot be applied to operands of type 'string' and 'long'). [size * 2 = 20] -> m1,m5,m6,m7; dead-lettered m4 (Operator '*' cannot be applied to operands of type 'string' and 'long'). [size % 3 = 1] -> m1,m5,m6,m7; dead-lettered m4 (Operator '%' cannot be applied to operands of type 'string' and 'long'). [-size = -10] -> m1,m5,m6,m7; dead-lettered m4 (Operator '-' cannot be applied to operand of type 'string'). [size + 'a' = 'x'] -> none. [size / 0 = 1] -> none; dead-lettered m1,m2,m6,m7 (Attempted to divide by zero.); dead-lettered m4 (Operator '/' cannot be applied to operands of type 'string' and 'long'). [color + 'x' = 'redx'] -> m1. [price + size = 12.5] -> m1.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-messaging-sql-filter",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "Arithmetic operators + - * / % apply to numeric operands with C# numeric promotion and implicit conversion semantics."
+        },
+        "comparison_rules": "Compare, for each filter, the set of MessageIds the subscription received, the set dead-lettered, and DeadLetterErrorDescription exactly.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; subscriptions created before the case with deadLetteringOnFilterEvaluationExceptions true and the filter as their only rule.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sql-numbers-and-types",
+        "kind": "positive",
+        "initial_state": "A Standard namespace with a topic and, for each SQL filter of this case that Azure accepts, a subscription created through Resource Manager whose only rule is that filter and which dead-letters on filter evaluation exceptions; a filter refused at creation gets no subscription, and the refusal is recorded.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 the test sends m1 to m7 to the topic and reads each subscription and its dead-letter queue. Each SQL filter compares application properties of other numeric types, strings, and Booleans with comparisons and IN, to check what Azure selects when a property is of another type.",
+        "expected_result": "The subscription dead-letters on filter evaluation exceptions. The topic gets m1 (color='red', size=int 10, price=double 2.5, flag=true, big=long 6000000000, 'my prop'=int 1, guid=a Guid, subject 'subject1', correlation ID 'c1', to 'to1', reply-to 'r1', content type 'ct'), m2 (color='blue', size=long 20, flag=false), m3 (no properties), m4 (color=\"it's\", size=string '10'), m5 (color=null, size=double 10.0), m6 (color='RED', size=decimal 10), and m7 (color='a%b', size=byte 10). A dead-lettered message has DeadLetterReason FilterException and the DeadLetterErrorDescription in parentheses. Each filter, and the messages the subscription received: [size = 10] -> m1,m5,m6,m7; dead-lettered m4 (Operator '==' cannot be applied to operands of type 'string' and 'long'). [size = '10'] -> m4; dead-lettered m1 (Operator '==' cannot be applied to operands of type 'int' and 'string'); dead-lettered m2 (Operator '==' cannot be applied to operands of type 'long' and 'string'); dead-lettered m5 (Operator '==' cannot be applied to operands of type 'double' and 'string'); dead-lettered m6 (Operator '==' cannot be applied to operands of type 'decimal' and 'string'); dead-lettered m7 (Operator '==' cannot be applied to operands of type 'byte' and 'string'). [size >= 10] -> m1,m2,m5,m6,m7; dead-lettered m4 (Operator '>=' cannot be applied to operands of type 'string' and 'long'). [size = 10.0] -> m1,m5,m7; dead-lettered m4 (Operator '==' cannot be applied to operands of type 'string' and 'double'); dead-lettered m6 (Operator '==' cannot be applied to operands of type 'decimal' and 'double'). [size < 15] -> m1,m5,m6,m7; dead-lettered m4 (Operator '<' cannot be applied to operands of type 'string' and 'long'). [size > 5] -> m1,m2,m5,m6,m7; dead-lettered m4 (Operator '>' cannot be applied to operands of type 'string' and 'long'). [color > 5] -> none; dead-lettered m1,m2,m4,m6,m7 (Operator '>' cannot be applied to operands of type 'string' and 'long'). [size LIKE '1%'] -> m1,m4,m5,m6,m7. [price = 2.5] -> m1. [flag = TRUE] -> m1. [price > 2] -> m1. [flag = true] -> m1. [size IN (10, 20)] -> m1,m2,m5,m6,m7; dead-lettered m4 (Operator '==' cannot be applied to operands of type 'string' and 'long'). [flag] -> refused when the rule is created: ArgumentException: There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= , Additional details= syntax error, unexpected EOF]. [NOT flag = FALSE] -> m1. [flag = 1] -> none; dead-lettered m1,m2 (Operator '==' cannot be applied to operands of type 'bool' and 'long'). [big > 5000000000] -> m1. [1 = 0] -> none. [1 = 1] -> m1,m2,m3,m4,m5,m6,m7.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-messaging-sql-filter",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "Comparisons follow C# implicit conversion semantics; constants are integer (long), decimal (double), string, and Boolean."
+        },
+        "comparison_rules": "Compare, for each filter, the set of MessageIds the subscription received, the set dead-lettered, and DeadLetterErrorDescription exactly; for the refused filter, compare the refusal message exactly.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; subscriptions created before the case with deadLetteringOnFilterEvaluationExceptions true and the filter as their only rule.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sql-logic",
+        "kind": "positive",
+        "initial_state": "A Standard namespace with a topic and, for each SQL filter of this case, a subscription created through Resource Manager whose only rule is that filter and which dead-letters on filter evaluation exceptions.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 the test sends m1 to m7 to the topic and reads each subscription and its dead-letter queue. Each SQL filter combines comparisons with AND, OR, and NOT, to check precedence and short-circuit evaluation.",
+        "expected_result": "The subscription dead-letters on filter evaluation exceptions. The topic gets m1 (color='red', size=int 10, price=double 2.5, flag=true, big=long 6000000000, 'my prop'=int 1, guid=a Guid, subject 'subject1', correlation ID 'c1', to 'to1', reply-to 'r1', content type 'ct'), m2 (color='blue', size=long 20, flag=false), m3 (no properties), m4 (color=\"it's\", size=string '10'), m5 (color=null, size=double 10.0), m6 (color='RED', size=decimal 10), and m7 (color='a%b', size=byte 10). A dead-lettered message has DeadLetterReason FilterException and the DeadLetterErrorDescription in parentheses. Each filter, and the messages the subscription received: [color = 'red' AND size = 10] -> m1. [color = 'blue' OR color = 'red' AND size = 99] -> m2. [color = 'red' OR size = 20] -> m1,m2; dead-lettered m4 (Operator '==' cannot be applied to operands of type 'string' and 'long'). [NOT color = 'red' AND size = 20] -> m2; dead-lettered m4 (Operator '==' cannot be applied to operands of type 'string' and 'long'). [color = 'red' OR size / 0 = 1] -> m1; dead-lettered m2,m6,m7 (Attempted to divide by zero.); dead-lettered m4 (Operator '/' cannot be applied to operands of type 'string' and 'long'). NOT binds more tightly than AND, and AND more tightly than OR. An OR whose left side is true doesn't evaluate its right side.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-messaging-sql-filter",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "Predicates combine with AND, OR, and NOT under three-valued logic."
+        },
+        "comparison_rules": "Compare, for each filter, the set of MessageIds the subscription received, the set dead-lettered, and DeadLetterErrorDescription exactly.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; subscriptions created before the case with deadLetteringOnFilterEvaluationExceptions true and the filter as their only rule.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sql-refused-filters",
+        "kind": "negative",
+        "initial_state": "A Standard namespace with a topic and a subscription.",
+        "action": "With Azure.ResourceManager.ServiceBus 1.2.0 the test creates a rule with each SQL filter in turn, valid and invalid, to check that A filter that Azure refuses is refused with Azure's status when the rule is created.",
+        "expected_result": "Creating a rule through Resource Manager with each SQL filter: [] -> refused with 400 RequestJsonDeserializationFailure: Failed to deserialize input. Got error message: Value cannot be null. Parameter name: sqlExpression. [color LIKE '%' ESCAPE 'ab'] -> accepted. [color =] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= , Additional details= syntax error, unexpected EOF]. [color LIKE 5] -> refused with 400 MessagingGatewayBadRequest: Expression of type 'System.Int64' cannot be used for parameter of type 'System.Object' of method 'System.Nullable`1[System.Boolean] LikeMethod(System.Object, System.Object, System.Object)'. [color = 'red] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= , Additional details= The string (red) was not terminated properly.]. [color == 'red'] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=1, column=7, Token in error= =, Additional details= syntax error, unexpected EQ]. [sys.Nope = 1] -> refused with 400 MessagingGatewayBadRequest: The specified property Nope does not exist, or it is not a gettable property of the Microsoft.ServiceBus.Messaging.BrokeredMessage class. Parameter name: qualifiedPropertyName. [color IN ()] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=1, column=10, Token in error= ), Additional details= syntax error, unexpected ')']. [color] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= , Additional details= syntax error, unexpected EOF]. [ ] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= , Additional details= syntax error, unexpected EOF]. [color = \"red\"] -> accepted. [= 1] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=1, column=0, Token in error= =, Additional details= syntax error, unexpected EQ]. [color IN (1, 'a')] -> accepted. [sys.label = 'x'] -> accepted. [NOT color] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= , Additional details= syntax error, unexpected EOF]. [foo.bar = 1] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=1, column=4, Token in error= bar, Additional details= The specified scope (foo) is not supported.]. [1] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= , Additional details= syntax error, unexpected EOF]. [sys.Subject = 'x'] -> refused with 400 MessagingGatewayBadRequest: The specified property Subject does not exist, or it is not a gettable property of the Microsoft.ServiceBus.Messaging.BrokeredMessage class. Parameter name: qualifiedPropertyName. [user.color = 'red'] -> accepted. [color BETWEEN 1 AND 2] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=1, column=6, Token in error= BETWEEN, Additional details= 'BETWEEN' is a reserved keyword. Use a delimited identifier if you intended to use a reserved keyword as a property name.]. [newid() = 'x'] -> accepted. [TRUE] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= , Additional details= syntax error, unexpected EOF]. [property(color) = 1] -> accepted. [nope(color) = 1] -> refused with 400 MessagingGatewayBadRequest: The specified function name (nope) is unknown. Make sure the function name is correct.. [p('color') = 1] -> accepted. [color = @x] -> refused with 400 MessagingGatewayBadRequest: A parameter (@x) used in the expression specified in SqlExpression is missing from the Parameters property.. [a = 1; b = 2] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=1, column=5, Token in error= ;, Additional details= Unrecognized character. ';']. [SET a = 1] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=1, column=0, Token in error= SET, Additional details= syntax error, unexpected SET]. [my-prop = 1] -> accepted. [a = 1e400] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=1, column=4, Token in error= 1e400, Additional details= Value was either too large or too small for a Double.]. [\"my prop\" = 1] -> accepted. [[my prop] = 1] -> accepted. [a = 0x1F] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=1, column=5, Token in error= x1F, Additional details= syntax error, unexpected IDENTIFIER]. [a = 99999999999999999999] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=1, column=4, Token in error= 99999999999999999999, Additional details= Value was either too large or too small for an Int64.]. [a = '(1100 times y)] -> refused with 400 RequestJsonDeserializationFailure: Failed to deserialize input. Got error message: The length of the filter statement is 1106, which exceeds the maximum length of 1024 Parameter name: sqlExpression. [NOT EXISTS(color)] -> accepted. [EXISTS color] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=1, column=7, Token in error= color, Additional details= syntax error, unexpected IDENTIFIER, expecting '(']. [EXISTS(color)] -> accepted. [a = 1 AND] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= , Additional details= syntax error, unexpected EOF]. [(a = 1] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= , Additional details= syntax error, unexpected EOF, expecting ')', or AND, or OR]. [a <> 1 OR b != 2] -> accepted. [-- comment a = 1] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= a, Additional details= syntax error, unexpected IDENTIFIER]. [a = NULL] -> accepted. [a IS NOT NULL] -> accepted. [(1000 times x)] -> accepted.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json#L4387-L4473",
+          "license": "MIT",
+          "version": "2026-01-01 (package-2026-01)"
+        },
+        "comparison_rules": "Compare, for each filter, whether the rule is accepted, and for a refusal the status code, error code, and message exactly. '(1100 times y)' stands for a string literal of 1100 y characters and '(1000 times x)' for a filter of 1000 characters, as the reference run built them.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ArmClientOptions for Microsoft.ServiceBus resources.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sql-refused-actions",
+        "kind": "negative",
+        "initial_state": "A Standard namespace with a topic and a subscription.",
+        "action": "With Azure.ResourceManager.ServiceBus 1.2.0 the test creates a rule with the filter 1=1 and each SQL action in turn, setting or removing properties, valid and invalid.",
+        "expected_result": "Creating a rule through Resource Manager with the filter 1=1 and each SQL action: [SET] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= , Additional details= syntax error, unexpected EOF, expecting IDENTIFIER, or DELIMITED_IDENTIFIER]. [SET sys.MessageId = 'x'] -> accepted. [SET sys.Label = 'x'] -> accepted. [SET a = 1, b = 2] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=1, column=9, Token in error= ,, Additional details= Unrecognized character. ',']. [] -> refused with 400 MessagingGatewayBadRequest: The property 'SqlExpression' is null or empty.. [SET a = 1; SET b = 'x'] -> accepted. [SET a] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= , Additional details= syntax error, unexpected EOF, expecting '=']. [REMOVE sys.Label] -> accepted. [REMOVE a] -> accepted. [SET a = 1 SET b = 2] -> accepted. [SET a = 1] -> accepted. [REMOVE] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= , Additional details= syntax error, unexpected EOF, expecting IDENTIFIER, or DELIMITED_IDENTIFIER]. [SET sys.SequenceNumber = 1] -> refused with 400 MessagingGatewayBadRequest: The specified property (SequenceNumber) does not exist or it is not a settable property of the Microsoft.ServiceBus.Messaging.BrokeredMessage class. Parameter name: property. [SET a = b + 1] -> accepted. [SET sys.Nope = 1] -> refused with 400 MessagingGatewayBadRequest: The specified property (Nope) does not exist or it is not a settable property of the Microsoft.ServiceBus.Messaging.BrokeredMessage class. Parameter name: property. [SET sys.EnqueuedTimeUtc = 1] -> refused with 400 MessagingGatewayBadRequest: The specified property (EnqueuedTimeUtc) does not exist or it is not a settable property of the Microsoft.ServiceBus.Messaging.BrokeredMessage class. Parameter name: property. [a = 1] -> refused with 400 MessagingGatewayBadRequest: There was an error parsing the SQL expression. [Token line=1, column=0, Token in error= a, Additional details= syntax error, unexpected IDENTIFIER, expecting SET, or REMOVE]. [SET a = color + 'x'] -> accepted. [SET a = 1;] -> accepted. [SET a = newid()] -> accepted. [SET sys.TimeToLive = '00:01:00'] -> accepted. [SET user.a = 1] -> accepted. [SET a = NULL] -> accepted.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-messaging-sql-rule-action",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "A SQL rule action is a list of SET and REMOVE statements that create, update, or remove properties of the message."
+        },
+        "comparison_rules": "Compare, for each action, whether the rule is accepted, and for a refusal the status code, error code, and message exactly.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ArmClientOptions for Microsoft.ServiceBus resources.",
+        "client": {
+          "name": "Azure.ResourceManager.ServiceBus",
+          "version": "1.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "rule-actions",
+        "kind": "positive",
+        "initial_state": "A Standard namespace with a topic; the test holds the connection string Namespaces_ListKeys returned.",
+        "action": "The test creates one subscription per SQL action, whose only rule has the filter 1=1 and that action, and the subscriptions no-rules (its rules removed), two-plain, two-actions, action-and-plain, with-default (a rule added with ServiceBusRuleManager beside $Default), and same-actions, and lists each subscription's rules. With Azure.Messaging.ServiceBus 7.21.0 it sends m to the topic and reads each subscription and its dead-letter queue, to check that a rule with a SQL action changes its copy by setting or removing properties and leaves the copies in other subscriptions as they were sent; that when several rules of a subscription select a message, the subscription receives the copies that Azure delivers; and that A subscription without rules receives nothing.",
+        "expected_result": "The topic gets one message m with subject old and the properties color='red' and size=int 10. Each subscription has only the rules named, unless it says so. rules of no-rules after creating them: $Default | rules of two-plain after creating them: r1,r2 | rules of two-actions after creating them: r1,r2 | rules of action-and-plain after creating them: r1,r2,r3 | rules of with-default after creating them: $Default,r1 | rules of same-actions after creating them: r1,r2 | result SET a = 1 => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r,a:Int64=1] | dead | result SET sys.Label = 'new' => [m seq=1 enq=1 n=1 subject=new props=color:String=red,size:Int32=10,RuleName:String=r] | dead | result REMOVE color => [m seq=1 enq=1 n=1 subject=old props=size:Int32=10,RuleName:String=r] | dead | result SET sys.CorrelationId = 'new' => [m seq=1 enq=1 n=1 subject=old corr=new props=color:String=red,size:Int32=10,RuleName:String=r] | dead | result SET a = 1; SET b = 'x' => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r,a:Int64=1,b:String=x] | dead | result SET sys.ContentType = 'new' => [m seq=1 enq=1 n=1 subject=old type=new props=color:String=red,size:Int32=10,RuleName:String=r] | dead | result SET a = newid() => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r,a:Guid=f2ef8c68-c682-4311-8ef3-546e6a54bf58] | dead | result SET size = size + 1 => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=11,RuleName:String=r] | dead | result SET sys.To = 'new' => [m seq=1 enq=1 n=1 subject=old to=new props=color:String=red,size:Int32=10,RuleName:String=r] | dead | result SET sys.MessageId = 'new' => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r] | dead | result SET sys.ReplyTo = 'new' => [m seq=1 enq=1 n=1 subject=old replyTo=new props=color:String=red,size:Int32=10,RuleName:String=r] | dead | result SET size = size + 1; SET size = size * 2 => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=22,RuleName:String=r] | dead | result no-rules => | dead | result SET a = nope + 1 => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r,a:=] | dead | result SET a = size / 0 => | dead [m seq=1 enq=1 n=1 subject=old dlq=RuleActionException/Attempted to divide by zero./ props=color:String=red,size:Int32=10,RuleName:String=r,DeadLetterSource:String=FilteringEngine,DeadLetterReason:String=RuleActionException,DeadLetterErrorDescription:String=Attempted to divide by zero.] | result SET a = 2.5 => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r,a:Double=2.5] | dead | result SET a = sys.MessageId => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r,a:String=m] | dead | result SET a = TRUE => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r,a:Boolean=True] | dead | result SET \"my prop\" = 1 => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r,my prop:Int64=1] | dead | result SET COLOR = 'other' => [m seq=1 enq=1 n=1 subject=old props=color:String=other,size:Int32=10,RuleName:String=r] | dead | result SET a = NULL => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r,a:=] | dead | result SET a = color + '-x' => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r,a:String=red-x] | dead | result SET color = 5; SET a = color => [m seq=1 enq=1 n=1 subject=old props=color:String=5,size:Int32=10,RuleName:String=r,a:String=5] | dead | result two-plain => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10] | dead | result two-actions => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r2,b:Int64=2] [m seq=2 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r1,a:Int64=1] | dead | result action-and-plain => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10] [m seq=2 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r1,a:Int64=1] | dead | result with-default => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10] [m seq=2 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r1,a:Int64=1] | dead | result same-actions => [m seq=1 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r2,a:Int64=1] [m seq=2 enq=1 n=1 subject=old props=color:String=red,size:Int32=10,RuleName:String=r1,a:Int64=1] | dead. For the single actions the rule's filter is 1=1. two-plain: 1=1 and color='red'. two-actions: 1=1 with SET a = 1, and color='red' with SET b = 2. action-and-plain: 1=1 with SET a = 1, color='red', and size=10. with-default: $Default, and 1=1 with SET a = 1 added with ServiceBusRuleManager. same-actions: two rules 1=1 with SET a = 1. In these lines, seq is SequenceNumber, enq is EnqueuedSequenceNumber, n is DeliveryCount, dlq is the dead-letter reason, description, and source, and props are the application properties.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/topic-filters#actions",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "Rules without actions are combined so a matching message yields one copy; each matching rule with an action yields its own copy, which carries a RuleName property; actions change only the subscription's copy."
+        },
+        "comparison_rules": "Compare, per subscription, the rule names listed, the number and order of copies, SequenceNumber, EnqueuedSequenceNumber, DeliveryCount, Subject, CorrelationId, ContentType, To, ReplyTo, application property names, types, and values, and the dead-letter reason, description, and source exactly. The Guid newid() returns is generated: compare only that a is a Guid other than Guid.Empty. A property shown as 'a:=' is present with a null value.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ArmClientOptions and ServiceBusClientOptions; deadLetteringOnFilterEvaluationExceptions true; rules created and listed before the message is sent.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "rule-manager",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace with a topic and a new subscription s created through Resource Manager; the test holds the connection string Namespaces_ListKeys returned.",
+        "action": "With the released client's ServiceBusRuleManager (Azure.Messaging.ServiceBus 7.21.0) the test lists, adds (SQL, correlation, true, false, with a parameter, a duplicate name, a duplicate name in another case, bad SQL, a bad action), lists, removes a missing rule and $Default, lists, lists a missing subscription, and adds in a missing topic; then it lists the rules through Resource Manager. This checks that it adds, lists, and removes rules, that Adding a rule whose name exists and removing one that doesn't fail as in Azure, and that Rules made through the client show in Resource Manager, and the other way around (the reverse direction is rules-arm-to-client).",
+        "expected_result": "With ServiceBusRuleManager on a new subscription: list => $Default filter=TrueRuleFilter action= | add sql => ok | add correlation => ok | add true => ok | add false => ok | add with parameter => THREW ServiceBusException GeneralError: The service was unable to process the request; please retry the operation. | add duplicate name => THREW ServiceBusException MessagingEntityAlreadyExists: The messaging entity '<name>:Topic:topic-d122e9c8|s|sql' already exists. | add duplicate name other case => THREW ServiceBusException MessagingEntityAlreadyExists: The messaging entity '<name>:Topic:topic-d122e9c8|s|SQL' already exists. | add bad sql => THREW ServiceBusException GeneralError: The service was unable to process the request; please retry the operation. | add bad action => THREW ServiceBusException GeneralError: The service was unable to process the request; please retry the operation. | list => $Default filter=TrueRuleFilter action=; corr filter=CorrelationRuleFilter: sys.Label = 's' AND n = '5' AND t = 'x' action=; false filter=SqlRuleFilter: 1=0 action=; sql filter=SqlRuleFilter: color = 'red' action=SqlRuleAction: SET a = 1; true filter=SqlRuleFilter: 1=1 action= | remove missing => THREW ServiceBusException MessagingEntityNotFound: The messaging entity '<name>:Topic:topic-d122e9c8|s|missing' could not be found. | remove $Default => ok | list => corr filter=CorrelationRuleFilter: sys.Label = 's' AND n = '5' AND t = 'x' action=; false filter=SqlRuleFilter: 1=0 action=; sql filter=SqlRuleFilter: color = 'red' action=SqlRuleAction: SET a = 1; true filter=SqlRuleFilter: 1=1 action= | list of missing subscription => THREW ServiceBusException MessagingEntityNotFound: The messaging entity '<name>:Topic:topic-d122e9c8|missing' could not be found. | add in missing topic => THREW ServiceBusException MessagingEntityNotFound: Put token failed. status-code: 404, status-description: The messaging entity 'sb://<name>.servicebus.windows.net/missing-topic/Subscriptions/s/$management' could not be found. | arm view of the rules => 4. So a refused SQL filter or action throws ServiceBusException with Reason GeneralError, adding a rule through this client leaves $Default in place, and rule names ignore case.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpRuleManager.cs#L136-L430",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare the listed rules (names, filter types, filter text, action text, and order), the exception types, failure reasons, and messages exactly after replacing <name> with the double's namespace name, the namespace host with the double's host, and topic-d122e9c8 with the topic name the double's run generated; a trailing tracking ID or timestamp in an AMQP status description isn't compared. Compare the Resource Manager rule count exactly.",
+        "api_version": "2026-01-01",
+        "conditions": "Standard namespace; default ServiceBusClientOptions and ArmClientOptions.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "rule-manager-operations",
+        "kind": "state-transition",
+        "initial_state": "A Standard namespace with a topic and a new subscription s created through Resource Manager with default settings.",
+        "action": "With ServiceBusRuleManager from Azure.Messaging.ServiceBus 7.21.0 (CreateRuleManager(topic, s), which opens a management link to {topic}/Subscriptions/s/$management after CBS put-token), the test lists the rules, adds the rule red with SqlRuleFilter \"color = 'red'\", lists the rules, removes $Default, and lists the rules again.",
+        "expected_result": "The first list returns $Default with a TrueRuleFilter. Adding red succeeds. The second list returns $Default and red, with red's SqlRuleFilter expression color = 'red'. Removing $Default succeeds. The last list returns only red.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#rule-operations",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-26",
+          "content": "add-rule, remove-rule, and get-rules requests on the subscription's $management node add, remove, and enumerate the subscription's rules."
+        },
+        "comparison_rules": "Compare rule names, filter types, and filter expressions exactly; the order of the list isn't compared.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "rules-arm-to-client",
+        "kind": "positive",
+        "initial_state": "A Standard namespace with a topic and a subscription s. Through Resource Manager (Rules_CreateOrUpdate at 2026-01-01) the test has created on s the rule arm-sql with sqlFilter.sqlExpression \"color = 'red'\" and action.sqlExpression \"SET a = 1\", and the rule arm-corr with filterType CorrelationFilter and correlationFilter.label \"s\".",
+        "action": "With ServiceBusRuleManager from Azure.Messaging.ServiceBus 7.21.0 the test lists the rules of s with GetRulesAsync, so rules made in Resource Manager show in the client.",
+        "expected_result": "The list includes arm-sql with a SqlRuleFilter whose expression is color = 'red' and a SqlRuleAction whose expression is SET a = 1, and arm-corr with a CorrelationRuleFilter whose Subject is s.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json#L6205-L6226",
+          "license": "MIT",
+          "version": "2026-01-01 (package-2026-01)"
+        },
+        "comparison_rules": "Compare the two rules' names, filter types, filter expression or Subject, and action expression exactly. Other rules in the list, and the list order, aren't compared.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; the rules are created through Resource Manager before the case.",
+        "client": {
+          "name": "Azure.Messaging.ServiceBus",
+          "version": "7.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "missing-entities",
+        "kind": "negative",
+        "initial_state": "A Standard namespace with a topic (with a subscription s), a queue, and no topic named missing-topic; the test holds the connection string Namespaces_ListKeys returned.",
+        "action": "With Azure.Messaging.ServiceBus 7.21.0 the test tries Sending to a missing topic, sending to a subscription, receiving from a topic itself, and receiving from a missing topic or a missing subscription, receiving from a subscription of a queue, peeking a topic, a missing subscription, and a missing topic, and creating a session receiver on a plain subscription, to check that each fails with MessagingEntityNotFound or the error Azure gives, so Receiving from a topic itself fails as in Azure.",
+        "expected_result": "By operation: send to missing topic => THREW ServiceBusException MessagingEntityNotFound: Put token failed. status-code: 404, status-description: The messaging entity 'sb://<name>.servicebus.windows.net/missing-topic' could not be found. | send to a subscription => THREW InvalidOperationException: Invalid operation. Cannot create a message sender for a subscription. | receive from a topic => THREW ServiceBusException MessagingEntityNotFound: The messaging entity '<name>:Topic:topic-a963e21d|<link>' could not be found. | receive from missing subscription => THREW ServiceBusException MessagingEntityNotFound: The messaging entity '<name>:Topic:topic-a963e21d|missing' could not be found. | receive from missing topic => THREW ServiceBusException MessagingEntityNotFound: Put token failed. status-code: 404, status-description: The messaging entity 'sb://<name>.servicebus.windows.net/missing-topic/Subscriptions/s' could not be found. | receive from a subscription of a queue => THREW ServiceBusException MessagingEntityNotFound: The messaging entity '<name>:Queue:queue-c9ec0ae1|s' could not be found. | peek a topic => none | peek missing subscription => THREW ServiceBusException MessagingEntityNotFound: The messaging entity '<name>:Topic:topic-a963e21d|missing' could not be found, or ServiceTimeout: The operation is canceled because the owner is being closed, which later recordings gave. | peek missing topic => THREW ServiceBusException MessagingEntityNotFound: Put token failed. status-code: 404, status-description: The messaging entity 'sb://<name>.servicebus.windows.net/missing-topic/Subscriptions/s/$management' could not be found. | session receiver on plain subscription => THREW InvalidOperationException: A sessionful message receiver cannot be created on an entity that does not require sessions. Ensure RequiresSession is set to true when creating a Queue or Subscription to enable sessionful behavior..",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/4e4c19469fe598b9f28a73d065514106985e7560/sdk/servicebus/Azure.Messaging.ServiceBus/src/Amqp/AmqpExceptionHelper.cs#L93-L185",
+          "license": "MIT",
+          "version": "Azure.Messaging.ServiceBus 7.21.0"
+        },
+        "comparison_rules": "Compare exception types, failure reasons, and messages exactly after replacing <name> with the double's namespace name, the namespace host with the double's host, topic-a963e21d and queue-c9ec0ae1 with the entity names the double's run generated, and <link> with the receive link's name; a trailing tracking ID or timestamp in an AMQP error description isn't compared.",
+        "api_version": "omitted",
+        "conditions": "Standard namespace; default ServiceBusClientOptions; entities created before the case.",
         "client": {
           "name": "Azure.Messaging.ServiceBus",
           "version": "7.21.0"

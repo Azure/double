@@ -159,6 +159,23 @@ impl Message {
         Ok(bare)
     }
 
+    /// The bare message with `properties` and `application_properties` in place of its own. The
+    /// body stays as the client encoded it.
+    ///
+    /// # Errors
+    ///
+    /// The encoder's error when a value can't be encoded.
+    pub fn bare_with_properties(
+        &self,
+        properties: &Properties,
+        application_properties: &ApplicationProperties,
+    ) -> Result<Vec<u8>, serde_amqp::Error> {
+        let mut bare = serde_amqp::to_vec(properties)?;
+        bare.extend(serde_amqp::to_vec(application_properties)?);
+        bare.extend_from_slice(&self.bare[self.application.end..]);
+        Ok(bare)
+    }
+
     /// The body of a message whose body is one AMQP value.
     #[must_use]
     pub const fn value(&self) -> Option<&Value> {
@@ -339,6 +356,34 @@ mod tests {
             let message = Message::decode(&payload).unwrap();
             let bare = message.bare_with(&changed).unwrap();
             assert_eq!(bare, [before, &*encoded, &*body].concat());
+        }
+    }
+
+    #[test]
+    fn properties_and_application_properties_are_replaced_and_the_body_is_kept() {
+        let mut application = OrderedMap::new();
+        application.insert("color".to_owned(), SimpleValue::Int(1));
+        let changed = ApplicationProperties(application);
+        let subject = Properties {
+            subject: Some("new".to_owned()),
+            ..Properties::default()
+        };
+        let expected = [
+            serde_amqp::to_vec(&subject).unwrap(),
+            serde_amqp::to_vec(&changed).unwrap(),
+        ]
+        .concat();
+        // The data section with its descriptor as a number, and as the symbol `amqp:data:binary`.
+        let by_code = serde_amqp::to_vec(&Data(Binary::from(b"work".to_vec()))).unwrap();
+        let by_name = [&b"\x00\xa3\x10amqp:data:binary\xa0\x04work"[..]].concat();
+        let own = serde_amqp::to_vec(&Properties::default()).unwrap();
+        let earlier = serde_amqp::to_vec(&ApplicationProperties(OrderedMap::new())).unwrap();
+        for body in [by_code, by_name] {
+            for before in [[&*own, &*earlier].concat(), own.clone(), Vec::new()] {
+                let message = Message::decode(&[&*before, &*body].concat()).unwrap();
+                let bare = message.bare_with_properties(&subject, &changed).unwrap();
+                assert_eq!(bare, [&*expected, &*body].concat());
+            }
         }
     }
 

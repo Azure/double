@@ -41,6 +41,7 @@ var tests = new Dictionary<string, Func<Task>>
     ["wrong-key-refused"] = test_wrong_key_refused,
     ["queue-settings-round-trip"] = test_queue_settings_round_trip,
     ["abandon-redelivers"] = test_abandon_redelivers,
+    ["abandon-with-a-lost-lock"] = test_abandon_with_a_lost_lock,
     ["max-delivery-count-dead-letters"] = test_max_delivery_count_dead_letters,
     ["max-delivery-count-by-lock-expiry"] = test_max_delivery_count_by_lock_expiry,
     ["max-delivery-count-lowered"] = test_max_delivery_count_lowered,
@@ -79,17 +80,58 @@ var tests = new Dictionary<string, Func<Task>>
     ["defer"] = test_defer,
     ["receive-deferred-refused"] = test_receive_deferred_refused,
     ["receive-deferred-several"] = test_receive_deferred_several,
+    ["namespace-lifecycle"] = test_namespace_lifecycle,
+    ["namespace-connection-string"] = test_namespace_connection_string,
+    ["queue-resource-regression"] = test_queue_resource_regression,
+    ["queue-messaging-regression"] = test_queue_messaging_regression,
+    ["topic-resource"] = test_topic_resource,
+    ["topic-refused-settings"] = test_topic_refused_settings,
+    ["subscription-resource"] = test_subscription_resource,
+    ["subscription-refused-settings"] = test_subscription_refused_settings,
+    ["subscription-update-in-use-refused"] = test_subscription_update_in_use_refused,
+    ["rule-resource"] = test_rule_resource,
+    ["default-rule"] = test_default_rule,
+    ["names-and-recreate"] = test_names_and_recreate,
+    ["namespace-recreate"] = test_namespace_recreate,
+    ["namespace-recreate-old-signature"] = test_namespace_recreate_old_signature,
+    ["basic-tier"] = test_basic_tier,
+    ["fan-out"] = test_fan_out,
+    ["subscription-messages"] = test_subscription_messages,
+    ["expiry"] = test_expiry,
+    ["subscription-receive-and-delete"] = test_subscription_receive_and_delete,
+    ["subscription-deferred-complete"] = test_subscription_deferred_complete,
+    ["batch-and-size"] = test_batch_and_size,
+    ["schedule"] = test_schedule,
+    ["topic-schedule-cancel"] = test_topic_schedule_cancel,
+    ["topic-duplicate-detection"] = test_topic_duplicate_detection,
+    ["correlation-filter"] = test_correlation_filter,
+    ["sql-system-properties"] = test_sql_system_properties,
+    ["sql-missing-and-null"] = test_sql_missing_and_null,
+    ["sql-text"] = test_sql_text,
+    ["sql-arithmetic"] = test_sql_arithmetic,
+    ["sql-numbers-and-types"] = test_sql_numbers_and_types,
+    ["sql-logic"] = test_sql_logic,
+    ["sql-refused-filters"] = test_sql_refused_filters,
+    ["sql-refused-actions"] = test_sql_refused_actions,
+    ["rule-actions"] = test_rule_actions,
+    ["rule-manager"] = test_rule_manager,
+    ["rule-manager-operations"] = test_rule_manager_operations,
+    ["rules-arm-to-client"] = test_rules_arm_to_client,
+    ["missing-entities"] = test_missing_entities,
 };
 // The cases an Azure run skips, each with its reason. Every other case must get the same answer from Azure.
 const string notRecorded = "No run against Azure recorded this answer, so the case checks only Azure Double.";
 var skippedOnAzure = new Dictionary<string, string>
 {
+    ["namespace-recreate-old-signature"] =
+        "Azure's rule is unresolved: in one run, Azure accepted a link that relied on a signature of the deleted namespace.",
+    ["entity-recreate-old-links"] =
+        "Azure's rule is unresolved: in one run, the old links of a queue served a queue that was created again at once.",
     ["queue-update-ends-links"] = notRecorded,
+    ["subscription-update-in-use-refused"] = notRecorded,
     ["detached-link-late-settlement"] = notRecorded,
     ["management-replies-settled"] = notRecorded,
     ["management-link-queue-delete"] = notRecorded,
-    ["entity-recreate-old-links"] =
-        "Azure's rule is unresolved: in one run, the old links of a queue served a queue that was created again at once.",
 };
 if (args is ["--results", var results])
 {
@@ -106,7 +148,7 @@ if (args is ["--results", var results])
         : new
         {
             started,
-            versions = new[] { "Azure.Identity", "Azure.ResourceManager", "Azure.ResourceManager.ServiceBus", "Azure.Messaging.ServiceBus" }
+            versions = new[] { "Azure.Identity", "Azure.ResourceManager", "Azure.ResourceManager.ServiceBus", "Azure.Messaging.ServiceBus", "Microsoft.Azure.Amqp" }
                 .ToDictionary(name => name, Version),
             cases,
         };
@@ -453,48 +495,59 @@ static async Task test_queue_recreate()
 }
 
 // ServiceBusClient opens a new link when one ends, so this case uses its AMQP library, which keeps to the links it opened.
-// It checks Azure Double's own choice, because Azure's rule is unresolved. The product can notice the delete before the
-// queue exists again, so a pass doesn't prove that it tells the two queues apart. The Rust test
-// a_link_does_not_reach_a_queue_that_was_created_again_with_the_same_name proves that.
+// It checks Azure Double's own choice, because Azure's rule is unresolved. A pass doesn't prove that the product tells the
+// old and the new entity apart. The Rust test a_link_does_not_reach_an_entity_that_was_created_again_with_the_same_name
+// proves that.
 static async Task test_entity_recreate_old_links()
 {
     var queue = await Fixture.Queue(TimeSpan.FromSeconds(30));
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName);
+    await Topics.Subscription(topic, "s");
     var connectionString = await Fixture.ConnectionString();
     var properties = ServiceBusConnectionStringProperties.Parse(connectionString);
     await using var connection = await SignedInConnection.Open(properties.FullyQualifiedNamespace);
     await connection.SignIn(properties);
     var toQueue = await connection.Sender(queue);
+    var toTopic = await connection.Sender(topicName);
     var fromQueue = await connection.Receiver(queue);
-    var sent = await SignedInConnection.Send(toQueue, "before");
-    Check(sent == "accepted", $"The send before the delete got {sent}.");
-    var got = await fromQueue.Next(TimeSpan.FromSeconds(10));
-    Check(got == "before", $"The receive before the delete returned {got ?? "nothing"}.");
+    var fromSubscription = await connection.Receiver($"{topicName}/Subscriptions/s");
+    foreach (var (sender, receiver) in new[] { (toQueue, fromQueue), (toTopic, fromSubscription) })
+    {
+        var sent = await SignedInConnection.Send(sender, "before");
+        Check(sent == "accepted", $"The send before the delete got {sent}.");
+        var got = await receiver.Next(TimeSpan.FromSeconds(10));
+        Check(got == "before", $"The receive before the delete returned {got ?? "nothing"}.");
+    }
 
+    // The new queue and topic come right after the deletes, normally before the product's next look at the open links.
     await Fixture.DeleteQueue(queue);
     await Fixture.CreateQueue(queue, TimeSpan.FromSeconds(30));
     var steps = new List<string> { "old link to the queue: " + await SignedInConnection.Send(toQueue, "old") };
+    await topic.DeleteAsync(WaitUntil.Completed);
+    await Topics.Subscription(await Topics.Topic(topicName), "s");
+    steps.Add("old link to the topic: " + await SignedInConnection.Send(toTopic, "old"));
 
     await using var client = new ServiceBusClient(connectionString, Fixture.ClientOptions());
-    await using (var sender = client.CreateSender(queue))
-        await sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("work")) { MessageId = "new" });
-    // The old receiver still has credit, so it would get a message that its link can reach.
-    steps.Add("old link from the queue: " + (await fromQueue.Next(TimeSpan.FromSeconds(2)) ?? "nothing"));
-    await using (var receiver = client.CreateReceiver(queue, Fixture.PeekLock()))
+    foreach (var name in new[] { queue, topicName })
     {
-        var held = new List<string>();
-        while (await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(2)) is { } message)
-        {
-            held.Add(message.MessageId);
-            await receiver.CompleteMessageAsync(message);
-        }
-        steps.Add("the queue has: " + string.Join(",", held));
+        await using var sender = client.CreateSender(name);
+        await sender.SendMessageAsync(Work("new"));
     }
-    foreach (var link in new AmqpLink[] { toQueue, fromQueue.Link! })
+    // The old receivers still have credit, so they would get a message that their links can reach.
+    steps.Add("old link from the queue: " + (await fromQueue.Next(TimeSpan.FromSeconds(2)) ?? "nothing"));
+    steps.Add("old link from the subscription: " + (await fromSubscription.Next(TimeSpan.FromSeconds(2)) ?? "nothing"));
+    await using (var receiver = client.CreateReceiver(queue, Fixture.PeekLock()))
+        steps.Add("the queue has: " + string.Join(",", (await receiver.PeekMessagesAsync(10)).Select(message => message.MessageId)));
+    steps.Add("the subscription has: " + string.Join(",", (await Topics.Peek(client, topicName, "s")).Select(message => message.MessageId)));
+    foreach (var link in new AmqpLink[] { toQueue, toTopic, fromQueue.Link!, fromSubscription.Link! })
         steps.Add("an old link ended with: " + await SignedInConnection.End(link));
     const string Ended = "an old link ended with: amqp:not-found";
     var expected = new[]
     {
-        "old link to the queue: amqp:not-found", "old link from the queue: nothing", "the queue has: new", Ended, Ended,
+        "old link to the queue: amqp:not-found", "old link to the topic: amqp:not-found", "old link from the queue: nothing",
+        "old link from the subscription: nothing", "the queue has: new", "the subscription has: new",
+        Ended, Ended, Ended, Ended,
     };
     Check(steps.SequenceEqual(expected), $"The steps were: {string.Join(" | ", steps)}");
 }
@@ -609,9 +662,9 @@ static ServiceBusMessage Work(string id, string body = "work") => new(BinaryData
 
 static ServiceBusReceiverOptions DeadLetters() => new() { ReceiveMode = ServiceBusReceiveMode.PeekLock, PrefetchCount = 0, SubQueue = SubQueue.DeadLetter };
 
-static async Task<ServiceBusReceivedMessage> Receive(ServiceBusReceiver receiver, string what)
+static async Task<ServiceBusReceivedMessage> Receive(ServiceBusReceiver receiver, string what, TimeSpan? wait = null)
 {
-    var message = await Calls.Record("receive", receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10)));
+    var message = await Calls.Record("receive", receiver.ReceiveMessageAsync(wait ?? TimeSpan.FromSeconds(10)));
     Check(message != null, $"The receive of {what} returned no message.");
     return message!;
 }
@@ -659,6 +712,36 @@ static async Task test_abandon_redelivers()
     var next = await Receive(receiver, "m2 again");
     Check(next.MessageId == "m2", $"The message after it is {next.MessageId}.");
     await Refused("complete", () => receiver.CompleteMessageAsync(m1), Reason(ServiceBusFailureReason.MessageLockLost));
+}
+
+// ServiceBusClient names one lock in a settlement, so this case uses its AMQP library, which can send a request with two.
+static async Task test_abandon_with_a_lost_lock()
+{
+    var queue = await Fixture.Queue(TimeSpan.FromSeconds(10));
+    var connectionString = await Fixture.ConnectionString();
+    var properties = ServiceBusConnectionStringProperties.Parse(connectionString);
+    await using var client = new ServiceBusClient(connectionString, Fixture.ClientOptions());
+    await using var sender = client.CreateSender(queue);
+    await using var receiver = client.CreateReceiver(queue, Fixture.PeekLock());
+    await sender.SendMessageAsync(Work("lost"));
+    var lost = await Receive(receiver, "the message whose lock expires");
+    // Sign in while the first lock runs out, so that the later locks cover only the calls that need them.
+    await using var connection = await SignedInConnection.Open(properties.FullyQualifiedNamespace);
+    await connection.SignIn(properties);
+    // The message comes again when its lock has expired, with another lock. The first lock is lost then.
+    var relocked = await Receive(receiver, "the message after its lock expired", TimeSpan.FromSeconds(30));
+    Check(relocked.MessageId == "lost" && relocked.LockToken != lost.LockToken, "The first lock isn't lost.");
+    await sender.SendMessageAsync(Work("held"));
+    var held = await Receive(receiver, "the message whose lock is held");
+    Check(held.MessageId == "held", $"The message is {held.MessageId}.");
+    Check(held.DeliveryCount == 1, $"The first delivery count is {held.DeliveryCount}.");
+    var status = await connection.Settle(queue, "abandoned", Guid.Parse(held.LockToken), Guid.Parse(lost.LockToken));
+    Check(status == 200, $"The abandon got status {status}.");
+    var again = await Receive(receiver, "the message after the abandon");
+    Check(again.MessageId == "held", $"The next message is {again.MessageId}.");
+    Check(again.LockToken != held.LockToken, "The message has the lock of its first delivery.");
+    Check(again.DeliveryCount == 1, $"The delivery count is {again.DeliveryCount}.");
+    await Calls.Record("complete", receiver.CompleteMessageAsync(again));
 }
 
 static async Task test_max_delivery_count_dead_letters()
@@ -1405,6 +1488,1309 @@ static async Task test_receive_deferred_several()
     foreach (var message in both) await Calls.Record("complete", receiver.CompleteMessageAsync(message));
 }
 
+// ---- Topics, subscriptions and rules ----
+
+static async Task test_namespace_lifecycle()
+{
+    var group = await Fixture.Group();
+    var namespaces = group.GetServiceBusNamespaces();
+    var name = Fixture.NewNamespaceName("life");
+    Recorder.Seen.Clear();
+    var created = (await namespaces.CreateOrUpdateAsync(WaitUntil.Completed, name,
+        new ServiceBusNamespaceData(Fixture.Location) { Sku = new ServiceBusSku(ServiceBusSkuName.Standard) })).Value;
+    var put = Recorder.Seen.First(seen => seen.Method == "PUT");
+    Check(put.Status == 201 && put.AsyncOperation != null && put.Location != null, $"The namespace PUT answered {put.Status}.");
+    Check(created.Data.Name == name && created.Data.Sku.Name == ServiceBusSkuName.Standard, "The namespace has another name or SKU.");
+    var read = (await namespaces.GetAsync(name)).Value;
+    Check(read.Data.Name == name, $"The namespace read is named {read.Data.Name}.");
+    var listed = new List<string>();
+    await foreach (var space in namespaces.GetAllAsync()) listed.Add(space.Data.Name);
+    Check(listed.Contains(name), "The list of the resource group's namespaces doesn't include the namespace.");
+    Recorder.Seen.Clear();
+    await read.DeleteAsync(WaitUntil.Completed);
+    var delete = Recorder.Seen.First(seen => seen.Method == "DELETE");
+    Check(delete.Status == 202 && delete.AsyncOperation != null && delete.Location != null, $"The namespace DELETE answered {delete.Status}.");
+    await ArmRefused("get after delete", () => namespaces.GetAsync(name), 404, "NamespaceNotFound");
+}
+
+static Task test_namespace_connection_string() => test_authorization_rule_list_keys();
+
+static async Task test_queue_resource_regression()
+{
+    await test_queue_create();
+    await test_queue_read_list_delete();
+    await test_queue_settings_round_trip();
+}
+
+static async Task test_queue_messaging_regression()
+{
+    await test_send_receive_peek_lock();
+    await test_complete_message();
+    await test_abandon_redelivers();
+    await test_dead_letter_explicit();
+    await test_peek();
+    await test_receive_and_delete();
+    await test_send_batch();
+    await test_schedule_due();
+    await test_cancel_scheduled();
+    await test_defer();
+    await test_renew_lock();
+    await test_missing_queue_operations();
+}
+
+// Runs a Resource Manager call that Azure refuses, and checks its status and error code, and its
+// message when `message` isn't null.
+static async Task ArmRefused(string call, Func<Task> action, int status, string code, string? message = null)
+{
+    try
+    {
+        await action();
+    }
+    catch (RequestFailedException error)
+    {
+        Calls.Seen.Add($"{call} failed with {error.Status} {error.ErrorCode}");
+        Check(error.Status == status && error.ErrorCode == code, $"{call} failed with {error.Status} {error.ErrorCode}, not {status} {code}.");
+        if (message != null)
+            Check(Topics.ArmMessage(error) == message, $"{call} failed with the message: {Topics.ArmMessage(error)}");
+        return;
+    }
+    throw new ScenarioFailure($"{call} succeeded.");
+}
+
+// Runs a client call that Azure refuses with a ServiceBusException, and checks its reason, and its
+// message after the client's additions when `message` isn't null.
+static async Task BusRefused(string call, Func<Task> action, ServiceBusFailureReason reason, string? message = null)
+{
+    try
+    {
+        await action();
+    }
+    catch (ServiceBusException error)
+    {
+        Calls.Seen.Add($"{call} failed with {error.Reason}");
+        Check(error.Reason == reason, $"{call} failed with {error.Reason}, not {reason}.");
+        if (message != null)
+            Check(Topics.Plain(error.Message) == message, $"{call} failed with the message: {Topics.Plain(error.Message)}");
+        return;
+    }
+    throw new ScenarioFailure($"{call} succeeded.");
+}
+
+static async Task test_topic_resource()
+{
+    var space = await Fixture.Namespace();
+    var topics = space.GetServiceBusTopics();
+    var first = Fixture.Unique("topic-b");
+    var second = Fixture.Unique("topic-a");
+    foreach (var name in new[] { first, first, second })
+    {
+        Recorder.Seen.Clear();
+        var made = (await topics.CreateOrUpdateAsync(WaitUntil.Completed, name, new ServiceBusTopicData())).Value;
+        Check(Recorder.Seen.First(seen => seen.Method == "PUT").Status == 200, "A topic PUT didn't answer 200.");
+        var data = made.Data;
+        Check(data.MaxMessageSizeInKilobytes == 256, $"maxMessageSizeInKilobytes is {data.MaxMessageSizeInKilobytes}.");
+        Check(data.DefaultMessageTimeToLive == TimeSpan.MaxValue, $"defaultMessageTimeToLive is {data.DefaultMessageTimeToLive}.");
+        Check(data.MaxSizeInMegabytes == 1024, $"maxSizeInMegabytes is {data.MaxSizeInMegabytes}.");
+        Check(data.RequiresDuplicateDetection == false, "requiresDuplicateDetection isn't false.");
+        Check(data.DuplicateDetectionHistoryTimeWindow == TimeSpan.FromMinutes(10), $"The window is {data.DuplicateDetectionHistoryTimeWindow}.");
+        Check(data.EnableBatchedOperations == true && data.SupportOrdering == true, "Batching or ordering isn't on.");
+        Check(data.SizeInBytes == 0 && data.Status == ServiceBusMessagingEntityStatus.Active, "The size or the status differs.");
+        Check(data.AutoDeleteOnIdle == TimeSpan.MaxValue, $"autoDeleteOnIdle is {data.AutoDeleteOnIdle}.");
+        Check(data.EnablePartitioning == false && data.EnableExpress == false, "Partitioning or express is on.");
+        Check(data.SubscriptionCount == 0, $"subscriptionCount is {data.SubscriptionCount}.");
+        Check(data.AccessedOn == DateTimeOffset.MinValue, $"accessedAt is {data.AccessedOn:O}.");
+        Check(data.CountDetails?.ActiveMessageCount == 0 && data.CountDetails?.DeadLetterMessageCount == 0
+            && data.CountDetails?.ScheduledMessageCount == 0 && data.CountDetails?.TransferMessageCount == 0
+            && data.CountDetails?.TransferDeadLetterMessageCount == 0, "A count isn't 0.");
+        Check(data.CreatedOn != null && data.UpdatedOn >= data.CreatedOn, "createdAt or updatedAt is missing or out of order.");
+        Check(data.Location == space.Data.Location, $"The location is {data.Location}.");
+        Check(data.ResourceType.ToString().Equals("Microsoft.ServiceBus/namespaces/topics", StringComparison.Ordinal), $"The type is {data.ResourceType}.");
+    }
+    var updated = (await topics.CreateOrUpdateAsync(WaitUntil.Completed, first, new ServiceBusTopicData
+    {
+        DefaultMessageTimeToLive = TimeSpan.FromDays(1), MaxSizeInMegabytes = 2048, EnableBatchedOperations = false, SupportOrdering = false,
+    })).Value;
+    Check(updated.Data.DefaultMessageTimeToLive == TimeSpan.FromDays(1) && updated.Data.MaxSizeInMegabytes == 2048
+        && updated.Data.EnableBatchedOperations == false && updated.Data.SupportOrdering == false, "The update didn't change the settings.");
+    await Topics.Subscription(updated, "s1");
+    await Topics.Subscription(updated, "s2");
+    Check((await topics.GetAsync(first)).Value.Data.SubscriptionCount == 2, "subscriptionCount doesn't count the subscriptions.");
+    var listed = new List<string>();
+    await foreach (var topic in topics.GetAllAsync()) listed.Add(topic.Data.Name);
+    var ours = listed.Where(name => name == first || name == second).ToList();
+    Check(ours.SequenceEqual(new[] { first, second }.OrderBy(name => name, StringComparer.Ordinal)), $"The list is {string.Join(",", ours)}.");
+    await ArmRefused("get missing topic", () => topics.GetAsync("missing-topic"), 404, "EntityNotFound", "Topic does not exist");
+    Recorder.Seen.Clear();
+    await updated.DeleteAsync(WaitUntil.Completed);
+    Check(Recorder.Seen.First(seen => seen.Method == "DELETE").Status == 200, "The topic DELETE didn't answer 200.");
+    Recorder.Seen.Clear();
+    await updated.DeleteAsync(WaitUntil.Completed);
+    Check(Recorder.Seen.First(seen => seen.Method == "DELETE").Status == 204, "The DELETE of a missing topic didn't answer 204.");
+}
+
+static async Task test_topic_refused_settings()
+{
+    var space = await Fixture.Namespace();
+    var topics = space.GetServiceBusTopics();
+    var name = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(name);
+    const string Gateway = "MessagingGatewayBadRequest";
+    await ArmRefused("update topic to duplicate detection", () => topics.CreateOrUpdateAsync(WaitUntil.Completed, name,
+        new ServiceBusTopicData { RequiresDuplicateDetection = true }), 400, Gateway,
+        "SubCode=40000. The value for the requires duplicate detection property of an existing Topic cannot be changed.");
+    const string Idle = "The value supplied must be between 00:05:00 and 10675199.02:48:05.4775807. Parameter name: AutoDeleteOnIdle";
+    await ArmRefused("auto delete 1 minute", () => topics.CreateOrUpdateAsync(WaitUntil.Completed, Fixture.Unique("topic-"),
+        new ServiceBusTopicData { AutoDeleteOnIdle = TimeSpan.FromMinutes(1) }), 400, Gateway,
+        $"SubCode=40000. {Idle} Actual value was 00:01:00. ExceptionDescription: {Idle} Actual value was 00:01:00.");
+    await ArmRefused("max size 1500", () => topics.CreateOrUpdateAsync(WaitUntil.Completed, Fixture.Unique("topic-"),
+        new ServiceBusTopicData { MaxSizeInMegabytes = 1500 }), 400, Gateway,
+        "SubCode=40000. The specified value 1500 is invalid. The property MaxSizeInMegabytes, must be one of the following values: 1024;2048;3072;4096;5120.");
+    await ArmRefused("max message size", () => topics.CreateOrUpdateAsync(WaitUntil.Completed, Fixture.Unique("topic-"),
+        new ServiceBusTopicData { MaxMessageSizeInKilobytes = 1024 }), 400, Gateway, "SubCode=40000. Bad Request.");
+    var disabled = Fixture.Unique("topic-");
+    var receiveDisabled = $"Entity 'Status' cannot be set to 'ReceiveDisabled' for '{space.Data.Name}:Topic:{disabled}'.";
+    await ArmRefused("status ReceiveDisabled", () => topics.CreateOrUpdateAsync(WaitUntil.Completed, disabled,
+        new ServiceBusTopicData { Status = ServiceBusMessagingEntityStatus.ReceiveDisabled }), 400, Gateway,
+        $"SubCode=40000. {receiveDisabled} ExceptionDescription: {receiveDisabled}");
+    await ArmRefused("bad name", () => topics.CreateOrUpdateAsync(WaitUntil.Completed, "bad name!", new ServiceBusTopicData()),
+        400, "InvalidEntityName", "EntityName 'bad name!' is Invalid.");
+    await ArmRefused("get missing topic", () => topics.GetAsync("missing-topic"), 404, "EntityNotFound", "Topic does not exist");
+    var deleted = await Topics.Topic(Fixture.Unique("topic-"));
+    await deleted.DeleteAsync(WaitUntil.Completed);
+    await ArmRefused("create subscription in a deleted topic", () => deleted.GetServiceBusSubscriptions()
+        .CreateOrUpdateAsync(WaitUntil.Completed, "s", new ServiceBusSubscriptionData()), 404, "MessagingGatewayNotFoundStatusCode",
+        "The incoming request is not recognized as a namespace policy put request.");
+}
+
+static async Task test_subscription_resource()
+{
+    var topic = await Topics.Topic(Fixture.Unique("topic-"));
+    var subscriptions = topic.GetServiceBusSubscriptions();
+    var made = await Topics.Subscription(topic, "Beta");
+    await Topics.Subscription(topic, "alpha");
+    await Topics.Subscription(topic, "Gamma");
+    var data = made.Data;
+    Check(data.IsClientAffine == false && data.RequiresSession == false, "isClientAffine or requiresSession isn't false.");
+    Check(data.LockDuration == TimeSpan.FromMinutes(1) && data.MaxDeliveryCount == 10, $"The lock is {data.LockDuration}, the count {data.MaxDeliveryCount}.");
+    Check(data.DefaultMessageTimeToLive == TimeSpan.MaxValue && data.AutoDeleteOnIdle == TimeSpan.MaxValue, "A time differs from no limit.");
+    Check(data.DeadLetteringOnMessageExpiration == false && data.DeadLetteringOnFilterEvaluationExceptions == true, "A dead-lettering default differs.");
+    Check(data.MessageCount == 0 && data.Status == ServiceBusMessagingEntityStatus.Active && data.EnableBatchedOperations == true, "The count, status or batching differs.");
+    Check(data.CountDetails?.ActiveMessageCount == 0 && data.CreatedOn != null && data.UpdatedOn != null && data.AccessedOn != null, "A count or a time is missing.");
+    await subscriptions.CreateOrUpdateAsync(WaitUntil.Completed, "Beta", new ServiceBusSubscriptionData { MaxDeliveryCount = 3 });
+    var replaced = (await subscriptions.CreateOrUpdateAsync(WaitUntil.Completed, "Beta", new ServiceBusSubscriptionData { LockDuration = TimeSpan.FromSeconds(30) })).Value;
+    Check(replaced.Data.MaxDeliveryCount == 10 && replaced.Data.LockDuration == TimeSpan.FromSeconds(30), "An update didn't replace every setting.");
+    var other = (await subscriptions.GetAsync("BETA")).Value;
+    Check(other.Data.Name == "BETA", $"A GET with another case answers the name {other.Data.Name}.");
+    var listed = new List<string>();
+    await foreach (var subscription in subscriptions.GetAllAsync()) listed.Add(subscription.Data.Name);
+    Check(listed.SequenceEqual(new[] { "alpha", "Beta", "Gamma" }), $"The list is {string.Join(",", listed)}.");
+    var rules = new List<string>();
+    await foreach (var rule in made.GetServiceBusRules().GetAllAsync()) rules.Add(rule.Data.Name);
+    Check(rules.SequenceEqual(new[] { "$Default" }), $"The new subscription's rules are {string.Join(",", rules)}.");
+    await ArmRefused("get missing subscription", () => subscriptions.GetAsync("missing"), 404, "SubscriptionNotFound", "Subscription does not exist");
+    Recorder.Seen.Clear();
+    await made.DeleteAsync(WaitUntil.Completed);
+    await made.DeleteAsync(WaitUntil.Completed);
+    var deletes = Recorder.Seen.Where(seen => seen.Method == "DELETE").Select(seen => seen.Status).ToList();
+    Check(deletes.SequenceEqual(new[] { 200, 204 }), $"The DELETEs answered {string.Join(",", deletes)}.");
+    await Topics.Subscription(topic, new string('s', 50));
+    var missing = (await (await Fixture.Namespace()).GetServiceBusTopics().CreateOrUpdateAsync(WaitUntil.Completed, Fixture.Unique("topic-"), new ServiceBusTopicData())).Value;
+    await missing.DeleteAsync(WaitUntil.Completed);
+    var none = new List<string>();
+    await foreach (var subscription in missing.GetServiceBusSubscriptions().GetAllAsync()) none.Add(subscription.Data.Name);
+    Check(none.Count == 0, "A missing topic lists subscriptions.");
+}
+
+static async Task test_subscription_refused_settings()
+{
+    var space = await Fixture.Namespace();
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName);
+    var subscriptions = topic.GetServiceBusSubscriptions();
+    const string Gateway = "MessagingGatewayBadRequest";
+    await Topics.Subscription(topic, "Plain");
+    await ArmRefused("subscription change session", () => subscriptions.CreateOrUpdateAsync(WaitUntil.Completed, "Plain",
+        new ServiceBusSubscriptionData { RequiresSession = true }), 400, Gateway,
+        "BR0012The value for the RequiresSession property of an existing Subscription cannot be changed.");
+    await ArmRefused("lock 6 minutes", () => subscriptions.CreateOrUpdateAsync(WaitUntil.Completed, "lock",
+        new ServiceBusSubscriptionData { LockDuration = TimeSpan.FromMinutes(6) }), 400, Gateway,
+        "The supplied lock time exceeds the allowed maximum of '5' minutes.");
+    await ArmRefused("max delivery 0", () => subscriptions.CreateOrUpdateAsync(WaitUntil.Completed, "count",
+        new ServiceBusSubscriptionData { MaxDeliveryCount = 0 }), 400, "InvalidResourceDefinitionBadRequest");
+    await ArmRefused("name of 51", () => subscriptions.CreateOrUpdateAsync(WaitUntil.Completed, new string('s', 51),
+        new ServiceBusSubscriptionData()), 400, Gateway, "Value cannot be null. Parameter name: entityInfo.");
+    var host = Topics.Host(await Fixture.ConnectionString());
+    await ArmRefused("bad name", () => subscriptions.CreateOrUpdateAsync(WaitUntil.Completed, "bad name!",
+        new ServiceBusSubscriptionData()), 400, Gateway,
+        $"'sb://{host}/{topicName}/subscriptions/bad%20name!?api-version=2024-05' contains character(s) that is not allowed by Service Bus. Entity segments can contain only letters, numbers, periods (.), hyphens (-), and underscores (_).");
+    await ArmRefused("client affine", () => subscriptions.CreateOrUpdateAsync(WaitUntil.Completed, "affine",
+        new ServiceBusSubscriptionData { IsClientAffine = true }), 400, Gateway,
+        "Client-Affine subscriptions are not supported in the current tier. Parameter name: IsClientAffine.");
+    await ArmRefused("get missing subscription", () => subscriptions.GetAsync("missing"), 404, "SubscriptionNotFound", "Subscription does not exist");
+    var plain = (await subscriptions.GetAsync("Plain")).Value;
+    await plain.DeleteAsync(WaitUntil.Completed);
+    await ArmRefused("create rule in a deleted subscription", () => plain.GetServiceBusRules().CreateOrUpdateAsync(WaitUntil.Completed, "r",
+        Topics.Sql("1=1")), 404, "MessagingGatewayNotFoundStatusCode",
+        $"The messaging entity '{space.Data.Name}:Topic:{topicName}|Plain|r' could not be found.");
+}
+
+static async Task test_subscription_update_in_use_refused()
+{
+    const string Refusal = "Azure Double doesn't implement Subscriptions_CreateOrUpdate with a changed setting while a receiver is open or a message is locked.";
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName);
+    var subscriptions = topic.GetServiceBusSubscriptions();
+    // The lock lasts longer than the case, so it never ends by itself.
+    Task<ArmOperation<ServiceBusSubscriptionResource>> Update(int count) => subscriptions.CreateOrUpdateAsync(WaitUntil.Completed, "s",
+        new ServiceBusSubscriptionData { LockDuration = TimeSpan.FromMinutes(5), MaxDeliveryCount = count });
+    async Task Count(int expected, string when)
+    {
+        var count = (await subscriptions.GetAsync("s")).Value.Data.MaxDeliveryCount;
+        Check(count == expected, $"The subscription has the maxDeliveryCount {count} {when}, not {expected}.");
+    }
+    await Update(10);
+    await using var client = await Fixture.Client();
+
+    // An open receiver that holds no lock. It isn't in an `await using`, because closing a receiver
+    // that an update just ended can time out, and that error would hide the failed check.
+    var idle = client.CreateReceiver(topicName, "s", Fixture.PeekLock());
+    Check(await idle.ReceiveMessageAsync(TimeSpan.FromSeconds(1)) == null, "The new subscription has a message.");
+    await ArmRefused("update with an open receiver", () => Update(9), 501, "NotImplemented", Refusal);
+    await Count(10, "after the refused update with an open receiver");
+    await Update(10);
+    await idle.DisposeAsync();
+    // Closing a receiver returns before the service handles it. The service handles a connection's
+    // frames in order, so an accepted send on the same connection shows that the receiver is gone.
+    await using var sender = client.CreateSender(topicName);
+    await sender.SendMessageAsync(Work("held"));
+    // Closing that receiver is enough, because it held no lock.
+    await Update(9);
+    await Count(9, "after the update with no receiver");
+
+    // A lock that a closed receiver left.
+    await using (var holder = client.CreateReceiver(topicName, "s", Fixture.PeekLock()))
+    {
+        var held = await holder.ReceiveMessageAsync(TimeSpan.FromSeconds(10));
+        Check(held?.MessageId == "held", $"The receiver got {held?.MessageId ?? "nothing"}.");
+    }
+    await sender.SendMessageAsync(Work("after"));
+    await ArmRefused("update with a held lock", () => Update(8), 501, "NotImplemented", Refusal);
+    await Count(9, "after the refused update with a held lock");
+    await Update(9);
+}
+
+static async Task test_rule_resource()
+{
+    var topic = await Topics.Topic(Fixture.Unique("topic-"));
+    var subscription = await Topics.Subscription(topic, "s");
+    var rules = subscription.GetServiceBusRules();
+    Recorder.Seen.Clear();
+    var defaultRule = (await rules.GetAsync("$Default")).Value;
+    Check(Recorder.Seen.Last().Status == 200 && defaultRule.Data.SqlFilter?.SqlExpression == "1=1", "$Default isn't the SQL filter 1=1.");
+    var sql = (await rules.CreateOrUpdateAsync(WaitUntil.Completed, "sql", Topics.Sql("color = 'red'", "SET a = 1"))).Value;
+    Check(sql.Data.FilterType == ServiceBusFilterType.SqlFilter && sql.Data.SqlFilter.SqlExpression == "color = 'red'"
+        && sql.Data.SqlFilter.CompatibilityLevel == 20 && sql.Data.Action?.SqlExpression == "SET a = 1"
+        && sql.Data.Action?.CompatibilityLevel == 20, "The SQL rule's body differs.");
+    Check(sql.Data.ResourceType.ToString() == "Microsoft.ServiceBus/namespaces/topics/subscriptions/rules", $"The type is {sql.Data.ResourceType}.");
+    await rules.CreateOrUpdateAsync(WaitUntil.Completed, "notype", new ServiceBusRuleData { SqlFilter = new ServiceBusSqlFilter { SqlExpression = "a = 1" } });
+    var empty = (await rules.CreateOrUpdateAsync(WaitUntil.Completed, "empty", new ServiceBusRuleData())).Value;
+    Check(empty.Data.SqlFilter?.SqlExpression == "1=1", "A rule without a filter isn't 1=1.");
+    var correlation = new ServiceBusRuleData { FilterType = ServiceBusFilterType.CorrelationFilter, CorrelationFilter = new ServiceBusCorrelationFilter { Subject = "s", CorrelationId = "c" } };
+    var made = (await rules.CreateOrUpdateAsync(WaitUntil.Completed, "correlation", correlation)).Value;
+    Check(made.Data.CorrelationFilter?.Subject == "s" && made.Data.CorrelationFilter?.CorrelationId == "c", "The correlation rule's body differs.");
+    await ArmRefused("empty correlation rule", () => rules.CreateOrUpdateAsync(WaitUntil.Completed, "nothing",
+        new ServiceBusRuleData { FilterType = ServiceBusFilterType.CorrelationFilter, CorrelationFilter = new ServiceBusCorrelationFilter() }),
+        400, "MessagingGatewayBadRequest", "At least one system or user property must be set for a correlation filter.");
+    var both = (await rules.CreateOrUpdateAsync(WaitUntil.Completed, "both", new ServiceBusRuleData
+    {
+        SqlFilter = new ServiceBusSqlFilter { SqlExpression = "b = 2" }, CorrelationFilter = new ServiceBusCorrelationFilter { Subject = "x" },
+    })).Value;
+    Check(both.Data.FilterType == ServiceBusFilterType.SqlFilter && both.Data.SqlFilter?.SqlExpression == "b = 2", "A rule with both filters didn't keep the SQL one.");
+    var replaced = (await rules.CreateOrUpdateAsync(WaitUntil.Completed, "sql", correlation)).Value;
+    Check(replaced.Data.FilterType == ServiceBusFilterType.CorrelationFilter, "The SQL rule wasn't replaced.");
+    await ArmRefused("rule name of 51", () => rules.CreateOrUpdateAsync(WaitUntil.Completed, new string('r', 51), Topics.Sql("1=1")),
+        400, "MessagingGatewayBadRequest", "The entity name 'Rule' cannot exceed '50' characters. Parameter name: entityName.");
+    var names = await Topics.RuleNames(subscription);
+    Check(names == "both,correlation,empty,notype,sql", $"The rules are {names}.");
+    Recorder.Seen.Clear();
+    await rules.CreateOrUpdateAsync(WaitUntil.Completed, "$Default", Topics.Sql("1=1"));
+    Check(Recorder.Seen.Last().Status == 200, "Creating $Default again didn't answer 200.");
+}
+
+static async Task test_default_rule()
+{
+    var topic = await Topics.Topic(Fixture.Unique("topic-"));
+    async Task<string> Listed(ServiceBusSubscriptionResource subscription)
+    {
+        var listed = new List<string>();
+        await foreach (var rule in subscription.GetServiceBusRules().GetAllAsync())
+            listed.Add($"{rule.Data.Name}={rule.Data.SqlFilter?.SqlExpression}");
+        return string.Join(",", listed);
+    }
+    var steps = new List<string>();
+    var first = await Topics.Subscription(topic, "first");
+    steps.Add("new: " + await Listed(first));
+    await Topics.Only(first, "r1", Topics.Sql("a = 1"));
+    steps.Add("after r1: " + await Listed(first));
+    await Topics.Only(first, "$Default", Topics.Sql("1=1"));
+    steps.Add("after $Default is created again: " + await Listed(first));
+    await Topics.Only(first, "r2", Topics.Sql("a = 2"));
+    steps.Add("after r2: " + await Listed(first));
+    var second = await Topics.Subscription(topic, "second");
+    await Topics.Only(second, "$Default", Topics.Sql("a = 3"));
+    steps.Add("after $Default is replaced: " + await Listed(second));
+    await Topics.Only(second, "r1", Topics.Sql("a = 1"));
+    steps.Add("after r1 on a replaced $Default: " + await Listed(second));
+    var third = await Topics.Subscription(topic, "third");
+    await ArmRefused("refused rule", () => Topics.Only(third, "bad", Topics.Sql("a =")), 400, "MessagingGatewayBadRequest",
+        "There was an error parsing the SQL expression. [Token line=2, column=0, Token in error= , Additional details= syntax error, unexpected EOF]");
+    steps.Add("after a refused rule: " + await Listed(third));
+    await (await third.GetServiceBusRules().GetAsync("$Default")).Value.DeleteAsync(WaitUntil.Completed);
+    steps.Add("after the last rule is deleted: " + await Listed(third));
+    await topic.GetServiceBusSubscriptions().CreateOrUpdateAsync(WaitUntil.Completed, "third", new ServiceBusSubscriptionData());
+    steps.Add("after an update of the subscription without rules: " + await Listed(third));
+    var expected = new[]
+    {
+        "new: $Default=1=1", "after r1: r1=a = 1", "after $Default is created again: r1=a = 1", "after r2: r1=a = 1,r2=a = 2",
+        "after $Default is replaced: ", "after r1 on a replaced $Default: r1=a = 1", "after a refused rule: $Default=1=1",
+        "after the last rule is deleted: ", "after an update of the subscription without rules: ",
+    };
+    Check(steps.SequenceEqual(expected), $"The rules were: {string.Join(" | ", steps)}");
+}
+
+static async Task test_names_and_recreate()
+{
+    var space = await Fixture.Namespace();
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName);
+    var queueName = await Fixture.Queue(TimeSpan.FromSeconds(30));
+    await ArmRefused("queue with a topic's name", () => space.GetServiceBusQueues().CreateOrUpdateAsync(WaitUntil.Completed, topicName,
+        new ServiceBusQueueData()), 400, "MessagingGatewayBadRequest", "SubCode=40000. Bad Request.");
+    await ArmRefused("topic with a queue's name", () => space.GetServiceBusTopics().CreateOrUpdateAsync(WaitUntil.Completed, queueName,
+        new ServiceBusTopicData()), 400, "MessagingGatewayBadRequest", "SubCode=40000. Bad Request.");
+    var upper = (await space.GetServiceBusTopics().GetAsync(topicName.ToUpperInvariant())).Value;
+    Check(upper.Data.Name == topicName.ToUpperInvariant(), $"The topic read in another case is named {upper.Data.Name}.");
+    var subscription = await Topics.Subscription(topic, "s");
+    await using var client = await Fixture.Client();
+    await using var sender = client.CreateSender(topicName);
+    await sender.SendMessageAsync(Work("old"));
+    await using var receiver = client.CreateReceiver(topicName, "s", Fixture.PeekLock());
+    var before = await Receive(receiver, "old");
+    Check(before.MessageId == "old", $"The receive before the delete returned {before.MessageId}.");
+    await subscription.DeleteAsync(WaitUntil.Completed);
+    await Task.Delay(TimeSpan.FromSeconds(1));
+    await BusRefused("receive on open receiver after the subscription's delete", () => receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(5)),
+        ServiceBusFailureReason.MessagingEntityNotFound, $"The messaging entity '{space.Data.Name}:Topic:{topicName}|s' could not be found.");
+    await Topics.Subscription(topic, "s");
+    await using (var again = client.CreateReceiver(topicName, "s", Fixture.PeekLock()))
+        Check(await again.ReceiveMessageAsync(TimeSpan.FromSeconds(2)) == null, "The recreated subscription has a message.");
+    await topic.DeleteAsync(WaitUntil.Completed);
+    await Task.Delay(TimeSpan.FromSeconds(1));
+    var host = Topics.Host(await Fixture.ConnectionString());
+    await BusRefused("send on open sender after the topic's delete", () => sender.SendMessageAsync(Work("lost")),
+        ServiceBusFailureReason.MessagingEntityNotFound,
+        $"Put token failed. status-code: 404, status-description: The messaging entity 'sb://{host}/{topicName}' could not be found.");
+    await using var queueSender = client.CreateSender(queueName);
+    await queueSender.SendMessageAsync(Work("old"));
+    await using var queueReceiver = client.CreateReceiver(queueName, Fixture.PeekLock());
+    var queued = await Receive(queueReceiver, "old");
+    Check(queued.MessageId == "old", $"The receive before the queue's delete returned {queued.MessageId}.");
+    await (await space.GetServiceBusQueues().GetAsync(queueName)).Value.DeleteAsync(WaitUntil.Completed);
+    await Task.Delay(TimeSpan.FromSeconds(1));
+    var missingQueue = $"Put token failed. status-code: 404, status-description: The messaging entity 'sb://{host}/{queueName}' could not be found.";
+    await BusRefused("receive on open receiver after the queue's delete", () => queueReceiver.ReceiveMessageAsync(TimeSpan.FromSeconds(5)),
+        ServiceBusFailureReason.MessagingEntityNotFound, missingQueue);
+    await BusRefused("send on open sender after the queue's delete", () => queueSender.SendMessageAsync(Work("lost")),
+        ServiceBusFailureReason.MessagingEntityNotFound, missingQueue);
+    var recreated = await Topics.Topic(topicName);
+    var count = 0;
+    await foreach (var _ in recreated.GetServiceBusSubscriptions().GetAllAsync()) count++;
+    Check(count == 0, $"The recreated topic has {count} subscriptions.");
+    await Topics.Subscription(recreated, "s");
+    await using var after = client.CreateReceiver(topicName, "s", Fixture.PeekLock());
+    Check(await after.ReceiveMessageAsync(TimeSpan.FromSeconds(2)) == null, "The recreated topic has a message.");
+}
+
+static async Task test_namespace_recreate()
+{
+    var first = await Fixture.RecreatedNamespace("kept", "other");
+    var parts = ServiceBusConnectionStringProperties.Parse(first);
+    var host = parts.FullyQualifiedNamespace;
+    var credential = new AzureNamedKeyCredential(parts.SharedAccessKeyName, parts.SharedAccessKey);
+    await using var client = new ServiceBusClient(host, credential, Fixture.ClientOptions());
+    await using (var before = client.CreateSender("kept"))
+        await Calls.Record("send with the first key", before.SendMessageAsync(Work("old")));
+
+    await Fixture.DeleteRecreatedNamespace();
+    var second = ServiceBusConnectionStringProperties.Parse(await Fixture.RecreatedNamespace("kept", "other"));
+    Check(second.SharedAccessKey != parts.SharedAccessKey, "The recreated namespace has the key of the first one.");
+    foreach (var queue in new[] { "kept", "other" })
+    {
+        await using var stale = client.CreateSender(queue);
+        try
+        {
+            await Calls.Record($"send to {queue} with the first key", stale.SendMessageAsync(Work("refused")));
+        }
+        catch (UnauthorizedAccessException)
+        {
+            continue;
+        }
+        throw new ScenarioFailure($"A send to {queue} with the key of the deleted namespace succeeded.");
+    }
+
+    credential.Update(second.SharedAccessKeyName, second.SharedAccessKey);
+    foreach (var queue in new[] { "kept", "other" })
+    {
+        await using var sender = client.CreateSender(queue);
+        await Calls.Record($"send to {queue} with the second key", sender.SendMessageAsync(Work("new")));
+        await using var receiver = client.CreateReceiver(queue, new ServiceBusReceiverOptions { ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete });
+        var ids = new List<string>();
+        while (await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(2)) is { } message) ids.Add(message.MessageId);
+        Check(ids.SequenceEqual(new[] { "new" }), $"{queue} has the messages {string.Join(", ", ids)}.");
+    }
+}
+
+// ServiceBusClient puts a signature on $cbs for each link, so this case uses its AMQP library, which can open a link that
+// relies on a signature the connection already has. It checks Azure Double's own choice, because Azure's rule is unresolved.
+static async Task test_namespace_recreate_old_signature()
+{
+    var first = ServiceBusConnectionStringProperties.Parse(await Fixture.RecreatedNamespace("kept", "other"));
+    await using var connection = await SignedInConnection.Open(first.FullyQualifiedNamespace);
+    await connection.SignIn(first);
+    var steps = new List<string> { "first signature: " + await connection.Send("kept", "old") };
+
+    await Fixture.DeleteRecreatedNamespace();
+    var connectionString = await Fixture.RecreatedNamespace("kept", "other");
+    var second = ServiceBusConnectionStringProperties.Parse(connectionString);
+    Check(second.SharedAccessKey != first.SharedAccessKey, "The recreated namespace has the key of the first one.");
+    foreach (var queue in new[] { "kept", "other" })
+        steps.Add($"new link to {queue}: " + await connection.Send(queue, "refused"));
+    await connection.SignIn(second);
+    foreach (var queue in new[] { "kept", "other" })
+        steps.Add($"second signature, {queue}: " + await connection.Send(queue, "new"));
+
+    await using var client = new ServiceBusClient(connectionString, Fixture.ClientOptions());
+    foreach (var queue in new[] { "kept", "other" })
+    {
+        await using var receiver = client.CreateReceiver(queue, Fixture.PeekLock());
+        steps.Add($"{queue} has: " + string.Join(",", (await receiver.PeekMessagesAsync(10)).Select(message => message.MessageId)));
+    }
+    var expected = new[]
+    {
+        "first signature: accepted", "new link to kept: amqp:unauthorized-access", "new link to other: amqp:unauthorized-access",
+        "second signature, kept: accepted", "second signature, other: accepted", "kept has: new", "other has: new",
+    };
+    Check(steps.SequenceEqual(expected), $"The steps were: {string.Join(" | ", steps)}");
+}
+
+static async Task test_basic_tier()
+{
+    var group = await Fixture.Group();
+    var name = Fixture.NewNamespaceName("basic");
+    var basic = (await group.GetServiceBusNamespaces().CreateOrUpdateAsync(WaitUntil.Completed, name,
+        new ServiceBusNamespaceData(Fixture.Location) { Sku = new ServiceBusSku(ServiceBusSkuName.Basic) })).Value;
+    var refusal = $"Cannot operate on type Topic because the namespace '{name}' is using 'Basic' tier.";
+    await ArmRefused("topic in Basic", () => basic.GetServiceBusTopics().CreateOrUpdateAsync(WaitUntil.Completed, "t", new ServiceBusTopicData()),
+        400, "MessagingGatewayBadRequest", $"SubCode=40000. {refusal} ExceptionDescription: {refusal}");
+    var count = 0;
+    await foreach (var _ in basic.GetServiceBusTopics().GetAllAsync()) count++;
+    Check(count == 0, $"The Basic namespace lists {count} topics.");
+    await ArmRefused("get topic in Basic", () => basic.GetServiceBusTopics().GetAsync("t"), 404, "EntityNotFound", "Topic does not exist");
+}
+
+static async Task test_missing_entities()
+{
+    var space = await Fixture.Namespace();
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName);
+    await Topics.Subscription(topic, "s");
+    var queueName = await Fixture.Queue(TimeSpan.FromSeconds(30));
+    var host = Topics.Host(await Fixture.ConnectionString());
+    var ns = space.Data.Name;
+    var notFound = ServiceBusFailureReason.MessagingEntityNotFound;
+    await using var client = await Fixture.Client();
+    await using (var sender = client.CreateSender("missing-topic"))
+        await BusRefused("send to missing topic", () => sender.SendMessageAsync(Work("lost")), notFound,
+            $"Put token failed. status-code: 404, status-description: The messaging entity 'sb://{host}/missing-topic' could not be found.");
+    await Refused<InvalidOperationException>("send to a subscription", async () =>
+    {
+        await using var sender = client.CreateSender($"{topicName}/Subscriptions/s");
+        await sender.SendMessageAsync(Work("lost"));
+    }, error => error.Message.Contains("Cannot create a message sender for a subscription", StringComparison.Ordinal));
+    await using (var receiver = client.CreateReceiver(topicName, Fixture.PeekLock()))
+    {
+        try
+        {
+            await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(5));
+            throw new ScenarioFailure("A receive from a topic succeeded.");
+        }
+        catch (ServiceBusException error)
+        {
+            var message = Topics.Plain(error.Message);
+            Check(error.Reason == notFound && message.StartsWith($"The messaging entity '{ns}:Topic:{topicName}|", StringComparison.Ordinal)
+                && message.EndsWith("' could not be found.", StringComparison.Ordinal), $"The receive from a topic failed with {error.Reason}: {message}");
+        }
+    }
+    await using (var receiver = client.CreateReceiver(topicName, "missing", Fixture.PeekLock()))
+    {
+        await BusRefused("receive from missing subscription", () => receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(5)), notFound,
+            $"The messaging entity '{ns}:Topic:{topicName}|missing' could not be found.");
+        // Azure closes the link, and the client reports either the reason or only that the link closed.
+        try
+        {
+            await receiver.PeekMessageAsync();
+            throw new ScenarioFailure("A peek of a missing subscription succeeded.");
+        }
+        catch (ServiceBusException error)
+        {
+            Calls.Seen.Add($"peek missing subscription failed with {error.Reason}");
+            Check((AzureTarget.Current != null && error.Reason == ServiceBusFailureReason.ServiceTimeout) || (error.Reason == notFound
+                && Topics.Plain(error.Message) == $"The messaging entity '{ns}:Topic:{topicName}|missing' could not be found."),
+                $"The peek of a missing subscription failed with {error.Reason}: {Topics.Plain(error.Message)}");
+        }
+    }
+    await using (var receiver = client.CreateReceiver("missing-topic", "s", Fixture.PeekLock()))
+    {
+        await BusRefused("receive from missing topic", () => receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(5)), notFound,
+            $"Put token failed. status-code: 404, status-description: The messaging entity 'sb://{host}/missing-topic/Subscriptions/s' could not be found.");
+        await BusRefused("peek missing topic", () => receiver.PeekMessageAsync(), notFound,
+            $"Put token failed. status-code: 404, status-description: The messaging entity 'sb://{host}/missing-topic/Subscriptions/s/$management' could not be found.");
+    }
+    await using (var receiver = client.CreateReceiver(queueName, "s", Fixture.PeekLock()))
+        await BusRefused("receive from a subscription of a queue", () => receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(5)), notFound,
+            $"The messaging entity '{ns}:Queue:{queueName}|s' could not be found.");
+    await using (var receiver = client.CreateReceiver(topicName, Fixture.PeekLock()))
+        Check(await receiver.PeekMessageAsync() == null, "A peek of a topic returned a message.");
+    await Refused<InvalidOperationException>("session receiver on plain subscription", () => client.AcceptSessionAsync(topicName, "s", "session-1"),
+        error => error.Message.Contains("does not require sessions", StringComparison.Ordinal));
+}
+
+static async Task test_fan_out()
+{
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName);
+    await using var client = await Fixture.Client();
+    await using var sender = client.CreateSender(topicName);
+    await Calls.Record("send before subscriptions", sender.SendMessageAsync(Work("zero")));
+    foreach (var name in new[] { "a", "b", "c" }) await Topics.Subscription(topic, name);
+    var one = Work("one");
+    one.Subject = "s";
+    one.ContentType = "t";
+    one.ApplicationProperties["k"] = 1;
+    await sender.SendMessageAsync(one);
+    await sender.SendMessageAsync(Work("two"));
+    await sender.SendMessageAsync(Work("three"));
+    await using var a = client.CreateReceiver(topicName, "a", Fixture.PeekLock());
+    await using var b = client.CreateReceiver(topicName, "b", Fixture.PeekLock());
+    await using var c = client.CreateReceiver(topicName, "c", Fixture.PeekLock());
+    var fromA = await Receive(a, "one from a");
+    var fromB = await Receive(b, "one from b");
+    var got = $"a got {Topics.Describe(fromA)} | b got {Topics.Describe(fromB)}";
+    const string Expected = "[one seq=1 enq=2 n=1 subject=s type=t props=k:Int32=1]";
+    Check(got == $"a got {Expected} | b got {Expected}", got);
+    await a.CompleteMessageAsync(fromA);
+    await b.AbandonMessageAsync(fromB);
+    await BusRefused("complete with another subscription's receiver", () => c.CompleteMessageAsync(fromA), ServiceBusFailureReason.MessageLockLost);
+    var left = new List<string>();
+    foreach (var name in new[] { "a", "b", "c" })
+        left.Add($"left in {name}: " + Topics.Describe(await Topics.Drain(client, topicName, name)));
+    var expected = new[]
+    {
+        "left in a: [two seq=2 enq=3 n=1] [three seq=3 enq=4 n=1]",
+        "left in b: [one seq=1 enq=2 n=2 subject=s type=t props=k:Int32=1] [two seq=2 enq=3 n=1] [three seq=3 enq=4 n=1]",
+        "left in c: [one seq=1 enq=2 n=1 subject=s type=t props=k:Int32=1] [two seq=2 enq=3 n=1] [three seq=3 enq=4 n=1]",
+    };
+    Check(left.SequenceEqual(expected), string.Join(" | ", left));
+}
+
+static async Task test_subscription_messages()
+{
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName);
+    await Topics.Subscription(topic, "work", new ServiceBusSubscriptionData { MaxDeliveryCount = 2 });
+    await using var client = await Fixture.Client();
+    await using var sender = client.CreateSender(topicName);
+    foreach (var id in new[] { "m1", "m2", "m3", "m4" }) await sender.SendMessageAsync(Work(id));
+    await using var receiver = client.CreateReceiver(topicName, "work", Fixture.PeekLock());
+    var steps = new List<string>();
+    var m1 = await Receive(receiver, "m1");
+    await receiver.DeadLetterMessageAsync(m1, "why", "because");
+    steps.Add("dead-letter => " + Topics.Describe(m1));
+    var m2 = await Receive(receiver, "m2");
+    await receiver.DeferMessageAsync(m2);
+    var deferred = await receiver.ReceiveDeferredMessageAsync(m2.SequenceNumber);
+    steps.Add("defer => " + Topics.Describe(deferred));
+    var m3 = await Receive(receiver, "m3");
+    var until = m3.LockedUntil;
+    // The lock's end is in whole milliseconds, so a renewal at once can end at the same time.
+    await Task.Delay(TimeSpan.FromMilliseconds(100));
+    await receiver.RenewMessageLockAsync(m3);
+    Check(m3.LockedUntil > until, "The renewed lock doesn't end later.");
+    steps.Add("renew => " + Topics.Describe(m3));
+    var first = await Receive(receiver, "m4");
+    await receiver.AbandonMessageAsync(first);
+    var second = await Receive(receiver, "m4 again");
+    await receiver.AbandonMessageAsync(second, new Dictionary<string, object> { ["extra"] = 1 });
+    steps.Add("max delivery => " + Topics.Describe(new[] { first, second }));
+    await receiver.CompleteMessageAsync(m3);
+    await receiver.CompleteMessageAsync(deferred);
+    steps.Add("dead letters of work => " + Topics.Describe(await Topics.Drain(client, topicName, "work", dead: true)));
+    var expected = new[]
+    {
+        "dead-letter => [m1 seq=1 enq=1 n=1]",
+        "defer => [m2 seq=2 enq=2 n=2 state=Deferred]",
+        "renew => [m3 seq=3 enq=3 n=1]",
+        "max delivery => [m4 seq=4 enq=4 n=1] [m4 seq=4 enq=4 n=2]",
+        "dead letters of work => [m1 seq=1 enq=1 n=1 dlq=why/because/ props=DeadLetterReason:String=why,DeadLetterErrorDescription:String=because] [m4 seq=4 enq=4 n=3 dlq=MaxDeliveryCountExceeded/Message could not be consumed after 2 delivery attempts./ props=extra:Int32=1,DeadLetterReason:String=MaxDeliveryCountExceeded,DeadLetterErrorDescription:String=Message could not be consumed after 2 delivery attempts.]",
+    };
+    Check(steps.SequenceEqual(expected), string.Join(" | ", steps));
+}
+
+static async Task test_expiry()
+{
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName);
+    var twelveSeconds = TimeSpan.FromSeconds(12);
+    await Topics.Subscription(topic, "expire", new ServiceBusSubscriptionData { DefaultMessageTimeToLive = twelveSeconds, DeadLetteringOnMessageExpiration = true });
+    await Topics.Subscription(topic, "expire-drop", new ServiceBusSubscriptionData { DefaultMessageTimeToLive = twelveSeconds });
+    await Topics.Subscription(topic, "own", new ServiceBusSubscriptionData { DeadLetteringOnMessageExpiration = true });
+    var failing = await Topics.Subscription(topic, "failing", new ServiceBusSubscriptionData { DeadLetteringOnFilterEvaluationExceptions = false });
+    await Topics.Only(failing, "fails", Topics.Sql("1 / 0 = 1"));
+    await using var client = await Fixture.Client();
+    await using var sender = client.CreateSender(topicName);
+    await sender.SendMessageAsync(Work("plain"));
+    var shortLived = Work("short");
+    shortLived.TimeToLive = TimeSpan.FromSeconds(8);
+    await sender.SendMessageAsync(shortLived);
+    var steps = new List<string>();
+    // Azure gives a subscription its copies some time after the send. The double does it in the send.
+    if (AzureTarget.Current != null) await Topics.Arrived(client, topicName, "own", 2);
+    await using (var peeker = client.CreateReceiver(topicName, "own", Fixture.PeekLock()))
+        steps.Add("peek before expiry: " + Topics.Describe(await peeker.PeekMessagesAsync(10)));
+    await Task.Delay(TimeSpan.FromSeconds(15));
+    var names = new[] { "expire", "expire-drop", "own", "failing" };
+    foreach (var name in names) steps.Add($"active of {name} => " + Topics.Describe(await Topics.Drain(client, topicName, name)));
+    foreach (var name in names) steps.Add($"dead letters of {name} => " + Topics.Describe(await Topics.Drain(client, topicName, name, dead: true)));
+    const string Ttl = "dlq=TTLExpiredException/The message expired and was dead lettered./ props=DeadLetterReason:String=TTLExpiredException,DeadLetterErrorDescription:String=The message expired and was dead lettered.";
+    var expected = new[]
+    {
+        "peek before expiry: [plain seq=1 enq=1 n=0] [short seq=2 enq=2 n=0 ttl=00:00:08]",
+        "active of expire => ", "active of expire-drop => ", "active of own => [plain seq=1 enq=1 n=1]", "active of failing => ",
+        $"dead letters of expire => [plain seq=1 enq=1 n=1 ttl=00:00:12 {Ttl}] [short seq=2 enq=2 n=1 ttl=00:00:08 {Ttl}]",
+        "dead letters of expire-drop => ",
+        $"dead letters of own => [short seq=2 enq=2 n=1 ttl=00:00:08 {Ttl}]",
+        "dead letters of failing => ",
+    };
+    Check(steps.SequenceEqual(expected), string.Join(" | ", steps));
+}
+
+static async Task test_subscription_receive_and_delete()
+{
+    var topicName = Fixture.Unique("topic-");
+    await Topics.Subscription(await Topics.Topic(topicName), "s");
+    await using var client = await Fixture.Client();
+    await using var sender = client.CreateSender(topicName);
+    await sender.SendMessageAsync(Work("rad-1"));
+    await using (var deleting = client.CreateReceiver(topicName, "s", new ServiceBusReceiverOptions { ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete, PrefetchCount = 0 }))
+        Check((await Receive(deleting, "rad-1")).MessageId == "rad-1", "The receive-and-delete receiver returned another message.");
+    await using var receiver = client.CreateReceiver(topicName, "s", Fixture.PeekLock());
+    await Nothing(receiver, "After a receive-and-delete");
+    Check(await receiver.PeekMessageAsync() == null, "A peek after a receive-and-delete returned a message.");
+}
+
+static async Task test_subscription_deferred_complete()
+{
+    var topicName = Fixture.Unique("topic-");
+    await Topics.Subscription(await Topics.Topic(topicName), "s");
+    await using var client = await Fixture.Client();
+    await using var sender = client.CreateSender(topicName);
+    await sender.SendMessageAsync(Work("d-1"));
+    await using var receiver = client.CreateReceiver(topicName, "s", Fixture.PeekLock());
+    var message = await Receive(receiver, "d-1");
+    await Calls.Record("defer", receiver.DeferMessageAsync(message));
+    var deferred = await receiver.ReceiveDeferredMessageAsync(message.SequenceNumber);
+    Check(deferred.MessageId == "d-1" && deferred.State == ServiceBusMessageState.Deferred, $"The deferred receive returned {deferred.MessageId} in state {deferred.State}.");
+    await Calls.Record("complete", receiver.CompleteMessageAsync(deferred));
+    Check(await receiver.PeekMessageAsync() == null, "A peek after the complete returned a message.");
+}
+
+static async Task test_batch_and_size()
+{
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName);
+    foreach (var name in new[] { "a", "b" }) await Topics.Subscription(topic, name);
+    await using var client = await Fixture.Client();
+    await using var sender = client.CreateSender(topicName);
+    using var batch = await sender.CreateMessageBatchAsync();
+    Check(batch.MaxSizeInBytes == 262144, $"The batch's size limit is {batch.MaxSizeInBytes}.");
+    foreach (var id in new[] { "b1", "b2", "b3" }) Check(batch.TryAddMessage(Work(id)), $"The batch didn't take {id}.");
+    await Calls.Record("send batch", sender.SendMessagesAsync(batch));
+    foreach (var name in new[] { "a", "b" })
+    {
+        var ids = string.Join(",", (await Topics.Drain(client, topicName, name)).Select(message => message.MessageId));
+        Check(ids == "b1,b2,b3", $"{name} received {ids}.");
+    }
+    await BusRefused("send too large", () => sender.SendMessageAsync(new ServiceBusMessage(new byte[307208])), ServiceBusFailureReason.MessageSizeExceeded);
+}
+
+static async Task test_schedule()
+{
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName);
+    foreach (var name in new[] { "a", "b" }) await Topics.Subscription(topic, name);
+    await using var client = await Fixture.Client();
+    await using var sender = client.CreateSender(topicName);
+    await sender.SendMessageAsync(Work("first"));
+    foreach (var name in new[] { "a", "b" }) await Topics.Drain(client, topicName, name);
+    var at = DateTimeOffset.UtcNow.AddSeconds(8);
+    var later = await sender.ScheduleMessageAsync(Work("later"), at);
+    Check(later == 2, $"The scheduled message has the topic's sequence number {later}.");
+    var cancelled = await sender.ScheduleMessagesAsync(new[] { Work("cancelled-1"), Work("cancelled-2") }, at);
+    await Calls.Record("cancel", sender.CancelScheduledMessagesAsync(cancelled));
+    await BusRefused("cancel unknown", () => sender.CancelScheduledMessageAsync(999), ServiceBusFailureReason.MessageNotFound);
+    foreach (var name in new[] { "a", "b" })
+        await using (var peeker = client.CreateReceiver(topicName, name, Fixture.PeekLock()))
+            Check(await peeker.PeekMessageAsync() == null, $"A peek of {name} before the time shows a message.");
+    await Topics.Subscription(topic, "late");
+    await Task.Delay(at - DateTimeOffset.UtcNow + TimeSpan.FromSeconds(3));
+    var got = new List<string>();
+    foreach (var name in new[] { "a", "b", "late" })
+        got.Add($"scheduled in {name} => " + Topics.Describe(await Topics.Drain(client, topicName, name)));
+    // Azure returns a message that came due as Scheduled or as Active. The double always says Scheduled.
+    if (AzureTarget.Current != null)
+        got = got.Select(line => line.EndsWith(" state=Scheduled]") ? line : line.Replace(" n=1]", " n=1 state=Scheduled]")).ToList();
+    var expected = new[]
+    {
+        "scheduled in a => [later seq=2 enq=5 n=1 state=Scheduled]",
+        "scheduled in b => [later seq=2 enq=5 n=1 state=Scheduled]",
+        "scheduled in late => [later seq=1 enq=5 n=1 state=Scheduled]",
+    };
+    Check(got.SequenceEqual(expected), string.Join(" | ", got));
+}
+
+static async Task test_topic_schedule_cancel()
+{
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName);
+    foreach (var name in new[] { "a", "b" }) await Topics.Subscription(topic, name);
+    await using var client = await Fixture.Client();
+    await using var sender = client.CreateSender(topicName);
+    var at = DateTimeOffset.UtcNow.AddSeconds(5);
+    var one = await sender.ScheduleMessageAsync(Work("sched-1"), at);
+    var two = await sender.ScheduleMessageAsync(Work("sched-2"), at);
+    Check(one != two, "The two scheduled messages have the same sequence number.");
+    await Calls.Record("cancel", sender.CancelScheduledMessageAsync(two));
+    await Task.Delay(TimeSpan.FromSeconds(10));
+    foreach (var name in new[] { "a", "b" })
+    {
+        var ids = string.Join(",", (await Topics.Drain(client, topicName, name, wait: TimeSpan.FromSeconds(5))).Select(message => message.MessageId));
+        Check(ids == "sched-1", $"{name} received {ids}.");
+    }
+}
+
+static async Task test_topic_duplicate_detection()
+{
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName, duplicates: true);
+    foreach (var name in new[] { "a", "b" }) await Topics.Subscription(topic, name);
+    await using var client = await Fixture.Client();
+    await using var sender = client.CreateSender(topicName);
+    await Calls.Record("send", sender.SendMessageAsync(Work("same", "first")));
+    await Calls.Record("send", sender.SendMessageAsync(Work("same", "second")));
+    foreach (var name in new[] { "a", "b" })
+    {
+        var got = await Topics.Drain(client, topicName, name);
+        Check(got.Count == 1 && got[0].SequenceNumber == 1 && got[0].Body.ToString() == "first",
+            $"{name} received {Topics.Describe(got)}.");
+    }
+}
+
+static async Task test_correlation_filter()
+{
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName);
+    var date = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+    var filters = new (string Name, ServiceBusCorrelationFilter Filter, bool Selects)[]
+    {
+        ("correlation", new() { CorrelationId = "c1" }, true), ("message", new() { MessageId = "full" }, true),
+        ("to", new() { SendTo = "to1" }, true), ("reply", new() { ReplyTo = "reply1" }, true),
+        ("subject", new() { Subject = "red" }, true), ("session", new() { SessionId = "session1" }, true),
+        ("reply-session", new() { ReplyToSessionId = "rs1" }, true), ("content", new() { ContentType = "text/plain" }, true),
+        ("both", new() { Subject = "red", CorrelationId = "c1" }, true),
+        ("upper-correlation", new() { CorrelationId = "C1" }, false), ("upper-subject", new() { Subject = "RED" }, false),
+        ("one-differs", new() { Subject = "red", CorrelationId = "c2" }, false),
+        ("empty-subject", new() { Subject = "" }, false),
+    };
+    foreach (var (name, filter, _) in filters)
+        await Topics.Only(await Topics.Subscription(topic, name), "f", new ServiceBusRuleData { FilterType = ServiceBusFilterType.CorrelationFilter, CorrelationFilter = filter });
+    await Topics.Only(await Topics.Subscription(topic, "empty-to"), "f", new ServiceBusRuleData
+    {
+        FilterType = ServiceBusFilterType.CorrelationFilter, CorrelationFilter = new ServiceBusCorrelationFilter { SendTo = "" },
+    });
+    // Resource Manager can't tell an int from a long, so the typed properties are added with the
+    // rule manager, whose AMQP map keeps each type.
+    var typed = new (string Name, string Property, object Value, bool Selects)[]
+    {
+        ("text", "text", "a", true), ("text-name-case", "TEXT", "a", true), ("text-value-case", "text", "A", false),
+        ("int", "int", 5, true), ("long", "long", 5L, true), ("double", "double", 2.5, true), ("bool", "bool", true, true),
+        ("date", "date", date, true), ("int-as-long", "int", 5L, false), ("int-as-string", "int", "5", false),
+        ("int-as-double", "int", 5.0, false), ("missing", "nope", "a", false),
+    };
+    await Topics.Subscription(topic, "all");
+    await using var client = await Fixture.Client();
+    foreach (var (name, property, value, _) in typed)
+    {
+        await Topics.Subscription(topic, name);
+        await using var rules = client.CreateRuleManager(topicName, name);
+        var filter = new CorrelationRuleFilter();
+        filter.ApplicationProperties[property] = value;
+        await rules.CreateRuleAsync("f", filter);
+        await rules.DeleteRuleAsync("$Default");
+    }
+    await using var sender = client.CreateSender(topicName);
+    var full = new ServiceBusMessage(BinaryData.FromString("full"))
+    {
+        MessageId = "full", CorrelationId = "c1", To = "to1", ReplyTo = "reply1", Subject = "red", SessionId = "session1",
+        ReplyToSessionId = "rs1", ContentType = "text/plain",
+    };
+    full.ApplicationProperties["text"] = "a";
+    full.ApplicationProperties["int"] = 5;
+    full.ApplicationProperties["long"] = 5L;
+    full.ApplicationProperties["double"] = 2.5;
+    full.ApplicationProperties["bool"] = true;
+    full.ApplicationProperties["date"] = date;
+    await sender.SendMessageAsync(full);
+    await sender.SendMessageAsync(Work("bare"));
+    await sender.SendMessageAsync(new ServiceBusMessage(BinaryData.FromString("empty")) { MessageId = "empty", To = "", Subject = "" });
+    await Topics.Arrived(client, topicName, "all", 3);
+    var wrong = new List<string>();
+    var emptyTo = string.Join(",", (await Topics.Take(client, topicName, "empty-to")).Select(message => message.MessageId));
+    if (emptyTo != "empty") wrong.Add($"empty-to received '{emptyTo}'");
+    foreach (var (name, selects) in filters.Select(f => (f.Name, f.Selects)).Concat(typed.Select(t => (t.Name, t.Selects))))
+    {
+        var ids = string.Join(",", (await Topics.Take(client, topicName, name)).Select(message => message.MessageId));
+        if (ids != (selects ? "full" : "")) wrong.Add($"{name} received '{ids}'");
+    }
+    Check(wrong.Count == 0, string.Join("; ", wrong));
+    const string Empty = "At least one system or user property must be set for a correlation filter.";
+    var refused = await Topics.Subscription(topic, "refused");
+    await ArmRefused("filter without a value", () => Topics.Only(refused, "f", new ServiceBusRuleData
+    {
+        FilterType = ServiceBusFilterType.CorrelationFilter, CorrelationFilter = new ServiceBusCorrelationFilter(),
+    }), 400, "MessagingGatewayBadRequest", Empty);
+}
+
+// The seven messages the SQL filter scenarios send, m1 to m7.
+static IEnumerable<ServiceBusMessage> SqlMessages()
+{
+    var m1 = Work("m1");
+    m1.Subject = "subject1";
+    m1.CorrelationId = "c1";
+    m1.To = "to1";
+    m1.ReplyTo = "r1";
+    m1.ContentType = "ct";
+    foreach (var (name, value) in new (string, object)[] { ("color", "red"), ("size", 10), ("price", 2.5), ("flag", true), ("big", 6000000000L),
+        ("my prop", 1), ("guid", Guid.Parse("a0a0a0a0-0000-0000-0000-000000000001")) })
+        m1.ApplicationProperties[name] = value;
+    yield return m1;
+    var m2 = Work("m2");
+    m2.ApplicationProperties["color"] = "blue";
+    m2.ApplicationProperties["size"] = 20L;
+    m2.ApplicationProperties["flag"] = false;
+    yield return m2;
+    yield return Work("m3");
+    var m4 = Work("m4");
+    m4.ApplicationProperties["color"] = "it's";
+    m4.ApplicationProperties["size"] = "10";
+    yield return m4;
+    var m5 = Work("m5");
+    m5.ApplicationProperties["color"] = null;
+    m5.ApplicationProperties["size"] = 10.0;
+    yield return m5;
+    var m6 = Work("m6");
+    m6.ApplicationProperties["color"] = "RED";
+    m6.ApplicationProperties["size"] = 10m;
+    yield return m6;
+    var m7 = Work("m7");
+    m7.ApplicationProperties["color"] = "a%b";
+    m7.ApplicationProperties["size"] = (byte)10;
+    yield return m7;
+}
+
+// Creates one subscription per filter, each with the filter as its only rule, and the subscription
+// all with $Default, sends m1 to m7, and once all holds them, checks what each subscription and
+// its dead-letter queue got. `dead` lists the dead-lettered
+// messages by description, as "m1,m2 (description); m4 (description)".
+static async Task SqlCases(params (string Filter, string Received, string Dead)[] cases)
+{
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName);
+    for (var index = 0; index < cases.Length; index++)
+        await Topics.Only(await Topics.Subscription(topic, $"f{index}"), "f", Topics.Sql(cases[index].Filter));
+    await Topics.Subscription(topic, "all");
+    await using var client = await Fixture.Client();
+    await using var sender = client.CreateSender(topicName);
+    var messages = SqlMessages().ToList();
+    foreach (var message in messages) await sender.SendMessageAsync(message);
+    await Topics.Arrived(client, topicName, "all", messages.Count);
+    var wrong = new List<string>();
+    for (var index = 0; index < cases.Length; index++)
+    {
+        var received = Topics.Ids(await Topics.Take(client, topicName, $"f{index}"));
+        var dead = await Topics.Take(client, topicName, $"f{index}", dead: true);
+        var groups = string.Join("; ", dead.OrderBy(message => message.MessageId, StringComparer.Ordinal)
+            .GroupBy(message => $"{message.DeadLetterReason}: {message.DeadLetterErrorDescription}")
+            .Select(group => $"{string.Join(",", group.Select(message => message.MessageId))} ({group.Key.Split(": ", 2)[1]})"));
+        if (dead.Any(message => message.DeadLetterReason != "FilterException")) wrong.Add($"[{cases[index].Filter}] dead-lettered with another reason");
+        if (received != cases[index].Received || groups != cases[index].Dead)
+            wrong.Add($"[{cases[index].Filter}] -> '{received}', dead-lettered '{groups}'");
+    }
+    Check(wrong.Count == 0, string.Join(" ", wrong));
+}
+
+static string Op(string op, string left, string right) => $"Operator '{op}' cannot be applied to operands of type '{left}' and '{right}'";
+
+static Task test_sql_system_properties() => SqlCases(
+    ("sys.MessageId = 'm1'", "m1", ""), ("sys.label = 'subject1'", "m1", ""), ("sys.Label = 'subject1'", "m1", ""),
+    ("sys.CorrelationId = 'c1'", "m1", ""), ("sys.To = 'to1'", "m1", ""), ("sys.ReplyTo = 'r1'", "m1", ""),
+    ("sys.DeliveryCount = 0", "", ""), ("sys.ContentType = 'ct'", "m1", ""), ("sys.MessageId LIKE 'm%'", Topics.All, ""),
+    ("sys.SessionId IS NULL", Topics.All, ""), ("sys.Label IS NULL", "m2,m3,m4,m5,m6,m7", ""),
+    ("sys.EnqueuedTimeUtc > '2020-01-01'", "", $"{Topics.All} ({Op(">", "System.DateTime", "string")})"),
+    ("sys.SequenceNumber > 0", Topics.All, ""));
+
+static Task test_sql_missing_and_null() => SqlCases(
+    ("nope = 1", "", ""), ("nope = 1 AND 1 = 1", "", ""), ("NOT nope = 1", "", ""), ("color IS NULL", "m3,m5", ""),
+    ("color IS NOT NULL", "m1,m2,m4,m6,m7", ""), ("EXISTS(color)", "m1,m2,m4,m5,m6,m7", ""), ("NOT EXISTS(color)", "m3", ""),
+    ("nope IS NULL", Topics.All, ""), ("nope = 1 OR 1 = 1", Topics.All, ""), ("color = NULL", "m5", ""));
+
+static Task test_sql_text()
+{
+    const string NotRed = "m2,m4,m5,m6,m7";
+    return SqlCases(
+        ("color > 'a'", "", $"m1,m2,m4,m6,m7 ({Op(">", "string", "string")}); m5 ({Op(">", "<null>", "string")})"),
+        ("color LIKE '_ed'", "m1", ""), ("color = 'red'", "m1", ""), ("COLOR = 'red'", "m1", ""), ("NOT (color = 'red')", NotRed, ""),
+        ("color <> 'red'", NotRed, ""), ("color NOT LIKE 'r%'", NotRed, ""), ("NOT color = 'red'", NotRed, ""), ("color LIKE 'R%'", "m6", ""),
+        ("color LIKE 'r%'", "m1", ""), ("color != 'red'", NotRed, ""), ("color = 'RED'", "m6", ""), ("color LIKE 'a!%b' ESCAPE '!'", "m7", ""),
+        ("color IN ('red', 'blue')", "m1,m2", ""), ("color NOT IN ('red')", NotRed, ""), ("\"my prop\" = 1", "m1", ""), ("[my prop] = 1", "m1", ""),
+        ("color = 'it''s'", "m4", ""), ("user.color = 'red'", "m1", ""), ("guid = 'a0a0a0a0-0000-0000-0000-000000000001'", "m1", ""),
+        ("property('color') = 'red'", "m1", ""), ("property('my prop') = 1", "m1", ""), ("p('color') = 'red'", "m1", ""));
+}
+
+static Task test_sql_arithmetic()
+{
+    const string Ten = "m1,m5,m6,m7";
+    return SqlCases(
+        ("size + 5 = 15", Ten, $"m4 ({Op("==", "string", "long")})"), ("size / 3 = 3", "m1,m7", $"m4 ({Op("/", "string", "long")})"),
+        ("size - 5 = 5", Ten, $"m4 ({Op("-", "string", "long")})"), ("size * 2 = 20", Ten, $"m4 ({Op("*", "string", "long")})"),
+        ("size % 3 = 1", Ten, $"m4 ({Op("%", "string", "long")})"), ("-size = -10", Ten, "m4 (Operator '-' cannot be applied to operand of type 'string')"),
+        ("size + 'a' = 'x'", "", ""), ("size / 0 = 1", "", $"m1,m2,m6,m7 (Attempted to divide by zero.); m4 ({Op("/", "string", "long")})"),
+        ("color + 'x' = 'redx'", "m1", ""), ("price + size = 12.5", "m1", ""));
+}
+
+static async Task test_sql_numbers_and_types()
+{
+    var refusing = await Topics.Subscription(await Topics.Topic(Fixture.Unique("topic-")), "s");
+    await ArmRefused("filter that is one property", () => Topics.Only(refusing, "f", Topics.Sql("flag")), 400, "MessagingGatewayBadRequest",
+        Parse(2, 0, "", "syntax error, unexpected EOF"));
+    var stringLong = $"m4 ({Op("==", "string", "long")})";
+    await SqlCases(
+        ("size = 10", "m1,m5,m6,m7", stringLong),
+        ("size = '10'", "m4", $"m1 ({Op("==", "int", "string")}); m2 ({Op("==", "long", "string")}); m5 ({Op("==", "double", "string")}); m6 ({Op("==", "decimal", "string")}); m7 ({Op("==", "byte", "string")})"),
+        ("size >= 10", "m1,m2,m5,m6,m7", $"m4 ({Op(">=", "string", "long")})"),
+        ("size = 10.0", "m1,m5,m7", $"m4 ({Op("==", "string", "double")}); m6 ({Op("==", "decimal", "double")})"),
+        ("size < 15", "m1,m5,m6,m7", $"m4 ({Op("<", "string", "long")})"), ("size > 5", "m1,m2,m5,m6,m7", $"m4 ({Op(">", "string", "long")})"),
+        ("color > 5", "", $"m1,m2,m4,m6,m7 ({Op(">", "string", "long")})"), ("size LIKE '1%'", "m1,m4,m5,m6,m7", ""),
+        ("price = 2.5", "m1", ""), ("flag = TRUE", "m1", ""), ("price > 2", "m1", ""), ("flag = true", "m1", ""),
+        ("size IN (10, 20)", "m1,m2,m5,m6,m7", stringLong), ("NOT flag = FALSE", "m1", ""),
+        ("flag = 1", "", $"m1,m2 ({Op("==", "bool", "long")})"), ("big > 5000000000", "m1", ""), ("1 = 0", "", ""), ("1 = 1", Topics.All, ""));
+}
+
+static Task test_sql_logic()
+{
+    var stringLong = $"m4 ({Op("==", "string", "long")})";
+    return SqlCases(
+        ("color = 'red' AND size = 10", "m1", ""), ("color = 'blue' OR color = 'red' AND size = 99", "m2", ""),
+        ("color = 'red' OR size = 20", "m1,m2", stringLong), ("NOT color = 'red' AND size = 20", "m2", stringLong),
+        ("color = 'red' OR size / 0 = 1", "m1", $"m2,m6,m7 (Attempted to divide by zero.); m4 ({Op("/", "string", "long")})"));
+}
+
+// The message of the refusal of a filter whose SQL Azure can't parse.
+static string Parse(int line, int column, string token, string details) =>
+    $"There was an error parsing the SQL expression. [Token line={line}, column={column}, Token in error= {token}, Additional details= {details}]";
+
+static async Task RuleCases(bool actions, params (string Expression, string? Refusal)[] cases)
+{
+    var topic = await Topics.Topic(Fixture.Unique("topic-"));
+    var subscription = await Topics.Subscription(topic, "s");
+    var rules = subscription.GetServiceBusRules();
+    var wrong = new List<string>();
+    var eof = Parse(2, 0, "", "syntax error, unexpected EOF");
+    for (var index = 0; index < cases.Length; index++)
+    {
+        var (expression, refusal) = cases[index];
+        var data = actions ? Topics.Sql("1=1", expression) : Topics.Sql(expression);
+        try
+        {
+            await rules.CreateOrUpdateAsync(WaitUntil.Completed, $"r{index}", data);
+            if (refusal != null) wrong.Add($"[{expression}] was accepted");
+        }
+        catch (RequestFailedException error)
+        {
+            var got = $"{error.Status} {error.ErrorCode}: {Topics.ArmMessage(error)}";
+            var expected = refusal == "EOF" ? $"400 MessagingGatewayBadRequest: {eof}" : refusal;
+            if (got != expected) wrong.Add($"[{expression}] -> {got}");
+        }
+    }
+    Check(wrong.Count == 0, string.Join(" | ", wrong));
+}
+
+static Task test_sql_refused_filters()
+{
+    const string Bad = "400 MessagingGatewayBadRequest: ";
+    return RuleCases(false,
+        ("", "400 RequestJsonDeserializationFailure: Failed to deserialize input. Got error message: Value cannot be null. Parameter name: sqlExpression"),
+        ("color LIKE '%' ESCAPE 'ab'", null), ("color =", "EOF"),
+        ("color LIKE 5", Bad + "Expression of type 'System.Int64' cannot be used for parameter of type 'System.Object' of method 'System.Nullable`1[System.Boolean] LikeMethod(System.Object, System.Object, System.Object)'"),
+        ("color = 'red", Bad + Parse(2, 0, "", "The string (red) was not terminated properly.")),
+        ("color == 'red'", Bad + Parse(1, 7, "=", "syntax error, unexpected EQ")),
+        ("sys.Nope = 1", Bad + "The specified property Nope does not exist, or it is not a gettable property of the Microsoft.ServiceBus.Messaging.BrokeredMessage class. Parameter name: qualifiedPropertyName"),
+        ("color IN ()", Bad + Parse(1, 10, ")", "syntax error, unexpected ')'")), ("color", "EOF"), (" ", "EOF"), ("color = \"red\"", null),
+        ("= 1", Bad + Parse(1, 0, "=", "syntax error, unexpected EQ")), ("color IN (1, 'a')", null), ("sys.label = 'x'", null), ("NOT color", "EOF"),
+        ("foo.bar = 1", Bad + Parse(1, 4, "bar", "The specified scope (foo) is not supported.")), ("1", "EOF"),
+        ("sys.Subject = 'x'", Bad + "The specified property Subject does not exist, or it is not a gettable property of the Microsoft.ServiceBus.Messaging.BrokeredMessage class. Parameter name: qualifiedPropertyName"),
+        ("user.color = 'red'", null),
+        ("color BETWEEN 1 AND 2", Bad + Parse(1, 6, "BETWEEN", "'BETWEEN' is a reserved keyword. Use a delimited identifier if you intended to use a reserved keyword as a property name.")),
+        ("newid() = 'x'", null), ("TRUE", "EOF"), ("property(color) = 1", null),
+        ("nope(color) = 1", Bad + "The specified function name (nope) is unknown. Make sure the function name is correct."), ("p('color') = 1", null),
+        ("color = @x", Bad + "A parameter (@x) used in the expression specified in SqlExpression is missing from the Parameters property."),
+        ("a = 1; b = 2", Bad + Parse(1, 5, ";", "Unrecognized character. ';'")), ("SET a = 1", Bad + Parse(1, 0, "SET", "syntax error, unexpected SET")),
+        ("my-prop = 1", null), ("a = 1e400", Bad + Parse(1, 4, "1e400", "Value was either too large or too small for a Double.")),
+        ("\"my prop\" = 1", null), ("[my prop] = 1", null), ("a = 0x1F", Bad + Parse(1, 5, "x1F", "syntax error, unexpected IDENTIFIER")),
+        ("a = 99999999999999999999", Bad + Parse(1, 4, "99999999999999999999", "Value was either too large or too small for an Int64.")),
+        ("a = '" + new string('y', 1100) + "'", "400 RequestJsonDeserializationFailure: Failed to deserialize input. Got error message: The length of the filter statement is 1106, which exceeds the maximum length of 1024 Parameter name: sqlExpression"),
+        ("NOT EXISTS(color)", null), ("EXISTS color", Bad + Parse(1, 7, "color", "syntax error, unexpected IDENTIFIER, expecting '('")),
+        ("EXISTS(color)", null), ("a = 1 AND", "EOF"), ("(a = 1", Bad + Parse(2, 0, "", "syntax error, unexpected EOF, expecting ')', or AND, or OR")),
+        ("a <> 1 OR b != 2", null), ("-- comment\na = 1", Bad + Parse(2, 0, "a", "syntax error, unexpected IDENTIFIER")), ("a = NULL", null),
+        ("a IS NOT NULL", null), ("a = '" + new string('x', 994) + "'", null));
+}
+
+static Task test_sql_refused_actions()
+{
+    const string Bad = "400 MessagingGatewayBadRequest: ";
+    static string Settable(string name) =>
+        Bad + $"The specified property ({name}) does not exist or it is not a settable property of the Microsoft.ServiceBus.Messaging.BrokeredMessage class. Parameter name: property";
+    return RuleCases(true,
+        ("SET", Bad + Parse(2, 0, "", "syntax error, unexpected EOF, expecting IDENTIFIER, or DELIMITED_IDENTIFIER")), ("SET sys.MessageId = 'x'", null),
+        ("SET sys.Label = 'x'", null), ("SET a = 1, b = 2", Bad + Parse(1, 9, ",", "Unrecognized character. ','")),
+        ("", Bad + "The property 'SqlExpression' is null or empty."), ("SET a = 1; SET b = 'x'", null),
+        ("SET a", Bad + Parse(2, 0, "", "syntax error, unexpected EOF, expecting '='")), ("REMOVE sys.Label", null), ("REMOVE a", null),
+        ("SET a = 1 SET b = 2", null), ("SET a = 1", null),
+        ("REMOVE", Bad + Parse(2, 0, "", "syntax error, unexpected EOF, expecting IDENTIFIER, or DELIMITED_IDENTIFIER")),
+        ("SET sys.SequenceNumber = 1", Settable("SequenceNumber")), ("SET a = b + 1", null), ("SET sys.Nope = 1", Settable("Nope")),
+        ("SET sys.EnqueuedTimeUtc = 1", Settable("EnqueuedTimeUtc")),
+        ("a = 1", Bad + Parse(1, 0, "a", "syntax error, unexpected IDENTIFIER, expecting SET, or REMOVE")), ("SET a = color + 'x'", null),
+        ("SET a = 1;", null), ("SET a = newid()", null), ("SET sys.TimeToLive = '00:01:00'", null), ("SET user.a = 1", null), ("SET a = NULL", null));
+}
+
+static async Task test_rule_actions()
+{
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName);
+    var single = new[]
+    {
+        "SET a = 1", "SET sys.Label = 'new'", "REMOVE color", "SET sys.CorrelationId = 'new'", "SET a = 1; SET b = 'x'",
+        "SET sys.ContentType = 'new'", "SET a = newid()", "SET size = size + 1", "SET sys.To = 'new'", "SET sys.MessageId = 'new'",
+        "SET sys.ReplyTo = 'new'", "SET size = size + 1; SET size = size * 2", "SET a = nope + 1", "SET a = size / 0", "SET a = 2.5",
+        "SET a = sys.MessageId", "SET a = TRUE", "SET \"my prop\" = 1", "SET COLOR = 'other'", "SET a = NULL", "SET a = color + '-x'",
+        "SET color = 5; SET a = color",
+    };
+    for (var index = 0; index < single.Length; index++)
+        await Topics.Only(await Topics.Subscription(topic, $"a{index}"), "r", Topics.Sql("1=1", single[index]));
+    var listed = new List<string>();
+    var noRules = await Topics.Subscription(topic, "no-rules");
+    listed.Add("rules of no-rules after creating them: " + await Topics.RuleNames(noRules));
+    await (await noRules.GetServiceBusRules().GetAsync("$Default")).Value.DeleteAsync(WaitUntil.Completed);
+    var groups = new (string Name, (string Name, string Filter, string? Action)[] Rules)[]
+    {
+        ("two-plain", new[] { ("r1", "1=1", (string?)null), ("r2", "color='red'", null) }),
+        ("two-actions", new[] { ("r1", "1=1", (string?)"SET a = 1"), ("r2", "color='red'", "SET b = 2") }),
+        ("action-and-plain", new[] { ("r1", "1=1", (string?)"SET a = 1"), ("r2", "color='red'", null), ("r3", "size=10", null) }),
+        ("same-actions", new[] { ("r1", "1=1", (string?)"SET a = 1"), ("r2", "1=1", "SET a = 1") }),
+    };
+    await using var client = await Fixture.Client();
+    foreach (var (name, rules) in groups)
+    {
+        var subscription = await Topics.Subscription(topic, name);
+        foreach (var (rule, filter, action) in rules) await Topics.Only(subscription, rule, Topics.Sql(filter, action));
+        listed.Add($"rules of {name} after creating them: " + await Topics.RuleNames(subscription));
+    }
+    var withDefault = await Topics.Subscription(topic, "with-default");
+    await using (var manager = client.CreateRuleManager(topicName, "with-default"))
+        await manager.CreateRuleAsync(new CreateRuleOptions("r1", new SqlRuleFilter("1=1")) { Action = new SqlRuleAction("SET a = 1") });
+    listed.Add("rules of with-default after creating them: " + await Topics.RuleNames(withDefault));
+    var expectedRules = new[]
+    {
+        "rules of no-rules after creating them: $Default", "rules of two-plain after creating them: r1,r2",
+        "rules of two-actions after creating them: r1,r2", "rules of action-and-plain after creating them: r1,r2,r3",
+        "rules of same-actions after creating them: r1,r2", "rules of with-default after creating them: $Default,r1",
+    };
+    Check(listed.SequenceEqual(expectedRules), string.Join(" | ", listed));
+    await using var sender = client.CreateSender(topicName);
+    var m = Work("m");
+    m.Subject = "old";
+    m.ApplicationProperties["color"] = "red";
+    m.ApplicationProperties["size"] = 10;
+    await sender.SendMessageAsync(m);
+    // The rule of a0 selects every message.
+    await Topics.Arrived(client, topicName, "a0", 1);
+    async Task<string> Result(string subscription) =>
+        Topics.Describe(await Topics.Take(client, topicName, subscription)) + " | dead " + Topics.Describe(await Topics.Take(client, topicName, subscription, dead: true));
+    const string Base = "m seq=1 enq=1 n=1 subject=old";
+    const string Props = "color:String=red,size:Int32=10";
+    string Copy(string extra = "", string props = Props + ",RuleName:String=r") => $"[{Base}{extra} props={props}] | dead ";
+    var expected = new[]
+    {
+        Copy(props: Props + ",RuleName:String=r,a:Int64=1"),
+        $"[m seq=1 enq=1 n=1 subject=new props={Props},RuleName:String=r] | dead ",
+        Copy(props: "size:Int32=10,RuleName:String=r"),
+        Copy(" corr=new"),
+        Copy(props: Props + ",RuleName:String=r,a:Int64=1,b:String=x"),
+        Copy(" type=new"),
+        Copy(props: Props + ",RuleName:String=r,a:Guid=<guid>"),
+        Copy(props: "color:String=red,size:Int32=11,RuleName:String=r"),
+        Copy(" to=new"),
+        Copy(),
+        Copy(" replyTo=new"),
+        Copy(props: "color:String=red,size:Int32=22,RuleName:String=r"),
+        Copy(props: Props + ",RuleName:String=r,a:="),
+        $" | dead [{Base} dlq=RuleActionException/Attempted to divide by zero./ props={Props},RuleName:String=r,DeadLetterSource:String=FilteringEngine,DeadLetterReason:String=RuleActionException,DeadLetterErrorDescription:String=Attempted to divide by zero.]",
+        Copy(props: Props + ",RuleName:String=r,a:Double=2.5"),
+        Copy(props: Props + ",RuleName:String=r,a:String=m"),
+        Copy(props: Props + ",RuleName:String=r,a:Boolean=True"),
+        Copy(props: Props + ",RuleName:String=r,my prop:Int64=1"),
+        Copy(props: "color:String=other,size:Int32=10,RuleName:String=r"),
+        Copy(props: Props + ",RuleName:String=r,a:="),
+        Copy(props: Props + ",RuleName:String=r,a:String=red-x"),
+        Copy(props: "color:String=5,size:Int32=10,RuleName:String=r,a:String=5"),
+    };
+    var wrong = new List<string>();
+    for (var index = 0; index < single.Length; index++)
+    {
+        var got = await Result($"a{index}");
+        if (got != expected[index]) wrong.Add($"result {single[index]} => {got}");
+    }
+    var plain = $"[{Base} props={Props}]";
+    var grouped = new (string Name, string Expected)[]
+    {
+        ("no-rules", " | dead "),
+        ("two-plain", $"{plain} | dead "),
+        ("two-actions", $"[{Base} props={Props},RuleName:String=r2,b:Int64=2] [m seq=2 enq=1 n=1 subject=old props={Props},RuleName:String=r1,a:Int64=1] | dead "),
+        ("action-and-plain", $"{plain} [m seq=2 enq=1 n=1 subject=old props={Props},RuleName:String=r1,a:Int64=1] | dead "),
+        ("with-default", $"{plain} [m seq=2 enq=1 n=1 subject=old props={Props},RuleName:String=r1,a:Int64=1] | dead "),
+        ("same-actions", $"[{Base} props={Props},RuleName:String=r2,a:Int64=1] [m seq=2 enq=1 n=1 subject=old props={Props},RuleName:String=r1,a:Int64=1] | dead "),
+    };
+    foreach (var (name, want) in grouped)
+    {
+        var got = await Result(name);
+        if (got != want) wrong.Add($"result {name} => {got}");
+    }
+    Check(wrong.Count == 0, string.Join(" || ", wrong));
+}
+
+static async Task<string> ManagerRules(ServiceBusRuleManager manager)
+{
+    var rules = new List<string>();
+    await foreach (var rule in manager.GetRulesAsync()) rules.Add($"{rule.Name} filter={rule.Filter} action={rule.Action}");
+    return string.Join("; ", rules);
+}
+
+static async Task test_rule_manager()
+{
+    var space = await Fixture.Namespace();
+    var topicName = Fixture.Unique("topic-");
+    var topic = await Topics.Topic(topicName);
+    var subscription = await Topics.Subscription(topic, "s");
+    await using var client = await Fixture.Client();
+    await using var manager = client.CreateRuleManager(topicName, "s");
+    var initial = await ManagerRules(manager);
+    Check(initial == "$Default filter=TrueRuleFilter action=", $"The list of a new subscription is: {initial}");
+    await manager.CreateRuleAsync(new CreateRuleOptions("sql", new SqlRuleFilter("color = 'red'")) { Action = new SqlRuleAction("SET a = 1") });
+    var correlation = new CorrelationRuleFilter { Subject = "s" };
+    correlation.ApplicationProperties["n"] = "5";
+    correlation.ApplicationProperties["t"] = "x";
+    await manager.CreateRuleAsync("corr", correlation);
+    await manager.CreateRuleAsync("true", new TrueRuleFilter());
+    await manager.CreateRuleAsync("false", new FalseRuleFilter());
+    const string Unable = "The service was unable to process the request; please retry the operation.";
+    var withParameter = new SqlRuleFilter("color = @c");
+    withParameter.Parameters["@c"] = "red";
+    await BusRefused("add with parameter", () => manager.CreateRuleAsync("param", withParameter), ServiceBusFailureReason.GeneralError, Unable);
+    var exists = ServiceBusFailureReason.MessagingEntityAlreadyExists;
+    await BusRefused("add duplicate name", () => manager.CreateRuleAsync("sql", new TrueRuleFilter()), exists,
+        $"The messaging entity '{space.Data.Name}:Topic:{topicName}|s|sql' already exists.");
+    await BusRefused("add duplicate name other case", () => manager.CreateRuleAsync("SQL", new TrueRuleFilter()), exists,
+        $"The messaging entity '{space.Data.Name}:Topic:{topicName}|s|SQL' already exists.");
+    await BusRefused("add bad sql", () => manager.CreateRuleAsync("bad", new SqlRuleFilter("color =")), ServiceBusFailureReason.GeneralError, Unable);
+    await BusRefused("add bad action", () => manager.CreateRuleAsync(new CreateRuleOptions("bad", new TrueRuleFilter()) { Action = new SqlRuleAction("SET") }),
+        ServiceBusFailureReason.GeneralError, Unable);
+    var rules = "corr filter=CorrelationRuleFilter: sys.Label = 's' AND n = '5' AND t = 'x' action=; false filter=SqlRuleFilter: 1=0 action=; sql filter=SqlRuleFilter: color = 'red' action=SqlRuleAction: SET a = 1; true filter=SqlRuleFilter: 1=1 action=";
+    var listed = await ManagerRules(manager);
+    Check(listed == "$Default filter=TrueRuleFilter action=; " + rules, $"The list after the adds is: {listed}");
+    await BusRefused("remove missing", () => manager.DeleteRuleAsync("missing"), ServiceBusFailureReason.MessagingEntityNotFound,
+        $"The messaging entity '{space.Data.Name}:Topic:{topicName}|s|missing' could not be found.");
+    await manager.DeleteRuleAsync("$Default");
+    listed = await ManagerRules(manager);
+    Check(listed == rules, $"The list after removing $Default is: {listed}");
+    await using (var missing = client.CreateRuleManager(topicName, "missing"))
+        await BusRefused("list of missing subscription", async () => await ManagerRules(missing), ServiceBusFailureReason.MessagingEntityNotFound,
+            $"The messaging entity '{space.Data.Name}:Topic:{topicName}|missing' could not be found.");
+    var host = Topics.Host(await Fixture.ConnectionString());
+    await using (var missingTopic = client.CreateRuleManager("missing-topic", "s"))
+        await BusRefused("add in missing topic", () => missingTopic.CreateRuleAsync("r", new TrueRuleFilter()), ServiceBusFailureReason.MessagingEntityNotFound,
+            $"Put token failed. status-code: 404, status-description: The messaging entity 'sb://{host}/missing-topic/Subscriptions/s/$management' could not be found.");
+    var count = 0;
+    await foreach (var _ in subscription.GetServiceBusRules().GetAllAsync()) count++;
+    Check(count == 4, $"Resource Manager shows {count} rules.");
+}
+
+static async Task test_rule_manager_operations()
+{
+    var topicName = Fixture.Unique("topic-");
+    await Topics.Subscription(await Topics.Topic(topicName), "s");
+    await using var client = await Fixture.Client();
+    await using var manager = client.CreateRuleManager(topicName, "s");
+    var steps = new List<string> { await ManagerRules(manager) };
+    await manager.CreateRuleAsync("red", new SqlRuleFilter("color = 'red'"));
+    steps.Add(await ManagerRules(manager));
+    await manager.DeleteRuleAsync("$Default");
+    steps.Add(await ManagerRules(manager));
+    var expected = new[]
+    {
+        "$Default filter=TrueRuleFilter action=",
+        "$Default filter=TrueRuleFilter action=; red filter=SqlRuleFilter: color = 'red' action=",
+        "red filter=SqlRuleFilter: color = 'red' action=",
+    };
+    Check(steps.SequenceEqual(expected), string.Join(" | ", steps));
+}
+
+static async Task test_rules_arm_to_client()
+{
+    var topicName = Fixture.Unique("topic-");
+    var subscription = await Topics.Subscription(await Topics.Topic(topicName), "s");
+    await Topics.Only(subscription, "arm-sql", Topics.Sql("color = 'red'", "SET a = 1"));
+    await Topics.Only(subscription, "arm-corr", new ServiceBusRuleData
+    {
+        FilterType = ServiceBusFilterType.CorrelationFilter, CorrelationFilter = new ServiceBusCorrelationFilter { Subject = "s" },
+    });
+    await using var client = await Fixture.Client();
+    await using var manager = client.CreateRuleManager(topicName, "s");
+    var rules = new Dictionary<string, RuleProperties>();
+    await foreach (var rule in manager.GetRulesAsync()) rules[rule.Name] = rule;
+    Check(rules.TryGetValue("arm-sql", out var sql) && sql.Filter is SqlRuleFilter { SqlExpression: "color = 'red'" }
+        && sql.Action is SqlRuleAction { SqlExpression: "SET a = 1" }, "arm-sql doesn't show with its filter and action.");
+    Check(rules.TryGetValue("arm-corr", out var corr) && corr.Filter is CorrelationRuleFilter { Subject: "s" }, "arm-corr doesn't show with its subject.");
+}
+
 // The synthetic tenant the driver signs in to, which it creates through the management API after
 // the product starts: its tenant, application, client secret, and subscription are generated here.
 sealed record SyntheticTenant(string Id, string Application, string Secret, string Subscription);
@@ -1589,6 +2975,25 @@ static class Fixture
         if (AzureTarget.Current != null) await WaitForNamespace(connection);
         return connection;
     }
+
+    // The suite's name server also knows the host name of this namespace.
+    static readonly string RecreatedName = AzureTarget.Current == null ? "sbrecreate" : NewNamespaceName("again");
+
+    // The connection string of a namespace that a case deletes and creates again.
+    public static async Task<string> RecreatedNamespace(params string[] queues)
+    {
+        var made = (await (await Group()).GetServiceBusNamespaces().CreateOrUpdateAsync(WaitUntil.Completed, RecreatedName,
+            new ServiceBusNamespaceData(Location) { Sku = new ServiceBusSku(ServiceBusSkuName.Standard) })).Value;
+        foreach (var queue in queues)
+            await made.GetServiceBusQueues().CreateOrUpdateAsync(WaitUntil.Completed, queue, new ServiceBusQueueData());
+        var rule = (await made.GetServiceBusNamespaceAuthorizationRuleAsync("RootManageSharedAccessKey")).Value;
+        var connection = (await rule.GetKeysAsync()).Value.PrimaryConnectionString;
+        if (AzureTarget.Current != null) await WaitForNamespace(connection);
+        return connection;
+    }
+
+    public static async Task DeleteRecreatedNamespace() =>
+        await (await (await Group()).GetServiceBusNamespaceAsync(RecreatedName)).Value.DeleteAsync(WaitUntil.Completed);
 
     // A new namespace's host name and key take a while to work everywhere in Azure.
     static async Task WaitForNamespace(string connection)
@@ -1797,6 +3202,21 @@ sealed class SignedInConnection(string host, AmqpConnection connection) : ICbsTo
         return Condition(link.TerminalException) ?? "nothing";
     }
 
+    // Opens a new link, sends one message on it, and returns "accepted" or the condition of the error.
+    public async Task<string> Send(string address, string id)
+    {
+        SendingAmqpLink link;
+        try
+        {
+            link = await Sender(address);
+        }
+        catch (Exception error) when (Condition(error) is { } condition)
+        {
+            return condition;
+        }
+        return await Send(link, id);
+    }
+
     // A link whose messages the service locks as it sends them, with credit for ten.
     public async Task<LinkReceiver> Receiver(string address, AmqpSession? session = null)
     {
@@ -1812,6 +3232,20 @@ sealed class SignedInConnection(string host, AmqpConnection connection) : ICbsTo
         link.RegisterMessageListener(receiver.Add);
         await link.OpenAsync(Timeout);
         return receiver;
+    }
+
+    // Asks the $management node of an entity to settle the messages with these locks, and returns the status it answers.
+    public async Task<int> Settle(string address, string disposition, params Guid[] locks)
+    {
+        var link = new RequestResponseAmqpLink("entity-mgmt", await Session(), $"{address}/$management", new Fields());
+        await link.OpenAsync(Timeout);
+        using var request = AmqpMessage.Create(new AmqpValue
+        {
+            Value = new AmqpMap { [new MapKey("disposition-status")] = disposition, [new MapKey("lock-tokens")] = locks },
+        });
+        request.ApplicationProperties.Map["operation"] = "com.microsoft:update-disposition";
+        using var response = await link.RequestAsync(request, Timeout);
+        return (int)response.ApplicationProperties.Map["statusCode"];
     }
 
     public async Task<AmqpSession> Session()
@@ -1858,3 +3292,163 @@ sealed class LinkReceiver
 }
 
 sealed class ScenarioFailure(string message) : Exception(message);
+
+// Topics, subscriptions and rules that a case creates for itself, and the forms in which the cases
+// compare what Azure answers.
+static class Topics
+{
+    public const string All = "m1,m2,m3,m4,m5,m6,m7";
+
+    // A new topic, so no message another case left behind reaches it.
+    public static async Task<ServiceBusTopicResource> Topic(string name, bool duplicates = false)
+    {
+        var data = new ServiceBusTopicData();
+        if (duplicates)
+        {
+            data.RequiresDuplicateDetection = true;
+            data.DuplicateDetectionHistoryTimeWindow = TimeSpan.FromMinutes(1);
+        }
+        return (await (await Fixture.Namespace()).GetServiceBusTopics().CreateOrUpdateAsync(WaitUntil.Completed, name, data)).Value;
+    }
+
+    public static async Task<ServiceBusSubscriptionResource> Subscription(ServiceBusTopicResource topic, string name, ServiceBusSubscriptionData? data = null) =>
+        (await topic.GetServiceBusSubscriptions().CreateOrUpdateAsync(WaitUntil.Completed, name, data ?? new ServiceBusSubscriptionData())).Value;
+
+    // Writes the rule `name` through Resource Manager, which removes $Default.
+    public static async Task Only(ServiceBusSubscriptionResource subscription, string name, ServiceBusRuleData rule) =>
+        await subscription.GetServiceBusRules().CreateOrUpdateAsync(WaitUntil.Completed, name, rule);
+
+    public static ServiceBusRuleData Sql(string expression, string? action = null)
+    {
+        var rule = new ServiceBusRuleData { FilterType = ServiceBusFilterType.SqlFilter, SqlFilter = new ServiceBusSqlFilter { SqlExpression = expression } };
+        if (action != null) rule.Action = new ServiceBusFilterAction { SqlExpression = action };
+        return rule;
+    }
+
+    public static async Task<string> RuleNames(ServiceBusSubscriptionResource subscription)
+    {
+        var names = new List<string>();
+        await foreach (var rule in subscription.GetServiceBusRules().GetAllAsync()) names.Add(rule.Data.Name);
+        return string.Join(",", names);
+    }
+
+    // Receives and completes every message of a subscription, or of its dead-letter queue.
+    public static async Task<List<ServiceBusReceivedMessage>> Drain(ServiceBusClient client, string topic, string subscription,
+        bool dead = false, TimeSpan? wait = null)
+    {
+        var options = new ServiceBusReceiverOptions { ReceiveMode = ServiceBusReceiveMode.PeekLock, PrefetchCount = 0, SubQueue = dead ? SubQueue.DeadLetter : SubQueue.None };
+        await using var receiver = client.CreateReceiver(topic, subscription, options);
+        var messages = new List<ServiceBusReceivedMessage>();
+        while (await receiver.ReceiveMessageAsync(messages.Count == 0 ? wait ?? TimeSpan.FromSeconds(3) : TimeSpan.FromSeconds(1)) is { } message)
+        {
+            messages.Add(message);
+            await receiver.CompleteMessageAsync(message);
+        }
+        return messages;
+    }
+
+    // Every message that a subscription, or its dead-letter queue, holds now, by peeking, which
+    // doesn't wait for a message that isn't there.
+    public static async Task<List<ServiceBusReceivedMessage>> Peek(ServiceBusClient client, string topic, string subscription, bool dead = false)
+    {
+        await using var receiver = client.CreateReceiver(topic, subscription, new ServiceBusReceiverOptions { SubQueue = dead ? SubQueue.DeadLetter : SubQueue.None });
+        var messages = new List<ServiceBusReceivedMessage>();
+        while (await receiver.PeekMessagesAsync(50) is { Count: > 0 } batch) messages.AddRange(batch);
+        return messages;
+    }
+
+    // Receives and completes every message that a subscription, or its dead-letter queue, holds
+    // now. A peek counts them first, so no receive waits for a message that isn't there.
+    public static async Task<List<ServiceBusReceivedMessage>> Take(ServiceBusClient client, string topic, string subscription, bool dead = false)
+    {
+        var count = (await Peek(client, topic, subscription, dead)).Count;
+        var options = new ServiceBusReceiverOptions { ReceiveMode = ServiceBusReceiveMode.PeekLock, PrefetchCount = 0, SubQueue = dead ? SubQueue.DeadLetter : SubQueue.None };
+        await using var receiver = client.CreateReceiver(topic, subscription, options);
+        var messages = new List<ServiceBusReceivedMessage>();
+        while (messages.Count < count && await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(10)) is { } message)
+        {
+            messages.Add(message);
+            await receiver.CompleteMessageAsync(message);
+        }
+        return messages;
+    }
+
+    // Waits until `subscription`, whose rules select every message the topic got, holds `count`
+    // messages, which shows that the topic has given each message to its subscriptions.
+    public static async Task Arrived(ServiceBusClient client, string topic, string subscription, int count)
+    {
+        var until = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(10);
+        int held;
+        while ((held = (await Peek(client, topic, subscription)).Count) < count)
+        {
+            if (DateTimeOffset.UtcNow > until) throw new ScenarioFailure($"{subscription} holds {held} of the {count} messages sent.");
+            await Task.Delay(TimeSpan.FromMilliseconds(250));
+        }
+    }
+
+    // A message as the scenarios write it: its ID, sequence number, enqueued sequence number and
+    // delivery count, then what it has of its state, time to live, system properties, dead-letter
+    // reason, description and source, and application properties with their types.
+    public static string Describe(ServiceBusReceivedMessage message)
+    {
+        var parts = new List<string> { message.MessageId, $"seq={message.SequenceNumber}", $"enq={message.EnqueuedSequenceNumber}", $"n={message.DeliveryCount}" };
+        if (message.State != ServiceBusMessageState.Active) parts.Add($"state={message.State}");
+        if (message.TimeToLive != TimeSpan.MaxValue) parts.Add($"ttl={message.TimeToLive:c}");
+        if (message.Subject != null) parts.Add($"subject={message.Subject}");
+        if (message.CorrelationId != null) parts.Add($"corr={message.CorrelationId}");
+        if (message.To != null) parts.Add($"to={message.To}");
+        if (message.ReplyTo != null) parts.Add($"replyTo={message.ReplyTo}");
+        if (message.ContentType != null) parts.Add($"type={message.ContentType}");
+        if (message.DeadLetterReason != null) parts.Add($"dlq={message.DeadLetterReason}/{message.DeadLetterErrorDescription}/{message.DeadLetterSource}");
+        if (message.ApplicationProperties.Count > 0)
+            parts.Add("props=" + string.Join(",", message.ApplicationProperties.Select(property =>
+                $"{property.Key}:{property.Value?.GetType().Name}={(property.Value is Guid ? "<guid>" : Convert.ToString(property.Value, System.Globalization.CultureInfo.InvariantCulture))}")));
+        return "[" + string.Join(" ", parts) + "]";
+    }
+
+    public static string Describe(IEnumerable<ServiceBusReceivedMessage> messages) => string.Join(" ", messages.Select(Describe));
+
+    public static string Ids(IEnumerable<ServiceBusReceivedMessage> messages) =>
+        string.Join(",", messages.Select(message => message.MessageId).OrderBy(id => id, StringComparer.Ordinal));
+
+    // The host of the namespace that a connection string names.
+    public static string Host(string connection) => ServiceBusConnectionStringProperties.Parse(connection).FullyQualifiedNamespace;
+
+    // The message of a RequestFailedException on one line, without the status and the content that
+    // the client adds to it, and without Azure's link to its documentation and its tracking ID.
+    public static string ArmMessage(RequestFailedException error)
+    {
+        var message = error.Message.ReplaceLineEndings("\n");
+        var cut = message.IndexOf("\nStatus: ", StringComparison.Ordinal);
+        if (cut >= 0) message = message[..cut];
+        return Unlinked(System.Text.RegularExpressions.Regex.Replace(message, @"\s*TrackingId:.*$", "", System.Text.RegularExpressions.RegexOptions.Singleline));
+    }
+
+    // The message on one line, up to Azure's link to its documentation.
+    private static string Unlinked(string message)
+    {
+        message = System.Text.RegularExpressions.Regex.Replace(message, @"\s+", " ");
+        foreach (var link in new[] { " To know more visit ", " For more information on exception types" })
+        {
+            var cut = message.IndexOf(link, StringComparison.Ordinal);
+            if (cut >= 0) message = message[..cut];
+        }
+        return message.Trim();
+    }
+
+    // The message of a ServiceBusException without what the client and Azure add to it: the
+    // troubleshooting link, the entity path in parentheses, a tracking ID with its time, and the link
+    // to Azure's documentation.
+    public static string Plain(string message)
+    {
+        var cut = message.IndexOf(" For troubleshooting information", StringComparison.Ordinal);
+        if (cut >= 0) message = message[..cut];
+        message = System.Text.RegularExpressions.Regex.Replace(message, @"\s*TrackingId:[^,)]*(,\s*SystemTracker:[^,)]*)?(,\s*Timestamp:[^)]*)?", "");
+        message = System.Text.RegularExpressions.Regex.Replace(message, @" \([^()]*\)\.?$", "");
+        message = Unlinked(message);
+        // The AMQP library ends "Put token failed. status-code: {0}, status-description: {1}." with
+        // its own period, after the one that ends the description.
+        if (message.StartsWith("Put token failed.", StringComparison.Ordinal) && message.EndsWith("..", StringComparison.Ordinal)) message = message[..^1];
+        return message;
+    }
+}

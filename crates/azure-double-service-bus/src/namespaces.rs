@@ -1,11 +1,12 @@
 //! The Resource Manager operations of Service Bus at api-version 2026-01-01: namespaces, their
-//! `RootManageSharedAccessKey` rule and its keys, and queues. A namespace exists only after a
+//! `RootManageSharedAccessKey` rule and its keys, queues, and, through [`crate::topics`], topics,
+//! subscriptions and rules. A namespace exists only after a
 //! request creates it, and creating it generates the rule's two keys from the operating system's
 //! random source. Nothing configures a namespace or a key at startup, and no key is built in.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use azure_double_provider::http::{HeaderValue, Method, StatusCode};
 use azure_double_provider::namespaces::{
@@ -17,10 +18,17 @@ use azure_double_provider::{Access, Call, Host, Origins, Response, Route};
 use azure_double_state::Precondition;
 use serde_json::{Value, json};
 
-use crate::bus::{Bus, Contents, Namespace, Queue, ROOT_RULE, queue_key};
+use crate::bus::{Bus, Contents, Entity, Namespace, Queue, ROOT_RULE, entity_key};
+use crate::topics::{
+    self, RULE_DELETE as TOPIC_RULE_DELETE, RULE_GET as TOPIC_RULE_GET, RULE_LIST, RULE_PUT,
+    SUBSCRIPTION_DELETE, SUBSCRIPTION_GET, SUBSCRIPTION_LIST, SUBSCRIPTION_PUT, TOPIC_DELETE,
+    TOPIC_GET, TOPIC_LIST, TOPIC_PUT,
+};
 
 const NAMESPACE_PUT: &str = "service-bus-namespace-put";
 const NAMESPACE_GET: &str = "service-bus-namespace-get";
+const NAMESPACE_DELETE: &str = "service-bus-namespace-delete";
+const NAMESPACE_LIST: &str = "service-bus-namespace-list";
 const OPERATION_GET: &str = "service-bus-namespace-operation-get";
 const RULE_GET: &str = "service-bus-rule-get";
 const KEYS_LIST: &str = "service-bus-rule-keys";
@@ -32,7 +40,7 @@ const QUEUE_DELETE: &str = "service-bus-queue-delete";
 /// The api-version that Azure.ResourceManager.ServiceBus 1.2.0 sends.
 const API_VERSION: &str = "2026-01-01";
 const NAMESPACE_TYPE: &str = "Microsoft.ServiceBus/Namespaces";
-const SERVICE: Service = Service {
+pub(crate) const SERVICE: Service = Service {
     provider: "Microsoft.ServiceBus",
     rules: "AuthorizationRules",
     listener: crate::LISTENER,
@@ -40,17 +48,17 @@ const SERVICE: Service = Service {
 };
 /// The lock duration and maximum delivery count a queue has when its request names none, as the
 /// `SBQueueProperties` definition of the pinned specification gives them.
-const LOCK_DURATION: Duration = Duration::from_secs(60);
-const MAX_DELIVERY_COUNT: u32 = 10;
+pub(crate) const LOCK_DURATION: Duration = Duration::from_secs(60);
+pub(crate) const MAX_DELIVERY_COUNT: u32 = 10;
 /// The duplicate detection history window a queue has when its request names none, and the
 /// shortest and longest it allows, as `SBQueueProperties` of the pinned specification gives them.
-const DUPLICATE_WINDOW: Duration = Duration::from_secs(600);
-const SHORTEST_DUPLICATE_WINDOW: Duration = Duration::from_secs(20);
-const LONGEST_DUPLICATE_WINDOW: Duration = Duration::from_hours(7 * 24);
+pub(crate) const DUPLICATE_WINDOW: Duration = Duration::from_secs(600);
+pub(crate) const SHORTEST_DUPLICATE_WINDOW: Duration = Duration::from_secs(20);
+pub(crate) const LONGEST_DUPLICATE_WINDOW: Duration = Duration::from_hours(7 * 24);
 /// The longest lock duration that `SBQueueProperties` allows.
-const LONGEST_LOCK_DURATION: Duration = Duration::from_secs(300);
+pub(crate) const LONGEST_LOCK_DURATION: Duration = Duration::from_secs(300);
 /// The longest time that a duration of the specification holds, which stands for no limit.
-const NO_LIMIT: &str = "P10675199DT2H48M5.4775807S";
+pub(crate) const NO_LIMIT: &str = "P10675199DT2H48M5.4775807S";
 /// The writable properties of a queue that Azure Double has no behavior for, each with the one
 /// value that asks for none: the default Azure gives a queue of a Standard namespace.
 const QUEUE_DEFAULTS: [(&str, Neutral); 9] = [
@@ -89,6 +97,13 @@ const NAMESPACE_DEFAULTS: [(&str, Neutral); 4] = [
 ];
 /// The Resource Manager routes of Service Bus.
 pub(crate) fn routes() -> Vec<Route> {
+    let mut routes = namespace_routes();
+    routes.extend(topic_routes());
+    routes
+}
+
+/// The routes of namespaces, their operations and authorization rules, and queues.
+fn namespace_routes() -> Vec<Route> {
     vec![
         Route {
             id: NAMESPACE_PUT,
@@ -103,6 +118,20 @@ pub(crate) fn routes() -> Vec<Route> {
             method: Method::GET,
             path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}",
             operation: Some("Namespaces_Get"),
+        },
+        Route {
+            id: NAMESPACE_DELETE,
+            host: Host::ResourceManager,
+            method: Method::DELETE,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}",
+            operation: Some("Namespaces_Delete"),
+        },
+        Route {
+            id: NAMESPACE_LIST,
+            host: Host::ResourceManager,
+            method: Method::GET,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces",
+            operation: Some("Namespaces_ListByResourceGroup"),
         },
         Route {
             id: OPERATION_GET,
@@ -156,11 +185,115 @@ pub(crate) fn routes() -> Vec<Route> {
     ]
 }
 
+/// The routes of topics, their subscriptions, and the subscriptions' rules.
+fn topic_routes() -> Vec<Route> {
+    vec![
+        Route {
+            id: TOPIC_PUT,
+            host: Host::ResourceManager,
+            method: Method::PUT,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}",
+            operation: Some("Topics_CreateOrUpdate"),
+        },
+        Route {
+            id: TOPIC_GET,
+            host: Host::ResourceManager,
+            method: Method::GET,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}",
+            operation: Some("Topics_Get"),
+        },
+        Route {
+            id: TOPIC_LIST,
+            host: Host::ResourceManager,
+            method: Method::GET,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics",
+            operation: Some("Topics_ListByNamespace"),
+        },
+        Route {
+            id: TOPIC_DELETE,
+            host: Host::ResourceManager,
+            method: Method::DELETE,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}",
+            operation: Some("Topics_Delete"),
+        },
+        Route {
+            id: SUBSCRIPTION_PUT,
+            host: Host::ResourceManager,
+            method: Method::PUT,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}",
+            operation: Some("Subscriptions_CreateOrUpdate"),
+        },
+        Route {
+            id: SUBSCRIPTION_GET,
+            host: Host::ResourceManager,
+            method: Method::GET,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}",
+            operation: Some("Subscriptions_Get"),
+        },
+        Route {
+            id: SUBSCRIPTION_LIST,
+            host: Host::ResourceManager,
+            method: Method::GET,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions",
+            operation: Some("Subscriptions_ListByTopic"),
+        },
+        Route {
+            id: SUBSCRIPTION_DELETE,
+            host: Host::ResourceManager,
+            method: Method::DELETE,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}",
+            operation: Some("Subscriptions_Delete"),
+        },
+        Route {
+            id: RULE_PUT,
+            host: Host::ResourceManager,
+            method: Method::PUT,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}/rules/{ruleName}",
+            operation: Some("Rules_CreateOrUpdate"),
+        },
+        Route {
+            id: TOPIC_RULE_GET,
+            host: Host::ResourceManager,
+            method: Method::GET,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}/rules/{ruleName}",
+            operation: Some("Rules_Get"),
+        },
+        Route {
+            id: RULE_LIST,
+            host: Host::ResourceManager,
+            method: Method::GET,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}/rules",
+            operation: Some("Rules_ListBySubscriptions"),
+        },
+        Route {
+            id: TOPIC_RULE_DELETE,
+            host: Host::ResourceManager,
+            method: Method::DELETE,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}/rules/{ruleName}",
+            operation: Some("Rules_Delete"),
+        },
+    ]
+}
+
 /// The checks Resource Manager runs before [`handle`] answers `route`.
 pub(crate) fn access(route: &str) -> Option<Access> {
     let action = match route {
         NAMESPACE_PUT => "Microsoft.ServiceBus/namespaces/write",
-        NAMESPACE_GET | OPERATION_GET => "Microsoft.ServiceBus/namespaces/read",
+        NAMESPACE_GET | NAMESPACE_LIST | OPERATION_GET => "Microsoft.ServiceBus/namespaces/read",
+        NAMESPACE_DELETE => "Microsoft.ServiceBus/namespaces/delete",
+        TOPIC_PUT => "Microsoft.ServiceBus/namespaces/topics/write",
+        TOPIC_GET | TOPIC_LIST => "Microsoft.ServiceBus/namespaces/topics/read",
+        TOPIC_DELETE => "Microsoft.ServiceBus/namespaces/topics/delete",
+        SUBSCRIPTION_PUT => "Microsoft.ServiceBus/namespaces/topics/subscriptions/write",
+        SUBSCRIPTION_GET | SUBSCRIPTION_LIST => {
+            "Microsoft.ServiceBus/namespaces/topics/subscriptions/read"
+        }
+        SUBSCRIPTION_DELETE => "Microsoft.ServiceBus/namespaces/topics/subscriptions/delete",
+        RULE_PUT => "Microsoft.ServiceBus/namespaces/topics/subscriptions/rules/write",
+        TOPIC_RULE_GET | RULE_LIST => {
+            "Microsoft.ServiceBus/namespaces/topics/subscriptions/rules/read"
+        }
+        TOPIC_RULE_DELETE => "Microsoft.ServiceBus/namespaces/topics/subscriptions/rules/delete",
         RULE_GET => "Microsoft.ServiceBus/namespaces/authorizationRules/read",
         KEYS_LIST => "Microsoft.ServiceBus/namespaces/authorizationRules/listkeys/action",
         QUEUE_PUT => "Microsoft.ServiceBus/namespaces/queues/write",
@@ -189,6 +322,9 @@ pub(crate) fn handle(bus: &Bus, call: &Call<'_>) -> Response {
     if call.route == OPERATION_GET {
         return operation(bus, param("subscriptionId"), param("operationId"), call);
     }
+    if call.route == NAMESPACE_LIST {
+        return list_namespaces(bus, call);
+    }
     let id = SERVICE.id(call);
     let name = param("namespaceName");
     if call.route == NAMESPACE_PUT {
@@ -198,9 +334,22 @@ pub(crate) fn handle(bus: &Bus, call: &Call<'_>) -> Response {
         .namespace(name)
         .filter(|namespace| namespace.id.eq_ignore_ascii_case(&id))
     else {
-        return not_found(&format!("{NAMESPACE_TYPE}/{name}"));
+        // Azure answers a read of a namespace that doesn't exist with `NamespaceNotFound`, as
+        // the `namespace-lifecycle` scenario recorded it.
+        if call.route == NAMESPACE_GET {
+            return error(
+                StatusCode::NOT_FOUND,
+                "NamespaceNotFound",
+                &format!("Namespace '{name}' not found"),
+            );
+        }
+        return missing_namespace(name);
     };
     match call.route {
+        NAMESPACE_DELETE => delete_namespace(bus, &namespace, call.origins),
+        TOPIC_PUT | TOPIC_GET | TOPIC_LIST | TOPIC_DELETE | SUBSCRIPTION_PUT | SUBSCRIPTION_GET
+        | SUBSCRIPTION_LIST | SUBSCRIPTION_DELETE | RULE_PUT | TOPIC_RULE_GET | RULE_LIST
+        | TOPIC_RULE_DELETE => topics::handle(bus, &namespace, call),
         NAMESPACE_GET => {
             response::json(StatusCode::OK, &SERVICE.document(&namespace, call.origins))
         }
@@ -220,12 +369,17 @@ pub(crate) fn handle(bus: &Bus, call: &Call<'_>) -> Response {
         }
         QUEUE_PUT => put_queue(bus, &namespace, param("queueName"), call.request.body()),
         QUEUE_LIST => list_queues(bus, &namespace),
-        QUEUE_GET => bus.queue(&namespace.name, param("queueName")).map_or_else(
+        QUEUE_GET => bus.queue(&namespace, param("queueName")).map_or_else(
             || not_found(&format!("{NAMESPACE_TYPE}/Queues/{}", param("queueName"))),
             |queue| response::json(StatusCode::OK, &queue_document(&queue)),
         ),
         _ => delete_queue(bus, &namespace, param("queueName")),
     }
+}
+
+/// The refusal of a request on something in the namespace `name`, which doesn't exist.
+pub(crate) fn missing_namespace(name: &str) -> Response {
+    not_found(&format!("{NAMESPACE_TYPE}/{name}"))
 }
 
 /// Reads the request to create the namespace `name`: its body, and the served SKU it names.
@@ -288,14 +442,25 @@ const ASYNC_HEADER: &str = "isAsyncHeader=true";
 /// it, in `Azure-AsyncOperation` and `Location`, as the recording of the namespace create that
 /// Azure.ResourceManager.ServiceBus 1.2.0 ships shows.
 fn created(namespace: &Namespace, origins: &Origins) -> Response {
-    let mut answer = response::json(StatusCode::CREATED, &SERVICE.document(namespace, origins));
+    let answer = response::json(StatusCode::CREATED, &SERVICE.document(namespace, origins));
+    with_operation(answer, namespace, &namespace.operation, origins)
+}
+
+/// `answer` with the address of the operation `operation` on `namespace`, in
+/// `Azure-AsyncOperation` and `Location`.
+fn with_operation(
+    mut answer: Response,
+    namespace: &Namespace,
+    operation: &str,
+    origins: &Origins,
+) -> Response {
     let subscription = namespace.id.split('/').nth(2).unwrap_or_default();
     let origin = origins.get(Host::ResourceManager).unwrap_or_default();
     let url = format!(
         "{}/subscriptions/{subscription}/providers/Microsoft.ServiceBus/locations/{}/namespaceOperationResults/{}?api-version={API_VERSION}",
         origin.trim_end_matches('/'),
         namespace.location,
-        namespace.operation
+        operation
     );
     for (header, address) in [
         ("Azure-AsyncOperation", format!("{url}&{ASYNC_HEADER}")),
@@ -317,6 +482,22 @@ fn created(namespace: &Namespace, origins: &Origins) -> Response {
 /// specification finishes the operation with `final-state-via: location`.
 fn operation(bus: &Bus, subscription: &str, operation: &str, call: &Call<'_>) -> Response {
     let prefix = format!("/subscriptions/{subscription}/");
+    let query = call.request.uri().query().unwrap_or_default();
+    let polled = query.split('&').any(|field| field == ASYNC_HEADER);
+    // A deletion is over by the time its first answer leaves, so its operation has succeeded.
+    if let Some(deletion) = bus.deletions.get(operation)
+        && *deletion.value == subscription.to_ascii_lowercase()
+    {
+        if polled {
+            return response::json(
+                StatusCode::OK,
+                &json!({"name": operation, "status": "Succeeded"}),
+            );
+        }
+        let mut answer = Response::default();
+        *answer.status_mut() = StatusCode::NO_CONTENT;
+        return answer;
+    }
     let found = bus.namespaces.snapshot().iter().find_map(|(_, entry)| {
         let namespace = &entry.value;
         (namespace.operation == operation
@@ -326,8 +507,6 @@ fn operation(bus: &Bus, subscription: &str, operation: &str, call: &Call<'_>) ->
                 .starts_with(&prefix.to_ascii_lowercase()))
         .then(|| Arc::clone(namespace))
     });
-    let query = call.request.uri().query().unwrap_or_default();
-    let polled = query.split('&').any(|field| field == ASYNC_HEADER);
     match found.filter(|namespace| bus.namespace(&namespace.name).is_some()) {
         Some(_) if polled => response::json(
             StatusCode::OK,
@@ -342,28 +521,40 @@ fn operation(bus: &Bus, subscription: &str, operation: &str, call: &Call<'_>) ->
     }
 }
 
+/// The `properties` of the JSON body of a request that writes a `what`, such as a queue, null when
+/// the body or its properties are missing, or the response that refuses a body it can't read.
+pub(crate) fn read_properties(body: &[u8], what: &str) -> Result<Value, Response> {
+    if body.is_empty() {
+        return Ok(Value::Null);
+    }
+    let mut body: Value = serde_json::from_slice(body)
+        .map_err(|_problem| invalid_content(&format!("The request body must be a JSON {what}.")))?;
+    let properties = body
+        .get_mut("properties")
+        .map(Value::take)
+        .unwrap_or_default();
+    if !is_properties(&properties) {
+        return Err(invalid_content(&format!(
+            "The properties of a {what} must be a JSON object."
+        )));
+    }
+    Ok(properties)
+}
+
 /// The queue `name` that `body` describes, or the response that refuses it.
-fn read_queue(namespace: &Namespace, name: &str, body: &[u8]) -> Result<Queue, Response> {
+fn read_queue(
+    namespace: &Namespace,
+    name: &str,
+    body: &[u8],
+    now: SystemTime,
+) -> Result<Queue, Response> {
     let served = |byte: u8| byte.is_ascii_alphanumeric() || b".-_".contains(&byte);
     if !name.bytes().all(served) {
         return Err(not_implemented(&format!(
             "Azure Double doesn't implement Queues_CreateOrUpdate with the name '{name}'; use letters, digits, periods, hyphens and underscores."
         )));
     }
-    let body: Value = if body.is_empty() {
-        json!({})
-    } else {
-        match serde_json::from_slice(body) {
-            Ok(body) => body,
-            Err(_) => return Err(invalid_content("The request body must be a JSON queue.")),
-        }
-    };
-    let properties = &body["properties"];
-    if !is_properties(properties) {
-        return Err(invalid_content(
-            "The properties of a queue must be a JSON object.",
-        ));
-    }
+    let properties = &read_properties(body, "queue")?;
     if let Some(refused) = unserved(
         "Queues_CreateOrUpdate",
         properties,
@@ -431,6 +622,11 @@ fn read_queue(namespace: &Namespace, name: &str, body: &[u8]) -> Result<Queue, R
         dead_letter_on_expiry,
         requires_duplicate_detection,
         duplicate_window,
+        default_ttl: None,
+        dead_letter_on_filter_exceptions: false,
+        enable_batched_operations: true,
+        created: now,
+        updated: now,
     })
 }
 
@@ -459,52 +655,122 @@ fn fixed_setting(old: &Queue, new: &Queue) -> Option<&'static str> {
 /// an update that changes a setting ends the messages' locks, without counting a delivery, and the
 /// links that receive from the queue. An update to the same settings ends nothing.
 pub(crate) fn put_queue(bus: &Bus, namespace: &Namespace, name: &str, body: &[u8]) -> Response {
-    let queue = match read_queue(namespace, name, body) {
+    let queue = match read_queue(namespace, name, body, bus.clock.now()) {
         Ok(queue) => queue,
         Err(refused) => return refused,
     };
-    let key = queue_key(&namespace.name, name);
+    let key = entity_key(namespace, name);
     loop {
-        let (contents, condition) = match bus.queues.get(&key) {
+        let (contents, condition) = match bus.entities.get(&key) {
             None => (Contents::new(queue.clone()), Precondition::Absent),
             Some(existing) => {
-                let old = &existing.value.queue;
+                // A queue and a topic of one namespace can't share a name, as the
+                // `names-and-recreate` scenario recorded it.
+                let Entity::Queue(contents) = &*existing.value else {
+                    return name_taken();
+                };
+                let old = &contents.queue;
                 if let Some(setting) = fixed_setting(old, &queue) {
                     return not_implemented(&format!(
                         "Azure Double doesn't implement Queues_CreateOrUpdate with a new {setting} for an existing queue."
                     ));
                 }
-                let mut contents = Contents::clone(&existing.value);
+                if old.lock_duration == queue.lock_duration
+                    && old.max_delivery_count == queue.max_delivery_count
+                {
+                    return response::json(StatusCode::OK, &queue_document(old));
+                }
+                let mut contents = Contents::clone(contents);
                 // The old limit still applies to a delivery that failed before the update.
                 contents.sweep(bus.clock.now(), false);
-                if old.lock_duration != queue.lock_duration
-                    || old.max_delivery_count != queue.max_delivery_count
-                {
-                    contents.unlock();
-                    contents.queue = Arc::new(Queue {
-                        lock_duration: queue.lock_duration,
-                        max_delivery_count: queue.max_delivery_count,
-                        ..Queue::clone(old)
-                    });
-                }
+                contents.unlock();
+                contents.queue = Arc::new(Queue {
+                    lock_duration: queue.lock_duration,
+                    max_delivery_count: queue.max_delivery_count,
+                    updated: queue.updated,
+                    ..Queue::clone(old)
+                });
                 (contents, Precondition::Matches(existing.version))
             }
         };
         let document = queue_document(&contents.queue);
-        if bus.queues.put(&key, contents, condition).is_ok() {
-            return response::json(StatusCode::OK, &document);
+        if bus
+            .entities
+            .put(&key, Entity::Queue(contents), condition)
+            .is_ok()
+        {
+            return if bus.keeps(&key) {
+                response::json(StatusCode::OK, &document)
+            } else {
+                missing_namespace(&namespace.name)
+            };
         }
     }
 }
 
+/// The refusal of a queue whose name a topic has, or of a topic whose name a queue has.
+pub(crate) fn name_taken() -> Response {
+    error(
+        StatusCode::BAD_REQUEST,
+        "MessagingGatewayBadRequest",
+        "SubCode=40000. Bad Request.",
+    )
+}
+
+/// The namespaces of the request's resource group, as `Namespaces_ListByResourceGroup` returns
+/// them, in one page.
+fn list_namespaces(bus: &Bus, call: &Call<'_>) -> Response {
+    let param = |name| call.param(name).unwrap_or_default();
+    let scope = format!(
+        "/subscriptions/{}/resourceGroups/{}",
+        param("subscriptionId"),
+        param("resourceGroupName")
+    );
+    let mut namespaces: Vec<_> = bus
+        .namespaces
+        .snapshot()
+        .iter()
+        .filter(|(_, entry)| azure_double_provider::resources::is_under(&entry.value.id, &scope))
+        .filter_map(|(key, entry)| {
+            bus.namespace(&entry.value.name)
+                .map(|namespace| (key.to_owned(), SERVICE.document(&namespace, call.origins)))
+        })
+        .collect();
+    namespaces.sort_by(|left, right| left.0.cmp(&right.0));
+    let value: Vec<_> = namespaces
+        .into_iter()
+        .map(|(_, document)| document)
+        .collect();
+    response::json(StatusCode::OK, &json!({ "value": value }))
+}
+
+/// Deletes `namespace` with its queues and topics, and answers `202` with the address of an
+/// operation that has already succeeded, as the `namespace-lifecycle` scenario recorded it.
+fn delete_namespace(bus: &Bus, namespace: &Namespace, origins: &Origins) -> Response {
+    bus.delete_namespace(namespace);
+    let operation = bus.next_operation();
+    let subscription = namespace.id.split('/').nth(2).unwrap_or_default();
+    let _ = bus.deletions.put(
+        &operation,
+        subscription.to_ascii_lowercase(),
+        Precondition::Absent,
+    );
+    let mut answer = Response::default();
+    *answer.status_mut() = StatusCode::ACCEPTED;
+    with_operation(answer, namespace, &operation, origins)
+}
+
 fn list_queues(bus: &Bus, namespace: &Namespace) -> Response {
-    let prefix = queue_key(&namespace.name, "");
+    let prefix = entity_key(namespace, "");
     let mut queues: Vec<_> = bus
-        .queues
+        .entities
         .snapshot()
         .iter()
         .filter(|(key, _)| key.starts_with(&prefix))
-        .map(|(key, entry)| (key.to_owned(), queue_document(&entry.value.queue)))
+        .filter_map(|(key, entry)| match &*entry.value {
+            Entity::Queue(contents) => Some((key.to_owned(), queue_document(&contents.queue))),
+            Entity::Topic(_) => None,
+        })
         .collect();
     queues.sort_by(|left, right| left.0.cmp(&right.0));
     let value: Vec<_> = queues.into_iter().map(|(_, document)| document).collect();
@@ -513,8 +779,9 @@ fn list_queues(bus: &Bus, namespace: &Namespace) -> Response {
 
 /// Deletes the queue and every message in it. A queue that doesn't exist gets `204`.
 pub(crate) fn delete_queue(bus: &Bus, namespace: &Namespace, name: &str) -> Response {
-    let key = queue_key(&namespace.name, name);
-    let deleted = bus.queues.delete(&key, Precondition::None).unwrap_or(false);
+    let deleted = bus.delete(&entity_key(namespace, name), |entity| {
+        matches!(entity, Entity::Queue(_))
+    });
     let mut answer = Response::default();
     *answer.status_mut() = if deleted {
         StatusCode::OK
@@ -542,7 +809,7 @@ fn queue_document(queue: &Queue) -> Value {
 }
 
 /// Reads an ISO 8601 duration of whole hours, minutes and seconds, such as `PT30S` or `PT1M`.
-fn parse_duration(text: &str) -> Option<Duration> {
+pub(crate) fn parse_duration(text: &str) -> Option<Duration> {
     let mut rest = text.strip_prefix("PT")?;
     if rest.is_empty() {
         return None;
@@ -560,7 +827,7 @@ fn parse_duration(text: &str) -> Option<Duration> {
     (rest.is_empty() && seconds > 0).then(|| Duration::from_secs(seconds))
 }
 
-fn format_duration(duration: Duration) -> String {
+pub(crate) fn format_duration(duration: Duration) -> String {
     let total = duration.as_secs();
     let (hours, minutes, seconds) = (total / 3600, total / 60 % 60, total % 60);
     let mut text = String::from("PT");

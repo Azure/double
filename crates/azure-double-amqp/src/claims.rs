@@ -31,6 +31,9 @@ pub struct SigningRule {
     pub name: &'static str,
     /// The primary and the secondary key, either of which signs.
     pub keys: [String; 2],
+    /// The ID of the operation that created the namespace, which tells it from a later one of the
+    /// same name. It is empty for a service whose namespaces can't be deleted.
+    pub created_by: String,
 }
 
 impl fmt::Debug for SigningRule {
@@ -38,6 +41,7 @@ impl fmt::Debug for SigningRule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SigningRule")
             .field("name", &self.name)
+            .field("created_by", &self.created_by)
             .finish_non_exhaustive()
     }
 }
@@ -48,6 +52,8 @@ impl fmt::Debug for SigningRule {
 pub struct Grant {
     /// The namespace, in lowercase.
     pub namespace: String,
+    /// The [`SigningRule::created_by`] of the rule whose key made the signature.
+    pub created_by: String,
     /// The path in the namespace, in lowercase, which is empty for the whole namespace.
     pub path: String,
     /// When the signature expires, in Unix seconds.
@@ -56,10 +62,15 @@ pub struct Grant {
 
 /// The namespace that a connection opened, the namespace its client put a valid signature for, and
 /// the paths in it that its signatures are for.
+///
+/// A namespace that is deleted and created again under the same name has other keys, so what the
+/// earlier one's signatures cover doesn't carry over.
 #[derive(Debug, Default)]
 pub struct Claims {
     opened: Option<String>,
     namespace: Option<String>,
+    /// The operation that created the namespace whose keys made the signatures.
+    created_by: String,
     /// When the latest signature for each path expires, in Unix seconds.
     paths: BTreeMap<String, u64>,
 }
@@ -129,6 +140,7 @@ impl Claims {
         if valid {
             Ok(Grant {
                 namespace,
+                created_by: rule.created_by,
                 path,
                 expiry,
             })
@@ -138,8 +150,9 @@ impl Claims {
     }
 
     /// Adds what a valid `token` covers to what the connection can open. A token for another
-    /// namespace replaces the earlier ones. `exists` says whether a namespace has the entity that
-    /// the first segment of the token's path names.
+    /// namespace, or for a later one of the same name, replaces the earlier ones. `missing` gets
+    /// the token's namespace and the first segment of its path, which is empty for a token for the
+    /// whole namespace, and names the entity that the token needs and that doesn't exist, if any.
     ///
     /// # Errors
     ///
@@ -152,7 +165,7 @@ impl Claims {
         token: &str,
         now: SystemTime,
         rule: impl FnOnce(&str) -> Option<SigningRule>,
-        exists: impl FnOnce(&str, &str) -> bool,
+        missing: impl FnOnce(&str, &str) -> Option<String>,
     ) -> Result<(), Status> {
         if !TOKEN_TYPES.contains(&token_type) {
             return Err(Status::new(
@@ -162,20 +175,21 @@ impl Claims {
         }
         let Grant {
             namespace,
+            created_by,
             path,
             expiry,
         } = self
             .verify(token, now, rule)
             .map_err(|reason| Status::new(401, reason))?;
         let entity = path.split('/').next().unwrap_or_default();
-        if !entity.is_empty() && !exists(&namespace, entity) {
-            let entity = format!("{namespace}/{entity}");
+        if let Some(entity) = missing(&namespace, entity) {
             return Err(Status::new(404, missing_entity(&entity)));
         }
-        if self.namespace.as_ref() != Some(&namespace) {
+        if self.namespace.as_ref() != Some(&namespace) || self.created_by != created_by {
             self.paths.clear();
         }
         self.namespace = Some(namespace);
+        self.created_by = created_by;
         self.paths.insert(path, expiry);
         Ok(())
     }
@@ -189,6 +203,23 @@ impl Claims {
         self.namespace
             .as_deref()
             .ok_or("Put a valid shared access signature on $cbs before attaching a link.")
+    }
+
+    /// Checks that a key of the namespace that the operation `created_by` created made the
+    /// connection's signatures, and not a key of an earlier namespace of the same name.
+    ///
+    /// # Errors
+    ///
+    /// The description of the error for a link when a key of an earlier namespace made the
+    /// signatures.
+    pub fn check_namespace(&self, created_by: &str) -> Result<(), &'static str> {
+        if self.created_by == created_by {
+            Ok(())
+        } else {
+            Err(
+                "The namespace was deleted and created again. Put a signature made with one of its new keys on $cbs before attaching a link.",
+            )
+        }
     }
 
     /// Each path in the namespace that a signature is for, in lowercase, with when the latest one
@@ -238,6 +269,7 @@ mod tests {
         (namespace != "missing").then(|| SigningRule {
             name: "Root",
             keys: ["first".to_owned(), "second".to_owned()],
+            created_by: "creation".to_owned(),
         })
     }
 
@@ -254,9 +286,11 @@ mod tests {
 
     /// The code that refuses `token` at 10 seconds, in namespaces whose only entity is `events`.
     fn put(claims: &mut Claims, token_type: &str, token: &str) -> Option<i32> {
-        let exists = |_: &str, entity: &str| entity == "events";
+        let missing = |namespace: &str, entity: &str| {
+            (!["", "events"].contains(&entity)).then(|| format!("{namespace}/{entity}"))
+        };
         claims
-            .authorize(token_type, token, at(10), rule, exists)
+            .authorize(token_type, token, at(10), rule, missing)
             .err()
             .map(|status| status.code)
     }
@@ -312,6 +346,36 @@ mod tests {
         let billing = signature("billing", "events", "first", 60);
         assert_eq!(put(&mut claims, TOKEN_TYPES[0], &billing), None);
         assert_eq!(claims.namespace(), Ok("billing"));
+        assert_eq!(claims.paths().collect::<Vec<_>>(), [("events", 60)]);
+    }
+
+    #[test]
+    fn a_namespace_created_again_replaces_the_paths_of_the_earlier_one() {
+        let mut claims = Claims::default();
+        let earlier = signature("orders", "", "first", 60);
+        assert_eq!(put(&mut claims, TOKEN_TYPES[0], &earlier), None);
+        assert_eq!(claims.check_namespace("creation"), Ok(()));
+        assert!(claims.check_namespace("later").is_err());
+
+        let later = |_: &str| {
+            Some(SigningRule {
+                name: "Root",
+                keys: ["third".to_owned(), "fourth".to_owned()],
+                created_by: "later".to_owned(),
+            })
+        };
+        let mut authorize = |token: &str| {
+            claims
+                .authorize(TOKEN_TYPES[0], token, at(10), later, |_, _| None)
+                .map_err(|status| status.code)
+        };
+        assert_eq!(authorize(&earlier), Err(401));
+        assert_eq!(
+            authorize(&signature("orders", "events", "third", 60)),
+            Ok(())
+        );
+        assert_eq!(claims.check_namespace("later"), Ok(()));
+        assert!(claims.check_namespace("creation").is_err());
         assert_eq!(claims.paths().collect::<Vec<_>>(), [("events", 60)]);
     }
 

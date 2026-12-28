@@ -2,7 +2,7 @@ name = "service-bus"
 version = "1"
 pack = "pack.json"
 tools = "localhost/acceptance-check-tools"
-hosts = ["localhost", "sbacceptance.service-bus.azure-double.localhost"]
+hosts = ["localhost", "sbacceptance.service-bus.azure-double.localhost", "sbrecreate.service-bus.azure-double.localhost"]
 ready_seconds = 90
 required = [
     "namespace-create-long-running",
@@ -19,6 +19,7 @@ required = [
     "send-missing-queue",
     "wrong-key-refused",
     "abandon-redelivers",
+    "abandon-with-a-lost-lock",
     "max-delivery-count-dead-letters",
     "max-delivery-count-by-lock-expiry",
     "max-delivery-count-lowered",
@@ -57,8 +58,46 @@ required = [
     "defer",
     "receive-deferred-refused",
     "receive-deferred-several",
+    "namespace-lifecycle",
+    "namespace-connection-string",
+    "queue-resource-regression",
+    "queue-messaging-regression",
+    "topic-resource",
+    "topic-refused-settings",
+    "subscription-resource",
+    "subscription-refused-settings",
+    "subscription-update-in-use-refused",
+    "rule-resource",
+    "default-rule",
+    "names-and-recreate",
+    "namespace-recreate",
+    "namespace-recreate-old-signature",
+    "basic-tier",
+    "fan-out",
+    "subscription-messages",
+    "expiry",
+    "subscription-receive-and-delete",
+    "subscription-deferred-complete",
+    "batch-and-size",
+    "schedule",
+    "topic-schedule-cancel",
+    "topic-duplicate-detection",
+    "correlation-filter",
+    "sql-system-properties",
+    "sql-missing-and-null",
+    "sql-text",
+    "sql-arithmetic",
+    "sql-numbers-and-types",
+    "sql-logic",
+    "sql-refused-filters",
+    "sql-refused-actions",
+    "rule-actions",
+    "rule-manager",
+    "rule-manager-operations",
+    "rules-arm-to-client",
+    "missing-entities",
 ]
-excluded = { "out-of-slice-operation-refused" = "The scenario is open: its validation found no source for the AMQP error condition of a client operation outside this slice, so it isn't locked." }
+excluded = { "out-of-slice-operation-refused" = "The scenario is open: its validation found no source for the AMQP error condition of a client operation outside this slice, so it isn't locked.", "out-of-slice-refused" = "The scenario is open: its validation didn't lock what Azure answers to a subscription setting outside the topics slice, so it isn't locked." }
 
 [product]
 ready = 5671

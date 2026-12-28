@@ -1,6 +1,8 @@
-//! The state that the Resource Manager routes and the AMQP connections share: the namespaces, and
-//! their queues with the messages in them. Each kind lives in a store of its own, written with
-//! compare-and-swap, so no request holds a lock.
+//! The state that the Resource Manager routes and the AMQP connections share: the namespaces,
+//! their queues with the messages in them, and their topics with their subscriptions, rules and
+//! messages. Compare-and-swap writes each entry, so no request holds a lock. A topic and all its
+//! subscriptions are one entry, so a message reaches every subscription or none, and deleting the
+//! topic deletes its subscriptions.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -13,10 +15,17 @@ pub(crate) use azure_double_provider::namespaces::{Namespace, ROOT_RULE};
 use azure_double_provider::resources::Resources;
 use azure_double_state::{Precondition, Store, Versioned};
 
+use crate::rules::Rule;
+
 pub(crate) struct Bus {
     pub(crate) namespaces: Arc<Namespaces>,
-    /// Each queue with everything in it, by [`queue_key`].
-    pub(crate) queues: Store<Contents>,
+    /// Each queue and each topic with everything in it, by [`entity_key`]. One store holds both
+    /// kinds, so a name has one entry, and of two requests that create a queue and a topic of one
+    /// name, the first gets the name.
+    pub(crate) entities: Store<Entity>,
+    /// The subscription, in lowercase, of each operation that deleted a namespace, by the
+    /// operation's ID.
+    pub(crate) deletions: Store<String>,
     /// The seed of the namespace operation IDs and the lock tokens, which
     /// [`Randomness::guid_at`] generates.
     seed: u64,
@@ -26,10 +35,23 @@ pub(crate) struct Bus {
     pub(crate) resources: Resources,
 }
 
-/// One queue and the settings its deliveries follow: how long a receiver's lock lasts, how many
-/// times a message is delivered, whether an expired message moves to the dead-letter queue, and
-/// whether and for how long the queue drops a message whose ID it has seen.
+/// What a name in a namespace names.
 #[derive(Clone)]
+pub(crate) enum Entity {
+    Queue(Contents),
+    Topic(TopicContents),
+}
+
+/// One queue, or one subscription of a topic, and the settings its deliveries follow: how long a
+/// receiver's lock lasts, how many times a message is delivered, whether an expired message moves
+/// to the dead-letter queue, and whether and for how long the queue drops a message whose ID it has
+/// seen. A subscription also has a default time to live, and dead-letters a message whose filter
+/// fails when it says so.
+#[derive(Clone, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one of Azure's settings"
+)]
 pub(crate) struct Queue {
     pub(crate) id: String,
     pub(crate) name: String,
@@ -38,6 +60,68 @@ pub(crate) struct Queue {
     pub(crate) dead_letter_on_expiry: bool,
     pub(crate) requires_duplicate_detection: bool,
     pub(crate) duplicate_window: Duration,
+    /// The longest a message lives in the subscription, when it is shorter than no limit.
+    pub(crate) default_ttl: Option<Duration>,
+    pub(crate) dead_letter_on_filter_exceptions: bool,
+    pub(crate) enable_batched_operations: bool,
+    pub(crate) created: SystemTime,
+    pub(crate) updated: SystemTime,
+}
+
+/// A topic and the settings it gives the messages it takes.
+#[derive(Clone)]
+pub(crate) struct Topic {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) default_ttl: Option<Duration>,
+    pub(crate) max_size_megabytes: u64,
+    pub(crate) requires_duplicate_detection: bool,
+    pub(crate) duplicate_window: Duration,
+    pub(crate) enable_batched_operations: bool,
+    pub(crate) support_ordering: bool,
+    pub(crate) created: SystemTime,
+    pub(crate) updated: SystemTime,
+}
+
+/// A topic, the scheduled messages it holds until they are due, and its subscriptions with
+/// everything in them, in one store entry.
+#[derive(Clone)]
+pub(crate) struct TopicContents {
+    pub(crate) topic: Arc<Topic>,
+    /// What tells this topic from another one that was created with its name.
+    pub(crate) identity: Arc<()>,
+    /// The last sequence number the topic gave a message, which a subscription's copy has as its
+    /// enqueued sequence number.
+    pub(crate) last: i64,
+    /// The scheduled messages that wait for their time, by the sequence number the topic gave them.
+    pub(crate) pending: Arc<BTreeMap<i64, Arc<Stored>>>,
+    /// The time the topic first accepted each message ID, in lowercase, when it detects duplicates.
+    pub(crate) seen: Arc<BTreeMap<Arc<str>, SystemTime>>,
+    pub(crate) pruned: i64,
+    /// The subscriptions, by their names in lowercase.
+    pub(crate) subscriptions: Arc<BTreeMap<String, Contents>>,
+}
+
+impl TopicContents {
+    pub(crate) fn new(topic: Topic) -> Self {
+        Self {
+            topic: Arc::new(topic),
+            identity: Arc::new(()),
+            last: 0,
+            pending: Arc::default(),
+            seen: Arc::default(),
+            pruned: 0,
+            subscriptions: Arc::default(),
+        }
+    }
+
+    fn is_unchanged(&self, other: &Self) -> bool {
+        self.last == other.last
+            && Arc::ptr_eq(&self.topic, &other.topic)
+            && Arc::ptr_eq(&self.pending, &other.pending)
+            && Arc::ptr_eq(&self.seen, &other.seen)
+            && Arc::ptr_eq(&self.subscriptions, &other.subscriptions)
+    }
 }
 
 /// A queue and everything in it, in one store entry. One compare-and-swap writes the entry, so a
@@ -45,10 +129,10 @@ pub(crate) struct Queue {
 /// deleting the queue leaves nothing for a later queue of its name.
 #[derive(Clone)]
 pub(crate) struct Contents {
-    /// The settings of the queue. An update that changes one replaces the allocation, which ends the
-    /// links that receive from the queue.
+    /// The settings of the queue or subscription. An update that changes one replaces the
+    /// allocation, which ends the links that receive from it.
     pub(crate) queue: Arc<Queue>,
-    /// What tells this queue from another one that was created with its name.
+    /// What tells this queue or subscription from another one that was created with its name.
     pub(crate) identity: Arc<()>,
     /// The last sequence number the queue gave a message. Azure numbers the messages of each queue
     /// from 1.
@@ -60,6 +144,29 @@ pub(crate) struct Contents {
     pub(crate) seen: Arc<BTreeMap<Arc<str>, SystemTime>>,
     /// The sequence number at which the queue last removed the IDs it no longer needs from `seen`.
     pub(crate) pruned: i64,
+    /// The rules of a subscription, in the order they were added. A queue has none.
+    pub(crate) rules: Arc<Vec<Rule>>,
+    /// The open links that receive from a subscription. A queue counts none.
+    pub(crate) receivers: Arc<Receivers>,
+    /// Replaced when a link starts to receive from a subscription, so that the attach writes the
+    /// store entry, and an update that found no receiver before it runs again.
+    pub(crate) attached: Arc<()>,
+}
+
+/// Counts the open links that receive from a subscription. Each link holds a clone of the
+/// token until it closes. The clones of [`Contents`] share one `Receivers`, so they don't count.
+#[derive(Default)]
+pub(crate) struct Receivers(Arc<()>);
+
+impl Receivers {
+    /// The token that a link holds while it's open.
+    pub(crate) fn token(&self) -> Arc<()> {
+        Arc::clone(&self.0)
+    }
+
+    fn any(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
 }
 
 impl Contents {
@@ -72,15 +179,44 @@ impl Contents {
             messages: Arc::default(),
             seen: Arc::default(),
             pruned: 0,
+            rules: Arc::default(),
+            receivers: Arc::default(),
+            attached: Arc::default(),
         }
+    }
+
+    /// Whether a link receives from the subscription, or a client holds a lock on one of its
+    /// messages.
+    pub(crate) fn is_in_use(&self) -> bool {
+        self.receivers.any() || self.messages.values().any(|message| message.lock.is_some())
     }
 
     /// Whether `self` is a clone of `other` that nothing changed since. A change to a shared map
     /// moves it to a new allocation.
     fn is_unchanged(&self, other: &Self) -> bool {
         self.last == other.last
+            && Arc::ptr_eq(&self.queue, &other.queue)
             && Arc::ptr_eq(&self.messages, &other.messages)
             && Arc::ptr_eq(&self.seen, &other.seen)
+            && Arc::ptr_eq(&self.rules, &other.rules)
+            && Arc::ptr_eq(&self.attached, &other.attached)
+    }
+
+    /// The number of active messages, of messages in the dead-letter queue, and of scheduled
+    /// messages.
+    pub(crate) fn counts(&self) -> (usize, usize, usize) {
+        let messages = self.messages.values();
+        let (mut active, mut dead, mut scheduled) = (0, 0, 0);
+        for message in messages {
+            if message.dead {
+                dead += 1;
+            } else if message.pending {
+                scheduled += 1;
+            } else {
+                active += 1;
+            }
+        }
+        (active, dead, scheduled)
     }
 }
 
@@ -98,6 +234,8 @@ pub(crate) enum State {
 #[derive(Clone)]
 pub(crate) struct Stored {
     pub(crate) sequence: i64,
+    /// The sequence number of the message in its topic, for a copy in a subscription.
+    pub(crate) topic_sequence: Option<i64>,
     pub(crate) bare: Arc<[u8]>,
     pub(crate) enqueued: SystemTime,
     /// The deliveries that ended with an abandon, a deferral, or a lock that expired, which the
@@ -138,7 +276,8 @@ impl Bus {
         let namespaces = namespaces::register("service-bus", &resources);
         Arc::new(Self {
             namespaces,
-            queues: Store::new(),
+            entities: Store::new(),
+            deletions: Store::new(),
             seed: Randomness::new().seed(),
             identifiers: AtomicU64::new(0),
             clock,
@@ -170,44 +309,208 @@ impl Bus {
         namespaces::find(&self.namespaces, &self.resources, name)
     }
 
-    /// The queue `queue` of the namespace `namespace`, when both exist.
-    pub(crate) fn queue(&self, namespace: &str, queue: &str) -> Option<Arc<Queue>> {
-        self.contents(&queue_key(namespace, queue))
-            .map(|entry| Arc::clone(&entry.value.queue))
+    /// The queue `queue` of `namespace`, when both exist.
+    pub(crate) fn queue(&self, namespace: &Namespace, queue: &str) -> Option<Arc<Queue>> {
+        match &*self.entity(&entity_key(namespace, queue))?.value {
+            Entity::Queue(contents) => Some(Arc::clone(&contents.queue)),
+            Entity::Topic(_) => None,
+        }
     }
 
-    /// The queue with the store key `key` and everything in it, when the queue and its namespace
+    /// The topic `topic` of `namespace`, when both exist.
+    pub(crate) fn topic(&self, namespace: &Namespace, topic: &str) -> Option<Arc<Topic>> {
+        self.topic_contents(&entity_key(namespace, topic))
+            .map(|contents| contents.topic)
+    }
+
+    /// The topic with the store key `key` and everything in it, when the topic and its namespace
     /// exist.
-    pub(crate) fn contents(&self, key: &str) -> Option<Versioned<Contents>> {
-        let (namespace, _) = key.split_once('/')?;
-        self.namespace(namespace)?;
-        self.queues.get(key)
+    pub(crate) fn topic_contents(&self, key: &str) -> Option<TopicContents> {
+        match &*self.entity(key)?.value {
+            Entity::Topic(contents) => Some(contents.clone()),
+            Entity::Queue(_) => None,
+        }
     }
 
-    /// Applies `change` to the queue `key` at the service time and returns its result, or `None`
-    /// when the queue doesn't exist. When another write to the queue comes first, `change` runs
+    /// The settings of the subscription `subscription` of the topic `topic`, when it exists.
+    pub(crate) fn subscription(
+        &self,
+        namespace: &Namespace,
+        topic: &str,
+        subscription: &str,
+    ) -> Option<Arc<Queue>> {
+        let contents = self.topic_contents(&entity_key(namespace, topic))?;
+        let found = contents
+            .subscriptions
+            .get(&subscription.to_ascii_lowercase())?;
+        Some(Arc::clone(&found.queue))
+    }
+
+    /// Whether the namespace named `namespace` has a queue or a topic named `name`.
+    pub(crate) fn has_entity(&self, namespace: &str, name: &str) -> bool {
+        self.namespace(namespace)
+            .is_some_and(|namespace| self.entity(&entity_key(&namespace, name)).is_some())
+    }
+
+    /// The queue or topic with the store key `key`, when it exists and so does the namespace it
+    /// was created in. A later namespace of the same name has other keys.
+    pub(crate) fn entity(&self, key: &str) -> Option<Versioned<Entity>> {
+        if !self.has_namespace_of(key) {
+            return None;
+        }
+        self.entities.get(key)
+    }
+
+    /// Whether the namespace that the entity key `key` was made for still exists.
+    fn has_namespace_of(&self, key: &str) -> bool {
+        let mut parts = key.splitn(3, '/');
+        let (Some(name), Some(instance)) = (parts.next(), parts.next()) else {
+            return false;
+        };
+        self.namespace(name)
+            .is_some_and(|namespace| namespace.operation.eq_ignore_ascii_case(instance))
+    }
+
+    /// Whether the namespace that the entity `key` was just written to still exists. When it was
+    /// deleted, the delete may have looked for entities before the write, so this removes the
+    /// entity too. While the namespace exists this removes nothing, as another request may have
+    /// deleted the entity and created it again since the write.
+    pub(crate) fn keeps(&self, key: &str) -> bool {
+        let kept = self.has_namespace_of(key);
+        if !kept {
+            let _ = self.entities.delete(key, Precondition::None);
+        }
+        kept
+    }
+
+    /// Deletes the entity `key` when it exists and `expected` accepts it, and returns whether it
+    /// did.
+    pub(crate) fn delete(&self, key: &str, expected: impl Fn(&Entity) -> bool) -> bool {
+        while let Some(entry) = self.entity(key).filter(|entry| expected(&entry.value)) {
+            let condition = Precondition::Matches(entry.version);
+            if self.entities.delete(key, condition).is_ok() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Deletes `namespace` and every queue and topic in it. A namespace created with its name
+    /// since is another one, which keeps its queues and topics.
+    pub(crate) fn delete_namespace(&self, namespace: &Namespace) {
+        let name = namespace.name.to_ascii_lowercase();
+        while let Some(entry) = self.namespaces.get(&name) {
+            if entry.value.operation != namespace.operation
+                || self
+                    .namespaces
+                    .delete(&name, Precondition::Matches(entry.version))
+                    .is_ok()
+            {
+                break;
+            }
+        }
+        let prefix = entity_key(namespace, "");
+        for (key, _) in self.entities.snapshot().iter() {
+            if key.starts_with(&prefix) {
+                let _ = self.entities.delete(key, Precondition::None);
+            }
+        }
+    }
+
+    /// Applies `change` to the topic `key`, after the scheduled messages that are due reach its
+    /// subscriptions, at the service time, and returns its result, or `None` when the topic doesn't
+    /// exist. `change` gets a source of new GUIDs, for the SQL function `newid()`.
+    pub(crate) fn change_topic<T>(
+        &self,
+        key: &str,
+        mut change: impl FnMut(&mut TopicContents, SystemTime, &mut dyn FnMut() -> [u8; 16]) -> T,
+    ) -> Option<T> {
+        loop {
+            let entry = self.entity(key)?;
+            let Entity::Topic(current) = &*entry.value else {
+                return None;
+            };
+            let mut next = current.clone();
+            let mut newid = || self.next_lock_token();
+            let now = self.clock.now();
+            next.activate(now, &mut newid);
+            let result = change(&mut next, now, &mut newid);
+            if next.is_unchanged(current) {
+                return Some(result);
+            }
+            let condition = Precondition::Matches(entry.version);
+            if self
+                .entities
+                .put(key, Entity::Topic(next), condition)
+                .is_ok()
+            {
+                return Some(result);
+            }
+        }
+    }
+
+    /// Applies `change` to the queue or subscription `key` at the service time and returns its
+    /// result, or `None` when it doesn't exist. When another write to it comes first, `change` runs
     /// again on what that write left.
     pub(crate) fn change<T>(
         &self,
         key: &str,
         mut change: impl FnMut(&mut Contents, SystemTime) -> T,
     ) -> Option<T> {
+        if let Some((topic, subscription)) = subscription_of(key) {
+            let changed = self.change_topic(topic, |contents, now, _| {
+                let current = contents.subscriptions.get(subscription)?;
+                let mut next = current.clone();
+                let result = change(&mut next, now);
+                if !next.is_unchanged(current) {
+                    Arc::make_mut(&mut contents.subscriptions)
+                        .insert(subscription.to_owned(), next);
+                }
+                Some(result)
+            });
+            return changed.flatten();
+        }
         loop {
-            let entry = self.contents(key)?;
-            let mut next = Contents::clone(&entry.value);
+            let entry = self.entity(key)?;
+            let Entity::Queue(current) = &*entry.value else {
+                return None;
+            };
+            let mut next = current.clone();
             let result = change(&mut next, self.clock.now());
-            if next.is_unchanged(&entry.value) {
+            if next.is_unchanged(current) {
                 return Some(result);
             }
             let condition = Precondition::Matches(entry.version);
-            if self.queues.put(key, next, condition).is_ok() {
+            if self
+                .entities
+                .put(key, Entity::Queue(next), condition)
+                .is_ok()
+            {
                 return Some(result);
             }
         }
     }
 }
 
-/// The store key of a queue. Azure compares namespace and queue names without regard to case.
-pub(crate) fn queue_key(namespace: &str, queue: &str) -> String {
-    format!("{namespace}/{queue}").to_ascii_lowercase()
+/// The store key of the queue or topic `entity` of `namespace`: the namespace's name, the
+/// operation that created it, which no other namespace has, and the entity's name. Azure compares
+/// names without regard to case.
+pub(crate) fn entity_key(namespace: &Namespace, entity: &str) -> String {
+    format!("{}/{}/{entity}", namespace.name, namespace.operation).to_ascii_lowercase()
+}
+
+/// The key of a subscription's node: its topic's key and its name, in lowercase.
+pub(crate) fn subscription_key(namespace: &Namespace, topic: &str, subscription: &str) -> String {
+    format!(
+        "{}/{}",
+        entity_key(namespace, topic),
+        subscription.to_ascii_lowercase()
+    )
+}
+
+/// The key of the topic and the name of the subscription that the node key `key` names, when it
+/// names a subscription.
+pub(crate) fn subscription_of(key: &str) -> Option<(&str, &str)> {
+    let (at, _) = key.match_indices('/').nth(2)?;
+    Some((&key[..at], &key[at + 1..]))
 }
