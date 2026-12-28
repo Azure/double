@@ -3,7 +3,8 @@
 //! Resource Manager creates Service Bus namespaces and their queues, and lists the keys of each
 //! namespace's `RootManageSharedAccessKey` rule. The Service Bus listener speaks AMQP 1.0, through
 //! [`azure_double_amqp`], to clients that sign in with a shared access signature made with one of
-//! those keys: they send messages to a queue and receive them in peek-lock mode.
+//! those keys: they send messages to a queue, now or for a scheduled time, and receive and settle
+//! them in peek-lock mode or remove them as they receive them.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +16,8 @@ use azure_double_provider::stream::{Connection, Serving, StreamHandler};
 use azure_double_provider::{Access, Call, Host, Provider, Response, Route};
 
 mod bus;
+mod management;
+mod messages;
 mod messaging;
 mod namespaces;
 

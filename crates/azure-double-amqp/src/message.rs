@@ -1,6 +1,8 @@
 //! Messages, section 3.2 of the messaging specification: the ones that clients transfer, and the
 //! ones that Azure Double transfers back.
 
+use std::ops::Range;
+
 use fe2o3_amqp_types::messaging::{ApplicationProperties, Header, MessageAnnotations, Properties};
 use fe2o3_amqp_types::primitives::SimpleValue;
 use serde_amqp::Value;
@@ -26,6 +28,9 @@ pub struct Message {
     /// The application properties, when the message has them.
     pub application_properties: Option<ApplicationProperties>,
     bare: Vec<u8>,
+    /// Where the bare message holds its application properties, or the empty range where they
+    /// belong when it has none.
+    application: Range<usize>,
     value: Option<Value>,
     data: Vec<Vec<u8>>,
 }
@@ -54,11 +59,13 @@ impl Message {
             properties: None,
             application_properties: None,
             bare: Vec::new(),
+            application: 0..0,
             value: None,
             data: Vec::new(),
         };
         let mut bare_start = None;
         let mut bare_end = payload.len();
+        let mut application = None;
         let mut body = false;
         for (section, range) in encoding::sections(payload)? {
             let bytes = &payload[range.clone()];
@@ -70,10 +77,12 @@ impl Message {
                 }
                 Section::Properties => {
                     message.properties = Some(decode_section(bytes, "properties")?);
+                    application = Some(range.end..range.end);
                 }
                 Section::ApplicationProperties => {
                     message.application_properties =
                         Some(decode_section(bytes, "application properties")?);
+                    application = Some(range.clone());
                 }
                 Section::Data => {
                     body = true;
@@ -98,6 +107,8 @@ impl Message {
         }
         let start = bare_start.unwrap_or(bare_end);
         message.bare = payload[start..bare_end].to_vec();
+        message.application =
+            application.map_or(0..0, |range| range.start - start..range.end - start);
         Ok(message)
     }
 
@@ -106,6 +117,22 @@ impl Message {
     #[must_use]
     pub fn bare(&self) -> &[u8] {
         &self.bare
+    }
+
+    /// The bare message with `application_properties` in place of its own. The properties and the
+    /// body stay as the client encoded them.
+    ///
+    /// # Errors
+    ///
+    /// The encoder's error when a value can't be encoded.
+    pub fn bare_with(
+        &self,
+        application_properties: &ApplicationProperties,
+    ) -> Result<Vec<u8>, serde_amqp::Error> {
+        let mut bare = self.bare[..self.application.start].to_vec();
+        bare.extend(serde_amqp::to_vec(application_properties)?);
+        bare.extend_from_slice(&self.bare[self.application.end..]);
+        Ok(bare)
     }
 
     /// The body of a message whose body is one AMQP value.
@@ -254,6 +281,30 @@ mod tests {
         );
         assert!(payload.ends_with(message.bare()));
         assert!(message.bare().starts_with(&[0x00, 0x53, 0x73]));
+    }
+
+    #[test]
+    fn new_application_properties_leave_the_other_sections_as_they_are() {
+        let mut changed = OrderedMap::new();
+        changed.insert("color".to_owned(), SimpleValue::Ubyte(7));
+        let changed = ApplicationProperties(changed);
+        let encoded = serde_amqp::to_vec(&changed).unwrap();
+        let properties = serde_amqp::to_vec(&Properties::default()).unwrap();
+        let earlier = serde_amqp::to_vec(&ApplicationProperties::default()).unwrap();
+        let sequence = fe2o3_amqp_types::messaging::AmqpSequence(vec![Value::Int(1)]);
+        let body = serde_amqp::to_vec(&sequence).unwrap();
+        let header = serde_amqp::to_vec(&Header::default()).unwrap();
+        for (before, own) in [
+            (&*properties, &*earlier),
+            (&*properties, &[][..]),
+            (&[][..], &*earlier),
+            (&[][..], &[][..]),
+        ] {
+            let payload = [&*header, before, own, &*body].concat();
+            let message = Message::decode(&payload).unwrap();
+            let bare = message.bare_with(&changed).unwrap();
+            assert_eq!(bare, [before, &*encoded, &*body].concat());
+        }
     }
 
     #[test]
