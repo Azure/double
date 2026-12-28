@@ -757,7 +757,6 @@ fn storage_and_app_configuration_are_listed_at_their_localhost_addresses_without
 }
 
 /// The indented lines of the text section headed `heading`, without their indentation.
-#[cfg(unix)]
 fn section<'a>(text: &'a str, heading: &str) -> Vec<&'a str> {
     text.lines()
         .skip_while(|line| *line != heading)
