@@ -1,0 +1,6 @@
+{
+  "head": "1111111111111111111111111111111111111111",
+  "base": "2222222222222222222222222222222222222222",
+  "result": "no problems found",
+  "report": "### Contribution review: no problems found\n\nReviewed head `1111111111111111111111111111111111111111` against base `2222222222222222222222222222222222222222`.\n\n| | Area | What I found |\n|:-:|---|---|\n| ✅ | Scope | The change documents one default and does nothing else. |\n| ✅ | Description | The description matches the diff. |\n| ➖ | Tests | Documentation only, so no code test applies. |\n| ✅ | Docs | The service page states the page size with its source. |\n\n### Design principles\n\n| | Principles |\n|:-:|---|\n| ✅ | Support only proven behavior |\n| ➖ | Not affected: the rest |\n\n### Checks\n\n| | Check | Result |\n|:-:|---|---|\n| ✅ | Pull request checks, results supplied by GitHub | Passed |\n| ⚠️ | `cargo xtask lint` | Not run: the review runs no code from the pull request. |"
+}

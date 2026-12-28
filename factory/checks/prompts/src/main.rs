@@ -1,5 +1,5 @@
-//! `prompts` checks the evidence a service-build, version-update, or official-integration step
-//! returns against that step's contract.
+//! `prompts` checks the evidence a service-build, version-update, official-integration, or
+//! pr-review step returns against that step's contract.
 //!
 //! - `prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
 //!   [--shared PATH]... [--draft]` checks one step's output. It validates the output against the schema
@@ -13,10 +13,10 @@
 //!   described under contract 10. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 42` to every step, and the version-update
-//!   workflow `--contract 22`. A validation that passes none is checked under contract 1, which
-//!   holds a step to the base fields and rules and not to the fields and rules a later contract
-//!   adds.
+//!   The service-build workflow passes `--contract 42` to every step, and the version-update and
+//!   pr-review workflows `--contract 22`. A validation that passes none is checked under
+//!   contract 1, which holds a step to the base fields and rules and not to the fields and rules a
+//!   later contract adds.
 //!
 //!   From contract 4, build-the-fake returns `base`, the commit its build started from, and
 //!   every file its commit changed since `base` lies in the paths the registry lists for the
@@ -268,6 +268,9 @@
 //!   has no such operation. Discovery's prompt from contract 19 tells the agent to run it and to
 //!   record every listed operation under `external_operations` or `dependencies`. Exit status 2
 //!   is a usage or file error.
+//! - `prompts --copy-input --input NAME FILE` prints `FILE` as it is. The pr-review workflow's
+//!   `check-input` command step runs it, so the step's check holds the `pull-request` input to
+//!   its schema before an agent runs. Exit status 2 is a usage or file error.
 //! - `prompts --register-service --input select-scope FILE --input build-protocol-crates FILE`
 //!   registers the scope's service in the repository whose root is the working directory, which
 //!   is at the protocol crates' commit and clean. For a service `docs/services/services.yaml`
@@ -329,6 +332,7 @@ mod record;
 mod register;
 mod registry;
 mod rerun;
+mod review;
 mod run;
 mod scenarios;
 mod schema;
@@ -363,6 +367,7 @@ const USAGE: &str =
                 [--contract N]
        prompts --coverage-matrix [--contract N] --input NAME FILE... [--details ROW]...
        prompts --provided-operations --input select-scope FILE
+       prompts --copy-input --input NAME FILE
        prompts --register-service --input select-scope FILE --input build-protocol-crates FILE
                 [--contract N]
        prompts --service-links DIR
@@ -440,6 +445,9 @@ enum Mode {
     Provided {
         scope: PathBuf,
     },
+    Copy {
+        file: PathBuf,
+    },
     Register {
         scope: PathBuf,
         crates: PathBuf,
@@ -466,6 +474,7 @@ fn arguments() -> Result<Mode, String> {
     let (mut inputs, mut shared, mut details) = (Vec::new(), Vec::new(), Vec::new());
     let (mut acceptance, mut replay, mut matrix, mut provided) = (false, false, false, false);
     let (mut xtask, mut draft, mut register, mut update) = (false, false, false, false);
+    let mut copy = false;
     let mut task_flags = Vec::new();
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -474,15 +483,12 @@ fn arguments() -> Result<Mode, String> {
             "--coverage-matrix" => matrix = true,
             "--provided-operations" => provided = true,
             "--register-service" => register = true,
+            "--copy-input" => copy = true,
             "--target-base-update" => update = true,
             "--xtask-coverage" => xtask = true,
             "--draft" => draft = true,
             "--check" | "--refresh" => task_flags.push(flag),
-            "--input" => {
-                let name = args.next().ok_or("`--input` needs a name and a file")?;
-                let path = args.next().ok_or("`--input` needs a name and a file")?;
-                inputs.push((name, PathBuf::from(path)));
-            }
+            "--input" => inputs.push(input_argument(&mut args)?),
             "--details" => details.push(args.next().ok_or("`--details` needs a row")?),
             "--shared" => {
                 let path = args.next().ok_or("`--shared` needs a path")?;
@@ -499,7 +505,7 @@ fn arguments() -> Result<Mode, String> {
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
-    let command = acceptance || replay || matrix || provided || register || update;
+    let command = acceptance || replay || matrix || provided || register || update || copy;
     if xtask || !task_flags.is_empty() {
         let modes = command || draft || !flags.is_empty();
         let other = modes || !inputs.is_empty() || !shared.is_empty() || !details.is_empty();
@@ -530,6 +536,8 @@ fn arguments() -> Result<Mode, String> {
         provided_mode(&inputs)?
     } else if register {
         register_mode(&inputs)?
+    } else if copy {
+        copy_mode(&inputs)?
     } else if links {
         Mode::ServiceLinks {
             dir: take("--service-links")?.into(),
@@ -563,6 +571,13 @@ fn arguments() -> Result<Mode, String> {
     }
 }
 
+/// The name and file after `--input`.
+fn input_argument(args: &mut impl Iterator<Item = String>) -> Result<(String, PathBuf), String> {
+    let name = args.next().ok_or("`--input` needs a name and a file")?;
+    let path = args.next().ok_or("`--input` needs a name and a file")?;
+    Ok((name, PathBuf::from(path)))
+}
+
 /// The `--provided-operations` mode, given only the `select-scope` input.
 fn provided_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
     match inputs {
@@ -570,6 +585,14 @@ fn provided_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
             scope: scope.clone(),
         }),
         _ => Err("`--provided-operations` needs `--input select-scope FILE`".to_owned()),
+    }
+}
+
+/// The `--copy-input` mode, given one input.
+fn copy_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
+    match inputs {
+        [(_, file)] => Ok(Mode::Copy { file: file.clone() }),
+        _ => Err("`--copy-input` needs one `--input NAME FILE`".to_owned()),
     }
 }
 
@@ -832,6 +855,7 @@ fn check_step(
             defects.extend(docs::setup(&output, workflow, contract));
         }
         "publish-results" => defects.extend(publish_results(&output, &input, contract)),
+        "review" => defects.extend(review::check(&output, input("pull-request"))),
         _ => {}
     }
     Ok(defects)
@@ -1202,6 +1226,18 @@ fn coverage_matrix(
     Ok(ExitCode::SUCCESS)
 }
 
+/// Prints `file` as it is, so a command step's output is a run input that the step's check
+/// then holds to the step's output schema.
+fn copy_input(file: &Path) -> Result<ExitCode, String> {
+    let bytes =
+        fs::read(file).map_err(|error| format!("cannot read {}: {error}", file.display()))?;
+    io::stdout()
+        .lock()
+        .write_all(&bytes)
+        .map_err(|error| format!("cannot write {}: {error}", file.display()))?;
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Prints the scope operations another service provides, from the `select-scope` input.
 fn provided_operations(scope: &Path) -> Result<ExitCode, String> {
     let scope = read_json(scope)?.map_err(|error| format!("select-scope: {error}"))?;
@@ -1346,6 +1382,7 @@ fn main() -> ExitCode {
         } => coverage_matrix(&inputs, &details, contract),
         Mode::Provided { scope } => provided_operations(&scope),
         Mode::Register { scope, crates } => register_service(&scope, &crates),
+        Mode::Copy { file } => copy_input(&file),
         Mode::XtaskCoverage { flag } => operations::coverage(flag.as_deref()),
         Mode::ServiceLinks { dir } => docs::service_links(&dir).map(|defects| {
             let passed = format!("every link in {} resolves", dir.display());

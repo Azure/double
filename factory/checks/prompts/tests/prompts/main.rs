@@ -45,6 +45,7 @@ mod questions;
 mod register;
 mod replay;
 mod rerun;
+mod review;
 mod stand_in;
 mod support;
 mod usecase;
@@ -1499,6 +1500,48 @@ const TESTS: &[harness::Test] = &[
     (
         "call_step_takes_the_returned_result",
         official::call_step_takes_the_returned_result,
+    ),
+    (
+        "pr_review_workflow_is_valid",
+        review::pr_review_workflow_is_valid,
+    ),
+    ("review_fixture_passes", review::review_fixture_passes),
+    (
+        "review_of_another_revision_fails",
+        review::review_of_another_revision_fails,
+    ),
+    (
+        "report_that_disagrees_with_its_fields_fails",
+        review::report_that_disagrees_with_its_fields_fails,
+    ),
+    (
+        "re_review_names_the_earlier_head",
+        review::re_review_names_the_earlier_head,
+    ),
+    (
+        "runner_runs_the_review_with_its_prompt",
+        review::runner_runs_the_review_with_its_prompt,
+    ),
+    (
+        "prompt_reads_the_rules_from_the_trusted_checkout",
+        review::prompt_reads_the_rules_from_the_trusted_checkout,
+    ),
+    (
+        "prompt_fetches_both_heads_from_the_documented_bundle",
+        review::prompt_fetches_both_heads_from_the_documented_bundle,
+    ),
+    ("malformed_input_fails", review::malformed_input_fails),
+    (
+        "re_review_ranges_exclude_commits_only_the_earlier_base_holds",
+        review::re_review_ranges_exclude_commits_only_the_earlier_base_holds,
+    ),
+    (
+        "re_review_fix_tree_holds_a_merge_fix_and_not_the_target_change",
+        review::re_review_fix_tree_holds_a_merge_fix_and_not_the_target_change,
+    ),
+    (
+        "runner_blocks_a_malformed_input_before_the_agent",
+        review::runner_blocks_a_malformed_input_before_the_agent,
     ),
     ("package_fixtures_pass", official::package_fixtures_pass),
     (
