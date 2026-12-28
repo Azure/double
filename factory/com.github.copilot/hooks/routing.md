@@ -12,6 +12,7 @@ The Azure Double factory plugin is installed. Each agent below is a part-time ex
 | `azure-double:marin` | Analyzes released clients and their response-dependent behavior. Use to find which responses an Azure SDK, CLI, or tool reads and how it reacts to them. |
 | `azure-double:noor` | Diagnoses repeated ineffective repairs and interrupted steps with unknown outcomes, and identifies remedies. Use when repairs keep failing or a step ended without a known result. |
 | `azure-double:quinn` | Reviews Rust implementation and state-engine design. Use for Rust code review and state-engine questions. |
+| `azure-double:river` | Reviews a pull request, local change, feature request, or selected Rust files against the repository's rules and returns findings. Use before opening or updating a pull request, or to review another contributor's pull request. |
 | `azure-double:rowan` | Builds the fake against the locked scenarios and repairs implementation or workflow defects identified by a check. Use to implement the selected operations, or when a failing check reports a defect to fix. |
 | `azure-double:sage` | Writes scenarios and identifies missing reference evidence. Use to turn contracts and client analysis into acceptance scenarios. |
 
