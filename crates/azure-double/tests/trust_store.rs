@@ -2074,8 +2074,8 @@ fn start_changes_nothing_outside_its_state() {
         assert_eq!(
             dns.stop(),
             asked,
-            "start {options:?}: on the unready machine, each lookup the hosts file doesn't \
-             answer reaches the stand-in, and none leaves this machine"
+            "start {options:?}: the stand-in is asked at least once for each served name the hosts \
+             file doesn't answer, and for no other name"
         );
     }
 }
