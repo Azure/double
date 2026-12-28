@@ -106,13 +106,21 @@ impl Trust {
     }
 }
 
+/// An earlier review of another head, which a re-review checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Earlier {
+    pub(crate) head: String,
+    /// The review's report, without the marker line and the closing note.
+    pub(crate) report: String,
+}
+
 /// Whether to review a pull request's head now.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Decision {
     /// Another watcher reviewed or is reviewing the head.
     Skip(&'static str),
-    /// Review the head.
-    Review,
+    /// Review the head, as a re-review of `earlier` when it's given.
+    Review { earlier: Option<Earlier> },
 }
 
 /// What a watcher reads from the comments: when it reads them, how old a claim may be before
@@ -127,7 +135,8 @@ pub(crate) struct Reading<'a> {
 
 /// Decides from the pull request's `comments` whether to review `head`. A claim of the head
 /// that is `stale` seconds old or older is taken over: its watcher stopped, or its run took
-/// longer than any run should. A claim dated more than `SKEW` ahead of `now` doesn't count.
+/// longer than any run should. A claim dated more than `SKEW` ahead of `now` doesn't count. The
+/// earlier review is the newest review of another head.
 pub(crate) fn decide(comments: &[Comment], head: &str, reading: &Reading<'_>) -> Decision {
     let Reading {
         now,
@@ -135,7 +144,7 @@ pub(crate) fn decide(comments: &[Comment], head: &str, reading: &Reading<'_>) ->
         trust,
         author,
     } = *reading;
-    let markers = comments
+    let markers: Vec<(Marker, &Comment)> = comments
         .iter()
         .filter(|comment| {
             trust.trusts(comment)
@@ -144,9 +153,10 @@ pub(crate) fn decide(comments: &[Comment], head: &str, reading: &Reading<'_>) ->
                     .as_ref()
                     .is_some_and(|user| user.login.eq_ignore_ascii_case(author))
         })
-        .filter_map(|comment| Marker::read(&comment.body));
+        .filter_map(|comment| Marker::read(&comment.body).map(|marker| (marker, comment)))
+        .collect();
     let mut claimed = false;
-    for marker in markers.filter(|marker| marker.head == head) {
+    for (marker, _) in markers.iter().filter(|(marker, _)| marker.head == head) {
         match marker.state {
             State::Reviewed => return Decision::Skip("reviewed"),
             State::Reviewing => {
@@ -156,10 +166,17 @@ pub(crate) fn decide(comments: &[Comment], head: &str, reading: &Reading<'_>) ->
         }
     }
     if claimed {
-        Decision::Skip("claimed")
-    } else {
-        Decision::Review
+        return Decision::Skip("claimed");
     }
+    let earlier = markers
+        .iter()
+        .filter(|(marker, _)| marker.head != head && marker.state == State::Reviewed)
+        .max_by_key(|(marker, comment)| (marker.at, comment.id))
+        .map(|(marker, comment)| Earlier {
+            head: marker.head.clone(),
+            report: report(&comment.body),
+        });
+    Decision::Review { earlier }
 }
 
 /// Whether, after a watcher posted its claim `mine`, an earlier comment already reviews or
@@ -177,6 +194,15 @@ pub(crate) fn outranked(
         .cloned()
         .collect();
     matches!(decide(&earlier, head, reading), Decision::Skip(_))
+}
+
+/// The report in a review comment's `body`: the text between the marker line and the note.
+fn report(body: &str) -> String {
+    let text = body.split_once('\n').map_or("", |(_, rest)| rest);
+    let text = text
+        .rsplit_once(NOTE_START)
+        .map_or(text, |(report, _)| report);
+    text.trim().to_owned()
 }
 
 /// The note that ends each comment: who runs the watcher, and that an AI agent writes the review.
@@ -217,6 +243,7 @@ mod tests {
 
     const HEAD: &str = "1111111111111111111111111111111111111111";
     const OLD: &str = "2222222222222222222222222222222222222222";
+    const OLDER: &str = "3333333333333333333333333333333333333333";
     const HOUR: u64 = 3600;
 
     /// A comment by a member of the repository.
@@ -269,7 +296,10 @@ mod tests {
     #[test]
     fn an_unclaimed_head_is_reviewed() {
         let comments = [comment(1, "Thanks!".to_owned())];
-        assert_eq!(decide_at(&comments, 1000), Decision::Review);
+        assert_eq!(
+            decide_at(&comments, 1000),
+            Decision::Review { earlier: None }
+        );
     }
 
     #[test]
@@ -286,7 +316,7 @@ mod tests {
     fn a_stale_claim_is_taken_over() {
         let now = 10 * HOUR;
         let stale = [comment(1, claim(HEAD, now - HOUR, "a", "copilot"))];
-        assert_eq!(decide_at(&stale, now), Decision::Review);
+        assert_eq!(decide_at(&stale, now), Decision::Review { earlier: None });
     }
 
     #[test]
@@ -295,7 +325,7 @@ mod tests {
         let near = [comment(1, claim(HEAD, now + SKEW, "a", "copilot"))];
         assert_eq!(decide_at(&near, now), Decision::Skip("claimed"));
         let far = [comment(1, claim(HEAD, now + SKEW + 1, "a", "copilot"))];
-        assert_eq!(decide_at(&far, now), Decision::Review);
+        assert_eq!(decide_at(&far, now), Decision::Review { earlier: None });
     }
 
     #[test]
@@ -303,14 +333,14 @@ mod tests {
         let report = "### Contribution review: no problems found";
         let body = reviewed(HEAD, 0, report, "a", "copilot");
         let theirs = [by(1, body, "Author", "MEMBER")];
-        assert_eq!(decide_at(&theirs, 10), Decision::Review);
+        assert_eq!(decide_at(&theirs, 10), Decision::Review { earlier: None });
     }
 
     #[test]
     fn a_claim_of_another_head_doesnt_hold_this_one() {
         let now = 10 * HOUR;
         let other = [comment(1, claim(OLD, now, "a", "copilot"))];
-        assert_eq!(decide_at(&other, now), Decision::Review);
+        assert_eq!(decide_at(&other, now), Decision::Review { earlier: None });
     }
 
     #[test]
@@ -318,19 +348,42 @@ mod tests {
         let report = "### Contribution review: no problems found";
         let body = reviewed(HEAD, 0, report, "a", "copilot");
         let outsider = [by(1, body.clone(), "outsider", "CONTRIBUTOR")];
-        assert_eq!(decide_at(&outsider, 10), Decision::Review);
+        assert_eq!(decide_at(&outsider, 10), Decision::Review { earlier: None });
         let anonymous = [Comment {
             user: None,
             author_association: "NONE".to_owned(),
             ..comment(1, body.clone())
         }];
-        assert_eq!(decide_at(&anonymous, 10), Decision::Review);
+        assert_eq!(
+            decide_at(&anonymous, 10),
+            Decision::Review { earlier: None }
+        );
         for association in ["OWNER", "MEMBER", "COLLABORATOR"] {
             let trusted = [by(1, body.clone(), "maintainer", association)];
             assert_eq!(decide_at(&trusted, 10), Decision::Skip("reviewed"));
         }
         let listed = [by(1, body, "watcher", "NONE")];
         assert_eq!(decide_at(&listed, 10), Decision::Skip("reviewed"));
+    }
+
+    #[test]
+    fn the_newest_review_of_another_head_is_the_earlier_review() {
+        let first = "### Contribution review: changes needed\n\nFirst.";
+        let second = "### Contribution review: changes needed\n\nSecond.";
+        let comments = [
+            comment(1, reviewed(OLDER, 5, first, "a", "copilot")),
+            comment(2, reviewed(OLD, 9, second, "b", "claude")),
+            comment(3, "A person's comment.".to_owned()),
+        ];
+        assert_eq!(
+            decide_at(&comments, 10),
+            Decision::Review {
+                earlier: Some(Earlier {
+                    head: OLD.to_owned(),
+                    report: second.to_owned()
+                })
+            }
+        );
     }
 
     #[test]

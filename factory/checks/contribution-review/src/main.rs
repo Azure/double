@@ -12,6 +12,9 @@
 //! completeness is judged on the fix's files alone. Rule files are the exception: they list
 //! every rule file the branch changes from its merge base, because a maintainer approves the whole
 //! pull request in every round.
+//!
+//! `--since-base <revision>` names the base the earlier review read, when base was rewritten since,
+//! so the earlier change starts there instead of at the earlier head's merge base with base.
 mod classify;
 mod git;
 mod report;
@@ -24,8 +27,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str =
-    "usage: contribution-review --base <revision> --head <revision> [--since <revision>]";
+const USAGE: &str = "usage: contribution-review --base <revision> --head <revision> [--since <revision> [--since-base <revision>]]";
 
 #[expect(
     clippy::disallowed_methods,
@@ -33,10 +35,10 @@ const USAGE: &str =
 )]
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    let Some((base, head, since)) = options(&args) else {
+    let Some((base, head, since, since_base)) = options(&args) else {
         return say(&mut io::stderr().lock(), USAGE, 2);
     };
-    let (text, complete) = match review(base, head, since) {
+    let (text, complete) = match review(base, head, since, since_base) {
         Ok(review) => review,
         Err(error) => return say(&mut io::stderr().lock(), &error, 1),
     };
@@ -55,32 +57,47 @@ fn say(out: &mut impl Write, line: &str, code: u8) -> ExitCode {
     }
 }
 
-/// Reads `--base` and `--head`, each exactly once, and `--since` at most once.
-fn options(args: &[String]) -> Option<(&str, &str, Option<&str>)> {
+/// The `--base`, `--head`, `--since`, and `--since-base` values.
+type Options<'a> = (&'a str, &'a str, Option<&'a str>, Option<&'a str>);
+
+/// Reads `--base` and `--head`, each exactly once, and `--since` and `--since-base` at most
+/// once each. `--since-base` needs `--since`.
+fn options(args: &[String]) -> Option<Options<'_>> {
     let mut base = None;
     let mut head = None;
     let mut since = None;
+    let mut since_base = None;
     for pair in args.chunks(2) {
         let [flag, value] = pair else { return None };
         let slot = match flag.as_str() {
             "--base" => &mut base,
             "--head" => &mut head,
             "--since" => &mut since,
+            "--since-base" => &mut since_base,
             _ => return None,
         };
         if slot.replace(value.as_str()).is_some() {
             return None;
         }
     }
-    Some((base?, head?, since))
+    if since.is_none() && since_base.is_some() {
+        return None;
+    }
+    Some((base?, head?, since, since_base))
 }
 
 /// Compares head with the point where it left base, so changes made on base after that point
 /// aren't counted, and returns the report and whether every code change is complete.
 ///
 /// With `since`, the earlier reviewed head, it reports only the fix: the files whose change by
-/// the branch differs between `since` and head, each measured from its own merge base with base.
-fn review(base: &str, head: &str, since: Option<&str>) -> Result<(String, bool), String> {
+/// the branch differs between `since` and head, each measured from its own merge base with base,
+/// or `since` from `since_base` when given.
+fn review(
+    base: &str,
+    head: &str,
+    since: Option<&str>,
+    since_base: Option<&str>,
+) -> Result<(String, bool), String> {
     let base = Revision {
         name: base.to_owned(),
         commit: git::commit(base)?,
@@ -104,7 +121,10 @@ fn review(base: &str, head: &str, since: Option<&str>) -> Result<(String, bool),
     let review = match &since {
         None => Review::new(&changes, &packages),
         Some(since) => {
-            let old_from = git::merge_base(&base.commit, &since.commit)?;
+            let old_from = match since_base {
+                Some(name) => git::ancestor(&git::commit(name)?, &since.commit)?,
+                None => git::merge_base(&base.commit, &since.commit)?,
+            };
             packages.extend(classify::packages(&git::files(&since.commit)?));
             packages.extend(classify::packages(&git::files(&old_from)?));
             let fix = git::fix_changes(&old_from, &since.commit, &from, &head.commit)?;

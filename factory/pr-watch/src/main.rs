@@ -14,7 +14,7 @@ mod process;
 mod review;
 mod world;
 
-use claim::{Decision, Reading, Trust};
+use claim::{Decision, Earlier, Reading, Trust};
 use options::{Command, Options};
 use serde::Deserialize;
 use std::{
@@ -197,13 +197,14 @@ impl Watcher {
             return Ok(());
         }
         let author = &pull.author.login;
-        if self.skip(number, head, author)?.is_some() {
-            return Ok(());
+        let mut decision = self.checked(number, head, author)?;
+        if wait && matches!(decision, Decision::Review { .. }) && self.pause(number, head) {
+            decision = self.checked(number, head, author)?;
         }
-        if wait && self.pause(number, head) && self.skip(number, head, author)?.is_some() {
+        let Decision::Review { earlier } = decision else {
             return Ok(());
-        }
-        let Some((setup, prepared)) = self.prepare(ready, &pull)? else {
+        };
+        let Some((setup, prepared)) = self.prepare(ready, &pull, earlier)? else {
             return Ok(());
         };
         self.claim_and_run(ready, author, &setup, &prepared)
@@ -229,6 +230,7 @@ impl Watcher {
         &self,
         ready: &Ready,
         pull: &github::Pull,
+        earlier: Option<Earlier>,
     ) -> Result<Option<(review::Setup<'_>, review::Prepared)>, String> {
         let (number, head) = (ready.number, &ready.head);
         let setup = review::Setup {
@@ -249,6 +251,7 @@ impl Watcher {
             head,
             checks: &ready.checks,
             pull,
+            earlier,
             run,
         };
         let prepared = match review::prepare(&setup, request) {
@@ -281,7 +284,10 @@ impl Watcher {
                 }
                 let live = github::pull(number)?;
                 if &live.head_ref_oid == head {
-                    Ok(self.skip(number, head, &pull.author.login)?.is_none())
+                    Ok(!matches!(
+                        self.checked(number, head, &pull.author.login)?,
+                        Decision::Skip(_)
+                    ))
                 } else {
                     log(&format!(
                         "#{number}: skipped {head}, the pull request moved to {}",
@@ -365,15 +371,13 @@ impl Watcher {
         }
     }
 
-    /// Why to skip `head` now, after logging it, or `None` to go on.
-    fn skip(&self, number: u64, head: &str, author: &str) -> Result<Option<&'static str>, String> {
-        Ok(match self.decide(number, head, author)? {
-            Decision::Skip(why) => {
-                log(&format!("#{number}: skipped {head}, {why}"));
-                Some(why)
-            }
-            Decision::Review => None,
-        })
+    /// Whether to review `head` now, after logging a skip.
+    fn checked(&self, number: u64, head: &str, author: &str) -> Result<Decision, String> {
+        let decision = self.decide(number, head, author)?;
+        if let Decision::Skip(why) = &decision {
+            log(&format!("#{number}: skipped {head}, {why}"));
+        }
+        Ok(decision)
     }
 
     /// Reads the pull request's comments and decides whether to review `head` now.
