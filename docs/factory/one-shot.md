@@ -37,11 +37,11 @@ When the run ends:
 
 ## Send the request
 
-Start a coding agent, such as GitHub Copilot CLI, at the root of a checkout of this repository. Paste the request, with your own issue number and scope. The agent does the work that the rest of this page describes: it writes the inputs, runs the factory, and files and posts what the request names. Ask it for the input folder, the state folder, and the run ID, which you need to check its work.
+Start a coding agent, such as GitHub Copilot CLI or Claude Code, at the root of a checkout of this repository. Paste the request, with your own issue number and scope. The factory runs its steps with GitHub Copilot CLI unless the request names Claude Code, so add a line such as "Run the factory's steps with Claude Code." to use it. The agent does the work that the rest of this page describes: it writes the inputs, runs the factory, and files and posts what the request names. Ask it for the input folder, the state folder, and the run ID, which you need to check its work.
 
 The machine needs these, because the agent uses them:
 
-- [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli), signed in. The factory runs its steps with it, whichever agent you paste the request into.
+- The agent program that the factory runs its steps with, signed in: [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) or [Claude Code](https://code.claude.com/docs/en/overview). The factory needs only the one it runs, whichever agent you paste the request into.
 - [Podman](https://podman.io/docs/installation), running rootless.
 - A local toolchain image and a package source for the factory's build image, as [Build image](../../factory/checks/acceptance/README.md#build-image) describes.
 - The Rust toolchain that the repository pins.
@@ -130,16 +130,18 @@ The agent runs these commands for you. Run them yourself only when you want to d
    git -C ../factory-work rev-parse HEAD > ../inputs/target-base.txt
    ```
 
-4. From the working directory, start the run. Replace `MODEL` with a Copilot model name, which [`agent-dispatch copilot`](agent-dispatch/copilot.md#run-it) passes to Copilot. `--allow-all` lets Copilot work without asking for permission, so use it only where you accept that.
+4. From the working directory, start the run. What follows `--` names the agent program that carries out the steps. The example uses Copilot: replace `MODEL` with a Copilot model name, which [`agent-dispatch copilot`](agent-dispatch/copilot.md#run-it) passes to Copilot. `--allow-all` approves tools, paths, and URLs broadly, so use it only where you accept that.
 
    ```shell
    cd ../factory-work
    runner run --state ../factory-state --run my-feature-1 --workflow factory/workflows/service-build.yaml --budget 1000 --workdir "$PWD" --input service=../inputs/service.txt --input use-case=../inputs/use-case.md --input target-base=../inputs/target-base.txt --input versions=../inputs/versions.txt --input references=../inputs/references.json -- agent-dispatch copilot --model MODEL --allow-all
    ```
 
+   To run the steps with Claude Code, end the command with `-- agent-dispatch claude --model MODEL`, where `MODEL` is a Claude Code model name. The steps have [the permissions your Claude Code settings give them](agent-dispatch/claude.md#run-it), and Claude Code denies the rest. A service build edits files, reads the web with `WebFetch` and `WebSearch`, and runs `cargo`, `git`, `prompts`, `podman`, `curl`, and the commands of the service's released clients, such as `npm`. If your settings don't approve these, add them there or as options at the end of the command. A write to a [protected path](agent-dispatch/claude.md#run-it) needs more than a rule.
+
    For a run that integrates an official implementation, add `--input package-decisions=../inputs/package-decisions.json --input test-decisions=../inputs/test-decisions.json` before `--`.
 
-`--budget` caps the run's spending in units. The example allows 1000, more than the workflow's default, for the reason [the service build's budget](agent-dispatch/copilot.md#the-service-builds-budget) gives.
+`--budget` caps the run's spending in units. The example allows 1000, more than the workflow's default, for the reason [the service build's budget](agent-dispatch/copilot.md#the-service-builds-budget) gives. That measurement is of Copilot runs. Claude Code charges each step [its cost at list prices](agent-dispatch/claude.md#spending-it-reports), and no service build has run with it, so its budget is unmeasured.
 
 The run stops when it completes, blocks, or fails. `runner status --state ../factory-state --run my-feature-1` shows where it is, and [blocked runs and the run record](../../factory/runner/README.md#blocked-runs-and-the-run-record) says what each block needs. A run you changed by hand is no longer unattended. Say so in the pull request description, and record each commit you made with `runner act --state ../factory-state --run my-feature-1 --by WHO --action WHAT --reason WHY --commit COMMIT`. When the commit replaces one you recorded before, add `--supersedes` with the earlier commit.
 

@@ -1,6 +1,6 @@
 # Dispatch agent steps to an agent program
 
-`agent-dispatch` is a dispatch program for the [factory runner](../../factory/runner/README.md#run-a-workflow): `runner run` starts it once for each agent step, and it runs that step as one call to an agent program, a command-line program that runs an agent, with the step's agent loaded from the factory's plugin. People who run the factory on a machine without [Microsoft Conductor](https://github.com/microsoft/conductor) use it. The design dispatches through Conductor ([Workflow execution](README.md#workflow-execution)); `agent-dispatch` is a smaller adapter with one call to the agent program per attempt. This page says what holds for every agent program, and [Agent programs](#agent-programs) links the page for each one. Its code is in [`factory/runner/src/agent_dispatch.rs`](../../factory/runner/src/agent_dispatch.rs), with each agent program's part in a file of its own beside it, and its [tests](../../factory/runner/tests/copilot/main.rs) run it with a stand-in for Copilot.
+`agent-dispatch` is a dispatch program for the [factory runner](../../factory/runner/README.md#run-a-workflow): `runner run` starts it once for each agent step, and it runs that step as one call to an agent program, a command-line program that runs an agent, with the step's agent loaded from the factory's plugin. People who run the factory on a machine without [Microsoft Conductor](https://github.com/microsoft/conductor) use it. The design dispatches through Conductor ([Workflow execution](README.md#workflow-execution)); `agent-dispatch` is a smaller adapter with one call to the agent program per attempt. This page says what holds for every agent program, and [Agent programs](#agent-programs) links the page for each one. Its code is in [`factory/runner/src/agent_dispatch.rs`](../../factory/runner/src/agent_dispatch.rs), with each agent program's part in a file of its own beside it, and its [tests](../../factory/runner/tests/agent_dispatch/main.rs) run it with a stand-in for each agent program. A test of what this page describes runs once for each of them.
 
 ## Run it
 
@@ -22,6 +22,8 @@ runner run ... -- agent-dispatch AGENT-PROGRAM [--program EXECUTABLE] [--plugin-
 
 The first argument that isn't one of these options starts the arguments passed on, so give the options before them.
 
+Each step runs with the permission settings of the person who starts the run. `agent-dispatch` adds no permission of its own, except to reach the [directories a work order needs](#what-it-does-for-each-work-order). The agent program reads that person's settings, as it does in any other call, and the arguments passed on change them for one run. An agent session that starts the run doesn't hand on a permission mode or an approval that holds only for that session, so give it as an argument. Each agent program's page says which settings and options count.
+
 To update a saved `copilot-dispatch` command, replace `copilot-dispatch` with `agent-dispatch copilot`, `--copilot` with `--program`, and `--credits-per-unit` with `--cents-per-unit`. The numbers stay the same, because one AI credit is one cent.
 
 ## Agent programs
@@ -29,6 +31,7 @@ To update a saved `copilot-dispatch` command, replace `copilot-dispatch` with `a
 | `AGENT-PROGRAM` | Agent program | Page |
 |---|---|---|
 | `copilot` | [GitHub Copilot command-line program](https://docs.github.com/copilot/how-tos/copilot-cli) | [Dispatch agent steps to Copilot](agent-dispatch/copilot.md) |
+| `claude` | [Claude Code](https://code.claude.com/docs/en/overview) | [Dispatch agent steps to Claude Code](agent-dispatch/claude.md) |
 
 Each page gives the executable its agent program starts by default, the arguments a run needs, how the call is limited, and where the agent program says what the call spent.
 
@@ -58,11 +61,11 @@ An agent without its own entry, including a reviewer added later, then gets the 
 
 ## What it reports
 
-Once the agent program is running, before it can spend, `agent-dispatch` prints `{"started": true}` on standard output, so the runner counts the attempt even if `agent-dispatch` ends before its final report. While the agent program works, it prints `{"spending": UNITS}` each time the call has spent more units, so an attempt the runner stops at its time limit, before the agent program reports what the call spent, is charged what it showed so far rather than its whole reservation. After the call, it prints one more JSON line, `{"spent": UNITS}`, which the runner reads as the attempt's report, and exits with the agent program's exit status:
+Once the agent program is running, before it can spend, `agent-dispatch` prints `{"started": true}` on standard output, so the runner counts the attempt even if `agent-dispatch` ends before its final report. While the agent program works, it prints `{"spending": UNITS}` each time the call has spent more units, so an attempt the runner stops at its time limit, before the agent program reports what the call spent, is charged what it showed so far rather than its whole reservation. After the call, it prints one more JSON line, `{"spent": UNITS}`, which the runner reads as the attempt's report, and exits with the agent program's exit status, or with 1 when the agent program's output says that the call failed or lacks its final event, or when the agent program exits with 0 and leaves no valid result:
 
 - `spending` is the cents the agent program shows the call has spent so far, divided by `CENTS` and rounded up. `agent-dispatch` asks every half second. It prints no `spending` when the agent program doesn't show what a running call has spent, and prints `{"spending": null}` to withdraw what it reported when that no longer holds; a stopped call is then charged its whole reservation. The agent program's page says where the number comes from and when each case happens.
 - `spent` is the cents the call used, divided by `CENTS` and rounded up. Without a report of them from the agent program, `spent` is the step's whole reservation.
-- `prompt`, when the prompt went to a file, is that file. The runner records it as the attempt's `prompt_file`.
+- `prompt`, when the agent program is told to read its prompt from a file, is that file. The runner records it as the attempt's `prompt_file`.
 
 Nothing the agent writes reaches standard output, so an agent's reply can't change what the step spent or whether it started. Each message `agent-dispatch` writes to standard error starts with `agent-dispatch:`.
 
