@@ -1,8 +1,10 @@
-//! The requests a client sends to a queue's `$management` node: they peek, schedule and cancel
-//! messages, renew locks, and receive and settle deferred messages.
+//! The requests a client sends to a queue's or a subscription's `$management` node: they peek,
+//! schedule and cancel messages, renew locks, and receive and settle deferred messages. A topic's
+//! node schedules and cancels, and a subscription's also adds, removes and lists rules.
 //!
 //! Microsoft documents them in [AMQP 1.0 in Microsoft Azure Service Bus: request-response-based
-//! operations](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response).
+//! operations](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response),
+//! which also gives the rule operations' maps.
 
 use std::collections::BTreeSet;
 use std::time::SystemTime;
@@ -14,9 +16,10 @@ use azure_double_amqp::{Message, Response, timestamp};
 
 use crate::bus::{Bus, Stored};
 use crate::messages::{
-    Changes, Disposition, NoMessage, Node, SCHEDULED_ANNOTATION, Taken, changes_of, optional_text,
-    outgoing, scheduled_time, text, unserved,
+    Changes, Disposition, Kind, NoMessage, Node, SCHEDULED_ANNOTATION, Taken, changes_of,
+    optional_text, outgoing, scheduled_time, text, unserved,
 };
+use crate::rules::{self, Rule};
 
 /// The `errorCondition` of a failed request for a sequence number that names no message the
 /// operation can take, which the released .NET client reports as `MessageNotFound`
@@ -30,6 +33,13 @@ const MAX_PEEK_BYTES: usize = 1024 * 1024;
 const REASON: &str = "deadletter-reason";
 const DESCRIPTION: &str = "deadletter-description";
 const PROPERTIES: &str = "properties-to-modify";
+/// The condition of the answer to an `add-rule` request for a name the subscription has, which the
+/// released .NET client reports as `MessagingEntityAlreadyExists`.
+const ALREADY_EXISTS: &str = "com.microsoft:entity-already-exists";
+const NOT_FOUND: &str = "amqp:not-found";
+/// What Azure answers to an `add-rule` request with a filter or an action it refuses, as the
+/// `rule-manager` scenario recorded it.
+const UNABLE: &str = "The service was unable to process the request; please retry the operation.";
 
 /// The response that refuses a request.
 struct Refused(Box<Response>);
@@ -59,6 +69,9 @@ pub(crate) fn answer(bus: &Bus, node: &Node, message: &Message) -> Response {
         "com.microsoft:renew-lock" => request.renew(),
         "com.microsoft:receive-by-sequence-number" => request.receive_deferred(),
         "com.microsoft:update-disposition" => request.settle(),
+        "com.microsoft:add-rule" => request.add_rule(),
+        "com.microsoft:remove-rule" => request.remove_rule(),
+        "com.microsoft:enumerate-rules" => request.enumerate_rules(),
         _ => Err(refused(
             501,
             format!("Azure Double doesn't serve the operation '{operation}'."),
@@ -68,6 +81,126 @@ pub(crate) fn answer(bus: &Bus, node: &Node, message: &Message) -> Response {
 }
 
 impl Request<'_> {
+    /// Refuses a request that only a subscription serves.
+    fn subscription(&self) -> Result<(), Refused> {
+        if self.node.kind == Kind::Subscription && !self.node.dead {
+            Ok(())
+        } else {
+            Err(refused(
+                501,
+                "Azure Double serves rule operations on a subscription's $management node only.",
+            ))
+        }
+    }
+
+    /// Refuses a request that a topic's node doesn't serve.
+    fn not_topic(&self) -> Result<(), Refused> {
+        if self.node.kind == Kind::Topic {
+            return Err(refused(
+                501,
+                "Azure Double serves only peeks, schedules and cancels on a topic's $management node.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Refuses a request that Azure fails on a subscription's node.
+    fn not_subscription(&self) -> Result<(), Refused> {
+        if self.node.kind == Kind::Subscription {
+            return Err(refused(500, UNABLE));
+        }
+        Ok(())
+    }
+
+    /// Adds the rule the request describes, beside the subscription's others, `$Default` too.
+    fn add_rule(&self) -> Result<Response, Refused> {
+        self.subscription()?;
+        let name = self
+            .field("rule-name")
+            .and_then(text)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| bad_request("The request has no rule-name."))?;
+        let Some(Value::Map(description)) = self.field("rule-description") else {
+            return Err(bad_request("The request has no rule-description."));
+        };
+        let label = format!("{}|{name}", self.node.label);
+        let added = self.bus.change_node(self.node, |contents, now| {
+            let rule = rules::from_amqp(&name, description, now).map_err(|_refused| UNABLE)?;
+            if contents
+                .rules
+                .iter()
+                .any(|rule| rule.name.eq_ignore_ascii_case(&name))
+            {
+                return Err("exists");
+            }
+            std::sync::Arc::make_mut(&mut contents.rules).push(rule);
+            Ok(())
+        });
+        match added.ok_or_else(queue_gone)? {
+            Ok(()) => Ok(ok(Value::Null)),
+            Err("exists") => Err(refused_with(
+                409,
+                ALREADY_EXISTS,
+                format!("The messaging entity '{label}' already exists."),
+            )),
+            Err(_) => Err(refused(500, UNABLE)),
+        }
+    }
+
+    /// Removes the rule the request names.
+    fn remove_rule(&self) -> Result<Response, Refused> {
+        self.subscription()?;
+        let name = self
+            .field("rule-name")
+            .and_then(text)
+            .ok_or_else(|| bad_request("The request has no rule-name."))?;
+        let removed = self.bus.change_node(self.node, |contents, _| {
+            let index = contents
+                .rules
+                .iter()
+                .position(|rule| rule.name.eq_ignore_ascii_case(&name))?;
+            std::sync::Arc::make_mut(&mut contents.rules).remove(index);
+            Some(())
+        });
+        removed.ok_or_else(queue_gone)?.ok_or_else(|| {
+            refused_with(
+                404,
+                NOT_FOUND,
+                format!(
+                    "The messaging entity '{}|{name}' could not be found.",
+                    self.node.label
+                ),
+            )
+        })?;
+        Ok(ok(Value::Null))
+    }
+
+    /// Lists at most `top` of the subscription's rules after the first `skip`, in the order of
+    /// their names without regard to case.
+    fn enumerate_rules(&self) -> Result<Response, Refused> {
+        self.subscription()?;
+        let top = usize::try_from(self.number("top")?)
+            .map_err(|_negative| bad_request("The top must not be negative."))?;
+        let skip = usize::try_from(self.number("skip")?)
+            .map_err(|_negative| bad_request("The skip must not be negative."))?;
+        let rules: Vec<Rule> = self
+            .bus
+            .change_node(self.node, |contents, _| contents.rules.to_vec())
+            .ok_or_else(queue_gone)?;
+        let mut rules: Vec<&Rule> = rules.iter().collect();
+        rules.sort_by_key(|rule| rule.name.to_lowercase());
+        let listed: Vec<Value> = rules
+            .into_iter()
+            .skip(skip)
+            .take(top)
+            .map(|rule| map(vec![("rule-description", rules::amqp_description(rule))]))
+            .collect();
+        if listed.is_empty() {
+            return Ok(Response::new(204, Value::Null));
+        }
+        Ok(ok(map(vec![("rules", Value::List(listed))])))
+    }
+
     fn peek(&self) -> Result<Response, Refused> {
         self.refuse("session-id", "a peek")?;
         if self.field("omit-message-body") != Some(&Value::Bool(false)) {
@@ -78,6 +211,11 @@ impl Request<'_> {
             .ok()
             .filter(|count| *count > 0)
             .ok_or_else(|| bad_request("The message-count must be positive."))?;
+        // A topic keeps no messages a receiver can peek, as the `missing-entities` scenario
+        // recorded it.
+        if self.node.kind == Kind::Topic {
+            return Ok(Response::new(204, Value::Null));
+        }
         let found = self
             .bus
             .peek(self.node, from, count)
@@ -99,6 +237,7 @@ impl Request<'_> {
     }
 
     fn schedule(&self) -> Result<Response, Refused> {
+        self.not_subscription()?;
         if self.node.dead {
             return Err(refused(
                 501,
@@ -110,10 +249,12 @@ impl Request<'_> {
             .into_iter()
             .map(scheduled_message)
             .collect::<Result<Vec<_>, _>>()?;
-        let numbers = self
-            .bus
-            .enqueue(self.node, &messages)
-            .ok_or_else(queue_gone)?;
+        let numbers = if self.node.kind == Kind::Topic {
+            self.bus.publish(self.node, &messages)
+        } else {
+            self.bus.enqueue(self.node, &messages)
+        };
+        let numbers = numbers.ok_or_else(queue_gone)?;
         let numbers: Vec<_> = numbers
             .into_iter()
             .map(|sequence| Value::Long(sequence.unwrap_or(0)))
@@ -125,9 +266,14 @@ impl Request<'_> {
     /// Removes every message the request names, or none when a number names no message that a
     /// client scheduled. A message whose scheduled time has come stays in the queue.
     fn cancel(&self) -> Result<Response, Refused> {
+        self.not_subscription()?;
         let numbers = distinct(self.numbers("sequence-numbers")?);
-        self.bus
-            .cancel(self.node, &numbers)
+        let cancelled = if self.node.kind == Kind::Topic {
+            self.bus.cancel_topic(self.node, &numbers)
+        } else {
+            self.bus.cancel(self.node, &numbers)
+        };
+        cancelled
             .ok_or_else(queue_gone)?
             .map_err(|missing| not_found("scheduled", &missing))?;
         Ok(ok(Value::Null))
@@ -135,6 +281,7 @@ impl Request<'_> {
 
     /// Renews every lock the request names, or none when one is lost.
     fn renew(&self) -> Result<Response, Refused> {
+        self.not_topic()?;
         let tokens = self.lock_tokens()?;
         let until = self.bus.renew(self.node, &tokens).ok_or_else(lock_lost)?;
         let expirations = vec![Value::Timestamp(timestamp(until)); tokens.len()];
@@ -144,6 +291,7 @@ impl Request<'_> {
 
     /// Receives every deferred message the request names, or none.
     fn receive_deferred(&self) -> Result<Response, Refused> {
+        self.not_topic()?;
         self.refuse("session-id", "a receive by sequence number")?;
         let settled = match self.number("receiver-settle-mode")? {
             0 => true,
@@ -174,6 +322,7 @@ impl Request<'_> {
     /// [managementClient.ts](https://github.com/Azure/azure-sdk-for-js/blob/@azure/service-bus_7.9.5/sdk/servicebus/service-bus/src/core/managementClient.ts#L966-L967)),
     /// changes nothing.
     fn settle(&self) -> Result<Response, Refused> {
+        self.not_topic()?;
         let tokens = self.lock_tokens()?;
         let status = self.field("disposition-status").and_then(text);
         let status = status.unwrap_or_default().to_ascii_lowercase();
@@ -374,12 +523,17 @@ fn refused(code: i32, description: impl Into<String>) -> Refused {
     ))
 }
 
+fn refused_with(code: i32, condition: &str, description: impl Into<String>) -> Refused {
+    let response = Response::new(code, Value::Null).with_condition(condition);
+    Refused(Box::new(response.with_description(description)))
+}
+
 fn bad_request(description: impl Into<String>) -> Refused {
     refused(400, description)
 }
 
 fn queue_gone() -> Refused {
-    refused(404, "The queue no longer exists.")
+    refused(404, "The entity no longer exists.")
 }
 
 fn lock_lost() -> Refused {

@@ -3,7 +3,10 @@
 //! then attaches links to queues of that namespace and their dead-letter queues: a sender link to
 //! send messages, a receiver link that receives them in peek-lock or receive-and-delete mode and
 //! settles them, and links to the queue's `$management` node, which peeks, schedules, cancels,
-//! renews locks, and receives and settles deferred messages.
+//! renews locks, and receives and settles deferred messages. A topic takes the same sender links
+//! and a `$management` node that schedules and cancels, and each of its subscriptions,
+//! `<topic>/Subscriptions/<subscription>`, takes the links of a queue, and rule-manager requests on
+//! its `$management` node.
 //!
 //! Microsoft documents the token in [Service Bus access control with Shared Access
 //! Signatures](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-sas), and
@@ -22,10 +25,10 @@ use azure_double_amqp::{
     error, missing_entity, rejected,
 };
 
-use crate::bus::{Bus, ROOT_RULE, queue_key};
+use crate::bus::{Bus, Contents, Entity, Namespace, ROOT_RULE, entity_key, subscription_key};
 use crate::management;
 use crate::messages::{
-    DESCRIPTION, Disposition, Node, QUEUE_GONE, REASON, Taken, changes_of, lock_lost_error,
+    DESCRIPTION, Disposition, Kind, Node, REASON, Taken, changes_of, lock_lost_error,
     optional_text, outgoing, unserved,
 };
 
@@ -52,80 +55,115 @@ impl Session {
         }
     }
 
-    /// Adds what a valid `token` covers to what the connection can open.
-    fn authorize(&mut self, token_type: &str, token: &str) -> Status {
+    /// Adds what a valid `token` covers to what the connection can open. The token is put for
+    /// `audience`, the address of the node the client opens next, and Azure refuses a token for a
+    /// node whose entity doesn't exist with `404`, naming the audience with the scheme `sb` and
+    /// without a port, as the `missing-entities` and `rule-manager` scenarios recorded it.
+    fn authorize(&mut self, token_type: &str, token: &str, audience: &str) -> Status {
         let bus = &self.bus;
         let rule = |namespace: &str| {
+            let namespace = bus.namespace(namespace)?;
             Some(SigningRule {
                 name: ROOT_RULE,
-                keys: bus.namespace(namespace)?.keys.clone(),
+                keys: namespace.keys.clone(),
+                created_by: namespace.operation.clone(),
             })
         };
-        let exists = |namespace: &str, queue: &str| bus.queue(namespace, queue).is_some();
+        let missing = |namespace: &str, entity: &str| {
+            missing_audience(bus, audience).or_else(|| {
+                (!entity.is_empty() && !bus.has_entity(namespace, entity))
+                    .then(|| format!("{namespace}/{entity}"))
+            })
+        };
         self.claims
-            .authorize(token_type, token, bus.clock.now(), rule, exists)
+            .authorize(token_type, token, bus.clock.now(), rule, missing)
             .map_or_else(|refused| refused, |()| Status::new(202, "Accepted"))
     }
 
     /// The node `link` addresses, or the error that refuses the link. A link to the queue's
     /// `$management` node addresses the queue, or its dead-letter queue for
-    /// `<queue>/$deadletterqueue/$management`.
+    /// `<queue>/$deadletterqueue/$management`. The namespace is read once, so that the one whose
+    /// keys made the signatures is the one whose entity the link opens.
     fn node_of(&self, link: &Link) -> Result<Node, Error> {
-        let namespace = self
-            .claims
-            .namespace()
-            .map_err(|reason| error(AmqpError::UnauthorizedAccess, reason))?;
+        let unauthorized = |reason: &str| error(AmqpError::UnauthorizedAccess, reason);
+        let namespace = self.claims.namespace().map_err(unauthorized)?;
+        let found = self.bus.namespace(namespace);
+        if let Some(found) = &found {
+            self.claims
+                .check_namespace(&found.operation)
+                .map_err(unauthorized)?;
+        }
         let address = link.address.as_deref().unwrap_or_default();
         let path = address.split_once("://").map_or(address, |(_, rest)| {
             rest.split_once('/').map_or("", |(_, path)| path)
         });
-        let mut segments: Vec<&str> = path.trim_matches('/').split('/').collect();
+        let path = path.trim_matches('/');
+        let mut segments: Vec<&str> = path.split('/').collect();
         let management = segments
             .last()
             .is_some_and(|last| last.eq_ignore_ascii_case("$management"));
         if management {
             segments.pop();
         }
-        let dead = segments.len() == 2 && segments[1].eq_ignore_ascii_case("$deadletterqueue");
+        let dead = segments.len() >= 2
+            && segments
+                .last()
+                .is_some_and(|last| last.eq_ignore_ascii_case("$deadletterqueue"));
         if dead {
             segments.pop();
         }
-        let queue = segments.first().copied().unwrap_or_default();
-        if segments.len() != 1 || queue.is_empty() || queue.starts_with('$') {
-            return Err(error(
+        // A token for an entity, or for the topic of a subscription, covers the entity's nodes.
+        // The released JavaScript client signs the address of the node itself, and such a token
+        // covers that node only.
+        let covered = self.claims.paths().any(|(signed, _)| {
+            signed.is_empty()
+                || path.eq_ignore_ascii_case(signed)
+                || (1..=segments.len())
+                    .any(|count| segments[..count].join("/").eq_ignore_ascii_case(signed))
+        });
+        let unserved = || {
+            error(
                 AmqpError::NotImplemented,
                 &format!(
-                    "Azure Double serves links to queues and their dead-letter queues only, not to '{address}'."
+                    "Azure Double serves links to queues, topics, subscriptions and their dead-letter queues only, not to '{address}'."
                 ),
-            ));
+            )
+        };
+        let (entity, subscription) = match segments.as_slice() {
+            [entity] => (*entity, None),
+            [topic, subscriptions, subscription]
+                if subscriptions.eq_ignore_ascii_case("Subscriptions") =>
+            {
+                (*topic, Some(*subscription))
+            }
+            _ => return Err(unserved()),
+        };
+        if entity.is_empty() || entity.starts_with('$') || subscription.is_some_and(str::is_empty) {
+            return Err(unserved());
         }
-        if dead && link.direction == Direction::FromClient && !management {
+        let sends = link.direction == Direction::FromClient && !management;
+        if dead && sends {
             return Err(error(
                 AmqpError::NotImplemented,
                 "Azure Double doesn't serve sending to a dead-letter queue.",
             ));
         }
-        // A token for a queue covers the queue's nodes. The released JavaScript client signs the
-        // address of the node itself, and such a token covers that node only.
-        let node = path.trim_matches('/');
-        let covered = self.claims.paths().any(|(path, _)| {
-            ["", queue, node]
-                .iter()
-                .any(|scope| scope.eq_ignore_ascii_case(path))
-        });
         if !covered {
-            return Err(error(
-                AmqpError::UnauthorizedAccess,
-                &format!("No shared access signature on $cbs covers '{namespace}/{queue}'."),
-            ));
+            return Err(unauthorized(&format!(
+                "No shared access signature on $cbs covers '{namespace}/{entity}'."
+            )));
         }
-        let key = queue_key(namespace, queue);
-        let Some(contents) = self.bus.contents(&key) else {
-            return Err(error(
-                AmqpError::NotFound,
-                &missing_entity(&format!("{namespace}/{queue}")),
-            ));
+        let Some(found) = found else {
+            let label = format!("{namespace}/{entity}");
+            return Err(error(AmqpError::NotFound, &missing_entity(&label)));
         };
+        let node = self.entity_node(
+            link,
+            (namespace, &found, entity, subscription),
+            dead,
+            sends,
+            management,
+        )?;
         if link.filters.iter().any(|filter| filter == SESSION_FILTER) {
             return Err(error(
                 AmqpError::NotAllowed,
@@ -141,14 +179,100 @@ impl Session {
                 ),
             ));
         }
-        let receives = link.direction == Direction::ToClient && !management;
-        Ok(Node {
-            queue: key,
-            identity: Arc::clone(&contents.value.identity),
-            settings: receives.then(|| Arc::clone(&contents.value.queue)),
-            dead,
-        })
+        Ok(node)
     }
+
+    /// The node of the entity, or of its dead-letter queue when `dead`, that `link` attaches to.
+    /// The entity is a queue or a topic of a namespace, or a topic's subscription. The namespace
+    /// comes with its name in lowercase, which Azure's messages show. `sends` says that the link
+    /// sends to the entity itself, not to its `$management` node.
+    fn entity_node(
+        &self,
+        link: &Link,
+        (namespace, found, entity, subscription): (&str, &Namespace, &str, Option<&str>),
+        dead: bool,
+        sends: bool,
+        management: bool,
+    ) -> Result<Node, Error> {
+        let not_found = |label: &str| error(AmqpError::NotFound, &missing_entity(label));
+        let key = entity_key(found, entity);
+        let entry = self.bus.entity(&key);
+        let receives = link.direction == Direction::ToClient && !management;
+        let settings = |contents: &Contents| receives.then(|| Arc::clone(&contents.queue));
+        Ok(
+            match (subscription, entry.as_ref().map(|entry| &*entry.value)) {
+                (None, Some(Entity::Queue(contents))) => Node {
+                    queue: key,
+                    identity: Arc::clone(&contents.identity),
+                    settings: settings(contents),
+                    _receiver: None,
+                    dead,
+                    kind: Kind::Queue,
+                    label: format!("{namespace}:Queue:{}", contents.queue.name),
+                },
+                (None, Some(Entity::Topic(contents))) => {
+                    let label = format!("{namespace}:Topic:{}", contents.topic.name);
+                    // A receiver of a topic itself finds no entity, which Azure names with the link's
+                    // name, as the `missing-entities` scenario recorded it.
+                    if (!sends && !management) || dead {
+                        return Err(not_found(&format!("{label}|{}", link.name)));
+                    }
+                    Node {
+                        queue: key,
+                        identity: Arc::clone(&contents.identity),
+                        settings: None,
+                        _receiver: None,
+                        dead: false,
+                        kind: Kind::Topic,
+                        label,
+                    }
+                }
+                (Some(subscription), Some(Entity::Queue(contents))) => {
+                    return Err(not_found(&format!(
+                        "{namespace}:Queue:{}|{subscription}",
+                        contents.queue.name
+                    )));
+                }
+                (Some(subscription), Some(Entity::Topic(contents))) => {
+                    let label = format!("{namespace}:Topic:{}|{subscription}", contents.topic.name);
+                    let name = subscription.to_ascii_lowercase();
+                    let Some(attached) = contents.subscriptions.get(&name) else {
+                        return Err(not_found(&label));
+                    };
+                    if sends {
+                        return Err(error(
+                            AmqpError::NotAllowed,
+                            "Invalid operation. Cannot create a message sender for a subscription.",
+                        ));
+                    }
+                    Node {
+                        queue: subscription_key(found, entity, subscription),
+                        identity: Arc::clone(&attached.identity),
+                        settings: settings(attached),
+                        _receiver: None,
+                        dead,
+                        kind: Kind::Subscription,
+                        label,
+                    }
+                }
+                (_, None) => return Err(not_found(&format!("{namespace}/{entity}"))),
+            },
+        )
+    }
+}
+
+/// `audience`, a node's address such as `amqps://<namespace>.<host>/<topic>/$management`, with the
+/// scheme `sb` and without a port, when its namespace has no entity named by its first segment.
+/// An audience without a scheme doesn't say where its host ends, so it names nothing missing.
+fn missing_audience(bus: &Bus, audience: &str) -> Option<String> {
+    let (_, rest) = audience.split_once("://")?;
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = authority.split(':').next().unwrap_or(authority);
+    let namespace = host.split('.').next().unwrap_or(host).to_ascii_lowercase();
+    let path = path.trim_matches('/');
+    let entity = path.split('/').next().unwrap_or_default();
+    (!entity.is_empty() && !entity.starts_with('$') && !bus.has_entity(&namespace, entity))
+        .then(|| format!("sb://{host}/{path}"))
 }
 
 impl Handler for Session {
@@ -158,11 +282,14 @@ impl Handler for Session {
     }
 
     fn put_token(&mut self, token: PutToken) -> Status {
-        self.authorize(&token.token_type, &token.token)
+        self.authorize(&token.token_type, &token.token, &token.audience)
     }
 
     fn attach(&mut self, link: &Link) -> Result<(), Error> {
-        let node = self.node_of(link)?;
+        let mut node = self.node_of(link)?;
+        if node.kind == Kind::Subscription && node.settings.is_some() {
+            self.bus.receive_from(&mut node)?;
+        }
         self.links.insert((link.channel, link.handle), node);
         Ok(())
     }
@@ -181,9 +308,14 @@ impl Handler for Session {
             Ok(messages) => messages,
             Err(refused) => return rejected(refused),
         };
-        match self.bus.enqueue(node, &messages) {
+        let stored = if node.kind == Kind::Topic {
+            self.bus.publish(node, &messages)
+        } else {
+            self.bus.enqueue(node, &messages)
+        };
+        match stored {
             Some(_) => Outcome::Accepted(Accepted {}),
-            None => rejected(error(AmqpError::NotFound, QUEUE_GONE)),
+            None => rejected(error(AmqpError::NotFound, &missing_entity(&node.label))),
         }
     }
 

@@ -35,12 +35,14 @@ const APPROVAL: &str = "ACCEPTANCE_TOOLS_IMAGE";
 
 /// The cases that the Service Bus driver skips on Azure, in the order of its own table, which gives
 /// the reasons.
-const SERVICE_BUS_SKIPS: [&str; 5] = [
+const SERVICE_BUS_SKIPS: [&str; 7] = [
+    "namespace-recreate-old-signature",
+    "entity-recreate-old-links",
     "queue-update-ends-links",
+    "subscription-update-in-use-refused",
     "detached-link-late-settlement",
     "management-replies-settled",
     "management-link-queue-delete",
-    "entity-recreate-old-links",
 ];
 
 /// What a suite's build context needs beyond the product and the suite's own files.

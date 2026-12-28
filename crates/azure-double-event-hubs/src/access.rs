@@ -41,14 +41,17 @@ impl Tokens {
     /// node's answer.
     pub(crate) fn put(&mut self, token_type: &str, token: &str) -> Status {
         let hubs = &self.hubs;
-        let exists = |namespace: &str, hub: &str| hubs.event_hub(namespace, hub).is_some();
+        let missing = |namespace: &str, hub: &str| {
+            (!hub.is_empty() && hubs.event_hub(namespace, hub).is_none())
+                .then(|| format!("{namespace}/{hub}"))
+        };
         self.claims
             .authorize(
                 token_type,
                 token,
                 hubs.clock.now(),
                 |name| rule(hubs, name),
-                exists,
+                missing,
             )
             .map_or_else(|refused| refused, |()| Status::new(200, "OK"))
     }
@@ -79,9 +82,11 @@ impl Tokens {
 
 /// The authorization rule of the namespace `name`, when the namespace exists.
 fn rule(hubs: &Hubs, name: &str) -> Option<SigningRule> {
+    let namespace = hubs.namespace(name)?;
     Some(SigningRule {
         name: ROOT_RULE,
-        keys: hubs.namespace(name)?.keys.clone(),
+        keys: namespace.keys.clone(),
+        created_by: namespace.operation.clone(),
     })
 }
 

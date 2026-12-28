@@ -24,34 +24,53 @@ use azure_double_amqp::types::messaging::{
     ApplicationProperties, Header, MessageAnnotations, MessageId,
 };
 use azure_double_amqp::types::primitives::{OrderedMap, SimpleValue, Symbol, Timestamp};
-use azure_double_amqp::{Message, Outgoing, error, timestamp};
+use azure_double_amqp::{Message, Outgoing, error, missing_entity, timestamp};
 
-use crate::bus::{Bus, Contents, Lock, Queue, State, Stored};
+use crate::bus::{
+    Bus, Contents, Entity, Lock, Queue, State, Stored, TopicContents, subscription_of,
+};
+use crate::rules::{self, Delivery};
 
 pub(crate) const LOCK_LOST: &str = "com.microsoft:message-lock-lost";
 pub(crate) const SCHEDULED_ANNOTATION: &str = "x-opt-scheduled-enqueue-time";
 /// The application properties that carry why a message was dead-lettered.
 pub(crate) const REASON: &str = "DeadLetterReason";
 pub(crate) const DESCRIPTION: &str = "DeadLetterErrorDescription";
-/// Why a link ends, and why a frame that arrives before its detach is refused.
-pub(crate) const QUEUE_GONE: &str = "The queue that the link was attached to no longer exists.";
-/// Why a link that receives messages ends when an update changes its queue.
-const QUEUE_CHANGED: &str = "The settings of the queue that the link receives from changed.";
+/// Why a link that receives messages ends when an update changes its queue. An update of a subscription
+/// that would do so is refused.
+const SETTINGS_CHANGED: &str =
+    "The settings of the queue or subscription that the link receives from changed.";
 /// How many sequence numbers a queue gives, at least, between two removals of the message IDs that
 /// its duplicate detection no longer needs.
 const PRUNE_EVERY: i64 = 256;
 
-/// The node a link addresses: a queue, by its store key, or the queue's dead-letter queue.
+/// What kind of entity a node belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Queue,
+    Topic,
+    Subscription,
+}
+
+/// The node a link addresses: a queue or a subscription, by its store key, or its dead-letter
+/// queue, or a topic.
 #[derive(Clone)]
 pub(crate) struct Node {
     pub(crate) queue: String,
-    /// The identity of the queue that the link was attached to. A later queue of the same name has
-    /// another one, so the link doesn't reach it.
+    /// The identity of the entity that the link was attached to. A later entity of the same name
+    /// has another one, so the link doesn't reach it.
     pub(crate) identity: Arc<()>,
     /// The settings the queue had when a link that receives its messages was attached. The link
     /// ends when an update changes them. Any other link has none, and stays.
     pub(crate) settings: Option<Arc<Queue>>,
+    /// Counts the link among the open receivers of a subscription, when it's one, once
+    /// [`Bus::receive_from`] attached it.
+    pub(crate) _receiver: Option<Arc<()>>,
     pub(crate) dead: bool,
+    pub(crate) kind: Kind,
+    /// The entity as Azure names it in an error, such as `orders:Topic:events|audit` for a
+    /// subscription.
+    pub(crate) label: String,
 }
 
 impl Node {
@@ -101,22 +120,53 @@ enum Passed {
 }
 
 impl Bus {
-    /// The error that ends a link to `node`: its queue is gone, also when another one was created
+    /// The error that ends a link to `node`: its entity is gone, also when another one was created
     /// with the same name, or an update changed the settings that the link receives under.
     pub(crate) fn ended(&self, node: &Node) -> Option<Error> {
-        let entry = self.contents(&node.queue);
-        match entry.filter(|entry| node.is_of(&entry.value)) {
-            None => Some(error(AmqpError::NotFound, QUEUE_GONE)),
-            Some(entry) if node.is_outdated(&entry.value) => {
-                Some(error(LinkError::DetachForced, QUEUE_CHANGED))
+        let (key, subscription) = subscription_of(&node.queue)
+            .map_or((node.queue.as_str(), None), |(topic, name)| {
+                (topic, Some(name))
+            });
+        let entry = self.entity(key);
+        let contents = match (entry.as_ref().map(|entry| &*entry.value), subscription) {
+            (Some(Entity::Topic(topic)), None) if Arc::ptr_eq(&topic.identity, &node.identity) => {
+                return None;
+            }
+            (Some(Entity::Queue(contents)), None) => Some(contents),
+            (Some(Entity::Topic(topic)), Some(name)) => topic.subscriptions.get(name),
+            _ => None,
+        };
+        match contents.filter(|contents| node.is_of(contents)) {
+            None => Some(error(AmqpError::NotFound, &missing_entity(&node.label))),
+            Some(contents) if node.is_outdated(contents) => {
+                Some(error(LinkError::DetachForced, SETTINGS_CHANGED))
             }
             Some(_) => None,
         }
     }
 
-    /// Applies `change` to the queue of `node` as [`Bus::change`] does, or returns `None` when it
-    /// no longer exists.
-    fn change_node<T>(
+    /// Counts `node` among the open receivers of its subscription, and gives it the settings that the
+    /// subscription has then. This writes the store entry, so an update of the subscription comes
+    /// entirely before it or finds the receiver.
+    pub(crate) fn receive_from(&self, node: &mut Node) -> Result<(), Error> {
+        let attached = self.change_node(node, |contents, _| {
+            contents.attached = Arc::new(());
+            (Arc::clone(&contents.queue), contents.receivers.token())
+        });
+        let Some((settings, receiver)) = attached else {
+            return Err(error(AmqpError::NotFound, &missing_entity(&node.label)));
+        };
+        *node = Node {
+            settings: Some(settings),
+            _receiver: Some(receiver),
+            ..node.clone()
+        };
+        Ok(())
+    }
+
+    /// Applies `change` to the queue or subscription of `node` as [`Bus::change`] does, or returns
+    /// `None` when it no longer exists.
+    pub(crate) fn change_node<T>(
         &self,
         node: &Node,
         mut change: impl FnMut(&mut Contents, SystemTime) -> T,
@@ -127,8 +177,44 @@ impl Bus {
         changed.flatten()
     }
 
-    /// Stores `messages` in the queue of `node` and returns the sequence number of each, or `None`
-    /// for one that the queue dropped as a duplicate. The result is `None` when the queue doesn't
+    /// Applies `change` to the topic of `node` as [`Bus::change_topic`] does, or returns `None`
+    /// when it no longer exists.
+    fn change_topic_node<T>(
+        &self,
+        node: &Node,
+        mut change: impl FnMut(&mut TopicContents, SystemTime, &mut dyn FnMut() -> [u8; 16]) -> T,
+    ) -> Option<T> {
+        let changed = self.change_topic(&node.queue, |contents, now, newid| {
+            Arc::ptr_eq(&contents.identity, &node.identity).then(|| change(contents, now, newid))
+        });
+        changed.flatten()
+    }
+
+    /// Gives `messages` to the topic of `node`, and returns the sequence number the topic gave each,
+    /// or `None` for one that it dropped as a duplicate. Each subscription gets the copies its
+    /// rules select. The result is `None` when the topic doesn't exist.
+    pub(crate) fn publish(&self, node: &Node, messages: &[Message]) -> Option<Vec<Option<i64>>> {
+        self.change_topic_node(node, |contents, now, newid| {
+            messages
+                .iter()
+                .map(|message| contents.take(message, now, newid))
+                .collect()
+        })
+    }
+
+    /// Removes the scheduled messages of the topic of `node` with the numbers `sequences`, or none
+    /// when a number names no message that a client scheduled. The result is `None` when the topic
+    /// doesn't exist.
+    pub(crate) fn cancel_topic(
+        &self,
+        node: &Node,
+        sequences: &[i64],
+    ) -> Option<Result<(), NoMessage>> {
+        self.change_topic_node(node, |contents, _, _| contents.cancel(sequences))
+    }
+
+    /// Stores `messages` in the queue of `node` and returns the sequence number of each, or `None` for
+    /// one that the queue dropped as a duplicate. The result is `None` when the queue doesn't
     /// exist.
     pub(crate) fn enqueue(&self, node: &Node, messages: &[Message]) -> Option<Vec<Option<i64>>> {
         self.change_node(node, |contents, now| {
@@ -348,7 +434,7 @@ impl Bus {
         match settled {
             Some(true) => Ok(()),
             Some(false) => Err(lock_lost_error()),
-            None => Err(error(AmqpError::NotFound, QUEUE_GONE)),
+            None => Err(error(AmqpError::NotFound, &missing_entity(&node.label))),
         }
     }
 }
@@ -383,18 +469,10 @@ impl Contents {
         let sequence = self.next_sequence();
         let queue = Arc::clone(&self.queue);
         if queue.requires_duplicate_detection {
-            if sequence - self.pruned >= PRUNE_EVERY {
-                self.pruned = sequence;
-                Arc::make_mut(&mut self.seen)
-                    .retain(|_, accepted| remembers(&queue, *accepted, now));
-            }
-            if let Some(id) = message_id(message) {
-                let id: Arc<str> = id.to_lowercase().into();
-                let earlier = self.seen.get(&id);
-                if earlier.is_some_and(|accepted| remembers(&queue, *accepted, now)) {
-                    return None;
-                }
-                Arc::make_mut(&mut self.seen).insert(id, now);
+            let window = queue.duplicate_window;
+            let history = (&mut self.seen, &mut self.pruned);
+            if is_duplicate(history, window, sequence, message, now) {
+                return None;
             }
         }
         let header = message.header.clone().unwrap_or_default();
@@ -403,6 +481,7 @@ impl Contents {
         let life = life(message, now);
         self.set(Stored {
             sequence,
+            topic_sequence: None,
             bare: message.bare().into(),
             enqueued: now,
             deliveries: 0,
@@ -548,11 +627,223 @@ fn settle(mut message: Stored, disposition: &Disposition) -> Stored {
     message
 }
 
-/// Whether the duplicate detection window of `queue` still covers an ID accepted at `accepted`.
-fn remembers(queue: &Queue, accepted: SystemTime, now: SystemTime) -> bool {
-    accepted
-        .checked_add(queue.duplicate_window)
-        .is_none_or(|end| now < end)
+/// Whether a duplicate detection window of `window` still covers an ID accepted at `accepted`.
+fn remembers(window: Duration, accepted: SystemTime, now: SystemTime) -> bool {
+    accepted.checked_add(window).is_none_or(|end| now < end)
+}
+
+/// The IDs that a queue or a topic accepted, by when, and the sequence number at which it last
+/// removed the ones it no longer needs.
+type History<'a> = (&'a mut Arc<BTreeMap<Arc<str>, SystemTime>>, &'a mut i64);
+
+/// Whether `message`, with the number `sequence`, repeats the ID of one accepted inside `window`.
+/// When it doesn't, its ID is remembered.
+fn is_duplicate(
+    (seen, pruned): History<'_>,
+    window: Duration,
+    sequence: i64,
+    message: &Message,
+    now: SystemTime,
+) -> bool {
+    if sequence - *pruned >= PRUNE_EVERY {
+        *pruned = sequence;
+        Arc::make_mut(seen).retain(|_, accepted| remembers(window, *accepted, now));
+    }
+    let Some(id) = message_id(message) else {
+        return false;
+    };
+    let id: Arc<str> = id.to_lowercase().into();
+    if seen
+        .get(&id)
+        .is_some_and(|accepted| remembers(window, *accepted, now))
+    {
+        return true;
+    }
+    Arc::make_mut(seen).insert(id, now);
+    false
+}
+
+/// The shorter of two times to live, either of which may be no limit.
+fn shortest(left: Option<Duration>, right: Option<Duration>) -> Option<Duration> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left.min(right)),
+        (left, right) => left.or(right),
+    }
+}
+
+impl TopicContents {
+    /// Takes `message` at `now` and returns the sequence number the topic gave it, or `None` when
+    /// it dropped the message as a duplicate. A message scheduled for later waits in the topic, and
+    /// any other goes to the subscriptions at once.
+    pub(crate) fn take(
+        &mut self,
+        message: &Message,
+        now: SystemTime,
+        newid: &mut dyn FnMut() -> [u8; 16],
+    ) -> Option<i64> {
+        // Azure gives a message it drops as a duplicate a sequence number too.
+        self.last = self.last.saturating_add(1);
+        let sequence = self.last;
+        let topic = Arc::clone(&self.topic);
+        if topic.requires_duplicate_detection {
+            let history = (&mut self.seen, &mut self.pruned);
+            if is_duplicate(history, topic.duplicate_window, sequence, message, now) {
+                return None;
+            }
+        }
+        let header = message.header.clone().unwrap_or_default();
+        let scheduled = scheduled_time(message);
+        let pending = scheduled.is_some_and(|time| time > now);
+        // The topic's default time to live shortens a longer one, and the header says so.
+        let own = life(message, now);
+        let lives = shortest(own, topic.default_ttl);
+        let ttl = if lives == own {
+            header.ttl
+        } else {
+            lives.map(|lives| u32::try_from(lives.as_millis()).unwrap_or(u32::MAX))
+        };
+        let stored = Stored {
+            sequence,
+            topic_sequence: Some(sequence),
+            bare: message.bare().into(),
+            enqueued: now,
+            deliveries: 0,
+            lock: None,
+            state: if pending {
+                State::Scheduled
+            } else {
+                State::Active
+            },
+            dead: false,
+            scheduled,
+            pending,
+            was: None,
+            life: lives,
+            expires: None,
+            durable: header.durable,
+            priority: header.priority.0,
+            ttl,
+        };
+        if pending {
+            Arc::make_mut(&mut self.pending).insert(sequence, Arc::new(stored));
+        } else {
+            self.deliver(&stored, message, newid);
+        }
+        Some(sequence)
+    }
+
+    /// Gives the scheduled messages whose time has come to the subscriptions that exist now, in
+    /// the order of their scheduled times. Each gets a new sequence number of the topic, and keeps
+    /// the state `Scheduled`.
+    pub(crate) fn activate(&mut self, now: SystemTime, newid: &mut dyn FnMut() -> [u8; 16]) {
+        let mut due: Vec<_> = self
+            .pending
+            .values()
+            .filter_map(|message| Some((message.scheduled?, message.sequence)))
+            .filter(|(scheduled, _)| *scheduled <= now)
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        due.sort_unstable();
+        for (scheduled, was) in due {
+            let Some(waiting) = Arc::make_mut(&mut self.pending).remove(&was) else {
+                continue;
+            };
+            self.last = self.last.saturating_add(1);
+            let mut stored = Stored::clone(&waiting);
+            stored.sequence = self.last;
+            stored.topic_sequence = Some(self.last);
+            stored.enqueued = scheduled;
+            stored.pending = false;
+            stored.was = Some(was);
+            if let Ok(message) = Message::decode(&stored.bare) {
+                self.deliver(&stored, &message, newid);
+            }
+        }
+    }
+
+    /// Removes the scheduled messages with the numbers `sequences`, or none when a number names no
+    /// message that waits for its time.
+    pub(crate) fn cancel(&mut self, sequences: &[i64]) -> Result<(), NoMessage> {
+        if let Some(missing) = sequences
+            .iter()
+            .find(|sequence| !self.pending.contains_key(*sequence))
+        {
+            return Err(NoMessage(*missing));
+        }
+        for sequence in sequences {
+            Arc::make_mut(&mut self.pending).remove(sequence);
+        }
+        Ok(())
+    }
+
+    /// Gives each subscription the copies of `stored`, the bare `message`, that its rules select.
+    fn deliver(&mut self, stored: &Stored, message: &Message, newid: &mut dyn FnMut() -> [u8; 16]) {
+        if self.subscriptions.is_empty() {
+            return;
+        }
+        let facts = rules::facts(message, stored.sequence, stored.enqueued);
+        for contents in Arc::make_mut(&mut self.subscriptions).values_mut() {
+            let dead_letter = contents.queue.dead_letter_on_filter_exceptions;
+            let copies = rules::copies(&contents.rules, message, &facts, dead_letter, newid);
+            for copy in copies {
+                contents.add_copy(stored, copy);
+            }
+        }
+    }
+}
+
+impl Contents {
+    /// Adds a copy of the topic's message `source` to the subscription. Its time to live is the
+    /// shorter of its own and the subscription's default.
+    fn add_copy(&mut self, source: &Stored, copy: Delivery) {
+        let sequence = self.next_sequence();
+        let (bare, set_life, dead) = match copy {
+            Delivery::Deliver { bare, life } => (bare, life, None),
+            Delivery::DeadLetter {
+                bare,
+                reason,
+                description,
+            } => (bare, None, Some((reason, description))),
+        };
+        let own = set_life.or(source.life);
+        let life = shortest(own, self.queue.default_ttl);
+        let ttl = if life == source.life {
+            source.ttl
+        } else {
+            life.map(|life| u32::try_from(life.as_millis()).unwrap_or(u32::MAX))
+        };
+        let stored = Stored {
+            sequence,
+            topic_sequence: source.topic_sequence,
+            bare: bare.map_or_else(|| Arc::clone(&source.bare), Arc::from),
+            enqueued: source.enqueued,
+            deliveries: 0,
+            lock: None,
+            state: source.state,
+            dead: false,
+            scheduled: source.scheduled,
+            pending: false,
+            was: None,
+            life,
+            expires: expiry(source.enqueued, life),
+            durable: source.durable,
+            priority: source.priority,
+            ttl,
+        };
+        let stored = match dead {
+            None => stored,
+            Some((reason, description)) => {
+                let source = vec![(
+                    "DeadLetterSource".to_owned(),
+                    SimpleValue::String("FilteringEngine".to_owned()),
+                )];
+                dead_letter(stored, Some(reason.to_owned()), Some(description), source)
+            }
+        };
+        self.set(stored);
+    }
 }
 
 /// Whether a receiver could get `message`, which isn't locked, if it hasn't expired.
@@ -714,6 +1005,9 @@ pub(crate) fn outgoing(message: &Stored, until: Option<SystemTime>) -> Outgoing 
         annotations.insert(OwnedKey::Symbol(Symbol::from(name)), value);
     };
     annotate("x-opt-sequence-number", Value::Long(message.sequence));
+    if let Some(sequence) = message.topic_sequence {
+        annotate("x-opt-enqueue-sequence-number", Value::Long(sequence));
+    }
     annotate(
         "x-opt-enqueued-time",
         Value::Timestamp(timestamp(message.enqueued)),
@@ -764,7 +1058,7 @@ pub(crate) fn guid_order(token: &[u8]) -> Vec<u8> {
     bytes
 }
 
-fn message_id(message: &Message) -> Option<String> {
+pub(crate) fn message_id(message: &Message) -> Option<String> {
     Some(match message.properties.as_ref()?.message_id.as_ref()? {
         MessageId::String(id) => id.clone(),
         MessageId::Ulong(id) => id.to_string(),
