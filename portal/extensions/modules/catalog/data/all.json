@@ -5126,6 +5126,349 @@
           }
         }
       ]
+    },
+    "compute-microsoft-compute": {
+      "schema": 1,
+      "service": "compute-microsoft-compute",
+      "title": "Azure Compute (Microsoft.Compute)",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/compute-microsoft-compute/README.md",
+        "tests/acceptance/compute-microsoft-compute/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 8,
+        "passedRecorded": 8,
+        "clients": [
+          "azure-mgmt-resource 26.0.0",
+          "azure-mgmt-compute 38.2.0",
+          "azure-identity 1.27.1",
+          "msal 1.40.0",
+          "PyJWT 2.15.1"
+        ]
+      },
+      "entries": [
+        {
+          "service": "compute-microsoft-compute",
+          "id": "local-arm-sign-in",
+          "name": "Local arm sign in",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "azure-identity 1.27.1"
+            ]
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "local-tenant-endpoints",
+          "name": "Local tenant endpoints",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "msal 1.40.0"
+            ]
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "verify-local-arm-token",
+          "name": "Verify local arm token",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "PyJWT 2.15.1"
+            ]
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "offline-group-first",
+          "name": "Offline group first",
+          "apiVersion": "2024-11-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "uniform-create-read-replace",
+          "name": "Uniform create read replace",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "group-pages",
+          "name": "Group pages",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "delete-and-confirm",
+          "name": "Delete and confirm",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "flexible-local-boundary",
+          "name": "Flexible local boundary",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "deleted-set-get",
+          "name": "Deleted set get",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Support only proven behavior: GET specifies default CloudError. The SDK maps any 404 to ResourceNotFoundError but cannot establish the post-delete status and service code. DELETE 204 describes another request.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "never-created",
+          "name": "Never created",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Support only proven behavior: generic ARM errors and the SDK's 404 mapping do not settle the VMSS GET pair for a never-created set. Discovery found no matching recording.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "missing-parent",
+          "name": "Missing parent",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Support only proven behavior: the proposed pair was observed for Key Vault. Compute's default CloudError and client mapping do not establish the VMSS PUT response or side effects.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "invalid-uniform-inputs",
+          "name": "Invalid uniform inputs",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Support only proven behavior: required location and https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftcompute establish input restrictions, not the precise rejection or absence of writes for either input.",
+          "source": "https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftcompute",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "version-omitted",
+          "name": "Version omitted",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Support only proven behavior: api-version is required and the generated builder supplies it. Other ARM routes do not establish the VMSS response when it is absent.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "version-not-served",
+          "name": "Version not served",
+          "apiVersion": "2024-11-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Support only proven behavior: a version outside local coverage can be valid in Azure. Generic resource errors do not establish a VMSS rejection status and code.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "expired-local-bearer",
+          "name": "Expired local bearer",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Support only proven behavior: the SDK maps 401 to ClientAuthenticationError. The expired-bearer recording concerns another ARM route and missing credentials are a separate condition. Neither establishes the VMSS status and code.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "compute-claims-retry",
+          "name": "Compute claims retry",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Support only proven behavior: no scoped policy or documented trigger produces an insufficient_claims challenge on VMSS PUT, GET, List or DELETE. The client's conditional resend cannot be exercised by an ordinary bearer request.",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/claims-challenge",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "references-only",
+          "name": "References only",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Fake only what tests need: acceptance or refusal based on a subnet that doesn't exist or a VM size not offered in the region depends on network inventory or regional availability outside this control plane. The model supports comparing the supplied references, not resolving them.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "run-instances-verify-infrastructure-dependencies-use-flexibl",
+          "name": "Run instances, verify infrastructure dependencies, use Flexible orchestration or manage capacity.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Fake only what tests need (P8) and Support only proven behavior (P3): retain references and capacity as configuration only. Report dependency-sensitive scenarios as unsupported; reject unsupported modes rather than implying deployment.",
+          "source": "https://learn.microsoft.com/en-us/azure/virtual-machine-scale-sets/virtual-machine-scale-sets-orchestration-modes",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "resourcegroups-createorupdate",
+          "name": "ResourceGroups_CreateOrUpdate",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "openid-connect-discovery",
+          "name": "OpenID Connect discovery",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "oauth-2-0-client-credentials-token-request",
+          "name": "OAuth 2.0 client credentials token request",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "openid-connect-v1-0-discovery",
+          "name": "OpenID Connect v1.0 discovery",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute-microsoft-compute",
+          "id": "fetch-signing-keys-from-the-discovery-document-s-jwks-uri",
+          "name": "Fetch signing keys from the discovery document's jwks_uri",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
     }
   }
 }

@@ -1,21 +1,26 @@
-# Azure Compute
+# Azure Compute (Microsoft.Compute)
 
-Use Azure Double to test the control plane of [Azure Virtual Machine Scale Sets](https://learn.microsoft.com/en-us/azure/virtual-machine-scale-sets/overview) with Uniform orchestration. The `compute-microsoft-compute` service handles `Microsoft.Compute/virtualMachineScaleSets` on the [Resource Manager listener](../arm/README.md) at `api-version=2026-03-01`.
+Use Azure Double to test how your application creates, replaces, lists and deletes [Azure Virtual Machine Scale Sets](https://learn.microsoft.com/en-us/azure/virtual-machine-scale-sets/overview) with Uniform orchestration. You can check the saved configuration without running virtual machines.
 
-## Create and change a scale set
+## What it emulates
 
-1. Connect the clients to the local HTTPS endpoints. The [Python tests](../../../tests/acceptance/compute-microsoft-compute/run.py) use a test tenant, the local authority and the instance's certificate root. Create a resource group in `westus` with `azure-mgmt-resource` 26.0.0 at `2024-11-01`. Use `westus` for the scale set too.
-2. Use `ComputeManagementClient.virtual_machine_scale_sets` from `azure-mgmt-compute` 38.2.0. Call `begin_create_or_update` with a location, SKU name and capacity, tags, `Uniform` orchestration and a `Manual` upgrade policy. Include an image reference, a Linux SSH public key and a primary network interface with a subnet ID in the VM profile. Azure Double rejects `Flexible` orchestration.
-3. Wait for `result()` and check that `properties.provisioningState` in the returned document is `Succeeded`. To replace tags, send the complete model again with the new tag map. Read it back with `get` to check that omitted tags are gone.
-4. Iterate `list` to read all pages in the group. Call `begin_delete` and wait for `result()` before checking that the set is absent from `list`. Deleting the absent set returns HTTP 204.
+The [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) listener serves `Microsoft.Compute/virtualMachineScaleSets` at `api-version=2026-03-01`. Create the resource group first at `api-version=2024-11-01`. Use `westus` for both resources. The local [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow) authority handles discovery and sign-in.
 
-The Python tests use [ClientSecretCredential](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.clientsecretcredential) to sign in to a local tenant. They check that MSAL discovers the tenant over HTTPS and sends the client credentials grant to the advertised local token endpoint. They [validate the access token](https://learn.microsoft.com/entra/identity-platform/access-tokens#validate-the-signature) with PyJWT using the signing keys from the tenant's v1 OpenID Connect metadata. The checks cover the signature, issuer, Resource Manager audience and lifetime.
+| Operation | Microsoft reference |
+|---|---|
+| `VirtualMachineScaleSets_CreateOrUpdate` | [PUT](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json) |
+| `VirtualMachineScaleSets_Get` | [GET](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json) |
+| `VirtualMachineScaleSets_List` | [GET](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json) |
+| `VirtualMachineScaleSets_Delete` | [DELETE](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json) |
+| `ResourceGroups_CreateOrUpdate` | [PUT](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json#L529) |
+| `OpenID Connect discovery` | [GET](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc#fetch-the-openid-configuration-document) |
+| `OAuth 2.0 client credentials token request` | [POST](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow#first-case-access-token-request-with-a-shared-secret) |
+| `OpenID Connect v1.0 discovery` | [GET](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens#v10-and-v20-access-tokens) |
+| `Fetch signing keys from the discovery document's jwks_uri` | [GET](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens#validate-the-signature) |
 
-The [Compute REST specification](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json) defines the operations. Azure Double uses local `Location` links for [asynchronous operations](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/async-operations) and `nextLink` for additional pages. Let the SDK follow these links.
+Send the complete model again to replace the tags. A tag omitted from the new map disappears. Wait for `begin_create_or_update(...).result()` before reading the set with `get`. Iterate `list` to follow the group's `nextLink` pages. After `begin_delete(...).result()`, check that the set is absent from the list. A second delete returns HTTP 204.
 
-Capacity is a stored number. Azure Double runs no virtual machines and neither creates nor validates the resources the profile references. Use `get` to check the references and the [Activity Log](../../management.md#read-the-activity-log) to check the writes.
-
-## Operations
+### Full Compute operation reference
 
 <!-- operations:start -->
 Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, from [azure-rest-api-specs at 3afe65f](https://github.com/Azure/azure-rest-api-specs/tree/3afe65f7239e0e1f26202c75d960266adddb1eeb). The pinned specifications also publish the newer stable version 2026-03-02.
@@ -218,3 +223,107 @@ Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, fro
 | [VirtualMachines_ListAvailableSizes](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L12897) | `GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/vmSizes` | Not implemented | None |
 | [VirtualMachineImages_ListWithProperties](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L12948) | `GET /subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/publishers/{publisherName}/artifacttypes/vmimage/offers/{offer}/skus/{skus}/versions?$expand=Properties` | Not implemented | None |
 <!-- operations:end -->
+
+## Point a client at the emulator
+
+Use the local HTTPS origins and the certificate root for the running instance. The [Python example](../../../tests/acceptance/compute-microsoft-compute/run.py) configures both management clients with `credential_scopes=["https://management.azure.com/.default"]`. This value identifies the audience. The requests go to the local addresses below.
+
+- `azure-mgmt-compute` 38.2.0: pass `base_url="https://localhost:7401"` to [ComputeManagementClient](https://learn.microsoft.com/en-us/python/api/azure-mgmt-compute/azure.mgmt.compute.computemanagementclient). Use `virtual_machine_scale_sets` for the four Compute operations.
+- `azure-mgmt-resource` 26.0.0: pass `base_url="https://localhost:7401"` and `api_version="2024-11-01"` to [ResourceManagementClient](https://learn.microsoft.com/en-us/python/api/azure-mgmt-resource/azure.mgmt.resource.resources.resourcemanagementclient) for `resource_groups.create_or_update`.
+- `azure-identity` 1.27.1: give [ClientSecretCredential](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.clientsecretcredential) the local tenant and application credentials. Set `authority="https://localhost:7402"` and `disable_instance_discovery=True` for this isolated authority.
+- `msal` 1.40.0: the [ClientApplication](https://learn.microsoft.com/en-us/python/api/msal/msal.application.clientapplication) setting is `authority`, including the tenant, such as `https://localhost:7402/<tenant>`. When you use `ClientSecretCredential`, it configures the application for you.
+- `PyJWT` 2.15.1: [jwt.decode](https://pyjwt.readthedocs.io/en/stable/api.html) verifies the token locally and takes no emulator endpoint. Read the local tenant's v1 discovery document, fetch its `jwks_uri` and select the signing key by `kid`. Check the RS256 signature, issuer, Resource Manager audience and lifetime.
+
+## Coverage
+
+<!-- coverage-matrix:start -->
+| Behavior | Status | Evidence or reason |
+|---|---|---|
+| `local-arm-sign-in` | Supported | Required. Acceptance: passed with azure-identity 1.27.1 on runner compute-sdk; suite dependencies: PyJWT 2.15.1, azure-mgmt-compute 38.2.0, azure-mgmt-resource 26.0.0, msal 1.40.0. |
+| `local-tenant-endpoints` | Supported | Required. Acceptance: passed with msal 1.40.0 on runner compute-sdk; suite dependencies: PyJWT 2.15.1, azure-identity 1.27.1, azure-mgmt-compute 38.2.0, azure-mgmt-resource 26.0.0. |
+| `verify-local-arm-token` | Supported | Required. Acceptance: passed with PyJWT 2.15.1 on runner compute-sdk; suite dependencies: azure-identity 1.27.1, azure-mgmt-compute 38.2.0, azure-mgmt-resource 26.0.0, msal 1.40.0. |
+| `offline-group-first` | Supported | Required. Acceptance: passed with azure-mgmt-resource 26.0.0 on runner compute-sdk; suite dependencies: PyJWT 2.15.1, azure-identity 1.27.1, azure-mgmt-compute 38.2.0, msal 1.40.0. |
+| `uniform-create-read-replace` | Supported | Required. Acceptance: passed with azure-mgmt-compute 38.2.0 on runner compute-sdk; suite dependencies: PyJWT 2.15.1, azure-identity 1.27.1, azure-mgmt-resource 26.0.0, msal 1.40.0. |
+| `group-pages` | Supported | Required. Acceptance: passed with azure-mgmt-compute 38.2.0 on runner compute-sdk; suite dependencies: PyJWT 2.15.1, azure-identity 1.27.1, azure-mgmt-resource 26.0.0, msal 1.40.0. |
+| `delete-and-confirm` | Supported | Required. Acceptance: passed with azure-mgmt-compute 38.2.0 on runner compute-sdk; suite dependencies: PyJWT 2.15.1, azure-identity 1.27.1, azure-mgmt-resource 26.0.0, msal 1.40.0. |
+| `flexible-local-boundary` | Supported | Required. Acceptance: passed with azure-mgmt-compute 38.2.0 on runner compute-sdk; suite dependencies: PyJWT 2.15.1, azure-identity 1.27.1, azure-mgmt-resource 26.0.0, msal 1.40.0. |
+| `deleted-set-get` | Not implemented | Support only proven behavior: GET specifies default CloudError. The SDK maps any 404 to ResourceNotFoundError but cannot establish the post-delete status and service code. DELETE 204 describes another request. |
+| `never-created` | Not implemented | Support only proven behavior: generic ARM errors and the SDK's 404 mapping do not settle the VMSS GET pair for a never-created set. Discovery found no matching recording. |
+| `missing-parent` | Not implemented | Support only proven behavior: the proposed pair was observed for Key Vault. Compute's default CloudError and client mapping do not establish the VMSS PUT response or side effects. |
+| `invalid-uniform-inputs` | Not implemented | Support only proven behavior: required location and https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftcompute establish input restrictions, not the precise rejection or absence of writes for either input. |
+| `version-omitted` | Not implemented | Support only proven behavior: api-version is required and the generated builder supplies it. Other ARM routes do not establish the VMSS response when it is absent. |
+| `version-not-served` | Not implemented | Support only proven behavior: a version outside local coverage can be valid in Azure. Generic resource errors do not establish a VMSS rejection status and code. |
+| `expired-local-bearer` | Not implemented | Support only proven behavior: the SDK maps 401 to ClientAuthenticationError. The expired-bearer recording concerns another ARM route and missing credentials are a separate condition. Neither establishes the VMSS status and code. |
+| compute-claims-retry | Unsupported | Support only proven behavior: no scoped policy or documented trigger produces an insufficient_claims challenge on VMSS PUT, GET, List or DELETE. The client's conditional resend cannot be exercised by an ordinary bearer request. Sources: https://learn.microsoft.com/en-us/entra/identity-platform/claims-challenge; https://github.com/Azure/azure-sdk-for-python/blob/014fdea3cd4dcae6052019d6df55852b17e519c6/sdk/core/azure-core/azure/core/pipeline/policies/_authentication.py#L200-L225 |
+| references-only | Unsupported | Fake only what tests need: acceptance or refusal based on a subnet that doesn't exist or a VM size not offered in the region depends on network inventory or regional availability outside this control plane. The model supports comparing the supplied references, not resolving them. Sources: https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json; https://learn.microsoft.com/en-us/azure/templates/microsoft.compute/virtualmachinescalesets |
+| Run instances, verify infrastructure dependencies, use Flexible orchestration or manage capacity. | Unsupported | Fake only what tests need (P8) and Support only proven behavior (P3): retain references and capacity as configuration only. Report dependency-sensitive scenarios as unsupported; reject unsupported modes rather than implying deployment. Sources: https://learn.microsoft.com/en-us/azure/virtual-machine-scale-sets/virtual-machine-scale-sets-orchestration-modes; https://learn.microsoft.com/en-us/azure/templates/microsoft.compute/virtualmachinescalesets; docs/design/principles.md#p3-support-only-proven-behavior |
+| `ResourceGroups_CreateOrUpdate` | Provided by [Azure Resource Manager](../arm/README.md) | Azure Resource Manager serves this operation; this service's build doesn't implement it. |
+| `OpenID Connect discovery` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |
+| `OAuth 2.0 client credentials token request` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |
+| `OpenID Connect v1.0 discovery` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |
+| `Fetch signing keys from the discovery document's jwks_uri` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |
+<!-- coverage-matrix:end -->
+
+## Seed and inspect data
+
+Run these commands in one Bash session inside the offline test network. The [acceptance adapter](../../../tests/acceptance/arm/product.py) listens on port 18445 and starts a fresh instance. For an already running instance on the default ports, skip the first `curl` through `&&` and replace the `root=$(...)` assignment with `root=$(azure-double certificate export)`.
+
+```text
+export ADAPTER=http://127.0.0.1:18445
+export PORTAL=http://127.0.0.1:7400
+export ARM=https://localhost:7401
+export AUTHORITY=https://localhost:7402
+export TENANT=11111111-1111-4111-8111-111111111111
+export APP=33333333-3333-4333-8333-333333333333
+export SUB=aaaaaaaa-0000-4000-8000-000000000001
+```
+
+Import a fictional tenant with an application and the Workshop subscription. The command generates a temporary secret and prints only the import status.
+
+```console
+$ curl -fsS -X POST "$ADAPTER/start" -d '{"args":["start","--output","json"]}' -o /dev/null && secret=$(openssl rand -hex 32) && printf '%s' "{\"document\":{\"organization\":{\"id\":\"$TENANT\",\"displayName\":\"Contoso\",\"verifiedDomains\":[{\"name\":\"contoso.example\"}]},\"applications\":[{\"id\":\"$APP\",\"appId\":\"$APP\",\"passwordCredentials\":[{\"keyId\":\"$(python3 -c 'import uuid; print(uuid.uuid4())')\",\"secretText\":\"$secret\",\"startDateTime\":\"2020-01-01T00:00:00Z\",\"endDateTime\":\"2099-01-01T00:00:00Z\"}]}],\"servicePrincipals\":[{\"id\":\"$(python3 -c 'import uuid; print(uuid.uuid4())')\",\"appId\":\"$APP\"},{\"id\":\"$(python3 -c 'import uuid; print(uuid.uuid4())')\",\"appId\":\"797f4846-ba00-4fd7-ba43-dac1f8f63013\",\"servicePrincipalNames\":[\"https://management.azure.com/\",\"https://management.azure.com\"]}],\"subscriptions\":[{\"subscriptionId\":\"$SUB\",\"displayName\":\"Workshop\"}]}}" | curl -fsS -X POST "$PORTAL/api/management/tenants" -H 'Content-Type: application/json' -d @- -o /dev/null -w 'Tenant: HTTP %{http_code}\n'
+Tenant: HTTP 200
+```
+
+Request a Resource Manager token from the local authority. Only the token type appears on screen.
+
+```console
+$ root=$(curl -fsS "$ADAPTER/" | python3 -c 'import json,sys; print(json.load(sys.stdin)["root"])') && reply=$(printf '%s' "client_id=$APP&client_secret=$secret&grant_type=client_credentials&scope=https://management.azure.com/.default" | curl -fsS --cacert <(echo "$root") -X POST "$AUTHORITY/$TENANT/oauth2/v2.0/token" -d @-) && read -r kind token < <(printf '%s' "$reply" | python3 -c 'import json,sys; t=json.load(sys.stdin); print(t["token_type"],t["access_token"])') && echo "$kind"
+Bearer
+```
+
+Create the `workers` group in `westus`.
+
+```console
+$ printf 'Authorization: Bearer %s\n' "$token" | curl -fsS --cacert <(echo "$root") -H @- -X PUT "$ARM/subscriptions/$SUB/resourcegroups/workers?api-version=2024-11-01" -H 'Content-Type: application/json' -d '{"location":"westus"}' -o /dev/null -w 'Group: HTTP %{http_code}\n'
+Group: HTTP 201
+```
+
+Create `agents` with a capacity of two and a `phase` tag. The profile uses a fictional public key placeholder and subnet reference for this local test.
+
+```console
+$ printf 'Authorization: Bearer %s\n' "$token" | curl -fsS --cacert <(echo "$root") -H @- -X PUT "$ARM/subscriptions/$SUB/resourceGroups/workers/providers/Microsoft.Compute/virtualMachineScaleSets/agents?api-version=2026-03-01" -H 'Content-Type: application/json' -d '{"location":"westus","sku":{"name":"Standard_DS1_v2","capacity":2},"tags":{"phase":"blue"},"properties":{"orchestrationMode":"Uniform","upgradePolicy":{"mode":"Manual"},"virtualMachineProfile":{"storageProfile":{"imageReference":{"publisher":"Canonical","offer":"0001-com-ubuntu-server-jammy","sku":"22_04-lts-gen2","version":"latest"}},"osProfile":{"adminUsername":"dev","linuxConfiguration":{"disablePasswordAuthentication":true,"ssh":{"publicKeys":[{"path":"/home/dev/.ssh/authorized_keys","keyData":"fictional-public-key"}]}}},"networkProfile":{"networkInterfaceConfigurations":[{"name":"primary","properties":{"primary":true,"ipConfigurations":[{"name":"internal","properties":{"subnet":{"id":"/subscriptions/'"$SUB"'/resourceGroups/workers/providers/Microsoft.Network/virtualNetworks/example/subnets/agents"}}}]}}]}}}}' -o /dev/null -w 'Scale set: HTTP %{http_code}\n'
+Scale set: HTTP 201
+```
+
+Read back the name, capacity, tag value and provisioning state. `Succeeded` describes the saved model.
+
+```console
+$ printf 'Authorization: Bearer %s\n' "$token" | curl -fsS --cacert <(echo "$root") -H @- -X GET "$ARM/subscriptions/$SUB/resourceGroups/workers/providers/Microsoft.Compute/virtualMachineScaleSets/agents?api-version=2026-03-01" | python3 -c 'import sys,json; s=json.load(sys.stdin); print(s["name"],s["sku"]["capacity"],s["tags"]["phase"],s["properties"]["provisioningState"])'
+agents 2 blue Succeeded
+```
+
+In the portal, open [Management](../../portal.md#management). Find `azure-double monitor activity-log list` and choose **Run** to inspect the writes to `workers` and `agents`. To inspect the read as well, run `azure-double request list` on the same page. Use the REST read above to check the actual tag and capacity.
+
+## Differences from Azure
+
+- `deleted-set-get`: Azure Double treats reads of deleted sets as unsupported. Check the group list after deletion.
+- `never-created`: Azure Double reads existing sets only. Use the list to check whether a name exists.
+- `missing-parent`: Azure Double tests creation in an existing group. It does not reproduce the missing-group error and its effects.
+- `invalid-uniform-inputs`: Azure Double limits writes to the supported model. Do not rely on Azure validation errors for a missing location or spaces in a name.
+- `version-omitted`: the local route requires an explicit `api-version`. It does not reproduce the Azure error for an omitted version.
+- `version-not-served`: the local Compute route supports only `2026-03-01`. A local refusal says nothing about which versions Azure accepts.
+- `expired-local-bearer`: the local sign-in test uses a current token. It does not reproduce a specific Compute error for an expired token.
+- `compute-claims-retry`: ordinary local requests do not trigger a claims challenge, so the client does not retry with extra claims.
+- `references-only`: Azure Double stores the supplied references without checking subnet existence or regional size availability.
+- "Run instances, verify infrastructure dependencies, use Flexible orchestration or manage capacity." Azure Double stores capacity as a number, starts no machines and rejects `Flexible` orchestration.
