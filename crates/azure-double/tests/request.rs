@@ -579,33 +579,41 @@ fn after_and_show_name_the_service_whose_route_matches() {
     );
 }
 
-/// With `after` and in `request show`, an entry names its client by the first product token of
-/// `User-Agent` (RFC 9110, section 10.1.5), and only when that token is 1 to 64 letters, digits,
-/// `.`, `_` or `-`. A request without one, or with any other first token, names no client, so no
-/// free text from a header reaches the log.
+/// With `after` and in `request show`, an entry names its client with one of a fixed set of labels:
+/// the first product token of `User-Agent` (RFC 9110, section 10.1.5) for a known tool, or the
+/// language of an Azure SDK whose token starts `azsdk-<language>-`. A request without one, or with
+/// any other first token, names no client, so nothing a client chose, a secret sent as the whole
+/// header included, reaches the log.
 #[test]
 fn after_and_show_name_the_client_by_its_user_agent_product_token() {
     let server = Instance::start(BIN, &[]);
-    let longest = "a".repeat(64);
-    let too_long = "b".repeat(65);
-    let versioned_too_long = format!("{too_long}/1.0");
-    let cases: [(Option<&str>, Option<&str>); 13] = [
+    let cases: [(Option<&str>, Option<&str>); 17] = [
         (None, None),
         (Some("curl/8.5.0"), Some("curl")),
         (
             Some(
                 "azsdk-net-Security.KeyVault.Secrets/4.6.0 (.NET 8.0.1; Microsoft Windows 10.0.22631)",
             ),
-            Some("azsdk-net-Security.KeyVault.Secrets"),
+            Some("azsdk-net"),
+        ),
+        (
+            Some("azsdk-python-identity/1.19.0 Python/3.12.3 (Linux-6.6-x86_64)"),
+            Some("azsdk-python"),
         ),
         (
             Some("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)"),
             Some("Mozilla"),
         ),
-        (Some("python_requests"), Some("python_requests")),
-        (Some(longest.as_str()), Some(longest.as_str())),
-        (Some(too_long.as_str()), None),
-        (Some(versioned_too_long.as_str()), None),
+        (Some("python-requests/2.32.3"), Some("python-requests")),
+        (
+            Some("AZURECLI/2.67.0 (MSI) azsdk-python-azure-mgmt-resource/23.1.1"),
+            Some("AZURECLI"),
+        ),
+        (Some("python_requests"), None),
+        (Some("ghp_16C7e42F292c6912E7710c838347Ae178B4a"), None),
+        (Some("curlish/1.0"), None),
+        (Some("azsdk-net-/1.0"), None),
+        (Some("azsdk-cobol-client/1.0"), None),
         (Some("(compatible; probe)"), None),
         (Some("my+agent/1.0"), None),
         (Some("agent;secret=s3cret"), None),
@@ -638,7 +646,18 @@ fn after_and_show_name_the_client_by_its_user_agent_product_token() {
     let all = server
         .call("GET", "/api/management/requests?after=0", None, None)
         .text();
-    for leaked in ["s3cret", "compatible", "my+agent", "X11"] {
+    for leaked in [
+        "s3cret",
+        "compatible",
+        "my+agent",
+        "X11",
+        "ghp_",
+        "python_requests",
+        "KeyVault",
+        "python-identity",
+        "curlish",
+        "cobol",
+    ] {
         assert!(!all.contains(leaked), "{leaked}: {all}");
     }
     assert!(
