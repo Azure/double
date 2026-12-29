@@ -1015,6 +1015,14 @@ const TESTS: &[harness::Test] = &[
         register::registration_refuses_a_short_name_that_isnt_a_module,
     ),
     (
+        "new_service_name_has_no_parenthesized_part",
+        register::new_service_name_has_no_parenthesized_part,
+    ),
+    (
+        "accepted_parenthesized_name_still_registers",
+        register::accepted_parenthesized_name_still_registers,
+    ),
+    (
         "failed_registration_commit_leaves_the_tree_clean",
         register::failed_registration_commit_leaves_the_tree_clean,
     ),

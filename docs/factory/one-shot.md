@@ -55,7 +55,7 @@ A service build reads five files. A run that integrates an official implementati
 
 | Input | What it holds | In the example |
 |---|---|---|
-| `service` | The service's name. For a service with an official emulator, also an `Outcome:` line of its own, such as `Outcome: both`, that names the outcome the [service build](workflows/service-build.md) takes: `official`, `double`, or `both`. Without one, the run holds at `select-scope`. | `Azure DevOps` |
+| `service` | The service's plain name, without a namespace or an abbreviation in parentheses. For a service with an official emulator, also an `Outcome:` line of its own, such as `Outcome: both`, that names the outcome the [service build](workflows/service-build.md) takes: `official`, `double`, or `both`. Without one, the run holds at `select-scope`. | `Azure DevOps` |
 | `use-case` | What must work, as Markdown | The file below |
 | `versions` | The released clients and their versions | The file below |
 | `references` | Which runs against real Azure you authorize | The file below |
