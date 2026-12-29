@@ -1,6 +1,7 @@
 //! The table rule: each line of a tracked Markdown file that starts with `|`
 //! outside a code block is a row of a table that GitHub renders, and each row
-//! has as many cells as its table's header.
+//! starts with `|` and has as many cells as its table's header. Tables in
+//! list items are valid, but tables in block quotes are not.
 //!
 //! The rule reads the tables with `tables` from `azure-double-markdown`. A line
 //! that starts with `|` outside a table renders as text with its pipes, as
@@ -21,11 +22,36 @@ pub(super) fn applies(path: &str) -> bool {
 
 /// Checks the tables of the Markdown file at `path`.
 pub(super) fn check(path: &str, text: &str) -> Vec<Finding> {
+    // Use the same line numbers for parsed rows and the scan for stray pipes.
+    let normalized;
+    let text = if text
+        .match_indices('\r')
+        .any(|(at, _)| !text[at + 1..].starts_with('\n'))
+    {
+        normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        &normalized
+    } else {
+        text
+    };
     let tables = markdown::tables(text);
     let mut in_table = HashSet::new();
     let mut findings = Vec::new();
     for table in &tables {
         in_table.extend([table.header, table.header + 1]);
+        if table.in_block_quote {
+            findings.push(Finding::error(
+                path,
+                table.header,
+                "Move the table out of its block quote.",
+            ));
+        }
+        for &number in &table.missing_leading_pipes {
+            findings.push(Finding::error(
+                path,
+                number,
+                "Start the table row with a leading pipe (`|`).",
+            ));
+        }
         for &(number, cells) in &table.rows {
             in_table.insert(number);
             if cells != table.columns {
@@ -70,7 +96,69 @@ mod tests {
 
     #[test]
     fn tables_pass() {
-        let text = "Text.\n\n| A | B |\n|:--|--:|\n| `a\\|b` | c |\n\nA | B\n--|--\n| a | b |\n\n```text\n| code |\n```\n";
+        let text = "Text.\n\n| A | B |\n|:--|--:|\n| `a\\|b` | c |\n\n```text\n| code |\n```\n";
+
+        assert_eq!(check("page.md", text), []);
+    }
+
+    #[test]
+    fn rows_without_leading_pipes_are_reported() {
+        let text = "A | B\n---|---\na | b\n| c | d |\n";
+        let findings = check("page.md", text);
+
+        assert_eq!(lines(&findings), [1, 2, 3]);
+        assert!(
+            findings
+                .iter()
+                .all(|finding| finding.message.contains("leading pipe"))
+        );
+    }
+
+    #[test]
+    fn table_rows_with_bare_carriage_returns_are_checked() {
+        let text = "| A | B |\r|---|---|\ra | b\r";
+        let findings = check("page.md", text);
+
+        assert_eq!(lines(&findings), [3]);
+        assert!(findings[0].message.contains("leading pipe"));
+    }
+
+    #[test]
+    fn a_table_with_mixed_line_endings_passes() {
+        let text = "Intro.\r\r| A | B |\n|---|---|\r\n| a | b |\n";
+
+        assert_eq!(check("page.md", text), []);
+    }
+
+    #[test]
+    fn a_nonbreaking_space_before_a_pipe_is_a_cell() {
+        let text = "| A | B |\n|---|---|\n\u{a0}| a | b |\n";
+        let findings = check("page.md", text);
+
+        assert_eq!(lines(&findings), [3, 3]);
+        assert!(findings[0].message.contains("leading pipe"));
+        assert!(findings[1].message.contains("3 cells"));
+    }
+
+    #[test]
+    fn a_table_inside_a_block_quote_is_reported() {
+        let text = "> - Item:\n>\n>   | A | B |\n>   |---|---|\n>   | a | b |\n";
+        let findings = check("page.md", text);
+
+        assert_eq!(lines(&findings), [3]);
+        assert!(findings[0].message.contains("block quote"));
+    }
+
+    #[test]
+    fn a_table_inside_a_list_item_passes() {
+        let text = "- Item:\n\n  | A | B |\n  |---|---|\n  | a | b |\n";
+
+        assert_eq!(check("page.md", text), []);
+    }
+
+    #[test]
+    fn an_escaped_pipe_inside_a_cell_passes() {
+        let text = "| A | B |\n|---|---|\n| a \\| b | c |\n";
 
         assert_eq!(check("page.md", text), []);
     }
