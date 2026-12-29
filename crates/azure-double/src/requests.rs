@@ -4,13 +4,14 @@
 //! Every listener records each request it answers in a ring of the last [`RING_SIZE`] entries,
 //! held in memory. An entry has the time the request arrived, the listener's host, the method,
 //! the path, the query with every value but `api-version` replaced by `REDACTED`, the status, how
-//! long the answer took, and what answered it. An entry never holds a body or a whole header, so
-//! an `Authorization` header and its token never reach it. The values taken from a header are a
-//! GUID in the answer's `x-ms-correlation-request-id`, kept as a parsed `Guid`, which the monitor
-//! reads, and the client: the first product token of the request's `User-Agent`, kept only when it
-//! is a short name, so no free text reaches the log. The client is kept as it arrived, and the log
-//! can't tell a name from a secret, so the guide warns against a secret in a `User-Agent`. A list
-//! with `after` shows both, and the service whose route the request matches.
+//! long the answer took, and what answered it. An entry never holds a request body or the
+//! `Authorization` header. The values taken from a header are a GUID in the answer's
+//! `x-ms-correlation-request-id`, kept as a parsed `Guid`, which the monitor reads, and the client:
+//! the first product token of the request's `User-Agent`, kept only when it is a short name, so no
+//! free text reaches the log. The client is kept as it arrived, and it's the whole `User-Agent`
+//! when that header is one such token. The log can't tell a name from a secret, so the guide warns
+//! against a secret in a `User-Agent`. A list with `after` shows both, and the service whose route
+//! the request matches.
 //!
 //! `azure-double request list` and the `/api/management/requests` route list the ring, and the
 //! management listing declares the operations for any generated page. With `after`, the list reads
