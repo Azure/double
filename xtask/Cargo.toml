@@ -1,7 +1,7 @@
 [package]
 name = "xtask"
 version = "0.1.0"
-description = "Development tasks for the Azure Double workspace"
+description = "Development tasks for the workspace, run with cargo xtask."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -58,6 +58,8 @@ required-features = ["engine"]
 # The public cloud profile names the hosts the cloud name rule finds in product code.
 azure-double-cloud = { version = "0.1.0", path = "../crates/azure-double-cloud" }
 azure-double-flags = { version = "0.1.0", path = "../crates/azure-double-flags" }
+# The Azure run accepts only a GUID as the ID of an object it created in Microsoft Entra ID.
+azure-double-guid = { version = "0.1.0", path = "../crates/azure-double-guid" }
 azure-double-markdown = { version = "0.1.0", path = "../crates/azure-double-markdown" }
 azure-double-service-registry = { version = "0.1.0", path = "../crates/azure-double-service-registry" }
 flate2 = { workspace = true }
@@ -70,6 +72,8 @@ proc-macro2 = { version = "1.0.107", default-features = false, features = ["span
 regex = "1.13.2"
 # The package registry rule parses NuGet configuration, and finds a lockfile source's line from its raw JSON.
 roxmltree = { workspace = true }
+# Reads each entry of a page's YAML file into the type that is its schema.
+serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.11.3"
 # Decodes Rust string literals without a separate lexer or a new package; serde_derive uses it.

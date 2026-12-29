@@ -1,12 +1,13 @@
 //! Bounded, in-memory local VSIX installation. Nothing is extracted to disk or fetched remotely.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 
 use azure_double_provider::http::{HeaderValue, Method, StatusCode};
 use azure_double_provider::{
     Bytes, Call, Field, Host, Kind, Manage, ManagementError, Operation, Origins, Output, Record,
-    Reply, Response,
+    Reply, Response, routes,
 };
 use azure_double_state::{Precondition, Store};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -22,6 +23,19 @@ use manifest::{Contribution, Placement, Scope};
 const ARCHIVE_LIMIT: usize = 8 * 1024 * 1024;
 const FILE_LIMIT: usize = 4 * 1024 * 1024;
 const TOTAL_LIMIT: usize = 16 * 1024 * 1024;
+
+routes! {
+    /// A request for a file of an installed extension.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum AssetRoute<'a> on DevOps {
+        #[route(GET, "/{organization}/_extensions/{publisher}/{extension}/{version}/{folder}/{asset}")]
+        InFolder { organization, publisher, extension, version, folder, asset } = "devops.extension.asset",
+        #[route(GET, "/{organization}/_extensions/{publisher}/{extension}/{version}/{folder}/{subfolder}/{asset}")]
+        InSubfolder { organization, publisher, extension, version, folder, subfolder, asset } = "devops.extension.nestedAsset",
+        #[route(GET, "/{organization}/_extensions/{publisher}/{extension}/{version}/{asset}")]
+        AtRoot { organization, publisher, extension, version, asset } = "devops.extension.rootAsset",
+    }
+}
 
 pub(crate) fn list_operation() -> Operation {
     let install = operation();
@@ -432,10 +446,10 @@ impl Extensions {
         Reply::List(entries)
     }
 
-    pub(crate) fn asset(&self, call: &Call<'_>) -> Response {
+    pub(crate) fn asset(&self, call: &Call<'_>, route: AssetRoute<'_>) -> Response {
         let parameter = |name| {
             call.param(name)
-                .expect("the asset route captures its identity and path")
+                .expect("each asset route captures the extension and its version")
         };
         let key = store_key(
             parameter("organization"),
@@ -449,11 +463,15 @@ impl Extensions {
                 "The extension is not installed in this organization.",
             );
         };
-        let asset = parameter("asset");
-        let path = match (call.param("folder"), call.param("subfolder")) {
-            (Some(folder), Some(subfolder)) => format!("{folder}/{subfolder}/{asset}").into(),
-            (Some(folder), None) => format!("{folder}/{asset}").into(),
-            _ => std::borrow::Cow::Borrowed(asset),
+        let path = match route {
+            AssetRoute::AtRoot { asset, .. } => Cow::Borrowed(asset),
+            AssetRoute::InFolder { folder, asset, .. } => Cow::Owned(format!("{folder}/{asset}")),
+            AssetRoute::InSubfolder {
+                folder,
+                subfolder,
+                asset,
+                ..
+            } => Cow::Owned(format!("{folder}/{subfolder}/{asset}")),
         };
         let Some(body) = current
             .value

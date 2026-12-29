@@ -33,6 +33,9 @@ pub struct Run {
     /// The address setup container, the only one allowed an added capability, when the suite
     /// has addresses.
     pub setup: Option<String>,
+    /// The paths of the memory-backed scratch mounts the check gave each container, by name:
+    /// the only mounts the inventory accepts.
+    pub scratch: BTreeMap<String, Vec<String>>,
     /// Where the harness's commands run.
     cargo: Cargo,
 }
@@ -46,6 +49,7 @@ impl Run {
             started: Vec::new(),
             roles: BTreeMap::new(),
             setup: None,
+            scratch: BTreeMap::new(),
             cargo: cargo.clone(),
         })
     }
@@ -70,9 +74,10 @@ impl Run {
     /// Reserves a container and returns its `podman run` command, up to the image.
     ///
     /// The container gets no mounts, no host entries, no proxy settings, and either no network
-    /// or the run's shared loopback-only network namespace. It gets no added capabilities; only
-    /// the check's address setup container adds one. The verdict is settled before cleanup, so
-    /// cleanup stops each container after one second.
+    /// or the run's shared loopback-only network namespace; only the product gets the scratch
+    /// mounts [`Self::scratch`] records. It gets no added capabilities; only the check's address
+    /// setup container adds one. The verdict is settled before cleanup, so cleanup stops each
+    /// container after one second.
     pub fn container(
         &mut self,
         role: &str,

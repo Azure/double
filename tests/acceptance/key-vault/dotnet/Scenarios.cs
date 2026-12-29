@@ -159,15 +159,15 @@ static partial class Tests
     foreach (var item in document["value"]!.AsArray())
     {
       var id = new Uri(item!["id"]!.GetValue<string>());
-      Check(IsLocal(id) && id.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Length
+      Check(IsServiceUrl(id) && id.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Length
           == (versioned ? 3 : 2), "Metadata IDs carry a version only in a version list.");
     }
     if (document["nextLink"]?.GetValue<string>() is { Length: > 0 } next)
-      Check(IsLocal(new Uri(next)), "Continuation origins stay local.");
+      Check(IsServiceUrl(new Uri(next)), "Continuation links stay at the service.");
     Check(!Requests.Last().Query.Contains("maxresults"), "The .NET client sends no maxresults.");
   }
 
-  static async Task test_dotnet_https_bearer_challenge(SecretClient client, Product server, Authority issuer)
+  static async Task test_dotnet_https_bearer_challenge(SecretClient client, string resource, string authority)
   {
     Responses.Clear();
     var set = await client.SetSecretAsync(new KeyVaultSecret("sample-secret", "synthetic-challenge")
@@ -175,17 +175,16 @@ static partial class Tests
     var writes = Responses.Where(response => response.Method == "PUT" && response.Uri.AbsolutePath.StartsWith("/secrets/")).ToList();
     Check(writes.Count >= 2 && writes[0].Status == 401 && !writes[0].Authenticated,
         "The cold request receives an unauthenticated 401.");
-    BearerChallenge(writes[0].Challenge, server, issuer);
+    BearerChallenge(writes[0].Challenge, resource, authority);
     Check(writes[^1].Status == 200 && writes[^1].Authenticated && set.GetRawResponse().Status == 200,
         "The authenticated resend returns 200.");
     var read = await client.GetSecretAsync("sample-secret");
     Check(read.GetRawResponse().Status == 200 && read.Value.Value == "synthetic-challenge"
         && read.Value.Properties.ContentType == "text/plain" && read.Value.Properties.Tags["purpose"] == "challenge",
         "The authenticated resend preserves the JSON body.");
-    var audience = VaultAudience(server);
-    Check(issuer.Statistics()["scopes"]!.AsArray().Any(scope => scope!.GetValue<string>() == $"{audience}/.default"),
+    Check(TokenRequests.Any(request => request.Scope == $"{resource}/.default"),
         "The credential requests the challenged resource scope.");
-    Check(issuer.Statistics()["requests"]![$"/{Authority.Tenant}/oauth2/v2.0/token"]!.GetValue<int>() > 0,
+    Check(TokenRequests.Any(request => request.Path == $"{new Uri(authority).AbsolutePath}/oauth2/v2.0/token"),
         "The credential authenticates in the challenged tenant.");
   }
 
@@ -204,15 +203,14 @@ static partial class Tests
     return $"{uri.Scheme}://azure-double.localhost:{uri.Port}";
   }
 
-  static void BearerChallenge(string? challenge, Product server, Authority issuer)
+  static void BearerChallenge(string? challenge, string resource, string authority)
   {
     Check(challenge is not null && challenge.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase),
         "The response has a Bearer challenge.");
     var fields = challenge![7..].Split(',').Select(field => field.Trim().Split('=', 2))
         .ToDictionary(field => field[0], field => field[1].Trim('"'), StringComparer.OrdinalIgnoreCase);
-    Check(fields["resource"] == VaultAudience(server)
-        && fields["authorization"] == $"{issuer.MetadataOrigin}{Authority.Tenant}",
-        "The challenge supplies the configured tenant and the vault's own host as the resource.");
+    Check(fields["resource"] == resource && fields["authorization"] == authority,
+        "The challenge supplies the vault's tenant and resource.");
   }
 
   static async Task<HashSet<string>> VersionSet(SecretClient client, string name)
@@ -237,7 +235,8 @@ static partial class Tests
     var rejected = Responses.Where(response => response.Uri.AbsolutePath.StartsWith("/secrets/")
         && response.Status == 401).ToList();
     Check(rejected.Count >= 2 && rejected.Any(response => response.Authenticated), "Both missing and rejected bearers receive 401.");
-    foreach (var response in rejected) BearerChallenge(response.Challenge, server, issuer);
+    foreach (var response in rejected) BearerChallenge(response.Challenge, VaultAudience(server),
+        $"{issuer.MetadataOrigin}{Authority.Tenant}");
     Check(ErrorResponses.Count >= 2 && ErrorResponses.All(response => response.Status == 401 && response.Envelope),
         "Rejected tokens return the documented JSON error envelope.");
     var read = (await observer.GetSecretAsync(before.Name)).Value;

@@ -1,4 +1,4 @@
-//! Finds the operations that route expressions name and the operations that tests mark as covered.
+//! Finds the operations that routes name and the operations that tests mark as covered.
 
 use std::str::FromStr;
 
@@ -9,13 +9,13 @@ use crate::flags::literal_name;
 /// The comment that marks a test as covering one operation of one service.
 pub(crate) const MARKER: &str = "// covers:";
 
-/// A `Route { ... }` literal that names an operation.
+/// A `Route { ... }` literal, or a `#[route]` in a `routes!` declaration, that names an operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NamedRoute {
     pub(crate) operation: String,
-    /// The method's name, such as `GET`, when the literal writes it as a path.
+    /// The method's name, such as `GET`, when the source writes it out.
     pub(crate) method: Option<String>,
-    /// The path template, when the literal writes it as a string.
+    /// The path template, when the source writes it as a string.
     pub(crate) path: Option<String>,
     /// Whether the route is on the Resource Manager host, whose paths ignore ASCII case.
     pub(crate) resource_manager: bool,
@@ -36,11 +36,12 @@ pub(crate) struct Marker {
     pub(crate) test: String,
 }
 
-/// Returns each `Route { ... }` struct expression in `source`, which `file` names, whose
-/// `operation` field is `Some("<id>")`. The type may be a path that ends in `Route`, such as
-/// `provider::Route`. The scan reads tokens, so a comment, a string, an `operation` field of
-/// another struct, or a `Route { ... }` pattern isn't a route, including one nested in a tuple
-/// or another pattern.
+/// Returns each route in `source`, which `file` names, that names an operation: a `Route { ... }`
+/// struct expression whose `operation` field is `Some("<id>")`, or a
+/// `#[route(GET, "<path>", operation = "<id>")]` in a `routes!` declaration. The type of the
+/// expression may be a path that ends in `Route`, such as `provider::Route`. The scan reads tokens,
+/// so a comment, a string, an `operation` field of another struct, or a `Route { ... }` pattern
+/// isn't a route, including one nested in a tuple or another pattern.
 pub(crate) fn routes_in(file: &str, source: &str) -> Result<Vec<NamedRoute>, String> {
     let tokens = TokenStream::from_str(source).map_err(|error| {
         format!(
@@ -53,7 +54,7 @@ pub(crate) fn routes_in(file: &str, source: &str) -> Result<Vec<NamedRoute>, Str
     Ok(found)
 }
 
-/// Adds the route expressions in `tokens` and in every group nested in them, in source order.
+/// Adds the routes in `tokens` and in every group nested in them, in source order.
 /// Nothing inside a pattern is an expression, so a group in pattern position passes `in_pattern`
 /// down to the groups it holds.
 fn add_routes(file: &str, tokens: TokenStream, in_pattern: bool, found: &mut Vec<NamedRoute>) {
@@ -62,6 +63,13 @@ fn add_routes(file: &str, tokens: TokenStream, in_pattern: bool, found: &mut Vec
         let TokenTree::Group(group) = token else {
             continue;
         };
+        if index >= 2
+            && is_punct(tokens.get(index - 1), '!')
+            && is_ident(tokens.get(index - 2), &["routes"])
+        {
+            add_declared_routes(file, group.stream(), found);
+            continue;
+        }
         let start = match index.checked_sub(1).map(|before| &tokens[before]) {
             Some(TokenTree::Ident(name)) if !KEYWORDS.iter().any(|keyword| name == keyword) => {
                 path_start(&tokens, index - 1)
@@ -79,6 +87,48 @@ fn add_routes(file: &str, tokens: TokenStream, in_pattern: bool, found: &mut Vec
                 route_literal(file, tokens[index - 1].span().start().line, group.stream())
         {
             found.push(route);
+        }
+    }
+}
+
+/// Adds each `#[route]` with an operation in `declaration`, the tokens between the braces of
+/// `routes! { ... }`. They end in the host and the group with the enum's variants. A path is any
+/// expression, which can hold a comma, so the scan reads the operation from the attribute's end.
+fn add_declared_routes(file: &str, declaration: TokenStream, found: &mut Vec<NamedRoute>) {
+    let declaration: Vec<TokenTree> = declaration.into_iter().collect();
+    let [.., TokenTree::Ident(host), TokenTree::Group(variants)] = declaration.as_slice() else {
+        return;
+    };
+    for token in variants.stream() {
+        let TokenTree::Group(attribute) = token else {
+            continue;
+        };
+        let attribute: Vec<TokenTree> = attribute.stream().into_iter().collect();
+        let [TokenTree::Ident(name), TokenTree::Group(arguments)] = attribute.as_slice() else {
+            continue;
+        };
+        let arguments: Vec<TokenTree> = arguments.stream().into_iter().collect();
+        let [
+            TokenTree::Ident(method),
+            TokenTree::Punct(_),
+            path @ ..,
+            TokenTree::Punct(_),
+            TokenTree::Ident(_),
+            TokenTree::Punct(_),
+            operation @ TokenTree::Literal(_),
+        ] = arguments.as_slice()
+        else {
+            continue;
+        };
+        if let Some(operation) = literal_name(operation.clone().into()) {
+            found.push(NamedRoute {
+                operation,
+                method: Some(method.to_string()),
+                path: literal_name(path.iter().cloned().collect()),
+                resource_manager: *host == "ResourceManager",
+                file: file.to_owned(),
+                line: name.span().start().line,
+            });
         }
     }
 }
@@ -335,6 +385,55 @@ mod tests {
                 file: "crates/arm/src/lib.rs".to_owned(),
                 line: 7,
             }]
+        );
+    }
+
+    #[test]
+    fn a_declared_route_with_an_operation_counts() {
+        let source = r#"
+            const NAMED: &str = "/items/{name}";
+            routes! {
+                /// The items.
+                #[derive(Debug)]
+                enum Items<'a> on ResourceManager {
+                    #[route(GET, "/items", operation = "Items_List")]
+                    #[route(GET, "/items/", operation = "Items_List")]
+                    List = "item-list",
+                    #[route(HEAD, "/items/{name}")]
+                    Check { name } = "item-check",
+                    #[route(PUT, NAMED, operation = "Items_Create")]
+                    Create { name } = "item-create",
+                }
+            }
+            azure_double_provider::routes! {
+                enum Keys<'a> on KeyVault {
+                    #[route(GET, "/keys/{key}", operation = "GetKey")]
+                    Get { key } = "get-key",
+                }
+            }
+        "#;
+        let route = |operation: &str, method: &str, path: Option<&str>, line| NamedRoute {
+            operation: operation.to_owned(),
+            method: Some(method.to_owned()),
+            path: path.map(str::to_owned),
+            resource_manager: true,
+            file: "crates/arm/src/lib.rs".to_owned(),
+            line,
+        };
+
+        let found = routes_in("crates/arm/src/lib.rs", source).unwrap();
+
+        assert_eq!(
+            found,
+            [
+                route("Items_List", "GET", Some("/items"), 7),
+                route("Items_List", "GET", Some("/items/"), 8),
+                route("Items_Create", "PUT", None, 12),
+                NamedRoute {
+                    resource_manager: false,
+                    ..route("GetKey", "GET", Some("/keys/{key}"), 18)
+                },
+            ]
         );
     }
 

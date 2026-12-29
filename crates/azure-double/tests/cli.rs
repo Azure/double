@@ -1,5 +1,6 @@
 //! Exercises the CLI as a person or script running the executable.
 
+use crate::support::canned_server::{answering, answering_json};
 use crate::support::version;
 use std::process::{Child, Command, Output, Stdio};
 use std::thread;
@@ -180,6 +181,11 @@ fn start_rejects_invalid_arguments_with_its_help() {
             "Unsupported output format \"xml\"",
         ),
         (
+            &["start", "--host-certificate", ""],
+            "Invalid host certificate \"\"",
+        ),
+        (&["start", "--service", ""], "Invalid service name \"\""),
+        (
             &[
                 "start",
                 "--portal-port",
@@ -296,31 +302,6 @@ fn status_reads_its_options_as_cloud_register_does() {
     }
 }
 
-/// A portal on loopback that answers one request with 200 and `body` as JSON, and its address.
-fn answering_portal(body: String) -> (String, thread::JoinHandle<()>) {
-    use std::io::{Read as _, Write as _};
-    use std::net::TcpListener;
-
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-    let port = listener.local_addr().expect("an address").port();
-    let server = thread::spawn(move || {
-        for stream in listener.incoming().take(1) {
-            let mut stream = stream.expect("a connection");
-            let mut request = [0_u8; 4096];
-            let _ = stream.read(&mut request);
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-                 Connection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream
-                .write_all(response.as_bytes())
-                .expect("the answer is written");
-        }
-    });
-    (format!("http://127.0.0.1:{port}/"), server)
-}
-
 /// A service that answers `/api/status` with 200 and a JSON body that isn't a readiness report,
 /// such as another local service or an older portal, doesn't make the machine ready.
 #[test]
@@ -330,9 +311,8 @@ fn status_needs_a_readiness_report_not_just_json() {
         r#"{"status":"ready","addressing":"localhost"}"#,
         r#"{"status":"ready","addressing":"localhost","endpoints":{"blob":"http://localhost:7406/"}}"#,
     ] {
-        let (portal, server) = answering_portal(body.to_owned());
-        let output = run(&["status", "--portal", &portal, "--output", "json"]);
-        server.join().expect("the server answers once");
+        let server = answering_json(body);
+        let output = run(&["status", "--portal", &server.url(), "--output", "json"]);
         assert_eq!(output.status.code(), Some(1), "{body}");
         let report: serde_json::Value =
             serde_json::from_slice(&output.stdout).expect("a JSON report");
@@ -345,6 +325,70 @@ fn status_needs_a_readiness_report_not_just_json() {
                 .as_str()
                 .is_some_and(|detail| detail.contains("isn't a readiness report")),
             "{report}"
+        );
+    }
+}
+
+/// When another program uses the portal's port, `azure-double start` can't listen there, so status
+/// reports the gap and how to close it, and names no command.
+#[test]
+fn status_names_no_start_command_for_a_port_another_program_uses() {
+    let state = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("status-port-in-use");
+    for (answer, why) in [
+        (
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "{url} didn't answer as Azure Double's portal does (status 404).",
+        ),
+        (
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello",
+            "{url} didn't answer as Azure Double's portal does (status 200).",
+        ),
+        (
+            "",
+            "Something at {url} accepted the connection but didn't answer as Azure Double does \
+             (the answer isn't an HTTP response).",
+        ),
+    ] {
+        let expected = |url: &str| {
+            format!(
+                "{} Stop the program that uses that port, then start Azure Double, or start it on \
+                 another port with --portal-port. To check an instance on another port, pass \
+                 --portal with the portal address 'azure-double start' prints.",
+                why.replace("{url}", url)
+            )
+        };
+        let server = answering(answer);
+        let url = server.url();
+        let (code, report) = status_with_state(&url, &state);
+        assert_eq!(code, Some(1), "{report}");
+        assert_eq!(report["ready"], false, "{report}");
+        assert_eq!(
+            report["checks"][0],
+            serde_json::json!({"name": "instance", "state": "gap", "detail": expected(&url)}),
+            "{report}"
+        );
+
+        let server = answering(answer);
+        let url = server.url();
+        let output = Command::new(env!("CARGO_BIN_EXE_azure-double"))
+            .args(["status", "--portal", &url])
+            .env("XDG_STATE_HOME", &state)
+            .output()
+            .expect("azure-double starts");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let text = String::from_utf8(output.stdout).expect("a UTF-8 report");
+        let mut lines = text.lines();
+        assert_eq!(
+            lines.next(),
+            Some(format!("gap         instance: {}", expected(&url)).as_str()),
+            "{text}"
+        );
+        // The next check follows at once, with no `Run:` line for this one.
+        assert!(
+            lines
+                .next()
+                .is_some_and(|line| line.contains("  root trust: ")),
+            "{text}"
         );
     }
 }
@@ -387,6 +431,34 @@ fn state_with_a_root(name: &str) -> std::path::PathBuf {
     state
 }
 
+/// On Windows and macOS, `status` loads the root but doesn't read the system trust store.
+/// `tests/trust_store.rs` checks a damaged root on Linux, where `status` reads the system bundle
+/// first.
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn status_reports_root_trust_unknown_with_a_damaged_root() {
+    let state = state_with_a_root("status-damaged-root");
+    let root = state.join("azure-double").join("installation-root.pem");
+    std::fs::write(&root, "not a root").expect("the root is replaced");
+    let (code, report) = status_with_state("http://127.0.0.1:1/", &state);
+    assert_eq!(code, Some(1), "{report}");
+    let trust = report["checks"]
+        .as_array()
+        .expect("the checks")
+        .iter()
+        .find(|check| check["name"] == "root trust")
+        .unwrap_or_else(|| panic!("a root trust check: {report}"));
+    assert_eq!(trust["state"], "unknown", "{report}");
+    assert_eq!(trust.get("command"), None, "{report}");
+    let refusal = format!("{} does not hold an installation root: ", root.display());
+    assert!(
+        trust["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.starts_with(&refusal)),
+        "{report}"
+    );
+}
+
 /// The portal's report names the listeners `status` connects to, but restricting the portal to
 /// loopback doesn't restrict the addresses in its report, so `status` connects to none that
 /// isn't loopback. On Linux, a connection to 0.0.0.0 reaches a listener on 127.0.0.1, so the
@@ -401,8 +473,8 @@ fn status_connects_to_no_address_a_report_names_off_loopback() {
         .set_nonblocking(true)
         .expect("the listener doesn't block");
     let port = listener.local_addr().expect("an address").port();
-    let (portal, server) = answering_portal(
-        serde_json::json!({
+    let server = answering_json(
+        &serde_json::json!({
             "status": "ready",
             "addressing": "localhost",
             "endpoints": {
@@ -412,8 +484,7 @@ fn status_connects_to_no_address_a_report_names_off_loopback() {
         })
         .to_string(),
     );
-    let (code, report) = status_with_state(&portal, &state);
-    server.join().expect("the server answers once");
+    let (code, report) = status_with_state(&server.url(), &state);
     let connection = listener.accept();
     assert!(
         connection
@@ -440,8 +511,8 @@ fn status_connects_to_no_address_a_report_names_off_loopback() {
 /// so `status` doesn't report the machine ready for it, whatever its scheme.
 #[test]
 fn status_reports_an_endpoint_off_loopback_as_unknown() {
-    let (portal, server) = answering_portal(
-        serde_json::json!({
+    let server = answering_json(
+        &serde_json::json!({
             "status": "ready",
             "addressing": "localhost",
             "endpoints": {
@@ -452,8 +523,7 @@ fn status_reports_an_endpoint_off_loopback_as_unknown() {
         .to_string(),
     );
     let state = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("status-off-loopback-http");
-    let (code, report) = status_with_state(&portal, &state);
-    server.join().expect("the server answers once");
+    let (code, report) = status_with_state(&server.url(), &state);
     assert_eq!(code, Some(1), "{report}");
     assert_eq!(report["ready"], false, "{report}");
     let graph = report["checks"]

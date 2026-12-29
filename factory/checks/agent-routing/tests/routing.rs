@@ -9,8 +9,8 @@ use std::process::Output;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const AGENTS: [&str; 10] = [
-    "avery", "dana", "ellis", "iris", "linden", "marin", "noor", "quinn", "rowan", "sage",
+const AGENTS: [&str; 11] = [
+    "avery", "dana", "ellis", "iris", "linden", "marin", "noor", "quinn", "river", "rowan", "sage",
 ];
 
 #[expect(

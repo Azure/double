@@ -173,7 +173,8 @@ fn service(run: &str) -> String {
 }
 
 /// The attempts under `<run>/dispatch/<step>/<attempt>`, the credits their `usage.json` files
-/// report, and when each started. A missing or unreadable `usage.json` counts as no credits.
+/// report, and when each started. A `usage.json` that is missing, unreadable, or a link gives no
+/// credits and no start.
 fn dispatches(run: &Path) -> Dispatches {
     let mut found = Dispatches::default();
     for step in folders(&run.join("dispatch")) {
@@ -182,9 +183,8 @@ fn dispatches(run: &Path) -> Dispatches {
                 continue;
             }
             found.attempts += 1;
-            let usage = fs::read(attempt.join("usage.json"))
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+            let usage = regular_file(&attempt.join("usage.json"))
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok());
             if let Some(usage) = usage {
                 found.nano += nano(usage.get("totalNanoAiu"));
                 found.times.extend(
@@ -216,9 +216,17 @@ fn nano(value: Option<&Value>) -> u128 {
         .map_or(0, |n| n.round() as u128)
 }
 
-/// The `at` of each line of the run's guard ledger that has one.
+/// The text of the file at `path`, or `None` when it is missing, unreadable, or a link.
+fn regular_file(path: &Path) -> Option<String> {
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.is_file())
+        .then(|| fs::read_to_string(path).ok())
+        .flatten()
+}
+
+/// The `at` of each line of the run's guard ledger that has one. A linked ledger has none.
 fn ledger(run: &Path) -> Vec<u64> {
-    let Ok(text) = fs::read_to_string(run.join("guard-ledger.jsonl")) else {
+    let Some(text) = regular_file(&run.join("guard-ledger.jsonl")) else {
         return Vec::new();
     };
     text.lines()
@@ -227,7 +235,8 @@ fn ledger(run: &Path) -> Vec<u64> {
         .collect()
 }
 
-/// The folders directly inside `dir`, not following links, in name order.
+/// The folders directly inside `dir`, in name order. A link counts as no folder, whether it is
+/// `dir` itself or an entry in it.
 fn folders(dir: &Path) -> Vec<PathBuf> {
     folders_named(dir)
         .into_iter()
@@ -236,6 +245,9 @@ fn folders(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn folders_named(dir: &Path) -> Vec<(String, PathBuf)> {
+    if !fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) {
+        return Vec::new();
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };

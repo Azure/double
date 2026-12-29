@@ -6,6 +6,9 @@
 //! The provider then applies its own caller rules to the verified claims. Microsoft Graph,
 //! Resource Manager and Azure DevOps share this check, so a change to the token rules changes one
 //! place.
+//!
+//! Microsoft Graph and Resource Manager also pass their host, and `audiences` adds that host's local
+//! origin with and without the final `/`.
 
 use std::io::Write;
 use std::sync::Arc;

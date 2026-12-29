@@ -1,8 +1,9 @@
-//! Reads signing metadata only from loopback endpoints, through the transport every provider
-//! shares, with the trust of the Azure Double instance.
+//! Reads signing metadata only from local endpoints, `localhost`, `127.0.0.1` and the sign-in
+//! authority the instance serves, through the transport every provider shares, with the trust of
+//! the Azure Double instance.
 
-use azure_double_provider::Origins;
 use azure_double_provider::http::Uri;
+use azure_double_provider::{Host, Origins, origin_parts};
 use azure_double_state::{Precondition, Store};
 use serde_json::Value;
 
@@ -13,15 +14,26 @@ use serde_json::Value;
 /// request.
 const DEFAULT_TTL_SECONDS: i64 = 300;
 
-pub(crate) fn local_uri(url: &str) -> Option<Uri> {
+/// `url` when it's an HTTP or HTTPS URL without user information at `localhost`, `127.0.0.1`, or
+/// the scheme, host and port of `own`, the origin of the sign-in authority the instance serves,
+/// such as `https://login.team.localhost:7402/` under `--addressing named`. Any other host is
+/// refused, another name under the same suffix included.
+pub(crate) fn local_uri(url: &str, own: Option<&str>) -> Option<Uri> {
     let uri: Uri = url.parse().ok()?;
-    if !matches!(uri.scheme_str(), Some("http" | "https"))
-        || !matches!(uri.host(), Some("localhost" | "127.0.0.1"))
-        || uri.authority()?.as_str().contains('@')
-    {
+    let scheme = uri.scheme_str()?;
+    if !matches!(scheme, "http" | "https") || uri.authority()?.as_str().contains('@') {
         return None;
     }
-    Some(uri)
+    let host = uri.host()?;
+    let port = uri
+        .port_u16()
+        .unwrap_or(if scheme == "https" { 443 } else { 80 });
+    let at_own = own
+        .map(origin_parts)
+        .is_some_and(|(own_scheme, own_host, own_port)| {
+            own_scheme == scheme && own_host.eq_ignore_ascii_case(host) && own_port == port
+        });
+    (matches!(host, "localhost" | "127.0.0.1") || at_own).then_some(uri)
 }
 
 /// Returns the metadata at `url`, from `cache` when a prior fetch there is still within
@@ -53,7 +65,8 @@ pub(crate) fn fetch_with_ttl(
             return Ok(value.clone());
         }
     }
-    local_uri(url).ok_or("Authority metadata must use a loopback origin.")?;
+    let own = origins.get(Host::Authority);
+    local_uri(url, own).ok_or("Authority metadata must be at a local origin.")?;
     let value = origins
         .fetch_metadata(url)
         .map_err(|error| error.to_string())?;
@@ -65,11 +78,11 @@ pub(crate) fn fetch_with_ttl(
 
 #[cfg(test)]
 mod tests {
-    use std::net::TcpListener;
+    use std::net::{Ipv4Addr, TcpListener};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use azure_double_provider::Origins;
+    use azure_double_provider::{Host, Origins};
     use azure_double_state::Store;
     use serde_json::Value;
 
@@ -117,10 +130,16 @@ mod tests {
     /// raises on a freshly accepted socket regardless of this cache's own logic. This is the real
     /// elapsed time P7 allows for a network wait; the cache's own TTL expiry still runs entirely
     /// on the explicit `now` callers pass in.
-    fn fetch_retrying(cache: &Store<(Value, i64)>, url: &str, now: i64, ttl_seconds: i64) -> Value {
+    fn fetch_retrying(
+        cache: &Store<(Value, i64)>,
+        origins: &Origins,
+        url: &str,
+        now: i64,
+        ttl_seconds: i64,
+    ) -> Value {
         let mut last_error = String::new();
         for attempt in 0..5 {
-            match fetch_with_ttl(cache, &Origins::default(), url, now, ttl_seconds) {
+            match fetch_with_ttl(cache, origins, url, now, ttl_seconds) {
                 Ok(value) => return value,
                 Err(error) => last_error = error,
             }
@@ -137,7 +156,7 @@ mod tests {
         // window" without reading any real clock, per this codebase's rule that tests control
         // every input, including time.
         for _ in 0..5 {
-            let value = fetch_retrying(&cache, &url, 1_000, 300);
+            let value = fetch_retrying(&cache, &Origins::default(), &url, 1_000, 300);
             assert_eq!(value["issuer"], "https://localhost/");
         }
         assert_eq!(
@@ -151,14 +170,64 @@ mod tests {
     fn refetches_authority_metadata_once_the_ttl_expires() {
         let (url, hits) = serve(r#"{"issuer":"https://localhost/"}"#);
         let cache: Store<(Value, i64)> = Store::new();
-        fetch_retrying(&cache, &url, 1_000, 20);
+        fetch_retrying(&cache, &Origins::default(), &url, 1_000, 20);
         // Advancing which instant counts as "now" is what makes the cache expire; it does not
         // rely on any real elapsed time.
-        fetch_retrying(&cache, &url, 1_000 + 21, 20);
+        fetch_retrying(&cache, &Origins::default(), &url, 1_000 + 21, 20);
         assert_eq!(
             hits.load(Ordering::SeqCst),
             2,
             "an expired cache entry must be refetched, so a rotated signing key is picked up"
         );
+    }
+
+    /// Under `--addressing named` the sign-in authority the instance serves is at a name under
+    /// the suffix, such as `login.team.localhost`, and its metadata is read there. Every other
+    /// host is refused before any connection: another name under the suffix, a name outside it,
+    /// the authority's name on another port, and the authority's URL with user information. A
+    /// refused URL that got through would reach one of the two local servers, since a name that
+    /// isn't a listener's is read at IPv4 loopback on the URL's port.
+    #[test]
+    fn reads_metadata_from_the_authority_the_instance_serves_and_no_other_name() {
+        let (own, own_hits) = serve(r#"{"issuer":"https://login.team.localhost/"}"#);
+        let (other, other_hits) = serve(r#"{"issuer":"https://elsewhere/"}"#);
+        let port = |url: &str| {
+            url.trim_start_matches("http://127.0.0.1:")
+                .trim_end_matches("/metadata")
+                .to_owned()
+        };
+        let (own, other) = (port(&own), port(&other));
+        let authority = format!("http://login.team.localhost:{own}/");
+        let origins = Origins::new(vec![(Host::Authority, authority)])
+            .with_addresses(vec![(Host::Authority, Ipv4Addr::LOCALHOST.into())]);
+        let cache: Store<(Value, i64)> = Store::new();
+        for refused in [
+            format!("http://login.other.localhost:{own}/metadata"),
+            format!("http://vault.team.localhost:{own}/metadata"),
+            format!("http://login.microsoftonline.com:{own}/metadata"),
+            format!("http://login.team.localhost:{other}/metadata"),
+            format!("http://login.other.localhost:{other}/metadata"),
+            format!("http://user@login.team.localhost:{own}/metadata"),
+        ] {
+            assert!(
+                fetch_with_ttl(&cache, &origins, &refused, 1_000, 300).is_err(),
+                "{refused} is refused"
+            );
+        }
+        assert_eq!(
+            own_hits.load(Ordering::SeqCst),
+            0,
+            "a refused URL opens no connection"
+        );
+        assert_eq!(
+            other_hits.load(Ordering::SeqCst),
+            0,
+            "a refused URL opens no connection"
+        );
+
+        let url = format!("http://login.team.localhost:{own}/metadata");
+        let value = fetch_retrying(&cache, &origins, &url, 1_000, 300);
+        assert_eq!(value["issuer"], "https://login.team.localhost/");
+        assert_eq!(own_hits.load(Ordering::SeqCst), 1);
     }
 }

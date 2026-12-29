@@ -49,7 +49,7 @@ Use the base revision's [contributor instructions](../../../AGENTS.md) and the t
 
 ## Return the report
 
-Every report uses the same format, whoever runs the review. Return the report without posting it or submitting a review decision.
+Every report uses the same format, whoever runs the review. Return the report without posting it or submitting a review decision. [Post the report](#post-the-report) is for whoever posts it.
 
 ```markdown
 ### Contribution review: <result>
@@ -78,7 +78,7 @@ Reviewed head `<full head SHA>` against base `<full base SHA>`.
 
 | Status | Where | Problem | Fix |
 | :---: | --- | --- | --- |
-| ❌ | `docs/cli.md:42` | In a shell that reports only the last command's exit status, the example `cargo xtask package \| tee build.log` exits with the status of `tee`, so a successful `tee` hides a packaging failure. | Run `cargo xtask package` on its own, or run `set -o pipefail` in Bash before the pipe. *Evidence decides.* |
+| ❌ | `docs/cli.md:42` | Required: In a shell that reports only the last command's exit status, the example `cargo xtask package \| tee build.log` exits with the status of `tee`, so a successful `tee` hides a packaging failure. | Run `cargo xtask package` on its own, or run `set -o pipefail` in Bash before the pipe. *Evidence decides.* |
 
 ### Follow-ups
 
@@ -109,13 +109,14 @@ Reviewed head `<full head SHA>` against base `<full base SHA>`.
 Fill in the format as follows:
 
 - **Layout.** Write no sentence before or between the tables. Only the revision line, the re-review sentence, and the maintainer line come before the area table. The Earlier findings table follows the area table, and the Follow-ups table follows What to fix.
-- **Result.** Use `changes needed` if any row in What to fix needs a change, including a row for an earlier finding that isn't fixed. Use `ready for maintainer review` if nothing needs fixing but the maintainer line or an open question remains. Otherwise use `no problems found`. Follow-ups never change the result.
+- **Result.** Use `changes needed` if What to fix has a required row, including one for an earlier finding that isn't fixed. Use `ready for maintainer review` if it has no required row but the maintainer line or an open question remains. Otherwise use `no problems found`. Advisory rows and follow-ups never change the result.
 - **Revision line.** Give both full SHAs. For a local change, name the base and say whether the review covers commits, staged changes, or new files. For a feature request, name the request. For selected Rust files, name the files and the revision.
 - **Re-review sentence.** Include it only for a re-review. Name the previously reviewed head by its full SHA and say what the fix diff changed. Omit it for a first review.
 - **Maintainer line.** Include it only for the changes in step 4. Omit it otherwise.
 - **Area table.** Keep the rows Scope, Description, Tests, and Docs in that order. Without a description, mark Description with the needs-attention icon and say it is unverified. For a feature request, say in Scope whether the request fits and which principle decides it, and mark the other rows not affected. In a re-review, Scope and Description cover the whole pull request, and Tests and Docs cover the fix diff.
 - **Earlier findings.** Include it only for a re-review, with one row for each row of What to fix in the previous review, in the same order. Keep the earlier row's icon when the finding isn't fixed, and repeat it as a row in What to fix. Use the passes icon and start Evidence with "Fixed:" when the fix diff fixes the finding. Start Evidence with "Not fixed:" when it doesn't. Start it with "Settled by a maintainer:" and the decision when a maintainer settled the finding, and use the passes icon. Omit the section in a first review.
 - **What to fix.** Copy the four-column header and separator exactly as shown; the other tables have fewer columns. The row in the format is an example finding, not a prompt: replace it with your own findings in the same shape. Write one row per finding, with the status icon, location, problem, and fix in separate cells. In the Where cell, put a repository path with forward slashes and a line in backticks, such as `docs/services.md:5`, or "PR description". End the Fix cell with the rule or principle in italics. Use the needs-a-change icon for a required change. Use the needs-attention icon for missing evidence, and say in Fix what would settle the question. In a re-review, apply the re-review rules above to decide which problems become rows. Omit the section when there are no findings.
+- **Required and advisory.** Start each Problem cell in What to fix with `Required:` or `Advisory:`, because the needs-attention icon covers both. A required finding blocks the pull request. It is a required change, or missing evidence without which a claimed behavior is unproven or a project rule is unmet. Every row with the needs-a-change icon is required, and so is every security, data-loss, legal, or licensing finding. Any other finding is advisory, such as a suggested improvement or evidence that would only add confidence. An advisory finding stays in the report and doesn't block the pull request.
 - **Follow-ups.** Include it only for a re-review that found a problem that was already present at the previously reviewed head, that the fix didn't cause, and that isn't a security, data-loss, legal, or licensing finding. Write one row for each, with the `path:line` in the Where cell, what you noticed, and a one-line title for the follow-up issue to link from the pull request. Leave out the icon column. Omit the section when there are none.
 - **Design principles.** List each principle in the [principles](../../../docs/design/principles.md) exactly once, by its plain name, without links. Use exactly one row per status, so at most four rows. Separate the names with commas and add no reasons. Explain a failing or unclear principle in What to fix or the area table. Put fails first, then unclear, then holds, then the not-affected row. Omit an empty row.
 - **Rust results.** Put Rust findings in What to fix and Rust tool results in Checks. Use the needs-a-change icon for a failed required check or project rule, and the needs-attention icon for an advisory improvement.
@@ -141,3 +142,21 @@ Write for a new contributor:
 Before you return the report, check each table: leave a blank line before its header, keep each row on one source line, and give the header, separator, and every data row the same number of cells. What to fix has exactly four cells per row, including the status column. Escape a literal pipe inside a cell as `\|`, including inside backticks, so it does not start another cell.
 
 Check that every repository path in the report, including each Where cell, uses forward slashes.
+
+## Post the report
+
+Before you post the report on a pull request, check that the head and base it names are still current. If either changed, review again instead of posting. Then submit the report as a GitHub review with the event for its result:
+
+| Result | Review event |
+|---|---|
+| `no problems found` | Approve |
+| `ready for maintainer review` | Comment |
+| `changes needed` | Request changes |
+
+If the report has any other result, don't post it. Run the review again.
+
+An approval has no conditions: it means that nothing is left for a maintainer to decide. Never approve with a report that has the maintainer line or an open question. A maintainer other than the author reads the change, answers the open questions, and then approves the current head. An agent submits that approval only when the maintainer tells it to approve that head.
+
+A comment doesn't replace an earlier approval or request for changes from the same account. The comment makes two kinds of that account's reviews out of date: approvals and requests for changes that posted an earlier report, and approvals of earlier heads. If you're a maintainer, or act for one, and can dismiss reviews, dismiss those and leave the account's other reviews in place. Otherwise dismiss nothing, and tell a maintainer which reviews are out of date.
+
+GitHub doesn't let authors approve their own pull requests or request changes on them, so a report that an author posts is always a comment. The [hosted command](../../workflows/contribution-review-command.md) can submit only a comment.

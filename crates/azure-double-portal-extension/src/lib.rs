@@ -15,6 +15,11 @@
 //! One provider's bad declaration does not stop the others. [`PortalExtensions::gather`] leaves a
 //! refused provider out and never fails, and [`PortalExtensions::refused`] and the descriptor's
 //! `refused` list say which providers were left out and why.
+//!
+//! The crate embeds the extension host that
+//! [portal/extensions](https://github.com/Azure/double/tree/main/portal/extensions) builds. The
+//! [portal extensions design](https://github.com/Azure/double/blob/main/docs/design/portal-extensions.md) describes the declarations, and
+//! the [portal extension host design](https://github.com/Azure/double/blob/main/docs/design/portal-extension-host.md) describes the host.
 
 mod declaration;
 mod host;

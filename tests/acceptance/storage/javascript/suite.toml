@@ -1,0 +1,54 @@
+name = "storage-javascript"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["127.0.0.1", "localhost"]
+required = [
+    "blob-version-id-absent-on-download",
+    "blob-version-id-absent-with-empty-version",
+    "blob-version-id-absent-on-properties",
+    "blob-delete",
+    "blob-download-default",
+    "blob-missing-properties-content-type",
+    "blob-invalid-metadata-name",
+    "blockblob-upload-empty",
+    "blockblob-invalid-metadata-name",
+    "blockblob-upload-chinese-string",
+    "blockblob-upload-buffer-stream-download",
+    "blockblob-upload-string",
+    "container-list-blobs-flat",
+    "container-list-blobs-in-order",
+    "service-list-containers-in-order",
+    "blob-wrong-account-key-refused",
+    "blob-wrong-account-name-refused",
+    "blob-anonymous-refused",
+    "blob-shared-key-accepted",
+    "blockblob-upload-file",
+    "queue-message-lifecycle-defaults",
+    "queue-message-empty-text",
+    "queue-message-special-characters",
+    "queue-message-64-kib",
+    "queue-message-invalid-requests-refused",
+    "queue-message-expired-refused",
+    "queue-delete-message-wrong-receipt",
+    "queue-create-with-metadata",
+    "queue-missing-properties",
+    "queue-set-metadata",
+    "queue-wrong-account-key-refused",
+    "queue-wrong-account-name-refused",
+    "queue-anonymous-refused",
+    "queue-shared-key-accepted",
+]
+
+[product]
+ready = 7407
+args = ["start", "--blob-port", "7407", "--queue-port", "7406", "--output", "json"]
+
+[[client]]
+name = "javascript-storage"
+image = "localhost/storage-javascript-client"
+results = "/tmp/results-javascript.json"
+args = ["--results", "/tmp/results-javascript.json"]
+env = { BLOB_ENDPOINT = "http://127.0.0.1:7407/azuriteacceptance", QUEUE_ENDPOINT = "http://127.0.0.1:7406/azuriteacceptance" }
+versions = { "@azure/storage-blob" = "12.34.0", "@azure/storage-queue" = "12.32.0" }
+version_command = ["node", "/acceptance/run.mjs", "--versions"]

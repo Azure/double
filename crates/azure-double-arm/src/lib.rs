@@ -1,8 +1,16 @@
 //! The Azure Resource Manager provider: the public cloud metadata that `az cloud register`
-//! reads before sign-in, the subscription reads, `Subscriptions_List` and `Subscriptions_Get`,
-//! the tenant list, `Tenants_List`, and the creation, reading, existence check and listing and deletion of resource groups.
+//! reads before sign-in, the [subscription list](https://github.com/Azure/double/blob/main/docs/services/arm/README.md#list-subscriptions)
+//! and [read](https://github.com/Azure/double/blob/main/docs/services/arm/README.md#read-a-subscription), `Subscriptions_List` and
+//! `Subscriptions_Get`, the [regions of a subscription](https://github.com/Azure/double/blob/main/docs/services/arm/README.md#list-locations),
+//! `Subscriptions_ListLocations`, the tenant list, `Tenants_List`, and the
+//! [creation, reading, existence check, listing and deletion of resource groups](https://github.com/Azure/double/blob/main/docs/services/arm/README.md#create-and-read-resource-groups).
+//!
+//! It keeps the groups and their delete operations in versioned stores in memory, created with the
+//! instance and gone when it stops. A deleted group and its operation stay there, as entries that
+//! read as gone, until then. The provider doesn't implement other resource operations.
 
 mod admission;
+mod locations;
 mod resource_groups;
 
 use std::sync::Arc;
@@ -11,10 +19,12 @@ use azure_double_ambient::ServiceClock;
 use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, DIRECTORY, Directory, Tenant};
 use azure_double_provider::cloud::PIPELINE_CLOUD_NAME;
-use azure_double_provider::http::{self, Method, StatusCode};
+use azure_double_provider::http::{self, StatusCode};
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::resources::{RESOURCES, Resources};
-use azure_double_provider::{ADMISSION, Admission, Call, Host, Origins, Provider, Response, Route};
+use azure_double_provider::{
+    ADMISSION, Admission, Call, Host, Origins, Provider, Response, Route, routes,
+};
 use serde_json::{Map, Value, json};
 
 /// Declares the Resource Manager provider.
@@ -47,8 +57,8 @@ pub fn declaration() -> Declaration {
     .hosts(&[Host::ResourceManager])
 }
 
-/// Serves the cloud metadata document, the subscription reads and the tenant list at the Resource
-/// Manager listener.
+/// Serves the cloud metadata document, the subscription reads, the regions of a subscription and
+/// the tenant list at the Resource Manager listener.
 ///
 /// It reads tenants and subscriptions from the shared `directory` and checks token lifetimes on
 /// the instance's service `clock`.
@@ -58,6 +68,7 @@ pub struct ResourceManager {
     clock: ServiceClock,
     groups: Arc<resource_groups::Groups>,
     resources: Resources,
+    locations: locations::Locations,
 }
 
 impl ResourceManager {
@@ -69,6 +80,7 @@ impl ResourceManager {
             clock,
             groups: Arc::default(),
             resources: Resources::default(),
+            locations: locations::Locations::recorded(),
         }
     }
 
@@ -98,52 +110,65 @@ impl ResourceManager {
 
 impl Provider for ResourceManager {
     fn routes(&self) -> Vec<Route> {
-        let mut routes = routes();
-        routes.extend(resource_groups::routes());
+        let mut routes = ReadRoute::routes();
+        routes.extend(resource_groups::GroupRoute::routes());
         routes
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        match call.route {
-            "subscriptions" => return list_subscriptions(call, &self.directory, &self.clock),
-            "subscription" => return get_subscription(call, &self.directory, &self.clock),
-            "tenants" => return list_tenants(call, &self.directory, &self.clock),
-            _ => {}
-        }
-        if call.route != "metadata" {
+        let Some(route) = ReadRoute::of(call) else {
             return self
                 .groups
                 .handle(call, &self.directory, &self.clock, &self.resources);
+        };
+        match route {
+            ReadRoute::Metadata => get_metadata(call),
+            ReadRoute::Subscriptions => list_subscriptions(call, &self.directory, &self.clock),
+            ReadRoute::Subscription { subscriptionId } => {
+                get_subscription(call, subscriptionId, &self.directory, &self.clock)
+            }
+            ReadRoute::Locations { subscriptionId } => list_locations(
+                call,
+                subscriptionId,
+                &self.directory,
+                &self.clock,
+                &self.locations,
+            ),
+            ReadRoute::Tenants => list_tenants(call, &self.directory, &self.clock),
         }
-        let query = call.request.uri().query().unwrap_or_default();
-        let versions: Vec<&str> = query
-            .split('&')
-            .filter(|field| field.split('=').next() == Some("api-version"))
-            .collect();
-        let shape: Option<fn(Value) -> Value> = match versions.as_slice() {
-            ["api-version=2022-09-01"] => Some(std::convert::identity),
-            ["api-version=2019-05-01"] => Some(cloud_list),
-            _ => None,
-        };
-        let (status, body) = match shape.map(|shape| metadata(call.origins).map(shape)) {
-            None => (
-                StatusCode::BAD_REQUEST,
-                json!({"error": {
-                    "code": "UnsupportedApiVersion",
-                    "message": "Azure Double requires api-version=2022-09-01 or api-version=2019-05-01 exactly once for GET /metadata/endpoints."
-                }}),
-            ),
-            Some(Some(document)) => (StatusCode::OK, document),
-            Some(None) => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({"error": {
-                    "code": "ServiceUnavailable",
-                    "message": "Azure Double needs complete local service addresses for GET /metadata/endpoints."
-                }}),
-            ),
-        };
-        json_response(status, &body)
     }
+}
+
+/// `GET /metadata/endpoints`: the cloud metadata as the requested api-version gives it.
+fn get_metadata(call: &Call<'_>) -> Response {
+    let query = call.request.uri().query().unwrap_or_default();
+    let versions: Vec<&str> = query
+        .split('&')
+        .filter(|field| field.split('=').next() == Some("api-version"))
+        .collect();
+    let shape: Option<fn(Value) -> Value> = match versions.as_slice() {
+        ["api-version=2022-09-01"] => Some(std::convert::identity),
+        ["api-version=2019-05-01"] => Some(cloud_list),
+        _ => None,
+    };
+    let (status, body) = match shape.map(|shape| metadata(call.origins).map(shape)) {
+        None => (
+            StatusCode::BAD_REQUEST,
+            json!({"error": {
+                "code": "UnsupportedApiVersion",
+                "message": "Azure Double requires api-version=2022-09-01 or api-version=2019-05-01 exactly once for GET /metadata/endpoints."
+            }}),
+        ),
+        Some(Some(document)) => (StatusCode::OK, document),
+        Some(None) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": {
+                "code": "ServiceUnavailable",
+                "message": "Azure Double needs complete local service addresses for GET /metadata/endpoints."
+            }}),
+        ),
+    };
+    json_response(status, &body)
 }
 
 /// The cloud metadata: the running listeners' addresses, and the cloud profile's name and
@@ -180,7 +205,10 @@ fn cloud_list(cloud: Value) -> Value {
 /// The api-versions the subscription reads and the tenant list accept, newest first, as a refusal
 /// lists them. The Azure CLI sends 2022-12-01. Azure PowerShell's Az.Accounts sends 2021-01-01,
 /// and 2016-06-01 when Resource Manager refuses that, for both operations.
-const VERSIONS: [&str; 3] = ["2022-12-01", "2021-01-01", "2016-06-01"];
+const VERSIONS: &[&str] = &["2022-12-01", "2021-01-01", "2016-06-01"];
+
+/// The api-version the region list accepts, which the Azure CLI and the Azure SDK for Python send.
+const LOCATION_VERSIONS: &[&str] = &["2022-12-01"];
 
 /// The `Subscription` properties that the 2016-06-01 model doesn't have, so a read or list at
 /// that version leaves them out.
@@ -200,14 +228,14 @@ fn list_subscriptions(call: &Call<'_>, directory: &Directory, clock: &ServiceClo
         Ok(verified) => verified,
         Err(refused) => return refused,
     };
-    let version = match check_version(call) {
+    let version = match check_version(call, VERSIONS) {
         Ok(version) => version,
         Err(refused) => return refused,
     };
     let value: Vec<Value> = verified
         .tenant
         .resources(Collection::Subscriptions)
-        .map(|subscription| shape(subscription.graph(), version))
+        .map(|subscription| shape(subscription.graph().clone(), version))
         .collect();
     json_response(StatusCode::OK, &json!({ "value": value }))
 }
@@ -226,31 +254,67 @@ fn list_subscriptions(call: &Call<'_>, directory: &Directory, clock: &ServiceClo
 /// and challenge follow a response quoted on Microsoft Q&A. The `common` challenge for a
 /// subscription no tenant holds and the answer to a repeated api-version are Azure Double's own
 /// rules.
-fn get_subscription(call: &Call<'_>, directory: &Directory, clock: &ServiceClock) -> Response {
-    let id = call.param("subscriptionId").unwrap_or_default();
+fn get_subscription(
+    call: &Call<'_>,
+    id: &str,
+    directory: &Directory,
+    clock: &ServiceClock,
+) -> Response {
+    match find_subscription(call, id, directory, clock, VERSIONS) {
+        Ok((subscription, version)) => json_response(StatusCode::OK, &shape(subscription, version)),
+        Err(refused) => refused,
+    }
+}
+
+/// `GET /subscriptions/{subscriptionId}/locations` (`Subscriptions_ListLocations`, api-version
+/// 2022-12-01).
+///
+/// The request passes the same checks as [`get_subscription`] and is refused with the same
+/// answers. `includeExtendedLocations` doesn't change the answer, since the recorded regions hold
+/// no extended location.
+fn list_locations(
+    call: &Call<'_>,
+    id: &str,
+    directory: &Directory,
+    clock: &ServiceClock,
+    locations: &locations::Locations,
+) -> Response {
+    match find_subscription(call, id, directory, clock, LOCATION_VERSIONS) {
+        Ok((subscription, _)) => {
+            let id = subscription["subscriptionId"].as_str().unwrap_or_default();
+            json_response(StatusCode::OK, &locations.list(id))
+        }
+        Err(refused) => refused,
+    }
+}
+
+/// The stored subscription with the path's `id`, and the api-version the request sends, or the
+/// refusal that [`get_subscription`] describes. `supported` lists the api-versions the operation
+/// accepts.
+fn find_subscription(
+    call: &Call<'_>,
+    id: &str,
+    directory: &Directory,
+    clock: &ServiceClock,
+    supported: &[&'static str],
+) -> Result<(Map<String, Value>, &'static str), Response> {
     // An unauthenticated challenge names the tenant that holds the subscription, so a client can
     // sign in to it; when no tenant holds it the challenge names `common`.
     let owner = || holder(directory, id).unwrap_or_else(|| "common".to_owned());
-    let verified = match authorize(call, directory, clock, owner) {
-        Ok(verified) => verified,
-        Err(refused) => return refused,
-    };
-    let version = match check_version(call) {
-        Ok(version) => version,
-        Err(refused) => return refused,
-    };
+    let verified = authorize(call, directory, clock, owner)?;
+    let version = check_version(call, supported)?;
     if let Some(subscription) = verified.tenant.resource(Collection::Subscriptions, id) {
-        return json_response(StatusCode::OK, &shape(subscription.graph(), version));
+        return Ok((subscription.graph().clone(), version));
     }
     let owner = owner();
     if owner == "common" {
-        return gateway(
+        return Err(gateway(
             StatusCode::NOT_FOUND,
             "SubscriptionNotFound",
             &format!("The subscription '{id}' could not be found."),
-        );
+        ));
     }
-    wrong_tenant(call, &verified, &owner)
+    Err(wrong_tenant(call, &verified, &owner))
 }
 
 /// `GET /tenants` (`Tenants_List`, api-versions 2022-12-01, 2021-01-01 and 2016-06-01).
@@ -264,7 +328,7 @@ fn list_tenants(call: &Call<'_>, directory: &Directory, clock: &ServiceClock) ->
         Ok(verified) => verified,
         Err(refused) => return refused,
     };
-    let version = match check_version(call) {
+    let version = match check_version(call, VERSIONS) {
         Ok(version) => version,
         Err(refused) => return refused,
     };
@@ -380,8 +444,7 @@ fn authorize(
 
 /// A stored subscription in the `Subscription` model of `version`: the 2022-12-01 and 2021-01-01
 /// models have every stored property, and the 2016-06-01 model lacks [`NOT_IN_2016`].
-fn shape(subscription: &Map<String, Value>, version: &str) -> Value {
-    let mut subscription = subscription.clone();
+fn shape(mut subscription: Map<String, Value>, version: &str) -> Value {
     if version == "2016-06-01" {
         for property in NOT_IN_2016 {
             subscription.remove(property);
@@ -390,9 +453,9 @@ fn shape(subscription: &Map<String, Value>, version: &str) -> Value {
     Value::Object(subscription)
 }
 
-/// Returns the one `api-version` the request sends when it is one of [`VERSIONS`],
+/// Returns the one `api-version` the request sends when it is one of `supported`,
 /// or refuses the request.
-fn check_version(call: &Call<'_>) -> Result<&'static str, Response> {
+fn check_version(call: &Call<'_>, supported: &[&'static str]) -> Result<&'static str, Response> {
     let versions = api_versions(call.request.uri().query().unwrap_or_default());
     if versions.is_empty() {
         return Err(gateway(
@@ -403,8 +466,9 @@ fn check_version(call: &Call<'_>) -> Result<&'static str, Response> {
     }
     // A repeated api-version names every value the request sent, joined with a comma.
     let version = versions.join(",");
-    VERSIONS
-        .into_iter()
+    supported
+        .iter()
+        .copied()
         .find(|supported| *supported == version)
         .ok_or_else(|| {
             gateway(
@@ -412,7 +476,7 @@ fn check_version(call: &Call<'_>) -> Result<&'static str, Response> {
                 "InvalidApiVersionParameter",
                 &format!(
                     "The api-version '{version}' is invalid. The supported versions are '{}'.",
-                    VERSIONS.join(",")
+                    supported.join(",")
                 ),
             )
         })
@@ -557,39 +621,22 @@ fn invariant(seconds: u64) -> String {
     )
 }
 
-/// The metadata route, the two subscription routes and the tenant route, with the operation each
-/// answers.
-fn routes() -> Vec<Route> {
-    vec![
-        Route {
-            id: "metadata",
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/metadata/endpoints",
-            operation: None,
-        },
-        Route {
-            id: "subscriptions",
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions",
-            operation: Some("Subscriptions_List"),
-        },
-        Route {
-            id: "subscription",
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}",
-            operation: Some("Subscriptions_Get"),
-        },
-        Route {
-            id: "tenants",
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/tenants",
-            operation: Some("Tenants_List"),
-        },
-    ]
+routes! {
+    /// A read of the cloud metadata, of the subscriptions, of a subscription's regions or of the
+    /// tenants, with the operation that each route answers.
+    #[derive(Clone, Copy, Debug)]
+    enum ReadRoute<'a> on ResourceManager {
+        #[route(GET, "/metadata/endpoints")]
+        Metadata = "metadata",
+        #[route(GET, "/subscriptions", operation = "Subscriptions_List")]
+        Subscriptions = "subscriptions",
+        #[route(GET, "/subscriptions/{subscriptionId}", operation = "Subscriptions_Get")]
+        Subscription { subscriptionId } = "subscription",
+        #[route(GET, "/subscriptions/{subscriptionId}/locations", operation = "Subscriptions_ListLocations")]
+        Locations { subscriptionId } = "locations",
+        #[route(GET, "/tenants", operation = "Tenants_List")]
+        Tenants = "tenants",
+    }
 }
 
 #[cfg(test)]
@@ -609,7 +656,7 @@ mod tests {
     /// specification, and the metadata route, which no specification defines, names none.
     #[test]
     fn each_route_names_the_operation_it_answers() {
-        let named: Vec<(&str, Option<&str>)> = super::routes()
+        let named: Vec<(&str, Option<&str>)> = super::ReadRoute::routes()
             .iter()
             .map(|route| (route.path, route.operation))
             .collect();
@@ -619,6 +666,10 @@ mod tests {
                 ("/metadata/endpoints", None),
                 ("/subscriptions", Some("Subscriptions_List")),
                 ("/subscriptions/{subscriptionId}", Some("Subscriptions_Get")),
+                (
+                    "/subscriptions/{subscriptionId}/locations",
+                    Some("Subscriptions_ListLocations")
+                ),
                 ("/tenants", Some("Tenants_List")),
             ]
         );

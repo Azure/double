@@ -192,6 +192,34 @@ fn app_id_filter_finds_the_principal() {
     assert_eq!(ids(&all), [GRAPH_SP, CLIENT_SP, UNASSIGNED_SP, KEYED_SP]);
 }
 
+/// Following `@odata.nextLink` from the first page lists every service principal once, in order,
+/// for each page size. Each page holds the page size or the rest, and a page that ends the list
+/// exactly has no link, so no request returns an empty page.
+#[test]
+fn following_service_principal_links_lists_each_once_for_each_page_size() {
+    let server = Server::start();
+    let token = server.reader();
+    let all = [GRAPH_SP, CLIENT_SP, UNASSIGNED_SP, KEYED_SP];
+    for top in 1..=all.len() + 1 {
+        let mut listed: Vec<String> = Vec::new();
+        let mut pages = 0;
+        let mut path = Some(format!("/v1.0/servicePrincipals?$top={top}"));
+        while let Some(next) = path {
+            let page = server.ok(&next, &token);
+            let found = ids(&page);
+            assert_eq!(found.len(), top.min(all.len() - listed.len()), "{next}");
+            listed.extend(found.into_iter().map(str::to_owned));
+            pages += 1;
+            path = page["@odata.nextLink"].as_str().map(|link| {
+                let at = link.find("/v1.0/").expect("a Microsoft Graph path");
+                link[at..].to_owned()
+            });
+        }
+        assert_eq!(listed, all, "$top={top}");
+        assert_eq!(pages, all.len().div_ceil(top), "$top={top}");
+    }
+}
+
 #[test]
 fn service_principal_count_requires_eventual_consistency() {
     let server = Server::start();

@@ -19,7 +19,7 @@
 //!   with an agent that follows the discovery prompt: it runs the `prompts --provided-operations`
 //!   command the prompt gives, if any, and records each operation it lists as a dependency of
 //!   discovery's output, taking its method, path, and source from the scope.
-//! - Given `copilot <script>` as its last arguments by `copilot-dispatch --copilot <this binary>`,
+//! - Given `copilot <script>` as its last arguments by `agent-dispatch copilot --program <this binary>`,
 //!   it is Copilot: it reads the work order beside its `--usage-output-file`, appends the order to
 //!   `<script>.log`, and replies with the step's next entry in the script as the dispatch
 //!   stand-in picks one. A string entry is the whole reply; any other entry is the JSON result
@@ -315,7 +315,7 @@ pub(crate) fn dispatch(script: &str, order: &str, follows_list: bool) -> ExitCod
     ExitCode::SUCCESS
 }
 
-/// Copilot's part, under `copilot-dispatch`: replies to the work order with the script's entry.
+/// Copilot's part, under `agent-dispatch`: replies to the work order with the script's entry.
 pub(crate) fn copilot(args: &[String], script: &str) -> ExitCode {
     let usage = flag(args, "--usage-output-file");
     let order = Path::new(usage).with_file_name("order.json");

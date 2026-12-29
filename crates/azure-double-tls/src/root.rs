@@ -561,17 +561,20 @@ mod tests {
 
     use azure_double_cloud::KEY_VAULT_WILDCARD;
     use rcgen::{BasicConstraints, Certificate, CertificateParams, IsCa, Issuer, SerialNumber};
+    use ring::signature::{ECDSA_P384_SHA384_ASN1_SIGNING, EcdsaKeyPair};
     use rustls::{CertificateError, Error as TlsError};
 
     use super::{
-        BACKDATE, InstallationRoot, ROOT_FILE_NAME, ROOT_LIFETIME, RootError, is_serial_number,
-        issuer_params, pem_config, root_params,
+        BACKDATE, InstallationRoot, ROOT_FILE_NAME, ROOT_LIFETIME, RootError, certificate_parts,
+        is_serial_number, issuer_params, pem_config, root_params,
     };
+    use crate::der;
     use crate::key::EcdsaKey;
     #[cfg(any(unix, windows))]
     use crate::storage::StateDirectory;
     use crate::test_support::{
-        ScratchDirectory, now, pem_text, verify_server_certificate, with_serial_number,
+        ScratchDirectory, now, pem_text, signed_certificate, verify_server_certificate,
+        with_serial_number,
     };
     use crate::{RootCertificate, RootCertificateError};
 
@@ -743,6 +746,106 @@ mod tests {
             }
         }
         assert!(accepted.is_empty(), "{accepted:#?}");
+    }
+
+    /// A root file needs a P-256 key and a certificate, and the error says which one is missing or
+    /// has another kind.
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test makes its key from the operating system's random source"
+    )]
+    fn a_root_file_without_a_usable_key_and_certificate_says_what_it_lacks() {
+        let key = EcdsaKey::generate().unwrap();
+        let certificate = pem_text("CERTIFICATE", &public_root(&key, now()));
+        let p384 = EcdsaKeyPair::generate_pkcs8(
+            &ECDSA_P384_SHA384_ASN1_SIGNING,
+            &ring::rand::SystemRandom::new(),
+        )
+        .unwrap();
+        for (contents, expected) in [
+            (certificate.clone(), "no PKCS #8 private key: "),
+            (pem_text("PRIVATE KEY", key.pkcs8()), "no certificate: "),
+            (
+                pem_text("PRIVATE KEY", p384.as_ref()) + &certificate,
+                "the key is not ECDSA P-256: ",
+            ),
+        ] {
+            let reason = malformed_reason(contents.as_bytes());
+            assert!(reason.starts_with(expected), "{expected}: {reason}");
+        }
+    }
+
+    /// A stored certificate has three parts: its fields, the algorithm of its signature, and the
+    /// signature. Each certificate here has one thing wrong with them. The key signs changed
+    /// fields again, so that only their number is wrong.
+    #[test]
+    fn a_stored_certificate_whose_parts_differ_from_a_root_is_refused() {
+        let key = EcdsaKey::generate().unwrap();
+        let root = public_root(&key, now());
+        let (tbs, algorithm, signature) = certificate_parts(&root).unwrap();
+        let certificate = |parts: &[&[u8]]| der::encode(der::SEQUENCE, &parts.concat());
+        let without_extensions = {
+            let fields = der::sequence(tbs.encoded).unwrap();
+            let kept: Vec<_> = fields[..7].iter().map(|field| field.encoded).collect();
+            kept.concat()
+        };
+        // An `issuerUniqueID`, at the end so that the first eight fields still match the root's.
+        let with_unique_id = [tbs.contents, &der::encode(0x81, &[0, 1])].concat();
+        // `ecdsa-with-SHA384`, 1.2.840.10045.4.3.3.
+        let sha384 = der::encode(
+            der::SEQUENCE,
+            &der::encode(0x06, &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x03]),
+        );
+        let mut unused_bits = signature.contents.to_vec();
+        unused_bits[0] = 1;
+        for (contents, expected) in [
+            (
+                signed_certificate(&without_extensions, algorithm.encoded, &key),
+                "the certificate has 7 fields; the installation root has 8",
+            ),
+            (
+                signed_certificate(&with_unique_id, algorithm.encoded, &key),
+                "the certificate has 9 fields; the installation root has 8",
+            ),
+            (
+                certificate(&[tbs.encoded, &sha384, signature.encoded]),
+                "its signature algorithm differs from the installation root's",
+            ),
+            (
+                certificate(&[tbs.encoded, algorithm.encoded]),
+                "the certificate is not DER",
+            ),
+            (
+                certificate(&[
+                    tbs.encoded,
+                    algorithm.encoded,
+                    &der::encode(der::BIT_STRING, &unused_bits),
+                ]),
+                "its signature is not a whole number of bytes",
+            ),
+            (
+                certificate(&[
+                    tbs.encoded,
+                    algorithm.encoded,
+                    &der::encode(der::BIT_STRING, &[]),
+                ]),
+                "its signature is not a whole number of bytes",
+            ),
+        ] {
+            let contents =
+                pem_text("PRIVATE KEY", key.pkcs8()) + &pem_text("CERTIFICATE", &contents);
+            assert_eq!(malformed_reason(contents.as_bytes()), expected);
+        }
+    }
+
+    /// Why a root file with `contents` is malformed.
+    #[track_caller]
+    fn malformed_reason(contents: &[u8]) -> String {
+        match InstallationRoot::from_file_contents(Path::new(ROOT_FILE_NAME), contents) {
+            Err(RootError::Malformed { reason, .. }) => reason,
+            other => panic!("{other:?}"),
+        }
     }
 
     /// The validity of a stored root can be anything, and its serial number any one RFC 5280

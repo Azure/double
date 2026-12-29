@@ -434,7 +434,7 @@ provision_packages() {
         if has_cache; then
             restore_deny
             if [[ $portal == true ]]; then
-                portal_packages
+                npm_packages portal
             fi
         fi
     else

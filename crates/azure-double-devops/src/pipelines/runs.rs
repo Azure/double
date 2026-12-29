@@ -6,8 +6,7 @@ use std::time::SystemTime;
 
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
-    Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Record, Reply, Response,
-    Route,
+    Call, Field, Kind, Manage, ManagementError, Operation, Output, Record, Reply, Response,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
@@ -27,34 +26,6 @@ pub(super) const LOCATION: (&str, &str, &str, u32) = (
     "{project}/_apis/pipelines/{pipelineId}/{resource}/{runId}",
     1,
 );
-
-pub(super) fn routes() -> impl Iterator<Item = Route> {
-    [
-        (
-            "devops.pipelines.runs.create",
-            Method::POST,
-            "/{organization}/{projectId}/_apis/pipelines/{pipelineId}/runs",
-        ),
-        (
-            "devops.pipelines.runs.list",
-            Method::GET,
-            "/{organization}/{projectId}/_apis/pipelines/{pipelineId}/runs",
-        ),
-        (
-            "devops.pipelines.runs.get",
-            Method::GET,
-            "/{organization}/{projectId}/_apis/pipelines/{pipelineId}/runs/{runId}",
-        ),
-    ]
-    .into_iter()
-    .map(|(id, method, path)| Route {
-        id,
-        method,
-        path,
-        operation: None,
-        host: Host::DevOps,
-    })
-}
 
 #[derive(Clone, Debug)]
 pub(super) struct Run {
@@ -185,11 +156,20 @@ fn repository(resources: Option<ResourcesInput>) -> Result<Option<Value>, Respon
 }
 
 impl Pipelines {
-    /// Answers Runs - List and Runs - Get.
-    pub(super) fn read_runs(&self, call: &Call<'_>, organization: &str) -> Response {
-        let run_id = number(call, "runId");
-        self.with_pipeline(call, organization, |org, id, pipeline, urls| {
-            if call.route == "devops.pipelines.runs.list" {
+    /// Answers Runs - List.
+    pub(super) fn list_runs(
+        &self,
+        call: &Call<'_>,
+        organization: &str,
+        project: &str,
+        pipeline: &str,
+    ) -> Response {
+        self.with_pipeline(
+            call,
+            organization,
+            project,
+            pipeline,
+            |org, id, pipeline, urls| {
                 let values: Vec<_> = org
                     .runs
                     .iter()
@@ -197,22 +177,46 @@ impl Pipelines {
                     .filter(|(_, run)| run.pipeline == id)
                     .map(|(run_id, run)| urls.run_json(*run_id, run, pipeline))
                     .collect();
-                return json_response(
+                json_response(
                     StatusCode::OK,
                     &json!({ "count": values.len(), "value": values }),
-                );
-            }
-            run_id
-                .and_then(|run_id| org.runs.get(&run_id).map(|run| (run_id, run)))
-                .filter(|(_, run)| run.pipeline == id)
-                .map_or_else(run_missing, |(run_id, run)| {
-                    json_response(StatusCode::OK, &urls.run_json(run_id, run, pipeline))
-                })
-        })
+                )
+            },
+        )
     }
 
-    pub(super) fn run_pipeline(&self, call: &Call<'_>, organization: &str) -> Response {
-        let project = call.param("projectId").expect("the route captures it");
+    /// Answers Runs - Get.
+    pub(super) fn get_run(
+        &self,
+        call: &Call<'_>,
+        organization: &str,
+        project: &str,
+        pipeline: &str,
+        run: &str,
+    ) -> Response {
+        self.with_pipeline(
+            call,
+            organization,
+            project,
+            pipeline,
+            |org, id, pipeline, urls| {
+                number(run)
+                    .and_then(|run_id| org.runs.get(&run_id).map(|run| (run_id, run)))
+                    .filter(|(_, run)| run.pipeline == id)
+                    .map_or_else(run_missing, |(run_id, run)| {
+                        json_response(StatusCode::OK, &urls.run_json(run_id, run, pipeline))
+                    })
+            },
+        )
+    }
+
+    pub(super) fn run_pipeline(
+        &self,
+        call: &Call<'_>,
+        organization: &str,
+        project: &str,
+        pipeline: &str,
+    ) -> Response {
         let urls = Urls::new(&organization_url(call), project);
         let request: RunInput = match input(call) {
             Ok(request) => request,
@@ -233,7 +237,7 @@ impl Pipelines {
         let Some((created, day)) = queued_at(|| self.clock.now()) else {
             return clock_invalid();
         };
-        let Some(pipeline_id) = number(call, "pipelineId") else {
+        let Some(pipeline_id) = number(pipeline) else {
             return pipeline_missing();
         };
         let template_parameters = request

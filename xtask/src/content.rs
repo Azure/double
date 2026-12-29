@@ -8,9 +8,10 @@
 //! directory, and neither uses the network. The full check also fails on a
 //! generated page that differs from what its sources give.
 
+mod cell_length;
 mod cloud_names;
 mod final_newline;
-mod layout;
+pub(crate) mod layout;
 mod links;
 mod owners;
 mod pins;
@@ -29,7 +30,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::succeeded;
+use crate::{operations, succeeded};
 
 const USAGE: &str = "Usage: cargo xtask lint-content [--staged]";
 
@@ -137,6 +138,7 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
     // check doesn't see whole.
     if scope == Scope::Tree {
         findings.extend(layout(root, scope, &paths)?);
+        findings.extend(generated_pages(root, scope, &paths)?);
         // The registry gives each test file its owner. A repository without one has none to check.
         if paths.iter().any(|path| path == owners::REGISTRY)
             && let Some(registry) = read(root, scope, owners::REGISTRY)?
@@ -162,9 +164,9 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         // rules don't read.
         findings.extend(scripts::check(path, None));
         let newline = final_newline::required(&sections, path) && !exempt.contains(path);
-        let documentation = wording::applies(path);
+        let documentation = wording::applies(path) || operations::applies(path);
         let shebang = scripts::needs_contents(path);
-        let linked = scope == Scope::Tree && links::applies(path);
+        let linked = scope == Scope::Tree && (links::applies(path) || operations::applies(path));
         let pinned = pins::applies(path);
         // The cloud name rule finds a test module's file from the file that
         // declares it, which the staged check may not see.
@@ -201,6 +203,7 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         }
         if tabled {
             findings.extend(tables::check(path, &text));
+            findings.extend(cell_length::check(path, &text));
         }
         if product {
             sources.insert(path.clone(), text.to_string());
@@ -214,7 +217,70 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         findings.extend(versions.stale());
     }
     findings.extend(links::check(&paths, &pages));
-    findings.extend(cloud_names::check(&sources));
+    // The cloud name rule tells each crate's target roots from its manifest, and follows the
+    // module declarations of the Rust files outside `src` that production builds compile.
+    let mut manifests = BTreeMap::new();
+    let mut outside = BTreeMap::new();
+    if scope == Scope::Tree {
+        for path in &paths {
+            let map = if cloud_names::is_manifest(path) {
+                &mut manifests
+            } else if cloud_names::is_outside_source(path) {
+                &mut outside
+            } else {
+                continue;
+            };
+            if let Some(bytes) = read(root, scope, path)? {
+                map.insert(path.clone(), String::from_utf8_lossy(&bytes).into_owned());
+            }
+        }
+    }
+    findings.extend(cloud_names::check(&sources, &manifests, &outside));
+    Ok(findings)
+}
+
+/// A finding for each page whose tables differ from what its YAML file gives, and for each page or
+/// YAML file that stops the tables from being written.
+fn generated_pages(
+    root: &Path,
+    scope: Scope,
+    paths: &[String],
+) -> Result<Vec<Finding>, Box<dyn Error>> {
+    let mut findings = Vec::new();
+    for source in paths.iter().filter(|path| operations::applies(path)) {
+        let Some(text) = read(root, scope, source)? else {
+            continue;
+        };
+        let target = operations::page_of(source);
+        let current =
+            read(root, scope, &target)?.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        if let Some(finding) =
+            operations::check(source, &String::from_utf8_lossy(&text), current.as_deref())
+        {
+            findings.push(Finding::error(
+                &finding.path,
+                finding.line.unwrap_or(1),
+                finding.message,
+            ));
+        }
+    }
+    for page in paths.iter().filter(|path| operations::is_page(path)) {
+        let source = operations::source_of(page);
+        // A file such as `reference.md` has a YAML file that holds another page's tables.
+        if operations::page_of(&source) == *page && read(root, scope, &source)?.is_some() {
+            continue;
+        }
+        let Some(text) = read(root, scope, page)? else {
+            continue;
+        };
+        if let Some(finding) = operations::orphaned(page, &String::from_utf8_lossy(&text)) {
+            findings.push(Finding::error(
+                &finding.path,
+                finding.line.unwrap_or(1),
+                finding.message,
+            ));
+        }
+    }
     Ok(findings)
 }
 

@@ -78,7 +78,7 @@ static partial class Tests
     return System.Text.Json.JsonSerializer.Serialize(new { active, deleted });
   }
 
-  static async Task Reset(SecretClient observer)
+  static Task Reset(SecretClient observer) => Unreported(async () =>
   {
     var active = new List<string>();
     await foreach (var item in observer.GetPropertiesOfSecretsAsync()) active.Add(item.Name);
@@ -88,7 +88,8 @@ static partial class Tests
     await foreach (var item in observer.GetDeletedSecretsAsync()) deleted.Add(item.Name);
     foreach (var name in deleted)
       Check((await observer.PurgeDeletedSecretAsync(name)).Status == 204, "The fixture purges its deleted names.");
-  }
+    foreach (var name in deleted) await WaitForPurge(observer, name);
+  });
 
   static async Task test_access_policy_secret_permissions(
       SecretClient client, Product server, HttpClient http, Authority issuer)

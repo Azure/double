@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A contribution review of a pull request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["head", "base", "result", "report"],
+  "properties": {
+    "head": { "description": "The head the review read: the input's head.", "$ref": "common.schema.json#/$defs/sha" },
+    "base": { "description": "The base the review compared with: the input's base.", "$ref": "common.schema.json#/$defs/sha" },
+    "result": {
+      "description": "The result the report's heading gives.",
+      "enum": ["changes needed", "ready for maintainer review", "no problems found"]
+    },
+    "report": {
+      "description": "The report in the contribution review skill's format, from its `### Contribution review:` heading to its end.",
+      "$ref": "common.schema.json#/$defs/text"
+    }
+  }
+}

@@ -1,13 +1,14 @@
-//! Resource Manager's `Subscriptions_List` and `Subscriptions_Get`, through a running instance:
-//! subscriptions come from the tenant store, a token from the instance's own sign-in authority
-//! lists and reads its tenant's, and a request without a valid token is refused before any
-//! subscription is read.
+//! Resource Manager's `Subscriptions_List`, `Subscriptions_Get` and `Subscriptions_ListLocations`,
+//! through a running instance: subscriptions come from the tenant store, a token from the
+//! instance's own sign-in authority lists and reads its tenant's, and a request without a valid
+//! token is refused before any subscription is read.
 //!
-//! The operations are `Subscriptions_List` and `Subscriptions_Get` from `Microsoft.Resources`
-//! api-version 2022-12-01, readme tag `package-subscriptions-2022-12`, where `SubscriptionListResult`
+//! The operations come from `Microsoft.Resources` api-version 2022-12-01, the only version that
+//! `Subscriptions_ListLocations` answers. `Subscriptions_List` and `Subscriptions_Get` have the
+//! readme tag `package-subscriptions-2022-12`, where `SubscriptionListResult`
 //! requires `value` and leaves `nextLink` optional, in
 //! [azure-rest-api-specs@fa06e2af](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json).
-//! They also answer api-versions
+//! The list and the read also answer api-versions
 //! [2021-01-01](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2021-01-01/subscriptions.json),
 //! whose `Subscription` has the same properties, and
 //! [2016-06-01](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2016-06-01/subscriptions.json),
@@ -733,4 +734,179 @@ fn an_expired_token_is_refused_with_both_times() {
             "message": format!("The access token expiry UTC time '{}' is earlier than current UTC time '{}'.",
                 invariant(exp), invariant(now))}})
     );
+}
+
+/// `Subscriptions_ListLocations` returns the public regions in one page, with paths under the
+/// stored subscription, the paired region, and a zone mapping only for a region with zones.
+// covers: arm Subscriptions_ListLocations
+#[test]
+fn a_token_lists_the_locations_of_a_subscription() {
+    let server = Server::start();
+    let token = server.token();
+
+    let listed = server.get(
+        &format!(
+            "/subscriptions/{}/locations?{VERSION}",
+            FIRST.to_uppercase()
+        ),
+        Some(&token),
+    );
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    let listed = listed.json();
+    assert_eq!(
+        listed.as_object().map(serde_json::Map::len),
+        Some(1),
+        "only `value`"
+    );
+    assert_eq!(
+        *location(&listed, "eastus"),
+        json!({
+            "id": format!("/subscriptions/{FIRST}/locations/eastus"),
+            "name": "eastus",
+            "type": "Region",
+            "displayName": "East US",
+            "regionalDisplayName": "(US) East US",
+            "metadata": {
+                "geography": "United States",
+                "geographyGroup": "US",
+                "latitude": "37.3719",
+                "longitude": "-79.8164",
+                "physicalLocation": "Virginia",
+                "regionCategory": "Recommended",
+                "regionType": "Physical",
+                "pairedRegion": [{"name": "westus",
+                    "id": format!("/subscriptions/{FIRST}/locations/westus")}]
+            },
+            "availabilityZoneMappings": [
+                {"logicalZone": "1", "physicalZone": "eastus-az2"},
+                {"logicalZone": "2", "physicalZone": "eastus-az3"},
+                {"logicalZone": "3", "physicalZone": "eastus-az1"}
+            ]
+        })
+    );
+    let west = location(&listed, "westus");
+    assert_eq!(west.get("availabilityZoneMappings"), None, "{west}");
+
+    let second = server.get(
+        &format!("/subscriptions/{SECOND}/locations?{VERSION}"),
+        Some(&token),
+    );
+    assert_eq!(
+        location(&second.json(), "eastus")["availabilityZoneMappings"],
+        json!([
+            {"logicalZone": "1", "physicalZone": "eastus-az3"},
+            {"logicalZone": "2", "physicalZone": "eastus-az1"},
+            {"logicalZone": "3", "physicalZone": "eastus-az2"}
+        ]),
+        "another subscription can number the zones in another order"
+    );
+
+    let names: Vec<&str> = listed["value"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|region| region["name"].as_str())
+        .collect();
+    assert!(names.contains(&"southeastasia3"), "{names:?}");
+    assert!(!names.contains(&"saudiarabiaeast"), "{names:?}");
+    for unpaired in ["swedencentral", "taiwannorth"] {
+        assert_eq!(
+            location(&listed, unpaired)["metadata"]["pairedRegion"],
+            json!([]),
+            "{unpaired}"
+        );
+    }
+
+    for flag in ["true", "false"] {
+        let extended = server.get(
+            &format!("/subscriptions/{FIRST}/locations?{VERSION}&includeExtendedLocations={flag}"),
+            Some(&token),
+        );
+        assert_eq!(extended.status, 200, "{flag}: {}", extended.body);
+        assert_eq!(extended.json(), listed, "{flag}");
+    }
+}
+
+/// The entry named `name` in a location list.
+fn location<'a>(listed: &'a Value, name: &str) -> &'a Value {
+    listed["value"]
+        .as_array()
+        .expect("a value array")
+        .iter()
+        .find(|location| location["name"] == name)
+        .expect("a listed region")
+}
+
+/// A location list is refused with the status, challenge and body of a read of the same
+/// subscription.
+#[test]
+fn a_location_list_is_refused_like_a_read() {
+    let server = Server::start();
+    let token = server.token();
+    let compare = |id: &str, query: &str, token: Option<&str>, status: u16, code: &str| {
+        let read = server.get(&format!("/subscriptions/{id}{query}"), token);
+        let listed = server.get(&format!("/subscriptions/{id}/locations{query}"), token);
+        assert_eq!(listed.status, status, "{code}: {}", listed.body);
+        assert_eq!(listed.json()["error"]["code"], code, "{}", listed.body);
+        assert_eq!(listed.status, read.status, "{code}");
+        assert_eq!(listed.json(), read.json(), "{code}");
+        for header in ["x-ms-failure-cause", "www-authenticate"] {
+            assert_eq!(listed.header(header), read.header(header), "{code}");
+        }
+    };
+
+    let query = format!("?{VERSION}");
+    let valid = Some(token.as_str());
+    compare(UNKNOWN, &query, valid, 404, "SubscriptionNotFound");
+    compare(
+        FOREIGN,
+        &query,
+        valid,
+        401,
+        "InvalidAuthenticationTokenTenant",
+    );
+    compare(FIRST, &query, None, 401, "AuthenticationFailed");
+    compare(
+        FIRST,
+        &query,
+        Some("not-a-token"),
+        401,
+        "InvalidAuthenticationToken",
+    );
+    compare(FIRST, "", valid, 400, "MissingApiVersionParameter");
+
+    let payload = token.split('.').nth(1).expect("a JWS payload");
+    let claims: Value = serde_json::from_slice(&decode(payload)).expect("claims");
+    let exp = claims["exp"].as_i64().expect("an exp claim");
+    server.set_time(&instant(exp + 3600));
+    compare(FIRST, &query, valid, 401, "ExpiredAuthenticationToken");
+}
+
+/// The location list answers only 2022-12-01, so a refusal lists that version alone, even for a
+/// version that a subscription read accepts, and for the supported version sent twice.
+#[test]
+fn a_location_list_answers_one_api_version() {
+    let server = Server::start();
+    let token = server.token();
+
+    for (query, version) in [
+        ("api-version=2099-01-01", "2099-01-01"),
+        ("api-version=2021-01-01", "2021-01-01"),
+        (
+            "api-version=2022-12-01&api-version=2022-12-01",
+            "2022-12-01,2022-12-01",
+        ),
+    ] {
+        let refused = server.get(
+            &format!("/subscriptions/{FIRST}/locations?{query}"),
+            Some(&token),
+        );
+        assert_eq!(refused.status, 400, "{version}: {}", refused.body);
+        assert_eq!(refused.header("x-ms-failure-cause"), Some("gateway"));
+        assert_eq!(
+            refused.json(),
+            json!({"error": {"code": "InvalidApiVersionParameter",
+                "message": format!("The api-version '{version}' is invalid. The supported versions are '2022-12-01'.")}})
+        );
+    }
 }

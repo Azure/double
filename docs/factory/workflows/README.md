@@ -15,6 +15,7 @@ Each row pairs an event or request with the workflow it starts, where that workf
 | A maintainer requests a release candidate at a specific commit | [Prepare a release](release.md) | A release checkout and isolated test environments. Returns the checked package, coverage, and upgrade guidance. |
 | Release testing selects a supported source format, or a user requests an upgrade of a saved environment | [Upgrade saved state](state-upgrade.md) | A disposable copy in release testing; the user's machine for an explicitly requested upgrade. Returns verified state or an error. |
 | A weekly scheduled run, a maintainer's manual dispatch, or a contributor's request for a local audit | [Audit a revision](audit.md) | A GitHub Actions runner or a local checkout, with acceptance offline. Returns a report for the pinned revision. |
+| A maintainer picks an open pull request whose checks passed | [Review a pull request](pr-review.md) | A repository of a branch you trust, normally `main`, with the pull request's commits as a bundle, run by [`pr-review.yaml`](../../../factory/workflows/pr-review.yaml). Returns the contribution review's report without posting it. |
 
 ## From a request to a stack
 

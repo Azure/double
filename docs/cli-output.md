@@ -167,7 +167,7 @@ exit 2
 | `1` | `directory check` found the file unreadable or the tenant document invalid, `init` couldn't create the directory or the seed, a `certificate` command couldn't use the state directory or change the trust store, `start` or `portal start` couldn't bind a listener, `start` couldn't import a seed, or Azure Double refused a management request or didn't answer it, and the CLI reported it on standard error; or the CLI couldn't write its output and printed no message. |
 | `2` | Usage error. Standard error names the problem and where to find the syntax. |
 
-`client run azure-cli` forwards the Azure CLI command's numeric exit status. Its own setup failures use `1`, and argument errors use `2`.
+`client run azure-cli` forwards the Azure CLI command's numeric exit status. Its own setup failures use `1`, and argument errors use `2`. Setup failure messages show control characters escaped, and print quotes and backslashes as they are.
 
 Status `1` appears when standard output can't accept the text, as with a full device:
 

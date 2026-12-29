@@ -4,12 +4,13 @@
 //! The service registry pins each service's specification: a commit of Azure/azure-rest-api-specs,
 //! the API version Azure Double emulates, and the specification files. The operations snapshot
 //! holds each pinned file's operations, so the task runs offline; `--refresh` reads the snapshot
-//! again from the specs repository. A `Route` expression names its operation in its `operation` field,
-//! which the task reads from the Rust sources under each `src` folder in `crates`. A test marks
-//! each operation it sends over HTTP with a `// covers: <service> <OperationId>` comment, which the
-//! task reads from each `tests` folder in `crates`. The task writes each service page's operations
-//! table between its markers, and `--check` fails instead when a table is stale or a route, a
-//! marker, a page, or the snapshot disagrees.
+//! again from the specs repository. A `Route` expression names its operation in its `operation`
+//! field, and a `#[route]` in a `routes!` declaration in its `operation` argument. The task reads
+//! both from the Rust sources under each `src` folder in `crates`. A test marks each operation it
+//! sends over HTTP with a `// covers: <service> <OperationId>` comment, which the task reads from
+//! each `tests` folder in `crates`. The task writes each service page's operations table between
+//! its markers, and `--check` fails instead when a table is stale or a route, a marker, a page, or
+//! the snapshot disagrees.
 
 mod check;
 mod page;
@@ -185,8 +186,9 @@ fn orphans(root: &Path, pins: &[Pin]) -> Result<Vec<String>, String> {
 /// `tests` folder.
 type Scan = (Vec<NamedRoute>, Vec<Marker>, Vec<String>);
 
-/// The route expressions in each Rust source under a `src` folder and the markers in each one under
-/// a `tests` folder, in path order, with a finding for each marker in any other Rust source.
+/// The routes that name an operation in each Rust source under a `src` folder and the markers in
+/// each one under a `tests` folder, in path order, with a finding for each marker in any other Rust
+/// source.
 fn scan(root: &Path) -> Result<Scan, Box<dyn Error>> {
     let mut routes = Vec::new();
     let mut markers = Vec::new();

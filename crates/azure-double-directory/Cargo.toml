@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-directory"
 version = "0.1.0"
-description = "The Microsoft Entra directory that Azure Double's identity providers share"
+description = "The Microsoft Entra tenant store that providers share."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

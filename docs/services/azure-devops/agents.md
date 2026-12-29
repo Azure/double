@@ -134,7 +134,7 @@ AZURE_PIPELINES_AGENT_DIR=/path/to/agent CMDLINE_TASK_PACKAGE=/path/to/cmdline-t
 
 ## Tokens and Refusals
 
-The only personal access token accepted is the fictional `azure-double-local`. The agent's access token and a job's token last one hour on the [service clock](../../management.md#service-time). The listener's token acts only on its own agent's sessions, messages and job requests, and a job's token only on its own plan. Once a job completes, its timeline, feed, logs and result don't change, and a further report returns `409`. [Operation coverage](operations.md#self-hosted-agents-and-jobs) lists each route.
+The only personal access token accepted is the fictional `azure-double-local`. The agent's access token and a job's token last one hour on the [service clock](../../management.md#service-time). The listener's token acts only on its own agent's sessions, messages and job requests, and a job's token only on its own plan. Opening a session or renewing a job request with a body that isn't a JSON object returns `400`. Once a job completes, its timeline, feed, logs and result don't change, and a further report returns `409`. [Operation coverage](operations.md#self-hosted-agents-and-jobs) lists each route.
 
 ## Not Emulated
 

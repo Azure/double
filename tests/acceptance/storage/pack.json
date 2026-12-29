@@ -1,0 +1,277 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "create-and-list",
+        "kind": "positive",
+        "initial_state": "Neither queue exists in the isolated local target. The SDK packages are staged before runtime.",
+        "action": "Run the Azure.Storage.Queues driver offline, with network egress denied, against the build that adds Queue Storage into Azure Double's Azure Storage service. Give the SDK a storage connection string with the local endpoint as an explicit path-style queue endpoint and an account name and key. As setup, the driver gets a token from the local authority and creates the account through Resource Manager in the seeded synthetic subscription with plain HTTP requests, then uses its key1. No real Azure subscription or storage account is used; every account, key, and message is fictional or synthetic. Use CreateIfNotExists to create a queue named work-ready, repeat with identical metadata, create other-ready, and list queues by prefix work- with GetQueues. Fully enumerate the SDK result.",
+        "expected_result": "The first CreateIfNotExists returns 201; repeating it returns null to the client. The prefix listing returns only work-ready. The run completes with network egress denied; all Queue requests reach the selected path-style loopback endpoint, with no external service needed.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Compare first-create status, repeated-create null, and exact matching queue names, independent of order. Require the sandbox to deny egress and inspect destination and route metadata only; never retain authentication material. Ignore generated request IDs, response dates, and allocated ports.",
+        "api_version": "2026-10-06",
+        "conditions": "Unmodified Azure.Storage.Queues and Azure.Storage.Common 12.29.1; isolated IPv4 loopback; Shared Key; no real credentials. Leave SDK request version and authentication unchanged.",
+        "client": {
+          "name": "Azure.Storage.Queues",
+          "version": "12.28.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "receive-visibility",
+        "kind": "state-transition",
+        "initial_state": "A new empty queue on an isolated local target. No other consumers. TTL exceeds the scenario duration.",
+        "action": "Send a message with text work-ready. Receive it using ReceiveMessages with maxMessages 1 and a visibility timeout of 30 seconds. Try another receive before the returned next-visible time. Then try again after the timeout and before expiration.",
+        "expected_result": "Send returns 201 and a receipt identifying the message. The first receive returns 200 with the sent text and dequeue count 1. Another receive doesn't return it until the timeout ends: the early receive returns 200 with an empty list. The late receive returns the same message ID and text with dequeue count 2 and a new pop receipt.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Compare status, text, count and in-run message ID equality. Require nonempty receipts and compare them only for inequality between receives. Use parsed next-visible timestamps to distinguish before and after, without comparing absolute times or demanding behavior at the exact boundary. Ignore generated request IDs and response dates.",
+        "api_version": "2026-10-06",
+        "conditions": "Path-style IPv4 loopback; Shared Key with fictional fixtures; no egress. Hold the double's service clock fixed through the early read, then advance it to one second past next-visible. Do not change the host clock.",
+        "client": {
+          "name": "Azure.Storage.Queues",
+          "version": "12.28.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "peek-and-batch",
+        "kind": "state-transition",
+        "initial_state": "A new empty queue, with no competing producers or consumers.",
+        "action": "Send 32 immediately visible messages with distinct fictional payloads work-01 through work-32. Peek messages twice with maxMessages 32, then receive up to 32 messages in one call by passing maxMessages 32 and a 30-second visibility timeout.",
+        "expected_result": "Both peeks return all 32 messages without changing their visibility or dequeue count. Both show count 0 per message. The one receive returns the same 32 messages with count 1 per message.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Compare exact cardinality, the sets of message IDs and payloads against the sent items, and per-message dequeue counts. IDs are opaque and only compared within the run; don't compare receipts, timestamps, request IDs, or order.",
+        "api_version": "2026-10-06",
+        "conditions": "Path-style IPv4 loopback; Shared Key with fictional fixtures; no egress. No time advance or message expiration during the batch.",
+        "client": {
+          "name": "Azure.Storage.Queues",
+          "version": "12.28.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "update-and-delete",
+        "kind": "state-transition",
+        "initial_state": "A new queue contains one received message with text work-ready, a current pop receipt, and at least one hour left before expiration.",
+        "action": "Update a received message using its current pop receipt: change text to work-done and set visibility timeout to 30 seconds. Peek before and after the updated next-visible time. Then delete it using the pop receipt returned by UpdateMessage, and peek again.",
+        "expected_result": "Update returns 204 with a new pop receipt and a future next-visible time. The early peek is empty and the late peek returns the same message ID with the new text. Delete with the updated receipt returns 204 and the final peek is empty.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Match SDK status, text, message ID within the run, and the empty/nonempty results. Treat the receipts as opaque and require a nonempty replacement different from the first. Check next-visible relative to service time; ignore absolute dates and request IDs.",
+        "api_version": "2026-10-06",
+        "conditions": "Path-style IPv4 loopback; Shared Key with fictional fixtures; no egress or competing consumer. Hold the double's service clock for the early peek, then advance one second past the returned next-visible time. Do not change the host clock.",
+        "client": {
+          "name": "Azure.Storage.Queues",
+          "version": "12.28.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "stale-after-update",
+        "kind": "negative",
+        "initial_state": "A new queue contains one received message. An update rotates its pop receipt.",
+        "action": "Delete the same message using the pre-update receipt. If rejected as expected, verify deletion with the new receipt.",
+        "expected_result": "The delete with the replaced receipt returns 404 MessageNotFound. Delete with the new receipt returns 204.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Require exact status and error code. A run against a real Azure storage account answered 404 MessageNotFound for this case, as https://learn.microsoft.com/en-us/rest/api/storageservices/delete-message2 says. Microsoft's Queue Storage error codes also list 400 PopReceiptMismatch, which Azurite 3.38.0 answers (https://github.com/Azure/Azurite/issues/2955). Treat receipts as opaque.",
+        "api_version": "2026-10-06",
+        "conditions": "Shared Key with fictional fixtures; loopback and no egress. No competing consumer. Use controlled service time.",
+        "client": {
+          "name": "Azure.Storage.Queues",
+          "version": "12.28.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "stale-after-receive",
+        "kind": "negative",
+        "initial_state": "One message was dequeued twice across a visibility timeout, producing two different pop receipts.",
+        "action": "Delete the same message with the first receipt. If rejected as expected, verify deletion with the new receipt.",
+        "expected_result": "The delete with the first receipt returns 404 MessageNotFound. Delete with the new receipt returns 204.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Require exact status and error code. A run against a real Azure storage account answered 404 MessageNotFound for this case, as https://learn.microsoft.com/en-us/rest/api/storageservices/delete-message2 says. Microsoft's Queue Storage error codes also list 400 PopReceiptMismatch, which Azurite 3.38.0 answers (https://github.com/Azure/Azurite/issues/2955). Treat receipts as opaque.",
+        "api_version": "2026-10-06",
+        "conditions": "Shared Key with fictional fixtures; loopback and no egress. No competing consumer. Use controlled service time.",
+        "client": {
+          "name": "Azure.Storage.Queues",
+          "version": "12.28.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "update-with-stale-receipt",
+        "kind": "negative",
+        "initial_state": "Two independent fixtures each contain one received message with remaining TTL of at least one hour.",
+        "action": "Update a received message with an earlier pop receipt that is stale after an update in the first fixture, and stale after another receive across a visibility timeout in the second. Try changing the text and extending the visibility timeout from 5 to 60 seconds. Peek just after the original timeout, then update with the current pop receipt.",
+        "expected_result": "Each update with a replaced receipt returns 404 MessageNotFound. The message keeps its text and visibility, and an update with the current receipt returns 204.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Require exact status and error code. A run against a real Azure storage account answered 404 MessageNotFound for this case, as https://learn.microsoft.com/en-us/rest/api/storageservices/delete-message2 says. Microsoft's Queue Storage error codes also list 400 PopReceiptMismatch, which Azurite 3.38.0 answers (https://github.com/Azure/Azurite/issues/2955). Treat receipts as opaque.",
+        "api_version": "2026-10-06",
+        "conditions": "Shared Key with fictional fixtures; loopback and no egress. No competing consumer. Use controlled service time.",
+        "client": {
+          "name": "Azure.Storage.Queues",
+          "version": "12.28.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "message-expiration",
+        "kind": "state-transition",
+        "initial_state": "A new empty queue with no competing consumer.",
+        "action": "Send a message with text short-lived, zero initial visibility delay and a time-to-live of 30 seconds. Peek before the returned expiration time, then peek and receive after that time.",
+        "expected_result": "The initial peek contains the sent message. It isn't returned after it expires: both the late peek and late receive succeed with empty lists.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Compare the early text and in-run ID; compare emptiness after expiry. Use the parsed expiration time relative to service time, with a margin beyond the boundary. Ignore absolute timestamps, receipt bytes, request IDs, and internal cleanup timing.",
+        "api_version": "2026-10-06",
+        "conditions": "Path-style IPv4 loopback; Shared Key with fictional fixtures; no egress. Hold the double's clock through the early peek, then advance to one second past expiration. Do not change the host clock.",
+        "client": {
+          "name": "Azure.Storage.Queues",
+          "version": "12.28.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "message-never-expires",
+        "kind": "state-transition",
+        "initial_state": "A new empty queue with no competing consumer.",
+        "action": "Send a message with text kept, zero initial visibility delay and a time-to-live of -1 seconds. Advance service time 30 days, past the default time-to-live of seven days, and peek.",
+        "expected_result": "The send returns 201 with an expiration time of 9999-12-31T23:59:59Z. The late peek returns 200 with the sent message and the same expiration time.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Require the exact status and expiration time; compare the text and in-run ID. Put Message (https://learn.microsoft.com/en-us/rest/api/storageservices/put-message#uri-parameters) documents -1 for a message that never expires, and a real Azure storage account answered @azure/storage-queue 12.32.0 with 201 and this expiration time. Ignore receipt bytes and request IDs.",
+        "api_version": "2026-10-06",
+        "conditions": "Path-style IPv4 loopback; Shared Key with fictional fixtures; no egress. Hold the double's clock, then advance it 30 days. Do not change the host clock.",
+        "client": {
+          "name": "Azure.Storage.Queues",
+          "version": "12.28.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "metadata-and-cleanup",
+        "kind": "state-transition",
+        "initial_state": "An idle queue contains one visible, unexpired message and metadata stage=ready.",
+        "action": "Use SetMetadata and GetProperties to set and read its metadata and read the approximate message count. Set the metadata to owner=worker only. Clear a queue using ClearMessages, read its properties again, and peek to check message removal. Use Delete to delete it, then read properties again.",
+        "expected_result": "SetMetadata returns 204; GetProperties returns 200 with owner=worker, no stage key, and an approximate message count of at least one while the one message exists. ClearMessages returns 204; peek is empty and the queue still returns 200 with its replacement metadata. Delete returns 204 and the final GetProperties fails with 404 QueueNotFound.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Compare the metadata map and statuses without depending on header order or casing. Require x-ms-approximate-messages-count to be present and parseable; compare the SDK's approximate count to the known live count as a lower bound before clear. Verify clear with empty peek, not an exact post-clear estimate. Ignore dates and generated request IDs.",
+        "api_version": "2026-10-06",
+        "conditions": "Path-style IPv4 loopback; Shared Key with fictional fixtures; no egress or competing client. No expiry during the case; do not recreate the deleted name.",
+        "client": {
+          "name": "Azure.Storage.Queues",
+          "version": "12.28.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "missing-queue",
+        "kind": "negative",
+        "initial_state": "The valid queue name work-missing is absent under the configured local account.",
+        "action": "Call GetProperties on the queue that doesn't exist, with the correct local Shared Key credential.",
+        "expected_result": "The SDK throws RequestFailedException with Status 404 and ErrorCode QueueNotFound.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Compare SDK exception status and error code exactly. Ignore diagnostic text, dates, and generated request IDs.",
+        "api_version": "2026-10-06",
+        "conditions": "Path-style IPv4 loopback; Shared Key with fictional fixtures; no egress or concurrent queue creation.",
+        "client": {
+          "name": "Azure.Storage.Queues",
+          "version": "12.28.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "invalid-name",
+        "kind": "negative",
+        "initial_state": "The local account is configured and has no queues.",
+        "action": "Test creating a queue with an invalid name by passing the two-character name ab to QueueClient and calling Create. Use the correct local Shared Key credential so the service evaluates the name.",
+        "expected_result": "The SDK throws RequestFailedException with Status 400.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Require a service response with HTTP 400, not a local argument exception. Do not prescribe an error subcode or human message. Ignore dates and generated request IDs.",
+        "api_version": "2026-10-06",
+        "conditions": "Path-style IPv4 loopback; Shared Key with fictional fixtures; no egress.",
+        "client": {
+          "name": "Azure.Storage.Queues",
+          "version": "12.28.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "wrong-key",
+        "kind": "negative",
+        "initial_state": "The isolated local account and its path-style queue endpoint are configured. The harness generates a distinct fictional key in memory.",
+        "action": "Enumerate GetQueues using the configured endpoint and account name, with the request signed with another account key: the distinct fictional key.",
+        "expected_result": "The SDK throws RequestFailedException with Status 403 and ErrorCode AuthenticationFailed, without returning a queue listing.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "license": "MIT",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1"
+        },
+        "comparison_rules": "Compare SDK status, error code and lack of a successful listing. Do not compare or retain signatures, keys, connection strings or signature diagnostics. Ignore dates and generated request IDs.",
+        "api_version": "2026-10-06",
+        "conditions": "Path-style IPv4 loopback; Shared Key using the normal released SDK policy; no egress. Target the actual local account and use valid request time so only the key differs.",
+        "client": {
+          "name": "Azure.Storage.Queues",
+          "version": "12.28.2"
+        }
+      }
+    }
+  ]
+}
