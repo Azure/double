@@ -180,6 +180,20 @@ fn each_checkout_tags_its_own_tools_image() {
     assert_ne!(tag, tools_tag(Path::new("two")));
 }
 
+const IDENTITY: Client = Client {
+    programs: &[
+        Program::Dotnet {
+            folder: "dotnet",
+            assembly: "ManagedIdentityAcceptance.dll",
+        },
+        Program::Python {
+            folder: "python",
+            script: "run_azure.py",
+        },
+    ],
+    fixture: Fixture::Machine,
+};
+
 #[test]
 fn arguments() {
     const QUEUE: Client = Client {
@@ -200,15 +214,32 @@ fn arguments() {
         programs: &[Program::Node("run.mjs")],
         fixture: Fixture::BlobAndQueue,
     };
+    const DIRECTORY: Client = Client {
+        programs: &[Program::Dotnet {
+            folder: ".",
+            assembly: "Graph.Acceptance.dll",
+        }],
+        fixture: Fixture::Directory,
+    };
     const VAULT: Client = Client {
         programs: &[
             Program::Dotnet {
                 folder: "dotnet",
                 assembly: "KeyVaultAcceptance.dll",
             },
-            Program::Python("run_azure.py"),
+            Program::Python {
+                folder: ".",
+                script: "run_azure.py",
+            },
         ],
         fixture: Fixture::Vault,
+    };
+    const PYTHON: Client = Client {
+        programs: &[Program::Python {
+            folder: ".",
+            script: "run_azure.py",
+        }],
+        fixture: Fixture::Directory,
     };
     let parse = |args: &[&str]| parse(args.iter().map(OsString::from));
     let options = parse(&["graph/python", "--executable", "bin"]).expect("valid");
@@ -216,7 +247,10 @@ fn arguments() {
     assert_eq!(options.target, Target::Executable("bin".into()));
     assert_eq!(parse(&["storage"]).expect("valid").target, Target::Build);
     for (suite, client) in [
+        ("graph", &DIRECTORY),
+        ("graph/python", &PYTHON),
         ("key-vault", &VAULT),
+        ("managed-identity", &IDENTITY),
         ("storage", &QUEUE),
         ("storage/blob", &BLOB),
         ("storage/javascript", &JAVASCRIPT),
@@ -232,13 +266,17 @@ fn arguments() {
             }
         );
     }
+}
+
+#[test]
+fn invalid_arguments() {
+    let parse = |args: &[&str]| parse(args.iter().map(OsString::from));
     for invalid in [
         &[][..],
         &["unknown"],
         &["graph", "--executable"],
         &["graph", "--other", "value"],
         &["graph", "--executable", "a", "--executable", "b"],
-        &["graph", "--azure", "Test", "--test-tenant", "tenant"],
         &["storage", "--azure"],
         &["storage", "--azure", "", "--test-tenant", "tenant"],
         &[

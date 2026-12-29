@@ -3,7 +3,7 @@
 //! protocol's published contract and the released client file that sends it.
 use crate::{
     external::CALLER,
-    owned::{commit, git},
+    owned::{architecture, commit, git},
     stand_in,
     support::{Checked, Tree, fixture, repo},
 };
@@ -1247,6 +1247,40 @@ pub(crate) fn missing_protocol_crate_is_built() {
     tree.check_with(step, &crates, &inputs).names(&format!(
         "{step}: path-not-owned: crates/azure-double/src/lib.rs"
     ));
+}
+
+/// A step that builds a crate may add its row to the crate table of the architecture page, and
+/// change nothing else on that page.
+pub(crate) fn protocol_crate_adds_its_row_to_the_crate_table() {
+    const PAGE: &str = "docs/architecture.md";
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-table");
+    workspace(&tree, &[]);
+    let work = tree.work();
+    write(&tree, PAGE, &architecture("", "After."));
+    let base = commit(&work, "Add the crate table");
+    amqp(&tree, &[]);
+    lock(&tree);
+    let row = format!("| `azure-double-amqp` | [{AMQP_CRATE}](../{AMQP_CRATE}) | AMQP. |\n");
+    write(&tree, PAGE, &architecture(&row, "After."));
+    let built = commit(&work, "Build the AMQP crate");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let target = json!(base);
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+    let mut crates = json!({
+        "base": base,
+        "commit": built,
+        "crates": [amqp_entry("new", &json!([]))]
+    });
+    tree.check_with(step, &crates, &inputs).passes(step);
+
+    write(&tree, PAGE, &architecture(&row, "Something else."));
+    crates["commit"] = json!(commit(&work, "Also change the text below the table"));
+    let checked = tree.check_with(step, &crates, &inputs);
+    assert_eq!(
+        checked.stderr.trim(),
+        format!("{step}: path-not-owned: {PAGE}")
+    );
 }
 
 /// The step's report holds against the repository, not only against itself: a registry package
