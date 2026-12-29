@@ -90,7 +90,13 @@ const SUITES: &[Suite] = &[
         product: "graph/Product.Containerfile",
         clients: &[client("localhost/graph-client", "Client.Containerfile")],
         input: Some(Input::Certificates),
-        azure: None,
+        azure: Some(azure::Client {
+            programs: &[azure::Program::Dotnet {
+                folder: ".",
+                assembly: "Graph.Acceptance.dll",
+            }],
+            fixture: azure::Fixture::Directory,
+        }),
     },
     Suite {
         name: "graph/python",
@@ -100,7 +106,10 @@ const SUITES: &[Suite] = &[
             "Client.Containerfile",
         )],
         input: Some(Input::Certificates),
-        azure: None,
+        azure: Some(azure::Client {
+            programs: &[azure::Program::Python("run_azure.py")],
+            fixture: azure::Fixture::Directory,
+        }),
     },
     Suite {
         name: "key-vault",
