@@ -745,6 +745,7 @@ async fn serve_connection<I>(
 
 #[cfg(test)]
 mod tests {
+    use std::io;
     use std::net::{Ipv4Addr, Ipv6Addr};
 
     use std::sync::Arc;
@@ -799,6 +800,28 @@ mod tests {
             "{refusals}"
         );
         assert!(refusals.contains("open.js"), "{refusals}");
+    }
+
+    /// A diagnostic stream that refuses every write, as a closed standard error does.
+    struct Closed;
+
+    impl io::Write for Closed {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_refusal_that_cannot_be_written_still_leaves_the_provider_out() {
+        let providers: Vec<Arc<dyn Provider>> = vec![Arc::new(Broken)];
+        let gathered = extensions(&providers, &mut Closed)
+            .expect("startup goes on when the refusal can't be written");
+        assert_eq!(gathered.providers().count(), 0);
+        assert_eq!(gathered.refused().count(), 1);
     }
 
     #[test]
