@@ -2730,7 +2730,7 @@
         "tests/acceptance/storage/update/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 94,
+        "requiredScenarios": 103,
         "passedRecorded": 16,
         "clients": [
           "Azure.Storage.Common 12.29.1",
@@ -2739,6 +2739,7 @@
           "Azure.Storage.Blobs 12.30.2",
           "@azure/storage-blob 12.34.0",
           "@azure/storage-queue 12.32.0",
+          "@azure/data-tables 13.3.2",
           "azure-cli 2.94.1",
           "azure-cli-core 2.94.1",
           "azure-mgmt-storage 25.3.0",
@@ -2958,8 +2959,8 @@
         },
         {
           "service": "storage",
-          "id": "a-test-uses-shared-access-signatures-block-lists-page-or-app",
-          "name": "A test uses shared access signatures, block lists, page or append blobs, leases, snapshots, versions, soft delete, tags, access tiers, copy, access policies, public access, Entra ID data-plane authorization, hierarchical namespace, Table Storage, or Azure Files.",
+          "id": "a-blob-storage-test-uses-shared-access-signatures-block-list",
+          "name": "A Blob Storage test uses shared access signatures, block lists, page or append blobs, leases, snapshots, versions, soft delete, tags, access tiers, copy, access policies, public access, Entra ID data-plane authorization, or hierarchical namespace.",
           "apiVersion": "2026-10-06",
           "surface": "data-plane",
           "state": "discovered",

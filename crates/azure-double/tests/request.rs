@@ -57,6 +57,8 @@ fn host_help_and_management_choices_match_the_listeners_and_optional_filters_wor
             "0",
             "--queue-port",
             "0",
+            "--table-port",
+            "0",
             "--app-configuration-port",
             "0",
             "--managed-identity-origin",
@@ -69,7 +71,10 @@ fn host_help_and_management_choices_match_the_listeners_and_optional_filters_wor
         .keys()
         .map(String::as_str)
         .collect();
-    assert!(names.contains("devOps") && names.contains("managedIdentity"));
+    let filtered_hosts = ["devOps", "managedIdentity", "table"];
+    for host in filtered_hosts {
+        assert!(names.contains(host), "{host} missing from {names:?}");
+    }
     let listing = server.send("portal", "GET", "/api/management", &[]).json();
     for args in [["request", "list"], ["fault", "set"]] {
         let output = server.run(&[args[0], args[1], "--help"]);
@@ -101,18 +106,22 @@ fn host_help_and_management_choices_match_the_listeners_and_optional_filters_wor
                 .collect::<BTreeSet<_>>(),
             names
         );
-        // The portal's Service list shows each choice's label.
-        let blob = choices
-            .iter()
-            .find(|choice| choice["value"] == "blob")
-            .expect("blob choice");
-        assert_eq!(blob["label"], "Azure Blob Storage", "{blob}");
+        for (host, label) in [
+            ("blob", "Azure Blob Storage"),
+            ("table", "Azure Table Storage"),
+        ] {
+            let choice = choices
+                .iter()
+                .find(|choice| choice["value"] == host)
+                .expect("storage listener choice");
+            assert_eq!(choice["label"], label, "{choice}");
+        }
     }
 
-    for host in ["devOps", "managedIdentity"] {
+    for host in filtered_hosts {
         server.send(host, "GET", UNROUTED, &[]);
     }
-    for host in ["devOps", "managedIdentity"] {
+    for host in filtered_hosts {
         let output = server.run(&["request", "list", "--host", host, "--output", "json"]);
         assert!(output.status.success(), "{}", stderr(&output));
         let entries: Vec<Value> = serde_json::from_slice(&output.stdout).expect("entries");

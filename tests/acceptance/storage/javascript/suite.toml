@@ -38,17 +38,26 @@ required = [
     "queue-wrong-account-name-refused",
     "queue-anonymous-refused",
     "queue-shared-key-accepted",
+    "table-endpoint-from-local-arm",
+    "table-create-list-delete",
+    "reserved-table-name-refused",
+    "entity-insert-read-delete",
+    "unsupported-entity-type-refused",
+    "duplicate-entity-preserves-original",
+    "stale-etag-preserves-entity",
+    "table-and-entity-account-isolation",
+    "wrong-account-key-refused",
 ]
 
 [product]
 ready = 7407
-args = ["start", "--blob-port", "7407", "--queue-port", "7406", "--output", "json"]
+args = ["start", "--blob-port", "7407", "--queue-port", "7406", "--table-origin", "https://localhost:7410", "--output", "json"]
 
 [[client]]
 name = "javascript-storage"
 image = "localhost/storage-javascript-client"
 results = "/tmp/results-javascript.json"
 args = ["--results", "/tmp/results-javascript.json"]
-env = { BLOB_ENDPOINT = "http://127.0.0.1:7407/azuriteacceptance", QUEUE_ENDPOINT = "http://127.0.0.1:7406/azuriteacceptance" }
-versions = { "@azure/storage-blob" = "12.34.0", "@azure/storage-queue" = "12.32.0" }
+env = { BLOB_ENDPOINT = "http://127.0.0.1:7407/azuriteacceptance", QUEUE_ENDPOINT = "http://127.0.0.1:7406/azuriteacceptance", TABLE_ORIGIN = "https://localhost:7410" }
+versions = { "@azure/storage-blob" = "12.34.0", "@azure/storage-queue" = "12.32.0", "@azure/data-tables" = "13.3.2" }
 version_command = ["node", "/acceptance/run.mjs", "--versions"]

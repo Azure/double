@@ -713,6 +713,196 @@
      "version": "12.32.0"
     }
    }
+  },
+  {
+   "case": {
+    "id": "table-endpoint-from-local-arm",
+    "kind": "positive",
+    "initial_state": "Fresh local Azure Storage provider with the dedicated opt-in table listener enabled on a test-assigned HTTPS origin. The local identity, bearer, and resource group are ready. The fixture provisions fictional account tableorchard using SKU Standard_LRS, kind StorageV2 and location westus; its ARM create and listKeys setup calls use 2026-09-01.",
+    "action": "Consume the StorageV2 create response and listKeys result from the local Azure Resource Manager fixture. Verify that the Table endpoint in properties.primaryEndpoints.table uses the origin of the Azure Storage provider's dedicated opt-in table listener and the account path. Pass its account name and one of the returned account keys in memory to the pinned released SDK's normal Shared Key API, AzureNamedKeyCredential, and exhaust TableServiceClient.listTables against that endpoint to reach the native Azure Table Storage data plane. Run locally with network egress denied and fictional accounts. Use HTTPS with certificate validation. Do not create resources in Azure.",
+    "expected_result": "The advertised Table endpoint resolves to the configured local HTTPS listener, with the provisioned account as its only path segment. With the account key from listKeys, the pinned SDK receives a successful 200 table query and iterates zero tables in the fresh account. No cloud endpoint, alternate credential, or certificate bypass is needed.",
+    "source": {
+     "location": "https://github.com/Azure/azure-rest-api-specs/blob/7e3d5a565115344643a3333a950f6f29b241293d/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+     "license": "MIT",
+     "version": "2026-09-01"
+    },
+    "comparison_rules": "Compare parsed HTTPS origin to the listener origin assigned by the harness and compare the account path segment exactly; normalize a trailing slash only. Check that the credential pair produces a successful request, never record key bytes or bearer values. Compare the status and empty iteration exactly. Ignore generated request IDs and response dates.",
+    "api_version": "2019-02-02",
+    "conditions": "The only scenario request is the SDK Table_Query; Node fetch sends the ARM fixture requests, not the Tables SDK. Use the pinned Node.js 24 acceptance container with egress denied, and load only the process-scoped local root via NODE_EXTRA_CA_CERTS. Leave insecure connection options unset. Local path-style endpoint addressing and listener opt-in are deployment choices, not assertions about Azure public URLs. No version override, filter or pagination options.",
+    "client": {
+     "name": "@azure/data-tables",
+     "version": "13.3.2"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "table-create-list-delete",
+    "kind": "state-transition",
+    "initial_state": "Fresh local StorageV2 account with no tables. Its Table endpoint and key are available from the local ARM fixture, with the dedicated listener enabled.",
+    "action": "Use @azure/data-tables TableServiceClient with the account name and key obtained from the local control plane. Call createTable to create one table, Orchard, exhaust unfiltered listTables to list it, call deleteTable to delete it, and exhaust the same list again.",
+    "expected_result": "Create succeeds with 201 because the client does not request return-no-content. The first list succeeds with 200 and yields Orchard exactly once through the SDK name field. The delete replies 204. The second list succeeds with 200 and yields no tables. The membership change establishes deletion even though the SDK can suppress a delete 404.",
+    "source": {
+     "location": "https://github.com/Azure/azure-sdk-for-js/blob/659538c762dbfe16b228bb5f5170927e4445ee6a/sdk/tables/data-tables/src/generated/operations/table.ts",
+     "license": "MIT",
+     "version": "13.3.2"
+    },
+    "comparison_rules": "Compare statuses, exact table name, and membership count; ignore order, variable endpoint/port literal, request IDs and dates. Do not assert response metadata beyond the SDK table name. Claim no immediate reuse of the deleted name.",
+    "api_version": "2019-02-02",
+    "conditions": "Local pinned Node.js 24, egress denied, certificate-validated HTTPS with process-only root trust. Default API version and OData headers from the unmodified SDK; no filter, continuation or page-size option. Use the API-issued key in memory through AzureNamedKeyCredential.",
+    "client": {
+     "name": "@azure/data-tables",
+     "version": "13.3.2"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "reserved-table-name-refused",
+    "kind": "negative",
+    "initial_state": "A local StorageV2 account has no tables.",
+    "action": "Use TableServiceClient to create a table named TaBlEs, then list tables.",
+    "expected_result": "The double refuses the reserved name with 400 InvalidInput. The table list stays empty.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/understanding-the-table-service-data-model#table-names",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2026-12-26",
+     "content": "Table names are case-insensitive, and tables is reserved."
+    },
+    "comparison_rules": "Check status, service code and the empty table list. The exact live Azure response has not been verified.",
+    "api_version": "2019-02-02",
+    "conditions": "Local HTTPS with certificate validation, API-issued key and outbound network blocked.",
+    "client": {
+     "name": "@azure/data-tables",
+     "version": "13.3.2"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "entity-insert-read-delete",
+    "kind": "state-transition",
+    "initial_state": "A fresh fictional account provisioned by the local ARM fixture has an empty Orchard table. Use its advertised Table endpoint and API-issued account key.",
+    "action": "With TableClient.createEntity, insert an entity whose partition and row keys contain apostrophes and whose row key contains a space. Use getEntity to retrieve it by both keys, then delete it with the ETag from that read and try to read it again.",
+    "expected_result": "Insert returns 204 with the SDK's Prefer: return-no-content request. The first read returns 200 with both original keys, the string Green, the Boolean true, and a nonempty SDK ETag. Delete with that same ETag in If-Match returns 204. The next point read gets 404 EntityNotFound.",
+    "source": {
+     "location": "https://github.com/Azure/azure-sdk-for-js/blob/659538c762dbfe16b228bb5f5170927e4445ee6a/sdk/tables/data-tables/src/TableClient.ts",
+     "license": "MIT",
+     "version": "13.3.2"
+    },
+    "comparison_rules": "Compare status, service code, input keys, values and value types exactly. Treat ETag as opaque; require a nonempty SDK etag, and use it verbatim rather than predicting it or using a wildcard. Read the service code from structured response data without requiring a particular carrier, localized message or top-level RestError.code. Ignore generated timestamp, dates, IDs and header order.",
+    "api_version": "2019-02-02",
+    "conditions": "Local pinned Node.js 24, egress denied, certificate-validated HTTPS with process-only root trust, API-issued named key, stock SDK transport and defaults. No concurrent writes or retry-inducing faults; no entity scan.",
+    "client": {
+     "name": "@azure/data-tables",
+     "version": "13.3.2"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "unsupported-entity-type-refused",
+    "kind": "negative",
+    "initial_state": "The local StorageV2 account contains an empty Orchard table.",
+    "action": "Use TableClient to create an entity with a bigint property, then read the same keys.",
+    "expected_result": "The double refuses the Edm.Int64 property with 501 NotImplemented. The point read gets 404 EntityNotFound.",
+    "source": {
+     "location": "https://github.com/Azure/azure-sdk-for-js/blob/659538c762dbfe16b228bb5f5170927e4445ee6a/sdk/tables/data-tables/src/serialization.ts",
+     "license": "MIT",
+     "version": "13.3.2"
+    },
+    "comparison_rules": "Check the local unsupported-type response and absence of the entity. Azure itself supports Edm.Int64.",
+    "api_version": "2019-02-02",
+    "conditions": "Local HTTPS with certificate validation, API-issued key and outbound network blocked.",
+    "client": {
+     "name": "@azure/data-tables",
+     "version": "13.3.2"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "duplicate-entity-preserves-original",
+    "kind": "negative",
+    "initial_state": "Orchard in a fresh local account contains north/pear with label Green and active true. The fixture created the account and obtained its key through local ARM.",
+    "action": "Use the unmodified client TableClient to point-read north/pear and capture its ETag. Attempt createEntity with the existing partition and row key but label Red and active false. Point-read north/pear again to check that the duplicate was refused without replacing the original.",
+    "expected_result": "The duplicate insert rejects at 409 with documented service code EntityAlreadyExists. Both point reads succeed with 200 and return the same keys, Green as a string, true as a Boolean, and the same nonempty ETag.",
+    "source": {
+     "location": "https://github.com/Azure/azure-sdk-for-js/blob/659538c762dbfe16b228bb5f5170927e4445ee6a/sdk/tables/data-tables/src/TableClient.ts",
+     "license": "MIT",
+     "version": "13.3.2"
+    },
+    "comparison_rules": "Compare the status, service code, keys, types and values exactly. Compare ETags only for nonemptiness and exact equality across the two reads. Read the service code from structured response data, without asserting the carrier or localized text. Ignore generated timestamp, dates and request IDs.",
+    "api_version": "2019-02-02",
+    "conditions": "Local pinned Node.js 24, egress denied and certificate-validated HTTPS; API-issued key and default AzureNamedKeyCredential transport; no concurrent writes.",
+    "client": {
+     "name": "@azure/data-tables",
+     "version": "13.3.2"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "stale-etag-preserves-entity",
+    "kind": "negative",
+    "initial_state": "Orchard in a fresh local account contains north/pear with label Green and active true. A fixture entity inserted at a distinct service timestamp supplies a genuine ETag that differs from the target's current ETag. The fixture uses local ARM for the account and key.",
+    "action": "Use the unmodified client TableClient to read north/pear and verify its current ETag differs from the fixture ETag. Call deleteEntity on north/pear with that nonmatching value as the stale ETag. Read north/pear again to check that the delete was refused without deleting the entity.",
+    "expected_result": "Conditional deletion rejects at 412 with documented service code UpdateConditionNotSatisfied. Both point reads succeed with 200 and return the original keys, string label Green, Boolean active true and unchanged current ETag.",
+    "source": {
+     "location": "https://github.com/Azure/azure-sdk-for-js/blob/659538c762dbfe16b228bb5f5170927e4445ee6a/sdk/tables/data-tables/src/TableClient.ts",
+     "license": "MIT",
+     "version": "13.3.2"
+    },
+    "comparison_rules": "Compare status, service code and original data, including types, exactly. Compare ETags as opaque strings: exact reuse of the nonmatching value in If-Match and exact equality of the target's ETag across reads. Never use If-Match: *. Do not pin the error carrier, localized text, timestamps, request IDs or dates.",
+    "api_version": "2019-02-02",
+    "conditions": "Local pinned Node.js 24, egress denied, certificate-validated HTTPS and API-issued named key. No entity update, upsert, fault injection or concurrent write is needed. Keep the SDK request time compatible with the service clock.",
+    "client": {
+     "name": "@azure/data-tables",
+     "version": "13.3.2"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "table-and-entity-account-isolation",
+    "kind": "state-transition",
+    "initial_state": "Two empty fictional StorageV2 accounts, tableorchard and tablemeadow, were created by the local ARM fixture. Each has a distinct account path on the local listener and its own API-issued key in memory.",
+    "action": "Use each account's own named-key credential in two local storage accounts. Create the same table name Orchard in both. Insert north/pear with label Green and active true in tableorchard, then insert the same entity keys with label Red and active false in tablemeadow. Point-read those keys from both accounts after the second insert to check that they are isolated.",
+    "expected_result": "Both creates and both inserts succeed independently. The first account's 200 point read returns north/pear, Green, and Boolean true; the second account's 200 point read returns north/pear, Red, and Boolean false.",
+    "source": {
+     "location": "https://github.com/Azure/azure-sdk-for-js/blob/659538c762dbfe16b228bb5f5170927e4445ee6a/sdk/tables/data-tables/src/tablesNamedCredentialPolicy.ts",
+     "license": "MIT",
+     "version": "13.3.2"
+    },
+    "comparison_rules": "Compare the exact account-to-values mapping, keys, types and point-read status. Do not compare ETags across accounts or fix generated timestamps, dates, request IDs, listener port or key bytes.",
+    "api_version": "2019-02-02",
+    "conditions": "Local pinned Node.js 24, egress denied, certificate-validated HTTPS, account-qualified endpoint URLs and no API version override. The requests share the same listener origin and use separate AzureNamedKeyCredential instances.",
+    "client": {
+     "name": "@azure/data-tables",
+     "version": "13.3.2"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "wrong-account-key-refused",
+    "kind": "negative",
+    "initial_state": "The local fixture has provisioned fictional accounts tableorchard and tablemeadow, with distinct API-issued keys held in memory. Orchard in tablemeadow contains north/pear, label Red and active false.",
+    "action": "Read north/pear from tablemeadow with its own AzureNamedKeyCredential as a positive control. With an unmodified TableClient on the same endpoint, table and keys, construct a second AzureNamedKeyCredential with tablemeadow as the name and tableorchard's API-issued key as the value. Repeat the same read to check that a key from one account must not authorize a request to the other.",
+    "expected_result": "The positive control reads tablemeadow's entity with status 200. The same point read with the other account's key rejects at 403 with documented service code AuthenticationFailed and returns no entity.",
+    "source": {
+     "location": "https://github.com/Azure/azure-sdk-for-js/blob/659538c762dbfe16b228bb5f5170927e4445ee6a/sdk/tables/data-tables/src/tablesNamedCredentialPolicy.ts",
+     "license": "MIT",
+     "version": "13.3.2"
+    },
+    "comparison_rules": "Compare status, documented service code and positive-control values exactly. Obtain the code from structured response data without fixing the error carrier, localized text or error-detail string. Ignore request IDs, dates and ETag literal. Never retain or print keys, signatures or authenticated traffic.",
+    "api_version": "2019-02-02",
+    "conditions": "Local pinned Node.js 24, egress denied and certificate-validated HTTPS. Keep target endpoint, credential name, table and entity keys unchanged between calls. Only change the key value, using the released named-key signing policy without editing headers.",
+    "client": {
+     "name": "@azure/data-tables",
+     "version": "13.3.2"
+    }
+   }
   }
  ]
 }

@@ -111,6 +111,7 @@ pub(super) struct Incarnation {
     values: [String; 2],
     pub(super) blobs: blob::Contents,
     pub(super) queues: queue::Contents,
+    pub(super) tables: super::table::Contents,
 }
 
 /// The parts of a create request that the account keeps.
@@ -153,23 +154,28 @@ impl Accounts {
         account: &str,
         query: &Query,
     ) -> Result<Arc<Incarnation>, Response> {
+        let error = if host == super::table::HOST {
+            super::table::error
+        } else {
+            wire::error
+        };
         let result = self
             .store
             .get(account)
             .filter(|entry| {
                 self.resources
                     .reachable(&entry.value.id, &entry.value.admission)
-                    && entry.value.incarnation.account.verifies(call.request, account, query)
+                    && entry.value.incarnation.account.verifies(call.request, host, account, query)
             })
             .map(|entry| Arc::clone(&entry.value.incarnation))
             .ok_or_else(|| if call.request.headers().contains_key("authorization") {
-                wire::error(
+                error(
                     StatusCode::FORBIDDEN,
                     "AuthenticationFailed",
                     "Server failed to authenticate the request. Make sure the Authorization header is formed correctly.",
                 )
             } else {
-                wire::error(
+                error(
                     StatusCode::UNAUTHORIZED,
                     "NoAuthenticationInformation",
                     "Server failed to authenticate the request. Sign it with Shared Key, the only authorization that Azure Double accepts for Storage.",
@@ -655,6 +661,9 @@ fn document(id: &str, name: &str, input: &Input, origins: &Origins) -> Value {
     if let Some(origin) = origins.get(Host::Queue) {
         endpoints.insert("queue".to_owned(), Value::from(format!("{origin}{name}/")));
     }
+    if let Some(origin) = origins.get(super::table::HOST) {
+        endpoints.insert("table".to_owned(), Value::from(format!("{origin}{name}/")));
+    }
     let mut resource = json!({
         "id": id,
         "name": name,
@@ -709,6 +718,7 @@ fn generate(name: &str) -> Result<Incarnation, Response> {
         values: keys.map(|key| STANDARD.encode(key)),
         blobs: blob::Contents::new(),
         queues: queue::Contents::new(),
+        tables: super::table::Contents::new(),
     })
 }
 
