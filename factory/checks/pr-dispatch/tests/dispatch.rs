@@ -470,7 +470,10 @@ fn an_item_the_second_check_rejects_or_skips_is_reported_as_a_decision() {
     assert_eq!(report["human"], 2);
     let body = report["report"].as_str().unwrap();
     let (decisions, settled) = body.split_once("\n## Settled\n").unwrap();
-    assert!(decisions.contains("q2") && decisions.contains("q3"), "{body}");
+    assert!(
+        decisions.contains("q2") && decisions.contains("q3"),
+        "{body}"
+    );
     assert!(settled.contains("q1"), "{body}");
     assert!(body.contains("| #1 | no |"), "{body}");
     assert!(body.contains("| #2 | yes | q2 |"), "{body}");

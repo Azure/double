@@ -1046,13 +1046,30 @@ fn check_step(
             defects.extend(docs::setup(&output, workflow, contract));
         }
         "publish-results" => defects.extend(publish_results(&output, workflow, &input, contract)?),
-        "review" => defects.extend(review::check(&output, input("pull-request"), contract)),
-        step if triage::STEPS.contains(&step) => {
-            defects.extend(triage::check(step, &output, &workflow::root(workflow), &input));
+        step if REVIEWS.contains(&step) => {
+            defects.extend(judged(step, &output, workflow, &input, contract));
         }
         _ => {}
     }
     Ok(defects)
+}
+
+/// The agent steps of the pr-review and review-triage workflows.
+const REVIEWS: [&str; 3] = ["review", "sort-waiting", "confirm-settled"];
+
+/// The rules for a step in [`REVIEWS`].
+fn judged<'v>(
+    step: &str,
+    output: &Value,
+    workflow: &Path,
+    input: &impl Fn(&str) -> Option<&'v Value>,
+    contract: u8,
+) -> Vec<Defect> {
+    if step == "review" {
+        review::check(output, input("pull-request"), contract)
+    } else {
+        triage::check(step, output, &workflow::root(workflow), input)
+    }
 }
 
 /// The `publish-results` rules: the result reports what acceptance and the scenarios show, from

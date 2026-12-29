@@ -54,8 +54,7 @@ pub(crate) fn render(waiting: &Value, sorted: &Value, confirmed: &Value) -> Resu
             );
         }
         if outcome == "human" {
-            open.entry(number)
-                .or_insert_with(|| line(item, "question"));
+            open.entry(number).or_insert_with(|| line(item, "question"));
             brief(&mut entry, &item["brief"]);
         }
         if outcome == "follow-up" {
@@ -108,7 +107,12 @@ fn labelled(report: &mut String, waiting: &Value, open: &BTreeMap<u64, String>) 
     report.push_str("\n## Pull requests labelled `needs human review`\n\n| PR | Open human decision | Why |\n|---|---|---|\n");
     for number in numbers {
         let (answer, why) = open.get(&number).map_or_else(
-            || ("no", "Every item was settled, a fix, or a follow-up.".to_owned()),
+            || {
+                (
+                    "no",
+                    "Every item was settled, a fix, or a follow-up.".to_owned(),
+                )
+            },
             |question| ("yes", question.replace('|', "\\|")),
         );
         let _ = writeln!(report, "| #{number} | {answer} | {why} |");
@@ -125,7 +129,11 @@ fn brief(entry: &mut String, brief: &Value) {
     for option in options {
         let _ = writeln!(entry, "- {}", one_line(option.as_str().unwrap_or_default()));
     }
-    let _ = write!(entry, "\nRecommendation: {}\n", line(brief, "recommendation"));
+    let _ = write!(
+        entry,
+        "\nRecommendation: {}\n",
+        line(brief, "recommendation")
+    );
 }
 
 fn text<'v>(value: &'v Value, name: &str) -> &'v str {

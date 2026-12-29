@@ -144,7 +144,10 @@ fn entry(remark: Remark) -> Entry {
         id: remark.url.unwrap_or(remark.id),
         author: remark.author.map(|author| author.login).unwrap_or_default(),
         maintainer: MAINTAINERS.contains(&remark.author_association.as_str()),
-        time: remark.submitted_at.or(remark.created_at).unwrap_or_default(),
+        time: remark
+            .submitted_at
+            .or(remark.created_at)
+            .unwrap_or_default(),
         body: remark.body,
     }
 }

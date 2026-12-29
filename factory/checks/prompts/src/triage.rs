@@ -5,9 +5,6 @@ use crate::{Defect, defect};
 use serde_json::Value;
 use std::{collections::BTreeSet, path::Path};
 
-/// The workflow's agent steps.
-pub(crate) const STEPS: [&str; 2] = ["sort-waiting", "confirm-settled"];
-
 /// Where the repository keeps the rules and decisions that can settle an item.
 const RULES: [&str; 4] = ["docs/", ".github/", "CONTRIBUTING.md", "AGENTS.md"];
 
