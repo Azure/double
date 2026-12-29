@@ -21,6 +21,10 @@ path = "tests/support/with_faults.rs"
 name = "azure-double-example-with-directory"
 path = "tests/support/with_directory.rs"
 
+[[bin]]
+name = "azure-double-example-with-catch-all"
+path = "tests/support/with_catch_all.rs"
+
 [dependencies]
 azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
 azure-double = { version = "0.1.1", path = "../azure-double" }
@@ -30,6 +34,7 @@ azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
 base64 = { workspace = true }
 serde_json = { workspace = true }
+tokio = { workspace = true, features = ["io-util"] }
 
 [dev-dependencies]
 # Reads the tables of generated Markdown the way GitHub does, for the reference tests.

@@ -7,9 +7,9 @@
     reason = "these tests use only the fallible readiness and exit waits"
 )]
 #[path = "../../../azure-double/tests/support/child.rs"]
-mod child;
+pub mod child;
 #[path = "../../../azure-double/tests/support/unseeded.rs"]
-mod unseeded;
+pub mod unseeded;
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
@@ -120,7 +120,7 @@ pub(super) fn check_https_refusal(bin: &str, state: &Scratch, args: &[&str]) {
     assert_eq!(status.code(), Some(1), "{stderr}");
     assert!(
         stderr.starts_with(
-            "Azure Double can't serve HTTPS: Azure Double keeps an installation root only on Unix \
+            "Azure Double can't serve TLS: Azure Double keeps an installation root only on Unix \
              systems"
         ),
         "{stderr}"
