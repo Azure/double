@@ -143,4 +143,6 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 {contract:20}
 ## Output
 
+Write `service` as the product's plain name, such as `Azure Compute`, even when the build request adds a resource provider namespace or an abbreviation in parentheses. A new service's short name, crate, and test names come from it, so the check fails a new service's name with a part in parentheses as `service-parenthesized`.
+
 Return one JSON object that matches `factory/workflows/schemas/scope.schema.json`: `service`, `use_case`, `operations`, `clients`, `experiences`, `requirements`, `set_aside`, `portal_pages`, `official_implementation`, `official_search`, `official` with its `kind` when one exists, `outcome` when the request settles one, `integrate_only`, `integrate_then_build`, `outcome_needed`, `block` when `outcome_needed` is `true`, `gaps`, and `evidence_answers` when the build routed back here. When the build or the scenarios routed back here, return the earlier result's fields as it has them, adding only to `evidence_answers` and `gaps`.
