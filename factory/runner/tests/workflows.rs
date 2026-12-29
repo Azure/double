@@ -146,14 +146,14 @@ fn service_build_validates() {
     );
 }
 
-/// Publication needs more than 5 units, which is where a real run was cut off. A dispatch
-/// stand-in finishes only when the shipped work order reserves the 6 it charges, and a run
-/// with less than that reservation left blocks before it dispatches anything.
+/// Each publication attempt may spend 25 units, 250 AI credits at the default rate. A
+/// dispatch stand-in finishes only when the shipped work order reserves the 25 it charges,
+/// and a run with less than that reservation left blocks before it dispatches anything.
 #[cfg(unix)]
 #[test]
 fn service_build_publication_has_enough_spending() {
     // Each run has 1000 units. `left` is how many remain when publication starts.
-    for (test, left) in [("publish-funded", 15), ("publish-short", 14)] {
+    for (test, left) in [("publish-funded", 25), ("publish-short", 24)] {
         let walk = Walk::budgeted("service-build", test, &[], SERVICE_INPUTS, Some("1000"));
         let mut outputs = agent_outputs();
         let (docs, output) = outputs.pop().unwrap();
@@ -183,9 +183,9 @@ fn service_build_publication_has_enough_spending() {
 reserved=$(sed -n 's/.*"reserved": *\([0-9]*\).*/\1/p' "$1")
 output=$(sed -n 's/.*"output": *"\(.*\)".*/\1/p' "$1")
 echo '{{"started": true}}'
-if [ "$reserved" -lt 6 ]; then echo "{{\"spent\": $reserved}}"; exit 1; fi
+if [ "$reserved" -lt 25 ]; then echo "{{\"spent\": $reserved}}"; exit 1; fi
 printf '{{"published":true}}' > "$output"
-echo '{{"spent": 6}}'
+echo '{{"spent": 25}}'
 "#,
                 dispatched.display()
             ),
@@ -193,9 +193,9 @@ echo '{{"spent": 6}}'
         .unwrap();
         walk.invoke("run", &["--", "sh", stand_in.to_str().unwrap()]);
         let status = walk.status();
-        if left == 15 {
+        if left == 25 {
             assert_eq!(status["status"], "complete", "{status}");
-            assert_eq!(status["budget"]["spent"], 1000 - left + 6);
+            assert_eq!(status["budget"]["spent"], 1000 - left + 25);
         } else {
             assert!(!dispatched.exists(), "publication was dispatched: {status}");
             assert_eq!(status["blocked"]["step"], "publish-results", "{status}");
