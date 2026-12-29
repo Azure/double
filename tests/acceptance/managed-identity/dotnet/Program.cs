@@ -54,6 +54,10 @@ if (args.Length == 4 && args[0] == "--acquire")
   return await Child.Acquire(args[1], args[2], args[3]);
 if (args.Length == 4 && args[0] == "--secret")
   return await Child.RoundTripSecret(args[1], args[2], args[3]);
+if (args.Length == 2 && args[0] == "--results")
+  return await AzureRun.Report(args[1]);
+if (args.Length == 1 && args[0] == "test_azure_report")
+  return await AzureRun.TestReport();
 if (args.Length == 1 && args[0] == "--list")
 {
   foreach (var test in tests) Console.WriteLine(test.Name);
@@ -200,17 +204,18 @@ static class Cases
 
 sealed class AssertionFailure(string message) : Exception(message);
 
-sealed record Acquired(bool Ok, string? Token, string? Error, string? Resource = null);
+// Requests holds what the child sent, only in a run against Azure, which has no request log.
+sealed record Acquired(bool Ok, string? Token, string? Error, string? Resource = null, SentRequest[]? Requests = null);
 
 // The addresses this run's product serves at. The product picks the authority's and the vault's
 // ports when it starts, and the cloud field of the portal's /api/status names them: the authority's
 // address and, for the wildcard Key Vault origin https://*.vault.azure-double.localhost:0, the
 // vaults' DNS suffix with the port the product picked.
-sealed record Cloud(string Authority, string VaultSuffix)
+sealed record Cloud(string Authority, string VaultSuffix, string VaultName = Cloud.WildcardVaultName)
 {
   // The vault's name under the wildcard origin: the Key Vault configuration's vaultName takes the
   // place of the *, and the product answers no other name.
-  internal const string VaultName = "managed-identity";
+  internal const string WildcardVaultName = "managed-identity";
 
   // The vault's address.
   internal string Vault => $"https://{VaultName}.{VaultSuffix}/";
@@ -304,6 +309,7 @@ sealed class Host
   // Seeds a tenant through the management API and assigns the host's identities to it.
   internal static async Task<Host> Prepare(string test, bool userAssigned)
   {
+    if (AzureRun.Active) return AzureRun.Host();
     var seed = Guid.NewGuid().ToString();
     var header = Environment.GetEnvironmentVariable("IDENTITY_HEADER");
     Check(!string.IsNullOrEmpty(header), "the host sets IDENTITY_HEADER");
@@ -371,6 +377,11 @@ sealed class Host
   // Configures the product's Key Vault for this tenant, the local authority, one grant and the vault's name.
   internal async Task GrantKeyVault(string objectId, params string[] permissions)
   {
+    if (AzureRun.Active)
+    {
+      await AzureRun.WaitForRole(this);
+      return;
+    }
     await Replace(Portal + "/api/management/key-vault/configuration", new JsonObject
     {
       ["tenant"] = Tenant,
@@ -383,6 +394,7 @@ sealed class Host
   // The newest request-log entry for the managed identity listener at this path.
   internal async Task<JsonObject> LastEntry(string path)
   {
+    if (AzureRun.Active) return AzureRun.LastEntry(path);
     var entries = (await Http.GetFromJsonAsync<JsonArray>(Portal + "/api/management/requests?host=managedIdentity"))!;
     var entry = entries.LastOrDefault(e => e!["path"]?.GetValue<string>() == path);
     Check(entry != null, $"the request log has a managed identity request at {path}");
@@ -391,21 +403,25 @@ sealed class Host
 
   // Validates the token as the resource would: signature against the authority's published keys,
   // issuer, audience and lifetime, then that it expires after the test's instant, then the identity
-  // claims. Reading the metadata over plain HTTP from a loopback authority is for this emulator only.
+  // claims. A v1.0 token's audience can be the resource or its application ID. Azure Double sends the
+  // first, and Azure sends the second for Key Vault:
+  // https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference
+  // Reading the metadata over plain HTTP from a loopback authority is for this emulator only.
   internal async Task Validate(string token, string objectId, string clientId, string resource)
   {
     var metadata = (await Http.GetFromJsonAsync<JsonObject>($"{Cloud.Authority}/{Tenant}/.well-known/openid-configuration"))!;
     var issuer = metadata["issuer"]!.GetValue<string>();
     Check(issuer == $"https://sts.windows.net/{Tenant}/", "the v1 metadata names the tenant's sts.windows.net issuer");
     var keysUri = metadata["jwks_uri"]!.GetValue<string>();
-    Check(new Uri(keysUri).IsLoopback, "the signing keys are published on loopback");
+    if (AzureRun.Active) Check(keysUri.StartsWith(Cloud.Authority + "/", StringComparison.Ordinal), "the authority publishes the signing keys");
+    else Check(new Uri(keysUri).IsLoopback, "the signing keys are published on loopback");
     var keys = new JsonWebKeySet(await Http.GetStringAsync(keysUri));
     var parameters = new TokenValidationParameters
     {
       ValidateIssuerSigningKey = true, RequireSignedTokens = true, IssuerSigningKeys = keys.GetSigningKeys(),
       ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
       ValidateIssuer = true, ValidIssuer = issuer,
-      ValidateAudience = true, ValidAudience = resource,
+      ValidateAudience = true, ValidAudience = AzureRun.Active ? KeyVaultApp : resource,
       ValidateLifetime = true, RequireExpirationTime = true, ClockSkew = TimeSpan.FromMinutes(5),
     };
     var result = await new JsonWebTokenHandler().ValidateTokenAsync(token, parameters);
@@ -459,6 +475,7 @@ static class Child
     Host.Check(File.Exists(output), "the child wrote its result");
     var result = JsonSerializer.Deserialize<Acquired>(await File.ReadAllTextAsync(output))!;
     File.Delete(output);
+    AzureRun.Requests.AddRange(result.Requests ?? []);
     return result;
   }
 
@@ -468,6 +485,7 @@ static class Child
     var id = identity == "system"
       ? ManagedIdentityId.SystemAssigned
       : ManagedIdentityId.FromUserAssignedClientId(identity["client:".Length..]);
+    var requests = AzureRun.Record();
     Acquired result;
     try
     {
@@ -483,7 +501,7 @@ static class Child
       result = new Acquired(false, null, error.GetType().Name);
       Console.WriteLine("no token: " + error.GetType().Name);
     }
-    await File.WriteAllTextAsync(output, JsonSerializer.Serialize(result));
+    await File.WriteAllTextAsync(output, JsonSerializer.Serialize(result with { Requests = requests?.ToArray() }));
     return 0;
   }
 
@@ -491,7 +509,8 @@ static class Child
   // back, with the client's default challenge checks.
   internal static async Task<int> RoundTripSecret(string vault, string value, string output)
   {
-    var observer = new VaultObserver(Loopback());
+    var requests = AzureRun.Record();
+    var observer = new VaultObserver(AzureRun.Active ? new SocketsHttpHandler { UseProxy = false } : Loopback());
     using var http = new HttpClient(observer) { Timeout = TimeSpan.FromSeconds(30) };
     Acquired result;
     try
@@ -510,7 +529,7 @@ static class Child
       result = new Acquired(false, observer.Accepted, error.GetType().Name, observer.Resource);
       Console.WriteLine("no round trip: " + error.GetType().Name);
     }
-    await File.WriteAllTextAsync(output, JsonSerializer.Serialize(result));
+    await File.WriteAllTextAsync(output, JsonSerializer.Serialize(result with { Requests = requests?.ToArray() }));
     return 0;
   }
 
