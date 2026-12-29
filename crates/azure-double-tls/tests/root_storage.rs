@@ -13,6 +13,9 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 
 #[path = "support/access.rs"]
 mod access;
+#[cfg(unix)]
+#[path = "../../../xtask/tests/support/pipe.rs"]
+mod pipe;
 
 use access::{Grant, assert_private, grant, make_private, symlink, write_private};
 
@@ -281,17 +284,48 @@ fn a_root_file_that_is_not_a_regular_file_is_refused() {
 #[cfg(unix)]
 #[test]
 fn a_root_file_that_is_a_named_pipe_is_refused() {
+    use std::os::unix::fs::PermissionsExt as _;
+
     // Opening a named pipe for reading would wait for a writer, so the check must not stall.
     let directory = state_directory("named-pipe");
     fs::create_dir_all(&directory).unwrap();
-    let path = directory.join(ROOT_FILE_NAME);
-    let made = std::process::Command::new("mkfifo")
-        .args(["-m", "600"])
-        .arg(&path)
-        .status()
-        .unwrap();
-    assert!(made.success(), "mkfifo: {made}");
-    assert_refused(&directory, &path, "a named pipe");
+    let pipe = pipe::Pipe::make(directory.join(ROOT_FILE_NAME));
+    let path = &pipe.0;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_refused(&directory, path, "a named pipe");
+}
+
+/// The guard removes the pipe when the test that made it fails.
+#[cfg(unix)]
+#[test]
+fn a_failed_test_leaves_no_named_pipe() {
+    use std::os::unix::fs::FileTypeExt as _;
+
+    let directory = state_directory("failed-pipe");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("pipe");
+    let pipe = pipe::Pipe::make(path.clone());
+    assert!(fs::symlink_metadata(&path).unwrap().file_type().is_fifo());
+    let failed = std::panic::catch_unwind(move || {
+        let _pipe = pipe;
+        panic!("the test fails while it holds the pipe");
+    });
+    assert!(failed.is_err());
+    let left = fs::symlink_metadata(&path).unwrap_err();
+    assert_eq!(left.kind(), std::io::ErrorKind::NotFound, "{left}");
+}
+
+/// A file that is already at the path stays when the pipe can't be made there.
+#[cfg(unix)]
+#[test]
+fn a_pipe_that_cannot_be_made_leaves_the_file_at_its_path() {
+    let directory = state_directory("occupied-pipe");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("pipe");
+    fs::write(&path, "kept").unwrap();
+    let refused = std::panic::catch_unwind(|| pipe::Pipe::make(path.clone()));
+    assert!(refused.is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "kept");
 }
 
 #[test]

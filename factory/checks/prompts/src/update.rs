@@ -6,6 +6,11 @@ use crate::{Defect, crates, defect, late};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+#[cfg(test)]
+#[expect(dead_code, reason = "the test needs no path helper")]
+#[path = "../../../../xtask/tests/support/scratch.rs"]
+mod scratch;
+
 /// The paths an update may change: the factory's workflows, schemas, prompts, and checks, and
 /// the files outside `factory/` that the checks read or build with.
 const ALLOWED: [&str; 11] = [
@@ -114,6 +119,7 @@ pub(crate) fn check(root: &Path, from: &str, to: &str) -> Result<Vec<Defect>, St
 
 #[cfg(test)]
 mod tests {
+    use super::scratch::Scratch;
     use super::{allowed, descends};
     use std::process::Command;
 
@@ -129,18 +135,14 @@ mod tests {
     /// A commit that isn't an ancestor is a finding, and a Git failure, such as an object the
     /// repository doesn't have, is an error rather than one.
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test repository must sit outside every checkout"
-    )]
     fn a_git_error_is_not_a_missing_ancestor() {
-        let root = std::env::temp_dir().join(format!("factory-update-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        // The test repository must sit outside every checkout.
+        let scratch = Scratch::new("factory", "update");
+        let root = scratch.as_ref();
         let git = |args: &[&str]| {
             let out = Command::new("git")
                 .arg("-C")
-                .arg(&root)
+                .arg(root)
                 .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
                 .args(["-c", "commit.gpgsign=false"])
                 .args(args)
@@ -160,9 +162,8 @@ mod tests {
             commits.push(git(&["rev-parse", "HEAD"]));
         }
         let (first, second) = (&commits[0], &commits[1]);
-        assert_eq!(descends(&root, first, second), Ok(true));
-        assert_eq!(descends(&root, second, first), Ok(false));
-        descends(&root, &"0".repeat(40), second).unwrap_err();
-        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(descends(root, first, second), Ok(true));
+        assert_eq!(descends(root, second, first), Ok(false));
+        descends(root, &"0".repeat(40), second).unwrap_err();
     }
 }

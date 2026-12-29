@@ -5,6 +5,7 @@ using System.Text.Json;
 using Azure;
 using Azure.Core;
 using Azure.Core.Pipeline;
+using Azure.Storage;
 using Azure.Storage.Queues;
 
 if (args is ["--versions", ..])
@@ -34,10 +35,13 @@ var skippedOnAzure = new Dictionary<string, string>
 {
     ["message-never-expires"] = "The case moves the service clock 30 days ahead, and Azure's clock can't be moved.",
 };
-if (args is ["--results", var results])
+if (args is [("--results" or "--lifecycle-results"), var results])
 {
     var started = AzureKey() == null ? (DateTimeOffset?)null : WaitForAccount();
-    var cases = tests.Select(test =>
+    var selected = args[0] == "--lifecycle-results"
+        ? new Dictionary<string, Action> { ["queue-recreate-isolation"] = test_queue_recreate_isolation }
+        : tests;
+    var cases = selected.Select(test =>
     {
         Responses.Seen.Clear();
         if (started != null && skippedOnAzure.TryGetValue(test.Key, out var reason))
@@ -153,10 +157,21 @@ static QueueServiceClient LocalService(string? key)
 static string AccountKey(string account)
 {
     if (Keys.ByAccount.TryGetValue(account, out var cached)) return cached;
+    using var http = ArmClient();
+    var group = "subscriptions/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/resourcegroups/queue-acceptance";
+    var key = CreateAccount(http, group, account).Single(item => item.Name == "key1").Value;
+    Check(!string.IsNullOrEmpty(key), "Read the storage account's key1.");
+    return Keys.ByAccount[account] = key!;
+}
+
+static HttpClient ArmClient()
+{
     var authority = Local("QUEUE_AUTHORITY", "https://localhost:7402/");
-    var manager = Local("QUEUE_RESOURCE_MANAGER", "https://localhost:7401/");
-    using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
-        { Timeout = TimeSpan.FromSeconds(30) };
+    var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
+    {
+        BaseAddress = Local("QUEUE_RESOURCE_MANAGER", "https://localhost:7401/"),
+        Timeout = TimeSpan.FromSeconds(30),
+    };
     var token = Setup(http, HttpMethod.Post,
         new Uri(authority, "11111111-1111-4111-8111-111111111111/oauth2/v2.0/token"),
         new FormUrlEncodedContent(new Dictionary<string, string>
@@ -167,18 +182,20 @@ static string AccountKey(string account)
             ["scope"] = "https://management.azure.com/.default",
         })).GetProperty("access_token").GetString();
     http.DefaultRequestHeaders.Authorization = new("Bearer", token);
-    var group = "subscriptions/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/resourcegroups/queue-acceptance";
-    Setup(http, HttpMethod.Put, new Uri(manager, $"{group}?api-version=2024-11-01"),
+    return http;
+}
+
+static (string Name, string Value)[] CreateAccount(HttpClient http, string group, string account)
+{
+    Setup(http, HttpMethod.Put, new Uri(http.BaseAddress!, $"{group}?api-version=2024-11-01"),
         JsonContent.Create(new { location = "westus" }));
     var resource = $"{group}/providers/Microsoft.Storage/storageAccounts/{account}";
-    Setup(http, HttpMethod.Put, new Uri(manager, $"{resource}?api-version=2026-09-01"),
+    Setup(http, HttpMethod.Put, new Uri(http.BaseAddress!, $"{resource}?api-version=2026-09-01"),
         JsonContent.Create(new { sku = new { name = "Standard_LRS" }, kind = "StorageV2", location = "westus" }));
-    var key = Setup(http, HttpMethod.Post, new Uri(manager, $"{resource}/listKeys?api-version=2026-09-01"))
+    return Setup(http, HttpMethod.Post, new Uri(http.BaseAddress!, $"{resource}/listKeys?api-version=2026-09-01"))
         .GetProperty("keys").EnumerateArray()
-        .Single(item => item.GetProperty("keyName").GetString() == "key1")
-        .GetProperty("value").GetString();
-    Check(!string.IsNullOrEmpty(key), "Read the storage account's key1.");
-    return Keys.ByAccount[account] = key!;
+        .Select(item => (item.GetProperty("keyName").GetString()!, item.GetProperty("value").GetString()!))
+        .ToArray();
 }
 
 static JsonElement Setup(HttpClient http, HttpMethod method, Uri uri, HttpContent? content = null)
@@ -241,6 +258,53 @@ static void test_create_and_list()
     Check(other.Create().Status == 201, "Create a queue outside the prefix.");
     Check(service.GetQueues(prefix: "work-").Select(item => item.Name).SequenceEqual(["work-ready"]),
         "Enumerate only matching queues.");
+}
+
+static void test_queue_recreate_isolation()
+{
+    const string target = "lifecyclequeuetarget";
+    const string control = "lifecyclequeuecontrol";
+    const string group = "subscriptions/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/resourcegroups/queue-lifecycle";
+    using var arm = ArmClient();
+    var oldKeys = CreateAccount(arm, group, target);
+    Check(oldKeys.Length == 2, "Read both original account keys.");
+
+    QueueClient Queue(string account, string key, bool create)
+    {
+        var options = new QueueClientOptions();
+        options.Retry.MaxRetries = 0;
+        var endpoint = new Uri(new Uri(Setting("QUEUE_ENDPOINT")), $"/{account}/lifecycle");
+        var queue = new QueueClient(endpoint, new StorageSharedKeyCredential(account, key), options);
+        if (create) Check(queue.Create().Status == 201, "Create the lifecycle queue.");
+        return queue;
+    }
+
+    var original = Queue(target, oldKeys[0].Value, true);
+    var unrelated = Queue(control, CreateAccount(arm, group, control)[0].Value, true);
+    original.SendMessage("target");
+    unrelated.SendMessage("control");
+    Check(original.PeekMessages(1).Value.Single().MessageText == "target", "Read the original target message.");
+    Check(unrelated.PeekMessages(1).Value.Single().MessageText == "control", "Read the original control message.");
+
+    var updated = Setup(arm, HttpMethod.Put,
+        new Uri(arm.BaseAddress!, $"{group}/providers/Microsoft.Storage/storageAccounts/{target}?api-version=2026-09-01"),
+        JsonContent.Create(new { sku = new { name = "Standard_LRS" }, kind = "StorageV2", location = "westus",
+            tags = new { marker = "updated" } }));
+    Check(updated.GetProperty("tags").GetProperty("marker").GetString() == "updated",
+        "Repeat PUT changed the target tags.");
+    Check(original.PeekMessages(1).Value.Single().MessageText == "target",
+        "The original client reads the target message after repeat PUT.");
+    Check(unrelated.PeekMessages(1).Value.Single().MessageText == "control",
+        "Repeat PUT preserved the unrelated message.");
+
+    using var deleted = arm.DeleteAsync($"{group}/providers/Microsoft.Storage/storageAccounts/{target}?api-version=2026-09-01")
+        .GetAwaiter().GetResult();
+    Check((int)deleted.StatusCode == 200, "Delete the target account.");
+    var replacement = Queue(target, CreateAccount(arm, group, target)[0].Value, true);
+    foreach (var key in oldKeys)
+        Reject(() => Queue(target, key.Value, false).PeekMessages(1), 403, "AuthenticationFailed");
+    Check(replacement.PeekMessages(1).Value.Length == 0, "The new queue retained an old message.");
+    Check(unrelated.PeekMessages(1).Value.Single().MessageText == "control", "The control message changed.");
 }
 
 static void test_receive_visibility()

@@ -26,6 +26,10 @@ use crate::session::{self, Product};
 use crate::setup;
 use crate::suite::Suite;
 
+#[cfg(test)]
+#[path = "../../../../xtask/tests/support/scratch.rs"]
+mod scratch;
+
 /// What to replay: the setup's variable assignments, then the demonstrations, each a shell
 /// command.
 #[derive(Debug, Deserialize)]
@@ -44,6 +48,8 @@ fn quote(text: &str) -> String {
 
 /// The script the replay container runs with `bash --noprofile --norc -c`. It makes a new empty
 /// directory its working and home directory, then runs each demonstration there in one shell.
+/// The directory goes in `TMPDIR`, or `/tmp` without one. The script names that place itself
+/// because `mktemp` on macOS prefers the user's own temporary folder to `TMPDIR`.
 /// `marker` begins every line the script prints around a command's output.
 pub fn script(plan: &Plan, marker: &str) -> String {
     let mut shown = String::new();
@@ -58,7 +64,7 @@ pub fn script(plan: &Plan, marker: &str) -> String {
     }
     format!(
         "exec 2>&1\n\
-         cd \"$(mktemp -d)\" || exit 97\n\
+         cd \"$(mktemp -d \"${{TMPDIR:-/tmp}}/tmp.XXXXXXXXXX\")\" || exit 97\n\
          export HOME=\"$PWD\"\n\
          bash --noprofile --norc -c {shown} demonstrations </dev/null\n\
          exit 0\n",
@@ -140,10 +146,11 @@ pub fn replay(
 
 #[cfg(test)]
 mod tests {
+    use super::scratch::Scratch;
     use super::*;
+    use std::fs;
     use std::path::{Path, PathBuf};
     use std::process::Command;
-    use std::{env, fs};
 
     fn plan() -> Plan {
         Plan {
@@ -170,14 +177,15 @@ mod tests {
     }
 
     /// Runs the replay script for `plan` in a local Bash, as the replay container does, with the
-    /// variables the setup gives and `home` as the inherited home directory, and returns the
-    /// transcript of what it printed.
-    fn run(plan: &Plan, home: &Path) -> Value {
+    /// variables the setup gives, `home` as the inherited home directory, and `temporary` as the
+    /// folder where `mktemp` makes the fresh one, and returns the transcript of what it printed.
+    fn run(plan: &Plan, home: &Path, temporary: &Path) -> Value {
         let variables = setup::environment(&plan.setup, &plan.demonstrations).unwrap();
         let ran = bash()
             .args(["--noprofile", "--norc", "-c"])
             .arg(script(plan, "replay-test-7"))
             .env("HOME", home)
+            .env("TMPDIR", temporary)
             .envs(&variables)
             .output()
             .unwrap();
@@ -196,26 +204,23 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test owns its scratch directory"
-    )]
     fn the_script_runs_each_demonstration_in_a_fresh_home_and_records_its_status() {
-        let home = env::temp_dir().join(format!("replay-home-{}", std::process::id()));
-        fs::create_dir_all(&home).unwrap();
+        let scratch = Scratch::new("replay", "home");
+        let (home, temporary) = (scratch.path("home"), scratch.path("temporary"));
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(&temporary).unwrap();
         fs::write(home.join(".curlrc"), "write-out = \"fabricated\"\n").unwrap();
         let plan = Plan {
             setup: vec!["export ENDPOINT=http://127.0.0.1:8080".to_owned()],
             demonstrations: vec![
                 "printf '%s\\n' \"$ENDPOINT\"".to_owned(),
-                "ls -A \"$HOME\"; [ \"$HOME\" = \"$PWD\" ]".to_owned(),
+                "ls -A \"$HOME\"; [ \"$HOME\" = \"$PWD\" ] && : >\"$HOME/made\"".to_owned(),
                 "echo 'it'\"'\"'s'; echo warning >&2; (exit 3)".to_owned(),
                 "exit 4".to_owned(),
                 "echo never".to_owned(),
             ],
         };
-        let shown = run(&plan, &home);
-        fs::remove_dir_all(&home).unwrap();
+        let shown = run(&plan, &home, &temporary);
         let shown: Vec<(Value, Value)> = shown
             .as_array()
             .unwrap()
@@ -232,6 +237,16 @@ mod tests {
                 (Value::Null, json!("")),
             ]
         );
+        // The fresh home is the one folder the script made, inside the folder the test removes.
+        let made: Vec<PathBuf> = fs::read_dir(&temporary)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(made.len(), 1, "{made:?}");
+        assert!(made[0].join("made").is_file(), "{made:?}");
+        assert!(!home.join("made").exists());
+        drop(scratch);
+        assert!(!temporary.exists());
     }
 
     #[test]

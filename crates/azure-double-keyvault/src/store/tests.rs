@@ -93,15 +93,14 @@ fn run(
         .uri(format!("/secrets/{name}?api-version=7.5"))
         .body(Bytes::from(body.to_string()))
         .expect("a request");
-    let mut params = vec![("name", name.to_owned())];
-    params.extend(version.map(|version| ("version", version.to_owned())));
+    let params = [("name", name.to_owned())];
     let origins = Origins::default();
     let gate = Gate::standard();
     let call = Call::new(route, &params, &request, &origins, &gate);
     let configuration = vault.settings().unwrap_or_default();
     match route {
         "set-secret" => super::set(vault, &call, &configuration, name),
-        "update-secret" => super::update(vault, &call, &configuration, name),
+        "update-secret" => super::update(vault, &call, &configuration, name, version),
         "delete-secret" => super::delete(vault, &call, &configuration, name),
         "recover-secret" => super::recover(vault, &call, &configuration, name),
         "purge-secret" => super::purge(vault, &configuration, name),

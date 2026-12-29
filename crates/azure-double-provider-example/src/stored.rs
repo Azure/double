@@ -8,27 +8,14 @@
 use std::thread;
 use std::time::Duration;
 
-use azure_double_provider::http::Method;
 use azure_double_provider::http::StatusCode;
 use azure_double_provider::http::header::{ETAG, HeaderValue};
-use azure_double_provider::{Call, Host, Response, Route};
+use azure_double_provider::{Call, Response};
 use azure_double_state::{Precondition, Store, Version};
 use serde_json::json;
 
 use crate::items::json_response;
 use crate::manage::valid_name;
-
-/// The route that creates an item.
-pub(crate) const CREATE: &str = "stored-create";
-
-/// The route that reads an item.
-pub(crate) const READ: &str = "stored-read";
-
-/// The route that waits for an item to exist.
-pub(crate) const WAIT: &str = "stored-wait";
-
-/// The path the create and read routes share.
-const PATH: &str = "/example/v1.0/stored/{name}";
 
 /// How long the wait route waits between looks for its item.
 const WAIT_STEP: Duration = Duration::from_millis(10);
@@ -36,40 +23,10 @@ const WAIT_STEP: Duration = Duration::from_millis(10);
 /// How many times the wait route looks for its item, 10 seconds in all, before it answers `504`.
 const WAIT_LOOKS: u32 = 1000;
 
-/// The routes, on Resource Manager, that create and read items in the store the management
-/// operations keep, so a test can send calls that change and read the provider's data at the same
-/// time.
-pub(crate) fn routes() -> [Route; 3] {
-    [
-        Route {
-            id: CREATE,
-            host: Host::ResourceManager,
-            method: Method::PUT,
-            path: PATH,
-            operation: None,
-        },
-        Route {
-            id: READ,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: PATH,
-            operation: None,
-        },
-        Route {
-            id: WAIT,
-            host: Host::ResourceManager,
-            method: Method::POST,
-            path: "/example/v1.0/stored/{name}/wait",
-            operation: None,
-        },
-    ]
-}
-
 /// Creates the item named in the path, with the request body as its value, if it doesn't exist:
 /// `201` with the item, `409` when it exists already, or `400` for a name or value that isn't
 /// valid.
-pub(crate) fn create(items: &Store<String>, call: &Call<'_>) -> Response {
-    let name = name(call);
+pub(crate) fn create(items: &Store<String>, name: &str, call: &Call<'_>) -> Response {
     if !valid_name(name) {
         return invalid(name);
     }
@@ -91,8 +48,7 @@ pub(crate) fn create(items: &Store<String>, call: &Call<'_>) -> Response {
 }
 
 /// Answers with the item named in the path: `200` with the item, or `404` when it doesn't exist.
-pub(crate) fn read(items: &Store<String>, call: &Call<'_>) -> Response {
-    let name = name(call);
+pub(crate) fn read(items: &Store<String>, name: &str) -> Response {
     match items.get(name) {
         Some(found) => item(StatusCode::OK, name, &found.value, found.version),
         None => error(
@@ -107,8 +63,7 @@ pub(crate) fn read(items: &Store<String>, call: &Call<'_>) -> Response {
 /// exists: `200` with that item, or `504` after [`WAIT_LOOKS`] looks. A test holds a call in the
 /// provider this way, sees from the first item that the call has started, and releases it by
 /// creating the second, so it can check what else runs while a call is held.
-pub(crate) fn wait(items: &Store<String>, call: &Call<'_>) -> Response {
-    let name = name(call);
+pub(crate) fn wait(items: &Store<String>, name: &str) -> Response {
     let waiting = format!("waiting-{name}");
     if !valid_name(name) || !valid_name(&waiting) {
         return invalid(name);
@@ -134,10 +89,6 @@ pub(crate) fn wait(items: &Store<String>, call: &Call<'_>) -> Response {
         "Timeout",
         &format!("Item '{name}' didn't appear."),
     )
-}
-
-fn name<'c>(call: &'c Call<'_>) -> &'c str {
-    call.param("name").expect("the route captures {name}")
 }
 
 /// The item as JSON, with its version as the `ETag`.

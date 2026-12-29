@@ -3,6 +3,8 @@
 //! a container.
 
 #[cfg(target_os = "linux")]
+use crate::support::pipe::Pipe;
+#[cfg(target_os = "linux")]
 use crate::support::root_certificate;
 use crate::support::shell;
 use std::fs;
@@ -1117,12 +1119,8 @@ fn trust_with_a_browser_profile_refuses_a_database_that_isn_t_a_file() {
     fs::create_dir(&state).expect("created");
     let profile = home.join("profile");
     fs::create_dir_all(profile.join("Default")).expect("created");
-    let database = profile.join("Default/ServerCertificate");
-    let made = Command::new("mkfifo")
-        .arg(&database)
-        .status()
-        .expect("mkfifo starts");
-    assert!(made.success());
+    let pipe = Pipe::make(profile.join("Default/ServerCertificate"));
+    let database = &pipe.0;
     for command in ["trust", "untrust"] {
         let mut run =
             certificate_command(&["certificate", command, "--browser-profile"], &state, &[]);
@@ -1137,7 +1135,7 @@ fn trust_with_a_browser_profile_refuses_a_database_that_isn_t_a_file() {
         );
     }
     assert!(
-        fs::symlink_metadata(&database)
+        fs::symlink_metadata(database)
             .expect("kept")
             .file_type()
             .is_fifo()

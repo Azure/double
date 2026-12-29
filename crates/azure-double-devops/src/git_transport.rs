@@ -5,8 +5,8 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::io::Read;
 
-use azure_double_provider::http::{HeaderValue, Method, StatusCode, header};
-use azure_double_provider::{BODY_LIMIT, Call, Host, Response};
+use azure_double_provider::http::{HeaderValue, StatusCode, header};
+use azure_double_provider::{BODY_LIMIT, Call, Host, Response, routes};
 use flate2::read::GzDecoder;
 
 use crate::DevOps;
@@ -20,33 +20,24 @@ mod receive;
 mod refusals;
 mod unpack;
 
-pub(crate) const DISCOVERY: &str = "devops.git.discovery";
-pub(crate) const UPLOAD: &str = "devops.git.uploadPack";
-pub(crate) const RECEIVE: &str = "devops.git.receivePack";
-
 const ADVERTISEMENT: &str = "application/x-git-upload-pack-advertisement";
 const REQUEST: &str = "application/x-git-upload-pack-request";
 const RESULT: &str = "application/x-git-upload-pack-result";
 const MAX_PACKET: usize = 65_520;
+const NEEDS_VERSION_2: &str = "Smart Git reads require Git wire protocol version 2.";
 
-/// The smart HTTP routes under a repository's clone URL.
-pub(crate) const ROUTES: [(&str, Method, &str); 3] = [
-    (
-        DISCOVERY,
-        Method::GET,
-        "/{organization}/{projectName}/_git/{repositoryName}/info/refs",
-    ),
-    (
-        UPLOAD,
-        Method::POST,
-        "/{organization}/{projectName}/_git/{repositoryName}/git-upload-pack",
-    ),
-    (
-        RECEIVE,
-        Method::POST,
-        "/{organization}/{projectName}/_git/{repositoryName}/git-receive-pack",
-    ),
-];
+routes! {
+    /// A smart HTTP request under a repository's clone URL.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum TransportRoute<'a> on DevOps {
+        #[route(GET, "/{organization}/{projectName}/_git/{repositoryName}/info/refs")]
+        Discovery { organization, projectName, repositoryName } = "devops.git.discovery",
+        #[route(POST, "/{organization}/{projectName}/_git/{repositoryName}/git-upload-pack")]
+        UploadPack { organization, projectName, repositoryName } = "devops.git.uploadPack",
+        #[route(POST, "/{organization}/{projectName}/_git/{repositoryName}/git-receive-pack")]
+        ReceivePack { organization, projectName, repositoryName } = "devops.git.receivePack",
+    }
+}
 
 /// Refuses a request that didn't arrive over HTTPS or that lacks the authentication the REST
 /// routes take.
@@ -69,7 +60,7 @@ fn admit(devops: &DevOps, call: &Call<'_>) -> Result<(), Response> {
     })
 }
 
-pub(crate) fn handle(devops: &DevOps, call: &Call<'_>) -> Response {
+pub(crate) fn handle(devops: &DevOps, call: &Call<'_>, route: TransportRoute<'_>) -> Response {
     let DevOps {
         git,
         projects,
@@ -99,50 +90,58 @@ pub(crate) fn handle(devops: &DevOps, call: &Call<'_>) -> Response {
         return text(StatusCode::NOT_FOUND, "Repository not found.\n");
     };
 
+    match route {
+        TransportRoute::Discovery { .. } => discover(&repository, call),
+        TransportRoute::UploadPack { .. } => upload(&repository, call),
+        TransportRoute::ReceivePack { .. } => {
+            let scope = [
+                Some(organization),
+                project.as_deref(),
+                repository.metadata["id"].as_str(),
+            ];
+            let in_review = || scenarios.active_branches_in(scope, None);
+            let response = receive::receive(git, (&key, &repository), &in_review, call);
+            scenarios.follow(git, scope);
+            response
+        }
+    }
+}
+
+/// Answers the request that a fetch or a push starts with.
+fn discover(repository: &Repository, call: &Call<'_>) -> Response {
     let query = call.request.uri().query();
-    if call.route == DISCOVERY && query == Some("service=git-receive-pack") {
-        return receive::advertise(&repository);
+    if query == Some("service=git-receive-pack") {
+        return receive::advertise(repository);
     }
-    if call.route == RECEIVE {
-        let scope = [
-            Some(organization),
-            project.as_deref(),
-            repository.metadata["id"].as_str(),
-        ];
-        let in_review = || scenarios.active_branches_in(scope, None);
-        let response = receive::receive(git, (&key, &repository), &in_review, call);
-        scenarios.follow(git, scope);
-        return response;
+    if !reads_version_2(call) {
+        return unsupported(NEEDS_VERSION_2);
     }
+    if query != Some("service=git-upload-pack") {
+        return unsupported("Smart Git discovery serves only git-upload-pack.");
+    }
+    let mut body = Vec::new();
+    for line in [
+        "version 2\n",
+        "ls-refs\n",
+        "fetch\n",
+        "object-format=sha1\n",
+    ] {
+        packet(&mut body, line.as_bytes());
+    }
+    body.extend_from_slice(b"0000");
+    wire(ADVERTISEMENT, body)
+}
+
+/// Lists the branches or sends the objects that a clone or a fetch asks for.
+fn upload(repository: &Repository, call: &Call<'_>) -> Response {
+    let query = call.request.uri().query();
     // Before a request too large to buffer, which it sends chunked, Git posts a lone flush packet
     // without the Git-Protocol header, to check that the server accepts its credentials.
-    if call.route == UPLOAD && is_probe(query, call) {
+    if is_probe(query, call) {
         return wire(RESULT, Vec::new());
     }
-    if !call
-        .request
-        .headers()
-        .get("git-protocol")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.split(':').any(|item| item == "version=2"))
-    {
-        return unsupported("Smart Git reads require Git wire protocol version 2.");
-    }
-    if call.route == DISCOVERY {
-        if query != Some("service=git-upload-pack") {
-            return unsupported("Smart Git discovery serves only git-upload-pack.");
-        }
-        let mut body = Vec::new();
-        for line in [
-            "version 2\n",
-            "ls-refs\n",
-            "fetch\n",
-            "object-format=sha1\n",
-        ] {
-            packet(&mut body, line.as_bytes());
-        }
-        body.extend_from_slice(b"0000");
-        return wire(ADVERTISEMENT, body);
+    if !reads_version_2(call) {
+        return unsupported(NEEDS_VERSION_2);
     }
     if query.is_some()
         || call
@@ -164,10 +163,19 @@ pub(crate) fn handle(devops: &DevOps, call: &Call<'_>) -> Response {
         return invalid("The Git upload-pack request has invalid packet framing or capabilities.");
     };
     match command {
-        "ls-refs" => refs(&repository, &arguments),
-        "fetch" => fetch(&repository, &arguments),
+        "ls-refs" => refs(repository, &arguments),
+        "fetch" => fetch(repository, &arguments),
         _ => unsupported("Git upload-pack supports only ls-refs and fetch."),
     }
+}
+
+/// Whether the client asks for version 2 of the Git wire protocol.
+fn reads_version_2(call: &Call<'_>) -> bool {
+    call.request
+        .headers()
+        .get("git-protocol")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.split(':').any(|item| item == "version=2"))
 }
 
 fn is_probe(query: Option<&str>, call: &Call<'_>) -> bool {

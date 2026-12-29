@@ -43,7 +43,7 @@ pub(crate) fn backup(vault: &KeyVault, name: &str) -> Response {
 }
 
 pub(crate) fn restore(vault: &KeyVault, call: &Call<'_>, configuration: &Value) -> Response {
-    let input = match vault.input(call) {
+    let input = match vault.input(call, "restore-secret") {
         Ok(input) => input,
         Err(response) => return response,
     };

@@ -1,9 +1,9 @@
 //! The Azure Storage provider for Azure Double.
 //!
 //! The crate declares the `storage` service on [`Host::Blob`], [`Host::Queue`] and
-//! [`Host::ResourceManager`]. Resource Manager creates storage accounts and lists their keys, and
-//! the Blob Storage and Queue Storage listeners serve path-style requests with Shared Key
-//! authentication for those accounts.
+//! [`Host::ResourceManager`]. Resource Manager creates, reads, updates and deletes accounts and
+//! lists their keys. The Blob Storage and Queue Storage listeners serve path-style requests with
+//! Shared Key authentication for those accounts.
 
 use azure_double_provider::Access;
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
@@ -14,6 +14,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use azure_double_ambient::Randomness;
 use azure_double_provider::http::HeaderValue;
+
+use accounts::AccountRoute;
+use blob::BlobRoute;
+use queue::QueueRoute;
 
 mod accounts;
 mod blob;
@@ -55,26 +59,29 @@ struct Storage {
 
 impl Provider for Storage {
     fn routes(&self) -> Vec<Route> {
-        let mut routes = queue::routes();
-        routes.extend(blob::routes());
-        routes.extend(accounts::routes());
-        routes
+        [
+            QueueRoute::routes(),
+            BlobRoute::routes(),
+            AccountRoute::routes(),
+        ]
+        .concat()
     }
 
-    fn access(&self, route: &str) -> Option<Access> {
-        accounts::access(route)
+    fn access(&self, call: &Call<'_>) -> Option<Access> {
+        AccountRoute::of(call).map(accounts::access)
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        if accounts::access(call.route).is_some() {
-            return self.accounts.handle(call);
+        if let Some(route) = AccountRoute::of(call) {
+            return self.accounts.handle(call, route);
         }
-        let (mut response, versions): (_, &[&str]) =
-            if call.route.starts_with("blob") || call.route.starts_with("container") {
-                (self.blobs.handle(call), &[blob::API_VERSION])
-            } else {
-                (self.queues.handle(call), &queue::API_VERSIONS)
-            };
+        let (mut response, versions): (_, &[&str]) = if let Some(route) = BlobRoute::of(call) {
+            (self.blobs.handle(call, route), &[blob::API_VERSION])
+        } else if let Some(route) = QueueRoute::of(call) {
+            (self.queues.handle(call, route), &queue::API_VERSIONS)
+        } else {
+            return wire::not_modeled("Storage", call.request);
+        };
         self.identify(call, versions, &mut response);
         response
     }
@@ -104,5 +111,44 @@ impl Storage {
                     .insert("x-ms-client-request-id", HeaderValue::clone(value));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use azure_double_ambient::ServiceClock;
+    use azure_double_provider::http::{Request, StatusCode};
+    use azure_double_provider::resources::Resources;
+    use azure_double_provider::{Bytes, Gate, Origins};
+
+    use super::*;
+
+    #[test]
+    fn a_call_to_an_undeclared_route_is_not_emulated() {
+        let clock = ServiceClock::new();
+        let accounts = accounts::Accounts::new(Resources::default());
+        let storage = Storage {
+            blobs: blob::Blobs::new(clock.clone(), accounts.clone()),
+            queues: queue::Queues::new(clock, accounts.clone()),
+            accounts,
+            request_seed: 0,
+            requests: AtomicU64::new(0),
+        };
+        let request = Request::builder()
+            .uri("/undeclared")
+            .body(Bytes::new())
+            .expect("a request");
+        let (origins, gate) = (Origins::default(), Gate::standard());
+        let call = Call::new("undeclared", &[], &request, &origins, &gate);
+
+        assert!(storage.access(&call).is_none());
+        let response = storage.handle(&call);
+
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        let body = String::from_utf8_lossy(response.body());
+        assert!(
+            body.contains("the Storage request GET /undeclared."),
+            "{body}"
+        );
     }
 }

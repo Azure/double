@@ -19,7 +19,7 @@ mod crate_table;
 mod deny;
 mod dev_container;
 mod engine;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "../tests/support/executable.rs"]
 mod executable;
 mod factory_windows;
@@ -42,6 +42,9 @@ mod rust_files;
 mod rust_modules;
 mod sample;
 mod sample_infra;
+#[cfg(test)]
+#[path = "../tests/support/scratch.rs"]
+mod scratch;
 mod version;
 mod verus;
 mod workspace_lints;
@@ -57,7 +60,8 @@ const USAGE: &str = "\
 Usage: cargo xtask <task>
 
 Tasks:
-  acceptance-suite <suite> [--executable <file> | --azure <subscription>]
+  acceptance-suite <suite> [--executable <file> |
+                   --azure <subscription> --test-tenant <tenant-id>]
                  Build an acceptance suite's images with Podman and run the
                  acceptance check and its control run on them, or run the
                  suite's client tests against Azure

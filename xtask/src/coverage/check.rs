@@ -56,7 +56,7 @@ pub(crate) fn findings(
             [pin] => pin,
             [] => {
                 findings.push(format!(
-                    "{}:{} names the operation {}, but no service with a spec pin in {REGISTRY} contains the file. Pin the service's specification or set `operation: None`.",
+                    "{}:{} names the operation {}, but no service with a spec pin in {REGISTRY} contains the file. Pin the service's specification, set `operation: None` in a `Route`, or leave `operation` out of a `#[route]`.",
                     route.file, route.line, route.operation
                 ));
                 continue;
@@ -175,7 +175,7 @@ fn against_spec(pin: &Pin, spec: &Spec, route: &NamedRoute) -> Option<String> {
     };
     let (Some(method), Some(path)) = (&route.method, &route.path) else {
         return Some(format!(
-            "{at} names the operation {}, but its method and path aren't written as `Method::<NAME>` and a string, so the check can't compare them with the specification.",
+            "{at} names the operation {}, but the check can't read its method or its path, so it can't compare them with the specification. Write the path as a string, and the method as `Method::<NAME>` in a `Route` or as `<NAME>` in a `#[route]`.",
             route.operation
         ));
     };
@@ -583,6 +583,33 @@ mod tests {
     }
 
     #[test]
+    fn a_declared_route_whose_path_is_not_a_string_fails() {
+        let source = r#"
+            routes! {
+                enum Subscriptions on ResourceManager {
+                    #[route(GET, LIST, operation = "Subscriptions_List")]
+                    #[route(GET, path::<1, 2>(), operation = "Subscriptions_List")]
+                    List = "subscription-list",
+                }
+            }
+        "#;
+        let routes = super::super::sources::routes_in("crates/arm/src/lib.rs", source).unwrap();
+
+        assert_eq!(
+            findings(
+                &[pin("arm")],
+                &[subscriptions()],
+                &routes,
+                &markers_for("arm", &routes)
+            ),
+            [
+                "crates/arm/src/lib.rs:4 names the operation Subscriptions_List, but the check can't read its method or its path, so it can't compare them with the specification. Write the path as a string, and the method as `Method::<NAME>` in a `Route` or as `<NAME>` in a `#[route]`.",
+                "crates/arm/src/lib.rs:5 names the operation Subscriptions_List, but the check can't read its method or its path, so it can't compare them with the specification. Write the path as a string, and the method as `Method::<NAME>` in a `Route` or as `<NAME>` in a `#[route]`.",
+            ]
+        );
+    }
+
+    #[test]
     fn only_a_listed_operation_may_leave_out_its_final_capture() {
         let mut vault = pin("vault");
         vault.optional_version = vec!["GetSecret".to_owned()];
@@ -821,7 +848,7 @@ services:
             ),
             [
                 "crates/arm/src/lib.rs:3 names the operation Tenants_Get, which arm spec 2022-12-01 at 0123456 doesn't define. Use an operationId from the pinned files.",
-                "crates/graph/src/lib.rs:3 names the operation Groups_List, but no service with a spec pin in docs/services/services.yaml contains the file. Pin the service's specification or set `operation: None`.",
+                "crates/graph/src/lib.rs:3 names the operation Groups_List, but no service with a spec pin in docs/services/services.yaml contains the file. Pin the service's specification, set `operation: None` in a `Route`, or leave `operation` out of a `#[route]`.",
             ]
         );
     }

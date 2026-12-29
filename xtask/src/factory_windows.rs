@@ -305,6 +305,7 @@ fn notices(crates: &str) -> Result<String, std::fmt::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
 
     /// A minimal PE32+ executable whose import table names `dlls`.
     fn executable_importing(dlls: &[&str]) -> Vec<u8> {
@@ -399,16 +400,10 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its scratch directories"
-    )]
     fn writes_each_executable_and_the_runtime_notices_replacing_an_earlier_copy() {
-        let scratch =
-            std::env::temp_dir().join(format!("xtask-factory-windows-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&scratch);
-        let built_dir = scratch.join("built");
-        let out_dir = scratch.join("out");
+        let scratch = Scratch::new("xtask", "factory-windows");
+        let built_dir = scratch.path("built");
+        let out_dir = scratch.path("out");
         fs::create_dir_all(&built_dir).unwrap();
         fs::create_dir_all(&out_dir).unwrap();
         fs::write(out_dir.join("runner.exe"), b"stale").unwrap();
@@ -447,6 +442,6 @@ mod tests {
             assert!(text.contains(needle), "the notices lack {needle:?}");
         }
         assert!(text.ends_with("\nRust crates\nexample 1.0.0\n"));
-        fs::remove_dir_all(&scratch).unwrap();
+        scratch.remove().expect("the scratch folder is removed");
     }
 }

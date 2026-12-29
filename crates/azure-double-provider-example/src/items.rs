@@ -12,20 +12,20 @@ use serde_json::json;
 const VERSION: &str = "2026-01-01";
 
 /// Answers `GET` with the item's name as captured, still percent-encoded.
-pub(crate) fn get(call: &Call<'_>) -> Response {
+pub(crate) fn get(name: &str, call: &Call<'_>) -> Response {
     if let Err(response) = check_version(call) {
         return response;
     }
-    json_response(StatusCode::OK, &json!({ "name": name(call) }))
+    json_response(StatusCode::OK, &json!({ "name": name }))
 }
 
 /// Accepts `PUT` as a long-running request: `202` with the `Location` to poll and the
 /// `Retry-After` delay in seconds.
-pub(crate) fn put(call: &Call<'_>) -> Response {
+pub(crate) fn put(name: &str, call: &Call<'_>) -> Response {
     if let Err(response) = check_version(call) {
         return response;
     }
-    let location = format!("/example/items/{}?api-version={VERSION}", name(call));
+    let location = format!("/example/items/{name}?api-version={VERSION}");
     let mut response = Response::new(Bytes::new());
     *response.status_mut() = StatusCode::ACCEPTED;
     let headers = response.headers_mut();
@@ -35,10 +35,6 @@ pub(crate) fn put(call: &Call<'_>) -> Response {
     );
     headers.insert(RETRY_AFTER, HeaderValue::from_static("1"));
     response
-}
-
-fn name<'c>(call: &'c Call<'_>) -> &'c str {
-    call.param("name").expect("the route captures {name}")
 }
 
 fn check_version(call: &Call<'_>) -> Result<(), Response> {

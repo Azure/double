@@ -647,11 +647,11 @@ behaviors:
         summary: The Resource Manager listener serves it at `api-version=2022-09-01`.
         detail: The Resource Manager listener serves this operation and returns `200` with the cloud metadata for `api-version=2022-09-01`. The Key Vault listener doesn't. See [What the CLI discovers](../arm/README.md#what-the-cli-discovers).
       - behavior: '`ResourceGroups_CreateOrUpdate`'
-        summary: The Resource Manager listener serves it at `api-version=2024-11-01`.
-        detail: The Resource Manager listener serves this operation for `api-version=2024-11-01`. The Key Vault listener doesn't. See [Create and read resource groups](../arm/README.md#create-and-read-resource-groups).
+        summary: The Resource Manager listener serves it at three api-versions.
+        detail: The Resource Manager listener serves this operation. The Key Vault listener doesn't. See [Create and read resource groups](../arm/README.md#create-and-read-resource-groups).
       - behavior: '`ResourceGroups_Get`'
-        summary: The Resource Manager listener serves it at `api-version=2024-11-01`.
-        detail: The Resource Manager listener serves this operation for `api-version=2024-11-01`. The Key Vault listener doesn't. See [Create and read resource groups](../arm/README.md#create-and-read-resource-groups).
+        summary: The Resource Manager listener serves it at three api-versions.
+        detail: The Resource Manager listener serves this operation. The Key Vault listener doesn't. See [Create and read resource groups](../arm/README.md#create-and-read-resource-groups).
       - behavior: '`Subscriptions_List`'
         summary: The Resource Manager listener serves it at three api-versions.
         detail: The Resource Manager listener serves this operation for `api-version=2022-12-01`, `2021-01-01` and `2016-06-01`. The Key Vault listener doesn't. See [List subscriptions](../arm/README.md#list-subscriptions).

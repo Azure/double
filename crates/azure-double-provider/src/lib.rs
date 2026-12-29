@@ -35,6 +35,7 @@ pub mod registry;
 mod resource_manager;
 pub mod resources;
 pub mod response;
+pub mod routes;
 pub mod secret;
 mod trust;
 
@@ -73,11 +74,11 @@ pub trait Provider: Send + Sync {
     /// Answers a request that matched one of this provider's routes.
     fn handle(&self, call: &Call<'_>) -> Response;
 
-    /// The [`Access`] the route whose [`Route::id`] is `route` declares, which puts it behind
-    /// Resource Manager's checks: the server runs them before [`Provider::handle`], answers a
-    /// request that fails one without calling it, and sets [`Call::admitted`] for one that
-    /// passes. The default declares none, so each route keeps its own checks.
-    fn access(&self, _route: &str) -> Option<Access> {
+    /// The [`Access`] that the route `call` matched declares, which puts it behind Resource
+    /// Manager's checks: the server runs them before [`Provider::handle`], answers a request that
+    /// fails one without calling it, and sets [`Call::admitted`] for one that passes. The default
+    /// declares none, so each route keeps its own checks.
+    fn access(&self, _call: &Call<'_>) -> Option<Access> {
         None
     }
 
@@ -158,7 +159,9 @@ pub trait Provider: Send + Sync {
 /// One HTTP route: a method and a path template on one host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
-    /// Names the route in [`Call::route`], so a provider knows which of its routes matched.
+    /// Names the route in [`Call::route`], so a provider knows which of its routes matched, and in
+    /// the request log. A provider that declares its routes with [`routes!`] matches an enum
+    /// instead of this text.
     pub id: &'static str,
     /// The listener and host name that serve the route.
     pub host: Host,
@@ -558,12 +561,10 @@ impl<'a> Call<'a> {
         self.admitted = Some(principal);
         self
     }
-}
 
-impl Call<'_> {
     /// Returns the segment captured by `{name}`, or `None` if the route has no such segment.
     #[must_use]
-    pub fn param(&self, name: &str) -> Option<&str> {
+    pub fn param(&self, name: &str) -> Option<&'a str> {
         self.params
             .iter()
             .find(|(captured, _)| *captured == name)

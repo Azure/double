@@ -231,10 +231,6 @@ fn commands_print_text_for_a_person() {
 /// A subscription seeded with its tenant reads back in ARM's shape through the management API and
 /// through the commands generated from the same declaration, and both give the same answer.
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
 fn seeded_subscriptions_read_back_the_same_through_the_api_and_the_commands() {
     const SUBSCRIPTION: &str = "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905";
     let text = std::fs::read_to_string(seed()).expect("the seed is readable");
@@ -248,21 +244,16 @@ fn seeded_subscriptions_read_back_the_same_through_the_api_and_the_commands() {
             "spendingLimit": "Off"
         }
     }]);
-    let path = std::env::temp_dir().join(format!(
-        "azure-double-subscriptions-{}.json",
-        std::process::id()
-    ));
-    std::fs::write(&path, document.to_string()).expect("the document is written");
+    let file = DocumentFile::new("subscriptions", &document);
     let server = Instance::start(BIN, &[]);
     let output = server.run(&[
         "tenant",
         "import",
         "--document",
-        path.to_str().expect("the path is text"),
+        file.path(),
         "--output",
         "json",
     ]);
-    let _ = std::fs::remove_file(&path);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let imported: Value = serde_json::from_slice(&output.stdout).expect("JSON");
     assert_eq!(imported["subscriptions"], 1);
@@ -636,10 +627,6 @@ const BODY_LIMIT: usize = 16 * 1024 * 1024;
 /// body limit: the import sends `{"document": ...}` as compact JSON, so a document whose request
 /// is one byte over the limit fails both, and one exactly at the limit passes both.
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
 fn directory_check_and_import_agree_at_the_body_limit() {
     let text = std::fs::read_to_string(seed()).expect("the seed is readable");
     let mut document: Value = serde_json::from_str(&text).expect("JSON");
@@ -652,19 +639,14 @@ fn directory_check_and_import_agree_at_the_body_limit() {
             json!({ "document": document }).to_string().len(),
             BODY_LIMIT + extra
         );
-        let path = std::env::temp_dir().join(format!(
-            "azure-double-body-limit-{}-{extra}.json",
-            std::process::id()
-        ));
-        std::fs::write(&path, document.to_string()).expect("the document is written");
-        let file = path.to_str().expect("the path is text");
+        let document_file = DocumentFile::new(&format!("body-limit-{extra}"), &document);
+        let file = document_file.path();
 
         let checked = Command::new(BIN)
             .args(["directory", "check", file])
             .output()
             .expect("azure-double runs");
         let imported = server.run(&["tenant", "import", "--document", file]);
-        let _ = std::fs::remove_file(&path);
 
         assert_eq!(imported.status.code(), Some(code), "{}", stderr(&imported));
         assert_eq!(checked.status.code(), Some(code), "{}", stderr(&checked));

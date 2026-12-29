@@ -46,11 +46,13 @@ The factory reads published Azure specifications, service documentation, and the
 | [Factory design](docs/factory/README.md) | The factory architecture: its components, how a service is built and checked, and the acceptance environment |
 | [Build a missing feature in one run](docs/factory/one-shot.md) | How to have the factory build something Azure Double lacks from one request, with an example |
 | [Find pull requests ready for review](docs/factory/checks/pr-dispatch.md) | How to list review candidates without posting to GitHub |
+| [Review pull requests as they become ready](docs/factory/pr-watch.md) | How to run a watcher that reviews each ready pull request with Copilot or Claude and posts the review, alongside other people's watchers |
 | [Factory workflows](docs/factory/workflows/README.md) | How the factory chooses a workflow, and one page for each workflow |
 | [Link-local addresses](docs/factory/checks/link-local-addresses.md) | How an acceptance suite lists the fixed link-local addresses that released clients call by default, how the check adds them with no route off the host, and what the report records about the container that adds them |
 | [Source-similarity check](docs/factory/checks/source-similarity.md) | How to run the check that reports code spans matching reference sources, what counts as a match, and how to read its report |
 | [Agent dispatch](docs/factory/agent-dispatch.md) | How `runner run` carries out each agent step with one call to an agent program, how to choose each agent's model, and how the call's cost becomes the step's spending |
 | [Copilot dispatch](docs/factory/agent-dispatch/copilot.md) | What `agent-dispatch` does when the agent program is the GitHub Copilot command-line program, and how the call's AI credits become the step's spending |
+| [Claude Code dispatch](docs/factory/agent-dispatch/claude.md) | What `agent-dispatch` does when the agent program is Claude Code: how it builds each agent from its definition, and how the call's cost in dollars becomes the step's spending |
 | [Client endpoint probes](docs/client-endpoints.md) | Which released Azure clients accept plain-HTTP endpoints, the settings each needs, the exact error when a client refuses, and how to run the probes |
 
 The factory design describes the intended design. It links to the code for each part that's built.
@@ -134,14 +136,14 @@ When a pull request is ready for review, [CODEOWNERS](.github/CODEOWNERS) on its
 
 ## Review your change with the contribution review agent
 
-The [pull request instructions](.github/instructions/pull-requests.instructions.md) say when a pull request needs this review and what to do with its findings. An AI agent runs it: the `contribution-review` custom agent reviews a pull request, a local change, a feature request, or selected Rust files against the repository's rules. It returns a report to you and doesn't post comments or change files. The [contribution review skill](.github/skills/contribution-review/SKILL.md) lists what it checks and the report format.
+The [pull request instructions](.github/instructions/pull-requests.instructions.md) say when a pull request needs this review and what to do with its findings. An AI agent runs it: River, the `azure-double:river` agent in the [factory plugin](factory/README.md), reviews a pull request, a local change, a feature request, or selected Rust files against the repository's rules. It returns a report to you and doesn't post comments or change files. The [contribution review skill](.github/skills/contribution-review/SKILL.md) lists what it checks and the report format.
 
 The review also reads changes you haven't committed. Before a review that decides whether you open or push, commit the change you mean to push and leave nothing else uncommitted in the worktree.
 
-To review a local change, save your proposed title and description in a file outside the worktree, so the review doesn't treat the file as part of your change. Then run [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) from the worktree. Replace `origin` with the remote that holds the pull request's target, `main` with the preceding branch for a stacked branch, and `../description.md` with your file:
+To review a local change, save your proposed title and description in a file outside the worktree, so the review doesn't treat the file as part of your change. Then run [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) from the root of the worktree. `--plugin-dir factory` loads the agent from the worktree, so you don't need to install the plugin. Replace `origin` with the remote that holds the pull request's target, `main` with the preceding branch for a stacked branch, and `../description.md` with your file:
 
 ```shell
-git fetch origin main && base=$(git rev-parse FETCH_HEAD) && description=$(cat ../description.md) && [ -n "$description" ] && copilot --agent contribution-review --no-ask-user --silent --deny-tool='write' --prompt "Start a new review. Review my local change against commit $base, using the review instructions from that commit. My proposed title and description follow.
+git fetch origin main && base=$(git rev-parse FETCH_HEAD) && description=$(cat ../description.md) && [ -n "$description" ] && copilot --plugin-dir factory --agent azure-double:river --no-ask-user --silent --deny-tool='write' --prompt "Start a new review. Review my local change against commit $base, using the review instructions from that commit. My proposed title and description follow.
 
 $description"
 ```
@@ -150,7 +152,7 @@ The command fetches the target branch and names the fetched commit in the reques
 
 The report's heading line is `Contribution review: <result>`, sometimes after `###`. A script can find that line with `grep -E '^(### )?Contribution review: '`. The heading alone doesn't say whether you can open the pull request: read the rows under **What to fix**, and check the two commits the report names. The reviewed head is the commit you mean to push, and the base is the commit you fetched.
 
-To review in a session instead, fetch the target, run `copilot --agent contribution-review` in your worktree, and ask for the review, naming the commit you fetched, for example "Review my local change against commit 0123abc, using the review instructions from that commit." Paste your proposed title and description after the request. For a stacked branch, fetch and name the preceding branch's commit. Start a new session for each review. Don't reuse the session that wrote the change.
+To review in a session instead, fetch the target, run `copilot --plugin-dir factory --agent azure-double:river` from the root of your worktree, and ask for the review, naming the commit you fetched, for example "Review my local change against commit 0123abc, using the review instructions from that commit." Paste your proposed title and description after the request. For a stacked branch, fetch and name the preceding branch's commit. Start a new session for each review. Don't reuse the session that wrote the change.
 
 ### The review on GitHub
 

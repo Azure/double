@@ -6,12 +6,15 @@ use azure_double_provider::Bytes;
 use azure_double_provider::http::{self, Method, StatusCode};
 use serde_json::json;
 
-use super::{DISCOVERY, MAX_PACKET, RECEIVE, REQUEST, UPLOAD, packet, receive, refs};
+use super::{MAX_PACKET, REQUEST, packet, receive, refs};
 use crate::DevOps;
 use crate::commits::ZERO;
 use crate::git::Repository;
 use crate::tests::{handle, repository};
 
+const DISCOVERY: &str = "devops.git.discovery";
+const UPLOAD: &str = "devops.git.uploadPack";
+const RECEIVE: &str = "devops.git.receivePack";
 const PUSH: &str = "application/x-git-receive-pack-request";
 const VERSION: (&str, &str) = ("git-protocol", "version=2");
 const UNKNOWN: &str = "0123456789abcdef0123456789abcdef01234567";

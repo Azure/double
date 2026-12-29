@@ -11,7 +11,9 @@
 //! shows the printed reply whole leaves it, a record that holds the session's last assistant
 //! message whole gives that message as the reply in its place, and otherwise the reply is
 //! `reply-incomplete`. A prompt too long for a command line goes to `prompt/prompt.md` beside
-//! the order, which the agent may read, and Copilot gets a short prompt that points to it.
+//! the order, which the agent may read, and Copilot gets a short prompt that points to it. An
+//! order whose arguments for Copilot include `--trust-folder` is refused, because Copilot does no
+//! work when it gets that option beside `--session-id` or another option that picks a session.
 #[path = "copilot/stream.rs"]
 mod stream;
 #[path = "copilot/tally.rs"]
@@ -36,6 +38,10 @@ const INLINE: usize = 12_000;
 
 /// The Copilot options that pick the session to run, so the call doesn't start one of its own.
 const PICKS: [&str; 4] = ["--session-id", "--resume", "-r", "--continue"];
+
+/// The Copilot option this program refuses. Copilot 1.0.129 exits without doing any work when
+/// it gets `--trust-folder` with `--session-id` or any other option in `PICKS`.
+const TRUST: &str = "--trust-folder";
 
 /// The smallest `--max-ai-credits` Copilot accepts. Version 1.0.125 refuses a lower limit with
 /// "Use at least 30 AI credits." and does no work.
@@ -62,6 +68,13 @@ impl Backend for Copilot {
     }
 
     fn prepare(&mut self, step: &Step<'_>) -> Result<Prepared, String> {
+        if let Some(trust) = step.extra.iter().find(|arg| gives(arg, TRUST)) {
+            return Err(format!(
+                "remove `{trust}`: `agent-dispatch copilot` does not accept it. Copilot does no work \
+                 when it gets `--trust-folder` with `--session-id`, which `agent-dispatch` adds to \
+                 read what a running call has spent, or with `--resume`, `-r`, or `--continue`"
+            ));
+        }
         let credits = step.cents;
         if credits < MINIMUM {
             let fix = if step.reserved == 0 {
@@ -109,7 +122,11 @@ impl Backend for Copilot {
         let _ = fs::remove_file(&usage);
         self.usage = usage;
         self.logs = Some(Logs::before(&logs));
-        Ok(Prepared { args, prompt: file })
+        Ok(Prepared {
+            args,
+            prompt: file,
+            input: None,
+        })
     }
 
     fn spending(&mut self) -> Spending {
@@ -179,17 +196,21 @@ fn given(prompt: &str, ending: &str, dir: &Path) -> Result<(String, Option<PathB
     Ok((pointer, Some(file)))
 }
 
+/// Whether the argument `arg` gives the option `flag`, alone or with a value after `=`.
+fn gives(arg: &str, flag: &str) -> bool {
+    arg.strip_prefix(flag)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+}
+
 /// Starts the call as a new session of its own: adds `--session-id` with a new ID to `args`, and
 /// returns the path of Copilot's record of that session under `home`. Adds nothing when the
 /// arguments passed to Copilot already pick a session or no home locates the records. An ID
 /// already in use would resume that session, so the ID has no record yet.
 fn session(extra: &[String], home: Option<&Path>, args: &mut Vec<OsString>) -> Option<PathBuf> {
-    let picks = |arg: &String| {
-        PICKS
-            .iter()
-            .any(|flag| arg == flag || arg.starts_with(&format!("{flag}=")))
-    };
-    if extra.iter().any(picks) {
+    if extra
+        .iter()
+        .any(|arg| PICKS.iter().any(|flag| gives(arg, flag)))
+    {
         return None;
     }
     let sessions = home?.join("session-state");
