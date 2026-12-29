@@ -7,11 +7,9 @@
 //! long the answer took, and what answered it. An entry never holds a request body or the
 //! `Authorization` header. The values taken from a header are a GUID in the answer's
 //! `x-ms-correlation-request-id`, kept as a parsed `Guid`, which the monitor reads, and the client:
-//! the first product token of the request's `User-Agent`, kept only when it is a short name, so no
-//! free text reaches the log. The client is kept as it arrived, and it's the whole `User-Agent`
-//! when that header is one such token. The log can't tell a name from a secret, so the guide warns
-//! against a secret in a `User-Agent`. A list with `after` shows both, and the service whose route
-//! the request matches.
+//! one of a fixed set of labels for the tool or Azure SDK language that the first product token of
+//! the request's `User-Agent` names, so nothing a client chose reaches the log. A list with `after`
+//! shows both, and the service whose route the request matches.
 //!
 //! `azure-double request list` and the `/api/management/requests` route list the ring, and the
 //! management listing declares the operations for any generated page. With `after`, the list reads
@@ -163,7 +161,7 @@ const ENTRY: &[Field] = &[
         name: "client",
         kind: Kind::Text,
         required: false,
-        summary: "The first product token of the request's User-Agent header, such as curl for curl/8.5.0. Present with after and in request show, when that token is 1 to 64 letters, digits, dots, underscores or hyphens.",
+        summary: "The client that the first product token of the request's User-Agent header names, as one of a fixed set of labels: AZURECLI, Mozilla, curl or python-requests, or azsdk-<language> for an Azure SDK, such as azsdk-net. Present with after and in request show, when that token names one of them.",
     },
     Field {
         name: "correlationId",
@@ -636,23 +634,35 @@ fn plain(text: &str, extra: &[u8]) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || extra.contains(&byte))
 }
 
-/// The longest client name the log keeps.
-const CLIENT_LIMIT: usize = 64;
+/// The tools the log names, each by the first product token of its `User-Agent`, which is also the
+/// label the log writes.
+const TOOLS: &[&str] = &["AZURECLI", "Mozilla", "curl", "python-requests"];
 
-/// The client a `User-Agent` value names: its first product token (RFC 9110, section 10.1.5), the
-/// text before the first `/` or whitespace, kept only when it is 1 to [`CLIENT_LIMIT`] ASCII
-/// letters, digits, `.`, `_`, or `-`. Any other value names no client, so a version, a comment or
-/// free text never reaches the log. A token that passes is kept as it arrived: the check can't
-/// tell a client's name from a secret.
+/// The Azure SDK languages the log names. An Azure SDK's first product token starts
+/// `azsdk-<language>-` and goes on with the package's name, and the log writes `azsdk-<language>`.
+const SDK_LANGUAGES: &[&str] = &["cpp", "go", "java", "js", "net", "python", "rust"];
+
+/// The client a `User-Agent` value names, as one of a fixed set of labels. The value's first
+/// product token (RFC 9110, section 10.1.5), the text before the first `/` or whitespace, names a
+/// client when it is one of [`TOOLS`], or `azsdk-<language>-` and a package name for one of
+/// [`SDK_LANGUAGES`]. Any other value names no client, so nothing a client chose reaches the log,
+/// a secret sent as the whole header included.
 pub(crate) fn client(user_agent: &[u8]) -> Option<String> {
     let token = user_agent
         .split(|byte| *byte == b'/' || byte.is_ascii_whitespace())
         .next()?;
-    let kept = (1..=CLIENT_LIMIT).contains(&token.len())
-        && token
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(byte));
-    kept.then(|| String::from_utf8_lossy(token).into_owned())
+    if let Some(tool) = TOOLS.iter().find(|tool| tool.as_bytes() == token) {
+        return Some((*tool).to_owned());
+    }
+    let rest = token.strip_prefix(b"azsdk-")?;
+    SDK_LANGUAGES
+        .iter()
+        .find(|language| {
+            rest.strip_prefix(language.as_bytes())
+                .and_then(|rest| rest.strip_prefix(b"-"))
+                .is_some_and(|package| !package.is_empty())
+        })
+        .map(|language| format!("azsdk-{language}"))
 }
 
 /// The header whose value ties an answer to the rest of one operation.
