@@ -274,7 +274,13 @@ fn blob_listing_filters_by_prefix() {
         call("PUT", "/blobfixture/files?restype=container", &[], b"").status,
         201
     );
-    for name in ["logs/a.txt", "logs/b.txt", "data/c.txt"] {
+    for name in [
+        "logs/a.txt",
+        "logs/b.txt",
+        "logs/2026/c.txt",
+        "logs/2026/01/d.txt",
+        "data/c.txt",
+    ] {
         let path = format!("/blobfixture/files/{name}");
         assert_eq!(
             call("PUT", &path, &[("x-ms-blob-type", "BlockBlob")], b"line").status,
@@ -291,6 +297,8 @@ fn blob_listing_filters_by_prefix() {
     let text = listed.text();
     assert!(text.contains("<Name>logs/a.txt</Name>"), "{text}");
     assert!(text.contains("<Name>logs/b.txt</Name>"), "{text}");
+    assert!(text.contains("<Name>logs/2026/c.txt</Name>"), "{text}");
+    assert!(text.contains("<Name>logs/2026/01/d.txt</Name>"), "{text}");
     assert!(!text.contains("data/c.txt"), "{text}");
     assert!(
         text.contains("<Content-Length>4</Content-Length>"),

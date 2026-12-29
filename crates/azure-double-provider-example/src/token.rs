@@ -9,26 +9,12 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use azure_double_ambient::{Deadline, ServiceClock};
+use azure_double_provider::http::StatusCode;
 use azure_double_provider::http::header::{AUTHORIZATION, HeaderValue, WWW_AUTHENTICATE};
-use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::{Bytes, Call, Host, Response, Route};
+use azure_double_provider::{Bytes, Call, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
-
-/// The route that answers only a request with a token in its lifetime.
-pub(crate) const PROTECTED: &str = "protected";
-
-/// The route that checks a token's lifetime, on the Graph listener.
-pub(crate) fn route() -> Route {
-    Route {
-        id: PROTECTED,
-        host: Host::Graph,
-        method: Method::GET,
-        path: "/example/v1.0/protected",
-        operation: None,
-    }
-}
 
 /// How long the example token lasts, in seconds.
 pub(crate) const LIFETIME: u64 = 3599;

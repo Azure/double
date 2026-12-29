@@ -6,11 +6,13 @@
 //! reaches each one.
 //!
 //! The test that runs each addressing's defaults binds the documented ports 7401 to 7404, so it
-//! runs them one after another in one test. Every test file runs in the same process at the same
-//! time, so no other test may bind those ports.
+//! runs them one after another in one test, the default sign-in authority of Azure Double's own
+//! cloud among them. Every test file runs in the same process at the same time, so no other test
+//! may bind those ports.
 
 use crate::support::child;
 use crate::support::graph::{self, Graph};
+use crate::support::instance;
 use crate::support::tls_client;
 use crate::support::unseeded;
 use std::net::TcpStream;
@@ -136,6 +138,106 @@ fn each_addressing_serves_its_names_over_https_with_its_profile() {
             ),
             "only the configured vault answers under {suffix}"
         );
+    }
+
+    a_created_vault_accepts_tokens_from_the_default_named_authority();
+}
+
+/// Under `--addressing named` with no sign-in option, the authority is at
+/// `https://login.<suffix>:7402`. A vault created through the Resource Manager trusts that
+/// authority: the Resource Manager accepts its token for the Resource Manager origin to create a
+/// resource group and the vault in it, and the vault accepts its token for the cloud's Key Vault
+/// audience to store a secret. Each name is reached at 127.0.0.1, and the vault reads the
+/// authority's metadata from its listener, so no lookup leaves the machine.
+fn a_created_vault_accepts_tokens_from_the_default_named_authority() {
+    let state = StateHome::new("addressing-default-authority");
+    let server = Server::start(
+        &state,
+        &[
+            "--addressing",
+            "named",
+            "--name-suffix",
+            "team.localhost",
+            "--portal-port",
+            "0",
+        ],
+    );
+    let endpoints = &server.ready["endpoints"];
+    assert_eq!(
+        endpoints["authority"], "https://login.team.localhost:7402/",
+        "{endpoints}"
+    );
+    let trusts_root = client(&export_root(BIN, &state));
+    import_signing_client(&server);
+    the_vault_configuration_accepts_only_the_authority_the_instance_serves(&server);
+    let authority = ("login.team.localhost", 7402);
+    let credential = (TENANT, CLIENT, SECRET);
+    let arm = token_at(
+        &trusts_root,
+        authority,
+        credential,
+        &resource_manager_audience(&server),
+    );
+    let vault = token_at(&trusts_root, authority, credential, OWN_VAULTS);
+
+    let created = create_sample_vault(&trusts_root, "management.team.localhost", 7401, &arm);
+    let uri = "https://sample-vault.vault.team.localhost:7404/";
+    assert_eq!(created["properties"]["vaultUri"], uri, "{created}");
+    let (status, head, body) = request_at(
+        &trusts_root,
+        "sample-vault.vault.team.localhost",
+        7404,
+        "PUT",
+        "/secrets/sample-secret?api-version=7.5",
+        &[
+            ("Authorization", vault.as_str()),
+            ("Content-Type", "application/json"),
+        ],
+        br#"{"value": "synthetic-value"}"#,
+    );
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, 200, "{head}\n{body}");
+    let secret: Value = serde_json::from_str(&body).expect("the stored secret");
+    assert!(
+        secret["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with(&format!("{uri}secrets/sample-secret/"))),
+        "{secret}"
+    );
+}
+
+/// Configures the vault through `server`'s portal with the sign-in authority the instance
+/// reports, which the configuration accepts, then with another name under the name suffix at the
+/// authority's port and with the authority's name on another port, which it refuses.
+fn the_vault_configuration_accepts_only_the_authority_the_instance_serves(server: &Server) {
+    let own = server.ready["endpoints"]["authority"]
+        .as_str()
+        .expect("an authority origin");
+    let port = port_of(server, "authority");
+    let other_name = format!("https://login.other.localhost:{port}/");
+    let other_port = format!("https://login.team.localhost:{}/", port + 1);
+    for (authority, expected) in [
+        (own, 200),
+        (other_name.as_str(), 400),
+        (other_port.as_str(), 400),
+    ] {
+        let document = json!({
+            "document": {
+                "tenant": TENANT,
+                "authority": authority,
+                "vaultName": "configured-vault",
+                "grants": {},
+            }
+        })
+        .to_string();
+        let answer = instance::send(
+            port_of(server, "portal"),
+            "PUT",
+            "/api/management/key-vault/configuration",
+            &[("Content-Type", "application/json")],
+            document.as_bytes(),
+        );
+        assert_eq!(answer.status, expected, "{authority}: {}", answer.text());
     }
 }
 
@@ -957,8 +1059,8 @@ fn handshake_at(
 
 /// Imports a tenant and configures the vault through `server`'s portal with the management
 /// commands, naming it `vault_name`, the one name the vault answers under its wildcard origin.
-/// The vault's authority must be at `localhost` or `127.0.0.1`, so it's the authority listener's
-/// port at `localhost`; a request without a token never reaches it.
+/// The vault's authority is the authority listener's port at `localhost`; a request without a
+/// token never reaches it.
 fn name_the_vault(server: &Server, vault_name: &str) {
     let portal = server.ready["endpoints"]["portal"]
         .as_str()
@@ -1076,6 +1178,17 @@ fn token(trusts_root: &Arc<ClientConfig>, authority: u16, resource: &str) -> Str
 fn token_as(
     trusts_root: &Arc<ClientConfig>,
     authority: u16,
+    credential: (&str, &str, &str),
+    resource: &str,
+) -> String {
+    token_at(trusts_root, ("localhost", authority), credential, resource)
+}
+
+/// A bearer header with a client-credentials token for `resource` from the authority at `name`
+/// on `port`, reached at 127.0.0.1, signed in to `tenant` as `client` with `secret`.
+fn token_at(
+    trusts_root: &Arc<ClientConfig>,
+    (name, port): (&str, u16),
     (tenant, client, secret): (&str, &str, &str),
     resource: &str,
 ) -> String {
@@ -1084,8 +1197,8 @@ fn token_as(
     );
     let (status, head, body) = request_at(
         trusts_root,
-        "localhost",
-        authority,
+        name,
+        port,
         "POST",
         &format!("/{tenant}/oauth2/v2.0/token"),
         &[("Content-Type", "application/x-www-form-urlencoded")],

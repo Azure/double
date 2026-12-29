@@ -39,8 +39,10 @@ pub struct Access {
 /// that order. The Resource Manager service offers them under [`ADMISSION`], and the server asks
 /// them before such a route's handler.
 pub trait Admission: fmt::Debug + Send + Sync {
-    /// Checks `call` for the route's `access`. `dispatched` is the caller of a dispatched call,
-    /// which skips the token check; a request from a client passes `None`.
+    /// Checks `call` for the route's `access`. `template` is the route's path template, from which
+    /// Resource Manager builds the resource ID that the authorization point decides the route's
+    /// action on. `dispatched` is the caller of a dispatched call, which skips the token check; a
+    /// request from a client passes `None`.
     ///
     /// # Errors
     ///
@@ -50,6 +52,7 @@ pub trait Admission: fmt::Debug + Send + Sync {
         &self,
         call: &Call<'_>,
         access: &Access,
+        template: &str,
         dispatched: Option<Principal>,
     ) -> Result<Principal, Response>;
 }

@@ -679,12 +679,12 @@ fn the_host_digest_tells_a_hard_link_from_a_copy() {
 #[test]
 fn a_group_member_counts_until_it_is_a_zombie() {
     let line = |state: &str, pgrp: u32| format!("41 (a (b) c) {state} 1 {pgrp} 41 0 -1");
-    assert!(concurrent::live_in_group(&line("S", 7), 7));
-    assert!(concurrent::live_in_group(&line("R", 7), 7));
-    assert!(!concurrent::live_in_group(&line("Z", 7), 7));
-    assert!(!concurrent::live_in_group(&line("X", 7), 7));
-    assert!(!concurrent::live_in_group(&line("S", 8), 7));
-    assert!(!concurrent::live_in_group("41 S 1 7", 7));
+    assert!(concurrent::process_group::live_in_group(&line("S", 7), 7));
+    assert!(concurrent::process_group::live_in_group(&line("R", 7), 7));
+    assert!(!concurrent::process_group::live_in_group(&line("Z", 7), 7));
+    assert!(!concurrent::process_group::live_in_group(&line("X", 7), 7));
+    assert!(!concurrent::process_group::live_in_group(&line("S", 8), 7));
+    assert!(!concurrent::process_group::live_in_group("41 S 1 7", 7));
 }
 
 #[test]

@@ -178,6 +178,224 @@ fn account_body() -> Value {
     json!({"location": "westus", "kind": "StorageV2", "sku": {"name": "Standard_LRS"}})
 }
 
+#[test]
+fn account_read_reflects_repeat_put_without_keys() {
+    let server = start();
+    let arm = Arm::new(&server);
+    let path = format!("{}?api-version={ARM_VERSION}", account_path(GROUP, ACCOUNT));
+    for tag in ["before", "after"] {
+        let mut input = account_body();
+        input["tags"] = json!({"purpose": tag});
+        let (status, written) = arm.put(GROUP, ACCOUNT, &input);
+        assert_eq!(status, 200);
+        let (status, read) = arm.send("GET", &path, &Value::Null);
+        assert_eq!(status, 200);
+        assert_eq!(read, written);
+        assert_eq!(read["tags"], input["tags"]);
+        assert!(read.get("keys").is_none() && read["properties"].get("keys").is_none());
+    }
+}
+
+#[test]
+fn account_read_refuses_unsupported_expansion() {
+    let server = start();
+    let arm = Arm::new(&server);
+    arm.create_account(ACCOUNT);
+    for query in ["$expand=geoReplicationStats", "%24expand=blobRestoreStatus"] {
+        let path = format!(
+            "{}?api-version={ARM_VERSION}&{query}",
+            account_path(GROUP, ACCOUNT)
+        );
+        let (status, body) = arm.send("GET", &path, &Value::Null);
+        assert_eq!(status, 501);
+        assert_eq!(body["error"]["code"], "NotImplemented");
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("$expand")
+        );
+    }
+}
+
+#[test]
+fn account_delete_releases_its_group_and_name() {
+    let server = start();
+    let arm = Arm::new(&server);
+    let keys = arm.create_account(ACCOUNT);
+    let path = format!("{}?api-version={ARM_VERSION}", account_path(GROUP, ACCOUNT));
+    let group =
+        format!("/subscriptions/{SUBSCRIPTION}/resourcegroups/{GROUP}?api-version=2024-11-01");
+    assert_eq!(arm.send("DELETE", &group, &Value::Null).0, 501);
+    assert_eq!(arm.send("GET", &path, &Value::Null).0, 200);
+
+    assert_eq!(arm.send("DELETE", &path, &Value::Null).0, 200);
+    assert_eq!(arm.send("DELETE", &path, &Value::Null).0, 204);
+    let (status, missing) = arm.send("GET", &path, &Value::Null);
+    assert_eq!(status, 404);
+    assert_eq!(missing["error"]["code"], "ResourceNotFound");
+    let new_keys = arm.create_account(ACCOUNT);
+    assert!(new_keys.iter().all(|key| !keys.contains(key)));
+    assert_eq!(arm.send("DELETE", &path, &Value::Null).0, 200);
+    assert_eq!(arm.send("DELETE", &group, &Value::Null).0, 202);
+}
+
+#[test]
+fn account_lists_follow_scope_and_account_lifetime() {
+    let server = start();
+    let arm = Arm::new(&server);
+    let collection = |scope: &str| {
+        format!(
+            "/subscriptions/{SUBSCRIPTION}{scope}/providers/Microsoft.Storage/storageAccounts?api-version={ARM_VERSION}"
+        )
+    };
+    let subscription = collection("");
+    let group = collection("/resourceGroups/QUEUE-GROUP");
+    let other_group = collection("/resourceGroups/other-group");
+    let account = |group, name| format!("{}?api-version={ARM_VERSION}", account_path(group, name));
+    let read = |path: &str| {
+        let (status, body) = arm.send("GET", path, &Value::Null);
+        assert_eq!(status, 200, "{body}");
+        body
+    };
+    let listed = |path: &str| {
+        let body = read(path);
+        assert!(body.get("nextLink").is_none());
+        let mut items = body["value"].as_array().expect("an array").clone();
+        for item in &items {
+            assert!(item.get("keys").is_none() && item["properties"].get("keys").is_none());
+        }
+        items.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
+        items
+    };
+    assert_eq!(listed(&group), Vec::<Value>::new());
+    let target_name = "listtarget";
+    let control_name = "listcontrol";
+    let target_path = account(GROUP, target_name);
+    let control_path = account("other-group", control_name);
+    assert_eq!(arm.put("other-group", control_name, &account_body()).0, 200);
+    let control = read(&control_path);
+
+    for marker in ["before", "updated", "recreated"] {
+        let mut input = account_body();
+        input["tags"] = json!({"marker": marker});
+        assert_eq!(arm.put(GROUP, target_name, &input).0, 200);
+        let target = read(&target_path);
+        assert_eq!(target["tags"], input["tags"]);
+        assert_eq!(listed(&group).as_slice(), std::slice::from_ref(&target));
+        assert_eq!(
+            listed(&other_group).as_slice(),
+            std::slice::from_ref(&control)
+        );
+        assert_eq!(listed(&subscription), [control.clone(), target]);
+        if marker != "before" {
+            assert_eq!(arm.send("DELETE", &target_path, &Value::Null).0, 200);
+            assert_eq!(listed(&group), Vec::<Value>::new());
+            assert_eq!(
+                listed(&subscription).as_slice(),
+                std::slice::from_ref(&control)
+            );
+        }
+    }
+    assert_eq!(arm.send("DELETE", &control_path, &Value::Null).0, 200);
+    assert_eq!(listed(&subscription), Vec::<Value>::new());
+
+    for path in [subscription, group] {
+        let refused = post(server.endpoint("resourceManager"), "GET", &path, "", &[]);
+        assert_eq!(refused.status, 401);
+        let body = refused.json();
+        assert_eq!(body["error"]["code"], "AuthenticationFailed");
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("'Authorization' header is missing"))
+        );
+    }
+}
+
+#[test]
+fn account_patch_keeps_identity_keys_and_omitted_metadata() {
+    let server = start();
+    let arm = Arm::new(&server);
+    let path = format!("{}?api-version={ARM_VERSION}", account_path(GROUP, ACCOUNT));
+    let mut body = account_body();
+    body["tags"] = json!({"stage": "original", "extra": "original"});
+    let (status, mut current) = arm.put(GROUP, ACCOUNT, &body);
+    assert_eq!(status, 200);
+    assert_eq!(
+        current["properties"]["encryption"]["keySource"],
+        "Microsoft.Storage"
+    );
+    let (status, original_keys) = arm.list_keys(GROUP, ACCOUNT);
+    assert_eq!(status, 200);
+    assert_eq!(original_keys["keys"].as_array().map(Vec::len), Some(2));
+    for patch in [
+        json!({}),
+        json!({"sku": {"name": "Standard_GRS"}}),
+        json!({"tags": {"stage": "replacement"}}),
+        json!({
+            "sku": {"name": "Standard_LRS"},
+            "tags": {},
+            "properties": {"encryption": {"keySource": "Microsoft.Storage"}}
+        }),
+    ] {
+        if let Some(sku) = patch["sku"].get("name") {
+            current["sku"]["name"] = sku.clone();
+        }
+        if let Some(tags) = patch.get("tags") {
+            current["tags"] = tags.clone();
+        }
+        assert_eq!(arm.send("PATCH", &path, &patch), (200, current.clone()));
+        assert_eq!(arm.send("GET", &path, &Value::Null), (200, current.clone()));
+    }
+    let (status, keys) = arm.list_keys(GROUP, ACCOUNT);
+    assert_eq!(status, 200);
+    assert!(keys == original_keys, "PATCH changed the account keys");
+}
+
+#[test]
+fn account_patch_refuses_unsupported_inputs_without_changing_metadata() {
+    let server = start();
+    let arm = Arm::new(&server);
+    arm.create_account(ACCOUNT);
+    let path = format!("{}?api-version={ARM_VERSION}", account_path(GROUP, ACCOUNT));
+    let baseline = arm.send("GET", &path, &Value::Null);
+    for patch in [
+        json!({"tags": {"numeric": 1}}),
+        json!({"tags": {"long": "v".repeat(257)}}),
+        json!({"tags": {"k".repeat(129): "value"}}),
+        json!({"tags": (0..16).map(|n| (format!("tag{n}"), json!("value"))).collect::<serde_json::Map<_, _>>()}),
+        json!({"sku": {"name": "Standard_ZRS"}}),
+        json!({"location": "eastus"}),
+        json!({
+            "tags": {"stage": "must-not-apply"},
+            "properties": {"encryption": {"keySource": "Microsoft.Keyvault"}}
+        }),
+    ] {
+        let (status, body) = arm.send("PATCH", &path, &patch);
+        assert_eq!(status, 501, "{body}");
+        assert_eq!(body["error"]["code"], "NotImplemented");
+        assert_eq!(arm.send("GET", &path, &Value::Null), baseline);
+    }
+    for (query, expected, code) in [
+        ("unimplemented=setting", 501, "NotImplemented"),
+        (
+            "repeated=first&repeated=second",
+            400,
+            "InvalidRequestContent",
+        ),
+    ] {
+        let (status, body) = arm.send(
+            "PATCH",
+            &format!("{path}&{query}"),
+            &json!({"tags": {"stage": "must-not-apply"}}),
+        );
+        assert_eq!(status, expected, "{body}");
+        assert_eq!(body["error"]["code"], code);
+        assert_eq!(arm.send("GET", &path, &Value::Null), baseline);
+    }
+}
+
 /// Creates the storage account `name` through Resource Manager, and returns its two keys.
 pub(super) fn create_account(server: &Instance, name: &str) -> Vec<Vec<u8>> {
     Arm::new(server).create_account(name)
@@ -413,6 +631,28 @@ fn stale_pop_receipts_are_refused() {
         call("DELETE", &format!("{message}?popreceipt={third}"), "").status,
         204
     );
+}
+
+#[test]
+fn percent_encoded_queue_paths_are_decoded() {
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    let signing_key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    let call =
+        |method: &str, path: &str, body: &str| request(&server, &signing_key, method, path, body);
+    assert_eq!(call("PUT", "/fixtureaccount/work-ready", "").status, 201);
+    let messages = "/fixture%61ccount/work%2Dready/messages";
+    let sent = call("POST", messages, &message_body('a', 1));
+    assert_eq!(sent.status, 201, "{}", sent.text());
+    let document = call("GET", messages, "").text();
+    let id = element(&document, "MessageId").replace('-', "%2D");
+    let receipt = element(&document, "PopReceipt");
+    let removed = call(
+        "DELETE",
+        &format!("{messages}/{id}?popreceipt={receipt}"),
+        "",
+    );
+    assert_eq!(removed.status, 204, "{}", removed.text());
 }
 
 #[test]

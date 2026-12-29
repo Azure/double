@@ -2,7 +2,8 @@ use super::super::Names;
 use super::{Kind, Made, SEARCHES, create_application};
 
 const GROUP: &str = "azure-double-acceptance-00000000000000ab";
-const TAG: &str = "acceptance-run=00000000000000cd";
+/// The tags of an object that the run created, as a search returns them.
+const TAGS: &str = r#"["acceptance-run=00000000000000cd"]"#;
 const ONE: &str = "00000000-0000-0000-0000-000000000001";
 const TWO: &str = "00000000-0000-0000-0000-000000000002";
 /// Objects that the run didn't create.
@@ -45,7 +46,7 @@ fn remove(
         deleted.push(args[4].replace("https://graph.microsoft.com/v1.0/", ""));
         Ok(String::new())
     };
-    let result = made.remove(&mut az, &Names::new(0xab, 0xcd));
+    let result = made.remove(&mut az, &Names::new(0xab, 0xcd, 0xef));
     (result, searches, deleted)
 }
 
@@ -67,7 +68,7 @@ fn a_run_that_knows_every_object_deletes_them_without_a_search() {
 
 #[test]
 fn a_run_that_misses_an_object_finds_it_and_deletes_each_once() {
-    let found = format!("{ONE} {TAG}\n{TWO} {TAG}");
+    let found = format!("{ONE} {TAGS}\n{TWO} {TAGS}");
     let (result, searches, deleted) = remove(&[ONE], &[&found], "none");
     assert_eq!(result, Ok(()));
     assert_eq!(searches, 1);
@@ -76,7 +77,7 @@ fn a_run_that_misses_an_object_finds_it_and_deletes_each_once() {
 
 #[test]
 fn a_search_that_lacks_an_object_is_repeated() {
-    let (one, two) = (format!("{ONE} {TAG}"), format!("{TWO} {TAG}"));
+    let (one, two) = (format!("{ONE} {TAGS}"), format!("{TWO} {TAGS}"));
     for (known, found) in [
         (&[ONE][..], [&*one, &two]),
         (&[], [&one, &two]),
@@ -100,7 +101,8 @@ fn a_search_for_an_object_that_never_shows_up_ends() {
 
 #[test]
 fn an_object_without_the_tag_is_left_alone_and_reported() {
-    let found = format!("{ONE} {TAG}\n{TWO} {TAG}\n{OTHER}\n{ANOTHER} acceptance-run=ce");
+    let found =
+        format!("{ONE} {TAGS}\n{TWO} {TAGS}\n{OTHER} []\n{ANOTHER} [\"acceptance-run=ce\"]");
     let (result, _, deleted) = remove(&[ONE], &[&found], "none");
     let error = result.expect_err("objects of someone else");
     assert!(
@@ -113,6 +115,52 @@ fn an_object_without_the_tag_is_left_alone_and_reported() {
     assert_eq!(deleted, [both(ONE), both(TWO)].concat());
 }
 
+/// The run's tag inside a longer text doesn't show that the run created the object.
+#[test]
+fn an_object_with_more_than_the_tag_in_its_text_is_left_alone() {
+    let tag = "acceptance-run=00000000000000cd";
+    for kind in [
+        Kind::User,
+        Kind::Group,
+        Kind::Application,
+        Kind::ServicePrincipal,
+    ] {
+        for text in [
+            format!("Not {tag}"),
+            format!("Not {tag} here"),
+            format!("{tag} was deleted"),
+            format!("{tag}\\nKeep this."),
+            format!(" {tag}"),
+        ] {
+            let found = format!("{OTHER} [\"{text}\"]");
+            let (result, deleted) = remove_one(kind, &found);
+            let error = result.expect_err("an object of someone else");
+            assert!(error.contains("doesn't have this run's tag"), "{error}");
+            assert_eq!(deleted, [""; 0], "{kind:?} {text}");
+        }
+        let (result, deleted) = remove_one(kind, &format!("{ONE} {TAGS}"));
+        assert_eq!(result, Ok(()));
+        assert_eq!(deleted.len(), 2, "{kind:?}");
+    }
+}
+
+/// Removes one planned object, of which the run doesn't know the ID, with an Azure CLI whose
+/// searches find `found`. Returns the result and each deletion.
+fn remove_one(kind: Kind, found: &str) -> (Result<(), String>, Vec<String>) {
+    let mut made = Made::default();
+    made.plan(kind, 1);
+    let mut deleted = Vec::new();
+    let mut az = |args: &[&str]| {
+        if args[2] == "get" {
+            return Ok(found.to_owned());
+        }
+        deleted.push(args[4].to_owned());
+        Ok(String::new())
+    };
+    let result = made.remove(&mut az, &Names::new(0xab, 0xcd, 0xef));
+    (result, deleted)
+}
+
 #[test]
 fn a_failed_deletion_doesnt_keep_the_others_from_being_deleted() {
     let (result, _, deleted) = remove(&[ONE, TWO], &[], &format!("applications/{ONE}"));
@@ -123,7 +171,7 @@ fn a_failed_deletion_doesnt_keep_the_others_from_being_deleted() {
 /// A search can also print something else.
 #[test]
 fn a_found_line_without_an_id_is_reported() {
-    let found = format!("WARNING {TAG}\n{TWO} {TAG}");
+    let found = format!("WARNING {TAGS}\n{TWO} {TAGS}");
     let (result, _, deleted) = remove(&[ONE], &[&found], "none");
     let error = result.expect_err("a line without an ID");
     assert!(error.contains("didn't return the ID"), "{error}");
@@ -145,14 +193,14 @@ fn create_and_remove(application: &str, principal: &str) -> (String, usize, Vec<
                 let new = args[4].ends_with("/applications");
                 if new { application } else { principal }.to_owned()
             }
-            "get" => format!("{TWO} {TAG}"),
+            "get" => format!("{TWO} {TAGS}"),
             _ => {
                 deleted.push(args[4].replace("https://graph.microsoft.com/v1.0/", ""));
                 String::new()
             }
         })
     };
-    let names = Names::new(0xab, 0xcd);
+    let names = Names::new(0xab, 0xcd, 0xef);
     let error = create_application(&mut az, &names, &mut made, GROUP)
         .err()
         .expect("no usable ID")

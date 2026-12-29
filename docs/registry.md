@@ -48,7 +48,7 @@ Two services may serve routes on one host, as Graph's host is shared, if no meth
 
 ## Select services
 
-By default every service starts. `azure-double start --service <name>` starts only that service, the services it needs, and the platform's own, and the option can repeat.
+By default every service starts. `azure-double start --service <name>` starts only that service, the services it needs, and the platform's own, and the option can repeat. For example, `--service key-vault` also starts `directory`, whose tenants Key Vault reads, and `arm`, Resource Manager, whose checks run before Key Vault's vault routes.
 
 Without `--service`, `start` reads the selection from the `AZURE_DOUBLE_SERVICES` environment variable, a list of service names separated by commas, such as `key-vault,mail`. Spaces around a name and empty entries are ignored, so an empty variable starts every service. Any `--service` replaces the variable instead of adding to it. When a name from the variable fails, the error says that the variable chose it.
 

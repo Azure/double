@@ -56,19 +56,13 @@ impl Agents {
         json_response(StatusCode::OK, &Value::Object(session))
     }
 
-    pub(super) fn delete_session(
-        &self,
-        call: &Call<'_>,
-        organization: &str,
-        agent: u64,
-    ) -> Response {
-        let session = call.param("sessionId").unwrap_or_default().to_owned();
+    pub(super) fn delete_session(&self, organization: &str, agent: u64, session: &str) -> Response {
         let closed = self.update(|db| {
             let org = db.organization(organization);
-            if org.sessions.get(&session) != Some(&agent) {
+            if org.sessions.get(session) != Some(&agent) {
                 return false;
             }
-            org.sessions.remove(&session);
+            org.sessions.remove(session);
             if let Some(record) = org.agents.get_mut(&agent) {
                 record.record["status"] = json!("offline");
             }
@@ -136,11 +130,15 @@ impl Agents {
         }
     }
 
-    pub(super) fn acknowledge(&self, call: &Call<'_>, organization: &str, agent: u64) -> Response {
+    pub(super) fn acknowledge(
+        &self,
+        call: &Call<'_>,
+        organization: &str,
+        agent: u64,
+        message: &str,
+    ) -> Response {
         let session = query(call, "sessionId").unwrap_or_default().to_owned();
-        let message = call
-            .param("messageId")
-            .and_then(|id| id.parse::<u64>().ok());
+        let message = message.parse::<u64>().ok();
         let acknowledged = self.update(|db| {
             let org = db.organization(organization);
             if org.sessions.get(&session) != Some(&agent) {
@@ -165,8 +163,9 @@ impl Agents {
         call: &Call<'_>,
         organization: &str,
         agent: u64,
+        request: &str,
     ) -> Response {
-        let Ok(request) = call.param("requestId").unwrap_or_default().parse::<u64>() else {
+        let Ok(request) = request.parse::<u64>() else {
             return request_missing();
         };
         let Ok(mut input) = serde_json::from_slice::<Map<String, Value>>(call.request.body())
@@ -199,14 +198,17 @@ impl Agents {
         json_response(StatusCode::OK, &Value::Object(input))
     }
 
-    pub(super) fn task(&self, call: &Call<'_>, organization: &str) -> Response {
-        let id = call
-            .param("taskId")
-            .unwrap_or_default()
-            .to_ascii_lowercase();
+    pub(super) fn task(
+        &self,
+        call: &Call<'_>,
+        organization: &str,
+        id: &str,
+        version: Option<&str>,
+    ) -> Response {
+        let id = id.to_ascii_lowercase();
         // The version comes from the path or from the `versionString` query.
         let version = match decoded_query(call, "versionString") {
-            Ok(queried) => call.param("versionString").map(str::to_owned).or(queried),
+            Ok(queried) => version.map(str::to_owned).or(queried),
             Err(refusal) => return refusal,
         };
         let Some(version) = version else {

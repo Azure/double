@@ -1,4 +1,10 @@
 {
+  "arm": {
+    "rules": [
+      { "pattern": "OpenID Connect|OAuth 2\\.0|bearer-token", "surface": "cross-cutting" },
+      { "pattern": ".", "surface": "control-plane" }
+    ]
+  },
   "graph": {
     "rules": [
       { "pattern": "throttl", "surface": "external-trigger" },

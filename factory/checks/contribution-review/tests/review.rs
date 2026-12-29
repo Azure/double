@@ -423,13 +423,14 @@ fn fails_on_an_unknown_revision() {
 #[test]
 fn rejects_wrong_arguments() {
     let repo = project("arguments");
-    let cases: [&[&str]; 4] = [
+    let cases: [&[&str]; 5] = [
         &["--base", "base"],
         &["--base", "base", "--head", "HEAD", "--head", "HEAD"],
         &["--base", "base", "--head"],
         &[
             "--base", "base", "--head", "HEAD", "--since", "base", "--since", "base",
         ],
+        &["--base", "base", "--head", "HEAD", "--since-base", "base"],
     ];
     for args in cases {
         let out = repo
@@ -442,7 +443,7 @@ fn rejects_wrong_arguments() {
         assert!(out.stdout.is_empty(), "{args:?}");
         assert_eq!(
             stderr.trim(),
-            "usage: contribution-review --base <revision> --head <revision> [--since <revision>]",
+            "usage: contribution-review --base <revision> --head <revision> [--since <revision> [--since-base <revision>]]",
             "{args:?}"
         );
     }
@@ -521,6 +522,68 @@ fn re_review_leaves_out_changes_that_came_from_a_rebase() {
     );
     assert!(!report.contains("gadget"), "{report}");
     assert!(!report.contains("AGENTS.md"), "{report}");
+}
+
+/// A stacked branch whose base was rewritten: the earlier review read `feature` from the old
+/// `lower`, which no longer is in `lower`'s history. `--since-base` names the old `lower`, so its
+/// change to the gadget isn't counted as part of the earlier pull request, and only the fix is
+/// listed. Without it, the earlier change starts at `base` and the old gadget change conflicts.
+#[test]
+fn re_review_starts_the_earlier_change_at_a_named_base() {
+    let repo = project("since-base");
+    repo.git(&["switch", "--quiet", "--create", "lower", "base"]);
+    repo.commit(&[(
+        "crates/gadget/src/lib.rs",
+        "pub fn gadget() -> u8 {\n    1\n}\n",
+    )]);
+    let old_lower = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["switch", "--quiet", "--create", "feature"]);
+    repo.commit(&[CODE, TEST, DOCS]);
+    let reviewed = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["switch", "--quiet", "--force-create", "lower", "base"]);
+    repo.commit(&[(
+        "crates/gadget/src/lib.rs",
+        "pub fn gadget() -> u16 {\n    2\n}\n",
+    )]);
+    repo.git(&[
+        "rebase", "--quiet", "--onto", "lower", &old_lower, "feature",
+    ]);
+    repo.commit(&[(
+        TEST.0,
+        "#[test]\nfn counts() {\n    assert_eq!(widget::count(), 2, \"two\");\n}\n",
+    )]);
+    let (out, report) = repo.run(&[
+        "--base",
+        "lower",
+        "--head",
+        "feature",
+        "--since",
+        &reviewed,
+        "--since-base",
+        &old_lower,
+    ]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}\n{report}");
+    assert_eq!(
+        items(&report, "Other changes"),
+        ["- `crates/widget/tests/count.rs` (modified)"],
+        "{report}"
+    );
+    let (_, report) = repo.review_since("lower", "feature", &reviewed);
+    assert!(report.contains("gadget"), "{report}");
+    let (out, report) = repo.run(&[
+        "--base",
+        "lower",
+        "--head",
+        "feature",
+        "--since",
+        &reviewed,
+        "--since-base",
+        "lower",
+    ]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{report}");
+    assert!(stderr.contains("isn't in the history of"), "{stderr}");
 }
 
 /// A rebase with no fix leaves nothing to review, even though base changed files.

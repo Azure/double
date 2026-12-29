@@ -3,6 +3,8 @@
 //! The `agent-routing` check reads them to report every problem it finds, and the runner reads
 //! them the same way to render a step's draft check only for an agent that can run commands.
 
+use std::path::{Path, PathBuf};
+
 /// Built-in Copilot tool groups an agent definition can grant.
 pub const TOOLS: [&str; 5] = ["read", "search", "edit", "shell", "web"];
 
@@ -42,6 +44,30 @@ impl Definition {
     }
 }
 
+/// Where agent `agent`'s definition is in the plugin directory `plugin`.
+#[must_use]
+pub fn file(plugin: &Path, agent: &str) -> PathBuf {
+    plugin
+        .join("com.github.copilot")
+        .join("agents")
+        .join(format!("{}.agent.md", agent.to_lowercase()))
+}
+
+/// The instructions in a definition's `text`: what follows its front matter.
+#[must_use]
+pub fn instructions(text: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    parts(&text).1.trim().to_owned()
+}
+
+/// The front matter of a definition's `text` and what follows it. A text without front matter
+/// is all instructions.
+fn parts(text: &str) -> (&str, &str) {
+    text.strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .unwrap_or(("", text))
+}
+
 fn unquote(value: &str) -> &str {
     let value = value.trim();
     value
@@ -59,10 +85,7 @@ fn unquote(value: &str) -> &str {
 #[must_use]
 pub fn read(name: &str, text: &str) -> Definition {
     let text = text.replace("\r\n", "\n");
-    let front = text
-        .strip_prefix("---\n")
-        .and_then(|rest| rest.split_once("\n---\n"))
-        .map_or("", |(front, _)| front);
+    let (front, _) = parts(&text);
     let mut definition = Definition::default();
     let mut problem = |kind, message| definition.problems.push(Problem { kind, message });
     let mut description = String::new();

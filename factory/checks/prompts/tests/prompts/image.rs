@@ -1174,3 +1174,33 @@ pub(crate) fn draft_build_check_skips_the_package_build() {
     assert_eq!(tree.engine_commands(), Vec::<Vec<String>>::new());
     assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
 }
+
+/// With `--draft` the build-the-fake check refuses a `package.result` that carries anything
+/// besides `passed` or `failed` at `/package/result`, with no container or host cargo, and the
+/// same draft with `passed` gets no schema finding.
+pub(crate) fn draft_build_check_refuses_a_package_result_outside_the_schema() {
+    let tree = Tree::new("package-draft-result");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, COMPILES);
+    let draft = check_claim(&tree, &base, &own, "passed; gate_status=0", &["--draft"]);
+    assert_eq!(draft.code, Some(1), "{}", draft.stderr);
+    let invalid =
+        "build-the-fake: schema-invalid: /package/result: value must be one of 'passed', 'failed'";
+    assert!(
+        draft.stderr.lines().any(|line| line == invalid),
+        "{}",
+        draft.stderr
+    );
+    assert_eq!(tree.engine_commands(), Vec::<Vec<String>>::new());
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+
+    let passed = check_claim(&tree, &base, &own, "passed", &["--draft"]);
+    assert_eq!(passed.code, Some(0), "{}", passed.stderr);
+    assert!(
+        !passed.stderr.contains("schema-invalid"),
+        "{}",
+        passed.stderr
+    );
+    assert_eq!(tree.engine_commands(), Vec::<Vec<String>>::new());
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+}

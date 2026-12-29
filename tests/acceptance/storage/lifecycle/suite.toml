@@ -1,0 +1,46 @@
+name = "storage-account-lifecycle-supported"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["127.0.0.1", "localhost"]
+required = [
+    "cli-storage-account-lifecycle",
+    "show-after-repeat-put",
+    "delete-present-then-absent",
+    "management-sdk-recreate-and-scope-keys",
+    "cli-core-management-bearer",
+    "dotnet-arm-storage-lifecycle",
+    "blob-recreate-isolation",
+    "queue-recreate-isolation",
+    "hermetic-storage-lifecycle",
+]
+
+[product]
+ready = 7406
+args = ["start", "--queue-port", "7406", "--blob-port", "7407", "--output", "json"]
+
+[[client]]
+name = "azure-cli-lifecycle"
+image = "localhost/storage-lifecycle-cli"
+results = "/tmp/results-cli.json"
+args = ["/tmp/results-cli.json"]
+versions = { "azure-cli" = "2.94.1", "azure-cli-core" = "2.94.1", "azure-mgmt-storage" = "25.3.0", "azure-core" = "1.39.0" }
+version_command = ["python3", "/acceptance/run.py", "--versions"]
+
+[[client]]
+name = "dotnet-queue-lifecycle"
+image = "localhost/storage-lifecycle-queue"
+results = "/tmp/results-queue.json"
+args = ["--lifecycle-results", "/tmp/results-queue.json"]
+env = { QUEUE_ENDPOINT = "http://127.0.0.1:7406/queueacceptance" }
+versions = { "Azure.Storage.Common" = "12.29.1", "Azure.Storage.Queues" = "12.28.2" }
+version_command = ["dotnet", "/acceptance/QueueAcceptance.dll", "--versions"]
+
+[[client]]
+name = "dotnet-blob-lifecycle"
+image = "localhost/storage-lifecycle-blob"
+results = "/tmp/results-blob.json"
+args = ["--lifecycle-results", "/tmp/results-blob.json"]
+env = { BLOB_ENDPOINT = "http://127.0.0.1:7407/blobacceptance" }
+versions = { "Azure.Storage.Blobs" = "12.30.2", "Azure.Storage.Common" = "12.29.1", "Azure.ResourceManager.Storage" = "1.9.0", "Azure.ResourceManager" = "1.14.0" }
+version_command = ["dotnet", "/acceptance/BlobAcceptance.dll", "--versions"]

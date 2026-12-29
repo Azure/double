@@ -1,0 +1,56 @@
+{
+  "cli-list-locations": [
+    "tests/acceptance/arm/list_locations_cli.py::cli_lists_locations"
+  ],
+  "sdk-list-locations-reads-zone-mapping": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_reads_the_zone_mapping_of_a_region"
+  ],
+  "sdk-list-every-public-region": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_lists_every_public_region"
+  ],
+  "sdk-zone-mappings-one-to-one": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_maps_each_zone_once"
+  ],
+  "sdk-region-without-zones-omits-mappings": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_omits_mappings_for_a_region_without_zones"
+  ],
+  "sdk-zone-order-stable-across-restarts": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_zone_order_survives_a_restart"
+  ],
+  "sdk-two-fixed-subscriptions-differ": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_two_fixed_subscriptions_differ"
+  ],
+  "sdk-subscriptions-may-share-zone-order": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_subscriptions_can_share_a_zone_order"
+  ],
+  "sdk-shared-location-data": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_location_data_is_shared"
+  ],
+  "cli-extended-locations-flag": [
+    "tests/acceptance/arm/list_locations_cli.py::cli_extended_locations_flag_keeps_regions"
+  ],
+  "sdk-extended-locations-flag": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_extended_locations_flag_keeps_regions"
+  ],
+  "sdk-unknown-subscription": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_unknown_subscription_matches_get"
+  ],
+  "sdk-other-tenant-subscription": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_other_tenant_subscription_matches_get"
+  ],
+  "sdk-missing-token": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_missing_token_matches_get"
+  ],
+  "sdk-invalid-token": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_invalid_token_matches_get"
+  ],
+  "sdk-expired-token": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_expired_token_matches_get"
+  ],
+  "sdk-missing-api-version": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_missing_api_version_matches_get"
+  ],
+  "sdk-unsupported-api-version": [
+    "tests/acceptance/arm/list_locations_sdk.py::sdk_unsupported_api_version_matches_get"
+  ]
+}

@@ -32,6 +32,7 @@
 use crate::{
     Defect, defect,
     late::{changed, commit_id, git, manifest_at},
+    lists::beside_crate_table,
     run::on_path,
     scope::{items, protocol, text},
 };
@@ -185,7 +186,7 @@ fn added(root: &Path, base: &str, commit: &str) -> Result<BTreeSet<(String, Stri
 
 /// The full commit ID that the first line of `target`, blank lines aside, names in the
 /// repository at `root`. The lines after it are notes for the run's agents.
-fn start(root: &Path, target: &str) -> Result<String, String> {
+pub(crate) fn start(root: &Path, target: &str) -> Result<String, String> {
     let target = target.trim().lines().next().unwrap_or_default().trim_end();
     let named = format!("{target}^{{commit}}");
     let id = git(
@@ -858,10 +859,12 @@ fn reused(root: &Path, base: &str, crates: &[&Value], members: &BTreeSet<String>
     defects
 }
 
-/// A defect for each file `commit` changes since `base` outside the `granted` crates and the
-/// workspace's `Cargo.toml` and `Cargo.lock`.
+/// A defect for each file `commit` changes since `base` outside the `granted` crates, the
+/// workspace's `Cargo.toml` and `Cargo.lock`, and the crate table of the architecture page.
 fn owned(root: &Path, base: &str, commit: &str, granted: &[&Value]) -> Vec<Defect> {
-    match changed(root, base, commit) {
+    match changed(root, base, commit)
+        .and_then(|files| beside_crate_table(root, base, commit, files))
+    {
         Ok(files) => files
             .into_iter()
             .filter(|file| {

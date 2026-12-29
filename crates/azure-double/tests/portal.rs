@@ -13,6 +13,7 @@ use child::{Child, HANG_LIMIT};
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 
 struct Portal {
+    #[cfg_attr(not(unix), expect(dead_code, reason = "only Unix signals the portal"))]
     child: Child,
     ready: String,
 }

@@ -200,9 +200,71 @@ Azure Double runs tests ported from Azurite's Blob and Queue Storage tests with 
 
 ## Storage Accounts
 
-Resource Manager serves three operations on `Microsoft.Storage/storageAccounts` at `api-version=2026-09-01`, the version that Azure CLI 2.94.1 and `Azure.ResourceManager.Storage` 1.9.0 send: check a name, create or update an account, and list its keys. An account is a `StorageV2` account with a standard SKU. A create request takes `location`, `kind`, `sku.name`, `tags`, and the platform-managed `properties.encryption` that the Azure CLI sends. Any other property, kind or SKU gets `501 NotImplemented` with a message that names it. Creating an account that exists in the same resource group updates its SKU and tags and keeps its keys, queues, containers, and blobs. `tags` is an object of string values, as for any [Azure resource tag](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/tag-resources), and another value gets `400 InvalidRequestContent`. So does a body that isn't a JSON object, a `location`, `kind` or `sku.name` that is missing or isn't a string, an empty `location`, or `properties` that aren't an object. A name check gets the same error without the strings `name` and `type`, or for another resource type.
+Resource Manager checks names, creates or updates accounts, reads and deletes accounts, and lists their keys at `api-version=2026-09-01`. An account is a `StorageV2` account with a standard SKU. A create request takes `location`, `kind`, `sku.name`, `tags`, and the platform-managed `properties.encryption` that the Azure CLI sends. Any other property, kind or SKU gets `501 NotImplemented` with a message that names it. Creating an account that exists in the same resource group updates its SKU and tags and keeps its keys, queues, containers, and blobs. `tags` is an object of string values, as for any [Azure resource tag](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/tag-resources), and another value gets `400 InvalidRequestContent`. So does a body that isn't a JSON object, a `location`, `kind` or `sku.name` that is missing or isn't a string, an empty `location`, or `properties` that aren't an object. A name check gets the same error without the strings `name` and `type`, or for another resource type.
 
-An account can't be read back, listed or deleted, so a resource group that holds one can't be deleted either. Restart Azure Double to remove accounts.
+Read an account with `GET` on its Resource Manager ID. The response gives the same identity, location, kind, SKU, tags, provisioning state, primary location, and local endpoints as the last successful `PUT`. It excludes account keys; use `listKeys` to get them. A missing account returns `404 ResourceNotFound` even when its group exists. Query parameters other than `api-version`, including `$expand=geoReplicationStats` and `$expand=blobRestoreStatus`, return `501 NotImplemented` with the parameter named rather than claiming expansion support.
+
+Delete an account with `DELETE` on the same ID. The response is `200` when it removes an account and `204` when the account is already absent. Deleting an account releases its name and its hold on the resource group. A new account with the same name has new keys and starts with no Blob or Queue data. Other accounts keep their keys and data. Delete the account before [deleting its resource group](../arm/README.md#delete-resource-groups).
+
+Use the [local Azure CLI routing and certificate setup](../../cli.md#run-a-client-scenario) for the account lifecycle. The [CLI and Python acceptance driver](../../../tests/acceptance/storage/lifecycle/run.py) uses a private Azure CLI profile, explicit cloud endpoints with `--skip-endpoint-discovery`, and the installation root for HTTPS. The [.NET acceptance driver](../../../tests/acceptance/storage/blob/Program.cs) also checks the lifecycle with the default Storage API version and `ArmClientOptions.Environment` set to the local HTTPS Resource Manager endpoint. Account listing has a separate [suite](#account-listing); PATCH updates are outside this lifecycle.
+
+Storage account reads and deletes pass through the Resource Manager authorization gate. The default gate does not evaluate Azure role assignments, so this lifecycle does not cover denial based on an account-scoped role.
+
+The lifecycle suite pins Azure CLI and `azure-cli-core` 2.94.1, `azure-mgmt-storage` 25.3.0, and `Azure.ResourceManager.Storage` 1.9.0. Run the nine supported regressions with `cargo xtask acceptance-suite storage/lifecycle`; passing them does not complete the factory gate. The separate [locked suite](../../../tests/acceptance/storage/lifecycle/locked.toml) keeps all ten required executable cases and remains incomplete while principal-specific denial is unsupported. The [guide](../../../tests/acceptance/storage/lifecycle/README.md) describes both suites, the hermetic boundary, and unsupported cases.
+
+| Lifecycle behavior | Published source | Local client pin | Azure validation |
+| --- | --- | --- | --- |
+| Check a name before create, while in use, and after deletion | [Check Name Availability](https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/check-name-availability?view=rest-storagerp-2026-09-01#responses) | Azure CLI 2.94.1; `azure-mgmt-storage` 25.3.0 | Open |
+| Create and update by repeat `PUT` | [Create](https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/create?view=rest-storagerp-2026-09-01) | Azure CLI 2.94.1; `azure-mgmt-storage` 25.3.0 | Open |
+| Read the stored account; distinguish absence | [Get Properties](https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/get-properties?view=rest-storagerp-2026-09-01#responses), [ResourceNotFound](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/error-not-found#symptoms) | CLI, Python SDK, and .NET management SDK | Open |
+| Return keys only through `listKeys`; generate new keys on recreation | [List Keys](https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/list-keys?view=rest-storagerp-2026-09-01#responses), [Manage account access keys](https://learn.microsoft.com/en-us/azure/storage/common/storage-account-keys-manage) | Azure CLI and `azure-cli-core` 2.94.1; `azure-mgmt-storage` 25.3.0 | Open |
+| Delete an existing account and repeat the delete before removing its group | [Delete](https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/delete?view=rest-storagerp-2026-09-01#responses) | Azure CLI 2.94.1; `Azure.ResourceManager.Storage` 1.9.0 | Open |
+| Remove only the deleted account's data and reject its old keys | [Recover a deleted storage account](https://learn.microsoft.com/en-us/azure/storage/common/storage-account-recover), [Authorize with Shared Key](https://learn.microsoft.com/en-us/rest/api/storageservices/authorize-with-shared-key) | `Azure.Storage.Blobs` 12.30.2; `Azure.Storage.Queues` 12.28.2 | Open |
+| `denied-storage-read-and-delete` | [Microsoft.Storage permissions](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/storage#microsoftstorage) | Unsupported: the gate lacks per-principal controls. | Open |
+| Deleted Blob endpoint before account recreation | [Recover a deleted storage account](https://learn.microsoft.com/en-us/azure/storage/common/storage-account-recover) | No local parity claim for DNS or a specific response. | Open |
+| Determine when Azure makes a deleted account name available again | [Delete](https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/delete?view=rest-storagerp-2026-09-01#responses) | No local parity claim for the Azure name-release interval. | Open |
+
+### Account Listing
+
+Use `az storage account list` for the selected subscription, or add `--resource-group <group>` to restrict it to one resource group. Group names are case-insensitive. Both REST list operations return `200` and a `value` array with the same supported fields as account GET: resource ID, name, type, location, kind, SKU, tags, provisioning state, primary location, and primary endpoints. An empty list returns `{"value":[]}`. The tested collections fit on a single page; compare membership without assuming an order. Lists leave out keys; use `listKeys` separately when your test needs a Shared Key.
+
+A repeated create request updates the current account document and keeps its keys and existing Blob and Queue data. Deleting the account removes it from both lists. Recreating the same name returns one document at the same resource ID with the new properties and fresh keys. Delete the account before [deleting its resource group](../arm/README.md#delete-resource-groups).
+
+Both collection routes are defined by the pinned [Storage Accounts REST specification](https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json) at `api-version=2026-09-01`: `GET /subscriptions/{subscriptionId}/providers/Microsoft.Storage/storageAccounts` and `GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts`.
+
+Run the separate nine-case locked suite with `cargo xtask acceptance-suite storage/listing`. It uses Azure CLI and `azure-cli-core` 2.94.1, `azure-mgmt-storage` 25.3.0, and `azure-core` 1.39.0 from the pinned official Azure CLI image. The suite controls its fictional tenants and subscriptions, checks membership without ordering assumptions, and keeps TLS verification enabled. The repeat-PUT case uses the Shared Key policy already shipped in that image to verify preserved Blob and Queue contents. [The suite guide](../../../tests/acceptance/storage/listing/README.md) explains the local green and closed-connection control checks.
+
+| Behavior | Status | Evidence or Reason |
+| --- | --- | --- |
+| `cli-scoped-storage-account-documents` | Supported | azure-cli 2.94.1; [Details](#listing-coverage-details) |
+| `cli-empty-storage-account-collections` | Supported | azure-cli 2.94.1; [Details](#listing-coverage-details) |
+| `cli-list-after-storage-account-delete-and-recreate` | Supported | azure-cli 2.94.1; [Details](#listing-coverage-details) |
+| `sdk-list-after-repeat-storage-account-put` | Supported | azure-mgmt-storage 25.3.0; [Details](#listing-coverage-details) |
+| `cli-rest-storage-account-list-wire` | Supported | azure-cli 2.94.1; [Details](#listing-coverage-details) |
+| `cli-core-raw-storage-account-list-wire` | Supported | azure-cli-core 2.94.1; [Details](#listing-coverage-details) |
+| `cli-core-managed-storage-account-list-lifecycle` | Supported | azure-cli-core 2.94.1; [Details](#listing-coverage-details) |
+| `azure-core-pipeline-storage-account-list-lifecycle` | Supported | azure-core 1.39.0; [Details](#listing-coverage-details) |
+| `cli-unauthenticated-storage-listing-gate` | Supported | azure-cli 2.94.1; [Details](#listing-coverage-details) |
+
+#### Listing Coverage Details
+
+| Behavior | What the test checks |
+| --- | --- |
+| `cli-scoped-storage-account-documents` | Group names ignore case; both lists match account GET without keys. |
+| `cli-empty-storage-account-collections` | An empty group and a subscription after deletion return an empty array. |
+| `cli-list-after-storage-account-delete-and-recreate` | Recreation lists the new document once; other accounts stay unchanged. |
+| `sdk-list-after-repeat-storage-account-put` | Repeat PUT updates the list and preserves keys, a blob, and a queue message. |
+| `cli-rest-storage-account-list-wire` | Explicit REST URLs return the expected account documents without keys. |
+| `cli-core-raw-storage-account-list-wire` | Raw CLI core requests check an existing account and an empty group. |
+| `cli-core-managed-storage-account-list-lifecycle` | The managed CLI core client lists before and after account deletion. |
+| `azure-core-pipeline-storage-account-list-lifecycle` | The Azure Core pipeline checks creation, listing, and deletion. |
+| `cli-unauthenticated-storage-listing-gate` | Both list routes return `401 AuthenticationFailed` without `Authorization`. |
+
+Azure validation remains open. The missing-header case shows the existing Resource Manager gate, not account-level role enforcement or an insufficient-claims challenge. Pagination fixtures, PATCH, new data-plane operations, and per-principal role assignment evaluation are outside this listing slice. The original incomplete lifecycle gate remains unchanged.
+
+### Account Metadata Updates
+
+Use `StorageAccounts_Update` at `api-version=2026-09-01` to replace or clear an account's tags and switch between `Standard_LRS` and `Standard_GRS`. PATCH preserves omitted fields, account keys, and existing Blob and Queue contents. Account GET and both lists show the updated document. [Account Metadata Updates](account-updates.md) describes the request limits, client commands, and separate 13-case suite.
 
 <!-- operations:start -->
 Azure Double implements 19 of 86 operations of Azure Storage 2026-10-06, from [azure-rest-api-specs at a0af72e](https://github.com/Azure/azure-rest-api-specs/tree/a0af72e72c4467678f58e404670c18a3f00ce2e1).

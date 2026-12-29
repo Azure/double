@@ -353,7 +353,7 @@ fn a_route_outside_every_pinned_service_is_refused() {
 
     assert_eq!(
         failed_check(&scratch),
-        "crates/other-provider/src/lib.rs:2 names the operation SetSecret, but no service with a spec pin in docs/services/services.yaml contains the file. Pin the service's specification or set `operation: None`.\n"
+        "crates/other-provider/src/lib.rs:2 names the operation SetSecret, but no service with a spec pin in docs/services/services.yaml contains the file. Pin the service's specification, set `operation: None` in a `Route`, or leave `operation` out of a `#[route]`.\n"
     );
 }
 

@@ -1,5 +1,5 @@
-//! `prompts` checks the evidence a service-build, version-update, or official-integration step
-//! returns against that step's contract.
+//! `prompts` checks the evidence a service-build, version-update, official-integration, or
+//! pr-review step returns against that step's contract.
 //!
 //! - `prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
 //!   [--shared PATH]... [--draft]` checks one step's output. It validates the output against the schema
@@ -13,19 +13,22 @@
 //!   described under contract 10. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 38` to every step, and the version-update
-//!   workflow `--contract 22`. A validation that passes none is checked under contract 1, which
-//!   holds a step to the base fields and rules and not to the fields and rules a later contract
-//!   adds.
+//!   The service-build workflow passes `--contract 42` to every step, and the version-update and
+//!   pr-review workflows `--contract 22`. A validation that passes none is checked under
+//!   contract 1, which holds a step to the base fields and rules and not to the fields and rules a
+//!   later contract adds.
 //!
 //!   From contract 4, build-the-fake returns `base`, the commit its build started from, and
 //!   every file its commit changed since `base` lies in the paths the registry lists for the
 //!   service the scenarios describe, or matches a shared path: a file any service build may
 //!   change. From contract 25 the shared paths are the registry's `shared` list and `--shared`
 //!   is refused; an earlier contract reads each `--shared PATH`. A path is a repository-relative
-//!   file, or a directory followed by `/**`. Contract 4
-//!   also requires select-scope to list the Portal pages the build adds in `portal_pages`, and
-//!   discover-behavior to list each client's documentation pages in `documentation`.
+//!   file, or a directory followed by `/**`. The commit may also change the crate table of
+//!   `docs/architecture.md`, and nothing else on that page, and the entries of the service's own
+//!   suites in `xtask/src/acceptance_suite.rs` and `.github/workflows/ci-acceptance.yml`.
+//!   Contract 4 also requires select-scope to list the Portal pages the build adds in
+//!   `portal_pages`, and discover-behavior to list each client's documentation pages in
+//!   `documentation`.
 //!
 //!   From contract 5, discover-behavior records each credential form the pinned clients send in
 //!   `credential_forms`, and the scenarios send each form or list it as unsupported. From
@@ -84,7 +87,7 @@
 //!   output.
 //!
 //!   From contract 9, a step that routes back accepts a question result: the output
-//!   `copilot-dispatch` writes when the agent's reply ends by asking the operator a question,
+//!   `agent-dispatch` writes when the agent's reply ends by asking the operator a question,
 //!   `{"reply_question": Q, ...}` with the same question asked at one of the step's route-back
 //!   pointers, such as `/needs_evidence/select-scope`. Any other shape fails as
 //!   `question-unroutable`. A step with no route back has no one to ask, so under every
@@ -225,6 +228,20 @@
 //!   fails as `credential-uncited` without one. A file in a `tests` folder, named `tests.rs`, or
 //!   marked `#![cfg(test)]`, and an inline item a `#[cfg(test)]` marks, belong to tests. A run on
 //!   a contract before 38 isn't asked.
+//!   From contract 42, write-service-docs reconciles the page with the guides, the Markdown files
+//!   directly under `docs/` other than `docs/services.md`. A claim names the service when it holds
+//!   a registry form of the service or its provider crate outside link targets and URLs. A guide
+//!   section the page links or whose heading names the service, whose text before its first
+//!   subsection names a pinned client with its version, fails
+//!   `guide-setting-unmentioned: VAR (PATH#ANCHOR)` for each environment variable it shows as a
+//!   setting that the page neither names nor reaches by a link to that section. When the build
+//!   implements a scenario, a guide line with a claim that says `501`, `no provider`,
+//!   `without a provider`, `no route`, `serves no`, or `unserved`, other than of an unknown or
+//!   unrouted path or a request-log status filter, fails `guide-stale: PATH:LINE` when the claim
+//!   names a request path of the scope's operations, or names no request path and names the
+//!   service or lies in a section whose heading names it. From the build's commit, a guide change
+//!   outside the text about the service there, or a new guide file, fails
+//!   `guide-edit-outside: PATH:LINE`. A run on a contract before 42 isn't asked.
 //!   With the `service` input, select-scope records the outcome the request's `Outcome:` line names
 //!   for a service with an official implementation, or holds the run until the request names one
 //!   clearly; without it, select-scope records only what a workflow from before outcomes routes.
@@ -254,6 +271,9 @@
 //!   has no such operation. Discovery's prompt from contract 19 tells the agent to run it and to
 //!   record every listed operation under `external_operations` or `dependencies`. Exit status 2
 //!   is a usage or file error.
+//! - `prompts --copy-input --input NAME FILE` prints `FILE` as it is. The pr-review workflow's
+//!   `check-input` command step runs it, so the step's check holds the `pull-request` input to
+//!   its schema before an agent runs. Exit status 2 is a usage or file error.
 //! - `prompts --register-service --input select-scope FILE --input build-protocol-crates FILE`
 //!   registers the scope's service in the repository whose root is the working directory, which
 //!   is at the protocol crates' commit and clean. For a service `docs/services/services.yaml`
@@ -280,6 +300,17 @@
 //!   no page lies beside the folders, and every relative link in the folder's pages resolves
 //!   to a file and to the heading its fragment names. Exit status 1
 //!   prints one `service-links: CODE: DETAIL` line per defect.
+//! - `prompts --target-base-update --from FILE --to FILE` checks that the commit whose full ID
+//!   is the first line of `--to`, blank lines aside, may replace the one `--from` names as the
+//!   target base of a run in progress, in the repository whose root is the working directory.
+//!   The update must descend from the recorded base and change only the paths in `ALLOWED` in
+//!   `update.rs`, the newer files that the procedure for a run in progress in
+//!   `docs/factory/README.md` lists. Exit status 1 prints one
+//!   `target-base-update: CODE: DETAIL` line per defect: `target-base-not-commit` when the
+//!   first line of `--from` or `--to` isn't a commit's full ID, such as a branch name or an
+//!   annotated tag's ID, `target-base-unresolved`, `update-not-descendant`, or
+//!   `path-not-factory` for each other path the update changes.
+//!   Exit status 2 is a usage, file, or Git error.
 mod coverage;
 mod crates;
 mod credentials;
@@ -288,8 +319,10 @@ mod digest;
 mod docs;
 mod external;
 mod forms;
+mod guides;
 mod late;
 mod listeners;
+mod lists;
 mod markdown;
 mod numbers;
 mod official;
@@ -303,6 +336,7 @@ mod record;
 mod register;
 mod registry;
 mod rerun;
+mod review;
 mod run;
 mod scenarios;
 mod schema;
@@ -314,6 +348,7 @@ mod shown;
 mod sources;
 mod trailers;
 mod transports;
+mod update;
 mod usecase;
 mod version;
 mod workflow;
@@ -336,9 +371,11 @@ const USAGE: &str =
                 [--contract N]
        prompts --coverage-matrix [--contract N] --input NAME FILE... [--details ROW]...
        prompts --provided-operations --input select-scope FILE
+       prompts --copy-input --input NAME FILE
        prompts --register-service --input select-scope FILE --input build-protocol-crates FILE
                 [--contract N]
        prompts --service-links DIR
+       prompts --target-base-update --from FILE --to FILE
        prompts --xtask-coverage [--check | --refresh]";
 
 /// One defect in a step's output: a stable code and what it concerns.
@@ -360,15 +397,17 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 /// check holds the official result's cases, reference answers, and exact numbers.
 pub(crate) const ROUTING: u8 = 22;
 
-/// The newest step contract this check knows, [`credentials::FROM`]. Contract 19 adds
+/// The newest step contract this check knows, [`guides::FROM`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
 /// the evaluation to name the record of its own package run, contract 27 has the build-the-fake
-/// check build the package and run its tests itself, contract 28 routes a scope client that
-/// sends no requests from discovery back to scope, and contract 38 fails a build that reads
-/// the process environment or holds a credential constant.
-const CURRENT: u8 = credentials::FROM;
+/// check build the package and run its tests itself, contract 28,
+/// [`scope::CLIENT_ROUTE`], routes a scope client that sends no requests from discovery back to
+/// scope, contract 38 fails a build that reads the process environment or holds a credential
+/// constant, and contract 42, [`guides::FROM`], reconciles the service page with the
+/// repository's guides.
+const CURRENT: u8 = guides::FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -410,12 +449,19 @@ enum Mode {
     Provided {
         scope: PathBuf,
     },
+    Copy {
+        file: PathBuf,
+    },
     Register {
         scope: PathBuf,
         crates: PathBuf,
     },
     ServiceLinks {
         dir: PathBuf,
+    },
+    TargetBaseUpdate {
+        from: PathBuf,
+        to: PathBuf,
     },
     XtaskCoverage {
         flag: Option<String>,
@@ -429,11 +475,10 @@ enum Mode {
 fn arguments() -> Result<Mode, String> {
     let mut args = env::args().skip(1);
     let mut flags = std::collections::BTreeMap::new();
-    let mut inputs = Vec::new();
-    let mut shared = Vec::new();
-    let mut details = Vec::new();
+    let (mut inputs, mut shared, mut details) = (Vec::new(), Vec::new(), Vec::new());
     let (mut acceptance, mut replay, mut matrix, mut provided) = (false, false, false, false);
-    let (mut xtask, mut draft, mut register) = (false, false, false);
+    let (mut xtask, mut draft, mut register, mut update) = (false, false, false, false);
+    let mut copy = false;
     let mut task_flags = Vec::new();
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -442,14 +487,12 @@ fn arguments() -> Result<Mode, String> {
             "--coverage-matrix" => matrix = true,
             "--provided-operations" => provided = true,
             "--register-service" => register = true,
+            "--copy-input" => copy = true,
+            "--target-base-update" => update = true,
             "--xtask-coverage" => xtask = true,
             "--draft" => draft = true,
             "--check" | "--refresh" => task_flags.push(flag),
-            "--input" => {
-                let name = args.next().ok_or("`--input` needs a name and a file")?;
-                let path = args.next().ok_or("`--input` needs a name and a file")?;
-                inputs.push((name, PathBuf::from(path)));
-            }
+            "--input" => inputs.push(input_argument(&mut args)?),
             "--details" => details.push(args.next().ok_or("`--details` needs a row")?),
             "--shared" => {
                 let path = args.next().ok_or("`--shared` needs a path")?;
@@ -457,7 +500,7 @@ fn arguments() -> Result<Mode, String> {
                 shared.push(path);
             }
             "--workflow" | "--step" | "--output" | "--contract" | "--evaluation"
-            | "--service-links" | "--docs" | "--acceptance" => {
+            | "--service-links" | "--docs" | "--acceptance" | "--from" | "--to" => {
                 let value = args.next().ok_or(format!("`{flag}` needs a value"))?;
                 if flags.insert(flag.clone(), value).is_some() {
                     return Err(format!("`{flag}` is given twice"));
@@ -466,7 +509,7 @@ fn arguments() -> Result<Mode, String> {
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
-    let command = acceptance || replay || matrix || provided || register;
+    let command = acceptance || replay || matrix || provided || register || update || copy;
     if xtask || !task_flags.is_empty() {
         let modes = command || draft || !flags.is_empty();
         let other = modes || !inputs.is_empty() || !shared.is_empty() || !details.is_empty();
@@ -485,7 +528,9 @@ fn arguments() -> Result<Mode, String> {
     if !matrix && !details.is_empty() {
         return Err("`--details` applies only to `--coverage-matrix`".to_owned());
     }
-    let mode = if matrix {
+    let mode = if update {
+        update_mode(&inputs, take("--from"), take("--to"))?
+    } else if matrix {
         Mode::Matrix {
             inputs,
             details,
@@ -495,6 +540,8 @@ fn arguments() -> Result<Mode, String> {
         provided_mode(&inputs)?
     } else if register {
         register_mode(&inputs)?
+    } else if copy {
+        copy_mode(&inputs)?
     } else if links {
         Mode::ServiceLinks {
             dir: take("--service-links")?.into(),
@@ -528,6 +575,13 @@ fn arguments() -> Result<Mode, String> {
     }
 }
 
+/// The name and file after `--input`.
+fn input_argument(args: &mut impl Iterator<Item = String>) -> Result<(String, PathBuf), String> {
+    let name = args.next().ok_or("`--input` needs a name and a file")?;
+    let path = args.next().ok_or("`--input` needs a name and a file")?;
+    Ok((name, PathBuf::from(path)))
+}
+
 /// The `--provided-operations` mode, given only the `select-scope` input.
 fn provided_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
     match inputs {
@@ -536,6 +590,29 @@ fn provided_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
         }),
         _ => Err("`--provided-operations` needs `--input select-scope FILE`".to_owned()),
     }
+}
+
+/// The `--copy-input` mode, given one input.
+fn copy_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
+    match inputs {
+        [(_, file)] => Ok(Mode::Copy { file: file.clone() }),
+        _ => Err("`--copy-input` needs one `--input NAME FILE`".to_owned()),
+    }
+}
+
+/// The `--target-base-update` mode, given `--from` and `--to` and no input.
+fn update_mode(
+    inputs: &[(String, PathBuf)],
+    from: Result<String, String>,
+    to: Result<String, String>,
+) -> Result<Mode, String> {
+    if !inputs.is_empty() {
+        return Err("`--target-base-update` takes only `--from` and `--to`".to_owned());
+    }
+    Ok(Mode::TargetBaseUpdate {
+        from: from?.into(),
+        to: to?.into(),
+    })
 }
 
 /// The `--register-service` mode, given only the `select-scope` and `build-protocol-crates`
@@ -782,6 +859,7 @@ fn check_step(
             defects.extend(docs::setup(&output, workflow, contract));
         }
         "publish-results" => defects.extend(publish_results(&output, &input, contract)),
+        "review" => defects.extend(review::check(&output, input("pull-request"))),
         _ => {}
     }
     Ok(defects)
@@ -1152,6 +1230,18 @@ fn coverage_matrix(
     Ok(ExitCode::SUCCESS)
 }
 
+/// Prints `file` as it is, so a command step's output is a run input that the step's check
+/// then holds to the step's output schema.
+fn copy_input(file: &Path) -> Result<ExitCode, String> {
+    let bytes =
+        fs::read(file).map_err(|error| format!("cannot read {}: {error}", file.display()))?;
+    io::stdout()
+        .lock()
+        .write_all(&bytes)
+        .map_err(|error| format!("cannot write {}: {error}", file.display()))?;
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Prints the scope operations another service provides, from the `select-scope` input.
 fn provided_operations(scope: &Path) -> Result<ExitCode, String> {
     let scope = read_json(scope)?.map_err(|error| format!("select-scope: {error}"))?;
@@ -1219,6 +1309,18 @@ fn register_service(scope: &Path, crates: &Path) -> Result<ExitCode, String> {
     }
 }
 
+/// Checks that the target base `to` names may replace the one `from` names on a run in
+/// progress, in the repository whose root is the working directory.
+fn target_base_update(from: &Path, to: &Path) -> Result<ExitCode, String> {
+    let read = |path: &Path| {
+        fs::read_to_string(path).map_err(|error| format!("cannot read {}: {error}", path.display()))
+    };
+    let (from, to) = (read(from)?, read(to)?);
+    let defects = update::check(Path::new("."), &from, &to)?;
+    let passed = "the update descends from the target base and changes only factory files";
+    Ok(report("target-base-update", defects, passed))
+}
+
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status:
 /// 3 when a `scenarios-unlisted` defect says that only the list describing committed work is
 /// missing, otherwise 1.
@@ -1284,11 +1386,13 @@ fn main() -> ExitCode {
         } => coverage_matrix(&inputs, &details, contract),
         Mode::Provided { scope } => provided_operations(&scope),
         Mode::Register { scope, crates } => register_service(&scope, &crates),
+        Mode::Copy { file } => copy_input(&file),
         Mode::XtaskCoverage { flag } => operations::coverage(flag.as_deref()),
         Mode::ServiceLinks { dir } => docs::service_links(&dir).map(|defects| {
             let passed = format!("every link in {} resolves", dir.display());
             report("service-links", defects, &passed)
         }),
+        Mode::TargetBaseUpdate { from, to } => target_base_update(&from, &to),
     });
     result.unwrap_or_else(|error| {
         let _ = writeln!(io::stderr().lock(), "prompts: {error}\n{USAGE}");

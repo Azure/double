@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::ops::RangeInclusive;
 
 use azure_double_provider::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
-use azure_double_provider::{Bytes, Call, Request, Response, resources};
+use azure_double_provider::{Bytes, Request, Response, resources};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ring::hmac;
@@ -267,11 +267,6 @@ pub(super) fn set_metadata(response: &mut Response, metadata: &Metadata) {
             .expect("metadata names were validated");
         response.headers_mut().insert(name, value.clone());
     }
-}
-
-/// The percent-decoded path segment that the route captured as `name`.
-pub(super) fn parameter(call: &Call<'_>, name: &str) -> String {
-    call.param(name).map_or_else(String::new, resources::decode)
 }
 
 /// Whether `name` follows the naming rules that queues and

@@ -7,29 +7,9 @@
 //! `api.requestedAccessTokenVersion` selects it.
 
 use azure_double_provider::cloud::CloudProfile;
-use azure_double_provider::http::Method;
 use serde_json::{Value, json};
 
 use super::{TenantRead, issuance::TokenVersion};
-
-/// Routes that exist only in the v1.0 endpoint family.
-///
-/// The v1.0 authorize and token endpoints appear in the metadata so that libraries reading it
-/// find every required field, but they answer `unsupported_operation`: clients in scope use the
-/// v2.0 endpoints.
-pub(super) fn routes() -> [(Method, &'static str, &'static str); 5] {
-    [
-        (
-            Method::GET,
-            "discovery-v1",
-            "/{tenant}/.well-known/openid-configuration",
-        ),
-        (Method::GET, "keys", "/{tenant}/discovery/keys"),
-        (Method::GET, "authorize-v1", "/{tenant}/oauth2/authorize"),
-        (Method::POST, "authorize-v1", "/{tenant}/oauth2/authorize"),
-        (Method::POST, "token-v1", "/{tenant}/oauth2/token"),
-    ]
-}
 
 /// The tenant's v1.0 sign-in metadata document, served at `openid-configuration`.
 ///

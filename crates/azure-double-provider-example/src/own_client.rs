@@ -13,30 +13,17 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
+use azure_double_provider::http::StatusCode;
 use azure_double_provider::http::header::{CONTENT_TYPE, HeaderValue};
-use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::rustls::pki_types::ServerName;
 use azure_double_provider::rustls::{ClientConnection, StreamOwned};
-use azure_double_provider::{Bytes, Call, Host, Response, Route};
-
-/// The route's id.
-pub(crate) const READ: &str = "own-client";
+use azure_double_provider::{Bytes, Call, Response};
 
 /// How long the client waits to connect, and for each read and write.
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The most bytes the client reads.
 const LIMIT: u64 = 1024 * 1024;
-
-pub(crate) fn route() -> Route {
-    Route {
-        id: READ,
-        host: Host::ResourceManager,
-        method: Method::GET,
-        path: "/example/v1.0/own-client",
-        operation: None,
-    }
-}
 
 /// Answers with the status and body that `url` answered, or `502` and the problem.
 pub(crate) fn read(call: &Call<'_>) -> Response {

@@ -6,6 +6,9 @@ pub mod child;
 pub mod graph;
 pub mod instance;
 pub mod markdown_tables;
+#[cfg(unix)]
+#[path = "../../../../xtask/tests/support/pipe.rs"]
+pub mod pipe;
 #[cfg(target_os = "linux")]
 pub mod root_certificate;
 pub mod shell;

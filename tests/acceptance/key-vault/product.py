@@ -66,7 +66,7 @@ class Product:
                                              timeout=10) as response:
       running = sorted(service["name"] for service in json.load(response)["providers"]["running"])
     services = {args[index + 1] for index, arg in enumerate(args[:-1]) if arg == "--service"}
-    if "key-vault" not in services or running != sorted({"clock", "directory", "faults", *services}):
+    if "key-vault" not in services or running != sorted({"arm", "clock", "directory", "faults", *services}):
       raise RuntimeError(f"The product runs {running}, not only Key Vault and what it needs.")
     root = subprocess.check_output([
       "/usr/local/bin/azure-double", "certificate", "export"
