@@ -56,7 +56,21 @@ An *origin* is the scheme, host, and port advertised to clients. For example, th
 
 When a released client uses a separate data-plane endpoint, declare an opt-in listener in its provider crate with [`Declaration::endpoints`](registry.md#declare-a-service). Choose an unused `Host::Named("example")` and use the same host in the provider's routes. Give its `Endpoint` a label, a listener name, `Protocol::Http`, a `--example-port` option, and a `--example-origin` option. The [example provider](../crates/azure-double-provider-example/src/lib.rs) declares one and its [startup test](../crates/azure-double-provider-example/tests/start.rs) calls it. Add the endpoint to the provider crate without editing the shared server or command-line files.
 
-The server adds the options to `azure-double start --help`, binds the listener only when you give one of its options, and reports the bound origin in readiness and `/api/status`. The [status command](cli.md#check-readiness) checks declared endpoints alongside platform endpoints. `azure-double request list --host example` filters by the listener, and `azure-double fault set --host example` answers its requests. The port option accepts `0` for an operating-system-assigned port. The origin option uses the same local name and certificate rules as other HTTPS listeners.
+The server adds the options to `azure-double start --help`, binds the listener only when you give one of its options, and reports the bound origin in readiness and `/api/status`. The [status command](cli.md#check-readiness) checks declared endpoints alongside platform endpoints. In an executable that declares the listener, `request list --host example` filters by it, and `fault set --host example` answers its requests with an error. The port option accepts `0` for an operating-system-assigned port. The origin option uses the same local name and certificate rules as other HTTPS listeners.
+
+To try a fault rule, start the example executable that includes the fault provider:
+
+```shell
+cargo run --locked -p azure-double-provider-example --bin azure-double-example-with-faults -- start --example-port 0
+```
+
+In another terminal, set the rule. The listener has no documented error body, so `--body` is required:
+
+```shell
+cargo run --locked -p azure-double-provider-example --bin azure-double-example-with-faults -- fault set --name example-busy --host example --path /example/v1.0/listener --status 503 --body '{"error":"busy"}' --count 1
+```
+
+The next request for `/example/v1.0/listener` at the `example` origin in the startup banner gets `503` with that body.
 
 The registry rejects duplicate host names or options before a service starts. Start also refuses options that the platform already uses. A dedicated endpoint accepts routes only from its declaring provider. Use a host the provider declares or declare a listener with an unused host name. Use `.hosts()` for routes that share a platform host, such as Resource Manager.
 
