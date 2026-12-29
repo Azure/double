@@ -1,5 +1,5 @@
 use super::super::entra::{ATTEMPTS, SEARCHES};
-use super::super::{Fixture, Names, Setting, with_group};
+use super::super::{Fixture, Names, Setting, with_fixture};
 
 const GROUP: &str = "azure-double-acceptance-00000000000000ab";
 const VAULT: &str = "double00000000000000ab";
@@ -58,8 +58,8 @@ fn run(
         commands.push(command);
         answer
     };
-    let names = Names::new(0xab, 0xcd);
-    let result = with_group(&mut az, &names, "Test", Fixture::Vault, |settings| {
+    let names = Names::new(0xab, 0xcd, 0xef);
+    let result = with_fixture(&mut az, &names, "Test", Fixture::Vault, |settings| {
         test.map(|()| settings.to_vec()).map_err(Into::into)
     });
     (result.map_err(|error| error.to_string()), commands)
@@ -174,8 +174,9 @@ fn objects_whose_creation_failed_are_found_by_name() {
                     command.contains(&format!("?$filter=startswith(displayName,'{GROUP}')")),
                     "{command}"
                 );
+                assert!(command.contains("to_string(tags)"), "{command}");
                 let application = command.contains("/applications?");
-                let found = format!("{FOUND_ID} another-tag {TAG}");
+                let found = format!("{FOUND_ID} [\"another-tag\",\"{TAG}\"]");
                 return Ok(if application { found } else { String::new() });
             }
             Ok(working(command))
@@ -202,11 +203,11 @@ fn objects_whose_creation_failed_are_found_by_name() {
 /// Only the tag shows that the run created an object, because a name doesn't.
 #[test]
 fn objects_without_the_run_s_tag_are_left_alone() {
-    let other = format!("{OTHER_ID} {OTHER}");
+    let other = format!("{OTHER_ID} [\"{OTHER}\"]");
     for (found, deleted) in [
-        (OTHER_ID.to_owned(), None),
+        (format!("{OTHER_ID} []"), None),
         (other.clone(), None),
-        (format!("{other}\n{FOUND_ID} {TAG}"), Some(FOUND_ID)),
+        (format!("{other}\n{FOUND_ID} [\"{TAG}\"]"), Some(FOUND_ID)),
     ] {
         let (result, commands) = run(
             |command| {

@@ -90,7 +90,13 @@ const SUITES: &[Suite] = &[
         product: "graph/Product.Containerfile",
         clients: &[client("localhost/graph-client", "Client.Containerfile")],
         input: Some(Input::Certificates),
-        azure: None,
+        azure: Some(azure::Client {
+            programs: &[azure::Program::Dotnet {
+                folder: ".",
+                assembly: "Graph.Acceptance.dll",
+            }],
+            fixture: azure::Fixture::Directory,
+        }),
     },
     Suite {
         name: "graph/python",
@@ -100,7 +106,13 @@ const SUITES: &[Suite] = &[
             "Client.Containerfile",
         )],
         input: Some(Input::Certificates),
-        azure: None,
+        azure: Some(azure::Client {
+            programs: &[azure::Program::Python {
+                folder: ".",
+                script: "run_azure.py",
+            }],
+            fixture: azure::Fixture::Directory,
+        }),
     },
     Suite {
         name: "key-vault",
@@ -113,7 +125,10 @@ const SUITES: &[Suite] = &[
                     folder: "dotnet",
                     assembly: "KeyVaultAcceptance.dll",
                 },
-                azure::Program::Python("run_azure.py"),
+                azure::Program::Python {
+                    folder: ".",
+                    script: "run_azure.py",
+                },
             ],
             fixture: azure::Fixture::Vault,
         }),
@@ -133,7 +148,19 @@ const SUITES: &[Suite] = &[
             ),
         ],
         input: None,
-        azure: None,
+        azure: Some(azure::Client {
+            programs: &[
+                azure::Program::Dotnet {
+                    folder: "dotnet",
+                    assembly: "ManagedIdentityAcceptance.dll",
+                },
+                azure::Program::Python {
+                    folder: "python",
+                    script: "run_azure.py",
+                },
+            ],
+            fixture: azure::Fixture::Machine,
+        }),
     },
     Suite {
         name: "storage",

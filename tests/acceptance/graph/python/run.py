@@ -29,6 +29,7 @@ import secrets
 import ssl
 import sys
 import threading
+from urllib.parse import urlsplit
 import urllib.request
 import uuid
 
@@ -48,6 +49,8 @@ def check(condition, what):
 
 class Tenant:
     """A synthetic tenant whose values come from the run's seed and the test's name."""
+
+    graph = GRAPH
 
     def __init__(self, seed, test):
         self.seed = f"{seed}|{test}"
@@ -70,6 +73,10 @@ class Tenant:
                 "mailNickname": name, "securityEnabled": True,
             } for identifier, name in self.groups.items()],
         }
+
+    def check_error_date(self, date, headers):
+        """The service clock is stopped, so an error has exactly that time."""
+        check(date == datetime.fromtimestamp(NOW, timezone.utc), f"date {date}")
 
     def load(self):
         instant = datetime.fromtimestamp(NOW, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -135,7 +142,7 @@ def issuer(tenant, certificates):
         server.server_close()
 
 
-def graph_client(token, http):
+def graph_client(token, http, graph):
     from kiota_abstractions.authentication import (
         AccessTokenProvider, AllowedHostsValidator, BaseBearerTokenAuthenticationProvider)
     from msgraph import GraphRequestAdapter, GraphServiceClient
@@ -147,7 +154,7 @@ def graph_client(token, http):
             return token if self.get_allowed_hosts_validator().is_url_host_valid(uri) else ""
 
         def get_allowed_hosts_validator(self):
-            return AllowedHostsValidator(["localhost"])
+            return AllowedHostsValidator([urlsplit(graph).hostname])
 
     provider = BaseBearerTokenAuthenticationProvider(TestToken())
     # The SDK's own middleware, including its retries, stays on the client that carries the root.
@@ -171,10 +178,11 @@ async def test_list_groups(client, tenant):
 
 
 async def test_follow_group_continuation(client, tenant):
-    page = await client.groups.get(request_configuration=groups_query(top=2))
+    named = " or ".join(f"displayName eq '{name}'" for name in tenant.groups.values())
+    page = await client.groups.get(request_configuration=groups_query(filter=named, top=2))
     link = page.odata_next_link
     check(len(page.value) == 2 and link, "the first page holds 2 groups and a continuation link")
-    check(link.startswith(f"{GRAPH}/"), f"continuation leaves the Graph listener: {link}")
+    check(link.startswith(f"{tenant.graph}/"), "the continuation link leaves Microsoft Graph")
     last = await client.groups.with_url(link).get()
     check(len(last.value) == 1 and last.odata_next_link is None, "the last page holds 1 group and no link")
     found = {group.id for group in page.value + last.value}
@@ -193,14 +201,14 @@ async def test_read_missing_user(client, tenant):
     except ODataError as raised:
         check(raised.response_status_code == 404, f"status {raised.response_status_code}")
         content_type = (raised.response_headers or {}).get("content-type", "")
-        check("application/json" in content_type, f"response headers {raised.response_headers}")
+        check("application/json" in content_type, "the response isn't application/json")
         check(raised.error.code == "Request_ResourceNotFound", f"code {raised.error.code}")
         check(raised.error.message == f"Resource '{absent}' does not exist or one of its queried "
-              "reference-property objects are not present.", f"message {raised.error.message}")
+              "reference-property objects are not present.", "the error has another message")
         inner = raised.error.inner_error
         check(inner.request_id, "no request-id")
-        check(inner.client_request_id == sent, f"client-request-id {inner.client_request_id}")
-        check(inner.date == datetime.fromtimestamp(NOW, timezone.utc), f"date {inner.date}")
+        check(inner.client_request_id == sent, "the error has another client-request-id")
+        tenant.check_error_date(inner.date, raised.response_headers)
         return
     raise AssertionError("reading an absent user succeeded")
 
@@ -215,7 +223,7 @@ async def run(name):
     with issuer(tenant, certificates) as token:
         async with httpx.AsyncClient(
                 base_url=f"{GRAPH}/v1.0", verify=ssl.create_default_context(cafile=root), trust_env=False) as http:
-            await globals()[name](graph_client(token, http), tenant)
+            await globals()[name](graph_client(token, http, tenant.graph), tenant)
 
 
 def judge(case, runs):

@@ -1,9 +1,9 @@
 //! Runs a suite's client tests against Azure, to check that the answers the suite expects are the
 //! ones Azure gives.
 //!
-//! A person runs this with their own Azure CLI sign-in. Each run creates a resource group with a
-//! random name, passes the settings that the suite's [`Fixture`] needs to the test program, and
-//! deletes the group when the program ends, whatever its result. An account's key or a temporary
+//! A person runs this with their own Azure CLI sign-in. Each run creates what the suite's
+//! [`Fixture`] names, with a random name, passes its settings to the test program, and deletes
+//! everything it created when the program ends, whatever its result. An account's key or a temporary
 //! application's secret stays in this process and the program's environment, and the program gets no
 //! other credential.
 
@@ -13,7 +13,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,9 @@ use serde::{Deserialize, Serialize};
 use super::{DOTNET_SDK, ENGINE, ROOT, Suite, copy_tree, dotnet, mount, pinned_image, stream};
 use crate::version;
 
+mod directory;
 mod entra;
+mod machine;
 mod vault;
 
 const CLI: &str = if cfg!(windows) { "az.cmd" } else { "az" };
@@ -32,12 +34,12 @@ const CLI_OPT_OUTS: [(&str, &str); 2] = [
 ];
 const REGION: &str = "eastus";
 /// How many seconds the test program may run, so a program that hangs doesn't keep the resource
-/// group. It waits up to 5 minutes for a storage account or 10 minutes for a vault, and up to 2
-/// minutes for each deadline.
+/// group. It waits up to 5 minutes for a storage account or 10 minutes for a vault or directory, and
+/// up to 2 minutes for each deadline.
 const TIME_LIMIT: &str = "1800";
 
-/// The tag that marks a resource group, application, service principal, or vault with the run that
-/// created it. Azure reserves tag names that start with `azure`.
+/// The tag that marks everything a run creates with that run. Azure reserves tag names that start
+/// with `azure`.
 const TAG: &str = "acceptance-run";
 
 /// The repository of the image that Node programs run in.
@@ -70,8 +72,12 @@ pub(super) enum Program {
     },
     /// The script of a Node package.
     Node(&'static str),
-    /// A Python script, which `requirements-lock.txt` next to it locks the packages of.
-    Python(&'static str),
+    /// A Python script in the suite's folder `folder`, which `requirements-lock.txt` there locks the
+    /// packages of.
+    Python {
+        folder: &'static str,
+        script: &'static str,
+    },
 }
 
 impl Program {
@@ -80,7 +86,7 @@ impl Program {
         match self {
             Self::Dotnet { .. } => DOTNET_SDK,
             Self::Node(_) => NODE,
-            Self::Python(_) => PYTHON,
+            Self::Python { .. } => PYTHON,
         }
     }
 
@@ -115,10 +121,10 @@ impl Program {
                 )?;
                 image
             }
-            Self::Python(_) => {
+            Self::Python { folder, .. } => {
                 let image = pinned_image(containerfile, self.repository())
                     .ok_or("the Containerfile names no Python image")?;
-                copy_tree(source, output)?;
+                copy_tree(&source.join(folder), output)?;
                 stream(
                     Command::new(ENGINE)
                         .args(["run", "--rm", "--volume"])
@@ -136,12 +142,12 @@ impl Program {
         match self {
             Self::Dotnet { assembly, .. } => ("dotnet", assembly),
             Self::Node(script) => ("node", script),
-            Self::Python(script) => ("/acceptance/venv/bin/python", script),
+            Self::Python { script, .. } => ("/acceptance/venv/bin/python", script),
         }
     }
 }
 
-/// What a test program needs in the run's resource group.
+/// What a test program needs in the subscription or its tenant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Fixture {
     /// A storage account that exists, with its Queue Storage address and key.
@@ -152,14 +158,27 @@ pub(super) enum Fixture {
     BlobAndQueue,
     /// A key vault that may not exist everywhere yet, with an application that can use its secrets.
     Vault,
+    /// Users, groups, and applications that may not exist everywhere yet. They are in the
+    /// subscription's Microsoft Entra tenant, and need no resource group.
+    Directory,
+    /// A virtual machine with managed identities, which the programs run on, and a key vault that
+    /// one of the identities can use.
+    Machine,
 }
 
 impl Fixture {
-    /// The resource provider that creates it.
-    fn provider(self) -> &'static str {
+    /// The resource providers that create it in the run's resource group.
+    fn providers(self) -> &'static [&'static str] {
         match self {
-            Self::QueueAccount | Self::BlobAccount | Self::BlobAndQueue => "Microsoft.Storage",
-            Self::Vault => "Microsoft.KeyVault",
+            Self::QueueAccount | Self::BlobAccount | Self::BlobAndQueue => &["Microsoft.Storage"],
+            Self::Vault => &["Microsoft.KeyVault"],
+            Self::Directory => &[],
+            Self::Machine => &[
+                "Microsoft.Compute",
+                "Microsoft.KeyVault",
+                "Microsoft.ManagedIdentity",
+                "Microsoft.Network",
+            ],
         }
     }
 }
@@ -174,16 +193,21 @@ struct Names {
     /// The value of [`TAG`]. It is random on its own, so something that only has this run's name
     /// doesn't match.
     run: String,
+    /// The password of the run's users, which can't sign in, or of its virtual machine, which
+    /// nothing outside it can connect to.
+    password: String,
 }
 
 impl Names {
     /// Storage account and key vault names are unique across Azure. An account's name has 3 to 24
     /// lowercase letters and digits, and a vault's name can also be that.
-    fn new(random: u64, run: u64) -> Self {
+    fn new(random: u64, run: u64, password: u64) -> Self {
         Self {
             group: format!("azure-double-acceptance-{random:016x}"),
             account: format!("double{random:016x}"),
             run: format!("{run:016x}"),
+            // Microsoft Entra ID and Azure Virtual Machines want three kinds of characters.
+            password: format!("Aa-{password:016x}"),
         }
     }
 }
@@ -223,14 +247,16 @@ struct Report<'a> {
     commit: &'a str,
     /// Whether tracked files differed from the commit.
     uncommitted_changes: bool,
-    region: &'a str,
+    /// Where the run's resource group was, if it had one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region: Option<&'a str>,
     started: &'a str,
     versions: &'a BTreeMap<String, String>,
     cases: &'a [Case],
 }
 
 /// Runs the suite's test program against new resources in `subscription`. Succeeds when every case
-/// the suite requires passed or was skipped with a reason, and the resource group is deleted.
+/// the suite requires passed or was skipped with a reason, and everything it created is deleted.
 pub(super) fn run(
     root: &Path,
     work: &Path,
@@ -245,7 +271,7 @@ pub(super) fn run(
         version::head(root).ok_or("the report names the commit, so run this in a Git checkout")?;
     // Everything that can fail without Azure comes before the first resource.
     let copy = work.join("source");
-    copy_tree(&source, &copy)?;
+    copy_tracked(root, &format!("{ROOT}/{}", suite.name), &copy)?;
     let containerfile = fs::read_to_string(source.join("Client.Containerfile"))?;
     let mut programs = Vec::new();
     for (index, program) in client.programs.iter().enumerate() {
@@ -258,20 +284,26 @@ pub(super) fn run(
         clippy::disallowed_methods,
         reason = "a run's names must differ from every other run's, and no test reads them"
     )]
-    let [name, run] = [(); 2].map(|()| RandomState::new().hash_one(std::process::id()));
-    let names = Names::new(name, run);
+    let [name, run, password] = [(); 3].map(|()| RandomState::new().hash_one(std::process::id()));
+    let names = Names::new(name, run, password);
     let fixture = client.fixture;
     in_test_tenant(&mut azure_cli, &names, account, fixture, |settings| {
         let mut all = Vec::new();
         for (program, folder, image) in &programs {
-            all.push(test(folder, image, *program, settings)?);
+            all.push(if fixture == Fixture::Machine {
+                let mut cli = azure_cli;
+                let mut az = in_subscription(&mut cli, account.subscription);
+                machine::test(&mut az, &names, &copy, folder, image, *program, settings)?
+            } else {
+                test(folder, image, *program, settings)?
+            });
         }
         let results = Results::join(all).ok_or("the suite has no program for Azure")?;
         let text = serde_json::to_string_pretty(&Report {
             suite: suite.name,
             commit: &commit,
             uncommitted_changes,
-            region: REGION,
+            region: (!fixture.providers().is_empty()).then_some(REGION),
             started: &results.started,
             versions: &results.versions,
             cases: &results.cases,
@@ -294,6 +326,31 @@ pub(super) fn run(
     })
 }
 
+/// Copies the files that Git tracks in `folder`, a path from the repository's `root`. A run can send
+/// the copy to Azure, so a developer's own files stay out of it. A link can lead to such a file, so
+/// a link in place of a tracked file, or of a folder above it, is an error.
+fn copy_tracked(root: &Path, folder: &str, target: &Path) -> Result<(), Box<dyn Error>> {
+    let files = version::tracked(root, folder).ok_or("Git can't list the suite's files")?;
+    for file in &files {
+        let mut path = PathBuf::new();
+        for part in Path::new(file) {
+            path.push(part);
+            if root.join(&path).is_symlink() {
+                return Err(format!(
+                    "{} is a link, and a run copies only regular files that Git tracks",
+                    path.display()
+                )
+                .into());
+            }
+        }
+        let copy = target.join(path.strip_prefix(folder)?);
+        fs::create_dir_all(copy.parent().ok_or("a tracked file has no folder")?)?;
+        fs::copy(root.join(&path), copy)
+            .map_err(|error| format!("could not copy the tracked file {file}: {error}"))?;
+    }
+    Ok(())
+}
+
 /// Where a run against Azure creates its resources.
 pub(super) struct Account<'a> {
     pub(super) subscription: &'a str,
@@ -301,7 +358,7 @@ pub(super) struct Account<'a> {
     pub(super) test_tenant: &'a str,
 }
 
-/// Runs [`with_group`] only when the subscription is in the named test tenant, so a run can't
+/// Runs [`with_fixture`] only when the subscription is in the named test tenant, so a run can't
 /// create anything in another tenant by mistake. Errors don't hold the subscription or a tenant ID.
 fn in_test_tenant<T>(
     az: &mut impl FnMut(&[&str]) -> Result<String, String>,
@@ -328,7 +385,7 @@ fn in_test_tenant<T>(
     if !tenant.eq_ignore_ascii_case(test_tenant) {
         return Err("the subscription isn't in the tenant that --test-tenant names".into());
     }
-    with_group(az, names, subscription, fixture, work)
+    with_fixture(az, names, subscription, fixture, work)
 }
 
 /// The cases a suite file requires.
@@ -359,7 +416,9 @@ fn problems(required: &[String], cases: &[Case]) -> Vec<String> {
     problems
 }
 
-/// Runs the Azure CLI. Its arguments never hold an account's key, a secret, or a token.
+/// Runs the Azure CLI. Its arguments never hold an account's key, an application's secret, or a
+/// token. They do hold the password of the run's users, which can't sign in, or of its virtual
+/// machine, which nothing outside it can connect to.
 ///
 /// `az rest` signs in to Microsoft Graph for the tenant of the CLI's default subscription, whatever
 /// `--subscription` says, so it could create an application in the wrong tenant. It gets a token
@@ -431,108 +490,63 @@ fn cli_command(args: &[&str]) -> Command {
     command
 }
 
-/// Creates a resource group and what `fixture` needs in it, passes the test program's settings to
-/// `work`, and deletes the group. Returns what `work` returned, or one error that holds what failed
-/// and says when the group is still there. Errors don't hold `subscription`, or the IDs that a
-/// vault's setup reads, because people paste them into issues.
+/// Runs `az` with every command in `subscription`, and keeps that value out of errors.
+fn in_subscription(
+    az: &mut impl FnMut(&[&str]) -> Result<String, String>,
+    subscription: &str,
+) -> impl FnMut(&[&str]) -> Result<String, String> {
+    move |args| {
+        az(&[args, &["--subscription", subscription]].concat())
+            .map_err(|error| error.replace(subscription, "<subscription>"))
+    }
+}
+
+/// What a run created, or may have created.
+#[derive(Default)]
+struct Made {
+    /// Whether the run asked for the resource group, and whether Azure said that it created it.
+    group: Option<bool>,
+    vault: vault::Made,
+    objects: entra::Made,
+}
+
+/// Creates what `fixture` names, passes the test program's settings to `work`, and deletes
+/// everything it created. Returns what `work` returned, or one error that holds what failed and
+/// says what is still there. Errors don't hold `subscription`, or the IDs and the domain that the
+/// setup reads, because people paste them into issues.
 ///
-/// The group must not exist before the run, and the run tags the group it creates, so the group it
-/// deletes is one it created.
-fn with_group<T>(
+/// The resource group must not exist before the run, and the run tags everything it creates, so it
+/// deletes only what it created.
+fn with_fixture<T>(
     az: &mut impl FnMut(&[&str]) -> Result<String, String>,
     names: &Names,
     subscription: &str,
     fixture: Fixture,
     work: impl FnOnce(&[Setting]) -> Result<T, Box<dyn Error>>,
 ) -> Result<T, Box<dyn Error>> {
-    let group = names.group.as_str();
-    let mut az = |args: &[&str]| {
-        az(&[args, &["--subscription", subscription]].concat())
-            .map_err(|error| error.replace(subscription, "<subscription>"))
-    };
-    let provider = fixture.provider();
-    // Without the registration, creating a resource fails with an error that says the subscription
-    // doesn't exist. Registering changes the subscription for good, so that is left to its owner.
-    let state = az(&[
-        "provider",
-        "show",
-        "--namespace",
-        provider,
-        "--query",
-        "registrationState",
-        "--output",
-        "tsv",
-    ])?;
-    if state != "Registered" {
-        return Err(format!(
-            "The subscription's {provider} registration state is {state:?}. Register it with: az \
-             provider register --namespace {provider} --wait --subscription <subscription>"
-        )
-        .into());
+    announce_and_create(&mut io::stderr(), az, names, subscription, fixture, work)
+}
+
+/// Does what [`with_fixture`] does, and writes to `out` what the run is about to create.
+fn announce_and_create<T>(
+    out: &mut impl Write,
+    az: &mut impl FnMut(&[&str]) -> Result<String, String>,
+    names: &Names,
+    subscription: &str,
+    fixture: Fixture,
+    work: impl FnOnce(&[Setting]) -> Result<T, Box<dyn Error>>,
+) -> Result<T, Box<dyn Error>> {
+    let mut az = in_subscription(az, subscription);
+    if !fixture.providers().is_empty() {
+        check_group(&mut az, &names.group, fixture.providers())?;
     }
-    match az(&["group", "exists", "--name", group])?.as_str() {
-        "false" => {}
-        "true" => return Err(format!("the resource group {group} already exists").into()),
-        other => return Err(format!("az group exists printed {other:?}").into()),
-    }
-    writeln!(
-        io::stderr(),
-        "Creating the resource group {group}, which this run deletes when it ends. If you stop the \
-         run, delete the group with: az group delete --name {group} --subscription <subscription>"
-    )?;
-    if fixture == Fixture::Vault {
-        writeln!(
-            io::stderr(),
-            "The run also creates the application {group} in the subscription's Microsoft Entra \
-             tenant, and the key vault {}. If you stop the run, delete the application's app \
-             registration permanently, and purge the vault after you delete the group.",
-            names.account
-        )?;
-    }
-    let created = az(&[
-        "group",
-        "create",
-        "--name",
-        group,
-        "--location",
-        REGION,
-        "--tags",
-        &format!("{TAG}={}", names.run),
-        "--output",
-        "none",
-    ]);
-    let made = created.is_ok();
-    let (mut objects, mut vault) = (entra::Made::default(), vault::Made::default());
-    let result = created
-        .map_err(Into::into)
-        .and_then(|_| match fixture {
-            Fixture::QueueAccount => {
-                let (queue, key) = create_account(&mut az, names, "primaryEndpoints.queue")?;
-                Ok(vec![("QUEUE_ENDPOINT", queue), ("QUEUE_AZURE_KEY", key)])
-            }
-            Fixture::BlobAccount => {
-                let (blob, key) = create_account(&mut az, names, "primaryEndpoints.blob")?;
-                Ok(vec![("BLOB_ENDPOINT", blob), ("BLOB_AZURE_KEY", key)])
-            }
-            Fixture::BlobAndQueue => {
-                let both = "join(' ', [primaryEndpoints.blob, primaryEndpoints.queue])";
-                let (addresses, key) = create_account(&mut az, names, both)?;
-                let (blob, queue) = addresses
-                    .split_once(' ')
-                    .ok_or("The Azure CLI didn't return the account's two addresses.")?;
-                Ok(vec![
-                    ("BLOB_ENDPOINT", blob.to_owned()),
-                    ("QUEUE_ENDPOINT", queue.to_owned()),
-                    ("STORAGE_AZURE_KEY", key),
-                ])
-            }
-            Fixture::Vault => vault::create(&mut az, names, &mut objects, &mut vault),
-        })
-        .and_then(|settings| work(&settings));
+    announce(out, names, fixture)?;
+    let mut made = Made::default();
+    let result = create(&mut az, names, fixture, &mut made).and_then(|settings| work(&settings));
     let mut errors: Vec<_> = [
-        remove(&mut az, names, made),
-        objects.remove(&mut az, names),
-        vault::remove(&mut az, names, vault),
+        remove(&mut az, names, made.group),
+        made.objects.remove(&mut az, names),
+        vault::remove(&mut az, names, made.vault),
     ]
     .into_iter()
     .filter_map(Result::err)
@@ -542,7 +556,146 @@ fn with_group<T>(
         Ok(_) => {}
         Err(error) => errors.insert(0, error.to_string()),
     }
-    Err(objects.hide(&errors.join("\n")).into())
+    Err(made.objects.hide(&errors.join("\n")).into())
+}
+
+/// Checks that the run can create its resource group, and resources of `providers` in it.
+fn check_group(
+    az: &mut impl FnMut(&[&str]) -> Result<String, String>,
+    group: &str,
+    providers: &[&str],
+) -> Result<(), Box<dyn Error>> {
+    // Without the registration, creating a resource fails with an error that says the subscription
+    // doesn't exist. Registering changes the subscription for good, so that is left to its owner.
+    for provider in providers {
+        let state = az(&[
+            "provider",
+            "show",
+            "--namespace",
+            provider,
+            "--query",
+            "registrationState",
+            "--output",
+            "tsv",
+        ])?;
+        if state != "Registered" {
+            return Err(format!(
+                "The subscription's {provider} registration state is {state:?}. Register it with: \
+                 az provider register --namespace {provider} --wait --subscription <subscription>"
+            )
+            .into());
+        }
+    }
+    match az(&["group", "exists", "--name", group])?.as_str() {
+        "false" => Ok(()),
+        "true" => Err(format!("the resource group {group} already exists").into()),
+        other => Err(format!("az group exists printed {other:?}").into()),
+    }
+}
+
+/// Where someone who stopped a run reads how to delete what it left.
+const CLEANUP: &str = "\"Clean up after an interrupted run\" in docs/run-suites-against-azure.md";
+
+/// What a run says before it creates a key vault and its application. It holds the run's tag, for
+/// the same reason as [`directory_announcement`].
+fn vault_announcement(names: &Names) -> String {
+    let (Names { group, account, .. }, tag) = (names, entra::tag(names));
+    format!(
+        "The run also creates the application {group} in the subscription's Microsoft Entra \
+         tenant, and the key vault {account}, both tagged {tag}. If you stop the run, follow \
+         {CLEANUP}. Delete the application's app registration and service principal permanently, \
+         and purge the vault, only after you check that each has exactly this tag."
+    )
+}
+
+/// What a run says before it creates objects in the tenant. It holds the run's tag, which shows
+/// whoever cleans up after a stopped run that an object is this run's.
+fn directory_announcement(names: &Names) -> String {
+    let (group, tag) = (&names.group, entra::tag(names));
+    format!(
+        "Creating users, groups, and applications whose names start with {group}, and tagged \
+         {tag}, in the subscription's Microsoft Entra tenant, which this run deletes when it \
+         ends. Until then, one application can read the tenant's whole directory. If you stop the \
+         run, follow {CLEANUP}. Delete them and the applications' service principals \
+         permanently, only after you check that each has exactly this tag."
+    )
+}
+
+/// Says what the run creates, and how to delete it if the run is stopped.
+fn announce(out: &mut impl Write, names: &Names, fixture: Fixture) -> io::Result<()> {
+    let (Names { group, account, .. }, tag) = (names, entra::tag(names));
+    if fixture == Fixture::Directory {
+        return writeln!(out, "{}", directory_announcement(names));
+    }
+    writeln!(
+        out,
+        "Creating the resource group {group}, tagged {tag}, which this run deletes when it ends. If \
+         you stop the run, check that the group has this tag, and then delete it with: az group \
+         delete --name {group} --subscription <subscription>"
+    )?;
+    if fixture == Fixture::Vault {
+        writeln!(out, "{}", vault_announcement(names))?;
+    }
+    if fixture == Fixture::Machine {
+        writeln!(
+            out,
+            "The group will hold a virtual machine and the key vault {account}. If you stop the \
+             run, follow {CLEANUP}. Delete the group, and then purge the vault, only after you \
+             check that each has exactly this tag."
+        )?;
+    }
+    Ok(())
+}
+
+/// Creates what `fixture` names, and returns the test program's settings. `made` holds what the run
+/// must delete, also when this fails.
+fn create(
+    az: &mut impl FnMut(&[&str]) -> Result<String, String>,
+    names: &Names,
+    fixture: Fixture,
+    made: &mut Made,
+) -> Result<Vec<Setting>, Box<dyn Error>> {
+    if !fixture.providers().is_empty() {
+        made.group = Some(false);
+        az(&[
+            "group",
+            "create",
+            "--name",
+            &names.group,
+            "--location",
+            REGION,
+            "--tags",
+            &entra::tag(names),
+            "--output",
+            "none",
+        ])?;
+        made.group = Some(true);
+    }
+    match fixture {
+        Fixture::QueueAccount => {
+            let (queue, key) = create_account(az, names, "primaryEndpoints.queue")?;
+            Ok(vec![("QUEUE_ENDPOINT", queue), ("QUEUE_AZURE_KEY", key)])
+        }
+        Fixture::BlobAccount => {
+            let (blob, key) = create_account(az, names, "primaryEndpoints.blob")?;
+            Ok(vec![("BLOB_ENDPOINT", blob), ("BLOB_AZURE_KEY", key)])
+        }
+        Fixture::BlobAndQueue => {
+            let both = "join(' ', [primaryEndpoints.blob, primaryEndpoints.queue])";
+            let (addresses, key) = create_account(az, names, both)?;
+            let (blob, queue) = addresses
+                .split_once(' ')
+                .ok_or("The Azure CLI didn't return the account's two addresses.")?;
+            Ok(vec![
+                ("BLOB_ENDPOINT", blob.to_owned()),
+                ("QUEUE_ENDPOINT", queue.to_owned()),
+                ("STORAGE_AZURE_KEY", key),
+            ])
+        }
+        Fixture::Vault => vault::create(az, names, &mut made.objects, &mut made.vault),
+        Fixture::Directory => directory::prepare(az, names, &mut made.objects),
+        Fixture::Machine => machine::create(az, names, &mut made.objects, &mut made.vault),
+    }
 }
 
 /// Creates a storage account, and returns the answer to `query` about it and its key.
@@ -590,13 +743,15 @@ fn create_account(
     Ok((answer, key))
 }
 
-/// Deletes the group and waits until it is gone. When creating it failed, Azure may still have
-/// created it, so this deletes only a group with this run's tag, and leaves any other alone.
+/// Deletes the group, if the run asked for one, and waits until it is gone. When creating it failed,
+/// Azure may still have created it, so this deletes only a group with this run's tag, and leaves any
+/// other alone.
 fn remove(
     az: &mut impl FnMut(&[&str]) -> Result<String, String>,
     names: &Names,
-    made: bool,
+    made: Option<bool>,
 ) -> Result<(), String> {
+    let Some(made) = made else { return Ok(()) };
     let group = names.group.as_str();
     let mut delete = || {
         if !made {

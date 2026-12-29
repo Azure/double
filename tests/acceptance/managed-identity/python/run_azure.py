@@ -1,0 +1,142 @@
+"""Runs the cases of run.py on an Azure virtual machine. Only the setup differs.
+
+`cargo xtask acceptance-suite managed-identity --azure` creates the virtual machine and its
+identities, starts this on it, and deletes everything afterward.
+"""
+
+import argparse
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from importlib.metadata import version
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import sys
+from urllib.parse import urlsplit
+
+import run
+
+LOGIN = "https://login.microsoftonline.com"
+RUNS = {
+    "python-imds-system-assigned": "test_python_imds_system_assigned",
+    "python-imds-user-assigned-client-id": "test_python_imds_user_assigned_client_id",
+}
+APP_SERVICE = "The case needs an App Service app, and the Azure run has a virtual machine."
+SKIPS = {"python-app-service-system-assigned": APP_SERVICE, "python-app-service-wrong-header": APP_SERVICE}
+
+
+def setting(name):
+    value = os.environ.get(f"MANAGED_IDENTITY_AZURE_{name}")
+    if not value:
+        raise SystemExit(f"Set MANAGED_IDENTITY_AZURE_{name}.")
+    return value
+
+
+class AzureHost(run.Host):
+    """The identities that the run created, in place of a synthetic tenant."""
+
+    # What the clients of the current case sent. Azure has no request log to read.
+    requests = []
+
+    def __init__(self, test, user_assigned):
+        self.authority = LOGIN
+        self.instant = datetime.now(timezone.utc)
+        self.tenant = setting("TENANT")
+        self.system_object, self.system_client = setting("SYSTEM_OBJECT"), setting("SYSTEM_CLIENT")
+        self.user_object, self.user_client = setting("USER_OBJECT"), setting("USER_CLIENT")
+
+    def last_entry(self, path):
+        entries = [entry for entry in self.requests if entry["path"] == path]
+        run.check(entries, f"the client sent a request to {path}")
+        return entries[-1]
+
+    def check_keys_address(self, address):
+        run.check(address.startswith(LOGIN + "/"), "the authority publishes the signing keys")
+
+    def audience(self, resource):
+        return run.KEY_VAULT_APP
+
+
+class Recorder(logging.Handler):
+    """Records each request from the log of urllib3, which the released client sends them with."""
+
+    def __init__(self):
+        super().__init__()
+        self.sent = []
+
+    def emit(self, record):
+        if not record.msg.startswith('%s://%s:%s "%s %s %s" %s'):
+            return
+        _, _, _, method, target, _, status = record.args[:7]
+        address = urlsplit(target)
+        self.sent.append({
+            "method": method, "path": address.path, "status": status,
+            "query": re.sub(r"(client_id=)[^&]*", r"\1REDACTED", address.query),
+        })
+
+
+def acquire(identity, scope, output):
+    """The child: the token request of run.py, with a record of what the client sent."""
+    recorder = Recorder()
+    log = logging.getLogger("urllib3.connectionpool")
+    log.setLevel(logging.DEBUG)
+    log.propagate = False
+    log.addHandler(recorder)
+    status = run.acquire(identity, scope, output)
+    result = json.loads(Path(output).read_text())
+    Path(output).write_text(json.dumps(result | {"requests": recorder.sent}))
+    return status
+
+
+def recording(run_child):
+    def child(*arguments, **options):
+        result = run_child(*arguments, **options)
+        AzureHost.requests += result.pop("requests")
+        return result
+    return child
+
+
+def run_case(identifier, method):
+    AzureHost.requests.clear()
+    problem = None
+    try:
+        run.TESTS[method]()
+    except Exception as error:  # noqa: BLE001 - only an assertion's text holds nothing private
+        problem = str(error) if isinstance(error, run.AssertionFailure) else type(error).__name__
+    return {
+        "id": identifier,
+        "outcome": "failed" if problem else "passed",
+        "detail": problem or "The released Python client matched the expected result.",
+        "tests": [f"tests/acceptance/managed-identity/python/run.py::{method}"],
+        "responses": [f"{sent['method']} {sent['status']}" for sent in AzureHost.requests],
+    }
+
+
+def report():
+    run.Host, run.PROGRAM = AzureHost, Path(__file__).resolve()
+    run.run_child = recording(run.run_child)
+    # Azure's time, from the metadata that validating a token also reads.
+    _, headers, _ = run.call("GET", f"{LOGIN}/{setting('TENANT')}/.well-known/openid-configuration")
+    return {
+        "started": parsedate_to_datetime(headers["Date"]).isoformat(),
+        "versions": {name: version(name) for name in ["azure-identity", "msal"]},
+        "cases": [run_case(identifier, method) for identifier, method in RUNS.items()]
+        + [{"id": identifier, "outcome": "skipped", "detail": reason, "tests": [], "responses": []}
+           for identifier, reason in SKIPS.items()],
+    }
+
+
+def main(arguments):
+    if len(arguments) == 4 and arguments[0] == "--acquire":
+        return acquire(*arguments[1:])
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--results", required=True)
+    results = Path(parser.parse_args(arguments).results)
+    results.write_text(json.dumps(report()), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
