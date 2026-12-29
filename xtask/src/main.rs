@@ -19,7 +19,7 @@ mod crate_table;
 mod deny;
 mod dev_container;
 mod engine;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "../tests/support/executable.rs"]
 mod executable;
 mod factory_windows;
@@ -39,8 +39,12 @@ mod portal_assets;
 mod release;
 mod run;
 mod rust_files;
+mod rust_modules;
 mod sample;
 mod sample_infra;
+#[cfg(test)]
+#[path = "../tests/support/scratch.rs"]
+mod scratch;
 mod version;
 mod verus;
 mod workspace_lints;
@@ -56,7 +60,8 @@ const USAGE: &str = "\
 Usage: cargo xtask <task>
 
 Tasks:
-  acceptance-suite <suite> [--executable <file> | --azure <subscription>]
+  acceptance-suite <suite> [--executable <file> |
+                   --azure <subscription> --test-tenant <tenant-id>]
                  Build an acceptance suite's images with Podman and run the
                  acceptance check and its control run on them, or run the
                  suite's client tests against Azure
@@ -105,7 +110,7 @@ Tasks:
                  <file>, match xtask/ci/prepare.sh, and that the release
                  workflow names one rust-crate-release revision
   factory-windows [--out-dir <directory>]
-                 Build runner, copilot-dispatch, prompts, and acceptance for
+                 Build runner, agent-dispatch, prompts, and acceptance for
                  x86_64-pc-windows-gnu in the dev container image, and write
                  each .exe and the runtime notices to target/factory-windows
                  in the workspace, or to <directory>
@@ -164,7 +169,8 @@ Tasks:
                  differs from what its sources give
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
-                 leaving portal/dist as it found it either way
+                 leaving portal/dist as it found it either way. It also
+                 fails on a stale built file under portal/extensions
   run            Manage one worktree's hermetic run (cargo xtask run for usage)
   sample <name> build|test|run|infra
                  Build the dev container image of a sample, or build it and
@@ -174,8 +180,11 @@ Tasks:
                  sample, and the Samples workflow runs each one
   version        Print the version that a build of this checkout reports and
                  that names its release files; docs/releases.md has the rule
-  verus          Verify the state store's write precondition offline.
-                 See docs/local-checks.md for the pinned tools and setup";
+  verus [--list-manifests]
+                 Verify the listed Rust functions offline.
+                 See docs/local-checks.md for the pinned tools and setup.
+                 --list-manifests prints each listed proof's manifest,
+                 read as the check reads the list, and verifies nothing";
 
 #[expect(
     clippy::disallowed_methods,

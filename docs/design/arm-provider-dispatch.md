@@ -4,7 +4,7 @@ This intended design describes how the [resource provider control plane](arm-con
 
 ## The flow it starts from
 
-The server flattens every provider's routes into one table (`Routes::new` in [routes.rs](../../crates/azure-double/src/server/routes.rs)). For each request, `Routes::find` returns the first route on the request's host that matches the path and method. The server then reads the body and builds a `Call` with a fresh `Gate` (`answer` in [respond.rs](../../crates/azure-double/src/server/respond.rs)). It passes the call to the provider that declared the route.
+The server flattens every provider's routes into one table for each host (`Routes::new` in [routes.rs](../../crates/azure-double/src/server/routes.rs)). For each request, `Routes::find` returns the first route on the request's host that matches the path and method. The server then reads the body and builds a `Call` with a fresh `Gate` (`answer` in [respond.rs](../../crates/azure-double/src/server/respond.rs)). It passes the call to the provider that declared the route.
 
 No ARM step runs between the listener and a provider on the Resource Manager host. Each provider authenticates the caller and asks the [authorization point](../providers.md#ask-the-authorization-point) itself:
 
@@ -22,7 +22,7 @@ At startup ARM builds a type table from those templates: resource type and scope
 
 A route whose template names no `providers/{Namespace}/{type}` segment, such as cloud metadata or a subscription read, stays out of the table and is served as it is.
 
-The templates give the type, scope and method. The rest of each table entry, which the [control plane design](arm-control-plane.md#register-a-type) lists, comes from an optional access declaration: the provider declares it with `Provider::access(route)`, which takes a route ID and returns an `Access` for the route, or `None` for a route that declares none ([provider contract](../../crates/azure-double-provider/src/lib.rs)). An `Access` holds:
+The templates give the type, scope and method. ARM reads the rest of what the [control plane design](arm-control-plane.md#register-a-type) lists when a request matches the route, from an optional access declaration: `Provider::access(call)` takes the call and returns an `Access` for its route, or `None` for a route that declares none ([provider contract](../../crates/azure-double-provider/src/lib.rs)). An `Access` holds:
 
 - `action`, such as `Microsoft.KeyVault/vaults/write`, in place of the strings each provider holds.
 - `api_versions`, the versions the route serves, such as `["2026-05-15"]` for the vault routes in place of their `API_VERSION` constant.
@@ -60,7 +60,7 @@ For a request to a route that declares `access`, ARM runs these checks before th
 
 1. **Unserved API version.** A version that isn't in `api_versions`, or more than one, gets the route's `unsupported_version` answer.
 2. **Token verdict.** The bearer token check that `admit` makes produces a verdict without answering. A missing or expired token becomes a refusal holding ARM's `401` with a challenge, `AuthenticationFailed` or `ExpiredAuthenticationToken`, that an authorizer may override with `accept_all`. A token from a tenant that doesn't hold the subscription is `InvalidAuthenticationTokenTenant`. A token outcome with no published Azure answer for the path is Azure Double's `501`, as `admit` documents. A dispatched call skips this step: its principal becomes `Verdict::Accepted`.
-3. **Authorization.** `gate.decide` runs with that verdict, `Plane::Control`, the route's `action` and the resource ID as scope. A denial answers with the gate's response.
+3. **Authorization.** `gate.decide` runs with that verdict, `Plane::Control`, the route's `action` and the resource ID as scope. ARM builds the resource ID from the route's path template: each literal segment in the template's casing, whatever casing the request used, and each captured name percent-decoded, with the letter case the request sent. A request to `/SUBSCRIPTIONS/{id}/RESOURCEGROUPS/My%28Group%29/...` therefore gets the scope `/subscriptions/{id}/resourceGroups/My(Group)/...`, as test `the_authorization_point_receives_the_resource_id_not_the_path_as_sent` in [the dispatch tests](../../crates/azure-double/src/server/resource_manager/tests.rs) shows. A denial answers with the gate's response.
 4. **Missing API version.** A request without `api-version` gets the route's `unsupported_version` answer. When the token was also refused, `admit` answers `501`, because no published response shows which error comes first.
 5. **Scope.** The principal's tenant holds the subscription, or the answer is `404 SubscriptionNotFound`. The subscription's state allows the operation, as `in_state` decides. For a resource group scope, the group exists, or the answer is `404 ResourceGroupNotFound`, the code [common deployment errors](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/common-deployment-errors) lists for a target group that doesn't exist, with the body the group read gives ([Azure Resource Manager](../services/arm/README.md)).
 6. **Policy.** On a create or update, ARM evaluates Azure Policy deny rules, as the [control plane design](arm-control-plane.md#follow-a-request) describes.

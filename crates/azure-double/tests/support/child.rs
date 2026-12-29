@@ -156,7 +156,7 @@ impl Child {
 
     /// Kills and reaps the process, and returns what it wrote to standard error. Panics if
     /// standard error is still open [`HANG_LIMIT`] after the process stopped.
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub fn stop(&mut self) -> String {
         self.kill();
         if !self.read_stderr_within(polls(HANG_LIMIT)) {

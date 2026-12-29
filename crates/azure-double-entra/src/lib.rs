@@ -34,6 +34,7 @@ mod pages;
 mod protocol;
 mod redemption;
 mod respond;
+mod routes;
 mod scopes;
 mod signing;
 mod spare;
@@ -47,7 +48,8 @@ pub use directory::{DirectoryRead, KeyCredential, TenantRead};
 use issuance::v2_issuer;
 pub use issuance::{AppTokenIssuer, AppTokenRequest, IssueError, TokenResponse};
 use protocol::form;
-use respond::{append, code_response, error, json_response, redirect, timestamp};
+use respond::{append, code_response, error, error_response, json_response, redirect, timestamp};
+use routes::SignIn;
 use scopes::consented;
 use signing::SigningKey;
 use spare::Spare;
@@ -168,11 +170,16 @@ impl<D: DirectoryRead> Entra<D> {
         }
     }
 
-    fn dispatch(&self, call: &Call<'_>, tenant: &D::Tenant) -> Result<Response, String> {
+    fn dispatch(
+        &self,
+        call: &Call<'_>,
+        route: SignIn<'_>,
+        tenant: &D::Tenant,
+    ) -> Result<Response, String> {
         let tenant_id = text(tenant.graph(), "id");
         let now = self.now();
-        match call.route {
-            "discovery" => {
+        match route {
+            SignIn::Discovery { .. } => {
                 let origin = call
                     .origins
                     .get(Host::Authority)
@@ -182,7 +189,7 @@ impl<D: DirectoryRead> Entra<D> {
                     &metadata::v2(origin, tenant_id, &v2_issuer(origin, tenant_id)),
                 ))
             }
-            "discovery-v1" => {
+            SignIn::DiscoveryV1 { .. } => {
                 let origin = call
                     .origins
                     .get(Host::Authority)
@@ -192,14 +199,15 @@ impl<D: DirectoryRead> Entra<D> {
                     &versions::discovery(call.origins.cloud(), origin, tenant_id),
                 ))
             }
-            "keys" => Ok(json_response(
+            SignIn::Keys { .. } | SignIn::KeysV1 { .. } => Ok(json_response(
                 StatusCode::OK,
                 &json!({"keys":[self.key(tenant_id)?.jwk()]}),
             )),
-            "authorize" => self.authorize(call, tenant, now),
-            "token" => self.token(call, tenant, now),
-            "logout" => self.logout(call, tenant, now),
-            _ => Ok(error(
+            SignIn::Authorize { .. } => self.authorize(call, tenant, now),
+            SignIn::Token { .. } => self.token(call, tenant, now),
+            SignIn::Logout { .. } => self.logout(call, tenant, now),
+            // The instance route's path has no tenant, so `handle` answers it.
+            SignIn::AuthorizeV1 { .. } | SignIn::TokenV1 { .. } | SignIn::Instance => Ok(error(
                 "unsupported_operation",
                 "The operation is unsupported.",
                 now,
@@ -222,7 +230,7 @@ impl<D: DirectoryRead> Entra<D> {
             ));
         };
         if let Some(refused) = refused_request(call, tenant.graph(), app.graph(), &query, now) {
-            return Ok(refused);
+            return refused;
         }
         let tenant_id = text(tenant.graph(), "id");
         let (user, account) = if call.request.method() == Method::POST {
@@ -268,11 +276,11 @@ impl<D: DirectoryRead> Entra<D> {
             value(query, "scope"),
             call.origins.cloud(),
         ) {
-            return Ok(error(
+            return error_response(
+                query,
                 "unsupported_operation",
                 "The delegated grant is not imported. Import consent for this resource.",
-                now,
-            ));
+            );
         }
         let grant = Grant {
             tenant: text(tenant.graph(), "id").to_owned(),
@@ -349,11 +357,12 @@ impl<D: DirectoryRead> Entra<D> {
             ));
         };
         if !registered(app.graph(), callback) {
-            return Ok(error(
-                "invalid_request",
-                "The sign-out callback is not registered.",
-                now,
-            ));
+            let message = if safe_target(callback) {
+                "The sign-out callback is not registered."
+            } else {
+                UNSAFE_SIGN_OUT
+            };
+            return Ok(error("invalid_request", message, now));
         }
         let location = fields.get("state").map_or_else(
             || callback.to_owned(),
@@ -382,44 +391,37 @@ impl<D: DirectoryRead> Provider for Entra<D> {
     }
 
     fn routes(&self) -> Vec<Route> {
-        [
-            (
-                Method::GET,
-                "discovery",
-                "/{tenant}/v2.0/.well-known/openid-configuration",
-            ),
-            (Method::GET, "keys", "/{tenant}/discovery/v2.0/keys"),
-            (Method::GET, "authorize", "/{tenant}/oauth2/v2.0/authorize"),
-            (Method::POST, "authorize", "/{tenant}/oauth2/v2.0/authorize"),
-            (Method::POST, "token", "/{tenant}/oauth2/v2.0/token"),
-            (Method::GET, "logout", "/{tenant}/oauth2/v2.0/logout"),
-            (Method::GET, "instance", "/common/discovery/instance"),
-        ]
-        .into_iter()
-        .chain(versions::routes())
-        .map(|(method, id, path)| Route {
-            method,
-            id,
-            path,
-            host: Host::Authority,
-            operation: None,
-        })
-        .collect()
+        SignIn::routes()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        if call.route == "instance" {
-            return instance::discovery(call, self.now());
-        }
-        let id = call.param("tenant").expect("tenant route");
+        let Some(route) = SignIn::of(call) else {
+            return error(
+                "unsupported_operation",
+                "The operation is unsupported.",
+                self.now(),
+            );
+        };
+        let id = match route {
+            SignIn::Instance => return instance::discovery(call, self.now()),
+            SignIn::Discovery { tenant }
+            | SignIn::Keys { tenant }
+            | SignIn::Authorize { tenant }
+            | SignIn::Token { tenant }
+            | SignIn::Logout { tenant }
+            | SignIn::DiscoveryV1 { tenant }
+            | SignIn::KeysV1 { tenant }
+            | SignIn::AuthorizeV1 { tenant }
+            | SignIn::TokenV1 { tenant } => tenant,
+        };
         let answered = if let Some(alias) = metadata::alias(id) {
-            self.alias(call, alias)
+            self.alias(call, route, alias)
         } else if let Some(tenant) = self
             .directory
             .tenant(id)
             .or_else(|| self.directory.tenant_by_domain(id))
         {
-            self.dispatch(call, &tenant)
+            self.dispatch(call, route, &tenant)
         } else {
             return error("invalid_request", "The tenant is not imported.", self.now());
         };
@@ -461,29 +463,78 @@ fn session_cookie<'a>(call: &'a Call<'_>) -> Option<&'a str> {
         .find_map(|part| part.trim().strip_prefix("azure-double-session="))
 }
 
+/// Whether `uri` is one of `app`'s redirect URIs and a safe target for a redirect or a form post.
 fn registered(app: &serde_json::Map<String, Value>, uri: &str) -> bool {
-    ["web", "spa", "publicClient"].iter().any(|kind| {
-        app.get(*kind)
-            .and_then(|kind| kind.get("redirectUris"))
-            .and_then(Value::as_array)
-            .is_some_and(|uris| {
-                uris.iter()
-                    .any(|registered| registered.as_str() == Some(uri))
-            })
-    })
+    safe_target(uri)
+        && ["web", "spa", "publicClient"].iter().any(|kind| {
+            app.get(*kind)
+                .and_then(|kind| kind.get("redirectUris"))
+                .and_then(Value::as_array)
+                .is_some_and(|uris| {
+                    uris.iter()
+                        .any(|registered| registered.as_str() == Some(uri))
+                })
+        })
 }
 
-/// Refuses an authorization request whose redirect URI `app` doesn't register, or whose flow the
-/// authority doesn't implement.
+/// Schemes a browser runs or reads from the local machine instead of sending a request.
+const UNSAFE_SCHEMES: [&str; 4] = ["javascript", "data", "vbscript", "file"];
+
+/// The refusal for a redirect URI that [`safe_target`] rejects, registered or not.
+const UNSAFE_REDIRECT: &str = "The redirect URI has a fragment or a javascript, data, vbscript, or \
+    file scheme, so it can't be a redirect target.";
+
+/// The refusal for a sign-out callback that [`safe_target`] rejects, registered or not.
+const UNSAFE_SIGN_OUT: &str = "The sign-out callback has a fragment or a javascript, data, \
+    vbscript, or file scheme, so it can't be a redirect target.";
+
+/// Whether the authority may send a browser to `uri`.
+///
+/// RFC 6749 section 3.1.2 says the redirection endpoint URI MUST NOT include a fragment component.
+/// Refusing the schemes in [`UNSAFE_SCHEMES`] is Azure Double's own guard. The URL Standard's
+/// basic URL parser removes leading C0 controls and spaces and every tab and newline before it
+/// reads the scheme, so the check ignores control characters and spaces too.
+fn safe_target(uri: &str) -> bool {
+    let scheme: String = uri
+        .chars()
+        .take_while(|&c| c != ':')
+        .filter(|&c| !c.is_ascii_control() && c != ' ')
+        .collect();
+    !uri.contains('#')
+        && !UNSAFE_SCHEMES
+            .iter()
+            .any(|unsafe_scheme| scheme.eq_ignore_ascii_case(unsafe_scheme))
+}
+
+/// The refusal for an authorization request the authority's code flow doesn't implement.
+const UNSUPPORTED_FLOW: &str = "Use the code flow with S256 and query or form_post. The claims \
+    parameter may only declare client capabilities.";
+
+/// Refuses an authorization request whose redirect URI `app` doesn't register, or whose response
+/// mode the authority doesn't implement, on the authority's own origin, and one whose flow the
+/// authority doesn't otherwise implement through the registered redirect URI.
+///
+/// OIDC Core 1.0 section 3.1.2.6 answers an unsupported response mode with HTTP 400 and no error
+/// response parameters, since the response mode decides how to return them, so the response mode
+/// is checked before every refusal that redirects. OAuth 2.0 Multiple Response Types sections 2.1,
+/// 3 and 5 make the fragment the default response mode, for errors too, of a response type that
+/// holds `token` or `id_token`, and section 7 never encodes those responses in the query. The
+/// authority doesn't implement the fragment, so such a request without `form_post` gets the same
+/// HTTP 400.
 fn refused_request(
     call: &Call<'_>,
     tenant: &serde_json::Map<String, Value>,
     app: &serde_json::Map<String, Value>,
     query: &HashMap<String, String>,
     now: u64,
-) -> Option<Response> {
-    if !registered(app, value(query, "redirect_uri")) {
-        let message = "The redirect URI is not registered.";
+) -> Option<Result<Response, String>> {
+    let redirect_uri = value(query, "redirect_uri");
+    if !registered(app, redirect_uri) {
+        let message = if safe_target(redirect_uri) {
+            "The redirect URI is not registered."
+        } else {
+            UNSAFE_REDIRECT
+        };
         if call.request.method() == Method::GET
             && call
                 .request
@@ -491,22 +542,22 @@ fn refused_request(
                 .get("sec-fetch-dest")
                 .is_some_and(|v| v == "document")
         {
-            return Some(pages::redirect_error(app, tenant, message));
+            return Some(Ok(pages::redirect_error(app, tenant, message)));
         }
-        return Some(error("invalid_request", message, now));
+        return Some(Ok(error("invalid_request", message, now)));
+    }
+    let mode = value(query, "response_mode");
+    let fragment = value(query, "response_type")
+        .split(' ')
+        .any(|kind| matches!(kind, "token" | "id_token"));
+    if !matches!(mode, "" | "query" | "form_post") || (fragment && mode != "form_post") {
+        return Some(Ok(error("unsupported_operation", UNSUPPORTED_FLOW, now)));
     }
     (value(query, "response_type") != "code"
-        || !matches!(value(query, "response_mode"), "" | "query" | "form_post")
         || value(query, "code_challenge_method") != "S256"
         || value(query, "code_challenge").is_empty()
         || unsupported_claims(value(query, "claims")))
-    .then(|| {
-        error(
-            "unsupported_operation",
-            "Use the code flow with S256 and query or form_post. The claims parameter may only declare client capabilities.",
-            now,
-        )
-    })
+    .then(|| error_response(query, "unsupported_operation", UNSUPPORTED_FLOW))
 }
 
 /// Whether a `claims` parameter asks for something the authority doesn't evaluate.

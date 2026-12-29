@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The pull request a review reads",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repository", "number", "title", "description", "head", "base", "checks", "earlier"],
+  "properties": {
+    "repository": {
+      "description": "The repository that holds the pull request, as OWNER/NAME.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$"
+    },
+    "number": { "type": "integer", "minimum": 1 },
+    "title": { "$ref": "common.schema.json#/$defs/text" },
+    "description": { "description": "The pull request's description, which can be empty.", "type": "string" },
+    "head": { "description": "The head commit the review reads.", "$ref": "common.schema.json#/$defs/sha" },
+    "base": {
+      "description": "The merge base of the head and the branch the pull request merges into. The commits bundle holds it, or the run's repository does.",
+      "$ref": "common.schema.json#/$defs/sha"
+    },
+    "checks": {
+      "description": "The result of the pull request's checks on the head, as GitHub reports them: `passed` when every check passed.",
+      "enum": ["passed", "failed"]
+    },
+    "earlier": {
+      "description": "The earlier review that a re-review checks, or null for a first review.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["head", "base", "report", "fix"],
+          "properties": {
+            "head": { "description": "The head the earlier review read.", "$ref": "common.schema.json#/$defs/sha" },
+            "base": {
+              "description": "The base the earlier review read, which its report names. A rebase can change the base, so the fix diff applies the earlier change from this base onto the current one.",
+              "$ref": "common.schema.json#/$defs/sha"
+            },
+            "report": { "description": "The earlier review's report.", "$ref": "common.schema.json#/$defs/text" },
+            "fix": {
+              "description": "The contribution-review check's report with --since the earlier head: the files the fix changed, and whether tests and documentation came with it. The commits bundle holds the earlier head, so the agent reads the fix diff itself.",
+              "$ref": "common.schema.json#/$defs/text"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

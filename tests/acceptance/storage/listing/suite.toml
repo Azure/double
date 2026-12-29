@@ -1,0 +1,28 @@
+name = "storage-account-listing"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["127.0.0.1", "localhost"]
+required = [
+    "cli-scoped-storage-account-documents",
+    "cli-empty-storage-account-collections",
+    "cli-list-after-storage-account-delete-and-recreate",
+    "sdk-list-after-repeat-storage-account-put",
+    "cli-rest-storage-account-list-wire",
+    "cli-core-raw-storage-account-list-wire",
+    "cli-core-managed-storage-account-list-lifecycle",
+    "azure-core-pipeline-storage-account-list-lifecycle",
+    "cli-unauthenticated-storage-listing-gate",
+]
+
+[product]
+ready = 7400
+args = ["start", "--queue-port", "7406", "--blob-port", "7407", "--output", "json"]
+
+[[client]]
+name = "azure-cli-listing"
+image = "localhost/storage-listing-cli"
+results = "/tmp/storage-listing-results.json"
+args = ["/tmp/storage-listing-results.json"]
+versions = { "azure-cli" = "2.94.1", "azure-cli-core" = "2.94.1", "azure-mgmt-storage" = "25.3.0", "azure-core" = "1.39.0" }
+version_command = ["python3", "/acceptance/listing.py", "--versions"]

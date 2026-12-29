@@ -1,7 +1,11 @@
 //! Resource groups in a subscription: `ResourceGroups_CreateOrUpdate`, `ResourceGroups_Get`,
 //! `ResourceGroups_CheckExistence`, `ResourceGroups_List` and `ResourceGroups_Delete` from
-//! `Microsoft.Resources` at api-version 2024-11-01, in
-//! [azure-rest-api-specs@fa06e2af](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json).
+//! `Microsoft.Resources` at the api-versions that [`versions`] gives each one, whose specifications,
+//! [2025-04-01](https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2025-04-01/resources.json),
+//! [2024-11-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json)
+//! and
+//! [2022-09-01](https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2022-09-01/resources.json),
+//! define the same requests, statuses and groups for these operations.
 //!
 //! Each request first passes [`admit`]: the api-version, the gateway's token check, the
 //! instance's authorization point, and the subscription checks, in that order. A group lives
@@ -67,10 +71,10 @@
 use azure_double_ambient::{Progress, Randomness, ServiceClock};
 use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, Directory};
-use azure_double_provider::http::{self, Method, StatusCode};
+use azure_double_provider::http::{self, StatusCode};
 use azure_double_provider::resources::{Admission, Resources, Scopes, decode, group_of};
 use azure_double_provider::{
-    Bytes, Call, Host, Principal, Refusal, Response, Route, Stage, Verdict,
+    Bytes, Call, Host, Principal, Refusal, Response, Stage, Verdict, routes,
 };
 use azure_double_state::{Precondition, Store, Versioned};
 use serde_json::{Map, Value, json};
@@ -84,12 +88,23 @@ use crate::{
     api_versions, challenge, field_name, fields, gateway, holder, json_response, wrong_tenant,
 };
 
-/// The one api-version the resource-group operations accept: the version Azure CLI 2.94.1 sends
-/// for them (`MGMT_RESOURCE_RESOURCES` in its `profiles/_shared.py`) and the version of every
-/// request in the Azure CLI recordings this module cites. Another version gets Azure Double's
-/// `501`, because Azure's refusal lists every version it supports and no released-client run
-/// shows another version's behavior here.
-const VERSION: &str = "2024-11-01";
+/// The api-versions the resource groups are served at, newest first: the ones these releases
+/// send unless their caller sets another. azure-mgmt-resource 24.0.0 and 26.0.0 send 2025-04-01,
+/// Azure CLI 2.94.1 sends 2024-11-01 (`MGMT_RESOURCE_RESOURCES` in its `profiles/_shared.py`), and
+/// Azure.ResourceManager 1.14.0 and azure-mgmt-resource 23.1.1 send 2022-09-01. Each gets the same
+/// answers: the
+/// [Azure CLI 2.70.0 recording](https://github.com/Azure/azure-cli/blob/610453d14e73a7d6b2da5fefc5c3f1e5538e5853/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml)
+/// at 2022-09-01 has the statuses and groups of the one at 2024-11-01, and the 2025-04-01
+/// specification defines the same ones. A delete is served only at [`DELETE_VERSIONS`]. Another
+/// version gets Azure Double's `501`, because Azure's refusal lists every version it supports and
+/// no released-client run shows another version's behavior here.
+const VERSIONS: [&str; 3] = ["2025-04-01", "2024-11-01", "2022-09-01"];
+
+/// The api-versions of a delete and its poll: the ones at which a recording shows the `Location`
+/// link of the delete. The 2025-04-01 specification declares a `Location` and doesn't say which
+/// api-version the link carries. No published response shows that, so a delete at 2025-04-01 is
+/// Azure Double's `501`, and so is a poll.
+const DELETE_VERSIONS: [&str; 2] = ["2024-11-01", "2022-09-01"];
 
 /// The locations a new group may name: the ones a published Azure response shows a group in.
 /// `westus` is the location of the group in the Azure CLI recording, and `westindia` is the
@@ -108,45 +123,92 @@ const OPERATION: &str = "/subscriptions/{subscriptionId}/operationresults/{opera
 /// clock decides when each delete finishes by setting the clock.
 const DELETE_DELAY: Duration = Duration::from_secs(10);
 
-/// The routes this module answers. The Resource Manager host matches literal segments in any
-/// case, so `resourcegroups` also matches `resourceGroups`. See [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes) for why. They name no operation:
-/// the `ResourceGroups` operations are in the `resources` specification at
-/// api-version `2024-11-01`, and the spec pin of Resource Manager holds the `subscriptions` specification.
-pub(crate) fn routes() -> Vec<Route> {
-    [
-        ("group-create", Method::PUT, GROUP),
-        ("group-get", Method::GET, GROUP),
-        ("group-check", Method::HEAD, GROUP),
-        ("group-list", Method::GET, GROUPS),
-        ("group-delete", Method::DELETE, GROUP),
-        ("group-operation", Method::GET, OPERATION),
-    ]
-    .into_iter()
-    .map(|(id, method, path)| Route {
-        id,
-        host: Host::ResourceManager,
-        method,
-        path,
-        operation: None,
-    })
-    .collect()
+routes! {
+    /// A request that this module answers. The Resource Manager host matches literal segments in any
+    /// case, so `resourcegroups` also matches `resourceGroups`. See
+    /// [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes) for why. The
+    /// routes name no operation: the `ResourceGroups` operations are in the `resources`
+    /// specification, and the spec pin of Resource Manager holds the `subscriptions` specification.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum GroupRoute<'a> on ResourceManager {
+        #[route(PUT, GROUP)]
+        Create { subscriptionId, resourceGroupName } = "group-create",
+        #[route(GET, GROUP)]
+        Get { subscriptionId, resourceGroupName } = "group-get",
+        #[route(HEAD, GROUP)]
+        Check { subscriptionId, resourceGroupName } = "group-check",
+        #[route(GET, GROUPS)]
+        List { subscriptionId } = "group-list",
+        #[route(DELETE, GROUP)]
+        Delete { subscriptionId, resourceGroupName } = "group-delete",
+        #[route(GET, OPERATION)]
+        Poll { subscriptionId, operationId } = "group-operation",
+    }
 }
 
 /// The Azure role-based access control action for `route`, as
 /// [Azure permissions for management and governance](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance)
 /// lists it. Each operation passes its action to the authorization point.
-fn action(route: &str) -> &'static str {
+fn action(route: GroupRoute<'_>) -> &'static str {
     match route {
-        "group-create" => "Microsoft.Resources/subscriptions/resourceGroups/write",
-        "group-delete" => "Microsoft.Resources/subscriptions/resourceGroups/delete",
-        "group-operation" => "Microsoft.Resources/subscriptions/operationresults/read",
-        _ => "Microsoft.Resources/subscriptions/resourceGroups/read",
+        GroupRoute::Create { .. } => "Microsoft.Resources/subscriptions/resourceGroups/write",
+        GroupRoute::Get { .. } | GroupRoute::Check { .. } | GroupRoute::List { .. } => {
+            "Microsoft.Resources/subscriptions/resourceGroups/read"
+        }
+        GroupRoute::Delete { .. } => "Microsoft.Resources/subscriptions/resourceGroups/delete",
+        GroupRoute::Poll { .. } => "Microsoft.Resources/subscriptions/operationresults/read",
+    }
+}
+
+/// The scope at which `route` asks the authorization point. A list reads the subscription's
+/// groups and a poll its operations, so each asks at the subscription's scope.
+fn scope(route: GroupRoute<'_>) -> String {
+    match route {
+        GroupRoute::List { subscriptionId } | GroupRoute::Poll { subscriptionId, .. } => {
+            format!("/subscriptions/{subscriptionId}")
+        }
+        GroupRoute::Create {
+            subscriptionId,
+            resourceGroupName,
+        }
+        | GroupRoute::Get {
+            subscriptionId,
+            resourceGroupName,
+        }
+        | GroupRoute::Check {
+            subscriptionId,
+            resourceGroupName,
+        }
+        | GroupRoute::Delete {
+            subscriptionId,
+            resourceGroupName,
+        } => {
+            let name = decode(resourceGroupName);
+            format!("/subscriptions/{subscriptionId}/resourceGroups/{name}")
+        }
+    }
+}
+
+/// The api-versions at which `route` is served.
+fn versions(route: GroupRoute<'_>) -> &'static [&'static str] {
+    match route {
+        GroupRoute::Delete { .. } | GroupRoute::Poll { .. } => &DELETE_VERSIONS,
+        GroupRoute::Create { .. }
+        | GroupRoute::Get { .. }
+        | GroupRoute::Check { .. }
+        | GroupRoute::List { .. } => &VERSIONS,
     }
 }
 
 /// Whether `route` changes a group, which a subscription's state may forbid.
-fn writes(route: &str) -> bool {
-    matches!(route, "group-create" | "group-delete")
+fn writes(route: GroupRoute<'_>) -> bool {
+    match route {
+        GroupRoute::Create { .. } | GroupRoute::Delete { .. } => true,
+        GroupRoute::Get { .. }
+        | GroupRoute::Check { .. }
+        | GroupRoute::List { .. }
+        | GroupRoute::Poll { .. } => false,
+    }
 }
 
 /// The resource groups of every subscription, each stored under its subscription and its name
@@ -581,34 +643,48 @@ impl Groups {
         clock: &ServiceClock,
         resources: &Resources,
     ) -> Response {
-        let subscription = call.param("subscriptionId").unwrap_or_default();
-        if matches!(call.route, "group-list" | "group-operation") {
-            // A list reads the subscription's groups and a poll its operations, so each asks at
-            // the subscription's scope.
-            let scope = format!("/subscriptions/{subscription}");
-            return match admit(call, directory, clock, &scope) {
-                Ok(()) if call.route == "group-list" => {
-                    self.list(call, subscription, &clock.progress(), resources)
-                }
-                Ok(()) => self.poll(call, subscription, &clock.progress(), resources),
-                Err(refused) => refused,
-            };
-        }
-        let name = decode(call.param("resourceGroupName").unwrap_or_default());
-        let scope = format!("/subscriptions/{subscription}/resourceGroups/{name}");
-        if let Err(refused) = admit(call, directory, clock, &scope) {
-            return if call.route == "group-check" {
+        let Some(route) = GroupRoute::of(call) else {
+            return not_emulated(call, "as a resource-group request");
+        };
+        if let Err(refused) = admit(call, route, directory, clock) {
+            return if matches!(route, GroupRoute::Check { .. }) {
                 bodiless(refused)
             } else {
                 refused
             };
         }
         let at = clock.progress();
-        match call.route {
-            "group-create" => self.create(call, subscription, &name, &at, resources),
-            "group-check" => bodiless(self.check(call, subscription, &name, &at, resources)),
-            "group-delete" => self.delete(call, subscription, &name, &at, resources),
-            _ => self.get(subscription, &name, &at, resources),
+        match route {
+            GroupRoute::Create {
+                subscriptionId,
+                resourceGroupName,
+            } => {
+                let name = decode(resourceGroupName);
+                self.create(call, subscriptionId, &name, &at, resources)
+            }
+            GroupRoute::Get {
+                subscriptionId,
+                resourceGroupName,
+            } => self.get(subscriptionId, &decode(resourceGroupName), &at, resources),
+            GroupRoute::Check {
+                subscriptionId,
+                resourceGroupName,
+            } => {
+                let name = decode(resourceGroupName);
+                bodiless(self.check(call, subscriptionId, &name, &at, resources))
+            }
+            GroupRoute::List { subscriptionId } => self.list(call, subscriptionId, &at, resources),
+            GroupRoute::Delete {
+                subscriptionId,
+                resourceGroupName,
+            } => {
+                let name = decode(resourceGroupName);
+                self.delete(call, subscriptionId, &name, &at, resources)
+            }
+            GroupRoute::Poll {
+                subscriptionId,
+                operationId,
+            } => self.poll(call, subscriptionId, operationId, &at, resources),
         }
     }
 
@@ -975,8 +1051,11 @@ impl Groups {
         let position = self.started.fetch_add(1, Ordering::Relaxed);
         let operation = Randomness::guid_at(self.seed, position).to_string();
         let origin = call.origins.get(Host::ResourceManager).unwrap_or_default();
+        // The link carries the version of the delete, the one version `admit` let through, as in
+        // the recordings at 2022-09-01 and 2024-11-01.
+        let version = api_versions(call.request.uri().query().unwrap_or_default()).concat();
         let link = format!(
-            "{}/subscriptions/{subscription}/operationresults/{operation}?api-version={VERSION}",
+            "{}/subscriptions/{subscription}/operationresults/{operation}?api-version={version}",
             origin.trim_end_matches('/')
         );
         let Ok(location) = http::HeaderValue::from_str(&link) else {
@@ -1049,10 +1128,10 @@ impl Groups {
         &self,
         call: &Call<'_>,
         subscription: &str,
+        operation: &str,
         at: &Progress,
         resources: &Resources,
     ) -> Response {
-        let operation = call.param("operationId").unwrap_or_default();
         let record = key(subscription, operation);
         let Some(stored) = self.operations.get(&record) else {
             return not_emulated(call, "for an operation this subscription didn't start");
@@ -1090,11 +1169,11 @@ impl Groups {
 
 /// Makes the checks that Resource Manager's gateway makes before a request under
 /// `/subscriptions/{subscriptionId}` reaches a resource provider, and asks the instance's
-/// authorization point for the route's action on `scope`. The first check that fails answers the
-/// request instead. In order:
+/// authorization point for the route's [`action`] on its [`scope`]. The first check that fails
+/// answers the request instead. In order:
 ///
-/// 1. The request sends at most one `api-version`, and a sent one is [`VERSION`]. A repeated,
-///    bare or other version is Azure Double's `501`, before any other check.
+/// 1. The request sends at most one `api-version`, and a sent one is in the route's [`versions`]. A
+///    repeated, bare or other version is Azure Double's `501`, before any other check.
 /// 2. The caller's bearer token passes the [shared check](azure_double_bearer) for one of
 ///    Resource Manager's audiences. A missing or expired token is refused with the gateway's
 ///    published `401` and a challenge at the tenant that holds the subscription, the answers the
@@ -1118,13 +1197,13 @@ impl Groups {
 /// Steps 2 to 7 are [`Checks::admit`], which a route of another service can run too.
 fn admit(
     call: &Call<'_>,
+    route: GroupRoute<'_>,
     directory: &Directory,
     clock: &ServiceClock,
-    scope: &str,
 ) -> Result<(), Response> {
     let missing = match api_versions(call.request.uri().query().unwrap_or_default()).as_slice() {
         [] => true,
-        [version] if *version == VERSION => false,
+        [version] if versions(route).contains(version) => false,
         [version] => return Err(not_emulated(call, &format!("at api-version '{version}'"))),
         _ => return Err(not_emulated(call, "with more than one api-version")),
     };
@@ -1132,9 +1211,9 @@ fn admit(
         .admit(
             call,
             Asked {
-                action: action(call.route),
-                scope,
-                writes: writes(call.route),
+                action: action(route),
+                scope: &scope(route),
+                writes: writes(route),
                 dispatched: None,
                 missing_version: missing.then(|| {
                     gateway(
@@ -1737,14 +1816,21 @@ mod tests {
         assert_eq!(body(&read)["location"], "westus");
     }
 
-    /// Each operation asks for its role-based access control action on the group's scope.
+    /// Each operation asks for its role-based access control action on the group's scope and
+    /// answers for the group, whose name the path gives percent-encoded.
     #[test]
     fn each_operation_asks_for_its_action_on_the_group() {
         let groups = Groups::default();
         let (sender, asked) = mpsc::channel();
         let gate = Gate::new(Arc::new(Records(sender)));
-        for method in [Method::PUT, Method::GET, Method::HEAD, Method::DELETE] {
-            let _ = send(&groups, &gate, &method, "My%28Group%29", &westus());
+        for (method, status) in [
+            (Method::PUT, StatusCode::CREATED),
+            (Method::GET, StatusCode::OK),
+            (Method::HEAD, StatusCode::NO_CONTENT),
+            (Method::DELETE, StatusCode::ACCEPTED),
+        ] {
+            let answer = send(&groups, &gate, &method, "My%28Group%29", &westus());
+            assert_eq!(answer.status(), status, "{method}");
         }
         let scope = format!("/subscriptions/{SUB}/resourceGroups/My(Group)");
         let asked: Vec<_> = asked.try_iter().collect();
@@ -1781,6 +1867,15 @@ mod tests {
             StatusCode::NOT_FOUND,
             "the refused write left no group"
         );
+        let kept = send_in(
+            &groups,
+            &gate,
+            "Disabled",
+            &Method::DELETE,
+            "g",
+            &Value::Null,
+        );
+        assert_eq!(kept.status(), StatusCode::CONFLICT);
 
         let warned = send_in(&groups, &gate, "Warned", &Method::PUT, "g", &westus());
         assert_eq!(warned.status(), StatusCode::NOT_IMPLEMENTED);
@@ -2285,6 +2380,32 @@ mod tests {
             location(&deleted).contains(&Randomness::guid_at(7, 0).to_string()),
             "the refused delete used no operation ID"
         );
+    }
+
+    /// A call to a route outside [`GroupRoute`](super::GroupRoute) gets Azure Double's `501`, also
+    /// when its path gives an existing group.
+    #[test]
+    fn a_call_to_an_undeclared_route_is_not_emulated() {
+        let groups = Groups::default();
+        let clock = ServiceClock::new();
+        let created = group_at(&groups, &clock, Method::PUT, &westus());
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let path = format!("/subscriptions/{SUB}/resourcegroups/g");
+        let params = [
+            ("subscriptionId", SUB.to_owned()),
+            ("resourceGroupName", "g".to_owned()),
+        ];
+        let answer = at(
+            &groups,
+            &clock,
+            "undeclared",
+            Method::GET,
+            &path,
+            &params,
+            &Value::Null,
+        );
+        assert_eq!(answer.status(), StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(body(&answer)["error"]["code"], "NotImplemented");
     }
 
     /// A delete asks for the delete action on the group's scope, and a poll for the operation

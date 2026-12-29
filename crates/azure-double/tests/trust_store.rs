@@ -40,12 +40,18 @@ mod unseeded;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
-use std::io;
-use std::net::ToSocketAddrs as _;
-use std::os::unix::fs::PermissionsExt as _;
+use std::io::{self, Write as _};
+use std::net::{IpAddr, ToSocketAddrs as _, UdpSocket};
+use std::os::unix::fs::{PermissionsExt as _, chown};
+use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+use std::panic;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::mpsc::{self, TryRecvError};
+use std::thread;
+use std::time::Duration;
 
+use azure_double_tls::InstallationRoot;
 use child::{Child, HANG_LIMIT};
 use instance::Instance;
 use serde_json::Value;
@@ -74,10 +80,15 @@ const AZURE_LINUX: System = System {
 /// look and pass it to every command, so a comparison sees only certificate changes.
 const BUILD_TIME: (&str, &str) = ("SOURCE_DATE_EPOCH", "1");
 
+/// The result line of a command that only finishes an earlier command's rebuild.
+const REBUILT: &str = "Rebuilt the system certificate bundle, which now matches the trust store.";
+
 /// One test's claim on the container's trust store. Creating it fails when another test holds
-/// it, so tests that run at once fail instead of mixing their changes.
+/// it, so tests that run at once fail instead of mixing their changes. The claim is a lock on an
+/// open file, which the system releases when the file closes, so a test that is killed doesn't
+/// leave a claim that fails every later run.
 struct TrustStoreClaim {
-    lock: PathBuf,
+    _lock: fs::File,
     state_home: PathBuf,
 }
 
@@ -97,21 +108,26 @@ impl TrustStoreClaim {
             "0",
             "trust-store tests run as root"
         );
-        let lock = std::env::temp_dir().join("azure-double-trust-store-test.lock");
-        match fs::OpenOptions::new()
+        let path = std::env::temp_dir().join("azure-double-trust-store-test.lock");
+        let lock = fs::OpenOptions::new()
             .write(true)
-            .create_new(true)
-            .open(&lock)
-        {
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .unwrap_or_else(|error| panic!("could not open the trust store's claim: {error}"));
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => {
                 panic!("another test holds the trust store; run with --test-threads=1")
             }
-            Err(error) => panic!("could not claim the trust store: {error}"),
+            Err(fs::TryLockError::Error(error)) => {
+                panic!("could not claim the trust store: {error}")
+            }
         }
-        // From here on, dropping the claim releases the lock, even when a step below panics.
+        // From here on, dropping the claim closes the file, which releases the lock, even when a
+        // step below panics.
         let claim = Self {
-            lock,
+            _lock: lock,
             state_home: PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("trust-{test}")),
         };
         if claim.state_home.exists() {
@@ -169,20 +185,63 @@ impl TrustStoreClaim {
     }
 }
 
-impl Drop for TrustStoreClaim {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.lock);
+/// Set in the copy of this test binary that holds the claim until it's killed.
+const HOLDS_CLAIM: &str = "AZURE_DOUBLE_TEST_HOLDS_TRUST_STORE_CLAIM";
+/// What that copy prints once it holds the claim.
+const CLAIMED: &str = "claimed the trust store";
+
+/// Starts a copy of this test binary that takes the claim and holds it, kills the copy, and takes
+/// the claim again.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn a_killed_test_leaves_no_claim() {
+    if std::env::var_os(HOLDS_CLAIM).is_some() {
+        let _claim = TrustStoreClaim::new("claim-holder");
+        io::stdout()
+            .write_all(format!("{CLAIMED}\n").as_bytes())
+            .expect("standard output is open");
+        // Long enough for the test to kill this process, and an end for a copy nothing killed.
+        thread::sleep(HANG_LIMIT * 6);
+        return;
     }
+    let mut holder = Child::spawn(
+        Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", "a_killed_test_leaves_no_claim", "--nocapture"])
+            .env(HOLDS_CLAIM, "1"),
+    );
+    // The harness can print the test's name on the same line, before the test prints.
+    while !holder
+        .line_within(HANG_LIMIT * 3)
+        .trim_end()
+        .ends_with(CLAIMED)
+    {}
+    let refused = panic::catch_unwind(|| TrustStoreClaim::new("claim-while-held"))
+        .err()
+        .expect("a claim succeeded while another process held the trust store");
+    assert_eq!(
+        refused.downcast_ref::<&str>(),
+        Some(&"another test holds the trust store; run with --test-threads=1")
+    );
+
+    // Dropping the process kills it, so it runs no cleanup of its own.
+    drop(holder);
+
+    let _claim = TrustStoreClaim::new("claim-after-kill");
 }
 
 /// Stands in for the rebuild program while it lives: a script at the program's path counts
-/// each run, then fails while `fail` exists, or else runs the real program. Dropping it puts
-/// the real program back, even when a test panics.
+/// each run, then fails while `fail` exists, kills the command that ran it while `interrupt`
+/// exists, or else runs the real program. Dropping it puts the real program back, even when a
+/// test panics.
 struct RefreshStandIn {
     program: PathBuf,
     real: PathBuf,
     runs: PathBuf,
     fail: PathBuf,
+    interrupt: PathBuf,
 }
 
 impl RefreshStandIn {
@@ -192,6 +251,7 @@ impl RefreshStandIn {
         let stand_in = Self {
             runs: claim.state_home.join("refresh-runs"),
             fail: claim.state_home.join("refresh-fails"),
+            interrupt: claim.state_home.join("refresh-interrupts"),
             program,
             real,
         };
@@ -200,9 +260,11 @@ impl RefreshStandIn {
             &stand_in.program,
             &format!(
                 "#!/bin/sh\necho run >> '{}'\nif [ -e '{}' ]; then\n  echo 'the rebuild fails for \
-                 this test' >&2\n  exit 1\nfi\nexec '{}' \"$@\"\n",
+                 this test' >&2\n  exit 1\nfi\nif [ -e '{}' ]; then\n  kill -KILL \"$PPID\"\n  exit 1\n\
+                 fi\nexec '{}' \"$@\"\n",
                 stand_in.runs.display(),
                 stand_in.fail.display(),
+                stand_in.interrupt.display(),
                 stand_in.real.display()
             ),
         );
@@ -214,6 +276,14 @@ impl RefreshStandIn {
             fs::write(&self.fail, "").expect("the failure switch is set");
         } else {
             fs::remove_file(&self.fail).expect("the failure switch is cleared");
+        }
+    }
+
+    fn interrupting(&self, interrupts: bool) {
+        if interrupts {
+            fs::write(&self.interrupt, "").expect("the interruption switch is set");
+        } else {
+            fs::remove_file(&self.interrupt).expect("the interruption switch is cleared");
         }
     }
 
@@ -286,6 +356,26 @@ fn assert_states_change_first(output: &Output, undo: &str) {
     assert!(lines[1].contains("this container"), "{lines:?}");
     assert!(lines[2].starts_with("Undo: "), "{lines:?}");
     assert!(lines[2].contains(undo), "{lines:?}");
+}
+
+/// Checks that `output` failed because the rebuild did, and that it says Azure Double removed the
+/// anchor for the root it just published.
+fn assert_undid_its_anchor(claim: &TrustStoreClaim, output: &Output) {
+    assert_eq!(output.status.code(), Some(1), "{}", text(output));
+    let root = InstallationRoot::load(&claim.state())
+        .expect("the state is readable")
+        .expect("the failed command keeps its installation root");
+    let fingerprint = root.fingerprint().replace(':', "").to_ascii_lowercase();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        format!(
+            "{refresh} extract failed (exit status: 1):\nthe rebuild fails for this test\n\n\
+             Azure Double removed {anchors}/azure-double-root-{fingerprint}.crt. Once {refresh} \
+             extract works, run this command again; it rebuilds the bundle.\n",
+            refresh = system().refresh,
+            anchors = system().anchors,
+        )
+    );
 }
 
 /// The fingerprint in an anchor's name, `azure-double-root-<SHA-256 in hexadecimal>.crt`.
@@ -471,6 +561,199 @@ fn untrust_after_a_failed_rebuild_rebuilds_before_it_succeeds() {
 }
 
 #[test]
+fn trust_undoes_its_change_when_the_rebuild_fails() {
+    let claim = TrustStoreClaim::new("trust-fails");
+    let before = trust_stores();
+    let refresh = RefreshStandIn::new(&claim);
+
+    refresh.failing(true);
+    assert_undid_its_anchor(&claim, &claim.certificate("trust"));
+    assert_eq!(refresh.runs(), 1, "trust runs the rebuild once");
+    assert_eq!(anchors(), Vec::<String>::new());
+
+    // No anchor remains, but the bundle might not match, so untrust rebuilds it.
+    refresh.failing(false);
+    let untrust = claim.certificate("untrust");
+    assert_states_change_first(&untrust, "azure-double certificate trust");
+    assert_eq!(text(&untrust).lines().last(), Some(REBUILT));
+    assert_eq!(refresh.runs(), 2, "untrust runs the rebuild");
+    drop(refresh);
+    assert_eq!(changes(&before, &trust_stores()), Vec::<String>::new());
+}
+
+#[test]
+fn rotate_undoes_its_anchor_when_the_rebuild_fails_and_a_retry_finishes() {
+    let claim = TrustStoreClaim::new("rotate-fails");
+    let before = trust_stores();
+    assert_eq!(claim.certificate("trust").status.code(), Some(0));
+    let old_certificate = claim.published_certificate();
+    let refresh = RefreshStandIn::new(&claim);
+
+    refresh.failing(true);
+    assert_undid_its_anchor(&claim, &claim.certificate("rotate"));
+    assert_eq!(refresh.runs(), 1, "rotate runs the rebuild once");
+    assert_ne!(claim.published_certificate(), old_certificate);
+    assert_eq!(anchors(), Vec::<String>::new());
+    assert!(
+        bundle_holds(&old_certificate),
+        "the failed rebuild leaves the old root in the bundle"
+    );
+
+    refresh.failing(false);
+    let retry = claim.certificate("rotate");
+    assert_states_change_first(&retry, "azure-double certificate untrust");
+    assert_eq!(refresh.runs(), 2, "the retry runs the rebuild");
+    assert_eq!(anchors().len(), 1, "{:?}", anchors());
+    assert!(bundle_holds(&claim.published_certificate()));
+    assert!(!bundle_holds(&old_certificate));
+    drop(refresh);
+
+    assert_eq!(claim.certificate("untrust").status.code(), Some(0));
+    assert_eq!(changes(&before, &trust_stores()), Vec::<String>::new());
+}
+
+#[test]
+fn trust_finishes_the_rebuild_that_an_interrupted_trust_left() {
+    let claim = TrustStoreClaim::new("trust-interrupted");
+    let before = trust_stores();
+    let refresh = RefreshStandIn::new(&claim);
+
+    refresh.interrupting(true);
+    let interrupted = claim.certificate("trust");
+    assert_eq!(interrupted.status.signal(), Some(9), "trust is killed");
+    let left = anchors();
+    assert_eq!(left.len(), 1, "the interrupted trust leaves its anchor");
+    let certificate = claim.published_certificate();
+    assert!(!bundle_holds(&certificate), "the bundle isn't rebuilt yet");
+
+    refresh.interrupting(false);
+    let again = claim.certificate("trust");
+    assert_states_change_first(&again, "azure-double certificate untrust");
+    assert_eq!(text(&again).lines().last(), Some(REBUILT));
+    assert_eq!(refresh.runs(), 2, "the next trust runs the rebuild");
+    assert_eq!(anchors(), left);
+    assert!(bundle_holds(&certificate));
+    drop(refresh);
+
+    assert_eq!(claim.certificate("untrust").status.code(), Some(0));
+    assert_eq!(changes(&before, &trust_stores()), Vec::<String>::new());
+}
+
+#[test]
+fn untrust_removes_every_root_azure_double_added() {
+    let claim = TrustStoreClaim::new("two-roots");
+    let before = trust_stores();
+    let certificates = [(); 2].map(|()| {
+        assert_eq!(claim.certificate("trust").status.code(), Some(0));
+        let certificate = claim.published_certificate();
+        fs::remove_dir_all(claim.state()).expect("the installation's state is removable");
+        certificate
+    });
+    let added = anchors();
+    assert_eq!(added.len(), 2, "{added:?}");
+    for certificate in &certificates {
+        assert!(bundle_holds(certificate));
+    }
+
+    let untrust = claim.certificate("untrust");
+    assert_states_change_first(&untrust, "azure-double certificate trust");
+    for anchor in &added {
+        assert!(text(&untrust).contains(anchor), "{}", text(&untrust));
+    }
+    assert_eq!(
+        text(&untrust).lines().last(),
+        Some("Removed 2 Azure Double installation roots from the system trust store.")
+    );
+    assert_eq!(anchors(), Vec::<String>::new());
+    assert_eq!(changes(&before, &trust_stores()), Vec::<String>::new());
+}
+
+#[test]
+fn a_user_other_than_root_changes_no_trust_store() {
+    let claim = TrustStoreClaim::new("not-root");
+    let before = trust_stores();
+    // The user can write the state home, so a command that went on would create a root there.
+    chown(&claim.state_home, Some(65534), Some(65534)).expect("the state home changes owner");
+    for command in ["trust", "untrust", "rotate"] {
+        let output = claim
+            .command(&["certificate", command])
+            .uid(65534)
+            .gid(65534)
+            .output()
+            .expect("azure-double starts as another user");
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        assert_eq!(text(&output), "", "{command}");
+        // An instrumented build adds a line when this user can't write its coverage profile.
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).lines().next(),
+            Some(
+                format!(
+                    "azure-double certificate {command} changes the system trust store, so it \
+                     runs only as the root user."
+                )
+                .as_str()
+            )
+        );
+    }
+    chown(&claim.state_home, Some(0), Some(0)).expect("the state home is root's again");
+    assert!(!claim.state().exists(), "no installation root is created");
+    assert_eq!(changes(&before, &trust_stores()), Vec::<String>::new());
+}
+
+/// A Debian CA tool a test puts at `tool`, and the anchor directory it created for it, if any.
+/// Dropping it removes both.
+struct LegacyTool<'a> {
+    tool: &'a Path,
+    anchors: Option<&'a Path>,
+}
+
+impl Drop for LegacyTool<'_> {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.tool);
+        if let Some(anchors) = self.anchors {
+            let _ = fs::remove_dir_all(anchors);
+        }
+    }
+}
+
+/// Panics while a guard holds a stand-in tool and its directory, both in a scratch directory, and
+/// checks that the panic removed them. A guard with no directory leaves the directory alone.
+#[test]
+fn a_panic_removes_the_legacy_tool_and_its_directory() {
+    // The failure this test triggers. Any other panic is passed on.
+    struct Injected;
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("trust-legacy-tool-guard");
+    if scratch.exists() {
+        fs::remove_dir_all(&scratch).expect("the old scratch directory is removable");
+    }
+    let tool = scratch.join("update-ca-certificates");
+    let anchors = scratch.join("ca-certificates");
+    for created in [Some(anchors.as_path()), None] {
+        fs::create_dir_all(&anchors).expect("the anchor directory");
+        let failure = panic::catch_unwind(|| {
+            let _added = LegacyTool {
+                tool: &tool,
+                anchors: created,
+            };
+            executable::write_executable(&tool, "#!/bin/sh\nexit 1\n");
+            assert!(tool.exists(), "the stand-in tool is in place");
+            panic::resume_unwind(Box::new(Injected));
+        })
+        .expect_err("the closure always fails");
+        if !failure.is::<Injected>() {
+            panic::resume_unwind(failure);
+        }
+        assert!(!tool.exists(), "the panic left the tool");
+        assert_eq!(
+            anchors.exists(),
+            created.is_none(),
+            "the guard removes the directory only when the test created it"
+        );
+    }
+    fs::remove_dir_all(&scratch).expect("the scratch directory is removed");
+}
+
+#[test]
 fn unavailable_azure_linux_tool_does_not_use_a_debian_tool() {
     let claim = TrustStoreClaim::new("unsupported");
     let before = trust_stores();
@@ -480,7 +763,12 @@ fn unavailable_azure_linux_tool_does_not_use_a_debian_tool() {
     let legacy = Path::new("/usr/sbin/update-ca-certificates");
     assert!(!legacy.exists(), "the AL4 image has no Debian CA tool");
     let legacy_anchors = Path::new("/usr/local/share/ca-certificates");
-    let created_directory = !legacy_anchors.exists();
+    // Removes what the test adds when it ends, even when a step below panics: a later run in
+    // this container asserts that the Debian tool is absent.
+    let added = LegacyTool {
+        tool: legacy,
+        anchors: (!legacy_anchors.exists()).then_some(legacy_anchors),
+    };
     fs::create_dir_all(legacy_anchors).expect("the legacy anchor directory");
     let marker = claim.state_home.join("legacy-tool-ran");
     executable::write_executable(
@@ -493,10 +781,8 @@ fn unavailable_azure_linux_tool_does_not_use_a_debian_tool() {
     let ran = marker.exists();
     let state_created = claim.state().exists();
     let changed = changes(&staged, &trust_stores());
-    fs::remove_file(legacy).expect("the legacy tool is removed");
-    if created_directory {
-        fs::remove_dir_all(legacy_anchors).expect("the test's legacy directory is removed");
-    }
+    drop(added);
+    assert!(!legacy.exists(), "the legacy tool is removed");
     drop(refresh);
 
     assert!(!ran, "no trust command runs a Debian CA tool on AL4");
@@ -735,13 +1021,149 @@ impl Drop for SystemFile {
 }
 
 /// `/etc/nsswitch.conf` with only `hosts`, the order in which glibc asks sources for a host.
-/// This container has no such file, so glibc asks DNS first.
+/// This container has no such file, so glibc reads the hosts file first and then asks DNS, the
+/// default order since glibc 2.35.
 struct Nsswitch;
 
 impl Nsswitch {
+    const PATH: &str = "/etc/nsswitch.conf";
+
     fn set(hosts: &str) -> SystemFile {
-        SystemFile::set("/etc/nsswitch.conf", &format!("{hosts}\n"))
+        SystemFile::set(Self::PATH, &format!("{hosts}\n"))
     }
+
+    /// Removes the file, if any, so glibc asks sources in its default order.
+    fn remove() -> SystemFile {
+        let before = fs::read_to_string(Self::PATH).ok();
+        if before.is_some() {
+            fs::remove_file(Self::PATH).expect("the resolver setting is removed");
+        }
+        SystemFile {
+            path: Self::PATH,
+            before,
+        }
+    }
+}
+
+#[test]
+fn status_repairs_a_queue_name_that_resolves_outside_its_bind() {
+    const NAME: &str = "queue.azure-double.localhost";
+    let claim = TrustStoreClaim::new("status-queue-bind");
+    let instance = start(
+        &claim,
+        &[
+            "--queue-origin",
+            "https://queue.azure-double.localhost:0",
+            "--bind",
+            "127.0.0.2",
+        ],
+    );
+    let _trusted = Trusted::new(&claim);
+    let _order = Nsswitch::set(RESOLVER_SETTING);
+    let hosts = HostsFile::new();
+    hosts.resolve(&[NAME.to_owned()]);
+    let portal = instance.endpoint("portal");
+    let (code, before) = status(&claim, portal);
+    assert_eq!(code, Some(1), "{before}");
+    assert_eq!(before["ready"], false, "{before}");
+    let name = checks(&before)
+        .iter()
+        .find(|check| check["name"] == NAME)
+        .expect("a Queue name check");
+    assert_eq!(name["state"], "gap", "{before}");
+    assert_eq!(name["remove"], NAME, "{before}");
+    assert_eq!(name["removeAddresses"], serde_json::json!(["127.0.0.1"]));
+    let repair = name["hostsLine"]
+        .as_str()
+        .expect("a replacement hosts line");
+    assert_eq!(repair, "127.0.0.2 queue.azure-double.localhost");
+
+    let _replacement = SystemFile::set(HostsFile::PATH, &format!("{}\n{repair}\n", hosts.0));
+    let (code, after) = status(&claim, portal);
+    assert_eq!(code, Some(0), "{after}");
+    assert_eq!(after["ready"], true, "{after}");
+}
+
+/// What a client that looks up only IPv4 addresses gets for a request to `origin`, whose name is
+/// `name`: curl's exit code, then the response's status, the address curl reached, and the body.
+/// curl checks the certificate against the system trust store.
+fn ipv4_only_request(origin: &str, name: &str) -> (Option<i32>, String) {
+    // curl resolves names under localhost on its own, so glibc's IPv4-only answer comes from
+    // getent, whose -A looks up IPv4 addresses on a machine that has only loopback ones too.
+    let lookup = Command::new("getent")
+        .args(["-A", "ahostsv4", name])
+        .output()
+        .expect("getent starts");
+    assert!(lookup.status.success(), "an IPv4 address for {name}");
+    let address = text(&lookup)
+        .split_whitespace()
+        .next()
+        .expect("an IPv4 address");
+    let port = origin
+        .trim_end_matches('/')
+        .rsplit_once(':')
+        .expect("an origin with a port")
+        .1;
+    let output = Command::new("curl")
+        .args(["--ipv4", "--silent", "--show-error", "--max-time", "20"])
+        .args(["--noproxy", "*"])
+        .args(["--resolve", &format!("{name}:{port}:{address}")])
+        .args(["--write-out", "\n%{http_code} %{remote_ip}"])
+        .arg(format!("{origin}account?comp=list"))
+        .output()
+        .expect("curl starts");
+    (output.status.code(), text(&output).to_owned())
+}
+
+#[test]
+fn an_ipv4_only_client_reaches_a_queue_name_after_the_bind_that_status_suggests() {
+    const NAME: &str = "queue.azure-double.localhost";
+    const COULD_NOT_CONNECT: i32 = 7;
+    let claim = TrustStoreClaim::new("status-queue-ipv6");
+    let _trusted = Trusted::new(&claim);
+    let _order = Nsswitch::set(RESOLVER_SETTING);
+    let hosts = HostsFile::new();
+    let _mapping = SystemFile::set(HostsFile::PATH, &format!("{}\n::1 {NAME}\n", hosts.0));
+    let options = [
+        "--queue-origin",
+        "https://queue.azure-double.localhost:0",
+        "--bind",
+        "::1",
+    ];
+
+    let instance = start(&claim, &options);
+    let (code, before) = status(&claim, instance.endpoint("portal"));
+    assert_eq!(code, Some(1), "{before}");
+    assert_eq!(before["ready"], false, "{before}");
+    assert_eq!(
+        gaps(&before),
+        [(NAME.to_owned(), String::new())],
+        "{before}"
+    );
+    let detail = checks(&before)
+        .iter()
+        .find(|check| check["name"] == NAME)
+        .and_then(|check| check["detail"].as_str())
+        .expect("the detail of the Queue name check");
+    assert!(
+        detail.ends_with("Also give --bind 127.0.0.1 when you start it."),
+        "{detail}"
+    );
+    let (code, output) = ipv4_only_request(instance.endpoint("queue"), NAME);
+    assert_eq!(code, Some(COULD_NOT_CONNECT), "{output}");
+    drop(instance);
+
+    let instance = start(&claim, &[&options[..], &["--bind", "127.0.0.1"]].concat());
+    let (code, after) = status(&claim, instance.endpoint("portal"));
+    assert_eq!(code, Some(0), "{after}");
+    assert_eq!(after["ready"], true, "{after}");
+    let (code, output) = ipv4_only_request(instance.endpoint("queue"), NAME);
+    assert_eq!(code, Some(0), "{output}");
+    assert!(output.ends_with("\n401 127.0.0.1"), "{output}");
+    assert!(
+        output.contains("<Code>NoAuthenticationInformation</Code>"),
+        "Queue Storage answers the unsigned request: {output}"
+    );
 }
 
 #[test]
@@ -773,6 +1195,7 @@ fn status_names_each_served_name_that_does_not_resolve_to_loopback() {
     let portal = instance.endpoint("portal");
     let _trusted = Trusted::new(&claim);
     let hosts = HostsFile::new();
+    let default_order = Nsswitch::remove();
     let endpoints = instance.call("GET", "/api/status", None, None).json()["endpoints"].clone();
     for service in ["blob", "queue", "appConfiguration"] {
         let origin = endpoints[service].as_str().unwrap_or_default();
@@ -802,22 +1225,37 @@ fn status_names_each_served_name_that_does_not_resolve_to_loopback() {
     assert_eq!(
         gaps(&unresolved),
         expected,
-        "glibc's default order asks DNS first, so status can't tell how they resolve without a \
-         lookup: {unresolved}"
+        "the hosts file doesn't list them, and glibc's default order then asks DNS, so status \
+         can't tell how they resolve without a lookup: {unresolved}"
     );
 
-    // Hosts-file lines resolve the concrete names once the hosts file comes first, but no line
-    // covers every name under a wildcard.
+    // Hosts-file lines resolve the concrete names, since glibc's default order reads the hosts
+    // file before it asks DNS, but no line covers every name under a wildcard. A lookup of each
+    // shows that order in this container: the stand-in DNS server is never asked.
     hosts.resolve(&concrete.map(str::to_owned));
-    let files_first = Nsswitch::set("hosts: files dns");
+    let dns = StandInDns::start();
+    for name in concrete {
+        let mut addresses: Vec<IpAddr> = (name, 0)
+            .to_socket_addrs()
+            .unwrap_or_else(|error| panic!("{name} resolves: {error}"))
+            .map(|address| address.ip())
+            .collect();
+        addresses.dedup();
+        assert_eq!(addresses, [IpAddr::from([127, 0, 0, 1])], "{name}");
+    }
+    assert_eq!(
+        dns.stop(),
+        Vec::<String>::new(),
+        "without /etc/nsswitch.conf, glibc answers each listed name from the hosts file"
+    );
     let (code, listed) = status(&claim, portal);
     assert_eq!(code, Some(1), "{listed}");
     assert_eq!(
         gaps(&listed),
         [("*.vault.azure-double.localhost".to_owned(), fix)],
-        "{listed}"
+        "status follows glibc's default order: {listed}"
     );
-    drop(files_first);
+    drop(default_order);
 
     let myhostname = Nsswitch::set(RESOLVER_SETTING);
     let (code, resolved) = status(&claim, portal);
@@ -933,7 +1371,7 @@ fn status_sends_no_lookup_to_a_dns_server() {
         || panic!("a portal with a port: {portal}"),
         |(_, port)| port.to_owned(),
     );
-    let server = std::net::UdpSocket::bind("127.0.0.1:53").expect("a DNS server port");
+    let server = UdpSocket::bind("127.0.0.1:53").expect("a DNS server port");
     server
         .set_nonblocking(true)
         .expect("the DNS server port doesn't block");
@@ -1130,30 +1568,59 @@ impl Drop for NoBundle {
     }
 }
 
-#[test]
-fn status_reports_root_trust_unknown_without_the_system_bundle() {
-    let claim = TrustStoreClaim::new("status-no-bundle");
-    let bundle = NoBundle::new();
-    let (code, report) = status(&claim, "http://127.0.0.1:1/");
-    drop(bundle);
+/// Checks that the root trust check in `status` is unknown, with a detail that starts with `why`,
+/// and names no command.
+fn assert_root_trust_unknown(claim: &TrustStoreClaim, why: &str) {
+    let (code, report) = status(claim, "http://127.0.0.1:1/");
     assert_eq!(code, Some(1), "{report}");
     let trust = checks(&report)
         .iter()
         .find(|check| check["name"] == "root trust")
         .unwrap_or_else(|| panic!("a root trust check: {report}"));
     assert_eq!(trust["state"], "unknown", "{report}");
-    assert_eq!(
-        trust.get("command"),
-        None,
-        "certificate trust can't add the root without the bundle: {report}"
-    );
+    assert_eq!(trust.get("command"), None, "{report}");
     assert!(
         trust["detail"]
             .as_str()
-            .is_some_and(|detail| detail.contains(AZURE_LINUX.bundle)),
-        "{report}"
+            .is_some_and(|detail| detail.starts_with(why)),
+        "{why}: {report}"
     );
 }
+
+#[test]
+fn status_reports_root_trust_unknown_without_a_usable_system_bundle() {
+    let claim = TrustStoreClaim::new("status-no-bundle");
+    let aside = NoBundle::new();
+    let bundle = AZURE_LINUX.bundle;
+    assert_root_trust_unknown(
+        &claim,
+        &format!("This system has no certificate bundle at {bundle}, "),
+    );
+    // With a root, only the bundle keeps the answer unknown.
+    assert_eq!(claim.certificate("env").status.code(), Some(0));
+    fs::write(bundle, b"\xFF").expect("a bundle that isn't text");
+    assert_root_trust_unknown(&claim, &format!("Cannot read {bundle}: "));
+    fs::write(
+        bundle,
+        "-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n",
+    )
+    .expect("a bundle that isn't PEM");
+    assert_root_trust_unknown(&claim, &format!("{bundle} isn't a PEM certificate bundle."));
+    drop(aside);
+}
+
+#[test]
+fn status_reports_root_trust_unknown_with_a_damaged_root() {
+    let claim = TrustStoreClaim::new("status-damaged-root");
+    assert_eq!(claim.certificate("env").status.code(), Some(0));
+    let root = claim.state().join("installation-root.pem");
+    fs::write(&root, "not a root").expect("the root is replaced");
+    assert_root_trust_unknown(
+        &claim,
+        &format!("{} does not hold an installation root: ", root.display()),
+    );
+}
+
 #[test]
 fn status_names_start_when_no_instance_answers() {
     let claim = TrustStoreClaim::new("status-none");
@@ -1361,9 +1828,36 @@ impl<'a> ReadyMachine<'a> {
     }
 }
 
-/// `start` prints its addresses and client settings, the `az cloud register` example included,
-/// without reporting whether the machine is ready: its output is the same on a machine that's
-/// ready for its addressing as on one that isn't, where `status` reports the gaps.
+/// The gaps `status` reports for `start` with the options of `addressing`, from [`ADDRESSINGS`],
+/// on a machine that isn't ready: the installation root isn't trusted, and this container has no
+/// `/etc/nsswitch.conf`, so glibc reads the hosts file, which doesn't list a name the instance
+/// serves, and then asks DNS, and `status` can't tell how such a name resolves without a lookup.
+/// Under the default, only the vault names aren't `localhost`, and the resolver setting closes
+/// their gap. Under `named`, each HTTPS service has a name, and the default addressing closes
+/// their gaps.
+fn unready_gaps(addressing: &str) -> Vec<(String, String)> {
+    let localhost = "azure-double start --addressing localhost";
+    let names: &[(&str, &str)] = match addressing {
+        "named" => &[
+            ("management.azure-double.localhost", localhost),
+            ("login.azure-double.localhost", localhost),
+            ("graph.azure-double.localhost", localhost),
+            (DEFAULT_VAULTS, localhost),
+        ],
+        _ => &[(DEFAULT_VAULTS, RESOLVER_SETTING)],
+    };
+    [("root trust", "azure-double certificate trust")]
+        .iter()
+        .chain(names)
+        .map(|&(name, closes)| (name.to_owned(), closes.to_owned()))
+        .collect()
+}
+
+/// `start` prints its addresses and client settings, which include the `az cloud register` and
+/// `az cloud set` commands that point the Azure CLI at it, whether or not the cloud is
+/// registered. It prints nothing about whether the root is trusted, the cloud is registered, or
+/// its names resolve: its output is the same on a machine that's ready for its addressing as on
+/// one that isn't, where `status` reports the gaps.
 #[test]
 fn start_prints_the_same_on_a_ready_machine_as_on_an_unready_one() {
     for (addressing, options) in ADDRESSINGS {
@@ -1373,6 +1867,11 @@ fn start_prints_the_same_on_a_ready_machine_as_on_an_unready_one() {
             let (code, report) = status(&claim, DEFAULT_PORTAL);
             assert_eq!(code, Some(1), "{report}");
             assert_eq!(report["ready"], false, "{report}");
+            assert_eq!(
+                gaps(&report),
+                unready_gaps(addressing),
+                "start {options:?}: {report}"
+            );
         });
         let ready_machine = ReadyMachine::new(&claim, &clients, options);
         let ready = start_until_interrupted(&claim, &clients, options, || {
@@ -1385,6 +1884,13 @@ fn start_prints_the_same_on_a_ready_machine_as_on_an_unready_one() {
         assert_eq!(ready, unready, "start {options:?}");
         let (stdout, stderr) = ready;
         assert_eq!(stderr, "", "start {options:?}");
+        for command in ["\n  az cloud register --name ", "\n  az cloud set --name "] {
+            assert!(
+                stdout.contains(command),
+                "start {options:?} prints `{}` on both machines:\n{stdout}",
+                command.trim()
+            );
+        }
         for step in [
             "trust",
             "status",
@@ -1401,10 +1907,101 @@ fn start_prints_the_same_on_a_ready_machine_as_on_an_unready_one() {
     }
 }
 
+/// A DNS server on this machine that `/etc/resolv.conf` names as the only one while it runs, so a
+/// lookup that glibc sends to DNS stays on this machine, whatever network the container has. It
+/// answers that no such name exists, and records each name it's asked for.
+struct StandInDns {
+    asked: mpsc::Receiver<String>,
+    /// Dropping it stops the server.
+    running: mpsc::Sender<()>,
+    server: thread::JoinHandle<()>,
+    resolver: SystemFile,
+}
+
+impl StandInDns {
+    fn start() -> Self {
+        let socket = UdpSocket::bind("127.0.0.1:53").expect("a DNS server port");
+        socket
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .expect("the DNS server port waits a bounded time");
+        let (running, stopped) = mpsc::channel::<()>();
+        let (ask, asked) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let mut query = [0_u8; 512];
+            while stopped.try_recv() == Err(TryRecvError::Empty) {
+                let Ok((length, client)) = socket.recv_from(&mut query) else {
+                    continue;
+                };
+                let Some((name, answer)) = no_such_name(&query[..length]) else {
+                    continue;
+                };
+                socket
+                    .send_to(&answer, client)
+                    .expect("the stand-in DNS server answers");
+                let _ = ask.send(name);
+            }
+        });
+        let resolver = SystemFile::set(
+            "/etc/resolv.conf",
+            "nameserver 127.0.0.1\noptions timeout:1 attempts:1\n",
+        );
+        Self {
+            asked,
+            running,
+            server,
+            resolver,
+        }
+    }
+
+    /// Stops the server, puts `/etc/resolv.conf` back, and returns each name the server was
+    /// asked for, sorted, once.
+    fn stop(self) -> Vec<String> {
+        let Self {
+            asked,
+            running,
+            server,
+            resolver,
+        } = self;
+        drop(running);
+        server.join().expect("the stand-in DNS server stops");
+        drop(resolver);
+        let mut names: Vec<String> = asked.into_iter().collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+}
+
+/// The name `query`, a DNS query, asks for, and the answer that no such name exists: the query's
+/// header and question, marked as a response with response code 3, NXDOMAIN, and no records.
+fn no_such_name(query: &[u8]) -> Option<(String, Vec<u8>)> {
+    // The name follows the 12-byte header as labels, each after its length, up to a zero length.
+    // The question's type and class follow it.
+    let mut labels = Vec::new();
+    let mut at = 12;
+    loop {
+        let length = usize::from(*query.get(at)?);
+        at += 1;
+        if length == 0 {
+            break;
+        }
+        let label = query.get(at..at + length)?;
+        labels.push(String::from_utf8_lossy(label).to_ascii_lowercase());
+        at += length;
+    }
+    let mut answer = query.get(..at + 4)?.to_vec();
+    // A response, with recursion available and response code 3, and no records of any kind.
+    answer[2] |= 0x80;
+    answer[3] = 0x83;
+    answer[6..12].fill(0);
+    Some((labels.join("."), answer))
+}
+
 /// Everything outside Azure Double's state that `start` could change: every file, link, and
 /// directory under `/etc`, which holds the system trust store and the files that set name
 /// resolution, and in the other trust stores; the clients' configuration and the stand-ins' runs;
-/// and where each served name resolves, under a key that starts with `lookup`.
+/// and where each served name resolves, under a key that starts with `lookup`. A lookup that
+/// glibc sends to DNS goes to the [`StandInDns`] the test runs.
 fn outside_state(clients: &Clients) -> BTreeMap<PathBuf, String> {
     let mut found = snapshot(["/etc"]);
     found.extend(trust_stores());
@@ -1454,15 +2051,31 @@ fn assert_start_changes_nothing(
 
 /// `start` changes no trust store, no client's configuration, and no name's resolution, and runs
 /// neither client, on a machine that's ready for its addressing and on one that isn't, the first
-/// time it runs and creates the installation root, and after.
+/// time it runs and creates the installation root, and after. Each lookup the test sends to DNS
+/// reaches a [`StandInDns`], so none leaves this machine.
 #[test]
 fn start_changes_nothing_outside_its_state() {
+    // This container has no `/etc/nsswitch.conf`, and its glibc then reads the hosts file first,
+    // which answers `localhost`, and asks DNS for each other name.
+    let mut asked: Vec<String> = SERVED_NAMES
+        .into_iter()
+        .filter(|name| *name != "localhost")
+        .map(str::to_owned)
+        .collect();
+    asked.sort();
     for (addressing, options) in ADDRESSINGS {
         let claim = TrustStoreClaim::new(&format!("start-outside-{addressing}"));
         let clients = Clients::new(&claim);
+        let dns = StandInDns::start();
         assert_start_changes_nothing(&claim, &clients, options, "unready");
         let ready = ReadyMachine::new(&claim, &clients, options);
         assert_start_changes_nothing(&claim, &clients, options, "ready");
         drop(ready);
+        assert_eq!(
+            dns.stop(),
+            asked,
+            "start {options:?}: on the unready machine, each lookup the hosts file doesn't \
+             answer reaches the stand-in, and none leaves this machine"
+        );
     }
 }

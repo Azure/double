@@ -153,11 +153,11 @@ verus_tools() {
     echo "The pinned Verus release requires x86-64 Linux." >&2
     return 1
   fi
-  local line version= checksum=
+  local line version= checksum= manifest manifests=() listed
   while IFS= read -r line; do
-    if [[ $line =~ ^version[[:blank:]]*=[[:blank:]]*\"([[:alnum:].-]+)\" ]]; then
+    if [[ $line =~ ^[[:blank:]]*version[[:blank:]]*=[[:blank:]]*\"([[:alnum:].-]+)\" ]]; then
       version=${BASH_REMATCH[1]}
-    elif [[ $line =~ ^x86-linux-sha256[[:blank:]]*=[[:blank:]]*\"([[:xdigit:]]{64})\" ]]; then
+    elif [[ $line =~ ^[[:blank:]]*x86-linux-sha256[[:blank:]]*=[[:blank:]]*\"([[:xdigit:]]{64})\" ]]; then
       checksum=${BASH_REMATCH[1]}
     fi
   done < xtask/ci/verus.toml
@@ -169,7 +169,23 @@ verus_tools() {
   download "https://github.com/verus-lang/verus/releases/download/release/$version/$archive" "$HOME/$archive" "$checksum"
   unzip -q "$HOME/$archive" -d "$HOME"
   rm "$HOME/$archive"
-  retry cargo fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml
+  # The checker lists the proofs' manifests, reading the pins as the offline check does, so every
+  # proof that the check verifies gets its locked crates. The tools step has fetched the
+  # workspace's crates by now, so xtask builds here.
+  if ! listed=$(cargo xtask verus --list-manifests); then
+    echo "cargo xtask verus --list-manifests failed, so preparation can't fetch the proofs' crates." >&2
+    return 1
+  fi
+  while IFS= read -r manifest; do
+    if [[ -n $manifest ]]; then manifests+=("$manifest"); fi
+  done <<< "$listed"
+  if [[ ${#manifests[@]} -eq 0 ]]; then
+    echo "cargo xtask verus --list-manifests listed no proof." >&2
+    return 1
+  fi
+  for manifest in "${manifests[@]}"; do
+    retry cargo fetch --locked --manifest-path "$manifest"
+  done
 }
 
 # Installs the locked npm packages of the folder $1.

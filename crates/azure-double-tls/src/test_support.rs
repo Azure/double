@@ -211,13 +211,15 @@ pub(crate) fn with_serial_number(certificate: &[u8], serial: &[u8], key: &EcdsaK
             fields.extend_from_slice(field.encoded);
         }
     }
-    let tbs = der::encode(der::SEQUENCE, &fields);
+    signed_certificate(&fields, algorithm.encoded, key)
+}
+
+/// A certificate with `fields`, which `key` signs, and `algorithm`, both in DER.
+pub(crate) fn signed_certificate(fields: &[u8], algorithm: &[u8], key: &EcdsaKey) -> Vec<u8> {
+    let tbs = der::encode(der::SEQUENCE, fields);
     let signature = rcgen::SigningKey::sign(key, &tbs).expect("a signature");
     let bits = der::encode(der::BIT_STRING, &[&[0][..], &signature].concat());
-    der::encode(
-        der::SEQUENCE,
-        &[tbs.as_slice(), algorithm.encoded, &bits].concat(),
-    )
+    der::encode(der::SEQUENCE, &[tbs.as_slice(), algorithm, &bits].concat())
 }
 
 /// A directory under the system's temporary directory, removed when dropped.

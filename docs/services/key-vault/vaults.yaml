@@ -61,6 +61,11 @@ cases:
         in_full: '`PUT` with a setting from [Settings a vault accepts](vaults.md#settings-a-vault-accepts) at a value it doesn''t accept, or any other property'
         answer: '`400 BadRequest` naming the property, and the vault is unchanged'
         source: Defined by Azure Double. Azure honors these settings; Azure Double refuses them rather than report a setting it ignores.
+      - request: '`PUT` with a body that isn''t JSON, or with malformed `tags`'
+        summary: '`400 BadRequest`, saying what to send.'
+        in_full: '`PUT` with a body that isn''t JSON, or with `tags` that aren''t an object of strings'
+        answer: '`400 BadRequest`, and an existing vault is unchanged'
+        source: The type of `tags` is from the [specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json). The code and messages are defined by Azure Double.
       - request: '`GET` a vault'
         summary: '`200` with the vault.'
         answer: '`200` with the vault'
@@ -77,18 +82,46 @@ cases:
         summary: '`204`, with nothing to delete.'
         answer: '`204`, empty body'
         source: '[Vaults - Delete](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/delete)'
-      - request: Any vault request without a valid Resource Manager token
-        summary: '`401 InvalidAuthenticationToken`.'
-        answer: '`401 InvalidAuthenticationToken`'
-        source: Defined by Azure Double. Azure Double sends no `WWW-Authenticate` header here.
-      - request: Any vault request with a missing, repeated or other api-version
+      - request: Any vault request with a repeated or unsupported api-version
+        summary: '`400 UnsupportedApiVersion` before the token check.'
+        answer: '`400 UnsupportedApiVersion`, whatever the token'
+        source: Defined by Azure Double, as for the [metadata route](../arm/README.md#what-the-cli-discovers).
+      - request: Any vault request without an api-version and with a valid token
         summary: '`400 UnsupportedApiVersion`.'
         answer: '`400 UnsupportedApiVersion`'
-        source: Defined by Azure Double, as for the [metadata route](../arm/README.md#what-the-cli-discovers).
-      - request: Any vault request for a subscription outside the token's tenant
-        summary: '`404 SubscriptionNotFound`: the subscription is outside the token''s tenant.'
+        source: Defined by Azure Double.
+      - request: A request without a token for a known subscription
+        summary: '`401 AuthenticationFailed` with a challenge.'
+        in_full: A request with no token at the served api-version, for a subscription a tenant holds
+        answer: '`401 AuthenticationFailed` with a `WWW-Authenticate` challenge, whether or not the group exists'
+        source: Resource Manager's answer, as for [resource groups](../arm/README.md#create-and-read-resource-groups).
+      - request: A request with an expired token for a known subscription
+        summary: '`401 ExpiredAuthenticationToken` with a challenge.'
+        in_full: A request with an expired token at the served api-version, for a subscription a tenant holds
+        answer: '`401 ExpiredAuthenticationToken` with a challenge'
+        source: Resource Manager's answer, as for [resource groups](../arm/README.md#create-and-read-resource-groups).
+      - request: A token from a tenant other than the subscription's tenant
+        summary: '`401 InvalidAuthenticationTokenTenant` with a challenge.'
+        in_full: A request with a token from a different tenant than the tenant that holds the subscription
+        answer: '`401 InvalidAuthenticationTokenTenant` with a challenge'
+        source: Resource Manager's answer, as for [resource groups](../arm/README.md#create-and-read-resource-groups).
+      - request: A request with a valid token for a subscription no tenant holds
+        summary: '`404 SubscriptionNotFound`.'
         answer: '`404 SubscriptionNotFound`'
         source: '[Common deployment errors](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/common-deployment-errors)'
+      - request: A request for a missing resource group after the earlier checks pass
+        summary: '`404 ResourceGroupNotFound`.'
+        answer: '`404 ResourceGroupNotFound`, and a `PUT` creates no vault'
+        source: Resource Manager's answer, as for [resource groups](../arm/README.md#create-and-read-resource-groups).
+      - request: A vault `PUT` or `DELETE` in a `Disabled` subscription
+        summary: '`409 ReadOnlyDisabledSubscription`.'
+        answer: '`409 ReadOnlyDisabledSubscription`'
+        source: Resource Manager's answer, as for [resource groups](../arm/README.md#create-and-read-resource-groups).
+      - request: A vault request Resource Manager refuses without a more specific answer
+        summary: Azure Double's `501`.
+        in_full: A token that fails other than by expiring, a missing or expired token for a subscription no tenant holds, a refused token without an api-version, a write in a `Warned` subscription, or any request in a `Deleted` subscription
+        answer: Azure Double's `501`
+        source: Defined by Azure Double, as for [resource groups](../arm/README.md#create-and-read-resource-groups).
       - request: A secret request to a vault endpoint without a token
         summary: '`401` with the challenge for a token.'
         answer: '`401` with the challenge shown above'
@@ -110,7 +143,7 @@ settings:
         values: Family `A` and name `standard` or `premium`.
       - name: '`accessPolicies`'
         summary: Required on every create and update.
-        values: 'Required on every create and update, as the published `VaultProperties` requires outside recovery: an array of at most 1,024 policies, the limit `VaultProperties` publishes, and `[]` for no policies. An omitted or `null` value, or a longer array, is refused. Policies without an `applicationId`. A policy with one grants a user only through that application (a compound identity), and a secret request here is checked by its caller''s object ID alone, so it''s refused. Every policy''s `tenantId` must be the vault''s tenant, and each `objectId` may appear in only one policy, as the published `AccessPolicyEntry` requires. A policy that breaks either rule is refused, even while `enableRbacAuthorization` is `true`. Object IDs are GUIDs, so two spellings that differ only in letter case name the same object, and a policy grants its object whichever case the directory uses. `permissions.secrets` may name `all`, `get`, `list`, `set`, `delete`, `backup`, `restore`, `recover` and `purge`, in any letter case, the values of the published `SecretPermissions` enum. A vault here serves only secrets, so `permissions.keys`, `permissions.certificates` and `permissions.storage` must be left out, `null` or an empty array. Any other entry is refused rather than stored, so the policy a `GET` returns grants exactly what the vault applies. Secret permissions apply while `enableRbacAuthorization` is `false`.'
+        values: 'Required on every create and update, as the published `VaultProperties` requires outside recovery: an array of at most 1,024 policies, the limit `VaultProperties` publishes, and `[]` for no policies. An omitted or `null` value, or a longer array, is refused. Each policy needs a string `tenantId`, a string `objectId` and a `permissions` object. A policy can''t have an `applicationId`: one that does grants a user only through that application (a compound identity), and a secret request here is checked by its caller''s object ID alone, so it''s refused. Every policy''s `tenantId` must be the vault''s tenant, and each `objectId` may appear in only one policy, as the published `AccessPolicyEntry` requires. A policy that breaks either rule is refused, even while `enableRbacAuthorization` is `true`. Object IDs are GUIDs, so two spellings that differ only in letter case name the same object, and a policy grants its object whichever case the directory uses. `permissions.secrets` can be left out, but `null` is refused. When sent, it''s an array that may name `all`, `get`, `list`, `set`, `delete`, `backup`, `restore`, `recover` and `purge`, in any letter case, the values of the published `SecretPermissions` enum. A vault here serves only secrets, so `permissions.keys`, `permissions.certificates` and `permissions.storage` must be left out, `null` or an empty array. Any other entry is refused rather than stored, so the policy a `GET` returns grants exactly what the vault applies. Secret permissions apply while `enableRbacAuthorization` is `false`.'
       - name: '`enableRbacAuthorization`, `enablePurgeProtection`'
         summary: '`true` or `false`; purge protection can''t be turned off.'
         values: '`true` or `false`, with purge protection as described below.'

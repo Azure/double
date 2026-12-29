@@ -20,6 +20,7 @@ mod faults;
 mod flags;
 mod management;
 mod requests;
+mod router;
 mod server;
 mod service;
 mod time;

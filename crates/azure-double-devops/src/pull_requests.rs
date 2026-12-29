@@ -1,6 +1,9 @@
 //! Construction and updates of local PRs, their labels, and explicit reviewer assignment and
 //! voting.
 
+mod routes;
+
+pub(crate) use routes::{PullRequestRead, PullRequestWrite, PullRequestsRoute};
 use std::collections::BTreeSet;
 
 use azure_double_ambient::ServiceClock;
@@ -103,12 +106,14 @@ pub(crate) fn iteration_of(
     iteration
 }
 
+/// Adds or updates the reviewer whose ID the path gives, or, without one, each reviewer in the
+/// array that `input` holds.
 pub(crate) fn assign(
     reviewers: &mut Vec<Value>,
-    call: &Call<'_>,
+    path_id: Option<&str>,
     input: &Value,
 ) -> Result<Value, Response> {
-    let inputs = if call.route == "devops.reviewers.create" {
+    let inputs = if path_id.is_none() {
         input
             .as_array()
             .filter(|items| !items.is_empty() && items.len() <= 100)
@@ -130,8 +135,7 @@ pub(crate) fn assign(
                 "Reviewer assignment supports id, displayName, uniqueName and vote only.",
             ));
         }
-        let id = call
-            .param("reviewerId")
+        let id = path_id
             .or_else(|| input["id"].as_str())
             .ok_or_else(|| invalid("A reviewer ID is required."))?;
         if !identifier(id) || input.get("id").is_some_and(|value| value != id) {
@@ -150,7 +154,7 @@ pub(crate) fn assign(
                 "Reviewer displayName and uniqueName must be text; displayName cannot be empty.",
             ));
         }
-        if call.route == "devops.reviewers.create" && input.get("vote").is_some() {
+        if path_id.is_none() && input.get("vote").is_some() {
             return Err(unsupported(
                 "Bulk reviewer assignment takes identity references; set votes through the individual reviewer PUT.",
             ));
@@ -177,11 +181,49 @@ pub(crate) fn assign(
         }
         assigned.push(reviewer);
     }
-    Ok(if call.route == "devops.reviewers.create" {
+    Ok(if path_id.is_none() {
         Value::Array(assigned)
     } else {
         assigned.remove(0)
     })
+}
+
+/// Sets the vote of each reviewer that `input` names back to 0.
+pub(crate) fn reset_votes(reviewers: &mut [Value], input: &Value) -> Result<Value, Response> {
+    let Some(ids) = input.as_array().filter(|items| {
+        !items.is_empty()
+            && items.iter().all(|item| {
+                item.as_object().is_some_and(|fields| fields.len() == 1) && item["id"].is_string()
+            })
+    }) else {
+        return Err(unsupported(
+            "Vote reset accepts only a nonempty array of {id} objects, not vote or flag changes.",
+        ));
+    };
+    let mut indices = Vec::new();
+    for id in ids {
+        indices.push(reviewer_index(
+            reviewers,
+            id["id"].as_str().expect("IDs were checked"),
+        )?);
+    }
+    for index in &indices {
+        reviewers[*index]["vote"] = json!(0);
+    }
+    Ok(Value::Null)
+}
+
+/// Sets or clears the flag of the reviewer with this ID.
+pub(crate) fn flag(reviewers: &mut [Value], id: &str, input: &Value) -> Result<Value, Response> {
+    if input.as_object().is_none_or(|fields| fields.len() != 1) || !input["isFlagged"].is_boolean()
+    {
+        return Err(unsupported(
+            "The reviewer patch accepts only {isFlagged: boolean}; votes are reset with the collection PATCH.",
+        ));
+    }
+    let index = reviewer_index(reviewers, id)?;
+    reviewers[index]["isFlagged"] = input["isFlagged"].clone();
+    Ok(reviewers[index].clone())
 }
 
 pub(crate) fn reviewer_index(reviewers: &[Value], id: &str) -> Result<usize, Response> {

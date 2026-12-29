@@ -18,6 +18,9 @@
 //! and `/api/status` report, by the rule in `build/version.rs`. It reads no Git, so a build
 //! without `AZURE_DOUBLE_VERSION` reports the version of a build without a commit, and `cargo
 //! xtask package` sets `AZURE_DOUBLE_VERSION` to the commit's version.
+//!
+//! A proof package builds `src/graph/range.rs` as its own library with a `verus` feature, which
+//! this package doesn't define, so the script declares that feature to the compiler.
 
 #[path = "build/version.rs"]
 mod version;
@@ -34,6 +37,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build/version.rs");
     println!("cargo:rerun-if-env-changed={}", version::VARIABLE);
+    println!("cargo::rustc-check-cfg=cfg(feature, values(\"verus\"))");
     let identity = version::identity(
         &variable("CARGO_PKG_VERSION").expect("cargo sets it"),
         variable(version::VARIABLE).as_deref(),

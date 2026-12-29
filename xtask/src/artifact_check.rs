@@ -1532,6 +1532,7 @@ impl Distribution<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::executable::write_executable;
     use crate::package::{test_archive, test_executable, test_image, test_installer};
 
@@ -1662,6 +1663,24 @@ mod tests {
         );
     }
 
+    /// Makes `link` a symbolic link to the file `target`.
+    fn symlink(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).expect("the link");
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(target, link).expect("the link");
+    }
+
+    /// The status of a process that exited with `code`.
+    fn exit_status(code: i32) -> std::process::ExitStatus {
+        #[cfg(unix)]
+        return std::os::unix::process::ExitStatusExt::from_raw(code << 8);
+        #[cfg(windows)]
+        return std::os::windows::process::ExitStatusExt::from_raw(code.cast_unsigned());
+    }
+
+    /// The stand-in engines are shell scripts, which only Unix runs.
+    #[cfg(unix)]
     #[test]
     fn image_exists_tells_a_missing_image_from_an_engine_error() {
         let scratch = Scratch::new("image-exists");
@@ -1687,9 +1706,8 @@ mod tests {
 
     #[test]
     fn a_container_of_another_machine_fails_the_machine_check() {
-        use std::os::unix::process::ExitStatusExt as _;
         let exited = |name: &str, status: i32| Output {
-            status: std::process::ExitStatus::from_raw(status << 8),
+            status: exit_status(status),
             stdout: format!("{name}\n").into_bytes(),
             stderr: Vec::new(),
         };
@@ -2165,7 +2183,7 @@ mod tests {
         // A SHA256SUMS that links to the checked one.
         let sums = Scratch::new("refuse-link-sums");
         fs::rename(arm64.0.join(SUMS), sums.0.join(SUMS)).expect("the sums move out");
-        std::os::unix::fs::symlink(sums.0.join(SUMS), arm64.0.join(SUMS)).expect("the link");
+        symlink(&sums.0.join(SUMS), &arm64.0.join(SUMS));
         assert_eq!(
             merged(&[&x86_64, &arm64]).expect_err("the linked sums are refused"),
             format!("{} is not a regular file.", arm64.0.join(SUMS).display())
@@ -2177,8 +2195,7 @@ mod tests {
         let image = package::image_name("1.2.3", ARM64);
         let outside = Scratch::new("refuse-link-target");
         fs::rename(arm64.0.join(&image), outside.0.join("image")).expect("the image moves out");
-        std::os::unix::fs::symlink(outside.0.join("image"), arm64.0.join(&image))
-            .expect("the link");
+        symlink(&outside.0.join("image"), &arm64.0.join(&image));
         assert_eq!(
             merged(&[&x86_64, &arm64]).expect_err("the linked image is refused"),
             format!("{} is not a regular file.", arm64.0.join(&image).display())

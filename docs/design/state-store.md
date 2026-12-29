@@ -192,7 +192,7 @@ A refused write changes no entries and consumes no version. A delete, restore, o
 
 These are Azure Double's rules. In the [feature flag test `a_change_at_a_stale_etag_is_refused`](../../crates/azure-double/tests/flag.rs), two writes use the same `ETag`. [`Flags::set`](../../crates/azure-double-flags/src/lib.rs) passes that version to the store. The proof covers the decision to refuse the second write given the new version. The test checks that the server returns HTTP 412, the CLI refuses the change and the flag keeps its value and version.
 
-The proof does not cover which entry the store reads, the caller's check, retries, compare-and-swap, publication, counter exhaustion or agreement with Azure. [Run the proof](../local-checks.md#verify-the-state-store-precondition) separately from the [store tests](#tests) and released-client checks.
+The proof does not cover which entry the store reads, the caller's check, retries, compare-and-swap, publication, counter exhaustion or agreement with Azure. [Run the proof](../local-checks.md#state-store-proof) separately from the [store tests](#tests) and released-client checks.
 
 ### Concurrency
 

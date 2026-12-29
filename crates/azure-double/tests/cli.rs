@@ -1,6 +1,6 @@
 //! Exercises the CLI as a person or script running the executable.
 
-use crate::support::canned_server::answering_json;
+use crate::support::canned_server::{answering, answering_json};
 use crate::support::version;
 use std::process::{Child, Command, Output, Stdio};
 use std::thread;
@@ -329,6 +329,70 @@ fn status_needs_a_readiness_report_not_just_json() {
     }
 }
 
+/// When another program uses the portal's port, `azure-double start` can't listen there, so status
+/// reports the gap and how to close it, and names no command.
+#[test]
+fn status_names_no_start_command_for_a_port_another_program_uses() {
+    let state = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("status-port-in-use");
+    for (answer, why) in [
+        (
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "{url} didn't answer as Azure Double's portal does (status 404).",
+        ),
+        (
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello",
+            "{url} didn't answer as Azure Double's portal does (status 200).",
+        ),
+        (
+            "",
+            "Something at {url} accepted the connection but didn't answer as Azure Double does \
+             (the answer isn't an HTTP response).",
+        ),
+    ] {
+        let expected = |url: &str| {
+            format!(
+                "{} Stop the program that uses that port, then start Azure Double, or start it on \
+                 another port with --portal-port. To check an instance on another port, pass \
+                 --portal with the portal address 'azure-double start' prints.",
+                why.replace("{url}", url)
+            )
+        };
+        let server = answering(answer);
+        let url = server.url();
+        let (code, report) = status_with_state(&url, &state);
+        assert_eq!(code, Some(1), "{report}");
+        assert_eq!(report["ready"], false, "{report}");
+        assert_eq!(
+            report["checks"][0],
+            serde_json::json!({"name": "instance", "state": "gap", "detail": expected(&url)}),
+            "{report}"
+        );
+
+        let server = answering(answer);
+        let url = server.url();
+        let output = Command::new(env!("CARGO_BIN_EXE_azure-double"))
+            .args(["status", "--portal", &url])
+            .env("XDG_STATE_HOME", &state)
+            .output()
+            .expect("azure-double starts");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let text = String::from_utf8(output.stdout).expect("a UTF-8 report");
+        let mut lines = text.lines();
+        assert_eq!(
+            lines.next(),
+            Some(format!("gap         instance: {}", expected(&url)).as_str()),
+            "{text}"
+        );
+        // The next check follows at once, with no `Run:` line for this one.
+        assert!(
+            lines
+                .next()
+                .is_some_and(|line| line.contains("  root trust: ")),
+            "{text}"
+        );
+    }
+}
+
 /// Runs `azure-double status` with the portal at `portal` and `state` as its state directory,
 /// and returns its exit code and its JSON report.
 fn status_with_state(portal: &str, state: &std::path::Path) -> (Option<i32>, serde_json::Value) {
@@ -365,6 +429,34 @@ fn state_with_a_root(name: &str) -> std::path::PathBuf {
         String::from_utf8_lossy(&output.stderr)
     );
     state
+}
+
+/// On Windows and macOS, `status` loads the root but doesn't read the system trust store.
+/// `tests/trust_store.rs` checks a damaged root on Linux, where `status` reads the system bundle
+/// first.
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn status_reports_root_trust_unknown_with_a_damaged_root() {
+    let state = state_with_a_root("status-damaged-root");
+    let root = state.join("azure-double").join("installation-root.pem");
+    std::fs::write(&root, "not a root").expect("the root is replaced");
+    let (code, report) = status_with_state("http://127.0.0.1:1/", &state);
+    assert_eq!(code, Some(1), "{report}");
+    let trust = report["checks"]
+        .as_array()
+        .expect("the checks")
+        .iter()
+        .find(|check| check["name"] == "root trust")
+        .unwrap_or_else(|| panic!("a root trust check: {report}"));
+    assert_eq!(trust["state"], "unknown", "{report}");
+    assert_eq!(trust.get("command"), None, "{report}");
+    let refusal = format!("{} does not hold an installation root: ", root.display());
+    assert!(
+        trust["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.starts_with(&refusal)),
+        "{report}"
+    );
 }
 
 /// The portal's report names the listeners `status` connects to, but restricting the portal to

@@ -16,19 +16,18 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Weak};
 
 use azure_double_ambient::Randomness;
-use azure_double_directory::Collection;
 use azure_double_provider::authority::target_name;
 use azure_double_provider::resources::{self, Admission, Holdings, Resources};
 use azure_double_provider::{
-    Ask, Bytes, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Route, Stage,
-    Verdict,
+    Access, Bytes, Call, Host, Origins, Response,
     cloud::CloudProfile,
-    http::{HeaderValue, Method, StatusCode, header::CONTENT_TYPE},
+    http::{HeaderValue, StatusCode, header::CONTENT_TYPE},
+    routes,
 };
 use azure_double_state::{Precondition, Store, Version, Versioned};
 use serde_json::{Map, Value, json};
 
-use crate::{KeyVault, authentication, vault_origin};
+use crate::{KeyVault, vault_origin};
 
 /// The resource type of a vault.
 const TYPE: &str = "Microsoft.KeyVault/vaults";
@@ -153,123 +152,89 @@ impl Answer {
     }
 }
 
-/// The Resource Manager routes of a vault, each naming its operation in the Key Vault
-/// resource-manager specification that `docs/services/services.yaml` pins at 2026-05-15.
-pub(crate) fn routes() -> Vec<Route> {
-    vec![
-        Route {
-            id: "vault-create-or-update",
-            host: Host::ResourceManager,
-            method: Method::PUT,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
-            operation: Some("Vaults_CreateOrUpdate"),
-        },
-        Route {
-            id: "vault-get",
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
-            operation: Some("Vaults_Get"),
-        },
-        Route {
-            id: "vault-delete",
-            host: Host::ResourceManager,
-            method: Method::DELETE,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
-            operation: Some("Vaults_Delete"),
-        },
-    ]
+routes! {
+    /// A request for a vault on the Resource Manager. Each route names its operation in the Key
+    /// Vault resource-manager specification that `docs/services/services.yaml` pins at 2026-05-15.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum VaultRoute<'a> on ResourceManager {
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}", operation = "Vaults_CreateOrUpdate")]
+        CreateOrUpdate { subscriptionId, resourceGroupName, vaultName } = "vault-create-or-update",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}", operation = "Vaults_Get")]
+        Get { subscriptionId, resourceGroupName, vaultName } = "vault-get",
+        #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}", operation = "Vaults_Delete")]
+        Delete { subscriptionId, resourceGroupName, vaultName } = "vault-delete",
+    }
 }
 
-/// Answers a vault request on the Resource Manager. The caller needs a token for the Resource
-/// Manager from a tenant that owns the subscription, at the one supported api-version.
-pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
-    let action = match call.route {
-        "vault-create-or-update" => "Microsoft.KeyVault/vaults/write",
-        "vault-delete" => "Microsoft.KeyVault/vaults/delete",
-        _ => "Microsoft.KeyVault/vaults/read",
+/// The access each vault route declares, which puts it behind Resource Manager's checks: the
+/// route's action, the one api-version it serves, and the refusal of any other.
+pub(crate) fn access(route: VaultRoute<'_>) -> Access {
+    let action = match route {
+        VaultRoute::CreateOrUpdate { .. } => "Microsoft.KeyVault/vaults/write",
+        VaultRoute::Get { .. } => "Microsoft.KeyVault/vaults/read",
+        VaultRoute::Delete { .. } => "Microsoft.KeyVault/vaults/delete",
     };
-    let verdict = match authentication::resource_manager_caller(vault, call, vault.now()) {
-        Some(caller) => Verdict::Accepted(Principal::verified(
-            caller.object_id,
-            Some(caller.tenant_id),
-        )),
-        None => Verdict::Refused(Refusal {
-            response: Answer::error(
-                StatusCode::UNAUTHORIZED,
-                "InvalidAuthenticationToken",
-                "The access token is missing or invalid. Supply a token for the Resource Manager from the local sign-in authority.",
-            )
-            .response(),
-            stage: Stage::Authentication,
-            accept_all: None,
-        }),
-    };
-    let principal = match call.gate.decide(Ask {
-        plane: Plane::Control,
-        host: Host::ResourceManager,
-        request: call.request,
+    Access {
         action,
-        scope: call.request.uri().path(),
-        verdict,
-    }) {
-        Decision::Allow { principal, .. } => principal,
-        Decision::Deny { response, .. } => return response,
-    };
-    if !api_version_is(call, API_VERSION) {
-        return Answer::error(
-            StatusCode::BAD_REQUEST,
-            "UnsupportedApiVersion",
-            &format!("Azure Double requires api-version={API_VERSION} exactly once for {TYPE}."),
-        )
-        .response();
+        api_versions: &[API_VERSION],
+        unsupported_version,
     }
-    let subscription = call.param("subscriptionId").unwrap_or_default();
-    let group = call.param("resourceGroupName").unwrap_or_default();
-    let name = call.param("vaultName").unwrap_or_default();
-    let tenant = principal
-        .tenant_id
-        .as_deref()
-        .and_then(|tenant| vault.directory.tenant(tenant))
-        .filter(|tenant| {
-            tenant
-                .resource(Collection::Subscriptions, subscription)
-                .is_some()
-        });
-    let Some(tenant) = tenant else {
+}
+
+/// The answer to a vault request whose api-version isn't [`API_VERSION`] sent once.
+fn unsupported_version(_sent: &[&str]) -> Response {
+    Answer::error(
+        StatusCode::BAD_REQUEST,
+        "UnsupportedApiVersion",
+        &format!("Azure Double requires api-version={API_VERSION} exactly once for {TYPE}."),
+    )
+    .response()
+}
+
+/// Answers a vault request on the Resource Manager, as the caller Resource Manager's checks
+/// admitted: they have checked the api-version, the caller's token, the authorization point, the
+/// subscription and the resource group, so the caller's tenant holds the subscription.
+pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>, route: VaultRoute<'_>) -> Response {
+    let Some(tenant) = call
+        .admitted
+        .as_ref()
+        .and_then(|principal| principal.tenant_id.as_deref())
+    else {
         return Answer::error(
-            StatusCode::NOT_FOUND,
-            "SubscriptionNotFound",
-            &format!("The subscription '{subscription}' could not be found."),
+            StatusCode::NOT_IMPLEMENTED,
+            "NotImplemented",
+            "Azure Double answers a vault request only after Resource Manager's checks admit a caller in a tenant.",
         )
         .response();
     };
+    let (VaultRoute::CreateOrUpdate {
+        subscriptionId: subscription,
+        resourceGroupName: group,
+        vaultName: name,
+    }
+    | VaultRoute::Get {
+        subscriptionId: subscription,
+        resourceGroupName: group,
+        vaultName: name,
+    }
+    | VaultRoute::Delete {
+        subscriptionId: subscription,
+        resourceGroupName: group,
+        vaultName: name,
+    }) = route;
     let id =
         format!("/subscriptions/{subscription}/resourceGroups/{group}/providers/{TYPE}/{name}");
-    let answer = match *call.request.method() {
-        Method::PUT => match put(
-            vault,
-            call.origins,
-            &id,
-            tenant.id(),
-            name,
-            call.request.body(),
-        ) {
-            Ok(answer) => answer,
-            Err(refused) => return refused,
-        },
-        Method::DELETE => delete(vault, &id, name),
-        _ => get(vault, &id, name),
+    let answer = match route {
+        VaultRoute::CreateOrUpdate { .. } => {
+            match put(vault, call.origins, &id, tenant, name, call.request.body()) {
+                Ok(answer) => answer,
+                Err(refused) => return refused,
+            }
+        }
+        VaultRoute::Get { .. } => get(vault, &id, name),
+        VaultRoute::Delete { .. } => delete(vault, &id, name),
     };
     answer.response()
-}
-
-fn api_version_is(call: &Call<'_>, version: &str) -> bool {
-    let query = call.request.uri().query().unwrap_or_default();
-    let mut versions = query
-        .split('&')
-        .filter(|field| field.split('=').next() == Some("api-version"));
-    versions.next() == Some(&format!("api-version={version}")) && versions.next().is_none()
 }
 
 /// A request for a vault, checked and ready to write.
@@ -1244,7 +1209,8 @@ mod tests {
     /// group, with no declaration besides the routes.
     #[test]
     fn the_vault_routes_serve_the_vault_type_in_a_resource_group() {
-        let types = ResourceTypes::new(&[("key-vault", super::routes())]).expect("one service");
+        let types =
+            ResourceTypes::new(&[("key-vault", super::VaultRoute::routes())]).expect("one service");
         let served = types
             .served()
             .map(|entry| {
@@ -1274,6 +1240,38 @@ mod tests {
                 vault(http::Method::PUT, "vault-create-or-update"),
                 vault(http::Method::GET, "vault-get"),
                 vault(http::Method::DELETE, "vault-delete"),
+            ]
+        );
+    }
+
+    /// Each vault route declares the Resource Manager action of its operation. The compiler checks
+    /// that each route declares access, and this test checks the action.
+    #[test]
+    fn each_vault_route_declares_its_action() {
+        let vault = KeyVault::with_clock(Arc::new(Directory::new()), ServiceClock::new());
+        let request = http::Request::new(Bytes::new());
+        let params = [
+            ("subscriptionId", "s".to_owned()),
+            ("resourceGroupName", "g".to_owned()),
+            ("vaultName", "sample-vault".to_owned()),
+        ];
+        let (origins, gate) = (own_port(), Gate::standard());
+        let actions = super::VaultRoute::routes()
+            .iter()
+            .map(|route| {
+                let call = Call::new(route.id, &params, &request, &origins, &gate);
+                (route.id, vault.access(&call).map(|access| access.action))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            actions,
+            [
+                (
+                    "vault-create-or-update",
+                    Some("Microsoft.KeyVault/vaults/write")
+                ),
+                ("vault-get", Some("Microsoft.KeyVault/vaults/read")),
+                ("vault-delete", Some("Microsoft.KeyVault/vaults/delete")),
             ]
         );
     }

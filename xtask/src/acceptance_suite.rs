@@ -19,8 +19,7 @@ use std::process::{self, Command, ExitCode, Stdio};
 
 use crate::{cargo, engine, package, succeeded, workspace_root};
 
-const USAGE: &str =
-    "Usage: cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription>]";
+const USAGE: &str = "Usage: cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription> --test-tenant <tenant-id>]";
 const ENGINE: &str = "podman";
 /// The repository of the image that .NET programs are built in.
 const DOTNET_SDK: &str = "/dotnet/sdk:";
@@ -30,6 +29,7 @@ const ROOT: &str = "tests/acceptance";
 const TOOLS: &str = "localhost/acceptance-check-tools";
 /// The directory of the .NET program that makes the test certificates, under `tests/acceptance`.
 const CERTIFICATE_PROGRAM: &str = "graph";
+const LOCATIONS: &str = "crates/azure-double-arm/src/public-locations.json";
 /// The variable in which the operator approves the tools image of a suite with addresses.
 const APPROVAL: &str = "ACCEPTANCE_TOOLS_IMAGE";
 
@@ -40,6 +40,8 @@ enum Input {
     Certificates,
     /// The compiled .NET test program in `dotnet`.
     DotnetHarness,
+    /// The recorded regions the location tests compare with, at their path in the repository.
+    RecordedLocations,
 }
 
 /// An image a suite's clients run in.
@@ -74,11 +76,27 @@ const fn client(image: &'static str, containerfile: &'static str) -> Client {
 /// missing here, or is missing from the CI job and isn't listed in the tests as waiting.
 const SUITES: &[Suite] = &[
     Suite {
+        name: "arm",
+        product: "arm/Product.Containerfile",
+        clients: &[
+            client("localhost/arm-locations-sdk-client", "Sdk.Containerfile"),
+            client("localhost/arm-locations-cli-client", "Cli.Containerfile"),
+        ],
+        input: Some(Input::RecordedLocations),
+        azure: None,
+    },
+    Suite {
         name: "graph",
         product: "graph/Product.Containerfile",
         clients: &[client("localhost/graph-client", "Client.Containerfile")],
         input: Some(Input::Certificates),
-        azure: None,
+        azure: Some(azure::Client {
+            programs: &[azure::Program::Dotnet {
+                folder: ".",
+                assembly: "Graph.Acceptance.dll",
+            }],
+            fixture: azure::Fixture::Directory,
+        }),
     },
     Suite {
         name: "graph/python",
@@ -88,7 +106,10 @@ const SUITES: &[Suite] = &[
             "Client.Containerfile",
         )],
         input: Some(Input::Certificates),
-        azure: None,
+        azure: Some(azure::Client {
+            programs: &[azure::Program::Python("run_azure.py")],
+            fixture: azure::Fixture::Directory,
+        }),
     },
     Suite {
         name: "key-vault",
@@ -155,6 +176,51 @@ const SUITES: &[Suite] = &[
         }),
     },
     Suite {
+        name: "storage/lifecycle",
+        product: "storage/Product.Containerfile",
+        clients: &[
+            Client {
+                image: "localhost/storage-lifecycle-cli",
+                containerfile: "Client.Containerfile",
+                from_product: true,
+            },
+            Client {
+                image: "localhost/storage-lifecycle-queue",
+                containerfile: "../Client.Containerfile",
+                from_product: true,
+            },
+            Client {
+                image: "localhost/storage-lifecycle-blob",
+                containerfile: "../blob/Client.Containerfile",
+                from_product: true,
+            },
+        ],
+        input: None,
+        azure: None,
+    },
+    Suite {
+        name: "storage/listing",
+        product: "storage/listing/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/storage-listing-cli",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
+    },
+    Suite {
+        name: "storage/update",
+        product: "storage/listing/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/storage-account-metadata-acceptance-cli",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
+    },
+    Suite {
         name: "storage/blob",
         product: "storage/Product.Containerfile",
         clients: &[Client {
@@ -183,6 +249,8 @@ enum Target {
     /// Azure itself, in the subscription with this ID or name.
     Azure {
         subscription: String,
+        /// The ID of the tenant for tests, which the subscription must be in.
+        test_tenant: String,
         client: &'static azure::Client,
     },
 }
@@ -218,14 +286,24 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
             let value = args.next().ok_or_else(names)?;
             match (flag.to_str(), &suite.azure) {
                 (Some("--executable"), _) => Target::Executable(PathBuf::from(value)),
-                (Some("--azure"), Some(client)) => Target::Azure {
-                    subscription: value
-                        .into_string()
-                        .ok()
-                        .filter(|value| !value.is_empty() && !value.starts_with('-'))
-                        .ok_or_else(names)?,
-                    client,
-                },
+                (Some("--azure"), Some(client)) => {
+                    let text = |value: OsString| {
+                        value
+                            .into_string()
+                            .ok()
+                            .filter(|value| !value.is_empty() && !value.starts_with('-'))
+                            .ok_or_else(names)
+                    };
+                    let subscription = text(value)?;
+                    if args.next().is_none_or(|flag| flag != "--test-tenant") {
+                        return Err(names());
+                    }
+                    Target::Azure {
+                        subscription,
+                        test_tenant: text(args.next().ok_or_else(names)?)?,
+                        client,
+                    }
+                }
                 _ => return Err(names()),
             }
         }
@@ -265,8 +343,15 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, Box<dyn
         Target::Executable(executable) => build_and_check(root, &work, suite, &executable, &report),
         Target::Azure {
             subscription,
+            test_tenant,
             client,
-        } => azure::run(root, &work, suite, client, &subscription, &report),
+        } => {
+            let account = azure::Account {
+                subscription: &subscription,
+                test_tenant: &test_tenant,
+            };
+            azure::run(root, &work, suite, client, &account, &report)
+        }
     };
     let cleaned = fs::remove_dir_all(&work);
     // The run's own error can name resources that are still in Azure, so it comes first.
@@ -306,6 +391,11 @@ fn build_and_check(
         Some(Input::Certificates) => make_certificates(&context)?,
         Some(Input::DotnetHarness) => {
             build_harness(&context, &context.join(ROOT).join(suite.name))?;
+        }
+        Some(Input::RecordedLocations) => {
+            let recorded = context.join(LOCATIONS);
+            fs::create_dir_all(recorded.with_file_name(""))?;
+            fs::copy(root.join(LOCATIONS), recorded)?;
         }
         None => {}
     }

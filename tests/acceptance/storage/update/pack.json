@@ -1,0 +1,301 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "cli-native-account-fixture",
+        "kind": "positive",
+        "initial_state": "A fresh fictional subscription has two existing resource groups. Neither run-owned account name exists.",
+        "action": "Use az storage account check-name, create, show, list, and keys list for both accounts. Create westus StorageV2 accounts with Standard_LRS, initial tags target=old or target=control, and place them in different groups. Read both collection routes (with and without the target resource group). Check key records in process memory; if using CLI output to inspect key names, project out their values before formatting.",
+        "expected_result": "Name checks report availability before create. Both accounts finish creating and GET returns each account's identity, westus location, StorageV2 kind, Standard_LRS SKU and supplied tags. The group list contains only its account and the subscription list contains both. ListKeys supplies the two usable account keys per account.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "license": "MIT",
+          "version": "2026-09-01"
+        },
+        "comparison_rules": "Check stable creation results after any documented polling. Resolve IDs from run subscription, group and name; compare collection ID sets without ordering and check that no additional page is needed. Compare tags as maps. Check nonempty key values in memory only, keyed by keyName. Ignore generated times, dates and request IDs.",
+        "api_version": "2026-09-01",
+        "conditions": "Use the released CLI with a run-owned cloud and profile, verified local HTTPS and no network egress. Read credentials from the running fake; do not record keys, bearer tokens or request headers with credentials.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-replace-and-clear-tags",
+        "kind": "state-transition",
+        "initial_state": "A fictional westus StorageV2 Standard_LRS account has tags env=old and keep=old. Capture the item projection with az storage account show.",
+        "action": "Use the unmodified pinned Azure CLI on local fictional resources above the account listing layer. Run az storage account update with --tags env=new purpose=metadata and verify with GET. Clear tags with the released empty-tags form --tags '' and verify with another GET. Observe both native GET-to-PATCH requests for StorageAccounts_Update at 2026-09-01.",
+        "expected_result": "Both updates return success. The first PATCH and subsequent GET expose exactly the replacement tags; keep is gone. The second PATCH sends an empty tags map and GET has no old tag values, including values from the replacement. GET retains the ID, name, type, kind, location, SKU and other supported properties (provisioningState, primaryLocation and primaryEndpoints). The CLI can read Microsoft.Storage as the reported encryption key source and any supported properties it echoes remain unchanged.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/storage/operations/account.py#L549-L620",
+          "license": "MIT",
+          "version": "2.94.1"
+        },
+        "comparison_rules": "Match tags as unordered maps; a cleared GET has no entries, without distinguishing absent from empty. Compare the supported item projection field by field against baseline apart from tags. Check the wire includes sku.name and the same projected encryption key source; compare any additional echoed supported settings to their baseline values. Ignore generated dates, times and request IDs.",
+        "api_version": "2026-09-01",
+        "conditions": "Run in an isolated local CLI profile with the test CA and local Entra bearer flow. The tested transitions change only tags, not encryption, SKU or other settings.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-switch-standard-sku",
+        "kind": "state-transition",
+        "initial_state": "A local fictional westus StorageV2 account has Standard_LRS, tier Standard, tags stage=start and a captured GET projection.",
+        "action": "With the Python Storage management SDK azure-mgmt-storage, switch Standard_LRS to Standard_GRS and back with and without tags: PATCH GRS without tags, LRS without tags, GRS with tags stage=geo, and LRS with tags stage=local. Call get_properties after each update; supply only sku.name and, where specified, tags.",
+        "expected_result": "Each synchronous StorageAccounts_Update and subsequent GET agree on the requested SKU name and tier Standard. The first pair preserves stage=start; the second pair returns exactly stage=geo and stage=local respectively. The omitted supported fields retain their current values.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "license": "MIT",
+          "version": "2026-09-01"
+        },
+        "comparison_rules": "Assert each exact SKU and Standard tier in response and read-back. Compare tags as maps and remaining supported fields to baseline. Do not compare secondary location, replication status, generated dates, times or request IDs.",
+        "api_version": "2026-09-01",
+        "conditions": "Use SDK base_url, credential_scopes, connection_verify pointing at the test CA, and api_version on the isolated local ARM endpoint. No actual replication is under test.",
+        "client": {
+          "name": "azure-mgmt-storage",
+          "version": "25.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "az-rest-tags-and-lists",
+        "kind": "state-transition",
+        "initial_state": "Two accounts in different groups of the same fictional subscription have distinct tags. Capture both collection memberships and both account projections.",
+        "action": "Use az rest PATCH with JSON {\"tags\":{\"stage\":\"raw\"}} on the target account. Observe the HTTP status on the wire. Use az rest GET for the target item and both existing collection routes at 2026-09-01.",
+        "expected_result": "PATCH yields HTTP 200 and the current account document without keys. The item GET and the target entries in both collection reads return the same metadata, including exactly stage=raw. Both lists have unchanged membership, and the subscription list's unrelated account's document is unchanged.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "license": "MIT",
+          "version": "2026-09-01"
+        },
+        "comparison_rules": "Assert HTTP status numerically using a status-only local observation, not just CLI exit. Compare id, name, type, kind, location, sku, tags, provisioningState, primaryLocation, primaryEndpoints and projected encryption.keySource across responses; compare list members by ID, with no order comparison. Require the account projection to contain no account key records or values. Ignore generated dates, times and request IDs.",
+        "api_version": "2026-09-01",
+        "conditions": "Use az rest with the local ARM origin and audience and explicit API version. The CLI and Azure Double run locally with TLS verification enabled, fictional credentials, isolated profiles and network egress denied. No real Azure subscription or reference run is used. Use only a process-local CA bundle. Disable public instance discovery in the test profile, retain the local Entra sign-in flow, and fail rather than falling back to a cloud endpoint.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-core-raw-empty-and-tags",
+        "kind": "state-transition",
+        "initial_state": "Use the target account and a control account with distinct tags, populated Blob and Queue fixtures and both original key sets. Capture item and list baselines.",
+        "action": "Send an empty PATCH with JSON {} via azure-cli-core raw requests using send_raw_request. GET the item and both lists before any other write. At this checkpoint use the linked ARM key and Blob/Queue cases to compare keys and data, then send a tags update {\"tags\":{\"stage\":\"cli-core\"}} via the same raw helper and reread the item and both lists.",
+        "expected_result": "The empty PATCH returns 200 and the current document without changing metadata, keys or data. The tags update returns 200 and exposes stage=cli-core as the entire target tag map; the item and collection reads agree, and list membership does not change.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "license": "MIT",
+          "version": "2026-09-01"
+        },
+        "comparison_rules": "At the empty checkpoint compare supported metadata and membership to the baseline; compare resource IDs, not list order. The linked sdk-repeat-and-isolate-metadata case supplies the key comparison for this checkpoint and the linked Blob and Queue cases compare original data. After the tags update compare all supported fields except tags to baseline, and tags as a map. Ignore generated dates, times and request IDs.",
+        "api_version": "2026-09-01",
+        "conditions": "Use the pinned CLI core helper, a run-owned CLI context, process-local CA trust and a local ARM audience. Empty is a nonzero-length JSON body, not a missing HTTP body. Run the linked checkpoints on the same accounts without reseeding.",
+        "client": {
+          "name": "azure-cli-core",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-core-native-management",
+        "kind": "state-transition",
+        "initial_state": "A run-owned CLI core profile has a selected fictional subscription with one empty resource group.",
+        "action": "Use the released azure-cli-core management client factory with StorageManagementClient and the selected cloud, rather than send_raw_request. Invoke storage_accounts.check_name_availability, begin_create, get_properties, list_keys, update, list_by_resource_group and list. Create a single westus StorageV2 Standard_LRS account with stage=seed, then send a tags-only update with stage=core-native.",
+        "expected_result": "Name check confirms availability; create completes and get_properties returns the seeded account, and list_keys returns usable key records. The Update response is synchronous and the final item and both collection results expose only stage=core-native on the same account. Both collections contain the expected single account.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/commands/client_factory.py#L213-L257",
+          "license": "MIT",
+          "version": "2.94.1"
+        },
+        "comparison_rules": "Verify ARM API version and that the delegated SDK sends bearer without capturing its contents. Check resource ID by fixture components, exact stable projection and unordered tags and collection IDs. Check key values only in memory for presence. Ignore times, dates and request IDs.",
+        "api_version": "2026-09-01",
+        "conditions": "Use the CLI core management factory's native profile credential path with the pinned SDK dependency and local verified TLS; await create completion before sending the remaining requests.",
+        "client": {
+          "name": "azure-cli-core",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-repeat-and-isolate-metadata",
+        "kind": "state-transition",
+        "initial_state": "A fresh fictional subscription has two resource groups and two unused account names. Assign the target and unrelated account to different groups with distinct initial tags stage=before and stage=control respectively.",
+        "action": "Use the SDK to check names, create each StorageV2 Standard_LRS account, and capture GET, both existing collection routes and ListKeys baselines. Seed data with the linked Blob and Queue cases. Repeat a CLI or SDK metadata update through this SDK by sending the same tags-only request {\"tags\":{\"stage\":\"repeat\"}} to the target twice. After each update take GET and ListKeys snapshots of both accounts and read both lists. Also take a key snapshot on both sides of the linked CLI core empty PATCH without another ARM write at that checkpoint.",
+        "expected_result": "The repeat returns the same supported response fields as the first update without rotating keys. The unrelated account's document and keys are unchanged. Both existing collection routes return current metadata with unchanged membership. At the empty PATCH checkpoint both accounts' keys are unchanged. The linked data-plane cases verify that Blob content and Queue messages remain readable with the same keys and that both updates leave the unrelated account's data unchanged.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "license": "MIT",
+          "version": "2026-09-01"
+        },
+        "comparison_rules": "Compare both actual key values and key names in memory in each account against its baseline, order-insensitively, without printing any value or digest. Compare id/name/type/kind/location, SKU, tags and other supported properties, not generated times or IDs other than the account resource ID. Compare both list memberships as sets of IDs.",
+        "api_version": "2026-09-01",
+        "conditions": "Use the pinned SDK, local fictional credentials and verified local TLS. On the same accounts, run setup and data baseline reads first, then the first SDK update and checks, then the repeat SDK update and checks, then CLI core empty PATCH and checks using a fresh phase baseline, and finally the CLI core tags update. Leave both data fixtures untouched between those checkpoints.",
+        "client": {
+          "name": "azure-mgmt-storage",
+          "version": "25.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "pipeline-patch-and-read",
+        "kind": "state-transition",
+        "initial_state": "The fictional target and unrelated account in different groups have known tags. Capture item and collection projections.",
+        "action": "Run locally with TLS verification enabled, fictional credentials, isolated profiles and network egress denied. No real Azure subscription or reference run is used. Use an authenticated azure-core PipelineClient with BearerTokenCredentialPolicy, the pinned Azure Core pipeline, to send a successful PATCH with {\"tags\":{\"stage\":\"pipeline\"}} and GET the target item and both collection routes. Verify every request uses local ARM over HTTPS with 2026-09-01 in the query.",
+        "expected_result": "PATCH yields HTTP 200 and a current account projection without returned account keys. All three reads return the same target metadata with exactly stage=pipeline tags. No list member moves, disappears or is added.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "license": "MIT",
+          "version": "2026-09-01"
+        },
+        "comparison_rules": "Compare HTTP status and stable supported projections, using tag map equality and unordered collection IDs. Check absence of key material without logging authenticated headers. Ignore generated dates, times and request IDs.",
+        "api_version": "2026-09-01",
+        "conditions": "Clients and Azure Double run locally with TLS verification enabled, fictional credentials, isolated profiles and network egress denied. No real Azure subscription or reference run is used. Reuse the pinned client image from the listing suite and verify installed package versions. Require a verified TLS connection to the run-owned ARM origin and ensure process-local CA trust, isolated profile and egress-denied network are configured before launching clients.",
+        "client": {
+          "name": "azure-core",
+          "version": "1.39.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "pipeline-absent-account",
+        "kind": "negative",
+        "initial_state": "A fictional resource group exists, but the valid run-owned account name under test is absent from it. A different account is present.",
+        "action": "Use the authenticated azure-core PipelineClient to send an absent-account PATCH with {\"tags\":{\"stage\":\"absent\"}} at the absent item URI. Observe its wire status, then GET the same URI and the group's collection with the authenticated pipeline.",
+        "expected_result": "PATCH returns 404 and the account is not implicitly created. GET still returns not found; the collection contains no entry for that name and retains the other account.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "license": "MIT",
+          "version": "2026-09-01"
+        },
+        "comparison_rules": "Assert numerical PATCH status, absence on GET and unchanged collection IDs. Do not pin default error code, text, detail shape, dates or request IDs.",
+        "api_version": "2026-09-01",
+        "conditions": "The group is present and the request body is valid, so neither a missing group nor invalid tags turns this into a different negative case. Use an authenticated, TLS-verified local Azure Core pipeline.",
+        "client": {
+          "name": "azure-core",
+          "version": "1.39.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "pipeline-no-authorization-header",
+        "kind": "negative",
+        "initial_state": "An authenticated Azure Core pipeline has captured an existing fictional account with tags stage=before.",
+        "action": "Send an unauthenticated azure-core PATCH with valid tags {\"tags\":{\"stage\":\"must-not-apply\"}} via a separate PipelineClient with no credential policy or Authorization header. Then use the authenticated client to GET the same account.",
+        "expected_result": "The existing ARM authorization gate refuses the PATCH with HTTP 401. The authenticated GET succeeds and the account remains unchanged, including the original tags.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/27bf66d7ecfbf25d8a607467e7cd3123c61e4cc5/sdk/core/azure-core/azure/core/_pipeline_client.py#L174-L201",
+          "license": "MIT",
+          "version": "1.39.0"
+        },
+        "comparison_rules": "Check that the PATCH reached the local listener with no Authorization header, assert 401, then compare the supported GET projection to baseline. Do not assert a new Storage error code, message or challenge format. Ignore dates, times and request IDs.",
+        "api_version": "2026-09-01",
+        "conditions": "Both PipelineClients use verified local TLS. pipeline-arm-bearer is used only for the baseline and follow-up authenticated GETs. The negative PATCH omits the header, rather than sending an empty or invalid bearer.",
+        "client": {
+          "name": "azure-core",
+          "version": "1.39.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "pipeline-valid-tag-limits",
+        "kind": "positive",
+        "initial_state": "An existing fictional StorageV2 account has tags stage=before.",
+        "action": "PATCH the valid boundary values as a string-valued map of exactly 15 entries: fourteen short distinct keys tag01 through tag14 with value x, and a fifteenth key of 128 ASCII characters (all k) with a value of 256 ASCII characters (all v). GET the same account afterward.",
+        "expected_result": "The PATCH returns 200 and both its response and GET expose exactly the submitted map, with all 15 entries and full-length strings.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json#L18030-L18052",
+          "license": "MIT",
+          "version": "2026-09-01"
+        },
+        "comparison_rules": "Compare all map keys and values exactly including lengths; ignore JSON member order, dates, times and request IDs. Verify all other supported account properties against baseline.",
+        "api_version": "2026-09-01",
+        "conditions": "Use the authenticated Azure Core pipeline with verified local TLS. All tag inputs are ASCII to avoid prescribing Unicode counting.",
+        "client": {
+          "name": "azure-core",
+          "version": "1.39.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "pipeline-invalid-tag-limits",
+        "kind": "negative",
+        "initial_state": "For each input, start with a fresh equivalent fictional account with the same known tags and other supported fields.",
+        "action": "Use authenticated Azure Core PipelineClient, with no SDK model filtering. Malformed tags inputs are {\"tags\":[\"x\"]}, {\"tags\":\"x\"} and {\"tags\":{\"tag\":1}}. Independently send each invalid boundary of the documented string-valued map: 16 distinct short keys tag01 through tag16 all with value x (over 15 entries), one key of 129 ASCII characters all k with value x (over 128 characters), and one short key tag with a value of 257 ASCII characters all v (over 256 characters). For each input, capture PATCH status and follow with an authenticated GET to investigate the requested 400 without mutation.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "update-invalid-tags-status-and-state"
+        },
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json#L18030-L18052",
+          "license": "MIT",
+          "version": "2026-09-01"
+        },
+        "comparison_rules": "Evaluate each JSON input separately. Compare the numeric status without matching exact Azure error code or prose. Compare all supported GET fields, including tags as a map, to its own baseline; ignore generated dates, times and request IDs.",
+        "api_version": "2026-09-01",
+        "conditions": "No other invalid fields, no null values, no Unicode length edge cases and no concurrent writes. Use otherwise valid bearer and TLS settings so the request reaches the update route.",
+        "client": {
+          "name": "azure-core",
+          "version": "1.39.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "shared-key-blob-survives-metadata-update",
+        "kind": "state-transition",
+        "initial_state": "The linked SDK ARM case created target and control accounts and read their generated keys via ListKeys. Neither account has a fixture container yet.",
+        "action": "Through Azure Core Pipeline with the released Blob Shared Key signing policy, create a container in each account (PUT ?restype=container), upload payload.bin with x-ms-blob-type: BlockBlob and distinct literal payloads target-blob and control-blob, and GET both blobs before the ARM writes. At the linked ARM repeat and empty-PATCH checkpoints, GET both blobs again with the original account keys at x-ms-version 2026-10-06.",
+        "expected_result": "Fresh container and block blob writes return 201. Blob_Download returns 200 with exactly target-blob and control-blob before and after each linked update checkpoint. Both accounts' Blob content remains readable with the same keys and the unrelated account's data is unchanged.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/data-plane/BlobStorage/stable/2026-10-06/blob.json",
+          "license": "MIT",
+          "version": "2026-10-06"
+        },
+        "comparison_rules": "Compare numerical status and exact downloaded bytes without using mutable response dates or ETags. Check the exact x-ms-version. Ignore generated request IDs and timestamps; never retain signatures or key material.",
+        "api_version": "2026-10-06",
+        "conditions": "Use run-owned Blob HTTPS origin and CA; let the signer use a current x-ms-date compatible with fixture time. Link the data checkpoints to sdk-repeat-and-isolate-metadata and cli-core-raw-empty-and-tags. The ARM mutations run in those cases, not through the Blob sender. Keep original runtime-issued keys in memory.",
+        "client": {
+          "name": "azure-core",
+          "version": "1.39.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "shared-key-queue-survives-metadata-update",
+        "kind": "state-transition",
+        "initial_state": "The linked SDK ARM case created target and control accounts and read their generated keys via ListKeys. Neither account has a fixture queue yet.",
+        "action": "Through Azure Core Pipeline with the released Blob Shared Key signing policy, PUT a fresh fixture queue in each account, POST /messages under each queue with XML QueueMessage/MessageText set to target-message or control-message respectively, and peek one message from each via GET /messages?peekonly=true&numofmessages=1. Repeat both peeks at the linked ARM repeat and empty-PATCH checkpoints using the original keys and x-ms-version 2026-10-06.",
+        "expected_result": "Fresh queues and message inserts return 201. Every PeekMessages call returns 200 and a QueueMessagesList with the exact account-specific MessageText; repeated peeks do not consume the message. Queue messages remain readable with the same keys and the unrelated account's data is unchanged.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "license": "MIT",
+          "version": "2026-04-06"
+        },
+        "comparison_rules": "Assert wire version and numeric statuses; parse XML and compare the exact message text and count per account at each peek. Ignore XML whitespace, generated insertion and expiry times, message IDs, pop receipts and request IDs. Never retain signatures or key material.",
+        "api_version": "2026-10-06",
+        "conditions": "Use the run-owned Queue HTTPS origin and CA. Keep the fixture clock compatible with the signer and finish checks before message expiry. Link to sdk-repeat-and-isolate-metadata and cli-core-raw-empty-and-tags without reseeding. The ARM requests run in their own cases with their own version and client.",
+        "client": {
+          "name": "azure-core",
+          "version": "1.39.0"
+        }
+      }
+    }
+  ]
+}

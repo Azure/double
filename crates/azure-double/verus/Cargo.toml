@@ -1,0 +1,27 @@
+[package]
+name = "azure-double-graph-proof"
+version = "0.1.0"
+description = "Verify Microsoft Graph page ranges with Verus"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata.verus]
+verify = true
+
+[lib]
+name = "azure_double_graph_range"
+path = "../src/graph/range.rs"
+
+[features]
+default = ["verus"]
+verus = ["dep:vstd"]
+
+[dependencies]
+vstd = { version = "=0.0.0-2026-12-13-1030", optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# Only the verifier needs vstd and its procedural macros.
+[workspace]

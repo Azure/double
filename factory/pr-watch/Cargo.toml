@@ -1,0 +1,26 @@
+[package]
+name = "factory-pr-watch"
+version = "0.1.0"
+description = "Watches Azure Double for pull requests ready for review, reviews each with the pr-review workflow, and posts the report"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pr-watch"
+path = "src/main.rs"
+
+[dependencies]
+azure-double-ambient = { path = "../../crates/azure-double-ambient" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "watch"
+path = "tests/watch.rs"
+harness = false

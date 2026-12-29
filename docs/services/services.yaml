@@ -46,6 +46,7 @@ shared:
   - crates/azure-double/tests/fault.rs
   - crates/azure-double/tests/flag.rs
   - crates/azure-double/tests/init.rs
+  - crates/azure-double/tests/mail.rs
   - crates/azure-double/tests/main.rs
   - crates/azure-double/tests/management.rs
   - crates/azure-double/tests/monitor.rs
@@ -162,6 +163,7 @@ services:
       - crates/azure-double/tests/devops_node.rs
       - crates/azure-double/tests/devops_git.rs
       - crates/azure-double/tests/devops_git_refusals.rs
+      - crates/azure-double/tests/devops_policy_refusals.rs
       - crates/azure-double/tests/devops_agents.rs
       - crates/azure-double/tests/devops_extensions.rs
       - crates/azure-double/tests/devops_jobs.rs

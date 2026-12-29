@@ -1,0 +1,65 @@
+name = "arm-locations"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["localhost"]
+ready_seconds = 90
+required = [
+    "cli-list-locations",
+    "sdk-list-locations-reads-zone-mapping",
+    "sdk-list-every-public-region",
+    "sdk-zone-mappings-one-to-one",
+    "sdk-region-without-zones-omits-mappings",
+    "sdk-zone-order-stable-across-restarts",
+    "sdk-two-fixed-subscriptions-differ",
+    "sdk-subscriptions-may-share-zone-order",
+    "sdk-shared-location-data",
+    "cli-extended-locations-flag",
+    "sdk-extended-locations-flag",
+    "sdk-unknown-subscription",
+    "sdk-other-tenant-subscription",
+    "sdk-missing-token",
+    "sdk-invalid-token",
+    "sdk-expired-token",
+    "sdk-missing-api-version",
+    "sdk-unsupported-api-version",
+]
+
+[excluded]
+"preview-regions-count-as-public" = "No source settles this behavior. The regions page marks southeastasia3 and saudiarabiaeast as preview, and the newest recording lists only the first. No source says whether a preview region counts as public. Azure Double serves the recorded list, with southeastasia3 and without saudiarabiaeast, and no acceptance test checks either region. Source: https://learn.microsoft.com/en-us/azure/reliability/regions-list"
+"paired-region-outside-list" = "The recording pairs swedencentral and taiwannorth with regions that the regions page names only as pairs, swedensouth and taiwannorthwest. Azure Double removes those pairs and returns an empty pairedRegion, and no acceptance test checks those two values. Source: https://learn.microsoft.com/en-us/azure/reliability/regions-list"
+"extended-locations-omit-edge-zones" = "No source settles this behavior. The published example and a recording both show EdgeZone entries when includeExtendedLocations is true, so no source supports a list that stays the same. Azure Double returns no EdgeZone entry and the documentation says so. The acceptance tests compare Region entries only. Source: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/examples/GetLocationsWithExtendedLocations.json https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/storage/tests/latest/recordings/test_list_locations.yaml"
+
+# The adapter in the product image listens here and starts the product for each test.
+[product]
+ready = 18445
+
+[[client]]
+name = "python-sdk"
+image = "localhost/arm-locations-sdk-client"
+results = "/tmp/results-sdk.json"
+args = ["--client", "sdk", "--results", "/tmp/results-sdk.json"]
+versions = { "azure-mgmt-resource-subscriptions" = "1.0.0" }
+version_command = ["/locked/bin/python", "-c", '''
+from importlib.metadata import version
+import sys
+
+for name in sys.argv[1:]:
+    print(version(name))
+''']
+
+[[client]]
+name = "azure-cli"
+image = "localhost/arm-locations-cli-client"
+results = "/tmp/results-cli.json"
+args = ["--client", "cli", "--results", "/tmp/results-cli.json"]
+versions = { "azure-cli" = "2.94.1" }
+version_command = ["python3", "-c", '''
+import json
+import subprocess
+import sys
+
+installed = json.loads(subprocess.check_output(["az", "version", "--output", "json"]))
+for name in sys.argv[1:]:
+    print(installed[name])
+''']

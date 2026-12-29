@@ -1,6 +1,7 @@
 //! Microsoft Graph v1.0 reads over one shared tenant snapshot per request.
 
 use std::ffi::OsString;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
@@ -8,7 +9,7 @@ use std::time::SystemTime;
 use azure_double::LISTENING;
 use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_directory::{Collection, DIRECTORY, Directory, Resource, Tenant};
-use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::http::StatusCode;
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::{
     Ask, Call, Decision, Host, Plane, Principal, Provider, Refusal, Response, Route, Stage, Verdict,
@@ -20,9 +21,14 @@ use serde_json::{Map, Value, json};
 mod auth;
 mod membership;
 mod query;
+mod range;
+mod routes;
 
-const DEFAULT_PAGE_SIZE: usize = 100;
-const SERVICE_PRINCIPAL_PAGE_LIMIT: usize = 100;
+use routes::GraphRoute;
+
+const DEFAULT_PAGE_SIZE: NonZeroUsize = NonZeroUsize::new(100).expect("a positive page size");
+const SERVICE_PRINCIPAL_PAGE_LIMIT: NonZeroUsize =
+    NonZeroUsize::new(100).expect("a positive page size");
 const CUSTOM_SECURITY_ATTRIBUTES: &str = "customSecurityAttributes";
 
 /// The settings a running instance gives Microsoft Graph, as the executable reads them from the
@@ -150,6 +156,10 @@ impl Graph {
     /// Checks the caller, asks the core whether the request goes on, and answers from the
     /// caller's tenant.
     fn serve(&self, call: &Call<'_>) -> Response {
+        let Some(route) = GraphRoute::of(call) else {
+            return unsupported(call, "This Graph operation is not modeled.")
+                .render(self.clock.now(), &self.request_id());
+        };
         let found = auth::authenticate(
             call,
             &self.directory,
@@ -171,7 +181,7 @@ impl Graph {
             plane: Plane::Data,
             host: Host::Graph,
             request: call.request,
-            action: call.route,
+            action: route.id(),
             scope: call.request.uri().path(),
             verdict,
         });
@@ -199,153 +209,185 @@ impl Graph {
                 None => return failure.render(self.clock.now(), &self.request_id()),
             },
         };
-        match answer(call, &identity) {
+        match answer(call, route, &identity) {
             Ok(value) => azure_double_provider::response::json(StatusCode::OK, &value),
             Err(failure) => failure.render(self.clock.now(), &self.request_id()),
         }
     }
 }
 /// Answers an authenticated call from the caller's tenant.
-fn answer(call: &Call<'_>, identity: &auth::Identity) -> Result<Value, Failure> {
+fn answer(
+    call: &Call<'_>,
+    route: GraphRoute<'_>,
+    identity: &auth::Identity,
+) -> Result<Value, Failure> {
     let tenant = &identity.tenant;
-    // Every `/me` path refuses an app-only token whatever its roles (see [`signed_in`]).
-    if !call.route.starts_with("service-principal") && !is_me(call) {
+    if !routes::checks_caller(route) {
         auth::allow(call, identity, None)?;
     }
-    let scope = match call.route {
-        "me" | "user" | "group" | "object" | "service-principal" | "service-principal-app" => {
-            query::Scope::Single
-        }
-        "service-principals" => query::Scope::Collection(query::SERVICE_PRINCIPAL_FIELDS),
-        "users" | "groups" => query::Scope::Collection(query::DIRECTORY_FIELDS),
-        route if route.ends_with("-member") || route.ends_with("-transitive") => {
-            query::Scope::Collection(query::DIRECTORY_FIELDS)
-        }
-        _ => query::Scope::None,
-    };
-    let query =
-        query::Query::parse(call.request, scope).map_err(|message| unsupported(call, message))?;
-    let id = query::decode(call.param("id").unwrap_or_default())
+    let query = query::Query::parse(call.request, routes::scope(route))
         .map_err(|message| unsupported(call, message))?;
-    match call.route {
-        "users" | "groups" => {
-            let collection = if call.route == "users" {
-                Collection::Users
-            } else {
-                Collection::Groups
-            };
-            if collection == Collection::Users
-                && query.select.iter().flatten().any(|name| {
-                    SINGLE_USER_ONLY
-                        .iter()
-                        .any(|only| only.eq_ignore_ascii_case(name))
-                })
-            {
-                return Err(unsupported(
-                    call,
-                    "This property can't be returned within a user collection. Get the user by ID to select it.",
-                ));
-            }
-            let values = tenant
-                .resources(collection)
-                .filter(|r| query.matches(r.graph()))
-                .map(|r| project(r, collection, &query))
-                .collect();
-            collection_page(call, &query, values, "directoryObjects")
+    let decode = |id| query::decode(id).map_err(|message| unsupported(call, message));
+    match route {
+        GraphRoute::Users => users(call, tenant, &query),
+        GraphRoute::Groups => {
+            let groups = tenant.resources(Collection::Groups);
+            list(call, Collection::Groups, groups, &query)
         }
-        "service-principals" | "service-principal" | "service-principal-app" => {
-            service_principals(call, identity, &id, &query)
+        GraphRoute::User { id } => {
+            let id = decode(id)?;
+            let user = tenant
+                .user(&id)
+                .or_else(|| tenant.user_by_principal_name(&id))
+                .ok_or_else(|| not_found(call, &id))?;
+            Ok(project(user, Collection::Users, &query))
         }
-        "me" => Ok(project(
-            signed_in(call, identity)?,
-            Collection::Users,
-            &query,
-        )),
-        "me-member" => membership::read(call, tenant, signed_in(call, identity)?.id(), &query),
-        "me-check" | "me-get" => membership::action(call, tenant, signed_in(call, identity)?.id()),
-        "user" | "group" | "object" => {
-            let found = match call.route {
-                "user" => tenant
-                    .user(&id)
-                    .or_else(|| tenant.user_by_principal_name(&id))
-                    .map(|r| (r, Collection::Users)),
-                "group" => tenant
-                    .resource(Collection::Groups, &id)
-                    .map(|r| (r, Collection::Groups)),
-                _ => object(tenant, &id),
-            };
-            let (resource, kind) = found.ok_or_else(|| not_found(call, &id))?;
+        GraphRoute::Group { id } => {
+            let group = group(call, tenant, &decode(id)?)?;
+            Ok(project(group, Collection::Groups, &query))
+        }
+        GraphRoute::Object { id } => {
+            let id = decode(id)?;
+            let (resource, kind) = object(tenant, &id).ok_or_else(|| not_found(call, &id))?;
             Ok(project(resource, kind, &query))
         }
-        route if route.ends_with("-member") || route.ends_with("-transitive") => {
-            membership::read(call, tenant, &id, &query)
+        GraphRoute::ServicePrincipals => service_principals(call, identity, &query),
+        GraphRoute::ServicePrincipal { id } => {
+            let id = decode(id)?;
+            refuse_security_attributes(call, &query)?;
+            let found = tenant.resource(Collection::ServicePrincipals, &id);
+            service_principal(call, identity, found, &id, &query)
         }
-        route if route.ends_with("-check") || route.ends_with("-get") => {
-            membership::action(call, tenant, &id)
+        GraphRoute::ServicePrincipalApp { id } => {
+            let id = decode(id)?;
+            refuse_security_attributes(call, &query)?;
+            let app_id = id
+                .strip_prefix('\'')
+                .and_then(|rest| rest.strip_suffix('\''))
+                .filter(|app_id| !app_id.is_empty())
+                .ok_or_else(|| unsupported(call, "Only a quoted appId key is modeled."))?;
+            let found = tenant.service_principal_by_app_id(app_id);
+            service_principal(call, identity, found, app_id, &query)
         }
-        _ => Err(unsupported(call, "This Graph operation is not modeled.")),
+        GraphRoute::Me => {
+            let user = signed_in(call, identity)?;
+            Ok(project(user, Collection::Users, &query))
+        }
+        GraphRoute::MeMember => {
+            membership::direct(call, tenant, signed_in(call, identity)?, &query)
+        }
+        GraphRoute::MeCheck => membership::check(call, tenant, Some(signed_in(call, identity)?)),
+        GraphRoute::MeGet => membership::get(call, tenant, Some(signed_in(call, identity)?)),
+        GraphRoute::UserMember { id } => {
+            membership::direct(call, tenant, user(call, tenant, &decode(id)?)?, &query)
+        }
+        GraphRoute::UserTransitive { id } => {
+            membership::transitive(call, tenant, user(call, tenant, &decode(id)?)?, &query)
+        }
+        GraphRoute::GroupMember { id } => {
+            membership::direct(call, tenant, group(call, tenant, &decode(id)?)?, &query)
+        }
+        GraphRoute::GroupTransitive { id } => {
+            membership::transitive(call, tenant, group(call, tenant, &decode(id)?)?, &query)
+        }
+        GraphRoute::UserCheck { id } => membership::check(call, tenant, tenant.user(&decode(id)?)),
+        GraphRoute::UserGet { id } => membership::get(call, tenant, tenant.user(&decode(id)?)),
+        GraphRoute::GroupCheck { id } => {
+            let group = tenant.resource(Collection::Groups, &decode(id)?);
+            membership::check(call, tenant, group)
+        }
+        GraphRoute::GroupGet { id } => {
+            let group = tenant.resource(Collection::Groups, &decode(id)?);
+            membership::get(call, tenant, group)
+        }
+        GraphRoute::ObjectCheck { id } => {
+            let object = object(tenant, &decode(id)?).map(|(object, _)| object);
+            membership::check(call, tenant, object)
+        }
+        GraphRoute::ObjectGet { id } => {
+            let object = object(tenant, &decode(id)?).map(|(object, _)| object);
+            membership::get(call, tenant, object)
+        }
     }
 }
 
-/// Answers the service principal reads. A caller without application
-/// permissions sees only its own service principal (see [`auth::allow`]).
+/// Lists the users that match `query`.
+fn users(call: &Call<'_>, tenant: &Tenant, query: &query::Query) -> Result<Value, Failure> {
+    if query.select.iter().flatten().any(|name| {
+        SINGLE_USER_ONLY
+            .iter()
+            .any(|only| only.eq_ignore_ascii_case(name))
+    }) {
+        return Err(unsupported(
+            call,
+            "This property can't be returned within a user collection. Get the user by ID to select it.",
+        ));
+    }
+    let users = tenant.resources(Collection::Users);
+    list(call, Collection::Users, users, query)
+}
+
+/// Answers with a page of the users or groups in `found` that match `query`.
+fn list<'a>(
+    call: &Call<'_>,
+    kind: Collection,
+    found: impl Iterator<Item = &'a Resource>,
+    query: &query::Query,
+) -> Result<Value, Failure> {
+    let values = found
+        .filter(|r| query.matches(r.graph()))
+        .map(|r| project(r, kind, query))
+        .collect();
+    collection_page(call, query, values, "directoryObjects")
+}
+
+/// Lists the service principals that match `query`. A caller without application
+/// permissions sees only its own (see [`auth::allow`]).
 fn service_principals(
     call: &Call<'_>,
     identity: &auth::Identity,
-    id: &str,
     query: &query::Query,
 ) -> Result<Value, Failure> {
-    if query
-        .select
-        .iter()
-        .flatten()
-        .any(|field| field.eq_ignore_ascii_case(CUSTOM_SECURITY_ATTRIBUTES))
+    refuse_security_attributes(call, query)?;
+    if query.count
+        && !call
+            .request
+            .headers()
+            .get("consistencylevel")
+            .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"eventual"))
     {
         return Err(unsupported(
             call,
-            "The customSecurityAttributes property is not modeled.",
+            "A service principal count requires ConsistencyLevel: eventual.",
         ));
     }
-    let tenant = &identity.tenant;
-    if call.route == "service-principals" {
-        if query.count
-            && !call
-                .request
-                .headers()
-                .get("consistencylevel")
-                .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"eventual"))
-        {
-            return Err(unsupported(
-                call,
-                "A service principal count requires ConsistencyLevel: eventual.",
-            ));
-        }
-        let found: Vec<&Resource> = tenant
-            .resources(Collection::ServicePrincipals)
-            .filter(|r| query.matches(r.graph()))
-            .collect();
-        let ids: Vec<&str> = found.iter().map(|r| r.id()).collect();
-        auth::allow(call, identity, Some(&ids))?;
-        let values = found
-            .into_iter()
-            .map(|r| project(r, Collection::ServicePrincipals, query))
-            .collect();
-        let top = query
-            .top
-            .unwrap_or(DEFAULT_PAGE_SIZE)
-            .min(SERVICE_PRINCIPAL_PAGE_LIMIT);
-        return page_with_size(call, query, values, &service_principal_set(query), top);
-    }
-    let (found, key) = if call.route == "service-principal" {
-        (tenant.resource(Collection::ServicePrincipals, id), id)
-    } else {
-        let app_id = id
-            .strip_prefix('\'')
-            .and_then(|rest| rest.strip_suffix('\''))
-            .filter(|app_id| !app_id.is_empty())
-            .ok_or_else(|| unsupported(call, "Only a quoted appId key is modeled."))?;
-        (tenant.service_principal_by_app_id(app_id), app_id)
-    };
+    let found: Vec<&Resource> = identity
+        .tenant
+        .resources(Collection::ServicePrincipals)
+        .filter(|r| query.matches(r.graph()))
+        .collect();
+    let ids: Vec<&str> = found.iter().map(|r| r.id()).collect();
+    auth::allow(call, identity, Some(&ids))?;
+    let values = found
+        .into_iter()
+        .map(|r| project(r, Collection::ServicePrincipals, query))
+        .collect();
+    let top = query
+        .top
+        .unwrap_or(DEFAULT_PAGE_SIZE)
+        .min(SERVICE_PRINCIPAL_PAGE_LIMIT);
+    page_with_size(call, query, values, &service_principal_set(query), top)
+}
+
+/// Answers with `found`, the service principal whose object ID or `appId` is `key`. A caller
+/// without application permissions reads only its own (see [`auth::allow`]).
+fn service_principal(
+    call: &Call<'_>,
+    identity: &auth::Identity,
+    found: Option<&Resource>,
+    key: &str,
+    query: &query::Query,
+) -> Result<Value, Failure> {
     let ids: Vec<&str> = found.iter().map(|r| r.id()).collect();
     auth::allow(call, identity, Some(&ids))?;
     let resource = found.ok_or_else(|| not_found(call, key))?;
@@ -361,6 +403,21 @@ fn service_principals(
     Ok(value)
 }
 
+fn refuse_security_attributes(call: &Call<'_>, query: &query::Query) -> Result<(), Failure> {
+    if query
+        .select
+        .iter()
+        .flatten()
+        .any(|field| field.eq_ignore_ascii_case(CUSTOM_SECURITY_ATTRIBUTES))
+    {
+        return Err(unsupported(
+            call,
+            "The customSecurityAttributes property is not modeled.",
+        ));
+    }
+    Ok(())
+}
+
 /// The entity set a service principal read's `@odata.context` names. With `$select`, Graph lists
 /// the selected properties in parentheses, as the examples on List servicePrincipals
 /// (`$metadata#servicePrincipals(id,displayName)`) and Get servicePrincipal
@@ -370,16 +427,6 @@ fn service_principal_set(query: &query::Query) -> String {
         Some(fields) => format!("servicePrincipals({})", fields.join(",")),
         None => "servicePrincipals".into(),
     }
-}
-
-/// Whether the call is `/me` or a path under it, which all answer through [`signed_in`].
-fn is_me(call: &Call<'_>) -> bool {
-    call.request
-        .uri()
-        .path()
-        .split('/')
-        .nth(2)
-        .is_some_and(|segment| segment.eq_ignore_ascii_case("me"))
 }
 
 /// The signed-in user of a `/me` request. Learn's `/me` forms take delegated
@@ -399,6 +446,16 @@ fn signed_in<'a>(call: &Call<'_>, identity: &'a auth::Identity) -> Result<&'a Re
         .tenant
         .user(&identity.oid)
         .ok_or_else(|| auth::unauthorized(call))
+}
+
+fn user<'a>(call: &Call<'_>, tenant: &'a Tenant, id: &str) -> Result<&'a Resource, Failure> {
+    tenant.user(id).ok_or_else(|| not_found(call, id))
+}
+
+fn group<'a>(call: &Call<'_>, tenant: &'a Tenant, id: &str) -> Result<&'a Resource, Failure> {
+    tenant
+        .resource(Collection::Groups, id)
+        .ok_or_else(|| not_found(call, id))
 }
 
 fn object<'a>(tenant: &'a Tenant, id: &str) -> Option<(&'a Resource, Collection)> {
@@ -564,29 +621,33 @@ fn page_with_size(
     query: &query::Query,
     values: Vec<Value>,
     entity_set: &str,
-    top: usize,
+    top: NonZeroUsize,
 ) -> Result<Value, Failure> {
     let count = values.len();
-    let start = query.offset;
-    if start > count {
+    let Some(page) = range::page(count, query.offset, top) else {
         return Err(unsupported(
             call,
             "The continuation is outside this collection.",
         ));
-    }
-    let more = count - start > top;
+    };
     let mut body = Map::from_iter([
         ("@odata.context".into(), context(call, entity_set).into()),
         (
             "value".into(),
-            Value::Array(values.into_iter().skip(start).take(top).collect()),
+            Value::Array(
+                values
+                    .into_iter()
+                    .skip(page.start)
+                    .take(page.end - page.start)
+                    .collect(),
+            ),
         ),
     ]);
     if query.count {
         body.insert("@odata.count".into(), count.into());
     }
-    if more {
-        let cursor = URL_SAFE_NO_PAD.encode((start + top).to_string());
+    if let Some(next) = page.next {
+        let cursor = URL_SAFE_NO_PAD.encode(next.to_string());
         let parameters = query.continuation(&cursor);
         body.insert(
             "@odata.nextLink".into(),
@@ -649,75 +710,7 @@ fn unsupported(call: &Call<'_>, message: &str) -> Failure {
 
 impl Provider for Graph {
     fn routes(&self) -> Vec<Route> {
-        [
-            ("users", Method::GET, "/v1.0/users"),
-            ("groups", Method::GET, "/v1.0/groups"),
-            ("user", Method::GET, "/v1.0/users/{id}"),
-            ("group", Method::GET, "/v1.0/groups/{id}"),
-            ("object", Method::GET, "/v1.0/directoryObjects/{id}"),
-            ("service-principals", Method::GET, "/v1.0/servicePrincipals"),
-            (
-                "service-principal",
-                Method::GET,
-                "/v1.0/servicePrincipals/{id}",
-            ),
-            (
-                "service-principal-app",
-                Method::GET,
-                "/v1.0/servicePrincipals(appId={id})",
-            ),
-            ("me", Method::GET, "/v1.0/me"),
-            ("me-member", Method::GET, "/v1.0/me/memberOf"),
-            ("me-check", Method::POST, "/v1.0/me/checkMemberGroups"),
-            ("me-get", Method::POST, "/v1.0/me/getMemberGroups"),
-            ("user-member", Method::GET, "/v1.0/users/{id}/memberOf"),
-            (
-                "user-transitive",
-                Method::GET,
-                "/v1.0/users/{id}/transitiveMemberOf",
-            ),
-            ("group-member", Method::GET, "/v1.0/groups/{id}/memberOf"),
-            (
-                "group-transitive",
-                Method::GET,
-                "/v1.0/groups/{id}/transitiveMemberOf",
-            ),
-            (
-                "user-check",
-                Method::POST,
-                "/v1.0/users/{id}/checkMemberGroups",
-            ),
-            (
-                "group-check",
-                Method::POST,
-                "/v1.0/groups/{id}/checkMemberGroups",
-            ),
-            (
-                "object-check",
-                Method::POST,
-                "/v1.0/directoryObjects/{id}/checkMemberGroups",
-            ),
-            ("user-get", Method::POST, "/v1.0/users/{id}/getMemberGroups"),
-            (
-                "group-get",
-                Method::POST,
-                "/v1.0/groups/{id}/getMemberGroups",
-            ),
-            (
-                "object-get",
-                Method::POST,
-                "/v1.0/directoryObjects/{id}/getMemberGroups",
-            ),
-        ]
-        .into_iter()
-        .map(|(id, method, path)| Route {
-            id,
-            host: Host::Graph,
-            method,
-            path,
-            operation: None,
-        })
-        .collect()
+        GraphRoute::routes()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
@@ -741,7 +734,7 @@ mod tests {
     use serde_json::{Map, Value};
     use std::time::SystemTime;
 
-    use super::{Graph, USER_DEFAULTS, answer, auth::Identity};
+    use super::{Graph, GraphRoute, USER_DEFAULTS, answer, auth::Identity};
 
     const TENANT: &str = "96105bea-7666-4165-8e4e-220407addb9b";
     const ALEX: &str = "4d743db0-1f43-4957-a6f2-97959524a0d9";
@@ -802,7 +795,8 @@ mod tests {
         let origins = origins();
         let gate = Gate::standard();
         let call = Call::new(route, &params, &request, &origins, &gate);
-        match answer(&call, identity) {
+        let route = GraphRoute::of(&call).expect("one of Graph's routes");
+        match answer(&call, route, identity) {
             Ok(value) => (StatusCode::OK, value),
             Err(failure) => {
                 let response =
@@ -1164,6 +1158,46 @@ mod tests {
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         let body: Value = serde_json::from_slice(response.body()).expect("a JSON error body");
         assert_eq!(body["error"]["innerError"]["date"], "2027-01-15T08:00:00Z");
+    }
+
+    #[test]
+    fn each_route_finds_an_object_by_its_percent_encoded_id() {
+        let client = "95e7707b-531a-48ac-a141-60a70f92a794";
+        let app = "'b3c8a1a1-2c5b-48a4-9964-acb43a12405f'";
+        for (route, id) in [
+            ("user", ALEX),
+            ("group", ADMINS),
+            ("object", ALEX),
+            ("service-principal", client),
+            ("service-principal-app", app),
+            ("user-member", ALEX),
+            ("user-transitive", ALEX),
+            ("group-member", ADMINS),
+            ("group-transitive", ADMINS),
+            ("user-check", ALEX),
+            ("group-check", ADMINS),
+            ("object-check", ALEX),
+            ("user-get", ALEX),
+            ("group-get", ADMINS),
+            ("object-get", ALEX),
+        ] {
+            let id = id.replace('-', "%2D");
+            let (status, body) = call(route, Method::GET, "/v1.0/any", Some(&id));
+            assert_eq!(status, StatusCode::OK, "{route}: {body}");
+        }
+    }
+
+    #[test]
+    fn an_undeclared_route_is_not_modeled() {
+        let graph = Graph::with_seed(Arc::new(seeded()), ServiceClock::new(), 0);
+        let request = get("/v1.0/devices", None);
+        let (origins, gate) = (origins(), Gate::standard());
+        let response = graph.handle(&Call::new("devices", &[], &request, &origins, &gate));
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(
+            body(&response)["error"]["message"],
+            "This Graph operation is not modeled."
+        );
     }
 
     fn origins() -> Origins {
