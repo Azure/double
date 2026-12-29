@@ -42,6 +42,10 @@
       "title": "Azure Event Hubs"
     },
     {
+      "id": "compute-microsoft-compute",
+      "title": "Azure Compute (Microsoft.Compute)"
+    },
+    {
       "id": "mail",
       "title": "Mail"
     },

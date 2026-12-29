@@ -1,0 +1,26 @@
+{
+  "local-arm-sign-in": [
+    "tests/acceptance/compute-microsoft-compute/run.py::test_local_arm_sign_in"
+  ],
+  "local-tenant-endpoints": [
+    "tests/acceptance/compute-microsoft-compute/run.py::test_local_tenant_endpoints"
+  ],
+  "verify-local-arm-token": [
+    "tests/acceptance/compute-microsoft-compute/run.py::test_verify_local_arm_token"
+  ],
+  "offline-group-first": [
+    "tests/acceptance/compute-microsoft-compute/run.py::test_offline_group_first"
+  ],
+  "uniform-create-read-replace": [
+    "tests/acceptance/compute-microsoft-compute/run.py::test_uniform_create_read_replace"
+  ],
+  "group-pages": [
+    "tests/acceptance/compute-microsoft-compute/run.py::test_group_pages"
+  ],
+  "delete-and-confirm": [
+    "tests/acceptance/compute-microsoft-compute/run.py::test_delete_and_confirm"
+  ],
+  "flexible-local-boundary": [
+    "tests/acceptance/compute-microsoft-compute/run.py::test_flexible_local_boundary"
+  ]
+}
