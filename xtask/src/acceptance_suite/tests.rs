@@ -180,6 +180,20 @@ fn each_checkout_tags_its_own_tools_image() {
     assert_ne!(tag, tools_tag(Path::new("two")));
 }
 
+const IDENTITY: Client = Client {
+    programs: &[
+        Program::Dotnet {
+            folder: "dotnet",
+            assembly: "ManagedIdentityAcceptance.dll",
+        },
+        Program::Python {
+            folder: "python",
+            script: "run_azure.py",
+        },
+    ],
+    fixture: Fixture::Machine,
+};
+
 #[test]
 fn arguments() {
     const QUEUE: Client = Client {
@@ -213,12 +227,18 @@ fn arguments() {
                 folder: "dotnet",
                 assembly: "KeyVaultAcceptance.dll",
             },
-            Program::Python("run_azure.py"),
+            Program::Python {
+                folder: ".",
+                script: "run_azure.py",
+            },
         ],
         fixture: Fixture::Vault,
     };
     const PYTHON: Client = Client {
-        programs: &[Program::Python("run_azure.py")],
+        programs: &[Program::Python {
+            folder: ".",
+            script: "run_azure.py",
+        }],
         fixture: Fixture::Directory,
     };
     let parse = |args: &[&str]| parse(args.iter().map(OsString::from));
@@ -230,6 +250,7 @@ fn arguments() {
         ("graph", &DIRECTORY),
         ("graph/python", &PYTHON),
         ("key-vault", &VAULT),
+        ("managed-identity", &IDENTITY),
         ("storage", &QUEUE),
         ("storage/blob", &BLOB),
         ("storage/javascript", &JAVASCRIPT),
@@ -256,13 +277,6 @@ fn invalid_arguments() {
         &["graph", "--executable"],
         &["graph", "--other", "value"],
         &["graph", "--executable", "a", "--executable", "b"],
-        &[
-            "managed-identity",
-            "--azure",
-            "Test",
-            "--test-tenant",
-            "tenant",
-        ],
         &["storage", "--azure"],
         &["storage", "--azure", "", "--test-tenant", "tenant"],
         &[
