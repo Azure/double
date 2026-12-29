@@ -1314,12 +1314,76 @@ const TESTS: &[harness::Test] = &[
         guides::leave_unset_ignores_link_destinations,
     ),
     (
+        "settings_table_headers_apply_to_body_rows",
+        guides::settings_table_headers_apply_to_body_rows,
+    ),
+    (
+        "pipe_prefixed_text_does_not_supply_setting_headers",
+        guides::pipe_prefixed_text_does_not_supply_setting_headers,
+    ),
+    (
+        "setting_headers_ignore_link_destinations",
+        guides::setting_headers_ignore_link_destinations,
+    ),
+    (
+        "setting_headers_keep_labels_before_tab_separated_urls",
+        guides::setting_headers_keep_labels_before_tab_separated_urls,
+    ),
+    (
+        "setting_headers_keep_labels_adjacent_to_autolinks",
+        guides::setting_headers_keep_labels_adjacent_to_autolinks,
+    ),
+    (
+        "setting_headers_keep_word_boundaries_at_autolinks",
+        guides::setting_headers_keep_word_boundaries_at_autolinks,
+    ),
+    (
         "settings_are_variables_guides_have_readers_set",
         guides::settings_are_variables_guides_have_readers_set,
     ),
     (
         "guides_say_built_routes_are_served",
         guides::guides_say_built_routes_are_served,
+    ),
+    (
+        "an_escaped_pipe_keeps_the_subject_with_its_recommendation",
+        guides::an_escaped_pipe_keeps_the_subject_with_its_recommendation,
+    ),
+    (
+        "table_claims_keep_recommendations_separate",
+        guides::table_claims_keep_recommendations_separate,
+    ),
+    (
+        "block_quoted_table_keeps_its_subject_with_a_later_escaped_pipe",
+        guides::block_quoted_table_keeps_its_subject_with_a_later_escaped_pipe,
+    ),
+    (
+        "guide_table_claims_keep_physical_lines_with_mixed_endings",
+        guides::guide_table_claims_keep_physical_lines_with_mixed_endings,
+    ),
+    (
+        "guide_table_claims_keep_bare_cr_before_crlf",
+        guides::guide_table_claims_keep_bare_cr_before_crlf,
+    ),
+    (
+        "guide_edits_keep_git_lines_with_mixed_endings",
+        guides::guide_edits_keep_git_lines_with_mixed_endings,
+    ),
+    (
+        "guide_edits_ignore_the_line_after_the_final_newline",
+        guides::guide_edits_ignore_the_line_after_the_final_newline,
+    ),
+    (
+        "an_escaped_pipe_keeps_a_setting_with_its_recommendation",
+        guides::an_escaped_pipe_keeps_a_setting_with_its_recommendation,
+    ),
+    (
+        "an_escaped_pipe_keeps_a_request_path_with_its_claim",
+        guides::an_escaped_pipe_keeps_a_request_path_with_its_claim,
+    ),
+    (
+        "an_escaped_pipe_keeps_a_service_edit_in_scope",
+        guides::an_escaped_pipe_keeps_a_service_edit_in_scope,
     ),
     (
         "guide_lines_about_other_things_pass",

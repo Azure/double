@@ -385,6 +385,114 @@ pub(crate) fn leave_unset_ignores_link_destinations() {
         .passes(STEP);
 }
 
+fn settings_table_guide(test: &str, rows: &str) -> (Tree, Value) {
+    let tree = Tree::new(test);
+    fs::write(
+        tree.work().join(START),
+        format!(
+            "# Start Azure Double\n\n## Run the resource groups listener\n\n\
+             #### Use a loopback endpoint\n\n\
+             The client endpoint probes run azure-mgmt-resource 23.1.1.\n\n{rows}"
+        ),
+    )
+    .unwrap();
+    let parent = "../../start-azure-double.md#run-the-resource-groups-listener";
+    let docs = page_with(
+        &tree,
+        &format!(" The [start guide]({parent}) runs the listener."),
+        &[parent],
+    );
+    (tree, docs)
+}
+
+/// A parsed settings header applies only to the rows of its own table.
+pub(crate) fn settings_table_headers_apply_to_body_rows() {
+    let (tree, docs) = settings_table_guide(
+        "guides-settings-table",
+        "| Settings | Value |\n|---|---|\n| `EXAMPLE_ENDPOINT_OVERRIDE` | The origin. |\n\n\
+         | Notes | Value |\n|---|---|\n| `EXAMPLE_OLD_HOST` | The previous origin. |\n",
+    );
+    let failed = tree.check_under(Some(&shipped()), STEP, &docs, &[]);
+    failed.names(
+        "write-service-docs: guide-setting-unmentioned: EXAMPLE_ENDPOINT_OVERRIDE \
+         (docs/start-azure-double.md#use-a-loopback-endpoint)",
+    );
+    assert_eq!(
+        failed
+            .stderr
+            .matches(": guide-setting-unmentioned: ")
+            .count(),
+        1,
+        "{}",
+        failed.stderr,
+    );
+    tree.edit(
+        DOC,
+        POINT,
+        &format!("{POINT} Set `EXAMPLE_ENDPOINT_OVERRIDE`."),
+    );
+    tree.check_under(Some(&shipped()), STEP, &docs, &[])
+        .passes(STEP);
+}
+
+/// Starting with a pipe does not make a line part of a settings table.
+pub(crate) fn pipe_prefixed_text_does_not_supply_setting_headers() {
+    let (tree, docs) = settings_table_guide(
+        "guides-pipe-prefixed-setting-text",
+        "| Settings | Value |\n| `EXAMPLE_OLD_HOST` | The previous origin. |\n",
+    );
+    tree.check_under(Some(&shipped()), STEP, &docs, &[])
+        .passes(STEP);
+}
+
+/// A link destination does not make a Notes column a settings header.
+pub(crate) fn setting_headers_ignore_link_destinations() {
+    let (tree, docs) = settings_table_guide(
+        "guides-settings-header-link",
+        "[Notes](client-endpoints.md#settings) | Value\n--- | ---\n\
+         `EXAMPLE_OLD_HOST` | The previous origin.\n",
+    );
+    tree.check_under(Some(&shipped()), STEP, &docs, &[])
+        .passes(STEP);
+}
+
+/// An autolink after a tab does not hide a preceding settings label.
+pub(crate) fn setting_headers_keep_labels_before_tab_separated_urls() {
+    let (tree, docs) = settings_table_guide(
+        "guides-settings-header-tab",
+        "| Settings\t<https://example.com> | Value |\n|---|---|\n\
+         | `EXAMPLE_ENDPOINT_OVERRIDE` | The origin. |\n",
+    );
+    tree.check_under(Some(&shipped()), STEP, &docs, &[]).names(
+        "write-service-docs: guide-setting-unmentioned: EXAMPLE_ENDPOINT_OVERRIDE \
+             (docs/start-azure-double.md#use-a-loopback-endpoint)",
+    );
+}
+
+/// An autolink directly after punctuation does not hide the settings label.
+pub(crate) fn setting_headers_keep_labels_adjacent_to_autolinks() {
+    let (tree, docs) = settings_table_guide(
+        "guides-settings-header-adjacent",
+        "| Settings:<https://example.com> | Value |\n|---|---|\n\
+         | `EXAMPLE_ENDPOINT_OVERRIDE` | The origin. |\n",
+    );
+    tree.check_under(Some(&shipped()), STEP, &docs, &[]).names(
+        "write-service-docs: guide-setting-unmentioned: EXAMPLE_ENDPOINT_OVERRIDE \
+         (docs/start-azure-double.md#use-a-loopback-endpoint)",
+    );
+}
+
+/// Excluding an autolink does not join its surrounding text into a settings label.
+pub(crate) fn setting_headers_keep_word_boundaries_at_autolinks() {
+    let (tree, docs) = settings_table_guide(
+        "guides-settings-header-autolink-boundary",
+        "| Vari<https://example.com>ables | Value |\n|---|---|\n\
+         | `EXAMPLE_OLD_HOST` | The previous origin. |\n",
+    );
+    tree.check_under(Some(&shipped()), STEP, &docs, &[])
+        .passes(STEP);
+}
+
 /// The managed identity service, as a scope names it.
 const IDENTITY: &str = "Managed identities for Azure resources";
 
@@ -583,6 +691,241 @@ pub(crate) fn guides_say_built_routes_are_served() {
     }
     tree.check_under(Some(&shipped()), STEP, &docs, &[])
         .passes(STEP);
+}
+
+/// An escaped pipe keeps a subject's service name tied to its stale recommendation.
+pub(crate) fn an_escaped_pipe_keeps_the_subject_with_its_recommendation() {
+    let stale = "It serves no route.";
+    let guide = format!(
+        "# Architecture\n\n| Topic | Recommendation |\n|---|---|\n\
+         | Provider \\| Azure Resource Manager | {stale} |\n"
+    );
+    only_the_stale_line(
+        "guides-escaped-pipe",
+        "Azure Resource Manager resource groups",
+        &[(ARCHITECTURE, guide)],
+        None,
+        (
+            "docs/architecture.md:5",
+            ARCHITECTURE,
+            stale,
+            "It serves the resource group routes.",
+        ),
+    );
+}
+
+/// Each recommendation, including an extra cell, is associated with its subject.
+pub(crate) fn table_claims_keep_recommendations_separate() {
+    let guide = "# Architecture\n\n| Topic | First | Second |\n|---|---|---|\n\
+                 | Other \\| provider | Azure Resource Manager serves routes. | \
+                 Blob Storage serves no route. |\n\
+                 | Other | Azure Resource Manager serves routes. Blob Storage serves no route. | \
+                 Details. |\n\
+                 | Azure Resource Manager | | | It serves no route. |\n";
+    only_the_stale_line(
+        "guides-separate-table-claims",
+        "Azure Resource Manager resource groups",
+        &[(ARCHITECTURE, guide.to_owned())],
+        None,
+        (
+            "docs/architecture.md:7",
+            ARCHITECTURE,
+            "It serves no route.",
+            "It serves resource groups.",
+        ),
+    );
+}
+
+/// A quoted row keeps its first cell with the recommendation when a later cell contains an escape.
+pub(crate) fn block_quoted_table_keeps_its_subject_with_a_later_escaped_pipe() {
+    let guide = "# Architecture\n\n## Providers\n\n\
+                 > | Topic | Recommendation | Notes |\n\
+                 > | --- | --- | --- |\n\
+                 > | Azure Resource Manager | It serves no route. | Read \\| Write |\n";
+    only_the_stale_line(
+        "guides-quoted-table-escaped-pipe",
+        "Azure Resource Manager resource groups",
+        &[(ARCHITECTURE, guide.to_owned())],
+        None,
+        (
+            "docs/architecture.md:7",
+            ARCHITECTURE,
+            "It serves no route.",
+            "It serves resource groups.",
+        ),
+    );
+}
+
+/// A stale table recommendation is reported on its physical line with mixed endings.
+pub(crate) fn guide_table_claims_keep_physical_lines_with_mixed_endings() {
+    let stale = "It serves no route.";
+    let guide = format!(
+        "# Architecture\r\n\r\nIntro.\r\r| Topic | Recommendation |\n|---|---|\n\
+         | Azure Resource Manager | {stale} |\n"
+    );
+    only_the_stale_line(
+        "guides-mixed-ending-table",
+        "Azure Resource Manager resource groups",
+        &[(ARCHITECTURE, guide)],
+        None,
+        (
+            "docs/architecture.md:7",
+            ARCHITECTURE,
+            stale,
+            "It serves resource groups.",
+        ),
+    );
+}
+
+/// A bare CR followed by CRLF is two physical line breaks.
+pub(crate) fn guide_table_claims_keep_bare_cr_before_crlf() {
+    let stale = "It serves no route.";
+    let guide = format!(
+        "# Architecture\r\n\r\nIntro.\r\r\n| Topic | Recommendation |\n|---|---|\n\
+         | Azure Resource Manager | {stale} |\n"
+    );
+    only_the_stale_line(
+        "guides-bare-cr-before-crlf",
+        "Azure Resource Manager resource groups",
+        &[(ARCHITECTURE, guide)],
+        None,
+        (
+            "docs/architecture.md:7",
+            ARCHITECTURE,
+            stale,
+            "It serves resource groups.",
+        ),
+    );
+}
+
+/// Git edit hunks still use LF-based line numbers when a guide has bare carriage returns.
+pub(crate) fn guide_edits_keep_git_lines_with_mixed_endings() {
+    let tree = Tree::new("guides-mixed-ending-edit");
+    let guide = "# Architecture\r\n\r\nIntro.\r\r| Topic | Recommendation |\n|---|---|\n\
+                 | Azure Resource Manager | It serves no route. |\n\
+                 | Blob Storage | It serves blobs. |\n";
+    fs::write(tree.work().join(ARCHITECTURE), guide).unwrap();
+    tree.commit_all();
+    let mut build = fixture("build-the-fake");
+    build["commit"] = json!(head(&tree));
+    let inputs = [("build-the-fake", &build)];
+
+    tree.edit(
+        ARCHITECTURE,
+        "It serves no route.",
+        "It serves resource groups.",
+    );
+    tree.check_under(Some(&shipped()), STEP, &fixture(STEP), &inputs)
+        .passes(STEP);
+
+    tree.edit(ARCHITECTURE, "It serves blobs.", "It serves containers.");
+    tree.check_under(Some(&shipped()), STEP, &fixture(STEP), &inputs)
+        .names("write-service-docs: guide-edit-outside: docs/architecture.md:6");
+}
+
+/// A terminal service heading in a mixed Git line does not put an append in scope.
+pub(crate) fn guide_edits_ignore_the_line_after_the_final_newline() {
+    let tree = Tree::new("guides-mixed-ending-append");
+    let heading = "## Azure Resource Manager\n";
+    fs::write(
+        tree.work().join(ARCHITECTURE),
+        format!("# Architecture\n\nUnrelated.\r\r{heading}"),
+    )
+    .unwrap();
+    tree.commit_all();
+    let mut build = fixture("build-the-fake");
+    build["commit"] = json!(head(&tree));
+    let inputs = [("build-the-fake", &build)];
+    tree.edit(
+        ARCHITECTURE,
+        heading,
+        &format!("{heading}The listener serves the resource group routes.\n"),
+    );
+    tree.check_under(Some(&shipped()), STEP, &fixture(STEP), &inputs)
+        .names("write-service-docs: guide-edit-outside: docs/architecture.md:4");
+}
+
+/// A setting after an escaped pipe stays associated with the recommendation that sets it.
+pub(crate) fn an_escaped_pipe_keeps_a_setting_with_its_recommendation() {
+    let guide = "# Start Azure Double\n\n## Run the resource groups listener\n\n\
+                 #### Use a loopback endpoint\n\n\
+                 azure-mgmt-resource 23.1.1 uses this setting.\n\n\
+                 | Field | Recommendation |\n|---|---|\n\
+                 | Primary \\| `EXAMPLE_ENDPOINT_OVERRIDE` | Set this value. \
+                 Leave `EXAMPLE_OLD_HOST` unset. |\n";
+    let tree = Tree::new("guides-escaped-pipe-setting");
+    fs::write(tree.work().join(START), guide).unwrap();
+    let parent = "../../start-azure-double.md#run-the-resource-groups-listener";
+    let docs = page_with(
+        &tree,
+        &format!(" The [start guide]({parent}) runs the listener."),
+        &[parent],
+    );
+    let failed = tree.check_under(Some(&shipped()), STEP, &docs, &[]);
+    failed.names(
+        "write-service-docs: guide-setting-unmentioned: EXAMPLE_ENDPOINT_OVERRIDE \
+         (docs/start-azure-double.md#use-a-loopback-endpoint)",
+    );
+    assert!(
+        !failed.stderr.contains("EXAMPLE_OLD_HOST"),
+        "{}",
+        failed.stderr
+    );
+
+    tree.edit(
+        DOC,
+        POINT,
+        &format!("{POINT} Set `EXAMPLE_ENDPOINT_OVERRIDE`."),
+    );
+    tree.check_under(Some(&shipped()), STEP, &docs, &[])
+        .passes(STEP);
+}
+
+/// A code-span request path stays intact when the subject contains an escaped pipe.
+pub(crate) fn an_escaped_pipe_keeps_a_request_path_with_its_claim() {
+    let path = "`PUT /subscriptions/{subscriptionId}/resourcegroups/{name}`";
+    let stale = "It serves no route.";
+    let guide = format!(
+        "# Architecture\n\n| Topic | Recommendation |\n|---|---|\n\
+         | Routes \\| {path} | {stale} |\n"
+    );
+    only_the_stale_line(
+        "guides-escaped-pipe-route",
+        "Azure Resource Manager resource groups",
+        &[(ARCHITECTURE, guide)],
+        None,
+        (
+            "docs/architecture.md:5",
+            ARCHITECTURE,
+            stale,
+            "The resource group route is served.",
+        ),
+    );
+}
+
+/// An edit to a row with an escaped-pipe subject stays within the service's guide text.
+pub(crate) fn an_escaped_pipe_keeps_a_service_edit_in_scope() {
+    let guide = "# Architecture\n\n| Topic | Recommendation |\n|---|---|\n\
+                 | Provider \\| Azure Resource Manager | It serves no route. |\n\
+                 | Blob Storage | It serves blobs. |\n";
+    let tree = Tree::new("guides-escaped-pipe-edit");
+    fs::write(tree.work().join(ARCHITECTURE), guide).unwrap();
+    tree.commit_all();
+    let mut build = fixture("build-the-fake");
+    build["commit"] = json!(head(&tree));
+    let inputs = [("build-the-fake", &build)];
+
+    tree.edit(
+        ARCHITECTURE,
+        "It serves no route.",
+        "It serves resource groups.",
+    );
+    tree.check_under(Some(&shipped()), STEP, &fixture(STEP), &inputs)
+        .passes(STEP);
+
+    tree.edit(ARCHITECTURE, "It serves blobs.", "It serves containers.");
+    tree.check_under(Some(&shipped()), STEP, &fixture(STEP), &inputs)
+        .names("write-service-docs: guide-edit-outside: docs/architecture.md:6");
 }
 
 /// Checks a tree with `guides` and a page that links `target`, for a build of `service`: it
