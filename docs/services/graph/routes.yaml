@@ -148,6 +148,22 @@ clients:
         summary: Reads a service principal by object ID.
         request: '`GET /v1.0/servicePrincipals/{id}`'
         source: '[role/custom.py#L1397](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/custom.py#L1397), [_graph_client.py#L194](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L194)'
+      - name: Azure CLI 2.94.1 `az ad user list`
+        summary: Lists users.
+        request: '`GET /v1.0/users`'
+        source: '[role/custom.py#L2192](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/custom.py#L2192), [_graph_client.py#L297](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L297)'
+      - name: Azure CLI 2.94.1 `az ad user show`
+        summary: Reads a user by object ID or user principal name.
+        request: '`GET /v1.0/users/{id}`'
+        source: '[role/custom.py#L2184](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/custom.py#L2184), [_graph_client.py#L307](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L307)'
+      - name: Azure CLI 2.94.1 `az ad group list`
+        summary: Lists groups.
+        request: '`GET /v1.0/groups`'
+        source: '[role/custom.py#L2235](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/custom.py#L2235), [_graph_client.py#L247](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L247)'
+      - name: Azure CLI 2.94.1 `az ad group member check`
+        summary: Checks membership, direct or nested, of a group given by ID or exact name.
+        request: '`GET /v1.0/groups` with `$filter=displayName eq ''<name>''` when the group is given by name, then `POST /v1.0/directoryObjects/{id}/checkMemberGroups`'
+        source: '[role/_validators.py#L20](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_validators.py#L20), [role/custom.py#L2275](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/custom.py#L2275), [_graph_client.py#L237](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L237)'
       - name: Microsoft.Graph 5.99.0 `ServicePrincipals`
         summary: Lists service principals with a filter and a projection.
         request: '`GET /v1.0/servicePrincipals` with `$filter` and `$select`'
