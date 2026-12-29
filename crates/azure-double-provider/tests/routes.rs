@@ -28,6 +28,14 @@ routes! {
     }
 }
 
+routes! {
+    #[derive(Debug, PartialEq, Eq)]
+    enum Messages<'a> on Named("example") {
+        #[route(GET, "/messages/{messageName}")]
+        Get { messageName } = "message-get",
+    }
+}
+
 #[test]
 fn the_list_has_each_declared_method_and_path_in_order() {
     let route = |id, method, path| Route {
@@ -90,6 +98,23 @@ fn an_enum_whose_paths_capture_nothing_takes_no_lifetime() {
     let call = Call::new("health-live", &[], &request, &origins, &gate);
     assert_eq!(Health::of(&call), Some(Health::Live));
     assert_eq!(Health::routes()[0].host, Host::KeyVault);
+}
+
+#[test]
+fn a_route_on_a_named_listener_gives_its_captures() {
+    let routes = Messages::routes();
+    assert_eq!(routes.len(), 1);
+    assert_eq!(routes[0].host, Host::Named("example"));
+    let params = [("messageName", "Hello%20World".to_owned())];
+    let request = Request::new(Bytes::new());
+    let (origins, gate) = (Origins::new(Vec::new()), Gate::standard());
+    let call = Call::new("message-get", &params, &request, &origins, &gate);
+    assert_eq!(
+        Messages::of(&call),
+        Some(Messages::Get {
+            messageName: "Hello%20World"
+        })
+    );
 }
 
 #[test]

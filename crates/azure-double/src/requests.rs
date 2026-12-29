@@ -38,7 +38,7 @@ use azure_double_provider::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::management::host_names;
+use crate::management::Listeners;
 use crate::utc;
 
 /// How many entries the ring keeps by default. A new entry replaces the oldest once the ring is
@@ -288,6 +288,8 @@ pub(crate) struct Requests {
     next: AtomicU64,
     /// The file `--request-log` names, if any.
     file: ArcSwapOption<File>,
+    /// The listeners a filter can name.
+    listeners: Listeners,
 }
 
 impl Default for Requests {
@@ -305,7 +307,13 @@ impl Requests {
                 .collect(),
             next: AtomicU64::new(0),
             file: ArcSwapOption::empty(),
+            listeners: Listeners::default(),
         }
+    }
+
+    /// The same log, with the listeners the executable declares.
+    pub(crate) fn with_listeners(self, listeners: Listeners) -> Self {
+        Self { listeners, ..self }
     }
 
     /// Appends each entry recorded from now on to `file` as well, as one line of JSON.
@@ -411,10 +419,10 @@ impl Requests {
         let host = call
             .text(HOST.name)
             .map(|name| {
-                Host::from_name(name).ok_or_else(|| {
+                self.listeners.find(name).ok_or_else(|| {
                     ManagementError::invalid_input(format!(
                         "There's no listener named '{name}' for host. Name one as azure-double start names its endpoint: {}.",
-                        host_names()
+                        self.listeners.names()
                     ))
                 })
             })

@@ -5,7 +5,7 @@
 //! `--app-configuration-port` or `--app-configuration-origin`, answers `501` to every request.
 
 use azure_double_provider::Host;
-use azure_double_provider::registry::{Built, Declaration};
+use azure_double_provider::registry::{Built, Declaration, Endpoint};
 
 /// Declares the App Configuration service on its listener, with no routes.
 #[must_use]
@@ -15,5 +15,11 @@ pub fn declaration() -> Declaration {
         "The Azure App Configuration emulator.",
         |_| Ok(Built::new()),
     )
-    .hosts(&[Host::AppConfiguration])
+    .endpoints(&[Endpoint {
+        host: Host::AppConfiguration,
+        label: "Azure App Configuration",
+        listener: "App Configuration",
+        port_option: "--app-configuration-port",
+        origin_option: "--app-configuration-origin",
+    }])
 }

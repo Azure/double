@@ -226,7 +226,7 @@ Each subscription reads back with the same `resource` and `document`. A `subscri
 
 ## Listener names
 
-`azure-double request list --help` and `azure-double fault set --help` list every accepted `--host` name, including listeners that start only when requested. These names match the endpoint keys in `azure-double start --output json` when those listeners are running. The `host` inputs in `GET /api/management` publish the same inventory as `choices` with a `value` and a display `label` for each listener. The portal's Faults page uses those choices.
+`azure-double request list --help` and `azure-double fault set --help` list every accepted `--host` name: the platform listeners and the [listeners that the executable's providers declare](providers.md#declare-a-listener), including those that start only when requested. These names match the endpoint keys in `azure-double start --output json` when those listeners are running. The `host` inputs in `GET /api/management` publish the same inventory as `choices` with a `value` and a display `label` for each listener. The portal's Faults page uses those choices.
 
 ## Fault rules
 
