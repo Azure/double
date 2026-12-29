@@ -241,3 +241,12 @@ services:
       api_version: "2026-01-01"
       files:
         - specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json
+  - short: compute-microsoft-compute
+    name: Azure Compute (Microsoft.Compute)
+    aliases: []
+    provider_crate: azure-double-compute-microsoft-compute
+    paths:
+      - crates/azure-double/tests/compute_microsoft_compute.rs
+      - crates/azure-double/tests/compute_microsoft_compute/**
+      - docs/services/compute-microsoft-compute/**
+      - tests/acceptance/compute-microsoft-compute/**

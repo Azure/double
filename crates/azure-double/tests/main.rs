@@ -18,6 +18,7 @@ mod certificate;
 mod cli;
 mod client;
 mod cloud_settings;
+mod compute_microsoft_compute;
 mod devops_agents;
 mod devops_extensions;
 mod devops_git_refusals;
