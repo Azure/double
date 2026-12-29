@@ -1,0 +1,256 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "cli-storage-account-lifecycle",
+        "kind": "state-transition",
+        "initial_state": "An isolated local Azure Double instance, a fictional service principal authorized on the run-owned subscription, an empty private CLI profile, and unused run-owned group and storage account names.",
+        "action": "Use unmodified Azure CLI 2.94.1 against the isolated local Azure Double instance with existing documented endpoint routing and TLS verification on. Register explicit local cloud endpoints with --skip-endpoint-discovery, select the cloud, sign in as the fictional principal, and have the ARM fixture create a resource group with an explicit location. Run az storage account check-name, create a StorageV2 Standard_LRS account with explicit group, location and tag purpose=lifecycle, and show that account. Run az storage account keys list with the explicit group and account name, projecting only key names before output. Delete the account with --yes and show it again. Then have the ARM fixture delete the now-empty resource group, wait for completion and run az group exists. No real subscription is used.",
+        "expected_result": "The name is available before creation. Account creation completes and show returns the observed fields: matching account ID, name, type, location, kind, SKU name and tier, supplied tags, provisioningState, primaryLocation and supported primaryEndpoints. listKeys succeeds and the projected output contains key1 and key2. Account DELETE succeeds; the subsequent show establishes resulting absence with 404 ResourceNotFound and CLI exit 3 while the group still exists. The fixture group deletion completes and group exists returns false.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
+          "license": "MIT"
+        },
+        "comparison_rules": "Derive the account ID from the fixture subscription, group and name. Compare fields against the inputs and create result, tags as a map, key names as a set, and only supported endpoint entries against the run-owned service URLs. Retain no key values or auth headers. Ignore generated timestamps, request and operation IDs, extra metadata and exact diagnostic prose.",
+        "api_version": "2026-09-01",
+        "conditions": "The case observes Storage requests only. External fixtures use the Entra v2.0 paths (no API-version parameter), ARM subscription discovery at 2022-12-01, and ARM group operations and Location polling at 2024-11-01. Use the run CA, no public instance discovery, and no optional create flags that trigger extra lookups. The local fixture uses the existing completed PUT behavior; initial Azure PUT timing is not asserted.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "show-after-repeat-put",
+        "kind": "state-transition",
+        "initial_state": "A fresh run-owned group, an authorized local principal, and a legal unused account name.",
+        "action": "Through StorageManagementClient.storage_accounts, exercise name-availability checks before account creation and after it exists. Use begin_create to PUT a StorageV2 Standard_LRS account with tag purpose=before, read it with get_properties, repeat the PUT for an update changing only the tag to purpose=after, and read it again. Inspect both GET wire responses for Microsoft.Storage/storageAccounts at 2026-09-01, retaining only approved fields and key-presence booleans. Use listKeys separately for key listing.",
+        "expected_result": "The first name check reports available and the second unavailable. Both GET responses are 200. The account identity (id, name, type), location, SKU (name and tier), kind and supported properties (provisioningState, primaryLocation and locally advertised primaryEndpoints) agree with the most recent successful PUT response. The supplied tags change from purpose=before to purpose=after. GET must not expose account keys; listKeys returns key1 and key2. The create/update regression uses a repeat PUT.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/examples/StorageAccountGetProperties.json",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
+          "license": "MIT"
+        },
+        "comparison_rules": "Compare tags as a map, key names as an unordered set, and IDs and URLs against run-derived values. Do not confuse keyCreationTime metadata with key material. Retain no secret values, auth headers or full bodies. Ignore generated times, request IDs and optional properties outside the selected slice.",
+        "api_version": "2026-09-01",
+        "conditions": "Use the unmodified management SDK with an issued local token and local HTTPS routing. Use the SDK's PUT method directly for the update so the test does not depend on CLI create preflight handling of an occupied name. No $expand.",
+        "client": {
+          "name": "azure-mgmt-storage",
+          "version": "25.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "delete-present-then-absent",
+        "kind": "state-transition",
+        "initial_state": "An authorized CLI session and an existing run-owned group with exactly one StorageV2 Standard_LRS account. The local ARM fixture has the existing nonempty-group protection.",
+        "action": "Check resource-group safety behavior in local fixture setup: before Storage DELETE, attempt to delete the nonempty group and confirm the group and account remain. Run az storage account delete --yes twice before group cleanup to exercise repeated-delete behavior, retaining only the two Storage DELETE statuses. Run az storage account show for the missing-resource observation. In fixture teardown delete the group, wait and check existence. Record the base revision failing the locked assertions for the missing route, then run the same criteria against the built change in the CI route/state regressions and released-client lifecycle acceptance.",
+        "expected_result": "Local ARM refuses to remove the nonempty group. Storage DELETE returns 200 the first time, releasing its resource-group holding, and 204 the second time. Both CLI deletes succeed without a Storage poll. The Microsoft.Storage/storageAccounts GET at 2026-09-01 returns 404 ResourceNotFound and exit 3, exercising missing-account failures under an existing parent. The existing ARM group teardown succeeds after account removal, and the group no longer exists.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/examples/StorageAccountDelete.json",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
+          "license": "MIT"
+        },
+        "comparison_rules": "Require ordered Storage status codes 200, 204 and 404, ResourceNotFound and CLI exit 3 for the show. Ignore exact error prose, request IDs and opaque group monitor IDs. Nonempty-group protection is a local regression, not an Azure cascade assertion.",
+        "api_version": "2026-09-01",
+        "conditions": "Storage requests are the case at 2026-09-01; group protection and cleanup are external ARM fixture operations at 2024-11-01. Keep the parent group in place for both Storage DELETE requests and the missing-account GET. No locks or concurrent requests.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "denied-storage-read-and-delete",
+        "kind": "negative",
+        "initial_state": "One populated account and two fictional principals in separate CLI profiles: the owner and a valid caller with access to the test subscription but without storage-account read or delete at that account scope.",
+        "action": "Use az storage account show and az storage account delete --yes as the restricted caller through the existing gate. Exercise both denied read and denied delete for the provider's authorization behavior. Then show the account again as owner, and run the Blob and Queue fixture readbacks with the owner's original credentials as state-isolation controls.",
+        "expected_result": "Both restricted commands refuse the operation and exit nonzero. The permitted show still returns the unchanged account, and authorized readbacks still match the original data. A denial must not masquerade as a missing account, trigger a claims challenge, or remove the account.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/storage/commands.py",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a",
+          "license": "MIT"
+        },
+        "comparison_rules": "Compare refusal and unchanged fields and fixture payloads. Do not require exact operation-specific denial prose, extra diagnostic fields or an exit number beyond nonzero.",
+        "api_version": "2026-09-01",
+        "conditions": "Use legitimate locally issued bearer credentials with the correct audience and expiry. Data-plane fixtures are separate from the CLI requests. Assert that the requests reached the Storage account path rather than failing client-side sign-in.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "management-sdk-recreate-and-scope-keys",
+        "kind": "state-transition",
+        "initial_state": "A run-owned group and authorized principal, with unused account names for a target and an unrelated control.",
+        "action": "On the ARM control plane use StorageManagementClient for account creation of target and control, key listing (listKeys) and get_properties. Check that both live names are unavailable. Exercise delete followed by recreate of the same account name: DELETE the target, verify GET absence and confirm availability before recreating the target with PUT. Fetch keys and GET for both accounts again. Supply the before/after fixtures to the separate Blob and Queue data tests.",
+        "expected_result": "Both accounts are readable after creation. After deletion the target is missing; its name becomes reusable in the local fixture. The recreated account is readable. Deletion invalidates the old credentials: neither old key matches either recreated key, demonstrating deletion invalidating its keys. The control account retains the same keys and fields. Blob and Queue data readbacks separately show that old data is absent and that for unrelated accounts their data remain intact.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
+          "license": "MIT"
+        },
+        "comparison_rules": "Compare key equality and disjointness in memory only. Do not print keys, fingerprints or connection strings. Derive resource IDs and endpoint hosts from the fixture. Ignore creation timestamps, request IDs and key ordering. Do not require a changed resource ID for the same path or any Azure name release duration.",
+        "api_version": "2026-09-01",
+        "conditions": "Configure the unmodified SDK with the local HTTPS ARM endpoint and issued local credential. Keep the parent group in place. Data requests run as separate scenarios. No account restoration.",
+        "client": {
+          "name": "azure-mgmt-storage",
+          "version": "25.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-core-management-bearer",
+        "kind": "state-transition",
+        "initial_state": "A fictional principal has an authorized run-local CLI core profile and a run-owned empty group.",
+        "action": "Use the unmodified azure-cli-core management-client factory with the pinned storage management dependency and selected cloud. Call check_name_availability, begin_create, get_properties, list_keys and delete, then get_properties again without deleting the parent group. Supply an unused name, explicit location, StorageV2 and Standard_LRS.",
+        "expected_result": "The factory-configured client sends its bearer form to the local ARM endpoint on each operation. Name availability is true before creation, creation completes, GET returns the created account, and listKeys returns key1 and key2. DELETE succeeds and the final GET reports 404 ResourceNotFound.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/commands/client_factory.py#L184-L200",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a",
+          "license": "MIT"
+        },
+        "comparison_rules": "Compare account identity to the run scope, check the method/path and bearer scheme without storing headers, and compare key names without retaining key values. Ignore timestamps, opaque request IDs and exact error prose.",
+        "api_version": "2026-09-01",
+        "conditions": "The fixture configures authority and credentials locally before the Storage case starts. Use the standard management client factory with azure-mgmt-storage 25.3.0, the run CA, and no handcrafted HTTP sender.",
+        "client": {
+          "name": "azure-cli-core",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dotnet-arm-storage-lifecycle",
+        "kind": "state-transition",
+        "initial_state": "An authorized local ARM credential, an empty run-owned resource group, and an unused account name.",
+        "action": "Use the released .NET ARM Storage client with ArmClientOptions.Environment configured for local HTTPS and an issued local credential. Use the subscription's Storage extension to check account name availability. Create a StorageV2 Standard_LRS account in the fixture location with CreateOrUpdate(WaitUntil.Completed). Call Get and GetKeys on the returned resource, Delete(WaitUntil.Completed) twice on that resource, then Get on the same ID. Record only allowed status and field observations.",
+        "expected_result": "The name is available, creation completes, Get returns the account with the fixture identity, location and SKU, and GetKeys produces key1 and key2. DELETE returns 200 then 204 and requires no monitor request. The final Get fails with 404 ResourceNotFound. An ARM bearer request reaches each operation.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
+          "license": "MIT"
+        },
+        "comparison_rules": "Derive the account ID from run-owned inputs. Compare key names as a set and retain no values or auth headers. Require ordered delete statuses and exact final status and error code; ignore error message, generated times and request IDs.",
+        "api_version": "2026-09-01",
+        "conditions": "Use the SDK default Storage API version and the run CA. The group remains present for both deletes and the final Get. The test does not assert Azure's initial-create polling path.",
+        "client": {
+          "name": "Azure.ResourceManager.Storage",
+          "version": "1.9.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "blob-recreate-isolation",
+        "kind": "state-transition",
+        "initial_state": "An ARM fixture provides distinct target and control accounts and their generated Shared Key credentials from listKeys. Neither account has a container named lifecycle.",
+        "action": "Use BlobContainerClient and BlockBlobClient with StorageSharedKeyCredential to create lifecycle in both accounts, upload UTF-8 bytes target-before and control-before respectively to state.txt, and download both, using each original target key for the target download. Switch the target fixture to the account recreated under the same name after ARM DELETE. Create lifecycle on the recreated account using a fresh key. Download state.txt with each old target key and with the fresh key; download the control blob with its original key.",
+        "expected_result": "The original uploads and downloads succeed and return their respective input bytes. The target DELETE removes its old Blob data. As a result of deletion invalidating its keys, both old credentials are refused independently. The fresh key sees 404 BlobNotFound inside the newly created container. For unrelated accounts, their data remain intact: the control download returns the exact original control-before bytes.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/data-plane/BlobStorage/stable/2026-10-06/blob.json",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
+          "license": "MIT"
+        },
+        "comparison_rules": "Compare bytes exactly. Distinguish stale-key authentication refusal from fresh-key BlobNotFound without asserting precise stale-key diagnostic text or headers. Ignore ETags, timestamps and request IDs. Retain no key values or authentication material.",
+        "api_version": "2026-10-06",
+        "conditions": "The pinned .NET client sends x-ms-version 2026-10-06 with a small single-PUT payload. Separate ARM fixture calls use 2026-09-01. Only probe the original and recreated local endpoints while their respective accounts exist. No Azure DNS or name-release interval is asserted.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "queue-recreate-isolation",
+        "kind": "state-transition",
+        "initial_state": "An ARM fixture provides distinct target and control accounts and their generated Shared Key credentials from listKeys. Neither account has a queue named lifecycle.",
+        "action": "Use QueueClient with StorageSharedKeyCredential to create lifecycle in both accounts, send target-before and control-before respectively, and peek one message per queue, using each original target key for the target peek. Switch the target fixture to the account recreated under the same name after ARM DELETE. Create lifecycle on the recreated account using a fresh key. Peek once with each old target key, once with the fresh key, and once on the control with its original key.",
+        "expected_result": "Queue creation and send succeed; each original peek returns exactly its own input message. DELETE removes the old Queue data while invalidating its keys. Both old credentials are refused on the recreated account. The fresh key returns an empty message list in the newly created queue. For unrelated accounts, their data remain intact: the control returns exactly control-before.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
+          "version": "a0af72e72c4467678f58e404670c18a3f00ce2e1",
+          "license": "MIT"
+        },
+        "comparison_rules": "Compare list size and exact message text, not message IDs, receipts, timestamps or request IDs. Check stale-key authentication refusal separately from the successful empty peek. Retain no key values or authentication material.",
+        "api_version": "2026-10-06",
+        "conditions": "Use the pinned client with its selected service version over the local endpoint. Keep messages visible and unexpired throughout. The separate ARM fixture uses 2026-09-01. The pinned Queue specification is 2026-04-06; the released client and Storage version documentation establish the newer wire version, not additional Queue response fields.",
+        "client": {
+          "name": "Azure.Storage.Queues",
+          "version": "12.28.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "hermetic-storage-lifecycle",
+        "kind": "positive",
+        "initial_state": "An acceptance container with no external route, a fresh local instance, isolated CLI profile and fictional Storage fixture.",
+        "action": "Before az storage account show, verify acceptance network egress denied and verify run-owned instances, ports, containers and directories against the run manifest. Use fictional identities and generated credentials obtained from the local services. No live Azure call is allowed. In the coverage matrix, record the source and client pin for each supported operation and changed effect, leave Azure validation open, and label unresolved or unsupported edge cases. Verify the denied-principal case remains required under denied-storage-read-and-delete and that the report marks it unsupported or not implemented because the packaged Standard gate has no input to deny Storage read/delete to one of two valid same-subscription principals. Preserve its locked expectations and Azure expectation; count neither a sign-in failure nor an injected HTTP fault as a substitute. Keep the existing tests, checks and required-scenario counts. Packaging, performance and independent review remain separate evidence checks.",
+        "expected_result": "The unmodified pinned Azure CLI returns the expected account from the isolated local Storage GET. The artifact contains the scoped comparison facts and no credentials. The report retains the denial case and does not claim a denial test passed.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/examples/StorageAccountGetProperties.json",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
+          "license": "MIT"
+        },
+        "comparison_rules": "Compare GET identity and supplied fields with the run fixture and compare endpoints with run ownership metadata. Keep TLS validation enabled and never save auth headers, keys or unfiltered logs. The report check is a delivery control, distinct from any Azure response assertion.",
+        "api_version": "2026-09-01",
+        "conditions": "Run on the same offline harness as the CLI lifecycle. Setup creates the account before the observed GET. Only run-owned resources may be removed.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deleted-blob-endpoint-before-recreation",
+        "kind": "negative",
+        "initial_state": "A Storage account with a previously readable blob has been deleted through ARM and has not been recreated.",
+        "action": "Determine the outcome of a Blob download made to the deleted account endpoint with a formerly valid Shared Key before recreation, distinguishing service response from endpoint resolution.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "deleted-storage-endpoint"
+        },
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/data-plane/BlobStorage/stable/2026-10-06/blob.json",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
+          "license": "MIT"
+        },
+        "comparison_rules": "No exact status code, error body or DNS timing is asserted.",
+        "api_version": "2026-10-06",
+        "conditions": "Open evidence item only. The locked Blob case tests the recreated local endpoint. No reference request is authorized.",
+        "client": null
+      }
+    },
+    {
+      "case": {
+        "id": "azure-name-reuse-interval",
+        "kind": "state-transition",
+        "initial_state": "A Storage account has just been deleted; its parent group still exists and no account has taken the name.",
+        "action": "Determine when Storage account name availability allows a same-name create after deletion.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "azure-name-release-timing"
+        },
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
+          "license": "MIT"
+        },
+        "comparison_rules": "Do not assert a time interval, immediate Azure reuse, or a transient name-availability response.",
+        "api_version": "2026-09-01",
+        "conditions": "Open Azure evidence item only; the local fixture tests recreation when the name is available. No reference request is authorized.",
+        "client": null
+      }
+    }
+  ]
+}

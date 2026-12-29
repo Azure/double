@@ -67,6 +67,29 @@ impl Scratch {
         self.git(["add", path]);
     }
 
+    /// Copies the sources of this repository's generated pages that aren't in the task itself, so
+    /// that `cargo xtask pages` can write every page.
+    fn with_page_sources(&self) {
+        for source in [
+            "tests/acceptance/client-endpoints/cases.json",
+            "crates/azure-double/src/cli/cloud/options.json",
+        ] {
+            let text = fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("..")
+                    .join(source),
+            )
+            .expect("the source is readable");
+            self.write(source, &text);
+        }
+        // The crate table needs a workspace and a page with its markers.
+        self.write("Cargo.toml", "[workspace]\nmembers = []\n");
+        self.write(
+            "docs/architecture.md",
+            "# Architecture\n\n<!-- crates:start -->\n<!-- crates:end -->\n",
+        );
+    }
+
     fn xtask(&self, args: &[&str]) -> Output {
         self.command(env!("CARGO_BIN_EXE_xtask"))
             .args(args)
@@ -481,6 +504,53 @@ fn the_full_check_reports_a_listed_script_that_git_does_not_track() {
         "{}",
         text(&staged)
     );
+}
+
+#[test]
+fn a_table_cell_over_the_limit_fails_both_checks() {
+    let scratch = Scratch::new("long-cell");
+    let cell = "a".repeat(81);
+    scratch.stage(
+        "docs/services/notes.md",
+        &format!("| A |\n|---|\n| {cell} |\n"),
+    );
+
+    for args in [&["lint-content"][..], &["lint-content", "--staged"]] {
+        let output = scratch.xtask(args);
+        let out = text(&output);
+        assert!(!output.status.success(), "{out}");
+        assert!(
+            out.contains(
+                "error: docs/services/notes.md:3: The table cell shows 81 characters, over the limit of 80."
+            ),
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn a_long_cell_beside_the_operations_of_the_arm_page_fails_both_checks() {
+    let scratch = Scratch::new("long-cell-arm");
+    let long = "a".repeat(81);
+    scratch.stage(
+        "docs/services/arm/README.md",
+        &format!(
+            "<!-- operations:start -->\n| A |\n|---|\n| {long} |\n<!-- operations:end -->\n\n| A |\n|---|\n| {long} |\n"
+        ),
+    );
+
+    for args in [&["lint-content"][..], &["lint-content", "--staged"]] {
+        let output = scratch.xtask(args);
+        let out = text(&output);
+        assert!(!output.status.success(), "{out}");
+        assert!(
+            out.contains(
+                "error: docs/services/arm/README.md:9: The table cell shows 81 characters, over the limit of 80."
+            ),
+            "{out}"
+        );
+        assert!(!out.contains("README.md:4: "), "{out}");
+    }
 }
 
 #[test]
@@ -1187,5 +1257,622 @@ fn a_package_file_that_does_not_parse_is_reported() {
             "nuget.config",
             "package-lock.json",
         ]
+    );
+}
+
+/// A YAML file with one operation.
+const WIDGETS_YAML: &str = "\
+operations:
+  reads:
+    heading: Route
+    items:
+      - method: GET
+        path: /widgets
+        summary: Lists the widgets.
+        behavior: Returns every widget.
+";
+
+/// The page that holds the table of `WIDGETS_YAML`.
+const WIDGETS_PAGE: &str = "# Widgets\n\n<!-- table:reads:start -->\n<!-- table:reads:end -->\n";
+
+#[test]
+fn a_tables_yaml_file_follows_the_wording_and_link_rules() {
+    let scratch = Scratch::new("operations-page-rules");
+    scratch.with_page_sources();
+    scratch.stage(
+        "docs/services/widgets/operations.yaml",
+        &WIDGETS_YAML.replace(
+            "behavior: Returns every widget.",
+            "behavior: Returns every widget yet, as [the guide](missing.md) says.",
+        ),
+    );
+    scratch.write("docs/services/widgets/operations.md", WIDGETS_PAGE);
+    let written = scratch.xtask(&["pages", "."]);
+    assert_eq!(written.status.code(), Some(0), "{}", text(&written));
+    scratch.git(["add", "docs/services/widgets/operations.md"]);
+
+    let checked = scratch.xtask(&["lint-content"]);
+
+    let output = text(&checked);
+    assert_eq!(checked.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(
+            "error: docs/services/widgets/operations.yaml:8: \"yet\" dates the statement."
+        ),
+        "{output}"
+    );
+    assert!(
+        output.lines().any(|line| line
+            .starts_with("error: docs/services/widgets/operations.yaml:8:")
+            && line.contains("missing.md")),
+        "{output}"
+    );
+}
+
+#[test]
+fn a_table_that_differs_from_its_yaml_file_fails_with_the_command_that_writes_it() {
+    let scratch = Scratch::new("operations-page");
+    scratch.with_page_sources();
+    scratch.stage("docs/services/widgets/operations.yaml", WIDGETS_YAML);
+    scratch.write("docs/services/widgets/operations.md", WIDGETS_PAGE);
+    let written = scratch.xtask(&["pages", "."]);
+    assert_eq!(written.status.code(), Some(0), "{}", text(&written));
+    scratch.git(["add", "docs/services/widgets/operations.md"]);
+    let read = || {
+        fs::read_to_string(scratch.dir.join("docs/services/widgets/operations.md"))
+            .expect("the page is there")
+    };
+
+    let current = scratch.xtask(&["lint-content"]);
+    assert_eq!(current.status.code(), Some(0), "{}", text(&current));
+
+    scratch.write(
+        "docs/services/widgets/operations.md",
+        &read().replace("Lists the widgets.", "Lists every widget."),
+    );
+    let message = "The tables differ from what docs/services/widgets/operations.yaml gives. Make the change in docs/services/widgets/operations.yaml and run `cargo xtask pages`.";
+    let stale = scratch.xtask(&["lint-content"]);
+    let output = text(&stale);
+    assert_eq!(stale.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&format!(
+            "error: docs/services/widgets/operations.md:1: {message}"
+        )),
+        "{output}"
+    );
+    let checked = scratch.xtask(&["pages", "--check", "."]);
+    let output = text(&checked);
+    assert_eq!(checked.status.code(), Some(1), "{output}");
+    assert!(output.contains(message), "{output}");
+    let rewritten = scratch.xtask(&["pages", "."]);
+    assert!(
+        text(&rewritten).contains("Wrote docs/services/widgets/operations.md."),
+        "{}",
+        text(&rewritten)
+    );
+    let current = scratch.xtask(&["pages", "--check", "."]);
+    let output = text(&current);
+    assert_eq!(current.status.code(), Some(0), "{output}");
+    assert!(
+        output.contains("The generated pages are current."),
+        "{output}"
+    );
+
+    scratch.write(
+        "docs/services/widgets/operations.yaml",
+        &WIDGETS_YAML.replace("        summary: Lists the widgets.\n", ""),
+    );
+    let broken = scratch.xtask(&["lint-content"]);
+    let output = text(&broken);
+    assert_eq!(broken.status.code(), Some(1), "{output}");
+    let problem = "docs/services/widgets/operations.yaml:5: the row has no `summary`. Fix it and run `cargo xtask pages`.";
+    assert!(output.contains(&format!("error: {problem}")), "{output}");
+    let written = read();
+    for args in [&["pages", "--check", "."][..], &["pages", "."][..]] {
+        let refused = scratch.xtask(args);
+        let output = text(&refused);
+        assert_eq!(refused.status.code(), Some(1), "{args:?}: {output}");
+        assert!(output.contains(problem), "{args:?}: {output}");
+        assert_eq!(read(), written, "{args:?}");
+    }
+
+    scratch.git(["rm", "-f", "-q", "docs/services/widgets/operations.yaml"]);
+    let orphan = "The page has table markers but docs/services/widgets/operations.yaml doesn't exist. Restore the file or remove the markers.";
+    for args in [
+        &["lint-content"][..],
+        &["pages", "--check", "."][..],
+        &["pages", "."][..],
+    ] {
+        let refused = scratch.xtask(args);
+        let output = text(&refused);
+        assert_eq!(refused.status.code(), Some(1), "{args:?}: {output}");
+        assert!(output.contains(orphan), "{args:?}: {output}");
+    }
+}
+
+#[test]
+fn a_broken_link_in_a_folded_yaml_value_names_the_line_the_value_starts_on() {
+    let scratch = Scratch::new("yaml-folded-link");
+    scratch.stage(
+        "docs/services/widgets/widgets.yaml",
+        "operations:\n  reads:\n    heading: Route\n    items:\n      - method: GET\n        path: /widgets\n        summary: Lists the widgets.\n        behavior: >\n          Returns them.\n\n\n          See [the guide](missing.md).\n",
+    );
+    let output = scratch.xtask(&["lint-content"]);
+    let out = text(&output);
+    assert!(!output.status.success(), "{out}");
+    assert!(
+        out.contains("error: docs/services/widgets/widgets.yaml:9: "),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_broken_link_in_a_yaml_block_scalar_fails() {
+    let scratch = Scratch::new("yaml-link");
+    scratch.stage(
+        "docs/services/widgets/widgets.yaml",
+        "operations:\n  reads:\n    heading: Route\n    items:\n      - method: GET\n        path: /widgets\n        summary: Lists the widgets.\n        behavior: |\n          Returns them.\n\n          See [the guide](missing.md).\n",
+    );
+    let output = scratch.xtask(&["lint-content"]);
+    let out = text(&output);
+    assert!(!output.status.success(), "{out}");
+    assert!(
+        out.contains("The link target missing.md names docs/services/widgets/missing.md"),
+        "{out}"
+    );
+    assert!(
+        out.contains("error: docs/services/widgets/widgets.yaml:11: "),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_long_cell_on_a_generated_azure_devops_page_fails_both_checks() {
+    let scratch = Scratch::new("long-cell-devops");
+    let pages = ["evidence.md", "extensions.md", "git.md"]
+        .map(|name| format!("docs/services/azure-devops/{name}"));
+    let table = format!("| A |\n|---|\n| {} |\n", "a".repeat(81));
+    for page in &pages {
+        scratch.stage(page, &table);
+    }
+
+    for args in [&["lint-content"][..], &["lint-content", "--staged"]] {
+        let output = scratch.xtask(args);
+        let out = text(&output);
+        assert!(!output.status.success(), "{out}");
+        for page in &pages {
+            assert!(
+                out.contains(&format!(
+                    "error: {page}:3: The table cell shows 81 characters, over the limit of 80."
+                )),
+                "{page}: {out}"
+            );
+        }
+    }
+}
+
+/// A Rust literal that names a public cloud host, and what the full check reports for it.
+const PUBLIC_HOST: &str = "const HOST: &str = \"management.azure.com\";\n";
+
+fn cloud_finding(path: &str) -> String {
+    format!("error: {path}:1: This literal names the public cloud host management.azure.com.")
+}
+
+/// The cloud name rule finds each declaration's file as the compiler does. The test-only
+/// declaration's `path` attribute loads `fixtures.rs`, so it says nothing about `shared.rs`, which
+/// the production declaration's `path` attribute compiles.
+#[test]
+fn the_cloud_name_rule_reads_a_file_that_a_production_path_attribute_names() {
+    let scratch = Scratch::new("cloud-path");
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[cfg_attr(not(test), cfg(test))]\n#[path = \"fixtures.rs\"]\nmod shared;\n\
+         #[path = \"shared.rs\"]\nmod product;\n",
+    );
+    scratch.stage("crates/a/src/shared.rs", PUBLIC_HOST);
+    scratch.stage("crates/a/src/fixtures.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&cloud_finding("crates/a/src/shared.rs")),
+        "{output}"
+    );
+    assert!(!output.contains("crates/a/src/fixtures.rs"), "{output}");
+}
+
+/// A `path` that only some builds apply leaves the declaration's file unsettled, so the rule reads
+/// each file the declaration may load, even one that a test-only declaration also names.
+#[test]
+fn the_cloud_name_rule_reads_each_file_an_unsettled_path_may_name() {
+    let scratch = Scratch::new("cloud-unsettled-path");
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[cfg(test)]\nmod shared;\n#[cfg_attr(feature = \"live\", path = \"shared.rs\")]\nmod product;\n",
+    );
+    scratch.stage("crates/a/src/shared.rs", PUBLIC_HOST);
+    scratch.stage("crates/a/src/product.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for file in ["crates/a/src/shared.rs", "crates/a/src/product.rs"] {
+        assert!(output.contains(&cloud_finding(file)), "{file}: {output}");
+    }
+}
+
+/// An inline module's `path` attribute names the folder of the modules declared inside it, so the
+/// production `product` module loads `wrapper/shared.rs`, the file the test-only `wrapper` module
+/// loads too, and the rule reads it.
+#[test]
+fn the_cloud_name_rule_reads_a_file_an_inline_module_path_loads() {
+    let scratch = Scratch::new("cloud-inline-path");
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[cfg(test)]\nmod wrapper {\n    mod shared;\n}\n\
+         #[cfg(not(test))]\n#[path = \"wrapper\"]\nmod product {\n    mod shared;\n}\n",
+    );
+    scratch.stage("crates/a/src/wrapper/shared.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&cloud_finding("crates/a/src/wrapper/shared.rs")),
+        "{output}"
+    );
+}
+
+/// In a module file that isn't a crate root or `mod.rs`, an inline module's `path` attribute is
+/// still relative to the file's own folder, so `outer.rs`'s production `product` module loads
+/// `wrapper/shared.rs`, not `outer/wrapper/shared.rs`, and the rule reads it although a test-only
+/// declaration also names it.
+#[test]
+fn the_cloud_name_rule_reads_a_file_an_inline_module_path_loads_from_a_module_file() {
+    let scratch = Scratch::new("cloud-inline-path-module");
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "mod outer;\n#[cfg(test)]\n#[path = \"wrapper/shared.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage(
+        "crates/a/src/outer.rs",
+        "#[path = \"wrapper\"]\nmod product {\n    mod shared;\n}\n",
+    );
+    scratch.stage("crates/a/src/wrapper/shared.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&cloud_finding("crates/a/src/wrapper/shared.rs")),
+        "{output}"
+    );
+}
+
+/// An inline module's `path` that only some builds apply leaves the folder of the modules inside
+/// it unsettled, so the rule reads each file they may load, even one that a test-only module also
+/// loads.
+#[test]
+fn the_cloud_name_rule_reads_each_file_an_unsettled_inline_module_path_may_load() {
+    let scratch = Scratch::new("cloud-inline-unsettled-path");
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[cfg(test)]\nmod wrapper {\n    mod shared;\n}\n\
+         #[cfg_attr(feature = \"live\", path = \"wrapper\")]\nmod product {\n    mod shared;\n}\n",
+    );
+    scratch.stage("crates/a/src/wrapper/shared.rs", PUBLIC_HOST);
+    scratch.stage("crates/a/src/product/shared.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for file in [
+        "crates/a/src/wrapper/shared.rs",
+        "crates/a/src/product/shared.rs",
+    ] {
+        assert!(output.contains(&cloud_finding(file)), "{file}: {output}");
+    }
+}
+
+/// Cargo builds each binary root in production, whether it finds the root in `src/bin` or the
+/// manifest names it, so the rule reads the root even when a test module loads it too.
+#[test]
+fn the_cloud_name_rule_reads_a_binary_root_that_a_test_module_loads() {
+    let scratch = Scratch::new("cloud-binary-root");
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[cfg(test)]\n#[path = \"bin/tool.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage(
+        "crates/a/src/bin/tool.rs",
+        &format!("{PUBLIC_HOST}fn main() {{}}\n"),
+    );
+    scratch.stage(
+        "crates/b/Cargo.toml",
+        "[package]\nname = \"b\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+         [[bin]]\nname = \"run\"\npath = \"src/tools/run.rs\"\n",
+    );
+    scratch.stage(
+        "crates/b/src/lib.rs",
+        "#[cfg(test)]\n#[path = \"tools/run.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage(
+        "crates/b/src/tools/run.rs",
+        &format!("{PUBLIC_HOST}fn main() {{}}\n"),
+    );
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for file in ["crates/a/src/bin/tool.rs", "crates/b/src/tools/run.rs"] {
+        assert!(output.contains(&cloud_finding(file)), "{file}: {output}");
+    }
+}
+
+/// A binary root declares its modules in its own folder, as a library root does, so a module that
+/// the binary compiles is read even when a test module loads its file too.
+#[test]
+fn the_cloud_name_rule_reads_a_module_that_a_binary_root_declares() {
+    let scratch = Scratch::new("cloud-binary-module");
+    scratch.stage(
+        "crates/a/Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+         [[bin]]\nname = \"run\"\npath = \"src/tools/run.rs\"\n",
+    );
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[cfg(test)]\n#[path = \"tools/helper.rs\"]\nmod helper;\n",
+    );
+    scratch.stage("crates/a/src/tools/run.rs", "mod helper;\n\nfn main() {}\n");
+    scratch.stage("crates/a/src/tools/helper.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&cloud_finding("crates/a/src/tools/helper.rs")),
+        "{output}"
+    );
+}
+
+/// A target that the manifest names replaces the one Cargo would find with the same name: a
+/// `[[bin]]` named `tool` with a `path` replaces `src/bin/tool.rs`, one named for the package
+/// replaces `src/main.rs`, and a `[lib]` `path` replaces `src/lib.rs`. A file that only a test
+/// module loads then is test code, while the root the manifest names is read.
+#[test]
+fn the_cloud_name_rule_skips_an_inferred_root_that_the_manifest_replaces() {
+    let scratch = Scratch::new("cloud-replaced-root");
+    let package = |name: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n")
+    };
+    let binary = format!("{PUBLIC_HOST}fn main() {{}}\n");
+    scratch.stage(
+        "crates/a/Cargo.toml",
+        &format!(
+            "{}[[bin]]\nname = \"tool\"\npath = \"src/real.rs\"\n",
+            package("a")
+        ),
+    );
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[cfg(test)]\n#[path = \"bin/tool.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage("crates/a/src/bin/tool.rs", &binary);
+    scratch.stage("crates/a/src/real.rs", &binary);
+    scratch.stage(
+        "crates/b/Cargo.toml",
+        &format!(
+            "{}[[bin]]\nname = \"b\"\npath = \"src/run.rs\"\n",
+            package("b")
+        ),
+    );
+    scratch.stage(
+        "crates/b/src/lib.rs",
+        "#[cfg(test)]\n#[path = \"main.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage("crates/b/src/main.rs", &binary);
+    scratch.stage("crates/b/src/run.rs", "fn main() {}\n");
+    scratch.stage(
+        "crates/c/Cargo.toml",
+        &format!("{}[lib]\npath = \"src/real_lib.rs\"\n", package("c")),
+    );
+    scratch.stage(
+        "crates/c/src/real_lib.rs",
+        &format!("{PUBLIC_HOST}#[cfg(test)]\n#[path = \"lib.rs\"]\nmod fixture;\n"),
+    );
+    scratch.stage("crates/c/src/lib.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for file in ["crates/a/src/real.rs", "crates/c/src/real_lib.rs"] {
+        assert!(output.contains(&cloud_finding(file)), "{file}: {output}");
+    }
+    for file in [
+        "crates/a/src/bin/tool.rs",
+        "crates/b/src/main.rs",
+        "crates/c/src/lib.rs",
+    ] {
+        assert!(!output.contains(file), "{file}: {output}");
+    }
+}
+
+/// A build script, or another root outside `src`, compiles the modules it declares in production,
+/// so a file under `src` that it loads is read even when a test module loads that file too. The
+/// rule follows the declarations of a module file outside `src` that such a root loads.
+#[test]
+fn the_cloud_name_rule_reads_a_module_that_a_root_outside_src_loads() {
+    let scratch = Scratch::new("cloud-build-script");
+    let package = |name: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+    };
+    let test_module = "#[cfg(test)]\nmod support;\n";
+    scratch.stage("crates/a/Cargo.toml", &package("a"));
+    scratch.stage(
+        "crates/a/build.rs",
+        "#[path = \"src/support.rs\"]\nmod support;\n\nfn main() {}\n",
+    );
+    scratch.stage(
+        "crates/b/Cargo.toml",
+        &format!("{}build = \"tools/gen.rs\"\n", package("b")),
+    );
+    scratch.stage(
+        "crates/b/tools/gen.rs",
+        "#[path = \"../src/support.rs\"]\nmod support;\n\nfn main() {}\n",
+    );
+    scratch.stage("crates/c/Cargo.toml", &package("c"));
+    scratch.stage("crates/c/build.rs", "mod helpers;\n\nfn main() {}\n");
+    scratch.stage(
+        "crates/c/helpers.rs",
+        "#[path = \"src/support.rs\"]\nmod support;\n",
+    );
+    for krate in ["a", "b", "c"] {
+        scratch.stage(&format!("crates/{krate}/src/lib.rs"), test_module);
+        scratch.stage(&format!("crates/{krate}/src/support.rs"), PUBLIC_HOST);
+    }
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for krate in ["a", "b", "c"] {
+        let file = format!("crates/{krate}/src/support.rs");
+        assert!(output.contains(&cloud_finding(&file)), "{file}: {output}");
+    }
+}
+
+/// Production modules can leave `src` and come back. The library loads `helpers.rs` outside
+/// `src`, which loads `src/support.rs`, and the build script loads `src/mid.rs`, which loads
+/// `tools/far.rs`, which loads `src/deep.rs`. A test-only declaration of each file in `src` doesn't
+/// hide a host in it, because production compiles it too.
+#[test]
+fn the_cloud_name_rule_follows_production_modules_across_src() {
+    let scratch = Scratch::new("cloud-across-src");
+    let package = |name: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+    };
+    scratch.stage("crates/a/Cargo.toml", &package("a"));
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "#[path = \"../helpers.rs\"]\nmod helpers;\n",
+    );
+    scratch.stage(
+        "crates/a/helpers.rs",
+        "#[path = \"src/support.rs\"]\nmod support;\n",
+    );
+    scratch.stage(
+        "crates/a/build.rs",
+        "#[cfg(test)]\n#[path = \"src/support.rs\"]\nmod support;\n\nfn main() {}\n",
+    );
+    scratch.stage("crates/a/src/support.rs", PUBLIC_HOST);
+    scratch.stage("crates/b/Cargo.toml", &package("b"));
+    scratch.stage(
+        "crates/b/build.rs",
+        "#[path = \"src/mid.rs\"]\nmod mid;\n\nfn main() {}\n",
+    );
+    scratch.stage(
+        "crates/b/src/mid.rs",
+        "#[path = \"../tools/far.rs\"]\nmod far;\n",
+    );
+    scratch.stage(
+        "crates/b/tools/far.rs",
+        "#[path = \"../src/deep.rs\"]\nmod deep;\n",
+    );
+    scratch.stage("crates/b/src/lib.rs", "#[cfg(test)]\nmod deep;\n");
+    scratch.stage("crates/b/src/deep.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for file in ["crates/a/src/support.rs", "crates/b/src/deep.rs"] {
+        assert!(output.contains(&cloud_finding(file)), "{file}: {output}");
+    }
+}
+
+/// Test-only status carries through files outside `src`. Only a test module loads `src/tests.rs`,
+/// which loads `helpers.rs` outside `src`, which loads `src/fixture.rs`, so production never
+/// compiles the fixture and the rule skips the host in it. It still reports the host in a
+/// production module of the same library.
+#[test]
+fn the_cloud_name_rule_skips_a_test_only_module_chain_that_leaves_src() {
+    let scratch = Scratch::new("cloud-test-chain");
+    scratch.stage(
+        "crates/a/Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    scratch.stage(
+        "crates/a/src/lib.rs",
+        "mod product;\n\n#[cfg(test)]\nmod tests;\n\n#[cfg(test)]\nmod fixture;\n",
+    );
+    scratch.stage("crates/a/src/product.rs", PUBLIC_HOST);
+    scratch.stage(
+        "crates/a/src/tests.rs",
+        "#[path = \"../helpers.rs\"]\nmod helpers;\n",
+    );
+    scratch.stage(
+        "crates/a/helpers.rs",
+        "#[path = \"src/fixture.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage("crates/a/src/fixture.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&cloud_finding("crates/a/src/product.rs")),
+        "{output}"
+    );
+    assert!(
+        !output.contains("crates/a/src/fixture.rs"),
+        "the test-only fixture is reported: {output}"
+    );
+}
+
+/// Production wins. A test-only chain through `helpers.rs` loads `src/fixture.rs`, and the
+/// library also loads it through `shared.rs` outside `src`, so production compiles it and the rule
+/// reports the host in it.
+#[test]
+fn the_cloud_name_rule_reads_a_file_both_a_test_chain_and_production_load() {
+    let scratch = Scratch::new("cloud-both-chains");
+    scratch.stage(
+        "crates/c/Cargo.toml",
+        "[package]\nname = \"c\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    scratch.stage(
+        "crates/c/src/lib.rs",
+        "#[path = \"../shared.rs\"]\nmod shared;\n\n#[cfg(test)]\nmod tests;\n\n#[cfg(test)]\nmod fixture;\n",
+    );
+    scratch.stage(
+        "crates/c/src/tests.rs",
+        "#[path = \"../helpers.rs\"]\nmod helpers;\n",
+    );
+    scratch.stage(
+        "crates/c/helpers.rs",
+        "#[path = \"src/fixture.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage(
+        "crates/c/shared.rs",
+        "#[path = \"src/fixture.rs\"]\nmod fixture;\n",
+    );
+    scratch.stage("crates/c/src/fixture.rs", PUBLIC_HOST);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&cloud_finding("crates/c/src/fixture.rs")),
+        "{output}"
     );
 }

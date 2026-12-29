@@ -1,12 +1,18 @@
 //! A private run directory and helpers that drive `runner` as a separate process.
+use crate::executable_copy::copy_executable;
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
     env,
     ffi::OsString,
     fs::{self, File},
+    ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Output, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -58,12 +64,129 @@ const MINUTE: &str = "FACTORY_RUNNER_MINUTE";
 pub(crate) const PLAN: &str = "{\"plan\": 1}\n";
 pub(crate) const BUILD: &str = "{\"build\": 1}\n";
 
+/// A runner command started without waiting. Dropping it stops the command if it still runs.
+///
+/// When the test is failing and the script holds a hanging answer, dropping it first releases
+/// the stand-in and gives the command `patience` polls to end by itself, because a command that
+/// ends has waited for every stand-in it started. It then gives the stand-ins that outlived the
+/// command `patience` polls to end. If one still runs, the scratch folder stays, so that
+/// stand-in finds its release marker and finishes. The folder also stays when the command had to
+/// be killed, because a stand-in it had just started may have created no file yet.
+pub(crate) struct Runner {
+    child: Option<Child>,
+    script: PathBuf,
+    /// How many polls, 50 milliseconds apart, each wait of a failing test's drop lasts.
+    pub(crate) patience: usize,
+    /// Set when a stand-in outlives the drop or may do so, so the scratch folder isn't removed
+    /// under it.
+    kept: Arc<AtomicBool>,
+}
+
+impl Runner {
+    /// Waits for the command to end and returns what it printed.
+    pub(crate) fn wait_with_output(mut self) -> std::io::Result<Output> {
+        let child = self.child.take().expect("the command is waited for once");
+        child.wait_with_output()
+    }
+
+    /// Whether the script holds an answer that hangs until the release marker appears.
+    fn hangs(&self) -> bool {
+        let script = fs::read(&self.script).unwrap_or_default();
+        let script: Value = serde_json::from_slice(&script).unwrap_or_default();
+        let mut answers = script
+            .as_object()
+            .into_iter()
+            .flat_map(|steps| steps.values())
+            .flat_map(|answers| answers.as_array().into_iter().flatten());
+        answers.any(|answer| answer["hang"] == true)
+    }
+}
+
+/// Whether a stand-in that answers from `script` still runs, by the file each one keeps while
+/// it does.
+pub(crate) fn stand_in_runs(script: &Path) -> bool {
+    let Some(name) = script.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let prefix = format!("{name}.");
+    script
+        .parent()
+        .and_then(|folder| fs::read_dir(folder).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            let entry = entry.file_name();
+            let entry = entry.to_string_lossy();
+            entry.starts_with(&prefix) && entry.ends_with(".running")
+        })
+}
+
+impl Deref for Runner {
+    type Target = Child;
+
+    fn deref(&self) -> &Child {
+        self.child.as_ref().expect("the command is still held")
+    }
+}
+
+impl DerefMut for Runner {
+    fn deref_mut(&mut self) -> &mut Child {
+        self.child.as_mut().expect("the command is still held")
+    }
+}
+
+impl Drop for Runner {
+    fn drop(&mut self) {
+        // A passing test releases its own stand-in, and may have rearmed the markers since.
+        let failing = thread::panicking() && self.hangs();
+        if failing {
+            let _ = fs::write(self.script.with_extension("json.release"), "");
+        }
+        let mut killed = false;
+        if let Some(child) = &mut self.child {
+            // A stand-in that has created no file yet is still this command's child, so only
+            // the command can wait for it.
+            let polls = if failing { self.patience } else { 0 };
+            for _ in 0..polls {
+                if !matches!(child.try_wait(), Ok(None)) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            killed = matches!(child.try_wait(), Ok(None));
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if !failing {
+            return;
+        }
+        // A stand-in outlives a command that was killed. One the command killed at a time
+        // limit left its file behind, and this waits the whole time for it.
+        let mut runs = true;
+        for _ in 0..self.patience {
+            runs = stand_in_runs(&self.script);
+            if !runs {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        // A killed command may have started a stand-in that has created no file yet. Nothing
+        // here can tell that it ended, so its folder stays too.
+        if killed || runs {
+            self.kept.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 /// A run's private directories under the system temporary directory, outside every repository.
 pub(crate) struct Scratch {
     pub(crate) root: PathBuf,
     pub(crate) state: PathBuf,
     pub(crate) work: PathBuf,
-    script: PathBuf,
+    pub(crate) script: PathBuf,
+    /// Set by a failing test's runner when a stand-in may still use the folder.
+    kept: Arc<AtomicBool>,
     /// The time the next commands record, or `None` for the host's time.
     clock: Cell<Option<&'static str>>,
     /// The seconds a minute of a step's time limit lasts, or `None` for 60.
@@ -79,7 +202,9 @@ pub(crate) struct Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
+        if !self.kept.load(Ordering::Relaxed) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
     }
 }
 
@@ -107,6 +232,7 @@ impl Scratch {
             state,
             work,
             script,
+            kept: Arc::default(),
             clock: Cell::new(None),
             minute: Cell::new(None),
             search: RefCell::new(None),
@@ -167,15 +293,16 @@ impl Scratch {
         let this = env::current_exe().unwrap();
         let name = format!("judge{}", env::consts::EXE_SUFFIX);
         let folders = (self.root.join("old"), self.root.join("new"));
-        for dir in [&folders.0, &folders.1] {
+        // The extra bytes go into a file that never runs, because a program that this process has
+        // open for writing can't start on Linux.
+        let newer = self.root.join("newer-judge");
+        fs::copy(&this, &newer).unwrap();
+        let mut file = fs::OpenOptions::new().append(true).open(&newer).unwrap();
+        std::io::Write::write_all(&mut file, b"a newer check").unwrap();
+        for (from, dir) in [(&this, &folders.0), (&newer, &folders.1)] {
             fs::create_dir_all(dir).unwrap();
-            fs::copy(&this, dir.join(&name)).unwrap();
+            copy_executable(from, &dir.join(&name));
         }
-        let mut new = fs::OpenOptions::new()
-            .append(true)
-            .open(folders.1.join(&name))
-            .unwrap();
-        std::io::Write::write_all(&mut new, b"a newer check").unwrap();
         folders
     }
 
@@ -325,23 +452,34 @@ impl Scratch {
     }
 
     /// Starts `run` without waiting, for a test that kills it.
-    pub(crate) fn spawn(&self, run: &str, budget: &str) -> Child {
+    pub(crate) fn spawn(&self, run: &str, budget: &str) -> Runner {
         self.spawn_with(run, &start_args(budget))
     }
 
     /// Resumes `run` without waiting, for a test that kills it.
-    pub(crate) fn spawn_resume(&self, run: &str) -> Child {
+    pub(crate) fn spawn_resume(&self, run: &str) -> Runner {
         self.spawn_with(run, &[])
     }
 
     /// Runs `runner run` with `rest` before the dispatch program without waiting, for a test
     /// that kills it.
-    pub(crate) fn spawn_with(&self, run: &str, rest: &[&str]) -> Child {
-        self.run_command(run, rest)
+    pub(crate) fn spawn_with(&self, run: &str, rest: &[&str]) -> Runner {
+        self.started(self.run_command(run, rest))
+    }
+
+    fn started(&self, mut command: Command) -> Runner {
+        let child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .unwrap()
+            .unwrap();
+        Runner {
+            child: Some(child),
+            script: self.script.clone(),
+            // About twenty seconds.
+            patience: 400,
+            kept: Arc::clone(&self.kept),
+        }
     }
 
     /// Runs another record command and waits for it to finish.
@@ -350,12 +488,8 @@ impl Scratch {
     }
 
     /// Runs another record command without waiting, for a test that overlaps commands.
-    pub(crate) fn spawn_invoke(&self, run: &str, command: &str, rest: &[&str]) -> Child {
-        self.command(run, command, rest)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap()
+    pub(crate) fn spawn_invoke(&self, run: &str, command: &str, rest: &[&str]) -> Runner {
+        self.started(self.command(run, command, rest))
     }
 
     /// Runs another record command, checks that it succeeded, and returns its standard output.

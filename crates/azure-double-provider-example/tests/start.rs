@@ -1,15 +1,15 @@
 //! Runs `start` in an executable that adds the example provider, and checks that each listener
 //! serves the routes declared on its host, and that a provider receives the origin of every host.
 
+#[expect(dead_code, reason = "these tests use only part of the process helper")]
+#[path = "../../azure-double/tests/support/child.rs"]
+mod child;
 #[path = "../../azure-double/tests/support/unseeded.rs"]
 mod unseeded;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+use std::process::{Command, Stdio};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -18,11 +18,10 @@ use serde_json::Value;
 #[path = "support/http_endpoint.rs"]
 mod http_endpoint;
 
+use child::{Child, HANG_LIMIT};
 use http_endpoint::port_of;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
-/// Bounds every wait, so a hung server fails the test instead of stalling the run.
-const HANG_LIMIT: Duration = Duration::from_secs(10);
 /// A service instant no host running these tests is set to, and its seconds since 1970.
 const ISSUED_AT: &str = "2030-01-02T03:04:05Z";
 const ISSUED: u64 = 1_893_553_445;
@@ -431,40 +430,18 @@ fn a_resource_manager_route_answers_its_path_in_any_case() {
 /// A server started by a test, with the JSON object from its first line. Dropping it kills and
 /// reaps the process.
 struct Server {
-    child: Child,
+    _child: Child,
     ready: Value,
 }
 
 impl Server {
     fn start(args: &[&str]) -> Self {
-        let mut child = unseeded::command(BIN)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("azure-double-example starts");
-        let stdout = child.stdout.take().expect("standard output is piped");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let mut line = String::new();
-            let read = BufReader::new(stdout).read_line(&mut line).map(|_| line);
-            let _ = sender.send(read);
-        });
-        let line = match receiver.recv_timeout(HANG_LIMIT) {
-            Ok(Ok(line)) if !line.is_empty() => line,
-            other => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let mut stderr = String::new();
-                if let Some(mut pipe) = child.stderr.take() {
-                    let _ = pipe.read_to_string(&mut stderr);
-                }
-                panic!("the server printed no first line ({other:?}); standard error: {stderr}");
-            }
-        };
-        let ready = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
-        Self { child, ready }
+        let mut child = Child::spawn(unseeded::command(BIN).args(args));
+        let ready = child.ready();
+        Self {
+            _child: child,
+            ready,
+        }
     }
 
     /// Stops the service clock and sets it to `instant` with `azure-double time`.
@@ -488,13 +465,6 @@ impl Server {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 

@@ -1,0 +1,193 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "cli-scoped-storage-account-documents",
+        "kind": "positive",
+        "initial_state": "One fictional subscription with no storage accounts. During ARM fixture setup, create two resource groups, listing-east and listing-west, using the released CLI. Sign in during fixture setup using the local Entra service-principal flow and select the run's subscription.",
+        "action": "Exercise account-listing through unmodified Azure CLI 2.94.1 on Storage ARM API 2026-09-01. In the two resource groups, use the released CLI to create StorageV2 Standard_LRS accounts with different names, locations and tags: listingeastone (eastus, marker=one) and listingeasttwo (eastus2, marker=two) in listing-east, and listingwestone (westus, marker=three) in listing-west. Use az storage account list --resource-group <group> for each group, including one repeat with LISTING-EAST, then az storage account list for the subscription. Compare membership to the fixture inputs and documents to account GET via az storage account show. Capture only allowlisted wire fields and key-presence booleans for StorageAccounts_List and StorageAccounts_ListByResourceGroup. Use run-owned instances, ports, containers and directories, fictional identities and generated credentials. Block acceptance network egress. Keep route/state regressions in the existing integration suite and register released-client acceptance in the Rust task and CI without dropping existing packaged-client coverage. Establish locked red results against the base and run the same cases green on the build. Document the operations, exact sources, client pin, unsupported behavior, locked expectations and scenario counts; leave Azure validation open.",
+        "expected_result": "The group command returns exactly that group's accounts, including with the case-varied group name. The subscription command returns exactly the fixture subscription's accounts across both groups (three unique accounts). Both list routes respond with HTTP 200 and a value array, complete on the first page for this fixture. The supported current identity (id, name, type), location, kind, SKU (name and tier), tags and properties (provisioningState, primaryLocation and primaryEndpoints) agree with account GET and the explicit create inputs where applicable. Neither listing exposes account keys on the wire or in the CLI output.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Check status, count and membership by fixture-derived ARM ID, normalizing ARM ID casing. Ignore array order and JSON object key order. Compare endpoints against account GET and run-local advertised origins, not Azure hostnames or fixed ports. Do not compare generated request IDs or timestamps; retain only approved projections and key-presence booleans. Check absence of nonempty nextLink for this bounded fixture only.",
+        "api_version": "2026-09-01",
+        "conditions": "Use mcr.microsoft.com/azure-cli:2.94.1@sha256:fc2ba105c07d67414ed306c4c13acddddcd3af2b73d1fd7af42fe48681e6278e. Use explicit local cloud endpoints, skip endpoint discovery, set AZURE_CORE_INSTANCE_DISCOVERY=false and use REQUESTS_CA_BUNDLE with the run's root. Keep TLS verification enabled, block egress, set clock compatible with local credential validity and enable no faults. ARM group and Entra setup are fixture operations outside the Storage interaction under test.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-empty-storage-account-collections",
+        "kind": "state-transition",
+        "initial_state": "An isolated fictional subscription has two existing groups, emptygroup with no accounts and populatedgroup with exactly one StorageV2 Standard_LRS account, listinglast. The local CLI session is signed in.",
+        "action": "List the existing empty group with az storage account list --resource-group emptygroup. Check subscription listing before deleting listinglast with az storage account delete --name listinglast --resource-group populatedgroup --yes. After all accounts are deleted, repeat subscription listing. In fixture cleanup, perform resource-group teardown through existing ARM, allowing the client to follow the local deletion Location if returned; verify both groups are absent.",
+        "expected_result": "The existing empty group returns HTTP 200 with value: [] on the wire and the CLI emits []. Subscription listing returns the one original account before DELETE and the same empty collection shape afterward. Resource-group teardown succeeds. No missing-group Storage list is requested or asserted.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Compare empty arrays exactly and the original singleton by fixture-derived ID. Do not match generated correlations, dates or deletion poll IDs literally; follow only a run-local Location during cleanup. Do not assert an empty group after its deletion.",
+        "api_version": "2026-09-01",
+        "conditions": "Run offline with the pinned CLI image, a run-local HTTPS origin, a run-local root bundle and TLS verification enabled. No injected faults or concurrent writes. Resource-group cleanup is fixture orchestration outside the Storage interaction under test.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-list-after-storage-account-delete-and-recreate",
+        "kind": "state-transition",
+        "initial_state": "A signed-in local CLI fixture with two groups. The target group has StorageV2 Standard_LRS accounts listingtarget (marker=before) and listingsibling (marker=sibling); the other group has listingcontrol (marker=control).",
+        "action": "Record both listings and account show for all three accounts, and call listKeys via az storage account keys list for each account. Exercise read/delete through az storage account show and az storage account delete --yes on listingtarget. Read it again after DELETE and repeat both listings. Check name-availability with az storage account check-name. Recreate only once the name is available, with marker=after and the same name, group and location. Repeat show, listKeys and both listings. Retain the existing Blob and Queue account-lifetime isolation suites as separate packaged regressions, with their existing clients and inputs.",
+        "expected_result": "Deleting an account removes it from both listings and leaves unrelated accounts unchanged, including their projected documents and separately read keys. The target GET after DELETE fails as not found. Recreating its name adds exactly one fresh account document, matching the new GET and marker=after at the original ARM ID; no stale duplicate or old document reappears. In the local fixture, the recreated account has fresh keys.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Compare unordered membership by ID and check counts before deletion, after deletion and after recreation. Compare supported fields with GET and unaffected documents with their baselines, normalizing run-specific origins and IDs. Compare generated key values for equality or disjointness in memory only, by key name where applicable; never emit credentials. Ignore dates, correlation IDs and key ordering.",
+        "api_version": "2026-09-01",
+        "conditions": "Use the pinned CLI image and run-local verified HTTPS with no egress or faults. Local account-state and lifecycle regression only; do not prescribe Azure name reuse timing, immediate behavior of the deleted account's data-plane hostname, or a per-principal error.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-list-after-repeat-storage-account-put",
+        "kind": "state-transition",
+        "initial_state": "One existing group in a fictional subscription, no accounts, and a StorageManagementClient using the fixture's locally issued ARM credential. The companion lifecycle harness can seed and read existing data without retaining any credential material.",
+        "action": "Check name availability for listingrepeat, then begin_create with StorageV2 Standard_LRS in westus and marker=before. After completion, call get_properties, list_keys and both listings (list_by_resource_group and list); check that the name is now unavailable. Have the companion data-plane harness seed a known Blob payload and Queue message. Send a repeated account PUT via begin_create at the same region, changing only the tag to marker=after. Read GET, keys and both listings again and use the companion harness to re-read the existing data. Delete the account and repeat both lists as the SDK cleanup check.",
+        "expected_result": "The repeated account PUT updates the fields seen in both listings: they each have one document at the same ID with marker=after and the same supported projection as the current GET. The account's keys remain unchanged in the local regression. The separate local data check reads the original payload and message after the PUT. DELETE removes the account from both lists.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Compare exact before/after tag maps, single occurrence of the fixture-derived account ID, supported document fields against account GET and endpoint origins against the fixture. Compare generated keys by name and value in memory, payloads exactly, and ignore generated message IDs, timestamps and correlation IDs. After deletion compare arrays exactly to [].",
+        "api_version": "2026-09-01",
+        "conditions": "Use the packaged SDK via verified run-local HTTPS, with no outbound traffic or injected faults. Data and key retention are existing local regression expectations; the published PUT contract does not independently establish their exact Azure behavior. No PATCH, region change or assertion on Azure polling time.",
+        "client": {
+          "name": "azure-mgmt-storage",
+          "version": "25.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-rest-storage-account-list-wire",
+        "kind": "positive",
+        "initial_state": "The signed-in local CLI fixture has one account in each of two groups, with distinct tags and locations. Save the approved projections of both account GET responses as fixture baselines.",
+        "action": "Use authenticated az rest --method get against the local ARM origin for StorageAccounts_List and StorageAccounts_ListByResourceGroup, with explicit api-version=2026-09-01. Use the first group's name for the scoped URL and let the CLI add its normal bearer header; do not set a manual header. Inspect the value collection and compare identity, location, kind, SKU, tags and properties with account GET.",
+        "expected_result": "Both GETs return HTTP 200 and value arrays: both accounts at subscription scope and only the first account at group scope. The wire documents match the supported GET projection. Neither listing exposes account keys.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Check counts and fixture-derived IDs independent of order. Compare the approved GET projection and lack of key material, including nested keys. Do not compare generated correlation IDs or dates.",
+        "api_version": "2026-09-01",
+        "conditions": "Explicit run-local HTTPS URL matching the registered ARM origin; verify TLS with the fixture root bundle. Egress blocked. Keep only safe facts from the response.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-core-raw-storage-account-list-wire",
+        "kind": "positive",
+        "initial_state": "A run-local CLI core context signed in to the fictional cloud. One existing group is empty; a second group has one known account.",
+        "action": "Invoke azure.cli.core.util.send_raw_request directly with GET and explicit run-local HTTPS URLs at api-version=2026-09-01 for the subscription list and the empty group's list. Leave automatic authorization enabled, without manually specifying the header.",
+        "expected_result": "The core raw sender's bearer requests receive HTTP 200 with the fixture's one account in the subscription value array and value: [] in the group response.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Match the subscription element by fixture-derived ID, check the exact counts and empty group array, and discard generated correlation IDs and dates. Do not retain headers with credentials.",
+        "api_version": "2026-09-01",
+        "conditions": "Use the core wheel in the pinned CLI image with the configured local HTTPS ARM origin, egress blocked and TLS verification enabled.",
+        "client": {
+          "name": "azure-cli-core",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-core-managed-storage-account-list-lifecycle",
+        "kind": "state-transition",
+        "initial_state": "One existing empty resource group in a signed-in fictional subscription, with the CLI core management client factory configured for run-local ARM.",
+        "action": "Use azure-cli-core get_mgmt_service_client with StorageManagementClient and the fixture subscription. Check availability of listingcore, create it as StorageV2 Standard_LRS in westus, call get_properties and list_keys, and consume list and list_by_resource_group. Delete it and consume both lists again. Observe only the bearer-presence boolean, method, path, API version and allowlisted response facts.",
+        "expected_result": "The name starts available, create completes, GET returns the created account and separate list_keys returns the named keys. The group and subscription lists each have exactly one document matching the GET before deletion and zero entries afterward.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Check fixture-derived ID, counts and approved fields against GET. Check list_keys name membership and nonempty values without keeping the values. Ignore generated dates, request IDs and array order.",
+        "api_version": "2026-09-01",
+        "conditions": "Use the core wheel in the pinned CLI image and its normal ARM credential adaptor, verify HTTPS with the run's root and allow no external network or faults.",
+        "client": {
+          "name": "azure-cli-core",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "azure-core-pipeline-storage-account-list-lifecycle",
+        "kind": "state-transition",
+        "initial_state": "One existing empty resource group in a fictional subscription. The local profile provides a credential and ARM audience over verified HTTPS.",
+        "action": "Use an azure-core Pipeline with RequestsTransport and BearerTokenCredentialPolicy using the fixture credential and ARM scope. Send HttpRequest objects using the published Storage ARM methods and paths at 2026-09-01: POST checkNameAvailability for listingpipeline with type Microsoft.Storage/storageAccounts; PUT that account with kind StorageV2, SKU Standard_LRS and location westus; GET the account; POST its listKeys; GET the two list URLs; DELETE the account; then GET the two lists again. Wait for successful PUT completion before checking the document.",
+        "expected_result": "The new name is available, the successful PUT makes the account readable, and ListKeys returns the separately named keys. Both lists return HTTP 200 with one item in value matching the account GET projection. After DELETE, both return HTTP 200 with value: [].",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/storage/resource-manager/Microsoft.Storage/Storage/stable/2026-09-01/openapi.json",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Check response status for the lists and exact array counts. Compare stable supported fields and fixture-derived account ID to GET. Compare key names and nonempty presence only; do not retain key values. Ignore response field order, generated dates and request IDs.",
+        "api_version": "2026-09-01",
+        "conditions": "Use the released azure-core wheel in the pinned CLI image and the normal preemptive bearer policy. Route only to the verified run-local ARM origin; enable no faults, disable no security checks and allow no egress.",
+        "client": {
+          "name": "azure-core",
+          "version": "1.39.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-unauthenticated-storage-listing-gate",
+        "kind": "negative",
+        "initial_state": "A running local ARM gateway with a valid fictional subscription and an existing group; the fixture already verified client setup through its normal separate sign-in.",
+        "action": "Send an unauthenticated request to each listing route with az rest --skip-authorization-header --method get and TLS verification enabled: https://<arm>/subscriptions/<subscription>/providers/Microsoft.Storage/storageAccounts?api-version=2026-09-01 and https://<arm>/subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.Storage/storageAccounts?api-version=2026-09-01. Supply no manual Authorization header. Observe the actual request reaching the service and its response for each invocation.",
+        "expected_result": "For each unauthenticated request, the existing ARM gate rejects it: HTTP 401, error.code AuthenticationFailed and a reason that the Authorization header is missing. Both CLI commands report failure. Match the service rejection rather than a CLI login, certificate or network error.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/util.py#L1044-L1098",
+          "license": "MIT",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a"
+        },
+        "comparison_rules": "Check that each distinct request has no Authorization header, arrives over HTTPS and returns exact status and machine code. Check the missing-header reason semantically and CLI exit status as nonzero. Do not match challenge text, generated dates or correlation IDs, or assert a Storage-specific Azure error.",
+        "api_version": "2026-09-01",
+        "conditions": "Use the pinned CLI image with the run-local root and no egress. This case exercises shared ARM admission before Storage dispatch; it sends none of the recorded bearer credential forms. The positive cases cover normal Storage dispatch with those forms. The exact Azure list-specific status, challenge and error text are not reference-validated.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    }
+  ]
+}

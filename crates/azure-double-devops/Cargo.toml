@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-devops"
 version = "0.1.0"
-description = "The experimental Azure DevOps project, Git and extension provider"
+description = "The Azure DevOps provider."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -29,6 +29,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 time = { workspace = true, features = ["formatting", "parsing"] }
 zip = { workspace = true }
+
+[dev-dependencies]
+yaml-rust2 = { workspace = true }
 
 [lints]
 workspace = true

@@ -4,20 +4,23 @@
 //! `azure-double` adds its providers, and uses it over HTTP and through the generated commands, as
 //! a person or an agent does.
 
+#[expect(dead_code, reason = "these tests use only part of the process helper")]
+#[path = "../../azure-double/tests/support/child.rs"]
+mod child;
 #[path = "../../azure-double/tests/support/unseeded.rs"]
 mod unseeded;
 
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
 use std::path::Path;
-use std::process::{Child, Command, Output, Stdio};
-use std::sync::mpsc;
+use std::process::{Command, Output, Stdio};
 use std::thread;
 use std::time::Duration;
 
+use child::{Child, HANG_LIMIT};
 use serde_json::{Value, json};
 use socket2::{Domain, Protocol, Socket, Type};
 
@@ -26,8 +29,6 @@ mod markdown_tables;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
 const FAULT_BIN: &str = env!("CARGO_BIN_EXE_azure-double-example-with-faults");
-/// Bounds every wait, so a hung server fails the test instead of stalling the run.
-const HANG_LIMIT: Duration = Duration::from_secs(10);
 /// The path under which the portal listener serves the management API.
 const PREFIX: &str = "/api/management";
 /// The listeners `start` runs, by their names in its readiness report.
@@ -550,30 +551,6 @@ fn actionable_errors() {
     }
     assert!(failures.is_empty());
 
-    // Input only an HTTP client can send: a value of the wrong kind and an undeclared field.
-    for (body, next_step) in [
-        (r#"{"value":5}"#, "string"),
-        (r#"{"value":"x","colour":"red"}"#, "colour"),
-        ("[1]", "JSON object"),
-    ] {
-        let answer = server.call(
-            "PUT",
-            "/api/management/example/items/alpha",
-            Some("\"2\""),
-            Some(body),
-        );
-        assert_eq!(answer.status, 400, "{body}: {}", answer.text());
-        assert_eq!(answer.json()["error"]["code"], "InvalidInput", "{body}");
-        let message = answer.json()["error"]["message"]
-            .as_str()
-            .map(str::to_owned);
-        assert!(
-            message.is_some_and(|message| message.contains(next_step)),
-            "{body}: {}",
-            answer.text()
-        );
-    }
-
     // A `GET` reads its fields from the query string, so a parameter it doesn't declare is refused.
     let with_faults = Server::start_with(FAULT_BIN);
     for (server, path) in [
@@ -602,6 +579,92 @@ fn actionable_errors() {
     assert_eq!(
         item.json(),
         json!({ "name": "alpha", "value": "green", "tags": ["green"], "etag": "\"2\"" })
+    );
+}
+
+/// A body or a method that an operation doesn't take, which only an HTTP client can send, is refused
+/// with what the path takes, and changes nothing.
+#[test]
+fn a_body_or_method_the_path_does_not_take_is_refused() {
+    let server = Server::start();
+    let answer = server.call(
+        "PUT",
+        "/api/management/example/items/alpha",
+        None,
+        Some(r#"{"value":"blue"}"#),
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+
+    // A value of the wrong kind, an undeclared field, a field the path already gives, and a body
+    // that isn't a JSON object.
+    for (body, next_step) in [
+        (r#"{"value":5}"#, "must be a string, not a number"),
+        (r#"{"value":null}"#, "must be a string, not null"),
+        (r#"{"value":true}"#, "must be a string, not a Boolean"),
+        (r#"{"value":"x","colour":"red"}"#, "colour"),
+        (
+            r#"{"name":"beta","value":"x"}"#,
+            "comes from the path, /api/management/example/items/{name}, so leave it out of the body",
+        ),
+        ("[1]", "JSON object"),
+        (
+            r#"{"value":"#,
+            "Send a JSON object, such as {\"value\":\"text\"}.",
+        ),
+    ] {
+        let answer = server.call(
+            "PUT",
+            "/api/management/example/items/alpha",
+            Some("\"1\""),
+            Some(body),
+        );
+        assert_eq!(answer.status, 400, "{body}: {}", answer.text());
+        assert_eq!(answer.json()["error"]["code"], "InvalidInput", "{body}");
+        let message = answer.json()["error"]["message"]
+            .as_str()
+            .map(str::to_owned);
+        assert!(
+            message.is_some_and(|message| message.contains(next_step)),
+            "{body}: {}",
+            answer.text()
+        );
+    }
+
+    // An operation without body fields says so.
+    let answer = server.call(
+        "DELETE",
+        "/api/management/example/items/alpha",
+        Some("\"1\""),
+        Some(r#"{"value":"x"}"#),
+    );
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    let error = answer.json();
+    assert_eq!(error["error"]["code"], "InvalidInput");
+    let message = error["error"]["message"].as_str().expect("a message");
+    assert!(message.contains("Its body fields are: none."), "{message}");
+
+    // A path that exists answers a method it doesn't have with the methods it does.
+    let answer = server.call("PATCH", "/api/management/example/items/alpha", None, None);
+    assert_eq!(answer.status, 405, "{}", answer.text());
+    let error = answer.json();
+    assert_eq!(error["error"]["code"], "MethodNotAllowed");
+    let message = error["error"]["message"].as_str().expect("a message");
+    let allow = answer
+        .header("allow")
+        .expect("an Allow header")
+        .to_ascii_uppercase();
+    let mut methods = allow.split(", ").collect::<Vec<_>>();
+    methods.sort_unstable();
+    assert_eq!(methods, ["DELETE", "GET", "PUT"]);
+    assert!(
+        message.starts_with(&format!("This path answers {allow} only.")),
+        "{message}"
+    );
+
+    let item = server.call("GET", "/api/management/example/items/alpha", None, None);
+    assert_eq!(
+        item.json(),
+        json!({ "name": "alpha", "value": "blue", "tags": ["blue"], "etag": "\"1\"" })
     );
 }
 
@@ -1609,33 +1672,8 @@ impl Server {
             args.extend([option, "0"]);
         }
         args.extend(["--output", "json"]);
-        let mut child = unseeded::command(bin)
-            .args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("azure-double-example starts");
-        let stdout = child.stdout.take().expect("standard output is piped");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let mut line = String::new();
-            let read = BufReader::new(stdout).read_line(&mut line).map(|_| line);
-            let _ = sender.send(read);
-        });
-        let line = match receiver.recv_timeout(HANG_LIMIT) {
-            Ok(Ok(line)) if !line.is_empty() => line,
-            other => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let mut stderr = String::new();
-                if let Some(mut pipe) = child.stderr.take() {
-                    let _ = pipe.read_to_string(&mut stderr);
-                }
-                panic!("the server printed no first line ({other:?}); standard error: {stderr}");
-            }
-        };
-        let ready = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
+        let mut child = Child::spawn(unseeded::command(bin).args(&args));
+        let ready = child.ready();
         Self { child, ready, bin }
     }
 
@@ -1665,13 +1703,6 @@ impl Server {
             .as_str()
             .expect("a portal endpoint");
         run_with(self.bin, &[args, &["--portal", portal]].concat())
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 

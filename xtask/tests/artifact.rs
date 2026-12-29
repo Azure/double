@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::io::{self, Write as _};
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 
@@ -887,18 +888,27 @@ fn layers(image: &str, scratch: &Scratch) -> Vec<String> {
 }
 
 /// Loads the image file that `cargo xtask image` saved, and asserts that it has one layer, the
-/// executable, and no base image under it. Removes the loaded image afterwards.
+/// executable, and no base image under it. Removes the loaded image afterwards, whether or not
+/// the check of its layers fails: `cargo xtask image` refuses to build while Podman has the tag.
+/// It first fails on purpose after a load, and checks that the failure left no image.
 fn assert_built_on_nothing(scratch: &Scratch, file: &Path, tag: &str) {
-    succeeded(
-        &run(
-            "podman",
-            &["load", "--quiet", "--input", utf8(file)],
-            &scratch.0,
-        ),
-        "podman load",
-    );
+    // The failure this test triggers. Any other panic is passed on.
+    struct Injected;
+    let failure = panic::catch_unwind(AssertUnwindSafe(|| {
+        let _loaded = Loaded::load(scratch, file, tag);
+        let exists = run("podman", &["image", "exists", tag], &scratch.0);
+        assert!(exists.status.success(), "the load left no {tag}");
+        panic::resume_unwind(Box::new(Injected));
+    }))
+    .expect_err("the closure always fails");
+    if !failure.is::<Injected>() {
+        panic::resume_unwind(failure);
+    }
+    assert_no_image(tag, scratch, "a check that failed after the load");
+
+    let loaded = Loaded::load(scratch, file, tag);
     let built = layers(tag, scratch);
-    let _ = run("podman", &["rmi", "--no-prune", tag], &scratch.0);
+    drop(loaded);
     assert_eq!(
         built.len(),
         1,
@@ -917,6 +927,33 @@ fn assert_no_image(tag: &str, scratch: &Scratch, what: &str) {
         "{what} left {tag}, or Podman couldn't tell: {}",
         text(&exists.stderr)
     );
+}
+
+/// Removes the image named in it, which the test loaded, without its parent layers, when dropped.
+struct Loaded<'a>(&'a str);
+
+impl<'a> Loaded<'a> {
+    /// Loads the image named `tag` from `file`. The guard exists only once the load succeeded, so
+    /// it never removes an image the test didn't load.
+    fn load(scratch: &Scratch, file: &Path, tag: &'a str) -> Self {
+        succeeded(
+            &run(
+                "podman",
+                &["load", "--quiet", "--input", utf8(file)],
+                &scratch.0,
+            ),
+            "podman load",
+        );
+        Self(tag)
+    }
+}
+
+impl Drop for Loaded<'_> {
+    fn drop(&mut self) {
+        let _ = Command::new("podman")
+            .args(["rmi", "--no-prune", "--", self.0])
+            .output();
+    }
 }
 
 /// Removes the image named in it, which the test built, when the test ends.

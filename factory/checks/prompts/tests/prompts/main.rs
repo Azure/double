@@ -30,6 +30,7 @@ mod engine;
 mod executable;
 mod external;
 mod forms;
+mod guides;
 #[path = "../../../../runner/tests/shared/harness.rs"]
 mod harness;
 mod image;
@@ -44,6 +45,7 @@ mod questions;
 mod register;
 mod replay;
 mod rerun;
+mod review;
 mod stand_in;
 mod support;
 mod usecase;
@@ -166,6 +168,10 @@ const TESTS: &[harness::Test] = &[
     (
         "draft_build_check_skips_the_package_build",
         image::draft_build_check_skips_the_package_build,
+    ),
+    (
+        "draft_build_check_refuses_a_package_result_outside_the_schema",
+        image::draft_build_check_refuses_a_package_result_outside_the_schema,
     ),
     (
         "coverage_refuses_settings_that_keep_crates_io",
@@ -1240,6 +1246,42 @@ const TESTS: &[harness::Test] = &[
         docs::coverage_matrix_needs_its_inputs,
     ),
     (
+        "page_names_settings_guides_give_its_clients",
+        guides::page_names_settings_guides_give_its_clients,
+    ),
+    (
+        "a_run_pinned_to_38_keeps_its_docs_verdict",
+        guides::a_run_pinned_to_38_keeps_its_docs_verdict,
+    ),
+    (
+        "an_escaped_fragment_links_its_section",
+        guides::an_escaped_fragment_links_its_section,
+    ),
+    (
+        "leave_unset_spares_only_its_variable",
+        guides::leave_unset_spares_only_its_variable,
+    ),
+    (
+        "leave_unset_ignores_link_destinations",
+        guides::leave_unset_ignores_link_destinations,
+    ),
+    (
+        "settings_are_variables_guides_have_readers_set",
+        guides::settings_are_variables_guides_have_readers_set,
+    ),
+    (
+        "guides_say_built_routes_are_served",
+        guides::guides_say_built_routes_are_served,
+    ),
+    (
+        "guide_lines_about_other_things_pass",
+        guides::guide_lines_about_other_things_pass,
+    ),
+    (
+        "guide_edits_stay_in_service_sections",
+        guides::guide_edits_stay_in_service_sections,
+    ),
+    (
         "production_run_completes_without_a_reference",
         walk::production_run_completes_without_a_reference,
     ),
@@ -1250,6 +1292,14 @@ const TESTS: &[harness::Test] = &[
     (
         "in_flight_run_takes_newer_files_but_keeps_its_contract",
         walk::in_flight_run_takes_newer_files_but_keeps_its_contract,
+    ),
+    (
+        "resumed_run_builds_on_a_verified_factory_update",
+        walk::resumed_run_builds_on_a_verified_factory_update,
+    ),
+    (
+        "target_base_update_takes_only_commit_ids",
+        walk::target_base_update_takes_only_commit_ids,
     ),
     (
         "pinned_publication_skips_the_inventory",
@@ -1450,6 +1500,48 @@ const TESTS: &[harness::Test] = &[
     (
         "call_step_takes_the_returned_result",
         official::call_step_takes_the_returned_result,
+    ),
+    (
+        "pr_review_workflow_is_valid",
+        review::pr_review_workflow_is_valid,
+    ),
+    ("review_fixture_passes", review::review_fixture_passes),
+    (
+        "review_of_another_revision_fails",
+        review::review_of_another_revision_fails,
+    ),
+    (
+        "report_that_disagrees_with_its_fields_fails",
+        review::report_that_disagrees_with_its_fields_fails,
+    ),
+    (
+        "re_review_names_the_earlier_head",
+        review::re_review_names_the_earlier_head,
+    ),
+    (
+        "runner_runs_the_review_with_its_prompt",
+        review::runner_runs_the_review_with_its_prompt,
+    ),
+    (
+        "prompt_reads_the_rules_from_the_trusted_checkout",
+        review::prompt_reads_the_rules_from_the_trusted_checkout,
+    ),
+    (
+        "prompt_fetches_both_heads_from_the_documented_bundle",
+        review::prompt_fetches_both_heads_from_the_documented_bundle,
+    ),
+    ("malformed_input_fails", review::malformed_input_fails),
+    (
+        "re_review_ranges_exclude_commits_only_the_earlier_base_holds",
+        review::re_review_ranges_exclude_commits_only_the_earlier_base_holds,
+    ),
+    (
+        "re_review_fix_tree_holds_a_merge_fix_and_not_the_target_change",
+        review::re_review_fix_tree_holds_a_merge_fix_and_not_the_target_change,
+    ),
+    (
+        "runner_blocks_a_malformed_input_before_the_agent",
+        review::runner_blocks_a_malformed_input_before_the_agent,
     ),
     ("package_fixtures_pass", official::package_fixtures_pass),
     (

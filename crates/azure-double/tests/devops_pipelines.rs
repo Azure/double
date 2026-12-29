@@ -4,11 +4,19 @@
 use serde_json::{Value, json};
 
 use crate::devops_agents::{Organization, PAT};
+use crate::support::instance::Instance;
+
+const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 
 /// Creates the project `Merge` through the Projects REST API and returns its ID.
 pub(crate) fn project(organization: &Organization) -> String {
+    named_project(organization, "Merge")
+}
+
+/// Creates the project `name` through the Projects REST API and returns its ID.
+pub(crate) fn named_project(organization: &Organization, name: &str) -> String {
     let body = json!({
-        "name": "Merge",
+        "name": name,
         "capabilities": {
             "versioncontrol": {"sourceControlType": "Git"},
             "processTemplate": {"templateTypeId": "6b724908-ef14-45cf-84f8-768b5384da45"},
@@ -32,8 +40,12 @@ pub(crate) fn project(organization: &Organization) -> String {
         &Value::Null,
     );
     let projects = organization.json("GET", "_apis/projects?api-version=7.1", PAT, &Value::Null);
-    projects["value"][0]["id"]
-        .as_str()
+    projects["value"]
+        .as_array()
+        .expect("a list of projects")
+        .iter()
+        .find(|project| project["name"] == name)
+        .and_then(|project| project["id"].as_str())
         .expect("a project ID")
         .to_owned()
 }
@@ -90,6 +102,23 @@ fn a_registered_pipeline_is_readable_and_its_name_unique() {
         &organization,
         &create_args("missing"),
         "No project with ID missing",
+    );
+}
+
+/// Only the Azure DevOps listener creates projects, so the refusal says to start it rather than to
+/// create the project.
+#[test]
+fn a_pipeline_without_the_devops_listener_says_how_to_start_it() {
+    let instance = Instance::start(BIN, &[]);
+    let output = instance.run(&create_args("missing"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert!(
+        stderr.contains(
+            "InvalidInput: Start Azure Double with --devops-port before creating a pipeline."
+        ),
+        "{stderr}"
     );
 }
 

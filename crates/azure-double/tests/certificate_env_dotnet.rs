@@ -3,9 +3,9 @@
 //! validation on; that .NET still trusts the system's roots with those settings; and that no
 //! trust store changes.
 //!
-//! The test needs `sh` and the .NET 10 SDK's `dotnet` on `PATH`, builds only with the `engine`
-//! feature, and fails when either command is missing. The client restores no packages, so it
-//! runs without a network. Run it with
+//! The test needs `sh`, and `dotnet` from the .NET 10 SDK or later, on `PATH`, builds only with
+//! the `engine` feature, and fails when either command is missing. The client restores no
+//! packages, so it runs without a network. Run it with
 //! `cargo test --locked -p azure-double --features engine --test certificate_env_dotnet`.
 
 #![cfg(target_os = "linux")]

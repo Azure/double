@@ -302,6 +302,44 @@ fn backup_copies_inside_a_run_folder_are_not_counted() {
     assert_eq!(cells[6], "1", "{table}");
 }
 
+/// A link in a run's folder can lead to the credits, attempts, and times of another run, so the
+/// report counts only the run's own folders and files.
+#[cfg(unix)]
+#[test]
+fn links_in_a_run_folder_are_not_followed() {
+    use std::os::unix::fs::symlink;
+
+    let state = State::new("links");
+    let elsewhere = state.root.join("elsewhere");
+    let started = "2030-01-04T00:00:00Z";
+    state.attempt(&elsewhere, "a", 1, Some(7_000_000_000), started);
+    fs::write(
+        elsewhere.join("guard-ledger.jsonl"),
+        json!({ "at": started }).to_string(),
+    )
+    .unwrap();
+    for (name, link, attempts) in [
+        ("dispatch-1", "dispatch", "0"),
+        ("step-1", "dispatch/a", "0"),
+        ("attempt-1", "dispatch/a/1", "0"),
+        // The attempt is the run's own; only its usage is not.
+        ("usage-1", "dispatch/a/1/usage.json", "1"),
+        ("ledger-1", "guard-ledger.jsonl", "0"),
+    ] {
+        state.record(name, "running", "a", &[], &[]);
+        let place = state.run(name).join(link);
+        fs::create_dir_all(place.parent().unwrap()).unwrap();
+        symlink(elsewhere.join(link), &place).unwrap();
+        assert!(place.exists(), "{link} leads to the other run");
+
+        let table = stdout(&state.report(false));
+        let cells = row(&table, name);
+        assert_eq!(cells[5], "0.00", "{table}");
+        assert_eq!(cells[6], attempts, "{table}");
+        assert_eq!(cells[7], "-", "{table}");
+    }
+}
+
 #[test]
 fn the_report_prints_no_absolute_path() {
     let state = two_runs();

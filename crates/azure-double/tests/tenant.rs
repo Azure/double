@@ -231,10 +231,6 @@ fn commands_print_text_for_a_person() {
 /// A subscription seeded with its tenant reads back in ARM's shape through the management API and
 /// through the commands generated from the same declaration, and both give the same answer.
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
 fn seeded_subscriptions_read_back_the_same_through_the_api_and_the_commands() {
     const SUBSCRIPTION: &str = "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905";
     let text = std::fs::read_to_string(seed()).expect("the seed is readable");
@@ -248,21 +244,16 @@ fn seeded_subscriptions_read_back_the_same_through_the_api_and_the_commands() {
             "spendingLimit": "Off"
         }
     }]);
-    let path = std::env::temp_dir().join(format!(
-        "azure-double-subscriptions-{}.json",
-        std::process::id()
-    ));
-    std::fs::write(&path, document.to_string()).expect("the document is written");
+    let file = DocumentFile::new("subscriptions", &document);
     let server = Instance::start(BIN, &[]);
     let output = server.run(&[
         "tenant",
         "import",
         "--document",
-        path.to_str().expect("the path is text"),
+        file.path(),
         "--output",
         "json",
     ]);
-    let _ = std::fs::remove_file(&path);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let imported: Value = serde_json::from_slice(&output.stdout).expect("JSON");
     assert_eq!(imported["subscriptions"], 1);
@@ -416,6 +407,50 @@ fn changes_are_conditional_and_refusals_say_what_to_do() {
     let still = server.call("GET", &path, None, None);
     assert_eq!(still.status, 200, "{}", still.text());
     assert_eq!(still.header("etag"), Some(new_etag.as_str()));
+}
+
+/// A read that names a tenant or a resource the directory doesn't hold is refused with the command
+/// that lists what it does hold. A read that names an unknown collection is refused with the
+/// collections to use.
+#[test]
+fn reads_of_what_the_directory_lacks_say_where_to_look() {
+    const MISSING: &str = "5c1e7f20-9a3b-4e6d-8f12-7b4c0d9e2a61";
+    let server = Instance::start(BIN, &[]);
+    let output = server.run(&["tenant", "import", "--document", &seed()]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+
+    let no_tenant = format!(
+        "Tenant {MISSING} doesn't exist. Run 'azure-double tenant list' to see the tenants, or create it with 'azure-double tenant import --document <file>'."
+    );
+    for (path, status, code, message) in [
+        (MISSING.to_owned(), 404, "NotFound", no_tenant.clone()),
+        (format!("{MISSING}/users"), 404, "NotFound", no_tenant),
+        (
+            format!("{TENANT}/devices"),
+            400,
+            "InvalidInput",
+            "'devices' isn't a collection. Use one of organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, and subscriptions.".to_owned(),
+        ),
+        (
+            format!("{TENANT}/users/{MISSING}"),
+            404,
+            "NotFound",
+            format!(
+                "User {MISSING} doesn't exist in tenant {TENANT}. Run 'azure-double tenant resource list --tenant {TENANT} --collection users' to see the users."
+            ),
+        ),
+    ] {
+        let refused = server.call(
+            "GET",
+            &format!("/api/management/tenants/{path}"),
+            None,
+            None,
+        );
+        assert_eq!(refused.status, status, "{path}: {}", refused.text());
+        let error = &refused.json()["error"];
+        assert_eq!(error["code"], code, "{path}");
+        assert_eq!(error["message"], message, "{path}");
+    }
 }
 
 /// A member written as Microsoft Graph's documented `https://graph.microsoft.com/v1.0/...` URL or
@@ -592,10 +627,6 @@ const BODY_LIMIT: usize = 16 * 1024 * 1024;
 /// body limit: the import sends `{"document": ...}` as compact JSON, so a document whose request
 /// is one byte over the limit fails both, and one exactly at the limit passes both.
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
 fn directory_check_and_import_agree_at_the_body_limit() {
     let text = std::fs::read_to_string(seed()).expect("the seed is readable");
     let mut document: Value = serde_json::from_str(&text).expect("JSON");
@@ -608,19 +639,14 @@ fn directory_check_and_import_agree_at_the_body_limit() {
             json!({ "document": document }).to_string().len(),
             BODY_LIMIT + extra
         );
-        let path = std::env::temp_dir().join(format!(
-            "azure-double-body-limit-{}-{extra}.json",
-            std::process::id()
-        ));
-        std::fs::write(&path, document.to_string()).expect("the document is written");
-        let file = path.to_str().expect("the path is text");
+        let document_file = DocumentFile::new(&format!("body-limit-{extra}"), &document);
+        let file = document_file.path();
 
         let checked = Command::new(BIN)
             .args(["directory", "check", file])
             .output()
             .expect("azure-double runs");
         let imported = server.run(&["tenant", "import", "--document", file]);
-        let _ = std::fs::remove_file(&path);
 
         assert_eq!(imported.status.code(), Some(code), "{}", stderr(&imported));
         assert_eq!(checked.status.code(), Some(code), "{}", stderr(&checked));

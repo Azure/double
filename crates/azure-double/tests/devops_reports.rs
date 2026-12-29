@@ -1,17 +1,19 @@
 //! What the agent's worker reports with the job's own token: timeline records, the live console
 //! feed, logs, and the completion event.
 
-use crate::devops_agents::{EXPIRED, Organization};
+use crate::devops_agents::{EXPIRED, Organization, PAT};
 use crate::devops_jobs::{install_task, open_session, queue, receive};
 use serde_json::{Value, json};
 
-/// A job an agent has received: its request id, its plan's path, and its token.
+/// A job an agent has received: its request id, its plan's path, its token, and the agent's own
+/// token.
 struct Running {
     organization: Organization,
     request: String,
     plan: String,
     timeline: String,
     token: String,
+    listener: String,
 }
 
 impl Running {
@@ -38,6 +40,7 @@ impl Running {
                     &job["resources"]["endpoints"][0]["authorization"]["parameters"]["AccessToken"]
                 )
             ),
+            listener,
             organization,
         }
     }
@@ -112,7 +115,8 @@ fn a_job_token_reaches_only_its_own_plan_until_it_expires() {
     let job = Running::start();
     let logs = format!("{}/logs", job.plan);
     let other = logs.replace("/plans/", "/plans/0");
-    let answer = job.organization.call("POST", &other, &job.token, b"{}");
+    let log = br#"{"path": "logs/step"}"#;
+    let answer = job.organization.call("POST", &other, &job.token, log);
     assert_eq!(answer.status, 404, "{}", answer.text());
     let sessions = job.organization.call(
         "POST",
@@ -129,6 +133,34 @@ fn a_job_token_reaches_only_its_own_plan_until_it_expires() {
     assert_eq!(expired.status, 401, "{}", expired.text());
 }
 
+/// Each caller is valid for other routes, so the answer is `403` and not `401`.
+#[test]
+fn a_restricted_route_refuses_the_other_valid_callers() {
+    let job = Running::start();
+    let (listener, worker) = (job.listener.as_str(), job.token.as_str());
+    let pool = "_apis/distributedtask/pools/1";
+    let records = format!("{}/timelines/{}/records", job.plan, job.timeline);
+    let cases = [
+        ("POST", format!("{pool}/agents"), [listener, worker]),
+        ("POST", format!("{pool}/sessions"), [PAT, worker]),
+        ("DELETE", format!("{pool}/sessions/1"), [PAT, worker]),
+        ("GET", format!("{pool}/messages"), [PAT, worker]),
+        ("DELETE", format!("{pool}/messages/1"), [PAT, worker]),
+        ("PATCH", format!("{pool}/jobrequests/1"), [PAT, worker]),
+        ("PATCH", records.clone(), [PAT, listener]),
+        ("POST", format!("{records}/step/feed"), [PAT, listener]),
+        ("POST", format!("{}/logs", job.plan), [PAT, listener]),
+        ("POST", format!("{}/logs/1", job.plan), [PAT, listener]),
+        ("POST", format!("{}/events", job.plan), [PAT, listener]),
+    ];
+    for (method, path, refused) in &cases {
+        for caller in refused {
+            let answer = job.organization.call(method, path, caller, b"{}");
+            assert_eq!(answer.status, 403, "{method} {path}: {}", answer.text());
+        }
+    }
+}
+
 #[test]
 fn a_report_the_service_cannot_store_is_refused() {
     let job = Running::start();
@@ -140,7 +172,13 @@ fn a_report_the_service_cannot_store_is_refused() {
         job.post(&records, br#"{"value": [{"name": "CmdLine"}]}"#),
         400
     );
-    assert_eq!(job.post(&format!("{records}/step/feed"), b"{}"), 400);
+    for body in ["{}", r#"{"value": ["hello", 1]}"#] {
+        let feed = format!("{records}/step/feed");
+        assert_eq!(job.post(&feed, body.as_bytes()), 400, "{body}");
+    }
+    for body in ["{}", r#"{"path": 1}"#, "null", "[]", "\"text\"", "1"] {
+        assert_eq!(job.post("logs", body.as_bytes()), 400, "{body}");
+    }
     let elsewhere = "timelines/elsewhere/records";
     assert_eq!(job.post(elsewhere, br#"{"value": [{"id": "step"}]}"#), 404);
     let feed = format!("{elsewhere}/step/feed");

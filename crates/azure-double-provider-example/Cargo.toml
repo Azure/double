@@ -2,7 +2,7 @@
 name = "azure-double-provider-example"
 default-run = "azure-double-example"
 version = "0.1.0"
-description = "A provider that exists to test the Azure Double provider contract"
+description = "A provider that exists to test the provider contract."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

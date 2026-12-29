@@ -59,7 +59,7 @@ fn lint_runs_each_step_with_the_command_ci_runs() {
     let ci = step_lines(&xtask(&["ci"]));
     let lint = step_lines(&xtask(&["lint"]));
 
-    assert_eq!(ci.len(), 12, "{ci:?}");
+    assert_eq!(ci.len(), 13, "{ci:?}");
     assert_eq!(lint.len(), LINT_STEPS.len(), "{lint:?}");
     let shared: Vec<&String> = ci.iter().filter(|line| lint.contains(line)).collect();
     assert_eq!(shared, lint.iter().collect::<Vec<_>>());

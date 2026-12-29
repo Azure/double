@@ -1,40 +1,30 @@
-//! Route declarations and request dispatch for the secrets data plane: maps each declared
-//! [`Route`] id to the [`crate::store`], [`crate::paging`] or [`crate::backup`] function that
-//! serves it, after it checks that the request names the instance's vault,
-//! [`crate::authentication`] authorizes the call, and its `api-version` is one the provider
-//! serves.
+//! Route declarations and request dispatch for the secrets data plane: maps each [`SecretRoute`]
+//! to the [`crate::store`], [`crate::paging`] or [`crate::backup`] function that serves it, after
+//! it checks that the request names the instance's vault, [`crate::authentication`] authorizes the
+//! call, and its `api-version` is one the provider serves.
 
 use azure_double_provider::authority::{misdirected, misdirected_serving, target_name};
-use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::{Ask, Call, Decision, Host, Plane, Response, Route};
+use azure_double_provider::http::StatusCode;
+use azure_double_provider::{Ask, Call, Decision, Host, Plane, Response, Route, routes};
 
+use crate::vaults::VaultRoute;
 use crate::{KeyVault, authentication, backup, paging, store, vault_origin, vaults};
 
 pub(crate) fn routes() -> Vec<Route> {
-    let mut routes = secret_routes();
-    routes.extend(deleted_secret_routes());
-    routes.extend(vaults::routes());
+    let mut routes = SecretRoute::routes();
+    routes.extend(VaultRoute::routes());
     routes.sort_by_key(|route| route.path.matches('{').count());
     routes
 }
 
-/// The routes of live secrets and their versions.
-fn secret_routes() -> Vec<Route> {
-    vec![
-        Route {
-            id: "set-secret",
-            host: Host::KeyVault,
-            method: Method::PUT,
-            path: "/secrets/{name}",
-            operation: Some("SetSecret"),
-        },
-        Route {
-            id: "get-secret",
-            host: Host::KeyVault,
-            method: Method::GET,
-            path: "/secrets/{name}",
-            operation: Some("GetSecret"),
-        },
+routes! {
+    /// A request for the vault's live secrets and their versions, or for its deleted secrets, which
+    /// soft delete keeps until they are recovered or purged.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum SecretRoute<'a> on KeyVault {
+        #[route(PUT, "/secrets/{name}", operation = "SetSecret")]
+        Set { name } = "set-secret",
+        #[route(GET, "/secrets/{name}", operation = "GetSecret")]
         // `Azure.Security.KeyVault.Secrets` 4.12.0's `RestClient.CreateGetSecretRequest` never
         // sends this shape (it appends a version segment only `if (secretVersion != null)`), but
         // the pinned `azure-keyvault-secrets` 4.12.0 Python client does: `SecretClient.get_secret`
@@ -43,120 +33,55 @@ fn secret_routes() -> Vec<Route> {
         // `_url = "/secrets/{secret-name}/{secret-version}"`, so an unset version collapses to a
         // literal trailing slash. Keep this route so that client's "get latest version" call does
         // not 405.
-        Route {
-            id: "get-secret",
-            host: Host::KeyVault,
-            method: Method::GET,
-            path: "/secrets/{name}/",
-            operation: Some("GetSecret"),
-        },
-        Route {
-            id: "get-secret-version",
-            host: Host::KeyVault,
-            method: Method::GET,
-            path: "/secrets/{name}/{version}",
-            operation: Some("GetSecret"),
-        },
-        Route {
-            id: "update-secret",
-            host: Host::KeyVault,
-            method: Method::PATCH,
-            path: "/secrets/{name}/{version}",
-            operation: Some("UpdateSecret"),
-        },
-        Route {
-            id: "update-secret",
-            host: Host::KeyVault,
-            method: Method::PATCH,
-            path: "/secrets/{name}/",
-            operation: Some("UpdateSecret"),
-        },
-        Route {
-            id: "list-secrets",
-            host: Host::KeyVault,
-            method: Method::GET,
-            path: "/secrets",
-            operation: Some("GetSecrets"),
-        },
-        Route {
-            id: "list-secret-versions",
-            host: Host::KeyVault,
-            method: Method::GET,
-            path: "/secrets/{name}/versions",
-            operation: Some("GetSecretVersions"),
-        },
-        Route {
-            id: "delete-secret",
-            host: Host::KeyVault,
-            method: Method::DELETE,
-            path: "/secrets/{name}",
-            operation: Some("DeleteSecret"),
-        },
-        Route {
-            id: "backup-secret",
-            host: Host::KeyVault,
-            method: Method::POST,
-            path: "/secrets/{name}/backup",
-            operation: Some("BackupSecret"),
-        },
-        Route {
-            id: "restore-secret",
-            host: Host::KeyVault,
-            method: Method::POST,
-            path: "/secrets/restore",
-            operation: Some("RestoreSecret"),
-        },
-    ]
-}
-
-/// The routes of deleted secrets, which soft delete keeps until they are recovered or purged.
-fn deleted_secret_routes() -> Vec<Route> {
-    vec![
-        Route {
-            id: "list-deleted",
-            host: Host::KeyVault,
-            method: Method::GET,
-            path: "/deletedsecrets",
-            operation: Some("GetDeletedSecrets"),
-        },
-        Route {
-            id: "get-deleted",
-            host: Host::KeyVault,
-            method: Method::GET,
-            path: "/deletedsecrets/{name}",
-            operation: Some("GetDeletedSecret"),
-        },
-        Route {
-            id: "recover-secret",
-            host: Host::KeyVault,
-            method: Method::POST,
-            path: "/deletedsecrets/{name}/recover",
-            operation: Some("RecoverDeletedSecret"),
-        },
-        Route {
-            id: "purge-secret",
-            host: Host::KeyVault,
-            method: Method::DELETE,
-            path: "/deletedsecrets/{name}",
-            operation: Some("PurgeDeletedSecret"),
-        },
-    ]
+        #[route(GET, "/secrets/{name}/", operation = "GetSecret")]
+        Get { name } = "get-secret",
+        #[route(GET, "/secrets/{name}/{version}", operation = "GetSecret")]
+        GetVersion { name, version } = "get-secret-version",
+        #[route(PATCH, "/secrets/{name}/", operation = "UpdateSecret")]
+        Update { name } = "update-secret",
+        #[route(PATCH, "/secrets/{name}/{version}", operation = "UpdateSecret")]
+        UpdateVersion { name, version } = "update-secret-version",
+        #[route(GET, "/secrets", operation = "GetSecrets")]
+        List = "list-secrets",
+        #[route(GET, "/secrets/{name}/versions", operation = "GetSecretVersions")]
+        ListVersions { name } = "list-secret-versions",
+        #[route(DELETE, "/secrets/{name}", operation = "DeleteSecret")]
+        Delete { name } = "delete-secret",
+        #[route(POST, "/secrets/{name}/backup", operation = "BackupSecret")]
+        Backup { name } = "backup-secret",
+        #[route(POST, "/secrets/restore", operation = "RestoreSecret")]
+        Restore = "restore-secret",
+        #[route(GET, "/deletedsecrets", operation = "GetDeletedSecrets")]
+        ListDeleted = "list-deleted",
+        #[route(GET, "/deletedsecrets/{name}", operation = "GetDeletedSecret")]
+        GetDeleted { name } = "get-deleted",
+        #[route(POST, "/deletedsecrets/{name}/recover", operation = "RecoverDeletedSecret")]
+        Recover { name } = "recover-secret",
+        #[route(DELETE, "/deletedsecrets/{name}", operation = "PurgeDeletedSecret")]
+        Purge { name } = "purge-secret",
+    }
 }
 
 pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
-    if call.route.starts_with("vault-") {
-        return vaults::handle(vault, call);
+    if let Some(route) = VaultRoute::of(call) {
+        return vaults::handle(vault, call, route);
     }
+    let Some(route) = SecretRoute::of(call) else {
+        return vault.response(
+            StatusCode::NOT_FOUND,
+            &serde_json::json!({"error":{"code":"NotFound"}}),
+        );
+    };
     // A request to a created vault's own name goes to that vault.
     if vault.home.is_none()
         && let Some(child) = vaults::created(vault, call)
     {
-        return serve(&child, call);
+        return serve(&child, call, route);
     }
-    serve(vault, call)
+    serve(vault, call, route)
 }
 
-fn serve(vault: &KeyVault, call: &Call<'_>) -> Response {
+fn serve(vault: &KeyVault, call: &Call<'_>, route: SecretRoute<'_>) -> Response {
     // One snapshot serves the vault-name check, authorization and the response, so a configuration
     // change during the request can't pair one configuration's name with another's grants.
     let configuration = vault.settings().unwrap_or_default();
@@ -168,7 +93,7 @@ fn serve(vault: &KeyVault, call: &Call<'_>) -> Response {
     }
     #[cfg(test)]
     tests::between_the_name_check_and_authorization();
-    let (action, verdict) = authentication::judge(vault, call, &configuration, vault.now());
+    let (action, verdict) = authentication::judge(vault, call, route, &configuration, vault.now());
     if let Decision::Deny { response, .. } = call.gate.decide(Ask {
         plane: Plane::Data,
         host: Host::KeyVault,
@@ -182,27 +107,27 @@ fn serve(vault: &KeyVault, call: &Call<'_>) -> Response {
     if let Some(response) = unsupported_version(vault, call) {
         return response;
     }
-    let name = call.param("name").unwrap_or_default();
-    match call.route {
-        "set-secret" => store::set(vault, call, &configuration, name),
-        "get-secret" => store::get(vault, call, &configuration, name, None),
-        "get-secret-version" => {
-            store::get(vault, call, &configuration, name, call.param("version"))
+    match route {
+        SecretRoute::Set { name } => store::set(vault, call, &configuration, name),
+        SecretRoute::Get { name } => store::get(vault, call, &configuration, name, None),
+        SecretRoute::GetVersion { name, version } => {
+            store::get(vault, call, &configuration, name, Some(version))
         }
-        "update-secret" => store::update(vault, call, &configuration, name),
-        "list-secrets" => paging::list(vault, call, &configuration, false, None),
-        "list-secret-versions" => paging::list(vault, call, &configuration, true, Some(name)),
-        "delete-secret" => store::delete(vault, call, &configuration, name),
-        "backup-secret" => backup::backup(vault, name),
-        "restore-secret" => backup::restore(vault, call, &configuration),
-        "list-deleted" => store::deleted(vault, call, &configuration, None),
-        "get-deleted" => store::deleted(vault, call, &configuration, Some(name)),
-        "recover-secret" => store::recover(vault, call, &configuration, name),
-        "purge-secret" => store::purge(vault, &configuration, name),
-        _ => vault.response(
-            StatusCode::NOT_FOUND,
-            &serde_json::json!({"error":{"code":"NotFound"}}),
-        ),
+        SecretRoute::Update { name } => store::update(vault, call, &configuration, name, None),
+        SecretRoute::UpdateVersion { name, version } => {
+            store::update(vault, call, &configuration, name, Some(version))
+        }
+        SecretRoute::List => paging::list(vault, call, &configuration, false, None),
+        SecretRoute::ListVersions { name } => {
+            paging::list(vault, call, &configuration, true, Some(name))
+        }
+        SecretRoute::Delete { name } => store::delete(vault, call, &configuration, name),
+        SecretRoute::Backup { name } => backup::backup(vault, name),
+        SecretRoute::Restore => backup::restore(vault, call, &configuration),
+        SecretRoute::ListDeleted => store::deleted(vault, call, &configuration, None),
+        SecretRoute::GetDeleted { name } => store::deleted(vault, call, &configuration, Some(name)),
+        SecretRoute::Recover { name } => store::recover(vault, call, &configuration, name),
+        SecretRoute::Purge { name } => store::purge(vault, &configuration, name),
     }
 }
 

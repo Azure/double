@@ -1,0 +1,1243 @@
+{
+  "about": "Public Azure regions from Subscriptions - List Locations at api-version 2022-12-01, recorded 2026-12-26 and limited to physical regions on https://learn.microsoft.com/en-us/azure/reliability/regions-list. Subscription IDs, the recorded logical zone order and links to regions not on that page are removed. pairedRegion holds region names.",
+  "locations": [
+    {
+      "name": "australiacentral",
+      "type": "Region",
+      "displayName": "Australia Central",
+      "regionalDisplayName": "(Asia Pacific) Australia Central",
+      "metadata": {
+        "geography": "Australia",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "-35.3075",
+        "longitude": "149.1244",
+        "physicalLocation": "Canberra",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "australiacentral2"
+        ]
+      }
+    },
+    {
+      "name": "australiacentral2",
+      "type": "Region",
+      "displayName": "Australia Central 2",
+      "regionalDisplayName": "(Asia Pacific) Australia Central 2",
+      "metadata": {
+        "geography": "Australia",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "-35.3075",
+        "longitude": "149.1244",
+        "physicalLocation": "Canberra",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "australiacentral"
+        ]
+      }
+    },
+    {
+      "name": "australiaeast",
+      "type": "Region",
+      "displayName": "Australia East",
+      "regionalDisplayName": "(Asia Pacific) Australia East",
+      "metadata": {
+        "geography": "Australia",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "-33.86",
+        "longitude": "151.2094",
+        "physicalLocation": "New South Wales",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "australiasoutheast"
+        ]
+      },
+      "physicalZones": [
+        "australiaeast-az1",
+        "australiaeast-az2",
+        "australiaeast-az3"
+      ]
+    },
+    {
+      "name": "australiasoutheast",
+      "type": "Region",
+      "displayName": "Australia Southeast",
+      "regionalDisplayName": "(Asia Pacific) Australia Southeast",
+      "metadata": {
+        "geography": "Australia",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "-37.8136",
+        "longitude": "144.9631",
+        "physicalLocation": "Victoria",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "australiaeast"
+        ]
+      }
+    },
+    {
+      "name": "austriaeast",
+      "type": "Region",
+      "displayName": "Austria East",
+      "regionalDisplayName": "(Europe) Austria East",
+      "metadata": {
+        "geography": "Austria",
+        "geographyGroup": "Europe",
+        "latitude": "48.2092056",
+        "longitude": "16.3727779",
+        "physicalLocation": "Vienna",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": []
+      },
+      "physicalZones": [
+        "austriaeast-az1",
+        "austriaeast-az2",
+        "austriaeast-az3"
+      ]
+    },
+    {
+      "name": "belgiumcentral",
+      "type": "Region",
+      "displayName": "Belgium Central",
+      "regionalDisplayName": "(Europe) Belgium Central",
+      "metadata": {
+        "geography": "Belgium",
+        "geographyGroup": "Europe",
+        "latitude": "50.84553528",
+        "longitude": "4.355707169",
+        "physicalLocation": "Brussels",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": []
+      },
+      "physicalZones": [
+        "belgiumcentral-az1",
+        "belgiumcentral-az2",
+        "belgiumcentral-az3"
+      ]
+    },
+    {
+      "name": "brazilsouth",
+      "type": "Region",
+      "displayName": "Brazil South",
+      "regionalDisplayName": "(South America) Brazil South",
+      "metadata": {
+        "geography": "Brazil",
+        "geographyGroup": "South America",
+        "latitude": "-23.55",
+        "longitude": "-46.633",
+        "physicalLocation": "Sao Paulo State",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "southcentralus"
+        ]
+      },
+      "physicalZones": [
+        "brazilsouth-az1",
+        "brazilsouth-az2",
+        "brazilsouth-az3"
+      ]
+    },
+    {
+      "name": "brazilsoutheast",
+      "type": "Region",
+      "displayName": "Brazil Southeast",
+      "regionalDisplayName": "(South America) Brazil Southeast",
+      "metadata": {
+        "geography": "Brazil",
+        "geographyGroup": "South America",
+        "latitude": "-22.90278",
+        "longitude": "-43.2075",
+        "physicalLocation": "Rio",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "brazilsouth"
+        ]
+      }
+    },
+    {
+      "name": "canadacentral",
+      "type": "Region",
+      "displayName": "Canada Central",
+      "regionalDisplayName": "(Canada) Canada Central",
+      "metadata": {
+        "geography": "Canada",
+        "geographyGroup": "Canada",
+        "latitude": "43.653",
+        "longitude": "-79.383",
+        "physicalLocation": "Toronto",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "canadaeast"
+        ]
+      },
+      "physicalZones": [
+        "canadacentral-az1",
+        "canadacentral-az2",
+        "canadacentral-az3"
+      ]
+    },
+    {
+      "name": "canadaeast",
+      "type": "Region",
+      "displayName": "Canada East",
+      "regionalDisplayName": "(Canada) Canada East",
+      "metadata": {
+        "geography": "Canada",
+        "geographyGroup": "Canada",
+        "latitude": "46.817",
+        "longitude": "-71.217",
+        "physicalLocation": "Quebec",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "canadacentral"
+        ]
+      }
+    },
+    {
+      "name": "centralindia",
+      "type": "Region",
+      "displayName": "Central India",
+      "regionalDisplayName": "(Asia Pacific) Central India",
+      "metadata": {
+        "geography": "India",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "18.5822",
+        "longitude": "73.9197",
+        "physicalLocation": "Pune",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "southindia"
+        ]
+      },
+      "physicalZones": [
+        "centralindia-az1",
+        "centralindia-az2",
+        "centralindia-az3"
+      ]
+    },
+    {
+      "name": "centralus",
+      "type": "Region",
+      "displayName": "Central US",
+      "regionalDisplayName": "(US) Central US",
+      "metadata": {
+        "geography": "United States",
+        "geographyGroup": "US",
+        "latitude": "41.5908",
+        "longitude": "-93.6208",
+        "physicalLocation": "Iowa",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "eastus2"
+        ]
+      },
+      "physicalZones": [
+        "centralus-az1",
+        "centralus-az2",
+        "centralus-az3"
+      ]
+    },
+    {
+      "name": "chilecentral",
+      "type": "Region",
+      "displayName": "Chile Central",
+      "regionalDisplayName": "(South America) Chile Central",
+      "metadata": {
+        "geography": "Chile",
+        "geographyGroup": "South America",
+        "latitude": "-33.447487",
+        "longitude": "-70.673676",
+        "physicalLocation": "Santiago",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": []
+      },
+      "physicalZones": [
+        "chilecentral-az1",
+        "chilecentral-az2",
+        "chilecentral-az3"
+      ]
+    },
+    {
+      "name": "denmarkeast",
+      "type": "Region",
+      "displayName": "Denmark East",
+      "regionalDisplayName": "(Europe) Denmark East",
+      "metadata": {
+        "geography": "Denmark",
+        "geographyGroup": "Europe",
+        "latitude": "55.67594",
+        "longitude": "12.56553",
+        "physicalLocation": "Copenhagen",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": []
+      },
+      "physicalZones": [
+        "denmarkeast-az1",
+        "denmarkeast-az2",
+        "denmarkeast-az3"
+      ]
+    },
+    {
+      "name": "eastasia",
+      "type": "Region",
+      "displayName": "East Asia",
+      "regionalDisplayName": "(Asia Pacific) East Asia",
+      "metadata": {
+        "geography": "Asia Pacific",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "22.267",
+        "longitude": "114.188",
+        "physicalLocation": "Hong Kong",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "southeastasia"
+        ]
+      },
+      "physicalZones": [
+        "eastasia-az1",
+        "eastasia-az2",
+        "eastasia-az3"
+      ]
+    },
+    {
+      "name": "eastus",
+      "type": "Region",
+      "displayName": "East US",
+      "regionalDisplayName": "(US) East US",
+      "metadata": {
+        "geography": "United States",
+        "geographyGroup": "US",
+        "latitude": "37.3719",
+        "longitude": "-79.8164",
+        "physicalLocation": "Virginia",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "westus"
+        ]
+      },
+      "physicalZones": [
+        "eastus-az1",
+        "eastus-az2",
+        "eastus-az3"
+      ]
+    },
+    {
+      "name": "eastus2",
+      "type": "Region",
+      "displayName": "East US 2",
+      "regionalDisplayName": "(US) East US 2",
+      "metadata": {
+        "geography": "United States",
+        "geographyGroup": "US",
+        "latitude": "36.6681",
+        "longitude": "-78.3889",
+        "physicalLocation": "Virginia",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "centralus"
+        ]
+      },
+      "physicalZones": [
+        "eastus2-az1",
+        "eastus2-az2",
+        "eastus2-az3",
+        "eastus2-az5"
+      ]
+    },
+    {
+      "name": "francecentral",
+      "type": "Region",
+      "displayName": "France Central",
+      "regionalDisplayName": "(Europe) France Central",
+      "metadata": {
+        "geography": "France",
+        "geographyGroup": "Europe",
+        "latitude": "46.3772",
+        "longitude": "2.373",
+        "physicalLocation": "Paris",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "francesouth"
+        ]
+      },
+      "physicalZones": [
+        "francecentral-az1",
+        "francecentral-az2",
+        "francecentral-az3"
+      ]
+    },
+    {
+      "name": "francesouth",
+      "type": "Region",
+      "displayName": "France South",
+      "regionalDisplayName": "(Europe) France South",
+      "metadata": {
+        "geography": "France",
+        "geographyGroup": "Europe",
+        "latitude": "43.8345",
+        "longitude": "2.1972",
+        "physicalLocation": "Marseille",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "francecentral"
+        ]
+      }
+    },
+    {
+      "name": "germanynorth",
+      "type": "Region",
+      "displayName": "Germany North",
+      "regionalDisplayName": "(Europe) Germany North",
+      "metadata": {
+        "geography": "Germany",
+        "geographyGroup": "Europe",
+        "latitude": "53.073635",
+        "longitude": "8.806422",
+        "physicalLocation": "Berlin",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "germanywestcentral"
+        ]
+      }
+    },
+    {
+      "name": "germanywestcentral",
+      "type": "Region",
+      "displayName": "Germany West Central",
+      "regionalDisplayName": "(Europe) Germany West Central",
+      "metadata": {
+        "geography": "Germany",
+        "geographyGroup": "Europe",
+        "latitude": "50.110924",
+        "longitude": "8.682127",
+        "physicalLocation": "Frankfurt",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "germanynorth"
+        ]
+      },
+      "physicalZones": [
+        "germanywestcentral-az1",
+        "germanywestcentral-az2",
+        "germanywestcentral-az3"
+      ]
+    },
+    {
+      "name": "indiasouthcentral",
+      "type": "Region",
+      "displayName": "India South Central",
+      "regionalDisplayName": "(Asia Pacific) India South Central",
+      "metadata": {
+        "geography": "India",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "17.36599922",
+        "longitude": "78.47599792",
+        "physicalLocation": "Hyderabad",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "centralindia"
+        ]
+      },
+      "physicalZones": [
+        "indiasouthcentral-az1",
+        "indiasouthcentral-az2",
+        "indiasouthcentral-az3"
+      ]
+    },
+    {
+      "name": "indonesiacentral",
+      "type": "Region",
+      "displayName": "Indonesia Central",
+      "regionalDisplayName": "(Asia Pacific) Indonesia Central",
+      "metadata": {
+        "geography": "Indonesia",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "-6.2",
+        "longitude": "106.816666",
+        "physicalLocation": "Jakarta",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": []
+      },
+      "physicalZones": [
+        "indonesiacentral-az1",
+        "indonesiacentral-az2",
+        "indonesiacentral-az3"
+      ]
+    },
+    {
+      "name": "israelcentral",
+      "type": "Region",
+      "displayName": "Israel Central",
+      "regionalDisplayName": "(Middle East) Israel Central",
+      "metadata": {
+        "geography": "Israel",
+        "geographyGroup": "Middle East",
+        "latitude": "31.2655698",
+        "longitude": "33.4506633",
+        "physicalLocation": "Israel",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": []
+      },
+      "physicalZones": [
+        "israelcentral-az1",
+        "israelcentral-az2",
+        "israelcentral-az3"
+      ]
+    },
+    {
+      "name": "italynorth",
+      "type": "Region",
+      "displayName": "Italy North",
+      "regionalDisplayName": "(Europe) Italy North",
+      "metadata": {
+        "geography": "Italy",
+        "geographyGroup": "Europe",
+        "latitude": "45.46888",
+        "longitude": "9.18109",
+        "physicalLocation": "Milan",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": []
+      },
+      "physicalZones": [
+        "italynorth-az1",
+        "italynorth-az2",
+        "italynorth-az3"
+      ]
+    },
+    {
+      "name": "japaneast",
+      "type": "Region",
+      "displayName": "Japan East",
+      "regionalDisplayName": "(Asia Pacific) Japan East",
+      "metadata": {
+        "geography": "Japan",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "35.68",
+        "longitude": "139.77",
+        "physicalLocation": "Tokyo, Saitama",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "japanwest"
+        ]
+      },
+      "physicalZones": [
+        "japaneast-az1",
+        "japaneast-az2",
+        "japaneast-az3"
+      ]
+    },
+    {
+      "name": "japanwest",
+      "type": "Region",
+      "displayName": "Japan West",
+      "regionalDisplayName": "(Asia Pacific) Japan West",
+      "metadata": {
+        "geography": "Japan",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "34.6939",
+        "longitude": "135.5022",
+        "physicalLocation": "Osaka",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "japaneast"
+        ]
+      },
+      "physicalZones": [
+        "japanwest-az1",
+        "japanwest-az2",
+        "japanwest-az3"
+      ]
+    },
+    {
+      "name": "koreacentral",
+      "type": "Region",
+      "displayName": "Korea Central",
+      "regionalDisplayName": "(Asia Pacific) Korea Central",
+      "metadata": {
+        "geography": "Korea",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "37.5665",
+        "longitude": "126.978",
+        "physicalLocation": "Seoul",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "koreasouth"
+        ]
+      },
+      "physicalZones": [
+        "koreacentral-az1",
+        "koreacentral-az2",
+        "koreacentral-az3"
+      ]
+    },
+    {
+      "name": "koreasouth",
+      "type": "Region",
+      "displayName": "Korea South",
+      "regionalDisplayName": "(Asia Pacific) Korea South",
+      "metadata": {
+        "geography": "Korea",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "35.1796",
+        "longitude": "129.0756",
+        "physicalLocation": "Busan",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "koreacentral"
+        ]
+      }
+    },
+    {
+      "name": "malaysiawest",
+      "type": "Region",
+      "displayName": "Malaysia West",
+      "regionalDisplayName": "(Asia Pacific) Malaysia West",
+      "metadata": {
+        "geography": "Malaysia",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "3.140853",
+        "longitude": "101.693207",
+        "physicalLocation": "Kuala Lumpur",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": []
+      },
+      "physicalZones": [
+        "malaysiawest-az1",
+        "malaysiawest-az2",
+        "malaysiawest-az3"
+      ]
+    },
+    {
+      "name": "mexicocentral",
+      "type": "Region",
+      "displayName": "Mexico Central",
+      "regionalDisplayName": "(Mexico) Mexico Central",
+      "metadata": {
+        "geography": "Mexico",
+        "geographyGroup": "Mexico",
+        "latitude": "20.588818",
+        "longitude": "-100.389888",
+        "physicalLocation": "Querétaro State",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": []
+      },
+      "physicalZones": [
+        "mexicocentral-az1",
+        "mexicocentral-az2",
+        "mexicocentral-az3"
+      ]
+    },
+    {
+      "name": "newzealandnorth",
+      "type": "Region",
+      "displayName": "New Zealand North",
+      "regionalDisplayName": "(Asia Pacific) New Zealand North",
+      "metadata": {
+        "geography": "New Zealand",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "-36.84853",
+        "longitude": "174.76349",
+        "physicalLocation": "Auckland",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": []
+      },
+      "physicalZones": [
+        "newzealandnorth-az1",
+        "newzealandnorth-az2",
+        "newzealandnorth-az3"
+      ]
+    },
+    {
+      "name": "northcentralus",
+      "type": "Region",
+      "displayName": "North Central US",
+      "regionalDisplayName": "(US) North Central US",
+      "metadata": {
+        "geography": "United States",
+        "geographyGroup": "US",
+        "latitude": "41.8819",
+        "longitude": "-87.6278",
+        "physicalLocation": "Illinois",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "southcentralus"
+        ]
+      }
+    },
+    {
+      "name": "northeurope",
+      "type": "Region",
+      "displayName": "North Europe",
+      "regionalDisplayName": "(Europe) North Europe",
+      "metadata": {
+        "geography": "Europe",
+        "geographyGroup": "Europe",
+        "latitude": "53.3478",
+        "longitude": "-6.2597",
+        "physicalLocation": "Ireland",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "westeurope"
+        ]
+      },
+      "physicalZones": [
+        "northeurope-az1",
+        "northeurope-az2",
+        "northeurope-az3"
+      ]
+    },
+    {
+      "name": "norwayeast",
+      "type": "Region",
+      "displayName": "Norway East",
+      "regionalDisplayName": "(Europe) Norway East",
+      "metadata": {
+        "geography": "Norway",
+        "geographyGroup": "Europe",
+        "latitude": "59.913868",
+        "longitude": "10.752245",
+        "physicalLocation": "Norway",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "norwaywest"
+        ]
+      },
+      "physicalZones": [
+        "norwayeast-az1",
+        "norwayeast-az2",
+        "norwayeast-az3"
+      ]
+    },
+    {
+      "name": "norwaywest",
+      "type": "Region",
+      "displayName": "Norway West",
+      "regionalDisplayName": "(Europe) Norway West",
+      "metadata": {
+        "geography": "Norway",
+        "geographyGroup": "Europe",
+        "latitude": "58.969975",
+        "longitude": "5.733107",
+        "physicalLocation": "Norway",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "norwayeast"
+        ]
+      }
+    },
+    {
+      "name": "polandcentral",
+      "type": "Region",
+      "displayName": "Poland Central",
+      "regionalDisplayName": "(Europe) Poland Central",
+      "metadata": {
+        "geography": "Poland",
+        "geographyGroup": "Europe",
+        "latitude": "52.23334",
+        "longitude": "21.01666",
+        "physicalLocation": "Warsaw",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": []
+      },
+      "physicalZones": [
+        "polandcentral-az1",
+        "polandcentral-az2",
+        "polandcentral-az3"
+      ]
+    },
+    {
+      "name": "qatarcentral",
+      "type": "Region",
+      "displayName": "Qatar Central",
+      "regionalDisplayName": "(Middle East) Qatar Central",
+      "metadata": {
+        "geography": "Qatar",
+        "geographyGroup": "Middle East",
+        "latitude": "25.551462",
+        "longitude": "51.439327",
+        "physicalLocation": "Doha",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": []
+      },
+      "physicalZones": [
+        "qatarcentral-az1",
+        "qatarcentral-az2",
+        "qatarcentral-az3"
+      ]
+    },
+    {
+      "name": "southafricanorth",
+      "type": "Region",
+      "displayName": "South Africa North",
+      "regionalDisplayName": "(Africa) South Africa North",
+      "metadata": {
+        "geography": "South Africa",
+        "geographyGroup": "Africa",
+        "latitude": "-25.73134",
+        "longitude": "28.21837",
+        "physicalLocation": "Johannesburg",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "southafricawest"
+        ]
+      },
+      "physicalZones": [
+        "southafricanorth-az1",
+        "southafricanorth-az2",
+        "southafricanorth-az3"
+      ]
+    },
+    {
+      "name": "southafricawest",
+      "type": "Region",
+      "displayName": "South Africa West",
+      "regionalDisplayName": "(Africa) South Africa West",
+      "metadata": {
+        "geography": "South Africa",
+        "geographyGroup": "Africa",
+        "latitude": "-34.075691",
+        "longitude": "18.843266",
+        "physicalLocation": "Cape Town",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "southafricanorth"
+        ]
+      }
+    },
+    {
+      "name": "southcentralus",
+      "type": "Region",
+      "displayName": "South Central US",
+      "regionalDisplayName": "(US) South Central US",
+      "metadata": {
+        "geography": "United States",
+        "geographyGroup": "US",
+        "latitude": "29.4167",
+        "longitude": "-98.5",
+        "physicalLocation": "Texas",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "northcentralus"
+        ]
+      },
+      "physicalZones": [
+        "southcentralus-az1",
+        "southcentralus-az2",
+        "southcentralus-az3"
+      ]
+    },
+    {
+      "name": "southeastasia",
+      "type": "Region",
+      "displayName": "Southeast Asia",
+      "regionalDisplayName": "(Asia Pacific) Southeast Asia",
+      "metadata": {
+        "geography": "Asia Pacific",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "1.283",
+        "longitude": "103.833",
+        "physicalLocation": "Singapore",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "eastasia"
+        ]
+      },
+      "physicalZones": [
+        "southeastasia-az1",
+        "southeastasia-az2",
+        "southeastasia-az3"
+      ]
+    },
+    {
+      "name": "southeastasia3",
+      "type": "Region",
+      "displayName": "Southeast Asia 3",
+      "regionalDisplayName": "(Asia Pacific) Southeast Asia 3",
+      "metadata": {
+        "geography": "Malaysia",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "1.62378",
+        "longitude": "103.630158",
+        "physicalLocation": "Senai",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "malaysiawest"
+        ]
+      },
+      "physicalZones": [
+        "southeastasia3-az1",
+        "southeastasia3-az2",
+        "southeastasia3-az3"
+      ]
+    },
+    {
+      "name": "southindia",
+      "type": "Region",
+      "displayName": "South India",
+      "regionalDisplayName": "(Asia Pacific) South India",
+      "metadata": {
+        "geography": "India",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "12.9822",
+        "longitude": "80.1636",
+        "physicalLocation": "Chennai",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "centralindia"
+        ]
+      }
+    },
+    {
+      "name": "spaincentral",
+      "type": "Region",
+      "displayName": "Spain Central",
+      "regionalDisplayName": "(Europe) Spain Central",
+      "metadata": {
+        "geography": "Spain",
+        "geographyGroup": "Europe",
+        "latitude": "40.4259",
+        "longitude": "3.4209",
+        "physicalLocation": "Madrid",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": []
+      },
+      "physicalZones": [
+        "spaincentral-az1",
+        "spaincentral-az2",
+        "spaincentral-az3"
+      ]
+    },
+    {
+      "name": "swedencentral",
+      "type": "Region",
+      "displayName": "Sweden Central",
+      "regionalDisplayName": "(Europe) Sweden Central",
+      "metadata": {
+        "geography": "Sweden",
+        "geographyGroup": "Europe",
+        "latitude": "60.67488",
+        "longitude": "17.14127",
+        "physicalLocation": "Gävle",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": []
+      },
+      "physicalZones": [
+        "swedencentral-az1",
+        "swedencentral-az2",
+        "swedencentral-az3"
+      ]
+    },
+    {
+      "name": "switzerlandnorth",
+      "type": "Region",
+      "displayName": "Switzerland North",
+      "regionalDisplayName": "(Europe) Switzerland North",
+      "metadata": {
+        "geography": "Switzerland",
+        "geographyGroup": "Europe",
+        "latitude": "47.451542",
+        "longitude": "8.564572",
+        "physicalLocation": "Zurich",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "switzerlandwest"
+        ]
+      },
+      "physicalZones": [
+        "switzerlandnorth-az1",
+        "switzerlandnorth-az2",
+        "switzerlandnorth-az3"
+      ]
+    },
+    {
+      "name": "switzerlandwest",
+      "type": "Region",
+      "displayName": "Switzerland West",
+      "regionalDisplayName": "(Europe) Switzerland West",
+      "metadata": {
+        "geography": "Switzerland",
+        "geographyGroup": "Europe",
+        "latitude": "46.204391",
+        "longitude": "6.143158",
+        "physicalLocation": "Geneva",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "switzerlandnorth"
+        ]
+      }
+    },
+    {
+      "name": "taiwannorth",
+      "type": "Region",
+      "displayName": "Taiwan North",
+      "regionalDisplayName": "(Asia Pacific) Taiwan North",
+      "metadata": {
+        "geography": "Taiwan",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "25.0174719",
+        "longitude": "121.3662962",
+        "physicalLocation": "Taipei",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": []
+      },
+      "physicalZones": [
+        "taiwannorth-az1",
+        "taiwannorth-az2",
+        "taiwannorth-az3"
+      ]
+    },
+    {
+      "name": "uaecentral",
+      "type": "Region",
+      "displayName": "UAE Central",
+      "regionalDisplayName": "(Middle East) UAE Central",
+      "metadata": {
+        "geography": "UAE",
+        "geographyGroup": "Middle East",
+        "latitude": "24.466667",
+        "longitude": "54.366669",
+        "physicalLocation": "Abu Dhabi",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "uaenorth"
+        ]
+      }
+    },
+    {
+      "name": "uaenorth",
+      "type": "Region",
+      "displayName": "UAE North",
+      "regionalDisplayName": "(Middle East) UAE North",
+      "metadata": {
+        "geography": "UAE",
+        "geographyGroup": "Middle East",
+        "latitude": "25.266666",
+        "longitude": "55.316666",
+        "physicalLocation": "Dubai",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "uaecentral"
+        ]
+      },
+      "physicalZones": [
+        "uaenorth-az1",
+        "uaenorth-az2",
+        "uaenorth-az3"
+      ]
+    },
+    {
+      "name": "uksouth",
+      "type": "Region",
+      "displayName": "UK South",
+      "regionalDisplayName": "(UK) UK South",
+      "metadata": {
+        "geography": "United Kingdom",
+        "geographyGroup": "UK",
+        "latitude": "50.941",
+        "longitude": "-0.799",
+        "physicalLocation": "London",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "ukwest"
+        ]
+      },
+      "physicalZones": [
+        "uksouth-az1",
+        "uksouth-az2",
+        "uksouth-az3"
+      ]
+    },
+    {
+      "name": "ukwest",
+      "type": "Region",
+      "displayName": "UK West",
+      "regionalDisplayName": "(UK) UK West",
+      "metadata": {
+        "geography": "United Kingdom",
+        "geographyGroup": "UK",
+        "latitude": "53.427",
+        "longitude": "-3.084",
+        "physicalLocation": "Cardiff",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "uksouth"
+        ]
+      }
+    },
+    {
+      "name": "westcentralus",
+      "type": "Region",
+      "displayName": "West Central US",
+      "regionalDisplayName": "(US) West Central US",
+      "metadata": {
+        "geography": "United States",
+        "geographyGroup": "US",
+        "latitude": "40.89",
+        "longitude": "-110.234",
+        "physicalLocation": "Wyoming",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "westus2"
+        ]
+      }
+    },
+    {
+      "name": "westeurope",
+      "type": "Region",
+      "displayName": "West Europe",
+      "regionalDisplayName": "(Europe) West Europe",
+      "metadata": {
+        "geography": "Europe",
+        "geographyGroup": "Europe",
+        "latitude": "52.3667",
+        "longitude": "4.9",
+        "physicalLocation": "Netherlands",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "northeurope"
+        ]
+      },
+      "physicalZones": [
+        "westeurope-az1",
+        "westeurope-az2",
+        "westeurope-az3"
+      ]
+    },
+    {
+      "name": "westindia",
+      "type": "Region",
+      "displayName": "West India",
+      "regionalDisplayName": "(Asia Pacific) West India",
+      "metadata": {
+        "geography": "India",
+        "geographyGroup": "Asia Pacific",
+        "latitude": "19.088",
+        "longitude": "72.868",
+        "physicalLocation": "Mumbai",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "southindia"
+        ]
+      }
+    },
+    {
+      "name": "westus",
+      "type": "Region",
+      "displayName": "West US",
+      "regionalDisplayName": "(US) West US",
+      "metadata": {
+        "geography": "United States",
+        "geographyGroup": "US",
+        "latitude": "37.783",
+        "longitude": "-122.417",
+        "physicalLocation": "California",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "eastus"
+        ]
+      }
+    },
+    {
+      "name": "westus2",
+      "type": "Region",
+      "displayName": "West US 2",
+      "regionalDisplayName": "(US) West US 2",
+      "metadata": {
+        "geography": "United States",
+        "geographyGroup": "US",
+        "latitude": "47.233",
+        "longitude": "-119.852",
+        "physicalLocation": "Washington",
+        "regionCategory": "Recommended",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "westcentralus"
+        ]
+      },
+      "physicalZones": [
+        "westus2-az1",
+        "westus2-az2",
+        "westus2-az3"
+      ]
+    },
+    {
+      "name": "westus3",
+      "type": "Region",
+      "displayName": "West US 3",
+      "regionalDisplayName": "(US) West US 3",
+      "metadata": {
+        "geography": "United States",
+        "geographyGroup": "US",
+        "latitude": "33.448376",
+        "longitude": "-112.074036",
+        "physicalLocation": "Phoenix",
+        "regionCategory": "Other",
+        "regionType": "Physical",
+        "pairedRegion": [
+          "eastus"
+        ]
+      },
+      "physicalZones": [
+        "westus3-az1",
+        "westus3-az2",
+        "westus3-az3"
+      ]
+    }
+  ]
+}

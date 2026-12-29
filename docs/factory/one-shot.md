@@ -37,11 +37,11 @@ When the run ends:
 
 ## Send the request
 
-Start a coding agent, such as GitHub Copilot CLI, at the root of a checkout of this repository. Paste the request, with your own issue number and scope. The agent does the work that the rest of this page describes: it writes the inputs, runs the factory, and files and posts what the request names. Ask it for the input folder, the state folder, and the run ID, which you need to check its work.
+Start a coding agent, such as GitHub Copilot CLI or Claude Code, at the root of a checkout of this repository. Paste the request, with your own issue number and scope. The factory runs its steps with GitHub Copilot CLI unless the request names Claude Code, so add a line such as "Run the factory's steps with Claude Code." to use it. The agent does the work that the rest of this page describes: it writes the inputs, runs the factory, and files and posts what the request names. Ask it for the input folder, the state folder, and the run ID, which you need to check its work.
 
 The machine needs these, because the agent uses them:
 
-- [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli), signed in. The factory runs its steps with it, whichever agent you paste the request into.
+- The agent program that the factory runs its steps with, signed in: [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) or [Claude Code](https://code.claude.com/docs/en/overview). The factory needs only the one it runs, whichever agent you paste the request into.
 - [Podman](https://podman.io/docs/installation), running rootless.
 - A local toolchain image and a package source for the factory's build image, as [Build image](../../factory/checks/acceptance/README.md#build-image) describes.
 - The Rust toolchain that the repository pins.
@@ -113,7 +113,7 @@ The agent runs these commands for you. Run them yourself only when you want to d
    ```shell
    cargo build --locked -p factory-runner -p factory-prompts-check -p factory-acceptance-check
    mkdir ../factory-bin
-   cp target/debug/runner target/debug/prompts target/debug/acceptance target/debug/copilot-dispatch ../factory-bin/
+   cp target/debug/runner target/debug/prompts target/debug/acceptance target/debug/agent-dispatch ../factory-bin/
    export PATH="$(cd ../factory-bin && pwd):$PATH"
    ```
 
@@ -130,16 +130,18 @@ The agent runs these commands for you. Run them yourself only when you want to d
    git -C ../factory-work rev-parse HEAD > ../inputs/target-base.txt
    ```
 
-4. From the working directory, start the run. Replace `MODEL` with a Copilot model name, which [`copilot-dispatch`](copilot-dispatch.md#run-it) passes to Copilot. `--allow-all` lets Copilot work without asking for permission, so use it only where you accept that.
+4. From the working directory, start the run. What follows `--` names the agent program that carries out the steps. The example uses Copilot: replace `MODEL` with a Copilot model name, which [`agent-dispatch copilot`](agent-dispatch/copilot.md#run-it) passes to Copilot. `--allow-all` approves tools, paths, and URLs broadly, so use it only where you accept that.
 
    ```shell
    cd ../factory-work
-   runner run --state ../factory-state --run my-feature-1 --workflow factory/workflows/service-build.yaml --budget 1000 --workdir "$PWD" --input service=../inputs/service.txt --input use-case=../inputs/use-case.md --input target-base=../inputs/target-base.txt --input versions=../inputs/versions.txt --input references=../inputs/references.json -- copilot-dispatch --model MODEL --allow-all
+   runner run --state ../factory-state --run my-feature-1 --workflow factory/workflows/service-build.yaml --budget 1000 --workdir "$PWD" --input service=../inputs/service.txt --input use-case=../inputs/use-case.md --input target-base=../inputs/target-base.txt --input versions=../inputs/versions.txt --input references=../inputs/references.json -- agent-dispatch copilot --model MODEL --allow-all
    ```
+
+   To run the steps with Claude Code, end the command with `-- agent-dispatch claude --model MODEL`, where `MODEL` is a Claude Code model name. The steps have [the permissions your Claude Code settings give them](agent-dispatch/claude.md#run-it), and Claude Code denies the rest. A service build edits files, reads the web with `WebFetch` and `WebSearch`, and runs `cargo`, `git`, `prompts`, `podman`, `curl`, and the commands of the service's released clients, such as `npm`. If your settings don't approve these, add them there or as options at the end of the command. A write to a [protected path](agent-dispatch/claude.md#run-it) needs more than a rule.
 
    For a run that integrates an official implementation, add `--input package-decisions=../inputs/package-decisions.json --input test-decisions=../inputs/test-decisions.json` before `--`.
 
-`--budget` caps the run's spending in units. The example allows 1000, more than the workflow's default, for the reason [the service build's budget](copilot-dispatch.md#the-service-builds-budget) gives.
+`--budget` caps the run's spending in units. The example allows 1000, more than the workflow's default, for the reason [the service build's budget](agent-dispatch/copilot.md#the-service-builds-budget) gives. That measurement is of Copilot runs. Claude Code charges each step [its cost at list prices](agent-dispatch/claude.md#spending-it-reports), and no service build has run with it, so its budget is unmeasured.
 
 The run stops when it completes, blocks, or fails. `runner status --state ../factory-state --run my-feature-1` shows where it is, and [blocked runs and the run record](../../factory/runner/README.md#blocked-runs-and-the-run-record) says what each block needs. A run you changed by hand is no longer unattended. Say so in the pull request description, and record each commit you made with `runner act --state ../factory-state --run my-feature-1 --by WHO --action WHAT --reason WHY --commit COMMIT`. When the commit replaces one you recorded before, add `--supersedes` with the earlier commit.
 
@@ -172,7 +174,7 @@ The layer with the released-client tests keeps TLS certificate validation on, ha
 
 With push access, open each pull request against the branch below it, then register the stack with `gh stack link --base main`, listing the pull requests from bottom to top. From a fork, follow the [contribution guide](../../CONTRIBUTING.md#submitting-a-pull-request): open each pull request against `main`, say in its description which one is below it, and ask a maintainer to retarget them. Fix a finding in the lowest layer that has the code and rebase the layers above it. Collect the fixes from one round of review and push them together, because each push to a lower layer sends the layers above back to review.
 
-Record each commit made by hand with `runner act`. When a split, a fix, or a rebase replaces a recorded commit, record the new commit and name the old one with `--supersedes`. Run the [evidence check](../../factory/checks/evidence/README.md) for each pull request against its base and head, with `--stack-head` naming the top layer's head and `--trunk` naming the branch the bottom layer targets, and put its report in the description. It accepts a recorded commit that another layer adds, or that a later action replaced with one that passes. When a split moves part of the run into a pull request outside the stack, give that pull request's head as `--other-head`, and run that pull request's check with this one's head in turn, as the [evidence check](../../factory/checks/evidence/README.md#usage) describes. When that pull request lands first, check this one again on the new trunk with `--other-base`, the commit that pull request's base pointed to when it merged, as the [evidence check](../../factory/checks/evidence/README.md#usage) says. If the check still fails for a pull request, name the action and commit, and ask a maintainer to accept it. Each pull request also lists the decisions it needs. Explain a decision that the whole stack shares once, and link to it from the others. The [pull request instructions](../../.github/instructions/pull-requests.instructions.md) say what else a factory-built change needs in its description. Leave a pull request as a draft only while it waits on something, and name that thing in the description.
+Record each commit made by hand with `runner act`. When a split, a fix, or a rebase replaces a recorded commit, record the new commit and name the old one with `--supersedes`. Run the [evidence check](../../factory/checks/evidence/README.md) for each pull request against its base and head, with `--stack-head` naming the top layer's head and `--trunk` naming the branch the bottom layer targets, and put its report in the description. It accepts a recorded commit that another layer adds, or that a later action replaced with one that passes. When a split moves part of the run into a pull request outside the stack, give that pull request's head as `--other-head`, and run that pull request's check with this one's head in turn, as the [evidence check](../../factory/checks/evidence/README.md#usage) describes. When that pull request lands first, check this one again on the new trunk with `--other-base`, the commit that pull request's base pointed to when it merged, as the [evidence check](../../factory/checks/evidence/README.md#usage) says. If the check still fails for a pull request, name the action and commit, and ask a maintainer to accept it. Each pull request also lists the decisions it needs. Explain a decision that the whole stack shares once, and link to it from the others. The [pull request instructions](../../.github/instructions/pull-requests.instructions.md) say what else a factory-built change needs in its description, and how to say what a draft waits on. Leave a pull request as a draft only while it waits on something.
 
 ## The example run
 
@@ -180,7 +182,7 @@ The example run failed at `build-the-fake` after the step used its attempt limit
 
 The code it built registers the released agent and runs the script step. It merged as the four pull requests in [Publish the result as a stack](#publish-the-result-as-a-stack), after review findings were fixed by hand. Before those fixes, the run's five released-agent tests passed on one arm64 Mac, with the commits replayed onto `main`. The merged tests passed on arm64 Linux and fail on macOS. CI skips them, and the factory's acceptance step never ran. The step failed because the service's registered paths had no acceptance folder ([#565](https://github.com/Azure/double/issues/565)). The run also found two other factory defects: a check that matches a generated value inside unrelated text ([#566](https://github.com/Azure/double/issues/566)), and failures on an arm64 Mac ([#567](https://github.com/Azure/double/issues/567)).
 
-The block below is an excerpt of `runner summary` for the run. It leaves out the three `runner act` commands and the matching list of actions after the run ended. Those actions replayed the run's commits onto `main`. The [run's account on #394](https://github.com/Azure/double/issues/394#issuecomment-7934453746) has the full summary.
+The block below is an excerpt of `runner summary` for the run. It leaves out the three `runner act` commands and the matching list of actions after the run ended. Those actions replayed the run's commits onto `main`. The run's dispatch program was named `copilot-dispatch`, and it did what `agent-dispatch copilot` does. The [run's account on #394](https://github.com/Azure/double/issues/394#issuecomment-7934453746) has the full summary.
 
 ```markdown
 ### Workflow run `azure-devops-agent-1`

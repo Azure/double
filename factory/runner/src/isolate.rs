@@ -20,6 +20,11 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[cfg(test)]
+#[expect(dead_code, reason = "the test needs no path helper")]
+#[path = "../../../xtask/tests/support/scratch.rs"]
+mod scratch;
+
 /// The variables that point Git at a repository other than the one a command names.
 const REDIRECTS: [&str; 6] = [
     "GIT_DIR",
@@ -317,21 +322,14 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 mod tests {
     use super::*;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test owns its scratch directory"
-    )]
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let root = std::env::temp_dir().join(format!("isolate-unit-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        root
-    }
+    use super::scratch::Scratch;
 
     /// A failed call removes only its own destination, even when its sibling has made their
     /// shared parent and not yet claimed its destination there.
     #[test]
     fn a_failed_call_leaves_its_siblings_parent() {
-        let root = scratch("siblings");
+        let scratch = Scratch::new("isolate-unit", "siblings");
+        let root = scratch.as_ref();
         let (failing, sibling) = (root.join("runs").join("one"), root.join("runs").join("two"));
         make_parents(&sibling).unwrap();
         claim(&failing).unwrap();
@@ -340,6 +338,5 @@ mod tests {
         assert!(root.join("runs").is_dir());
         take(&sibling).unwrap();
         assert!(sibling.is_dir());
-        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -1,4 +1,4 @@
-//! A question result: the output `copilot-dispatch` writes when an agent's reply ends by asking
+//! A question result: the output `agent-dispatch` writes when an agent's reply ends by asking
 //! the operator a question and the step can route back. It holds the question in
 //! `reply_question` and asks it of the step that owns the answer, such as
 //! `{"reply_question": Q, "needs_evidence": {"select-scope": [{"question": Q}]}}`, so the run

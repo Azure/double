@@ -10,14 +10,23 @@ use ring::rand::{SecureRandom, SystemRandom};
 /// # Errors
 ///
 /// Returns a message when the operating system's random source fails.
+pub fn opaque() -> Result<String, String> {
+    Ok(URL_SAFE_NO_PAD.encode(bytes::<32>()?))
+}
+
+/// `N` bytes from the operating system's random source, for a key its caller encodes.
+///
+/// # Errors
+///
+/// Returns a message when the operating system's random source fails.
 #[expect(
     clippy::disallowed_methods,
     reason = "keys and secrets come from the operating system's random source, never a seeded one"
 )]
-pub fn opaque() -> Result<String, String> {
-    let mut bytes = [0; 32];
+pub fn bytes<const N: usize>() -> Result<[u8; N], String> {
+    let mut bytes = [0; N];
     SystemRandom::new()
         .fill(&mut bytes)
         .map_err(|error| error.to_string())?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
+    Ok(bytes)
 }

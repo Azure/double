@@ -365,6 +365,30 @@ fn each_token_version_takes_its_issuer_and_signing_keys_from_its_own_discovery_d
     );
 }
 
+/// A call to a route outside [`SecretRoute`](super::SecretRoute) and
+/// [`VaultRoute`](super::VaultRoute) gets `404`.
+#[test]
+fn a_call_to_an_undeclared_route_is_not_found() {
+    let vault = KeyVault::with_clock(Arc::new(Directory::new()), ServiceClock::new());
+    let request = http::Request::builder()
+        .uri("/undeclared?api-version=7.5")
+        .body(Bytes::new())
+        .expect("a valid request");
+    let answer = super::handle(
+        &vault,
+        &Call::new(
+            "undeclared",
+            &[],
+            &request,
+            &Origins::default(),
+            &Gate::standard(),
+        ),
+    );
+    assert_eq!(answer.status(), http::StatusCode::NOT_FOUND);
+    let body: Value = serde_json::from_slice(answer.body()).expect("a JSON body");
+    assert_eq!(body, json!({"error": {"code": "NotFound"}}));
+}
+
 /// Each route names the operation of the pinned specification that its method and path answer:
 /// the secrets routes, including the trailing-slash and versioned aliases of `GetSecret` and
 /// `UpdateSecret`, and the vault routes on the Resource Manager.

@@ -172,6 +172,8 @@ The mailbox sets no cap on the number of messages, the number of inboxes, or the
 - A page scans the inbox from its newest message down to the cursor, so a page deep in a large inbox takes more time than the first page.
 - An export holds every message in one JSON document in memory, and an import reads one.
 
+An import request through the management API takes at most 16 MiB (16,777,216 bytes), the default [body limit](providers.md#body-limit). The `{"document":}` around the mail document takes 13 of them. `mail export` therefore refuses a document over 16,777,203 bytes with `413 TooLarge` and changes no inbox. `Mailbox::document` and `Mailbox::import` have no such limit.
+
 `crates/azure-double-mail/tests/measure.rs` delivers, pages, exports, and imports at 1,000 and 10,000 messages in one inbox and at 1,000 inboxes, checks that the answers are right at those sizes, and prints how long each took. Run `cargo test -p azure-double-mail --test measure -- --nocapture --test-threads 1` to see the timings, and add `--include-ignored` to include 10,000 inboxes, which takes tens of seconds in a debug build. The sizes are the largest that a test suite is expected to send. They are an assumption about test suites and not a limit of the mailbox.
 
 ## Send mail from an emulator
@@ -230,11 +232,11 @@ See [writes to several inboxes](#writes-to-several-inboxes) for what happens whe
 | mail delete | `DELETE /api/management/mail/{address}/messages/{id}` | Deletes a message. Deleting it again answers not found. |
 | mail address list | `GET /api/management/mail/addresses` | Lists the addresses that have inboxes, with how many messages each holds and how many are unread. |
 | mail import | `POST /api/management/mail` | Replaces the inbox of each address that a [mail document](#the-mail-document) lists and leaves the other inboxes as they are. A document with a bad field changes nothing. |
-| mail export | `GET /api/management/mail` | Returns every inbox as a mail document. |
+| mail export | `GET /api/management/mail` | Returns every inbox as a mail document. An export [too large to import back](#size-and-speed) answers `413 TooLarge`. |
 
 A message keeps no version, so the provider names each write in `Provider::unversioned_operations`, a read needs no entry, and no operation takes an `If-Match`. An address or ID that isn't valid, or a `limit` or `before` out of range, answers an `InvalidInput` error that says which value to change, and a message that isn't in the inbox answers `NotFound`.
 
-The tests in `crates/azure-double-mail/tests/manage.rs` call each operation through the provider contract and check the JSON it returns. A build serves these operations when it constructs `Mail` from a mailbox and lists it with its other providers. Start Azure Double with `azure-double start --service mail` to use these operations.
+The tests in `crates/azure-double-mail/tests/manage.rs` call each operation through the provider contract and check the JSON it returns. `crates/azure-double/tests/mail.rs` starts `azure-double` and checks the largest export that imports back and the refusal of one a byte larger. A build serves these operations when it constructs `Mail` from a mailbox and lists it with its other providers. Start Azure Double with `azure-double start --service mail` to use these operations.
 
 ## What the mail system emulates
 

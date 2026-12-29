@@ -205,7 +205,7 @@ echo '{{"spent": 6}}'
 }
 
 /// A service build started without `--budget` is authorized 200 units, which is 2,000 AI
-/// credits, about $20, at copilot-dispatch's default of 10 AI credits per unit.
+/// credits, about $20, at `agent-dispatch copilot`'s default of 10 AI credits per unit.
 #[test]
 fn service_build_defaults_to_two_thousand_ai_credits() {
     let walk = Walk::budgeted("service-build", "service-budget", &[], SERVICE_INPUTS, None);

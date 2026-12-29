@@ -14,7 +14,14 @@ use super::unseeded;
 /// A running instance, stopped when dropped.
 pub struct Instance {
     bin: &'static str,
-    _child: Child,
+    #[cfg_attr(
+        not(unix),
+        expect(
+            dead_code,
+            reason = "held so that dropping the instance stops the process"
+        )
+    )]
+    child: Child,
     pub ready: Value,
 }
 
@@ -36,11 +43,13 @@ impl Instance {
                 .envs(variables.iter().copied()),
         );
         let ready = child.ready();
-        Self {
-            bin,
-            _child: child,
-            ready,
-        }
+        Self { bin, child, ready }
+    }
+
+    /// Stops the instance and returns what it wrote to standard error.
+    #[cfg(unix)]
+    pub fn stop(mut self) -> String {
+        self.child.stop()
     }
 
     /// The endpoint `azure-double start` reports for `host`.

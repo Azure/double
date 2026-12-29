@@ -46,7 +46,7 @@ const DOCS: &str = "factory/fixtures/prompts/service-build/docs";
 pub(crate) const ROUTING: &str = "22";
 
 /// The step contract the production workflow passes, as `--contract` takes it.
-pub(crate) const CONTRACT: &str = "38";
+pub(crate) const CONTRACT: &str = "42";
 
 /// The step contract from which discovery asks scope about a dependency library in scope that
 /// sends no requests, and scope may drop it.
@@ -383,7 +383,7 @@ impl Tree {
     /// stand-in engine runs `cargo xtask coverage` in its build image. Any other tree has no
     /// build image, so it sets `DOUBLE_PROMPTS_HOST_CARGO=1` and its checks run the coverage
     /// stand-in workspace with the host's cargo. The acceptance check's opt-out and opt-in are
-    /// never set.
+    /// never set, and neither is a request to color cargo's output, which tests read.
     pub(crate) fn environment(&self, command: &mut Command) {
         for var in [
             "DOUBLE_ACCEPTANCE_HOST_CARGO",
@@ -393,6 +393,7 @@ impl Tree {
             "DOUBLE_PROMPTS_BUILD_IMAGE",
             "DOUBLE_INPUT_CACHE",
             "DOUBLE_CARGO_CONFIG",
+            "CARGO_TERM_COLOR",
             TOOLCHAIN,
         ] {
             command.env_remove(var);

@@ -79,6 +79,7 @@ fn bash(scratch: &Scratch) -> Command {
         .env("HOME", scratch.path("home"))
         .env("CARGO_HOME", scratch.path("cargo-home"))
         .env("SCRATCH", &scratch.0)
+        .env("XTASK", env!("CARGO_BIN_EXE_xtask"))
         .env("PORTAL", "false");
     command
 }
@@ -117,8 +118,8 @@ fn stand_in_uname(scratch: &Scratch, arch: &str) {
 /// the URL it fetches to `urls` and writes a program that succeeds, so the
 /// downloaded `rustup-init` runs; `sha256sum` logs the lines it checks to
 /// `checked` and accepts them; `tar` unpacks nothing; `sleep` logs its argument
-/// to `sleeps`. `cargo` logs each call to `cargo-calls`, and
-/// `cargo deny fetch db` fails until it has failed `failures` times.
+/// to `sleeps`. `cargo` logs each call to `cargo-calls`, hands `cargo xtask` to the real xtask,
+/// and `cargo deny fetch db` fails until it has failed `failures` times.
 fn stand_in_tools(scratch: &Scratch, failures: u32) {
     stand_in_uname(scratch, "x86_64");
     scratch.stand_in(
@@ -138,6 +139,7 @@ fn stand_in_tools(scratch: &Scratch, failures: u32) {
         "cargo",
         &format!(
             "echo \"$*\" >> \"$SCRATCH/cargo-calls\"\n\
+             if [[ $1 == xtask ]]; then shift; exec \"$XTASK\" \"$@\"; fi\n\
              if [[ $* == 'deny fetch db' ]]; then\n  \
                echo x >> \"$SCRATCH/advisory-attempts\"\n  \
                [[ $(grep -c x \"$SCRATCH/advisory-attempts\") -gt {failures} ]]\n\
@@ -262,7 +264,7 @@ fn only_the_verus_job_installs_unzip() {
 }
 
 #[test]
-fn verus_tools_check_the_pinned_archive_and_fetch_both_lockfiles() {
+fn verus_tools_check_the_pinned_archive_and_fetch_each_lockfile() {
     let scratch = Scratch::new("prepare-script", "verus-tools");
     stand_in_tools(&scratch, 0);
     fs::create_dir(scratch.path("home")).unwrap();
@@ -294,9 +296,122 @@ fn verus_tools_check_the_pinned_archive_and_fetch_both_lockfiles() {
     );
     let calls = scratch.lines("cargo-calls");
     assert!(calls.iter().any(|call| call == "fetch --locked"));
-    assert!(calls.iter().any(|call| {
-        call == "fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml"
-    }));
+    let proofs = pins["proofs"].as_array().unwrap();
+    assert!(proofs.len() > 1, "{proofs:?}");
+    for proof in proofs {
+        let manifest = proof["manifest"].as_str().unwrap();
+        let fetch = format!("fetch --locked --manifest-path {manifest}");
+        assert!(calls.contains(&fetch), "{fetch} in {calls:?}");
+    }
+}
+
+/// Runs `verus_tools` in a checkout whose pins file adds `extra` to the repository's pins, and
+/// returns the result with the manifests it fetched.
+fn verus_tools_with(name: &str, extra: &str) -> (Output, Vec<String>) {
+    let scratch = Scratch::new("prepare-script", name);
+    stand_in_tools(&scratch, 0);
+    fs::create_dir(scratch.path("home")).expect("create the home folder");
+    scratch.stand_in("unzip", "exit 0");
+    let checkout = scratch.path("checkout");
+    fs::create_dir_all(checkout.join("xtask/ci")).expect("create the checkout");
+    // xtask finds the repository it reads from Git.
+    let init = Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&checkout)
+        .output()
+        .expect("run git init");
+    assert!(init.status.success(), "{}", text(&init.stderr));
+    let pins = fs::read_to_string(root().join("xtask/ci/verus.toml")).expect("read the pins");
+    fs::write(
+        checkout.join("xtask/ci/verus.toml"),
+        format!("{pins}{extra}"),
+    )
+    .expect("write the pins");
+    let output = bash(&scratch)
+        .current_dir(&checkout)
+        .arg("-c")
+        .arg("set -euo pipefail\nsource \"$PREPARE\"\nverus_tools\n")
+        .env("PREPARE", root().join(SCRIPT))
+        .output()
+        .expect("run verus_tools");
+    let fetches = scratch
+        .lines("cargo-calls")
+        .into_iter()
+        .filter_map(|call| {
+            call.strip_prefix("fetch --locked --manifest-path ")
+                .map(str::to_owned)
+        })
+        .collect();
+    (output, fetches)
+}
+
+/// Each listed proof gets its own locked crates, so its offline check doesn't depend on another
+/// proof's lockfile. Preparation reads the list as the checker does, so each way TOML allows
+/// writing a proof counts: here an indented key, and a quoted table name and key.
+#[test]
+fn verus_tools_fetch_the_locked_crates_of_each_listed_proof() {
+    let (output, fetches) = verus_tools_with(
+        "verus-proofs",
+        "\n[[proofs]]\n  manifest = \"crates/proof-sample/verus/Cargo.toml\"\n\
+         package = \"proof-sample-proof\"\nproduction = \"proof-sample\"\n\
+         source = \"crates/proof-sample/src/lib.rs\"\nfunctions = [\"proof_sample::larger\"]\n\
+         \n[[\"proofs\"]]\n\"manifest\" = \"crates/proof-other/verus/Cargo.toml\"\n\
+         package = \"proof-other-proof\"\nproduction = \"proof-other\"\n\
+         source = \"crates/proof-other/src/lib.rs\"\nfunctions = [\"proof_other::larger\"]\n",
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let pins: toml::Table = fs::read_to_string(root().join("xtask/ci/verus.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let expected: Vec<&str> = pins["proofs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|proof| proof["manifest"].as_str().unwrap())
+        .chain([
+            "crates/proof-sample/verus/Cargo.toml",
+            "crates/proof-other/verus/Cargo.toml",
+        ])
+        .collect();
+    assert_eq!(fetches, expected);
+}
+
+/// A proof list the checker rejects stops preparation before any proof's crates are fetched,
+/// rather than preparing for a list the check then refuses.
+#[test]
+fn verus_tools_stop_on_a_proof_list_the_checker_rejects() {
+    let (output, fetches) = verus_tools_with(
+        "verus-rejected-proofs",
+        "\n[[proofs]]\nmanifest = \"crates/proof-other/verus/Cargo.toml\"\n",
+    );
+    assert!(!output.status.success());
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("each [[proofs]] in xtask/ci/verus.toml must set package"),
+        "{stderr}"
+    );
+    assert_eq!(fetches, Vec::<String>::new());
+}
+
+/// A manifest path with a line break would read as two paths here, so the checker's listing
+/// refuses it and preparation stops before fetching any proof's crates.
+#[test]
+fn verus_tools_stop_on_a_manifest_path_with_a_line_break() {
+    let (output, fetches) = verus_tools_with(
+        "verus-manifest-line-break",
+        "\n[[proofs]]\nmanifest = \"crates/proof-other\\nverus/Cargo.toml\"\n\
+         package = \"proof-other-proof\"\nproduction = \"proof-other\"\n\
+         source = \"crates/proof-other/src/lib.rs\"\nfunctions = [\"proof_other::larger\"]\n",
+    );
+    let stderr = text(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("proof-other-proof")
+            && stderr.contains("manifest paths can't contain line breaks"),
+        "{stderr}"
+    );
+    assert_eq!(fetches, Vec::<String>::new());
 }
 
 #[test]
@@ -315,7 +430,7 @@ fn a_bad_verus_archive_fails_before_extraction() {
 
 #[test]
 fn the_offline_verus_job_propagates_proof_and_control_failures() {
-    let workflow = fs::read_to_string(root().join(".github/workflows/ci.yml")).unwrap();
+    let workflow = fs::read_to_string(root().join(".github/workflows/ci-xtask.yml")).unwrap();
     let docs = yaml_rust2::YamlLoader::load_from_str(&workflow).unwrap();
     let suite = docs[0]["jobs"]["ci"]["steps"]
         .as_vec()
@@ -344,7 +459,7 @@ if [[ $1 == "$FAIL" ]]; then exit 17; fi"#,
         let mut expected = vec![format!("{solver} xtask verus")];
         if fail != "xtask" {
             expected.push(format!(
-                "{solver} test --locked --offline -p xtask --features verus-tests --test verus -- --exact --skip verus_reports_the_verified_decision"
+                "{solver} test --locked --offline -p xtask --features verus-tests --test verus -- --exact --skip verus_reports_each_listed_production_function"
             ));
         }
         assert_eq!(scratch.lines("cargo-calls"), expected);
@@ -469,7 +584,7 @@ fn without_a_step_the_script_prints_its_usage() {
         let stderr = text(&output.stderr);
         assert_eq!(output.status.code(), Some(2), "{stderr}");
         assert!(
-            stderr.contains("Usage: prepare.sh system|tools|musl|portal..."),
+            stderr.contains("Usage: prepare.sh system|tools|musl|portal|devops-client..."),
             "{stderr}"
         );
     }
@@ -645,12 +760,12 @@ fn stand_in_npm(scratch: &Scratch) {
     scratch.stand_in("npm", "printf '%s\\n' \"$@\" > \"$SCRATCH/npm-arguments\"");
 }
 
-/// The `npm` arguments of a portal restore from `registry`.
-fn portal_restore(registry: &str) -> Vec<String> {
+/// The `npm` arguments of a restore of `folder`'s packages from `registry`.
+fn restore(folder: &str, registry: &str) -> Vec<String> {
     [
         "ci",
         "--prefix",
-        "portal",
+        folder,
         &format!("--registry={registry}"),
         "--ignore-scripts",
         "--no-audit",
@@ -661,32 +776,37 @@ fn portal_restore(registry: &str) -> Vec<String> {
     .to_vec()
 }
 
-/// The portal step names its registry to npm: the public npm registry, or
-/// `NPM_REGISTRY` when it is set and not empty.
+/// The portal and devops-client steps name their registry to npm: the public npm
+/// registry, or `NPM_REGISTRY` when it is set and not empty.
 #[test]
-fn the_portal_step_restores_from_the_public_registry_or_npm_registry() {
-    for (variable, expected) in [
-        (None, "https://registry.npmjs.org/"),
-        (Some(""), "https://registry.npmjs.org/"),
-        (
-            Some("https://example.invalid/npm/"),
-            "https://example.invalid/npm/",
-        ),
+fn the_npm_steps_restore_from_the_public_registry_or_npm_registry() {
+    for (step, folder) in [
+        ("portal", "portal"),
+        ("devops-client", "tests/clients/azure-devops"),
     ] {
-        let scratch = Scratch::new("prepare-script", "portal");
-        stand_in_npm(&scratch);
-        let mut command = bash(&scratch);
-        command.args([SCRIPT, "portal"]);
-        if let Some(value) = variable {
-            command.env("NPM_REGISTRY", value);
+        for (variable, expected) in [
+            (None, "https://registry.npmjs.org/"),
+            (Some(""), "https://registry.npmjs.org/"),
+            (
+                Some("https://example.invalid/npm/"),
+                "https://example.invalid/npm/",
+            ),
+        ] {
+            let scratch = Scratch::new("prepare-script", step);
+            stand_in_npm(&scratch);
+            let mut command = bash(&scratch);
+            command.args([SCRIPT, step]);
+            if let Some(value) = variable {
+                command.env("NPM_REGISTRY", value);
+            }
+            let output = command.output().expect("bash runs");
+            assert!(
+                output.status.success(),
+                "the {step} step fails with NPM_REGISTRY {variable:?}: {}",
+                text(&output.stderr)
+            );
+            assert_eq!(scratch.lines("npm-arguments"), restore(folder, expected));
         }
-        let output = command.output().expect("bash runs");
-        assert!(
-            output.status.success(),
-            "the portal step fails with NPM_REGISTRY {variable:?}: {}",
-            text(&output.stderr)
-        );
-        assert_eq!(scratch.lines("npm-arguments"), portal_restore(expected));
     }
 }
 
@@ -695,7 +815,7 @@ fn the_portal_step_restores_from_the_public_registry_or_npm_registry() {
 #[test]
 fn tools_restores_the_portal_packages_through_the_portal_step() {
     for (portal, expected) in [
-        ("true", portal_restore("https://example.invalid/npm/")),
+        ("true", restore("portal", "https://example.invalid/npm/")),
         ("false", Vec::new()),
     ] {
         let scratch = Scratch::new("prepare-script", &format!("tools-portal-{portal}"));
@@ -829,8 +949,9 @@ fn the_restore_check_reads_only_yaml_workflows() {
     );
 }
 
-/// The portal test image and the workflows restore the portal's packages only
-/// through the portal step, so every restore uses the same registry rule.
+/// The portal test image restores the portal's packages through the portal step, and
+/// no workflow's `run` script restores npm packages itself, so these restores use the
+/// registry rule of `prepare.sh`.
 #[test]
 fn every_portal_restore_goes_through_the_portal_step() {
     let containerfile = fs::read_to_string(root().join("portal/Containerfile.test"))

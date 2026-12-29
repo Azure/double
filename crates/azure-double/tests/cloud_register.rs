@@ -3,16 +3,27 @@
 //! `azure-double cloud unregister` leaves each client's list of clouds, and its selection, as
 //! it was before. Register reads the endpoints from the running instance, so the test runs it on
 //! ports other than the defaults, and register refuses, changing nothing, when no instance runs.
+//! Each command also changes nothing when its record can't be read or written, register refuses
+//! a second cloud, and unregister leaves what register didn't add. When a client fails, the error
+//! gives the client's message, and the undo it prints, or a second unregister, puts each client
+//! back as it was.
 //! It also shows that the settings `azure-double cloud settings --output json` prints are all
-//! each released client needs to sign in and read the subscription.
+//! each released client needs to sign in and read the subscription. Under
+//! `--addressing named` with every default, the Azure CLI signs in and lists the tenant's users
+//! through Microsoft Graph, both in the cloud the printed settings register and in the cloud its
+//! endpoint discovery registers, and no request it makes and no token it holds names a host or
+//! audience outside Azure Double's own cloud.
 //!
 //! The test needs the Azure CLI's `az`, and PowerShell's `pwsh` with the `Az.Accounts` module,
 //! on `PATH`, builds only with the `engine` feature, and fails when either is missing. Each
 //! client keeps its configuration in the test's own directory, and each trusts the installation
 //! root through a setting in the test's environment, so no trust store and no configuration
-//! outside that directory changes. Every listener is on `localhost`, so the clients need no
-//! network. Run it with
-//! `cargo test --locked -p azure-double --features engine --test cloud_register`.
+//! outside that directory changes. Every listener is on the loopback interface, so the clients
+//! need no network. The named test listens on the default ports 7401 to 7404, which must be
+//! free, and needs `management`, `login` and `graph` under `azure-double.localhost` to resolve
+//! to 127.0.0.1, which a line in `/etc/hosts` gives. Tests listen on fixed ports, so run them
+//! one at a time:
+//! `cargo test --locked -p azure-double --features engine --test cloud_register -- --test-threads=1`.
 
 #![cfg(target_os = "linux")]
 
@@ -30,13 +41,17 @@ mod shell;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
+use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use child::Child;
 use instance::Instance;
 use serde_json::{Value, json};
@@ -51,15 +66,16 @@ const ARM_APP: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
 const SUBSCRIPTION: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const SECRET: &str = "cloud-register-client-secret";
 
-/// Resource Manager's origin: on `localhost`, as under the default addressing, but not on its
-/// default port, so that only the running instance can tell register where it is.
-const RESOURCE_MANAGER: &str = "https://localhost:17401";
-const AUTHORITY: &str = "https://localhost:17402";
-
-const ORIGINS: [(&str, &str); 3] = [
-    ("--resource-manager-origin", RESOURCE_MANAGER),
-    ("--authority-origin", AUTHORITY),
-    ("--graph-origin", "https://localhost:17403"),
+/// The options that put each listener on `localhost`, as under the default addressing, but on a
+/// free port, so that only the running instance can tell register where it is, and tests that
+/// run at the same time don't use the same ports.
+const ORIGINS: [&str; 6] = [
+    "--resource-manager-origin",
+    "https://localhost:0",
+    "--authority-origin",
+    "https://localhost:0",
+    "--graph-origin",
+    "https://localhost:0",
 ];
 
 /// A portal address nothing listens at.
@@ -67,11 +83,12 @@ const NO_PORTAL: &str = "http://127.0.0.1:1/";
 
 /// The settings that keep the clients from sending telemetry or checking for a newer version,
 /// which Azure Double gives every client it starts.
-const OPT_OUTS: [(&str, &str); 4] = [
+const OPT_OUTS: [(&str, &str); 5] = [
     ("AZURE_CORE_COLLECT_TELEMETRY", "false"),
     ("AZURE_CORE_CHECK_VERSION", "false"),
     ("POWERSHELL_TELEMETRY_OPTOUT", "1"),
     ("POWERSHELL_UPDATECHECK", "Off"),
+    ("AZUREPS_CHECK_FOR_UPGRADE", "false"),
 ];
 
 /// Bounds each `azure-double` command the test runs. Register and unregister each start the
@@ -223,22 +240,33 @@ impl Homes {
 
     /// The environments Azure PowerShell lists, by name.
     fn azure_powershell_environments(&self) -> String {
-        self.pwsh(
-            "(Get-AzEnvironment | Sort-Object Name | ForEach-Object Name) -join ','",
-            &[],
-        )
+        environment_names(&self.pwsh(LIST_ENVIRONMENTS, &[]))
     }
 }
 
-/// Starts Azure Double on the default addressing's origins, with a tenant whose client signs in
+/// Prints each environment name after `environment=`, so that [`environment_names`] can tell the
+/// names from the warnings that PowerShell writes to standard output too.
+const LIST_ENVIRONMENTS: &str =
+    "Get-AzEnvironment | Sort-Object Name | ForEach-Object { \"environment=$($_.Name)\" }";
+
+/// The names in what [`LIST_ENVIRONMENTS`] printed, separated by commas.
+fn environment_names(output: &str) -> String {
+    let names: Vec<&str> = output
+        .lines()
+        .filter_map(|line| line.trim_end().strip_prefix("environment="))
+        .collect();
+    assert!(!names.is_empty(), "no environment in\n{output}");
+    names.join(",")
+}
+
+/// Starts Azure Double on the origins in [`ORIGINS`], with a tenant whose client signs in
 /// with a secret and sees one subscription.
 fn start(homes: &Homes) -> Instance {
-    let mut extra = Vec::new();
-    for (option, origin) in ORIGINS {
-        extra.extend([option, origin]);
-    }
-    let instance =
-        Instance::start_with(BIN, &extra, &[("XDG_STATE_HOME", homes.state.as_os_str())]);
+    let instance = Instance::start_with(
+        BIN,
+        &ORIGINS,
+        &[("XDG_STATE_HOME", homes.state.as_os_str())],
+    );
     let tenant = json!({
         "organization": {"id": TENANT, "displayName": "Contoso",
             "verifiedDomains": [{"name": "contoso.example"}]},
@@ -292,8 +320,14 @@ fn select_other_clouds(homes: &Homes) {
     );
 }
 
-/// Signs each client in through the registered cloud and reads the subscription through it.
-fn read_through_the_registered_cloud(homes: &Homes, root: &str, directories: &str) {
+/// Signs each client in through the registered cloud and reads the subscription through it, from
+/// the Resource Manager endpoint `resource_manager`.
+fn read_through_the_registered_cloud(
+    homes: &Homes,
+    resource_manager: &str,
+    root: &str,
+    directories: &str,
+) {
     // The Azure CLI signs in at the registered authority, then reads the subscription from the
     // registered Resource Manager with a token for the registered audience. Two documented
     // settings in the test's environment, not in any client's code, let it: its bundle setting
@@ -342,7 +376,7 @@ fn read_through_the_registered_cloud(homes: &Homes, root: &str, directories: &st
             "--method",
             "get",
             "--url",
-            &format!("{RESOURCE_MANAGER}/subscriptions/{SUBSCRIPTION}?api-version=2022-12-01"),
+            &format!("{resource_manager}subscriptions/{SUBSCRIPTION}?api-version=2022-12-01"),
             "--query",
             "subscriptionId",
             "--output",
@@ -447,6 +481,7 @@ fn registered_clients_sign_in_through_the_cloud_and_unregister_restores_them() {
         "the Azure CLI uses the registered cloud"
     );
     // The registered endpoints are the ones the instance serves, ports included.
+    let resource_manager = instance.endpoint("resourceManager");
     let endpoints = homes.checked(
         "az",
         &[
@@ -463,11 +498,14 @@ fn registered_clients_sign_in_through_the_cloud_and_unregister_restores_them() {
     );
     assert_eq!(
         endpoints.split_whitespace().collect::<Vec<_>>(),
-        [format!("{RESOURCE_MANAGER}/").as_str(), AUTHORITY],
+        [
+            resource_manager,
+            instance.endpoint("authority").trim_end_matches('/')
+        ],
         "{registered}"
     );
 
-    read_through_the_registered_cloud(&homes, &root, &directories);
+    read_through_the_registered_cloud(&homes, resource_manager, &root, &directories);
 
     let unregistered = homes.azure_double(&["cloud", "unregister"]);
     for line in [
@@ -590,9 +628,235 @@ fn the_undo_unregister_prints_registers_the_cloud_again() {
     assert!(clouds.contains("AzureDouble\tTrue"), "{clouds}");
 }
 
-/// Runs `program` through a stand-in that records the arguments and environment of each run in
-/// `log`, then runs the program itself.
-fn stand_in(directory: &Path, program: &str, log: &Path) {
+/// Runs `azure-double` with `args` and checks that it fails and that its message holds each of
+/// `expected`.
+fn assert_refused(homes: &Homes, args: &[&str], expected: &[&str]) {
+    assert_failed(&homes.run(BIN, args, &[]), args, expected);
+}
+
+/// The same as [`assert_refused`], with `path` as the `PATH` that `azure-double` finds the
+/// clients on.
+fn assert_refused_on(homes: &Homes, path: &str, args: &[&str], expected: &[&str]) {
+    assert_failed(&homes.run(BIN, args, &[("PATH", path)]), args, expected);
+}
+
+/// Checks that `refused`, a run with `args`, failed and that its message holds each of
+/// `expected`.
+fn assert_failed(refused: &Output, args: &[&str], expected: &[&str]) {
+    let message = text(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(1), "{args:?}: {message}");
+    for part in expected {
+        assert!(message.contains(part), "{args:?}, {part:?}: {message}");
+    }
+}
+
+/// Runs `azure-double cloud unregister` and checks that it prints each of `expected`, and
+/// announces no change.
+fn assert_unregister_changes_nothing(homes: &Homes, expected: &[&str]) {
+    let printed = homes.azure_double(&["cloud", "unregister"]);
+    for line in expected {
+        assert!(
+            printed.lines().any(|found| found == *line),
+            "{line}: {printed}"
+        );
+    }
+    assert!(!printed.contains("Change:"), "{printed}");
+}
+
+#[test]
+fn register_refuses_a_second_cloud_until_the_first_is_unregistered() {
+    let homes = Homes::new(&directory("cloud-register-second-cloud"));
+    let first = homes.start();
+    homes.azure_double(&register(first.endpoint("portal")));
+    let clouds_registered = homes.azure_cli_clouds();
+    let environments_registered = homes.azure_powershell_environments();
+    let record = fs::read(homes.record()).expect("register writes its record");
+
+    let second = Instance::start_with(
+        BIN,
+        &[
+            "--addressing",
+            "named",
+            "--name-suffix",
+            "team.localhost",
+            "--resource-manager-origin",
+            "https://management.team.localhost:0",
+            "--authority-origin",
+            "https://login.team.localhost:0",
+            "--graph-origin",
+            "https://graph.team.localhost:0",
+        ],
+        &[("XDG_STATE_HOME", homes.state.as_os_str())],
+    );
+    assert_refused(
+        &homes,
+        &register(second.endpoint("portal")),
+        &[
+            "has the cloud AzureDouble from an earlier azure-double cloud register, so register \
+             changed nothing in it. Run 'azure-double cloud unregister --client azure-cli' first.",
+            "Azure PowerShell has the environment AzureDouble from an earlier azure-double cloud \
+             register, so register changed nothing in it. Run 'azure-double cloud unregister \
+             --client azure-powershell' first.",
+        ],
+    );
+    assert_eq!(homes.azure_cli_clouds(), clouds_registered);
+    assert_eq!(
+        homes.azure_powershell_environments(),
+        environments_registered
+    );
+    assert_eq!(
+        fs::read(homes.record()).expect("the record stays"),
+        record,
+        "the record still describes the first cloud"
+    );
+
+    homes.azure_double(&["cloud", "unregister"]);
+    homes.azure_double(&register(second.endpoint("portal")));
+    let clouds = homes.azure_cli_clouds();
+    assert!(clouds.contains("team.localhost\tTrue"), "{clouds}");
+    let environments = homes.azure_powershell_environments();
+    assert!(
+        environments.split(',').any(|name| name == "team.localhost"),
+        "{environments}"
+    );
+}
+
+#[test]
+fn unregister_changes_nothing_when_register_added_nothing_or_the_cloud_is_gone() {
+    let homes = Homes::new(&directory("cloud-register-nothing-to-remove"));
+    let clouds_before = homes.azure_cli_clouds();
+    let environments_before = homes.azure_powershell_environments();
+    let configuration = homes.azure_cli.display();
+    assert_unregister_changes_nothing(
+        &homes,
+        &[
+            &format!(
+                "azure-double cloud register added no cloud to the Azure CLI configuration in \
+                 {configuration}. Nothing changed."
+            ),
+            "azure-double cloud register added no environment to Azure PowerShell. Nothing \
+             changed.",
+        ],
+    );
+    assert_eq!(homes.azure_cli_clouds(), clouds_before);
+    assert_eq!(homes.azure_powershell_environments(), environments_before);
+
+    // The person removes what register added with each client's own commands.
+    let instance = homes.start();
+    homes.azure_double(&register(instance.endpoint("portal")));
+    homes.checked("az", &["cloud", "set", "--name", "AzureCloud"], &[]);
+    homes.checked("az", &["cloud", "unregister", "--name", "AzureDouble"], &[]);
+    homes.pwsh("Remove-AzEnvironment -Name AzureDouble | Out-Null", &[]);
+    assert_unregister_changes_nothing(
+        &homes,
+        &[
+            "The Azure CLI has no cloud named AzureDouble. Nothing changed.",
+            "Azure PowerShell has no environment named AzureDouble. Nothing changed.",
+        ],
+    );
+    assert!(
+        !homes.record().exists(),
+        "unregister forgets a cloud that's gone"
+    );
+}
+
+#[test]
+fn unregister_leaves_an_existing_cloud_that_is_no_longer_selected() {
+    let homes = Homes::new(&directory("cloud-register-selected-another"));
+    let instance = homes.start();
+    let mut args = register(instance.endpoint("portal"));
+    args.extend(["--client", "azure-cli"]);
+    // Without its record, register finds the cloud as one the person added.
+    homes.azure_double(&args);
+    fs::remove_file(homes.record()).expect("the record is removable");
+    homes.checked("az", &["cloud", "set", "--name", "AzureCloud"], &[]);
+    let selected = homes.azure_double(&args);
+    assert!(
+        selected.contains("Selected the cloud AzureDouble in the Azure CLI."),
+        "{selected}"
+    );
+
+    homes.checked("az", &["cloud", "set", "--name", "AzureChinaCloud"], &[]);
+    let clouds_before = homes.azure_cli_clouds();
+    assert_unregister_changes_nothing(
+        &homes,
+        &[
+            "The Azure CLI no longer selects the cloud AzureDouble, and register didn't add it, \
+             so it stays. Nothing changed.",
+        ],
+    );
+    assert_eq!(homes.azure_cli_clouds(), clouds_before);
+    assert!(!homes.record().exists(), "unregister forgets the cloud");
+}
+
+#[test]
+fn a_record_that_cannot_be_read_or_written_stops_each_command_before_it_changes_anything() {
+    let homes = Homes::new(&directory("cloud-register-unusable-record"));
+    let instance = homes.start();
+    let clouds_before = homes.azure_cli_clouds();
+    let environments_before = homes.azure_powershell_environments();
+    let args = register(instance.endpoint("portal"));
+    // A directory at a file's path stops a read or a write even for root, whom a file's mode
+    // doesn't stop.
+    let temporary = homes.record().with_extension("json.tmp");
+    fs::create_dir_all(homes.record()).expect("the directory is created");
+    assert_refused(
+        &homes,
+        &args,
+        &[
+            "Could not read",
+            "so azure-double cloud register changed nothing.",
+        ],
+    );
+    fs::remove_dir(homes.record()).expect("the directory is removable");
+    fs::create_dir(&temporary).expect("the directory is created");
+    assert_refused(
+        &homes,
+        &args,
+        &[
+            "Could not write",
+            "so azure-double cloud register changed nothing in the Azure CLI.",
+            "so azure-double cloud register changed nothing in Azure PowerShell.",
+        ],
+    );
+    assert_eq!(homes.azure_cli_clouds(), clouds_before);
+    assert_eq!(homes.azure_powershell_environments(), environments_before);
+
+    fs::remove_dir(&temporary).expect("the directory is removable");
+    homes.azure_double(&args);
+    let clouds_registered = homes.azure_cli_clouds();
+    let environments_registered = homes.azure_powershell_environments();
+    fs::create_dir(&temporary).expect("the directory is created");
+    assert_refused(
+        &homes,
+        &["cloud", "unregister"],
+        &[
+            "Could not write",
+            "so azure-double cloud unregister changed nothing in the Azure CLI.",
+            "so azure-double cloud unregister changed nothing in Azure PowerShell.",
+        ],
+    );
+
+    fs::remove_file(homes.record()).expect("the record is removable");
+    fs::create_dir(homes.record()).expect("the directory is created");
+    assert_refused(
+        &homes,
+        &["cloud", "unregister"],
+        &[
+            "Could not read",
+            "so azure-double cloud unregister changed nothing.",
+        ],
+    );
+    assert_eq!(homes.azure_cli_clouds(), clouds_registered);
+    assert_eq!(
+        homes.azure_powershell_environments(),
+        environments_registered
+    );
+}
+
+/// Writes a stand-in for `program` in `directory`, which runs the shell script `first`, then the
+/// program itself unless `first` exits. `first` can run the program as `"$real"`.
+fn stand_in(directory: &Path, program: &str, first: &str) {
     let real = Command::new("sh")
         .args(["-c", &format!("command -v {program}")])
         .output()
@@ -600,16 +864,29 @@ fn stand_in(directory: &Path, program: &str, log: &Path) {
     let real = text(&real.stdout);
     let real = real.trim();
     assert!(!real.is_empty(), "{program} is on PATH");
-    let script = directory.join(program);
     executable::write_executable(
-        &script,
-        &format!(
-            "#!/bin/sh\n{{ printf 'program={program}\\n'; printf 'arg=%s\\n' \"$@\"; env; \
-             printf -- '---\\n'; }} >> '{}'\nexec '{real}' \"$@\"\n",
-            log.display()
-        ),
+        &directory.join(program),
+        &format!("#!/bin/sh\nreal='{real}'\n{first}\nexec \"$real\" \"$@\"\n"),
     );
 }
+
+/// The test's `PATH` with `directory` first.
+fn path_with(directory: &Path) -> String {
+    let path = Command::new("sh")
+        .args(["-c", "printf %s \"$PATH\""])
+        .output()
+        .expect("sh runs");
+    format!("{}:{}", directory.display(), text(&path.stdout))
+}
+
+/// A script for [`stand_in`] that runs `action` when the program's arguments hold `command`. The
+/// program itself runs afterward unless `action` exits.
+fn when(command: &str, action: &str) -> String {
+    format!("case \"$*\" in *'{command}'*) {action} ;; esac")
+}
+
+/// What a stand-in does in place of a command that fails.
+const FAIL: &str = "echo 'the stand-in failed' >&2; exit 3";
 
 #[test]
 fn every_client_register_and_unregister_run_gets_the_telemetry_opt_outs() {
@@ -618,13 +895,17 @@ fn every_client_register_and_unregister_run_gets_the_telemetry_opt_outs() {
     fs::create_dir_all(&stand_ins).expect("the stand-in directory is created");
     let log = directory("cloud-register-opt-outs").join("runs.log");
     for program in ["az", "pwsh"] {
-        stand_in(&stand_ins, program, &log);
+        stand_in(
+            &stand_ins,
+            program,
+            &format!(
+                "{{ printf 'program={program}\\n'; printf 'arg=%s\\n' \"$@\"; env; \
+                 printf -- '---\\n'; }} >> '{}'",
+                log.display()
+            ),
+        );
     }
-    let path = Command::new("sh")
-        .args(["-c", "printf %s \"$PATH\""])
-        .output()
-        .expect("sh runs");
-    let path = format!("{}:{}", stand_ins.display(), text(&path.stdout));
+    let path = path_with(&stand_ins);
     let instance = homes.start();
 
     for args in [
@@ -669,6 +950,191 @@ fn every_client_register_and_unregister_run_gets_the_telemetry_opt_outs() {
             );
         }
     }
+}
+
+#[test]
+fn the_undo_a_failed_register_prints_leaves_each_client_as_it_was() {
+    let homes = Homes::new(&directory("cloud-register-client-fails"));
+    let stand_ins = homes.home.join("bin");
+    fs::create_dir(&stand_ins).expect("the stand-in directory is created");
+    let path = path_with(&stand_ins);
+    let clouds_before = homes.azure_cli_clouds();
+    let environments_before = homes.azure_powershell_environments();
+    let instance = homes.start();
+    let add_then_fail = format!("\"$real\" \"$@\" >/dev/null 2>&1; {FAIL}");
+
+    for (command, clouds_left, add, environment_added) in [
+        ("cloud register", clouds_before.clone(), FAIL, false),
+        // Each client has the cloud, though the Azure CLI doesn't have it selected.
+        (
+            "cloud set",
+            format!("{}\nAzureDouble\tFalse\n", clouds_before.trim_end()),
+            add_then_fail.as_str(),
+            true,
+        ),
+    ] {
+        stand_in(&stand_ins, "az", &when(command, FAIL));
+        stand_in(&stand_ins, "pwsh", &when("Add-AzEnvironment", add));
+        assert_refused_on(
+            &homes,
+            &path,
+            &register(instance.endpoint("portal")),
+            &[
+                &format!("az {command} --name AzureDouble"),
+                "failed (exit status: 3):\nthe stand-in failed\nTo remove what register changed, \
+                 run 'azure-double cloud unregister --client azure-cli'.",
+                "Azure PowerShell failed (exit status: 3):\nthe stand-in failed\nTo remove what \
+                 register changed, run 'azure-double cloud unregister --client \
+                 azure-powershell'.",
+            ],
+        );
+        assert_eq!(homes.azure_cli_clouds(), clouds_left, "{command}");
+        let environments_left = homes.azure_powershell_environments();
+        assert_eq!(
+            environments_left
+                .split(',')
+                .any(|name| name == "AzureDouble"),
+            environment_added,
+            "{command}: {environments_left}"
+        );
+
+        for client in ["azure-cli", "azure-powershell"] {
+            homes.azure_double(&["cloud", "unregister", "--client", client]);
+        }
+        assert_eq!(homes.azure_cli_clouds(), clouds_before, "{command}");
+        assert_eq!(
+            homes.azure_powershell_environments(),
+            environments_before,
+            "{command}"
+        );
+        assert!(!homes.record().exists(), "{command}");
+    }
+}
+
+#[test]
+fn unregister_finishes_when_it_runs_again_after_a_client_fails() {
+    let homes = Homes::new(&directory("cloud-unregister-client-fails"));
+    let stand_ins = homes.home.join("bin");
+    fs::create_dir(&stand_ins).expect("the stand-in directory is created");
+    let path = path_with(&stand_ins);
+    // Not the cloud unregister selects when it knows no earlier one.
+    homes.checked("az", &["cloud", "set", "--name", "AzureChinaCloud"], &[]);
+    let clouds_before = homes.azure_cli_clouds();
+    let environments_before = homes.azure_powershell_environments();
+    let instance = homes.start();
+    stand_in(&stand_ins, "pwsh", &when("Remove-AzEnvironment", FAIL));
+
+    for (command, failed, cloud_left) in [
+        (
+            "cloud set",
+            "az cloud set --name AzureChinaCloud",
+            "AzureDouble\tTrue",
+        ),
+        (
+            "cloud unregister",
+            "az cloud unregister --name AzureDouble",
+            "AzureDouble\tFalse",
+        ),
+    ] {
+        homes.azure_double(&register(instance.endpoint("portal")));
+        let environments_registered = homes.azure_powershell_environments();
+        stand_in(&stand_ins, "az", &when(command, FAIL));
+        assert_refused_on(
+            &homes,
+            &path,
+            &["cloud", "unregister"],
+            &[
+                &format!("{failed} failed (exit status: 3):\nthe stand-in failed"),
+                "Azure PowerShell failed (exit status: 3):\nthe stand-in failed",
+            ],
+        );
+        assert!(homes.azure_cli_clouds().contains(cloud_left), "{command}");
+        assert_eq!(
+            homes.azure_powershell_environments(),
+            environments_registered,
+            "{command}"
+        );
+
+        homes.azure_double(&["cloud", "unregister"]);
+        assert_eq!(homes.azure_cli_clouds(), clouds_before, "{command}");
+        assert_eq!(
+            homes.azure_powershell_environments(),
+            environments_before,
+            "{command}"
+        );
+        assert!(!homes.record().exists(), "{command}");
+    }
+}
+
+#[test]
+fn azure_cli_clouds_that_cannot_be_read_stop_each_command_before_it_changes_the_azure_cli() {
+    let homes = Homes::new(&directory("cloud-register-unreadable-client"));
+    let stand_ins = homes.home.join("bin");
+    fs::create_dir(&stand_ins).expect("the stand-in directory is created");
+    let instance = homes.start();
+    let mut args = register(instance.endpoint("portal"));
+    args.extend(["--client", "azure-cli"]);
+
+    let clouds_before = homes.azure_cli_clouds();
+    assert_unreadable_clouds(&homes, &stand_ins, &args);
+    assert_eq!(homes.azure_cli_clouds(), clouds_before);
+    assert!(!homes.record().exists(), "register records nothing");
+
+    homes.azure_double(&args);
+    let clouds_registered = homes.azure_cli_clouds();
+    let record = fs::read(homes.record()).expect("register writes the record");
+    assert_unreadable_clouds(
+        &homes,
+        &stand_ins,
+        &["cloud", "unregister", "--client", "azure-cli"],
+    );
+    assert_eq!(homes.azure_cli_clouds(), clouds_registered);
+    assert_eq!(
+        fs::read(homes.record()).expect("unregister keeps the record"),
+        record
+    );
+}
+
+/// Runs `azure-double` with `args` when `az cloud list` prints no list, when it fails, and when
+/// `az` can't run, and checks that each run fails and says why. `stand_ins` holds the `az` that
+/// each run finds.
+fn assert_unreadable_clouds(homes: &Homes, stand_ins: &Path, args: &[&str]) {
+    for (action, expected) in [
+        (
+            "echo '{}'; exit 0",
+            "az cloud list printed something other than a list:\n{}",
+        ),
+        (
+            FAIL,
+            "az cloud list --output json failed (exit status: 3):\nthe stand-in failed",
+        ),
+    ] {
+        stand_in(stand_ins, "az", &when("cloud list", action));
+        assert_refused_on(homes, &path_with(stand_ins), args, &[expected]);
+    }
+    // With only this directory on the path, the one `az` is a file that can't run.
+    let az = stand_ins.join("az");
+    fs::set_permissions(&az, fs::Permissions::from_mode(0o600)).expect("mode 0600");
+    let path = stand_ins.display().to_string();
+    assert_refused_on(homes, &path, args, &["Could not run az: "]);
+    fs::remove_file(&az).expect("the stand-in is removable");
+}
+
+#[test]
+fn a_powershell_warning_is_not_read_as_an_environment_name() {
+    let homes = Homes::new(&directory("cloud-register-warning"));
+    let warned = homes.pwsh(
+        &format!("Write-Warning 'A newer version is available.'; {LIST_ENVIRONMENTS}"),
+        &[],
+    );
+    assert!(
+        warned.contains("A newer version is available."),
+        "PowerShell writes the warning to standard output:\n{warned}"
+    );
+    assert_eq!(
+        environment_names(&warned),
+        homes.azure_powershell_environments()
+    );
 }
 
 #[test]
@@ -973,17 +1439,16 @@ fn setting_variables(value: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Runs the Azure CLI with the settings' environment and commands as the settings give them,
-/// then signs in and reads the subscription.
-fn the_printed_azure_cli_settings_read_the_subscription(homes: &Homes, settings: &Value) {
+/// Runs the Azure CLI commands the settings print, with the environment they give, checks that
+/// the Azure CLI then uses the cloud they register, and returns that environment.
+fn register_with_the_printed_azure_cli_settings(
+    homes: &Homes,
+    settings: &Value,
+) -> Vec<(String, String)> {
     let mut variables = setting_variables(&settings["environment"]);
     variables.extend(setting_variables(
         &settings["clients"]["azureCli"]["environment"],
     ));
-    let variables: Vec<(&str, &str)> = variables
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
     for command in settings["clients"]["azureCli"]["commands"]
         .as_array()
         .expect("commands")
@@ -995,12 +1460,33 @@ fn the_printed_azure_cli_settings_read_the_subscription(homes: &Homes, settings:
             .map(setting)
             .collect();
         assert_eq!(arguments[0], "az");
-        homes.checked("az", &arguments[1..], &variables);
+        homes.checked("az", &arguments[1..], &borrowed(&variables));
     }
+    let name = setting(&settings["cloud"]["name"]);
     assert!(
-        homes.azure_cli_clouds().contains("AzureDouble\tTrue"),
+        homes.azure_cli_clouds().contains(&format!("{name}\tTrue")),
         "the Azure CLI uses the cloud the settings register"
     );
+    variables
+}
+
+/// The names and values of `variables`, borrowed as [`Homes::run`] takes them.
+fn borrowed(variables: &[(String, String)]) -> Vec<(&str, &str)> {
+    variables
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect()
+}
+
+/// Runs the Azure CLI with the settings' environment and commands as the settings give them,
+/// then signs in and reads the subscription.
+fn the_printed_azure_cli_settings_read_the_subscription(
+    homes: &Homes,
+    instance: &Instance,
+    settings: &Value,
+) {
+    let variables = register_with_the_printed_azure_cli_settings(homes, settings);
+    let variables = borrowed(&variables);
     let signed_in = homes.checked(
         "az",
         &[
@@ -1021,7 +1507,7 @@ fn the_printed_azure_cli_settings_read_the_subscription(homes: &Homes, settings:
     );
     assert_eq!(signed_in.trim(), SUBSCRIPTION);
     let resource_manager = setting(&settings["cloud"]["resourceManager"]);
-    assert_eq!(resource_manager, format!("{RESOURCE_MANAGER}/"));
+    assert_eq!(resource_manager, instance.endpoint("resourceManager"));
     let read = homes.checked(
         "az",
         &[
@@ -1065,7 +1551,7 @@ fn the_printed_settings_alone_configure_each_client_to_read_the_subscription() {
     let exports = homes.azure_double(&trust[1..]);
     let directories = exported(&exports, "SSL_CERT_DIR");
 
-    the_printed_azure_cli_settings_read_the_subscription(&homes, &settings);
+    the_printed_azure_cli_settings_read_the_subscription(&homes, &instance, &settings);
 
     // Azure PowerShell: the environment it adds, the settings' sign-in line with the test's own
     // service principal and no other switch, and the subscription list the settings print.
@@ -1092,4 +1578,390 @@ fn the_printed_settings_alone_configure_each_client_to_read_the_subscription() {
         format!("subscriptions: {SUBSCRIPTION}"),
         "{read}"
     );
+}
+
+/// The suffix `--addressing named` serves every name under when `--name-suffix` names no other.
+const NAMED_SUFFIX: &str = "azure-double.localhost";
+/// Microsoft Graph's application ID.
+const GRAPH_APP: &str = "00000003-0000-0000-c000-000000000000";
+const GRAPH_SP: &str = "55555555-5555-4555-8555-555555555555";
+/// Microsoft Graph's `User.Read.All` application role.
+const USER_READ_ALL: &str = "df021288-bdef-4463-88db-98f22de89214";
+const USER: &str = "44444444-4444-4444-8444-444444444444";
+const MEMBER: &str = "member@contoso.example";
+
+/// Starts Azure Double under `--addressing named` with every default but the portal's port: the
+/// suffix, the sign-in authority and the ports of Resource Manager, the authority, Microsoft Graph
+/// and Key Vault. Returns the process, which stops when dropped, and the portal.
+fn start_named(homes: &Homes) -> (Child, String) {
+    let mut child = Child::spawn(
+        unseeded::command(BIN)
+            .args(["start", "--addressing", "named"])
+            .args(["--portal-port", "0", "--output", "json"])
+            .env("XDG_STATE_HOME", &homes.state),
+    );
+    let ready = child.ready();
+    let portal = setting(&ready["endpoints"]["portal"]).to_owned();
+    (child, portal)
+}
+
+/// Imports, through `portal`, a tenant whose client signs in with a secret, sees one
+/// subscription, and holds Microsoft Graph's `User.Read.All` role to list the tenant's one user.
+/// Resource Manager's and Microsoft Graph's service principals are named for the resources
+/// `cloud`, the settings' cloud, publishes, with and without the final `/`.
+fn import_the_named_tenant(homes: &Homes, portal: &str, cloud: &Value) {
+    let audience = setting(&cloud["resourceManagerAudience"]);
+    let graph = setting(&cloud["graph"]);
+    let tenant = json!({
+        "organization": {"id": TENANT, "displayName": "Contoso",
+            "verifiedDomains": [{"name": "contoso.example"}]},
+        "users": [{"id": USER, "accountEnabled": true, "userType": "Member",
+            "displayName": "Synthetic Member", "userPrincipalName": MEMBER}],
+        "applications": [{"id": CLIENT, "appId": CLIENT,
+            "passwordCredentials": [{"keyId": "66666666-6666-4666-8666-666666666666",
+                "secretText": SECRET, "startDateTime": "2020-01-01T00:00:00Z",
+                "endDateTime": "2099-01-01T00:00:00Z"}]}],
+        "servicePrincipals": [{"id": CLIENT_SP, "appId": CLIENT},
+            {"id": ARM_SP, "appId": ARM_APP, "servicePrincipalNames":
+                [ARM_APP, audience, audience.trim_end_matches('/')]},
+            {"id": GRAPH_SP, "appId": GRAPH_APP, "servicePrincipalNames":
+                [GRAPH_APP, graph, graph.trim_end_matches('/')],
+                "appRoles": [{"id": USER_READ_ALL, "value": "User.Read.All", "isEnabled": true,
+                    "allowedMemberTypes": ["Application"]}]}],
+        "appRoleAssignments": [{"id": "graph-reader", "principalId": CLIENT_SP,
+            "resourceId": GRAPH_SP, "appRoleId": USER_READ_ALL}],
+        "subscriptions": [{"subscriptionId": SUBSCRIPTION, "displayName": "First"}]
+    });
+    homes.azure_double(&[
+        "tenant",
+        "import",
+        "--document",
+        &tenant.to_string(),
+        "--portal",
+        portal,
+    ]);
+}
+
+/// The host and port `url` names, such as `login.azure-double.localhost:7402`, or `url` itself
+/// when it names no scheme.
+fn authority_of(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().unwrap_or_default()
+}
+
+/// Whether the host of `authority`, a host with or without a port, is a name under
+/// [`NAMED_SUFFIX`].
+fn under_the_suffix(authority: &str) -> bool {
+    let host = authority.split(':').next().unwrap_or_default();
+    host.strip_suffix(NAMED_SUFFIX)
+        .is_some_and(|label| label.ends_with('.'))
+}
+
+/// Fails the test, naming the gap, unless each of `hosts`, written `name:port`, resolves to
+/// 127.0.0.1, where `--addressing named` listens, and to no address off the loopback interface.
+fn assert_resolves_to_loopback(hosts: &BTreeSet<String>) {
+    for host in hosts {
+        let addresses: Vec<SocketAddr> = host
+            .to_socket_addrs()
+            .map(Iterator::collect)
+            .unwrap_or_default();
+        assert!(
+            addresses
+                .iter()
+                .any(|address| address.ip() == Ipv4Addr::LOCALHOST)
+                && addresses.iter().all(|address| address.ip().is_loopback()),
+            "{host} resolves to {addresses:?}: this test needs each name `azure-double status` \
+             checks under --addressing named to resolve to 127.0.0.1"
+        );
+    }
+}
+
+/// The value each option of the printed `az cloud register` command gives, by option, with an
+/// empty value for a switch.
+fn printed_registration(settings: &Value) -> BTreeMap<String, String> {
+    let register: Vec<&str> = settings["clients"]["azureCli"]["commands"]
+        .as_array()
+        .expect("commands")
+        .iter()
+        .map(|command| {
+            command
+                .as_array()
+                .expect("an argument array")
+                .iter()
+                .map(setting)
+                .collect::<Vec<_>>()
+        })
+        .find(|arguments| arguments.get(1..3) == Some(&["cloud", "register"][..]))
+        .expect("a register command");
+    let mut options = BTreeMap::new();
+    let mut arguments = register[3..].iter().peekable();
+    while let Some(option) = arguments.next() {
+        let value = arguments.next_if(|value| !value.starts_with("--"));
+        options.insert(
+            (*option).to_owned(),
+            value.copied().unwrap_or_default().to_owned(),
+        );
+    }
+    options
+}
+
+/// Runs the Azure CLI with `--debug` and returns its standard output and its debug log, failing
+/// the test when it fails.
+fn debugged(homes: &Homes, args: &[&str], variables: &[(&str, &str)]) -> (String, String) {
+    let mut args = args.to_vec();
+    args.push("--debug");
+    let output = homes.run("az", &args, variables);
+    let log = text(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "az {args:?}:\n{}{log}",
+        text(&output.stdout)
+    );
+    (text(&output.stdout), log)
+}
+
+/// The `name:port` of each connection a debug log shows the Azure CLI opening, as urllib3 logs
+/// it: `Starting new HTTPS connection (1): login.azure-double.localhost:7402`.
+fn connections(log: &str) -> BTreeSet<String> {
+    log.lines()
+        .filter_map(|line| {
+            let (_, rest) = line.split_once("Starting new HTTP")?;
+            let (_, address) = rest.split_once("): ")?;
+            Some(address.split_whitespace().next()?.to_owned())
+        })
+        .collect()
+}
+
+/// The claims of each access token in the Azure CLI's token cache, which is a plain file on
+/// Linux, with the authority host the cache keeps it under.
+fn cached_access_tokens(homes: &Homes) -> Vec<(String, Value)> {
+    let path = homes.azure_cli.join("msal_token_cache.json");
+    let cache =
+        fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let cache: Value = serde_json::from_str(&cache).expect("the token cache is JSON");
+    cache["AccessToken"]
+        .as_object()
+        .unwrap_or_else(|| panic!("access tokens: {cache}"))
+        .values()
+        .map(|entry| {
+            let token = setting(&entry["secret"]);
+            let payload = token.split('.').nth(1).expect("a JSON Web Token");
+            let claims = URL_SAFE_NO_PAD.decode(payload).expect("base64url claims");
+            let claims: Value = serde_json::from_slice(&claims).expect("JSON claims");
+            (setting(&entry["environment"]).to_owned(), claims)
+        })
+        .collect()
+}
+
+/// Checks that every token the Azure CLI holds is for one of `audiences` and names no host
+/// outside [`NAMED_SUFFIX`], in its issuer or any other claim, and that the cache keeps each
+/// under an authority host inside it.
+fn assert_tokens_name_only_the_suffix(homes: &Homes, audiences: &BTreeSet<&str>) {
+    let tokens = cached_access_tokens(homes);
+    let held: BTreeSet<&str> = tokens
+        .iter()
+        .map(|(_, claims)| setting(&claims["aud"]))
+        .collect();
+    assert_eq!(
+        &held, audiences,
+        "the audiences of the tokens the Azure CLI holds"
+    );
+    for (environment, claims) in &tokens {
+        assert!(under_the_suffix(environment), "{environment}");
+        assert!(claims["iss"].is_string(), "{claims}");
+        for (claim, value) in claims.as_object().expect("a claims object") {
+            if let Some(url) = value.as_str().filter(|value| value.contains("://")) {
+                assert!(under_the_suffix(authority_of(url)), "{claim}: {url}");
+            }
+        }
+    }
+}
+
+/// The cloud named `name` as `az cloud show` prints it.
+fn azure_cli_cloud(homes: &Homes, name: &str) -> Value {
+    let shown = homes.checked(
+        "az",
+        &["cloud", "show", "--name", name, "--output", "json"],
+        &[],
+    );
+    serde_json::from_str(&shown).expect("the cloud is JSON")
+}
+
+/// Checks that every endpoint and suffix `cloud`, as `az cloud show` prints it, sets is a URL or
+/// name under [`NAMED_SUFFIX`].
+fn assert_cloud_names_only_the_suffix(cloud: &Value) {
+    for group in ["endpoints", "suffixes"] {
+        let fields = cloud[group]
+            .as_object()
+            .unwrap_or_else(|| panic!("{group}: {cloud}"));
+        for (field, value) in fields {
+            if let Some(value) = value.as_str() {
+                let authority = authority_of(value.trim_start_matches('.'));
+                assert!(under_the_suffix(authority), "{group}.{field}: {value}");
+            }
+        }
+    }
+}
+
+/// Registers the cloud again, in a configuration of its own, through the Azure CLI's endpoint
+/// discovery from Resource Manager's origin alone, checks that it reaches only Resource Manager
+/// and registers each endpoint and suffix the printed command gives, and returns that
+/// configuration with the cloud selected. Discovery keeps Resource Manager's endpoint as the
+/// command line gives it: an origin without the final `/`, which the request path that discovery
+/// appends to it would otherwise double. The metadata gives the authority as its origin with the
+/// final `/`, and the printed command gives it without; the Azure CLI drops that `/` before it
+/// signs in
+/// ([`_get_authority_url`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/auth/identity.py#L416-L433)),
+/// so the authorities are compared without it.
+fn discovery_registers_what_the_settings_print(
+    homes: &Homes,
+    settings: &Value,
+    variables: &[(&str, &str)],
+) -> Homes {
+    let name = setting(&settings["cloud"]["name"]);
+    let resource_manager = setting(&settings["cloud"]["resourceManager"]).trim_end_matches('/');
+    let discovering = Homes::new(&directory("cloud-register-named-discovery"));
+    let (_, log) = debugged(
+        &discovering,
+        &[
+            "cloud",
+            "register",
+            "--name",
+            name,
+            "--endpoint-resource-manager",
+            resource_manager,
+        ],
+        variables,
+    );
+    assert_eq!(
+        connections(&log),
+        BTreeSet::from([authority_of(resource_manager).to_owned()]),
+        "discovery reaches Resource Manager alone"
+    );
+    let discovered = azure_cli_cloud(&discovering, name);
+    let printed = azure_cli_cloud(homes, name);
+    assert_cloud_names_only_the_suffix(&discovered);
+    assert_cloud_names_only_the_suffix(&printed);
+    for (group, field) in [
+        ("endpoints", "activeDirectoryResourceId"),
+        ("endpoints", "microsoftGraphResourceId"),
+        ("suffixes", "keyvaultDns"),
+    ] {
+        assert!(
+            printed[group][field].is_string(),
+            "{group}.{field}: {printed}"
+        );
+        assert_eq!(
+            discovered[group][field], printed[group][field],
+            "{group}.{field}"
+        );
+    }
+    assert_eq!(
+        setting(&discovered["endpoints"]["activeDirectory"]).trim_end_matches('/'),
+        setting(&printed["endpoints"]["activeDirectory"]).trim_end_matches('/'),
+        "endpoints.activeDirectory"
+    );
+    assert_eq!(
+        setting(&discovered["endpoints"]["resourceManager"]),
+        setting(&printed["endpoints"]["resourceManager"]).trim_end_matches('/'),
+    );
+    discovering.checked("az", &["cloud", "set", "--name", name], variables);
+    discovering
+}
+
+/// Signs the Azure CLI in as the tenant's client and lists the tenant's users through Microsoft
+/// Graph, checking what each prints, and returns the `name:port` of each connection it opened.
+fn sign_in_and_list_the_users(homes: &Homes, variables: &[(&str, &str)]) -> BTreeSet<String> {
+    let (signed_in, signing_in) = debugged(
+        homes,
+        &[
+            "login",
+            "--service-principal",
+            "--username",
+            CLIENT,
+            "--password",
+            SECRET,
+            "--tenant",
+            TENANT,
+            "--query",
+            "[].id",
+            "--output",
+            "tsv",
+        ],
+        variables,
+    );
+    assert_eq!(signed_in.trim(), SUBSCRIPTION);
+    let (users, listing) = debugged(
+        homes,
+        &[
+            "ad",
+            "user",
+            "list",
+            "--query",
+            "[].userPrincipalName",
+            "--output",
+            "tsv",
+        ],
+        variables,
+    );
+    assert_eq!(users.trim(), MEMBER);
+    let mut reached = connections(&signing_in);
+    reached.extend(connections(&listing));
+    reached
+}
+
+#[test]
+fn under_the_named_addressing_the_azure_cli_meets_no_public_host_or_audience() {
+    let homes = Homes::new(&directory("cloud-register-named"));
+    let (_server, portal) = start_named(&homes);
+    let settings: Value = serde_json::from_str(
+        &homes.azure_double(&["cloud", "settings", "--portal", &portal, "--output", "json"]),
+    )
+    .expect("the settings are JSON");
+    let cloud = &settings["cloud"];
+    assert_eq!(cloud["name"], NAMED_SUFFIX);
+    let hosts = BTreeSet::from(
+        ["resourceManager", "authority", "graph"]
+            .map(|key| authority_of(setting(&cloud[key])).to_owned()),
+    );
+    assert_resolves_to_loopback(&hosts);
+    import_the_named_tenant(&homes, &portal, cloud);
+
+    // The settings alone: root trust for one shell, then the printed `az` commands.
+    let trust: Vec<&str> = settings["rootTrust"]["command"]
+        .as_array()
+        .expect("an argument array")
+        .iter()
+        .map(setting)
+        .collect();
+    homes.azure_double(&trust[1..]);
+    let variables = register_with_the_printed_azure_cli_settings(&homes, &settings);
+    let variables = borrowed(&variables);
+    let printed = printed_registration(&settings);
+    for (option, value) in &printed {
+        if value.contains("://") {
+            assert!(under_the_suffix(authority_of(value)), "{option} {value}");
+        }
+    }
+    assert_eq!(
+        printed["--suffix-keyvault-dns"],
+        format!(".vault.{NAMED_SUFFIX}:7404")
+    );
+
+    let reached = sign_in_and_list_the_users(&homes, &variables);
+    assert_eq!(reached, hosts, "the hosts the Azure CLI connects to");
+    let audiences = BTreeSet::from([
+        setting(&cloud["resourceManagerAudience"]),
+        setting(&cloud["graph"]),
+    ]);
+    assert_tokens_name_only_the_suffix(&homes, &audiences);
+
+    let discovering = discovery_registers_what_the_settings_print(&homes, &settings, &variables);
+    let reached = sign_in_and_list_the_users(&discovering, &variables);
+    assert_eq!(
+        reached, hosts,
+        "the hosts the Azure CLI connects to in the discovered cloud"
+    );
+    assert_tokens_name_only_the_suffix(&discovering, &audiences);
 }

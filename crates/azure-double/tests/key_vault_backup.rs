@@ -835,6 +835,97 @@ fn trailing_slash_get_and_patch_target_only_the_latest_version() {
     assert!(read.get("contentType").is_none(), "{read}");
 }
 
+/// Update Secret leaves attributes that a request doesn't name unchanged, as its published
+/// description says:
+/// <https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json>
+#[test]
+fn updating_one_validity_date_keeps_the_other_attributes_and_the_other_version() {
+    let server = Server::start();
+    let name = "/secrets/sample-secret";
+    // Secrets are enabled by default, so only a disabled version shows that an update keeps it.
+    let (status, first) = server.request(
+        "PUT",
+        name,
+        &json!({
+            "value": "first",
+            "attributes": {"enabled": false, "nbf": 1_700_000_000, "exp": 1_800_000_000}
+        }),
+    );
+    assert_eq!(status, 200, "{first}");
+    let (status, latest) = server.request(
+        "PUT",
+        name,
+        &json!({
+            "value": "latest",
+            "attributes": {"nbf": 1_700_000_000, "exp": 1_800_000_000}
+        }),
+    );
+    assert_eq!(status, 200, "{latest}");
+    let path = format!("{name}/{}", version_of(&first));
+
+    for (change, enabled, not_before, expires) in [
+        (
+            json!({"exp": 1_900_000_000}),
+            false,
+            1_700_000_000,
+            1_900_000_000,
+        ),
+        (
+            json!({"nbf": 1_750_000_000}),
+            false,
+            1_750_000_000,
+            1_900_000_000,
+        ),
+        (json!({"enabled": true}), true, 1_750_000_000, 1_900_000_000),
+    ] {
+        let (status, updated) = server.request("PATCH", &path, &json!({"attributes": change}));
+        assert_eq!(status, 200, "{updated}");
+        let attributes = &updated["attributes"];
+        assert_eq!(attributes["enabled"], enabled, "{change}: {updated}");
+        assert_eq!(attributes["nbf"], not_before, "{change}: {updated}");
+        assert_eq!(attributes["exp"], expires, "{change}: {updated}");
+    }
+
+    let (status, read) = server.request("GET", &path, &json!({}));
+    assert_eq!(status, 200, "{read}");
+    assert_eq!(read["value"], "first");
+    assert_eq!(read["attributes"]["nbf"], 1_750_000_000, "{read}");
+    assert_eq!(read["attributes"]["exp"], 1_900_000_000, "{read}");
+    let (status, read) = server.request("GET", name, &json!({}));
+    assert_eq!(status, 200, "{read}");
+    assert_eq!(read, latest);
+}
+
+#[test]
+fn a_missing_version_and_a_repeated_delete_are_not_found() {
+    let server = Server::start();
+    let name = "/secrets/sample-secret";
+    let (status, set) = server.request("PUT", name, &json!({"value": "synthetic"}));
+    assert_eq!(status, 200, "{set}");
+
+    let (status, error) = server.request(
+        "GET",
+        &format!("{name}/00000000000000000000000000000000"),
+        &json!({}),
+    );
+    assert_eq!(status, 404, "{error}");
+    assert_eq!(error["error"]["code"], "SecretNotFound", "{error}");
+
+    let (status, deleted) = server.request("DELETE", name, &json!({}));
+    assert_eq!(status, 200, "{deleted}");
+    let (status, error) = server.request("DELETE", name, &json!({}));
+    assert_eq!(status, 404, "{error}");
+    assert_eq!(error["error"]["code"], "SecretNotFound", "{error}");
+
+    let (status, recovered) =
+        server.request("POST", "/deletedsecrets/sample-secret/recover", &json!({}));
+    assert_eq!(status, 200, "{recovered}");
+    let (status, read) = server.request("GET", name, &json!({}));
+    assert_eq!(status, 200, "{read}");
+    assert_eq!(read["id"], set["id"]);
+    assert_eq!(read["value"], "synthetic");
+}
+
 #[test]
 fn purging_a_deleted_secret_removes_it_and_releases_the_name() {
     let server = Server::start();

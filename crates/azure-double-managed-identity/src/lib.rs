@@ -6,6 +6,9 @@
 //! the URL in `IDENTITY_ENDPOINT`. The platform's managed identity listener serves both paths. This
 //! crate registers the service and serves no route, so the listener returns `501` for token
 //! requests that pass its header checks.
+//!
+//! [Run the managed identity listener](https://github.com/Azure/double/blob/main/docs/start-azure-double.md#run-the-managed-identity-listener)
+//! describes the listener.
 
 use azure_double_provider::registry::{Built, Declaration};
 

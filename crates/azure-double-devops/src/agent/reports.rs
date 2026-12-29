@@ -3,41 +3,29 @@
 
 use std::sync::Arc;
 
-use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::{Bytes, Call, Response};
+use azure_double_provider::http::StatusCode;
+use azure_double_provider::{Bytes, Call, Response, routes};
 use serde_json::{Value, json};
 
 use super::{Agents, Job, bad_request};
 use crate::protocol::{error, input, json_response, organization_url, unsupported};
 
-/// The routes the worker calls.
-pub(super) const ROUTES: [(&str, Method, &str); 5] = [
-    (
-        "devops.agent.records.update",
-        Method::PATCH,
-        "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/timelines/{timelineId}/records",
-    ),
-    (
-        "devops.agent.feed",
-        Method::POST,
-        "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/timelines/{timelineId}/records/{recordId}/feed",
-    ),
-    (
-        "devops.agent.logs.create",
-        Method::POST,
-        "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/logs",
-    ),
-    (
-        "devops.agent.logs.append",
-        Method::POST,
-        "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/logs/{logId}",
-    ),
-    (
-        "devops.agent.events",
-        Method::POST,
-        "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/events",
-    ),
-];
+routes! {
+    /// A report from the worker on the job it runs.
+    #[derive(Clone, Copy, Debug)]
+    pub(super) enum ReportRoute<'a> on DevOps {
+        #[route(PATCH, "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/timelines/{timelineId}/records")]
+        UpdateRecords { organization, scopeIdentifier, hubName, planId, timelineId } = "devops.agent.records.update",
+        #[route(POST, "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/timelines/{timelineId}/records/{recordId}/feed")]
+        AppendFeed { organization, scopeIdentifier, hubName, planId, timelineId, recordId } = "devops.agent.feed",
+        #[route(POST, "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/logs")]
+        CreateLog { organization, scopeIdentifier, hubName, planId } = "devops.agent.logs.create",
+        #[route(POST, "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/logs/{logId}")]
+        AppendLog { organization, scopeIdentifier, hubName, planId, logId } = "devops.agent.logs.append",
+        #[route(POST, "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/events")]
+        SendEvent { organization, scopeIdentifier, hubName, planId } = "devops.agent.events",
+    }
+}
 
 /// A report the worker sent, read from its request body.
 enum Report {
@@ -49,41 +37,52 @@ enum Report {
 }
 
 impl Report {
-    fn read(route: &str, call: &Call<'_>) -> Result<Self, Response> {
-        if route == "logs.append" {
-            return Ok(Self::Append(call.request.body().clone()));
-        }
-        let body: Value = input(call)?;
-        let list = || {
-            body["value"]
-                .as_array()
-                .ok_or_else(|| bad_request("The request body must hold a value array."))
-        };
+    fn read(route: ReportRoute<'_>, call: &Call<'_>) -> Result<Self, Response> {
         match route {
-            "records.update" => {
-                let records = list()?;
+            ReportRoute::UpdateRecords { .. } => {
+                let body: Value = input(call)?;
+                let records = list(&body)?;
                 if records.iter().any(|record| !record["id"].is_string()) {
                     return Err(bad_request("Each timeline record needs a string id."));
                 }
                 Ok(Self::Records(records.clone()))
             }
-            "feed" => list()?
+            ReportRoute::AppendFeed { .. } => list(&input(call)?)?
                 .iter()
                 .map(|line| line.as_str().map(str::to_owned))
                 .collect::<Option<_>>()
                 .map(Self::Feed)
                 .ok_or_else(|| bad_request("Each feed line must be a string.")),
-            "logs.create" => Ok(Self::Log(body["path"].clone())),
-            _ if body["name"] == "JobCompleted" => body["result"]
-                .as_str()
-                .map(|result| Self::Completed(result.to_owned()))
-                .ok_or_else(|| bad_request("A JobCompleted event needs a result.")),
-            _ => Err(unsupported(&format!(
-                "Only the JobCompleted plan event is implemented, not {}.",
-                body["name"].as_str().unwrap_or("an event without a name")
-            ))),
+            ReportRoute::CreateLog { .. } => {
+                let body: Value = input(call)?;
+                if !body["path"].is_string() {
+                    return Err(bad_request("A log needs a string path."));
+                }
+                Ok(Self::Log(body["path"].clone()))
+            }
+            ReportRoute::AppendLog { .. } => Ok(Self::Append(call.request.body().clone())),
+            ReportRoute::SendEvent { .. } => {
+                let body: Value = input(call)?;
+                if body["name"] != "JobCompleted" {
+                    return Err(unsupported(&format!(
+                        "Only the JobCompleted plan event is implemented, not {}.",
+                        body["name"].as_str().unwrap_or("an event without a name")
+                    )));
+                }
+                body["result"]
+                    .as_str()
+                    .map(|result| Self::Completed(result.to_owned()))
+                    .ok_or_else(|| bad_request("A JobCompleted event needs a result."))
+            }
         }
     }
+}
+
+/// The records or lines in the body of a report.
+fn list(body: &Value) -> Result<&Vec<Value>, Response> {
+    body["value"]
+        .as_array()
+        .ok_or_else(|| bad_request("The request body must hold a value array."))
 }
 
 enum Refusal {
@@ -115,7 +114,7 @@ impl Job {
 impl Agents {
     pub(super) fn job_call(
         &self,
-        route: &str,
+        route: ReportRoute<'_>,
         call: &Call<'_>,
         organization: &str,
         request: u64,
@@ -125,9 +124,13 @@ impl Agents {
             Err(refusal) => return refusal,
         };
         let plan = call.param("planId").unwrap_or_default().to_owned();
-        let timeline = call.param("timelineId").map(str::to_owned);
         let hub = call.param("hubName").unwrap_or_default().to_owned();
-        let log = call.param("logId").and_then(|id| id.parse::<u64>().ok());
+        let (timeline, log) = match route {
+            ReportRoute::UpdateRecords { timelineId, .. }
+            | ReportRoute::AppendFeed { timelineId, .. } => (Some(timelineId), None),
+            ReportRoute::AppendLog { logId, .. } => (None, logId.parse::<u64>().ok()),
+            ReportRoute::CreateLog { .. } | ReportRoute::SendEvent { .. } => (None, None),
+        };
         let url = organization_url(call);
         let answer = self.store.try_update(|db| {
             let id = matches!(report, Report::Log(_)).then(|| db.id());
@@ -137,9 +140,7 @@ impl Agents {
                 .get_mut(&request)
                 .filter(|job| job.plan.eq_ignore_ascii_case(&plan))
                 .filter(|job| {
-                    timeline
-                        .as_deref()
-                        .is_none_or(|timeline| job.timeline.eq_ignore_ascii_case(timeline))
+                    timeline.is_none_or(|timeline| job.timeline.eq_ignore_ascii_case(timeline))
                 })
                 .ok_or(Refusal::Missing)?;
             if job.result.is_some() {
