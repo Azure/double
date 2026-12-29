@@ -6,11 +6,11 @@
 use std::sync::{Arc, Weak};
 
 use azure_double_provider::Access;
-use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::http::StatusCode;
 use azure_double_provider::resources::{self, Admission, Holdings, Resources};
 use azure_double_provider::{
-    Ask, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Route, Stage, Verdict,
-    response, secret,
+    Ask, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Stage, Verdict,
+    response, routes, secret,
 };
 use azure_double_state::{Precondition, Store, Version, Versioned};
 use base64::Engine as _;
@@ -19,15 +19,6 @@ use serde_json::{Map, Value, json};
 
 use super::wire::{self, Account, Query};
 use super::{blob, queue};
-
-pub(super) const NAME_CHECK: &str = "storage-account-check-name";
-pub(super) const CREATE: &str = "storage-account-create";
-pub(super) const GET: &str = "storage-account-get";
-pub(super) const UPDATE: &str = "storage-account-update";
-pub(super) const DELETE: &str = "storage-account-delete";
-pub(super) const KEY_LIST: &str = "storage-account-key-list";
-pub(super) const LIST: &str = "storage-account-list";
-pub(super) const LIST_BY_GROUP: &str = "storage-account-list-by-group";
 
 /// The `api-version` that Azure CLI 2.94.1 and `Azure.ResourceManager.Storage` 1.9.0 send.
 const API_VERSION: &str = "2026-09-01";
@@ -45,79 +36,43 @@ const SKUS: [&str; 6] = [
 /// The bytes in each generated key, which Azure Storage also uses: 512 bits.
 const KEY_BYTES: usize = 64;
 
-/// The Resource Manager routes of a storage account.
-pub(super) fn routes() -> [Route; 8] {
-    [
-        Route {
-            id: NAME_CHECK,
-            host: Host::ResourceManager,
-            method: Method::POST,
-            path: "/subscriptions/{subscriptionId}/providers/Microsoft.Storage/checkNameAvailability",
-            operation: None,
-        },
-        Route {
-            id: CREATE,
-            host: Host::ResourceManager,
-            method: Method::PUT,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}",
-            operation: None,
-        },
-        Route {
-            id: GET,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}",
-            operation: None,
-        },
-        Route {
-            id: UPDATE,
-            host: Host::ResourceManager,
-            method: Method::PATCH,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}",
-            operation: None,
-        },
-        Route {
-            id: DELETE,
-            host: Host::ResourceManager,
-            method: Method::DELETE,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}",
-            operation: None,
-        },
-        Route {
-            id: KEY_LIST,
-            host: Host::ResourceManager,
-            method: Method::POST,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}/listKeys",
-            operation: None,
-        },
-        Route {
-            id: LIST,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/providers/Microsoft.Storage/storageAccounts",
-            operation: None,
-        },
-        Route {
-            id: LIST_BY_GROUP,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts",
-            operation: None,
-        },
-    ]
+routes! {
+    /// A request for storage accounts on Resource Manager.
+    #[derive(Clone, Copy, Debug)]
+    pub(super) enum AccountRoute<'a> on ResourceManager {
+        #[route(POST, "/subscriptions/{subscriptionId}/providers/Microsoft.Storage/checkNameAvailability")]
+        CheckName { subscriptionId } = "storage-account-check-name",
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}")]
+        Create { subscriptionId, resourceGroupName, accountName } = "storage-account-create",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}")]
+        Get { subscriptionId, resourceGroupName, accountName } = "storage-account-get",
+        #[route(PATCH, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}")]
+        Update { subscriptionId, resourceGroupName, accountName } = "storage-account-update",
+        #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}")]
+        Delete { subscriptionId, resourceGroupName, accountName } = "storage-account-delete",
+        #[route(POST, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}/listKeys")]
+        KeyList { subscriptionId, resourceGroupName, accountName } = "storage-account-key-list",
+        #[route(GET, "/subscriptions/{subscriptionId}/providers/Microsoft.Storage/storageAccounts")]
+        List { subscriptionId } = "storage-account-list",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts")]
+        ListByGroup { subscriptionId, resourceGroupName } = "storage-account-list-by-group",
+    }
 }
 
 /// The checks Resource Manager runs before [`Accounts::handle`] answers `route`.
-pub(super) fn access(route: &str) -> Option<Access> {
+pub(super) fn access(route: AccountRoute<'_>) -> Access {
     let action = match route {
-        NAME_CHECK => "Microsoft.Storage/checkNameAvailability/read",
-        CREATE | UPDATE => "Microsoft.Storage/storageAccounts/write",
-        GET | LIST | LIST_BY_GROUP => "Microsoft.Storage/storageAccounts/read",
-        DELETE => "Microsoft.Storage/storageAccounts/delete",
-        KEY_LIST => "Microsoft.Storage/storageAccounts/listKeys/action",
-        _ => return None,
+        AccountRoute::CheckName { .. } => "Microsoft.Storage/checkNameAvailability/read",
+        AccountRoute::Create { .. } | AccountRoute::Update { .. } => {
+            "Microsoft.Storage/storageAccounts/write"
+        }
+        AccountRoute::Get { .. } | AccountRoute::List { .. } | AccountRoute::ListByGroup { .. } => {
+            "Microsoft.Storage/storageAccounts/read"
+        }
+        AccountRoute::Delete { .. } => "Microsoft.Storage/storageAccounts/delete",
+        AccountRoute::KeyList { .. } => "Microsoft.Storage/storageAccounts/listKeys/action",
     };
-    Some(Access {
+    Access {
         action,
         api_versions: &[API_VERSION],
         unsupported_version: |_| {
@@ -129,7 +84,7 @@ pub(super) fn access(route: &str) -> Option<Access> {
                 ),
             )
         },
-    })
+    }
 }
 
 #[derive(Clone)]
@@ -242,21 +197,30 @@ impl Accounts {
     }
 
     /// Answers a request that passed the checks [`access`] declares.
-    pub(super) fn handle(&self, call: &Call<'_>) -> Response {
+    pub(super) fn handle(&self, call: &Call<'_>, route: AccountRoute<'_>) -> Response {
         let path = call.request.uri().path();
-        let name = call.param("accountName").unwrap_or_default();
-        match call.route {
-            NAME_CHECK => self.check_name(call.request.body()),
-            CREATE => self.create(path, name, call.request.body(), call.origins),
-            UPDATE => self.update(path, name, call.request.body(), wire::query(call.request)),
-            GET => self.read(path, name, wire::query(call.request)),
-            DELETE => self.delete(path, name),
-            LIST | LIST_BY_GROUP => {
+        match route {
+            AccountRoute::CheckName { .. } => self.check_name(call.request.body()),
+            AccountRoute::Create {
+                accountName: name, ..
+            } => self.create(path, name, call.request.body(), call.origins),
+            AccountRoute::Update {
+                accountName: name, ..
+            } => self.update(path, name, call.request.body(), wire::query(call.request)),
+            AccountRoute::Get {
+                accountName: name, ..
+            } => self.read(path, name, wire::query(call.request)),
+            AccountRoute::Delete {
+                accountName: name, ..
+            } => self.delete(path, name),
+            AccountRoute::List { .. } | AccountRoute::ListByGroup { .. } => {
                 self.list(path.rsplitn(4, '/').nth(3).expect(
                     "a collection route ends in /providers/Microsoft.Storage/storageAccounts",
                 ))
             }
-            _ => self.keys(path.rsplit_once('/').map_or(path, |(id, _)| id), name),
+            AccountRoute::KeyList {
+                accountName: name, ..
+            } => self.keys(path.rsplit_once('/').map_or(path, |(id, _)| id), name),
         }
     }
 

@@ -6,6 +6,8 @@
 
 #[path = "support/executable.rs"]
 mod executable;
+#[path = "support/process_group.rs"]
+mod process_group;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -618,7 +620,7 @@ fn a_failed_test_stops_the_task_and_its_stand_in_podman() {
     let mut group = None;
     let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let child = Group(command.spawn().unwrap());
-        group = Some(rustix::process::Pid::from_child(&child.0));
+        group = Some(child.0.id());
         // The stand-in `podman` sleeps in this call.
         assert!(
             wait_for_call(&calls, "logs client-endpoints-"),
@@ -634,11 +636,12 @@ fn a_failed_test_stops_the_task_and_its_stand_in_podman() {
         "the task never reached the stand-in `podman` that sleeps"
     );
     let group = group.unwrap();
-    // A killed process stays in its group until its new parent collects it, so poll for up to
-    // 10 seconds.
+    // A killed process can take a moment to exit, so poll for up to 10 seconds. It then stays in
+    // its group as a zombie until its new parent collects it, which the first process of a
+    // container may never do.
     let mut emptied = false;
     for _ in 0..100 {
-        emptied = rustix::process::test_kill_process_group(group).is_err();
+        emptied = !process_group::has_live_member(group).unwrap();
         if emptied {
             break;
         }

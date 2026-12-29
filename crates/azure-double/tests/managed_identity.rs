@@ -212,7 +212,7 @@ fn readiness_gives_the_app_service_settings() {
 }
 
 /// `--managed-identity-header` sets the secret, so a test can give a client the value it
-/// configures. The listener answers an App Service token request that lacks it with 401 before
+/// configures. The listener answers an App Service token request that lacks it with 403 before
 /// any provider sees the request, and lets one that carries it through.
 #[test]
 fn the_listener_checks_the_app_service_secret() {
@@ -233,10 +233,8 @@ fn the_listener_checks_the_app_service_secret() {
         &[("X-IDENTITY-HEADER", "SYNTHETIC-SECRET")][..],
     ] {
         let (status, head, body) = request("127.0.0.1", port, APP_SERVICE_TOKEN, headers);
-        assert_eq!(status, 401, "{headers:?}: {head}");
-        assert!(head.contains("content-type: application/json"), "{head}");
-        let body: Value = serde_json::from_slice(&body).expect("the 401 body is JSON");
-        assert_eq!(body, identity_header_error());
+        assert_eq!(status, 403, "{headers:?}: {head}");
+        assert!(body.is_empty(), "{headers:?}: {body:?}");
     }
     let (status, head, _) = request(
         "127.0.0.1",
@@ -251,7 +249,7 @@ fn the_listener_checks_the_app_service_secret() {
 }
 
 /// The request log says the secret check answered a refused App Service request, so a person
-/// diagnosing a client's 401 sees that its `IDENTITY_HEADER` is wrong, not that a route refused it.
+/// diagnosing a client's 403 sees that its `IDENTITY_HEADER` is wrong, not that a route refused it.
 #[test]
 fn the_request_log_names_the_secret_check() {
     let mut server = start_server(&[
@@ -268,7 +266,7 @@ fn the_request_log_names_the_secret_check() {
         APP_SERVICE_TOKEN,
         &[("X-IDENTITY-HEADER", "wrong")],
     );
-    assert_eq!(status, 401, "{head}");
+    assert_eq!(status, 403, "{head}");
 
     let portal = ready["endpoints"]["portal"]
         .as_str()
@@ -286,7 +284,7 @@ fn the_request_log_names_the_secret_check() {
     assert_eq!(entries.len(), 1, "{entries:?}");
     assert_eq!(entries[0]["host"], "managedIdentity");
     assert_eq!(entries[0]["path"], "/MSI/token");
-    assert_eq!(entries[0]["status"], 401);
+    assert_eq!(entries[0]["status"], 403);
     assert_eq!(entries[0]["answeredBy"], "identity-header");
 }
 
@@ -316,7 +314,7 @@ fn a_fault_rule_answers_before_the_secret_check() {
     let body: Value = serde_json::from_slice(&body).expect("the fault body is JSON");
     assert_eq!(body["error"], "gone");
     let (status, head, _) = request("127.0.0.1", port, APP_SERVICE_TOKEN, &[]);
-    assert_eq!(status, 401, "{head}");
+    assert_eq!(status, 403, "{head}");
 
     let (status, head, body) = request(
         "127.0.0.1",
@@ -714,15 +712,6 @@ fn answers_at(ready: &Value, address: &str, port: u16) -> bool {
         .expect("the log is a list")
         .iter()
         .any(|entry| entry["path"] == probe)
-}
-
-/// The `401` for an App Service token request without the secret: the documented managed identity
-/// token error `invalid_request`, in the OAuth 2.0 error fields that MSAL.NET reads.
-fn identity_header_error() -> Value {
-    json!({
-        "error": "invalid_request",
-        "error_description": "The X-IDENTITY-HEADER header doesn't match IDENTITY_HEADER.",
-    })
 }
 
 /// Sends one HTTP/1.1 PUT of a JSON body and returns the status code and the lowercase header

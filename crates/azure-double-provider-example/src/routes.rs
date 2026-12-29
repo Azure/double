@@ -98,3 +98,12 @@ routes! {
         Protected = "protected",
     }
 }
+
+routes! {
+    /// A request to the listener that the example declares itself.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum ListenerRoute on Named("example") {
+        #[route(GET, "/example/v1.0/listener")]
+        Listener = "listener",
+    }
+}

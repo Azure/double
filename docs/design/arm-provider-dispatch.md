@@ -22,7 +22,7 @@ At startup ARM builds a type table from those templates: resource type and scope
 
 A route whose template names no `providers/{Namespace}/{type}` segment, such as cloud metadata or a subscription read, stays out of the table and is served as it is.
 
-The templates give the type, scope and method. The rest of each table entry, which the [control plane design](arm-control-plane.md#register-a-type) lists, comes from an optional access declaration: the provider declares it with `Provider::access(route)`, which takes a route ID and returns an `Access` for the route, or `None` for a route that declares none ([provider contract](../../crates/azure-double-provider/src/lib.rs)). An `Access` holds:
+The templates give the type, scope and method. ARM reads the rest of what the [control plane design](arm-control-plane.md#register-a-type) lists when a request matches the route, from an optional access declaration: `Provider::access(call)` takes the call and returns an `Access` for its route, or `None` for a route that declares none ([provider contract](../../crates/azure-double-provider/src/lib.rs)). An `Access` holds:
 
 - `action`, such as `Microsoft.KeyVault/vaults/write`, in place of the strings each provider holds.
 - `api_versions`, the versions the route serves, such as `["2026-05-15"]` for the vault routes in place of their `API_VERSION` constant.

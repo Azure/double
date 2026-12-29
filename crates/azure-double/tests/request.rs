@@ -6,6 +6,8 @@
 #[cfg(unix)]
 use crate::support::child::{Child, HANG_LIMIT};
 use crate::support::instance;
+#[cfg(unix)]
+use crate::support::pipe::Pipe;
 use crate::support::tls_client::StateHome;
 use crate::support::unseeded;
 use std::collections::BTreeSet;
@@ -176,6 +178,22 @@ fn a_sign_in_request_is_recorded_with_the_id_of_its_route() {
             "route:keys",
             "route:keys-v1"
         ]
+    );
+}
+
+/// An update of a named version has its own route ID, so a script tells it apart from an update of
+/// the newest version.
+#[test]
+fn a_secret_update_is_recorded_with_the_id_of_its_route() {
+    let server = Instance::start(BIN, &[]);
+    for path in ["/secrets/s1/", "/secrets/s1/0123"] {
+        server.send("keyVault", "PATCH", path, &[]);
+    }
+    let entries = list(&server, "?host=keyVault");
+    let answered: Vec<&Value> = entries.iter().map(|entry| &entry["answeredBy"]).collect();
+    assert_eq!(
+        answered,
+        ["route:update-secret", "route:update-secret-version"]
     );
 }
 
@@ -895,14 +913,11 @@ fn a_request_log_that_cannot_be_opened_stops_start() {
 fn a_request_log_that_cannot_be_written_warns_once_and_keeps_the_list() {
     let path = scratch("unwritable");
     let _ = fs::remove_file(&path);
-    let made = Command::new("mkfifo")
-        .arg(&path)
-        .status()
-        .expect("mkfifo starts");
-    assert!(made.success(), "mkfifo: {made}");
+    let pipe = Pipe::make(path);
+    let path = &pipe.0;
     // Another process reads the pipe. Were it open in this one, a process that another test starts
     // at the same moment could hold a copy of it, and the writes below would succeed.
-    let mut reader = Child::spawn(Command::new("head").args(["-n", "1"]).arg(&path));
+    let mut reader = Child::spawn(Command::new("head").args(["-n", "1"]).arg(path));
 
     let server = Instance::start(BIN, &["--request-log", path.to_str().expect("UTF-8 path")]);
     assert_eq!(server.send("graph", "GET", "/written", &[]).status, 501);
@@ -917,16 +932,17 @@ fn a_request_log_that_cannot_be_written_warns_once_and_keeps_the_list() {
 
     // The pipe can be written again, but its first line is the test's, not a later request's.
     // Opening it to read and write doesn't wait for another process to open it.
-    let mut pipe = OpenOptions::new()
+    let mut opened = OpenOptions::new()
         .read(true)
         .write(true)
-        .open(&path)
+        .open(path)
         .expect("the pipe opens");
     assert_eq!(server.send("graph", "GET", "/writable", &[]).status, 501);
-    pipe.write_all(b"from the test\n")
+    opened
+        .write_all(b"from the test\n")
         .expect("the pipe is writable");
     let mut line = String::new();
-    BufReader::new(pipe)
+    BufReader::new(opened)
         .read_line(&mut line)
         .expect("the line is readable");
     assert_eq!(line, "from the test\n");
@@ -948,7 +964,6 @@ fn a_request_log_that_cannot_be_written_warns_once_and_keeps_the_list() {
         ),
         "{errors}"
     );
-    let _ = fs::remove_file(&path);
 }
 
 fn paths(entries: &[Value]) -> Vec<&str> {

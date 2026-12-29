@@ -19,10 +19,13 @@ use crate::git::{Git, Repository as GitRepository, repository_url};
 use crate::policies::Policies;
 use crate::projects::Projects;
 use crate::protocol::{
-    date, decoded_query, error, identifier, json_response, organization_url, paging, refuse_links,
-    resource_areas, service_time, unsupported,
+    date, decoded_query, error, identifier, input, json_response, organization_url, paging,
+    refuse_links, resource_areas, service_time, unsupported,
 };
-use crate::pull_requests::{self, CompletionOptions, MergeCommit, reviewer_index};
+use crate::pull_requests::{
+    self, CompletionOptions, MergeCommit, PullRequestRead, PullRequestWrite, PullRequestsRoute,
+    reviewer_index,
+};
 
 const ORGANIZATION: Field = Field {
     name: "organization",
@@ -448,8 +451,13 @@ impl Scenarios {
         }))
     }
 
-    pub(crate) fn create(&self, repository: &GitRepository, call: &Call<'_>) -> Response {
-        let value = match pull_requests::create(repository, &self.clock, call) {
+    pub(crate) fn create(
+        &self,
+        repository: &GitRepository,
+        call: &Call<'_>,
+        route: PullRequestsRoute<'_>,
+    ) -> Response {
+        let value = match pull_requests::create(repository, &self.clock, call, route) {
             Ok(value) => value,
             Err(response) => return response,
         };
@@ -699,12 +707,8 @@ impl Scenarios {
     }
 
     /// Reads a pull request by ID within the project, without its repository.
-    pub(crate) fn by_id(&self, call: &Call<'_>) -> Response {
-        let id = call
-            .param("pullRequestId")
-            .expect("the route captures pull request")
-            .parse::<u64>()
-            .ok();
+    pub(crate) fn by_id(&self, call: &Call<'_>, id: &str) -> Response {
+        let id = id.parse::<u64>().ok();
         let snapshot = self.store.snapshot();
         let mut matches = snapshot.iter().filter(|(_key, item)| {
             in_project(&item.value, call) && item.value.pull_request["pullRequestId"].as_u64() == id
@@ -774,20 +778,30 @@ impl Scenarios {
         )
     }
 
-    /// Serves the routes of one stored pull request. `git` holds the repositories created through
+    /// Serves the reads of one stored pull request.
+    pub(crate) fn read(&self, call: &Call<'_>, route: PullRequestRead<'_>) -> Response {
+        match self.store.get(&call_key(call)) {
+            Some(current) => read(&current.value, call, route),
+            None => not_found(),
+        }
+    }
+
+    /// Serves the writes to one stored pull request. `git` holds the repositories created through
     /// the API, which a completion merges and whose source branch it may delete. The branches and
     /// the pull request are stored separately, so a completion first claims the pull request,
     /// which fails when another write got there first, and only then changes the branches. Until
     /// it stores the completed pull request, other writes return 409.
-    pub(crate) fn handle(&self, services: Services<'_>, call: &Call<'_>) -> Response {
+    pub(crate) fn write(
+        &self,
+        services: Services<'_>,
+        call: &Call<'_>,
+        route: PullRequestWrite<'_>,
+    ) -> Response {
         loop {
             let key = call_key(call);
             let Some(current) = self.store.get(&key) else {
                 return not_found();
             };
-            if let Some(response) = read(&current.value, call) {
-                return response;
-            }
             if current.value.completing {
                 return error(
                     StatusCode::CONFLICT,
@@ -795,9 +809,14 @@ impl Scenarios {
                     "This local PR is being completed. Retry the request.",
                 );
             }
+            // A completed or abandoned pull request also accepts a label write: the Pull Request
+            // Labels reference gives no status restriction.
             if current.value.pull_request["status"] != "active"
-                && !reactivates(&current.value, call)
-                && !LABEL_WRITES.contains(&call.route)
+                && !reactivates(&current.value, call, route)
+                && !matches!(
+                    route,
+                    PullRequestWrite::AddLabel { .. } | PullRequestWrite::RemoveLabel { .. }
+                )
             {
                 return error(
                     StatusCode::CONFLICT,
@@ -807,7 +826,7 @@ impl Scenarios {
             }
             let mut next = (*current.value).clone();
             let mut completion = None;
-            let result = match self.change(&mut next, (services, &mut completion), call) {
+            let result = match self.change(&mut next, (services, &mut completion), call, route) {
                 Ok(result) => result,
                 Err(response) => return response,
             };
@@ -825,7 +844,7 @@ impl Scenarios {
             }
             if let Some(completion) = completion {
                 let write = (next, result);
-                match self.complete(services.git, call, &current, write, completion) {
+                match self.complete(services.git, call, route, &current, write, completion) {
                     Some(response) => return response,
                     None => continue,
                 }
@@ -835,7 +854,7 @@ impl Scenarios {
                 .put(&key, next, Precondition::Matches(current.version))
                 .is_ok()
             {
-                return respond(call, &result);
+                return respond(route, &result);
             }
         }
     }
@@ -850,6 +869,7 @@ impl Scenarios {
         &self,
         git: &Git,
         call: &Call<'_>,
+        route: PullRequestWrite<'_>,
         current: &Versioned<Scenario>,
         (mut next, result): (Scenario, Value),
         completion: Completion,
@@ -876,7 +896,7 @@ impl Scenarios {
                     && conflicts(&response)
                 {
                     active.pull_request["mergeStatus"] = json!("conflicts");
-                    return Some(self.publish(git, call, claim, *active, result));
+                    return Some(self.publish(git, call, route, claim, *active, result));
                 }
                 // Only a reset removes a claimed pull request, and then nothing is left to release.
                 let _released =
@@ -896,7 +916,7 @@ impl Scenarios {
         for (field, value) in fields.as_object().expect("completion returns fields") {
             next.pull_request[field] = value.clone();
         }
-        Some(self.publish(git, call, claim, next, result))
+        Some(self.publish(git, call, route, claim, next, result))
     }
 
     /// Stores the outcome of a completion over its claim and answers with `result`, or with the
@@ -905,11 +925,12 @@ impl Scenarios {
         &self,
         git: &Git,
         call: &Call<'_>,
+        route: PullRequestWrite<'_>,
         claim: Version,
         next: Scenario,
         mut result: Value,
     ) -> Response {
-        if call.route == "devops.pullRequest.update" {
+        if matches!(route, PullRequestWrite::Update { .. }) {
             result = next.pull_request.clone();
         }
         let key = call_key(call);
@@ -922,7 +943,7 @@ impl Scenarios {
         }
         // Writes to the source branch during the claim passed this pull request by.
         self.follow(git, scope(call));
-        respond(call, &result)
+        respond(route, &result)
     }
 
     fn change(
@@ -930,97 +951,57 @@ impl Scenarios {
         scenario: &mut Scenario,
         (services, completion): (Services<'_>, &mut Option<Completion>),
         call: &Call<'_>,
+        route: PullRequestWrite<'_>,
     ) -> Result<Value, Response> {
-        if call.route == "devops.reviewer.delete" {
-            let reviewers = scenario.pull_request["reviewers"]
-                .as_array_mut()
-                .expect("stored reviewers");
-            let index = reviewer_index(reviewers, call.param("reviewerId").expect("reviewer"))?;
-            reviewers.remove(index);
-            return Ok(Value::Null);
-        }
-        if call.route == "devops.label.delete" {
-            let name = call
-                .param("labelIdOrName")
-                .expect("the route captures a label");
-            pull_requests::remove_label(&mut scenario.pull_request, name)?;
-            return Ok(Value::Null);
-        }
-        let input: Value = serde_json::from_slice(call.request.body()).map_err(|_invalid| {
-            error(
-                StatusCode::BAD_REQUEST,
-                "InvalidJson",
-                "The request body must be JSON.",
-            )
-        })?;
-        match call.route {
-            "devops.labels.create" => {
-                return pull_requests::add_label(&mut scenario.pull_request, &input);
+        let body = || input::<Value>(call, route.id());
+        match route {
+            PullRequestWrite::Update { .. } => {
+                self.update(scenario, (services, completion), call, &body()?)
             }
-            "devops.pullRequest.update" => {
-                return self.update(scenario, (services, completion), call, &input);
+            PullRequestWrite::AddStatus { .. } => self.add_status(scenario, body()?),
+            PullRequestWrite::RemoveStatuses { .. } => remove_statuses(scenario, &body()?),
+            PullRequestWrite::AddLabel { .. } => {
+                pull_requests::add_label(&mut scenario.pull_request, &body()?)
             }
-            "devops.statuses.create" | "devops.statuses.update" => {
-                return self.statuses(scenario, call, input);
+            PullRequestWrite::RemoveLabel { labelIdOrName, .. } => {
+                pull_requests::remove_label(&mut scenario.pull_request, labelIdOrName)?;
+                Ok(Value::Null)
             }
-            _ => {}
-        }
-        if matches!(
-            call.route,
-            "devops.threads.create"
-                | "devops.thread.update"
-                | "devops.comments.create"
-                | "devops.comment.update"
-        ) {
-            return self.threads(scenario, call, &input);
-        }
-        let reviewers = scenario.pull_request["reviewers"]
-            .as_array_mut()
-            .expect("reviewers are imported as an array");
-        if matches!(
-            call.route,
-            "devops.reviewers.create" | "devops.reviewer.put"
-        ) {
-            return pull_requests::assign(reviewers, call, &input);
-        }
-        if call.route == "devops.reviewers.reset" {
-            let Some(ids) = input.as_array().filter(|items| {
-                !items.is_empty()
-                    && items.iter().all(|item| {
-                        item.as_object().is_some_and(|fields| fields.len() == 1)
-                            && item["id"].is_string()
-                    })
-            }) else {
-                return Err(unsupported(
-                    "Vote reset accepts only a nonempty array of {id} objects, not vote or flag changes.",
-                ));
-            };
-            let mut indices = Vec::new();
-            for id in ids {
-                indices.push(reviewer_index(
-                    reviewers,
-                    id["id"].as_str().expect("IDs were checked"),
-                )?);
+            PullRequestWrite::AddReviewers { .. } => {
+                pull_requests::assign(reviewers(scenario), None, &body()?)
             }
-            for index in &indices {
-                reviewers[*index]["vote"] = json!(0);
+            PullRequestWrite::ResetVotes { .. } => {
+                pull_requests::reset_votes(reviewers(scenario), &body()?)
             }
-            return Ok(Value::Null);
+            PullRequestWrite::PutReviewer { reviewerId, .. } => {
+                pull_requests::assign(reviewers(scenario), Some(reviewerId), &body()?)
+            }
+            PullRequestWrite::RemoveReviewer { reviewerId, .. } => {
+                let reviewers = reviewers(scenario);
+                let index = reviewer_index(reviewers, reviewerId)?;
+                reviewers.remove(index);
+                Ok(Value::Null)
+            }
+            PullRequestWrite::FlagReviewer { reviewerId, .. } => {
+                pull_requests::flag(reviewers(scenario), reviewerId, &body()?)
+            }
+            PullRequestWrite::CreateThread { .. } => {
+                let input = body()?;
+                let (now, _seconds) = service_time(&self.clock)?;
+                create_thread(scenario, &input, &now)
+            }
+            PullRequestWrite::UpdateThread { threadId, .. } => {
+                self.update_thread(scenario, threadId, &body()?)
+            }
+            PullRequestWrite::AddComment { threadId, .. } => {
+                self.add_comment(scenario, threadId, &body()?)
+            }
+            PullRequestWrite::EditComment {
+                threadId,
+                commentId,
+                ..
+            } => self.edit_comment(scenario, threadId, commentId, &body()?),
         }
-        if input.as_object().is_none_or(|fields| fields.len() != 1)
-            || !input["isFlagged"].is_boolean()
-        {
-            return Err(unsupported(
-                "The reviewer patch accepts only {isFlagged: boolean}; votes are reset with the collection PATCH.",
-            ));
-        }
-        let index = reviewer_index(
-            reviewers,
-            call.param("reviewerId")
-                .expect("the route captures a reviewer"),
-        )?;
-        reviewers[index]["isFlagged"] = input["isFlagged"].clone();
-        Ok(reviewers[index].clone())
     }
 
     /// Updates the pull request. When the update completes it, `completion` takes what the
@@ -1094,23 +1075,10 @@ impl Scenarios {
         }))
     }
 
-    /// Posts a status to, or removes statuses from, the pull request's evidence.
-    fn statuses(
-        &self,
-        scenario: &mut Scenario,
-        call: &Call<'_>,
-        input: Value,
-    ) -> Result<Value, Response> {
+    /// Posts a status to the pull request's evidence.
+    fn add_status(&self, scenario: &mut Scenario, input: Value) -> Result<Value, Response> {
         let iterations = scenario.iterations().to_vec();
         let evidence = scenario.evidence.get_or_insert_with(Evidence::default);
-        if call.route == "devops.statuses.update" {
-            evidence.remove_statuses(&input)?;
-            let remaining = &evidence.statuses;
-            scenario
-                .unbound_statuses
-                .retain(|id| remaining.iter().any(|status| status["id"] == *id));
-            return Ok(Value::Null);
-        }
         let (now, _seconds) = service_time(&self.clock)?;
         let actor = &scenario.actor;
         let created_by = Identity {
@@ -1127,52 +1095,65 @@ impl Scenarios {
         Ok(status)
     }
 
-    /// Creates or updates a thread, or adds or edits one of its comments.
-    fn threads(
+    fn update_thread(
         &self,
         scenario: &mut Scenario,
-        call: &Call<'_>,
+        thread: &str,
         input: &Value,
     ) -> Result<Value, Response> {
         let (now, _seconds) = service_time(&self.clock)?;
-        if call.route == "devops.threads.create" {
-            return create_thread(scenario, input, &now);
+        let index = thread_index(&scenario.threads, thread)?;
+        if input.as_object().is_none_or(|fields| fields.len() != 1)
+            || !THREAD_STATUSES.contains(&input["status"].as_str().unwrap_or_default())
+        {
+            return Err(unsupported(
+                "The thread update accepts only {status}, where status is active or closed.",
+            ));
         }
-        let index = thread_index(&scenario.threads, call)?;
-        if call.route == "devops.thread.update" {
-            if input.as_object().is_none_or(|fields| fields.len() != 1)
-                || !THREAD_STATUSES.contains(&input["status"].as_str().unwrap_or_default())
-            {
-                return Err(unsupported(
-                    "The thread update accepts only {status}, where status is active or closed.",
-                ));
-            }
-            let thread = &mut scenario.threads[index];
-            thread["status"] = input["status"].clone();
-            thread["lastUpdatedDate"] = json!(now);
-            return Ok(thread.clone());
+        let thread = &mut scenario.threads[index];
+        thread["status"] = input["status"].clone();
+        thread["lastUpdatedDate"] = json!(now);
+        Ok(thread.clone())
+    }
+
+    fn add_comment(
+        &self,
+        scenario: &mut Scenario,
+        thread: &str,
+        input: &Value,
+    ) -> Result<Value, Response> {
+        let (now, _seconds) = service_time(&self.clock)?;
+        let index = thread_index(&scenario.threads, thread)?;
+        if !text_comment(input) {
+            return Err(unsupported(
+                "A new comment must be one text comment with parentCommentId 0.",
+            ));
         }
-        if call.route == "devops.comments.create" {
-            if !text_comment(input) {
-                return Err(unsupported(
-                    "A new comment must be one text comment with parentCommentId 0.",
-                ));
-            }
-            let thread_id = scenario.threads[index]["id"].clone();
-            let comments = scenario.threads[index]["comments"]
-                .as_array()
-                .expect("stored comments");
-            if comments.len() >= MAX_THREAD_COMMENTS {
-                return Err(unsupported("A thread holds at most 500 comments."));
-            }
-            let comment = new_comment(comments.len() + 1, &input["content"], &scenario.actor, &now);
-            notify(scenario, &comment, &thread_id)?;
-            scenario.threads[index]["comments"]
-                .as_array_mut()
-                .expect("stored comments")
-                .push(comment.clone());
-            return Ok(comment);
+        let thread_id = scenario.threads[index]["id"].clone();
+        let comments = scenario.threads[index]["comments"]
+            .as_array()
+            .expect("stored comments");
+        if comments.len() >= MAX_THREAD_COMMENTS {
+            return Err(unsupported("A thread holds at most 500 comments."));
         }
+        let comment = new_comment(comments.len() + 1, &input["content"], &scenario.actor, &now);
+        notify(scenario, &comment, &thread_id)?;
+        scenario.threads[index]["comments"]
+            .as_array_mut()
+            .expect("stored comments")
+            .push(comment.clone());
+        Ok(comment)
+    }
+
+    fn edit_comment(
+        &self,
+        scenario: &mut Scenario,
+        thread: &str,
+        comment: &str,
+        input: &Value,
+    ) -> Result<Value, Response> {
+        let (now, _seconds) = service_time(&self.clock)?;
+        let index = thread_index(&scenario.threads, thread)?;
         if input.as_object().is_none_or(|fields| fields.len() != 1) || !valid_content(input) {
             return Err(unsupported(
                 "The comment update accepts only {content}, with 1 to 16384 characters.",
@@ -1183,8 +1164,7 @@ impl Scenarios {
             .expect("stored comments");
         let comment = index_by_id(
             comments,
-            call.param("commentId")
-                .expect("the route captures a comment"),
+            comment,
             "CommentNotFound",
             "No comment in this thread has this ID.",
         )?;
@@ -1244,34 +1224,65 @@ fn followed(scenario: &Scenario, repository: &GitRepository, date: &str) -> Opti
     (next.iterations.len() > scenario.iterations.len()).then_some(next)
 }
 
+/// The reviewers of the pull request, for a write to change.
+fn reviewers(scenario: &mut Scenario) -> &mut Vec<Value> {
+    scenario.pull_request["reviewers"]
+        .as_array_mut()
+        .expect("stored reviewers")
+}
+
+/// Removes statuses from the pull request's evidence.
+fn remove_statuses(scenario: &mut Scenario, input: &Value) -> Result<Value, Response> {
+    let evidence = scenario.evidence.get_or_insert_with(Evidence::default);
+    evidence.remove_statuses(input)?;
+    let remaining = &evidence.statuses;
+    scenario
+        .unbound_statuses
+        .retain(|id| remaining.iter().any(|status| status["id"] == *id));
+    Ok(Value::Null)
+}
+
 /// The response to a write that stored its change and whose JSON answer is `result`.
-fn respond(call: &Call<'_>, result: &Value) -> Response {
-    match call.route {
-        "devops.reviewers.reset" | "devops.reviewer.delete" | "devops.label.delete" => {
+fn respond(route: PullRequestWrite<'_>, result: &Value) -> Response {
+    match route {
+        PullRequestWrite::ResetVotes { .. }
+        | PullRequestWrite::RemoveReviewer { .. }
+        | PullRequestWrite::RemoveLabel { .. } => {
             Response::new(azure_double_provider::Bytes::new())
         }
-        "devops.statuses.update" => {
+        PullRequestWrite::RemoveStatuses { .. } => {
             let mut response = Response::new(azure_double_provider::Bytes::new());
             *response.status_mut() = StatusCode::NO_CONTENT;
             response
         }
-        _ => json_response(StatusCode::OK, result),
+        PullRequestWrite::Update { .. }
+        | PullRequestWrite::AddStatus { .. }
+        | PullRequestWrite::AddLabel { .. }
+        | PullRequestWrite::AddReviewers { .. }
+        | PullRequestWrite::PutReviewer { .. }
+        | PullRequestWrite::FlagReviewer { .. }
+        | PullRequestWrite::CreateThread { .. }
+        | PullRequestWrite::UpdateThread { .. }
+        | PullRequestWrite::AddComment { .. }
+        | PullRequestWrite::EditComment { .. } => json_response(StatusCode::OK, result),
     }
 }
 
-/// The response to a read of the pull request, or none when the call changes it.
-fn read(scenario: &Scenario, call: &Call<'_>) -> Option<Response> {
+/// The response to a read of the pull request.
+fn read(scenario: &Scenario, call: &Call<'_>, route: PullRequestRead<'_>) -> Response {
     let reviewers = scenario.pull_request["reviewers"]
         .as_array()
         .expect("stored reviewers");
-    Some(match call.route {
-        "devops.pullRequest.get" => json_response(StatusCode::OK, &scenario.pull_request),
-        "devops.statuses.list" => {
+    match route {
+        PullRequestRead::Get { .. } => json_response(StatusCode::OK, &scenario.pull_request),
+        PullRequestRead::ListStatuses { .. } => {
             let statuses = scenario.evidence.as_ref();
             collection(statuses.map_or(&[], |evidence| &evidence.statuses))
         }
-        "devops.labels.list" => collection(pull_requests::labels(&scenario.pull_request)),
-        "devops.iterations.list" => {
+        PullRequestRead::ListLabels { .. } => {
+            collection(pull_requests::labels(&scenario.pull_request))
+        }
+        PullRequestRead::ListIterations { .. } => {
             let iterations = scenario.iterations();
             match decoded_query(call, "includeCommits") {
                 Ok(None) => collection(iterations),
@@ -1282,12 +1293,11 @@ fn read(scenario: &Scenario, call: &Call<'_>) -> Option<Response> {
                 Err(response) => response,
             }
         }
-        "devops.iteration.get" => {
+        PullRequestRead::GetIteration { iterationId, .. } => {
             let iterations = scenario.iterations();
             match index_by_id(
                 iterations,
-                call.param("iterationId")
-                    .expect("the route captures an iteration"),
+                iterationId,
                 "IterationNotFound",
                 "This pull request has no iteration with this ID.",
             ) {
@@ -1295,34 +1305,31 @@ fn read(scenario: &Scenario, call: &Call<'_>) -> Option<Response> {
                 Err(response) => response,
             }
         }
-        "devops.thread.get" => match thread_index(&scenario.threads, call) {
-            Ok(index) => json_response(StatusCode::OK, &scenario.threads[index]),
-            Err(response) => response,
-        },
-        "devops.threads.get" => collection(&scenario.threads),
-        "devops.reviewers.list" => collection(reviewers),
-        "devops.reviewer.get" => {
-            match reviewer_index(reviewers, call.param("reviewerId").expect("reviewer")) {
+        PullRequestRead::ListThreads { .. } => collection(&scenario.threads),
+        PullRequestRead::GetThread { threadId, .. } => {
+            match thread_index(&scenario.threads, threadId) {
+                Ok(index) => json_response(StatusCode::OK, &scenario.threads[index]),
+                Err(response) => response,
+            }
+        }
+        PullRequestRead::ListReviewers { .. } => collection(reviewers),
+        PullRequestRead::GetReviewer { reviewerId, .. } => {
+            match reviewer_index(reviewers, reviewerId) {
                 Ok(index) => json_response(StatusCode::OK, &reviewers[index]),
                 Err(response) => response,
             }
         }
-        _ => return None,
-    })
+    }
 }
 
 /// Whether the call reactivates an abandoned pull request, the one change a pull request that
 /// isn't active takes.
-fn reactivates(scenario: &Scenario, call: &Call<'_>) -> bool {
-    call.route == "devops.pullRequest.update"
+fn reactivates(scenario: &Scenario, call: &Call<'_>, route: PullRequestWrite<'_>) -> bool {
+    matches!(route, PullRequestWrite::Update { .. })
         && scenario.pull_request["status"] == "abandoned"
         && serde_json::from_slice::<Value>(call.request.body())
             .is_ok_and(|input| matches!(pull_requests::new_status(&input), Ok(Some("active"))))
 }
-
-/// The label writes, which a completed or abandoned pull request also accepts: the Pull Request
-/// Labels reference gives no status restriction.
-const LABEL_WRITES: [&str; 2] = ["devops.labels.create", "devops.label.delete"];
 
 /// The thread statuses that thread creation and updates accept.
 const THREAD_STATUSES: [&str; 2] = ["active", "closed"];
@@ -1445,8 +1452,7 @@ fn notify(scenario: &mut Scenario, comment: &Value, thread_id: &Value) -> Result
     Ok(())
 }
 
-fn thread_index(threads: &[Value], call: &Call<'_>) -> Result<usize, Response> {
-    let id = call.param("threadId").expect("the route captures a thread");
+fn thread_index(threads: &[Value], id: &str) -> Result<usize, Response> {
     index_by_id(
         threads,
         id,

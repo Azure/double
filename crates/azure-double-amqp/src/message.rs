@@ -1,0 +1,259 @@
+//! Messages, section 3.2 of the messaging specification: the ones that clients transfer, and the
+//! ones that Azure Double transfers back.
+
+use fe2o3_amqp_types::messaging::{ApplicationProperties, Header, MessageAnnotations, Properties};
+use serde_amqp::Value;
+
+use crate::encoding::{self, DecodeError, Section};
+
+/// A message that a client transferred.
+///
+/// The bare message, from the properties to the end of the body, stays as the bytes the client
+/// sent, because a receiver gets it unchanged. The sections before it are decoded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Message {
+    /// The `message-format` of the transfer, which is 0 for one message as the messaging
+    /// specification defines it. A service that gives another format a meaning, such as several
+    /// messages in one transfer, reads it here, and one that doesn't refuses the message.
+    pub format: u32,
+    /// The message's header, when it has one.
+    pub header: Option<Header>,
+    /// The message annotations, when it has them.
+    pub annotations: Option<MessageAnnotations>,
+    /// The properties, when the message has them.
+    pub properties: Option<Properties>,
+    /// The application properties, when the message has them.
+    pub application_properties: Option<ApplicationProperties>,
+    bare: Vec<u8>,
+    value: Option<Value>,
+}
+
+fn decode_section<'a, T: serde_amqp::serde::Deserialize<'a>>(
+    payload: &'a [u8],
+    name: &str,
+) -> Result<T, DecodeError> {
+    serde_amqp::from_slice(payload)
+        .map_err(|error| DecodeError(format!("The {name} section doesn't decode: {error}")))
+}
+
+impl Message {
+    /// Decodes the payload of a transfer.
+    ///
+    /// # Errors
+    ///
+    /// A [`DecodeError`] when the payload isn't a message: a section is out of order, has a
+    /// descriptor that isn't a section's, holds a value of another type, or doesn't decode, or
+    /// the message has no body.
+    pub fn decode(payload: &[u8]) -> Result<Self, DecodeError> {
+        let mut message = Self {
+            format: 0,
+            header: None,
+            annotations: None,
+            properties: None,
+            application_properties: None,
+            bare: Vec::new(),
+            value: None,
+        };
+        let mut bare_start = None;
+        let mut bare_end = payload.len();
+        let mut body = false;
+        for (section, range) in encoding::sections(payload)? {
+            let bytes = &payload[range.clone()];
+            match section {
+                Section::Header => message.header = Some(decode_section(bytes, "header")?),
+                Section::DeliveryAnnotations => {}
+                Section::MessageAnnotations => {
+                    message.annotations = Some(decode_section(bytes, "message annotations")?);
+                }
+                Section::Properties => {
+                    message.properties = Some(decode_section(bytes, "properties")?);
+                }
+                Section::ApplicationProperties => {
+                    message.application_properties =
+                        Some(decode_section(bytes, "application properties")?);
+                }
+                Section::Data | Section::AmqpSequence => body = true,
+                Section::AmqpValue => {
+                    body = true;
+                    let value: fe2o3_amqp_types::messaging::AmqpValue<Value> =
+                        decode_section(bytes, "AMQP value")?;
+                    message.value = Some(value.0);
+                }
+                Section::Footer => bare_end = range.start,
+            }
+            if section >= Section::Properties && section != Section::Footer {
+                bare_start.get_or_insert(range.start);
+            }
+        }
+        if !body {
+            return Err(DecodeError("The message has no body.".to_owned()));
+        }
+        let start = bare_start.unwrap_or(bare_end);
+        message.bare = payload[start..bare_end].to_vec();
+        Ok(message)
+    }
+
+    /// The bare message: the properties, the application properties, and the body, as the
+    /// client encoded them.
+    #[must_use]
+    pub fn bare(&self) -> &[u8] {
+        &self.bare
+    }
+
+    /// The body of a message whose body is one AMQP value.
+    pub(crate) const fn value(&self) -> Option<&Value> {
+        self.value.as_ref()
+    }
+}
+
+/// A message that Azure Double transfers to a client: a header and message annotations it sets,
+/// before a bare message.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct Outgoing {
+    /// The header. Every field is encoded, defaults included, so a client reads the delivery
+    /// count even when it is 0.
+    pub header: Header,
+    /// The message annotations, when the message has them.
+    pub annotations: Option<MessageAnnotations>,
+    /// The bare message, as [`Message::bare`] gives it or as [`Outgoing::bare`] encodes it.
+    pub bare: Vec<u8>,
+}
+
+impl Outgoing {
+    /// A message with `header`, no message annotations, and `bare`.
+    #[must_use]
+    pub const fn new(header: Header, bare: Vec<u8>) -> Self {
+        Self {
+            header,
+            annotations: None,
+            bare,
+        }
+    }
+
+    /// Adds `annotations`.
+    #[must_use]
+    pub fn with_annotations(mut self, annotations: MessageAnnotations) -> Self {
+        self.annotations = Some(annotations);
+        self
+    }
+
+    /// Encodes a bare message from `properties`, `application_properties`, and a body of one AMQP
+    /// value.
+    ///
+    /// # Errors
+    ///
+    /// The encoder's error when a value can't be encoded.
+    pub fn bare(
+        properties: &Properties,
+        application_properties: &ApplicationProperties,
+        value: &Value,
+    ) -> Result<Vec<u8>, serde_amqp::Error> {
+        let mut bare = serde_amqp::to_vec(properties)?;
+        bare.extend(serde_amqp::to_vec(application_properties)?);
+        bare.extend(serde_amqp::to_vec(
+            &fe2o3_amqp_types::messaging::AmqpValue(value),
+        )?);
+        Ok(bare)
+    }
+
+    /// The payload of a transfer that carries the message.
+    ///
+    /// # Errors
+    ///
+    /// The encoder's error when the message annotations can't be encoded.
+    pub fn encode(&self) -> Result<Vec<u8>, serde_amqp::Error> {
+        let header = &self.header;
+        let mut payload = encoding::header(
+            header.durable,
+            header.priority.0,
+            header.ttl,
+            header.first_acquirer,
+            header.delivery_count,
+        );
+        if let Some(annotations) = &self.annotations {
+            payload.extend(serde_amqp::to_vec(annotations)?);
+        }
+        payload.extend_from_slice(&self.bare);
+        Ok(payload)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fe2o3_amqp_types::messaging::annotations::OwnedKey;
+    use fe2o3_amqp_types::messaging::{Data, MessageId};
+    use fe2o3_amqp_types::primitives::{Binary, OrderedMap, SimpleValue};
+    use serde_amqp::primitives::Symbol;
+
+    use super::*;
+
+    fn client_payload() -> Vec<u8> {
+        let properties = Properties {
+            message_id: Some(MessageId::String("m-1".to_owned())),
+            ..Properties::default()
+        };
+        let mut application = OrderedMap::new();
+        application.insert("color".to_owned(), SimpleValue::String("blue".to_owned()));
+        let mut payload = serde_amqp::to_vec(&Header::default()).unwrap();
+        payload.extend(serde_amqp::to_vec(&properties).unwrap());
+        payload.extend(serde_amqp::to_vec(&ApplicationProperties(application)).unwrap());
+        payload.extend(serde_amqp::to_vec(&Data(Binary::from(b"work".to_vec()))).unwrap());
+        payload
+    }
+
+    #[test]
+    fn a_body_after_a_footer_is_refused() {
+        // A footer without entries, and then a data section without bytes.
+        let payload = [0x00, 0x53, 0x78, 0xc1, 1, 0, 0x00, 0x53, 0x75, 0xa0, 0];
+        Message::decode(&payload).unwrap_err();
+    }
+
+    #[test]
+    fn a_transferred_message_keeps_its_bare_message() {
+        let payload = client_payload();
+        let message = Message::decode(&payload).unwrap();
+        assert_eq!(message.header, Some(Header::default()));
+        let properties = message.properties.as_ref().unwrap();
+        assert_eq!(
+            properties.message_id,
+            Some(MessageId::String("m-1".to_owned()))
+        );
+        let application = message.application_properties.as_ref().unwrap();
+        assert_eq!(
+            application.0.get("color"),
+            Some(&SimpleValue::String("blue".to_owned()))
+        );
+        assert!(payload.ends_with(message.bare()));
+        assert!(message.bare().starts_with(&[0x00, 0x53, 0x73]));
+    }
+
+    #[test]
+    fn a_message_without_a_body_is_refused() {
+        let payload = serde_amqp::to_vec(&Properties::default()).unwrap();
+        Message::decode(&payload).unwrap_err();
+    }
+
+    #[test]
+    fn an_outgoing_message_carries_its_header_and_annotations_before_the_bare_message() {
+        let message = Message::decode(&client_payload()).unwrap();
+        let mut annotations = OrderedMap::new();
+        annotations.insert(
+            OwnedKey::Symbol(Symbol::from("x-opt-sequence-number")),
+            Value::Long(1),
+        );
+        let outgoing = Outgoing::new(
+            Header {
+                delivery_count: 0,
+                ..Header::default()
+            },
+            message.bare().to_vec(),
+        )
+        .with_annotations(MessageAnnotations(annotations));
+        let payload = outgoing.encode().unwrap();
+        let redelivered = Message::decode(&payload).unwrap();
+        assert_eq!(redelivered.bare(), message.bare());
+        assert_eq!(redelivered.annotations, outgoing.annotations);
+        assert_eq!(&payload[..16], &*encoding::header(false, 4, None, false, 0));
+    }
+}

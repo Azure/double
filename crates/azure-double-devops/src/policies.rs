@@ -4,7 +4,7 @@
 
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::StatusCode;
-use azure_double_provider::{Bytes, Call, Response};
+use azure_double_provider::{Bytes, Call, Response, routes};
 use azure_double_state::{Precondition, Store, Version};
 use serde_json::{Map, Value, json};
 
@@ -62,6 +62,23 @@ const STATUS_SETTINGS: &[&str] = &[
 ];
 const STATUS_UNSET: &[&str] = &["authorId", "filenamePatterns"];
 
+routes! {
+    /// A request that creates, lists, reads, replaces, or deletes policy configurations.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum PolicyRoute<'a> on DevOps {
+        #[route(POST, "/{organization}/{projectId}/_apis/policy/configurations")]
+        Create { organization, projectId } = "devops.policyConfigurations.create",
+        #[route(GET, "/{organization}/{projectId}/_apis/policy/configurations")]
+        List { organization, projectId } = "devops.policyConfigurations.list",
+        #[route(GET, "/{organization}/{projectId}/_apis/policy/configurations/{configurationId}")]
+        Get { organization, projectId, configurationId } = "devops.policyConfiguration.get",
+        #[route(PUT, "/{organization}/{projectId}/_apis/policy/configurations/{configurationId}")]
+        Update { organization, projectId, configurationId } = "devops.policyConfiguration.update",
+        #[route(DELETE, "/{organization}/{projectId}/_apis/policy/configurations/{configurationId}")]
+        Delete { organization, projectId, configurationId } = "devops.policyConfiguration.delete",
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Policies {
     /// Each configuration, under `{organization}/{projectId}/{id}`. A deleted one stays, marked
@@ -78,16 +95,22 @@ impl Policies {
         }
     }
 
-    pub(crate) fn handle(&self, call: &Call<'_>) -> Response {
-        let result = match call.route {
-            "devops.policyConfigurations.create" => self.create(call),
-            "devops.policyConfigurations.list" => self.list(call),
-            "devops.policyConfiguration.get" => {
-                self.read(call).map(|(_key, _version, value)| value)
-            }
-            "devops.policyConfiguration.update" => self.update(call),
-            "devops.policyConfiguration.delete" => self.delete(call),
-            _ => unreachable!("lib.rs routes only policy configuration calls here"),
+    pub(crate) fn handle(&self, call: &Call<'_>, route: PolicyRoute<'_>) -> Response {
+        let body = || input::<Value>(call, route.id());
+        let result = match route {
+            PolicyRoute::Create { .. } => body().and_then(|body| self.create(call, &body)),
+            PolicyRoute::List { .. } => self.list(call),
+            PolicyRoute::Get {
+                configurationId, ..
+            } => self
+                .read(call, configurationId)
+                .map(|(_key, _version, value)| value),
+            PolicyRoute::Update {
+                configurationId, ..
+            } => body().and_then(|body| self.update(call, configurationId, &body)),
+            PolicyRoute::Delete {
+                configurationId, ..
+            } => self.delete(call, configurationId),
         };
         match result {
             Ok(Value::Null) => {
@@ -180,9 +203,8 @@ impl Policies {
     }
 
     /// Stores a new configuration with the next ID of the project, counting deleted ones.
-    fn create(&self, call: &Call<'_>) -> Result<Value, Response> {
-        let body: Value = input(call)?;
-        let (kind, mut value) = configuration(&body)?;
+    fn create(&self, call: &Call<'_>, body: &Value) -> Result<Value, Response> {
+        let (kind, mut value) = configuration(body)?;
         let (date, _seconds) = service_time(&self.clock)?;
         let prefix = prefix(call);
         value["type"] = kind;
@@ -241,10 +263,7 @@ impl Policies {
 
     /// The stored key, version and configuration the call names, unless it is deleted. One read
     /// gets the version and the configuration, so that they belong together.
-    fn read(&self, call: &Call<'_>) -> Result<(String, Version, Value), Response> {
-        let id = call
-            .param("configurationId")
-            .expect("the route captures a configuration");
+    fn read(&self, call: &Call<'_>, id: &str) -> Result<(String, Version, Value), Response> {
         let key = format!("{}{id}", prefix(call));
         self.store
             .get(&key)
@@ -260,10 +279,9 @@ impl Policies {
     }
 
     /// Replaces `isEnabled`, `isBlocking` and `settings`, keeping the type, and counts a revision.
-    fn update(&self, call: &Call<'_>) -> Result<Value, Response> {
-        let body: Value = input(call)?;
-        let (kind, fields) = configuration(&body)?;
-        self.write(call, |value| {
+    fn update(&self, call: &Call<'_>, id: &str, body: &Value) -> Result<Value, Response> {
+        let (kind, fields) = configuration(body)?;
+        self.write(call, id, |value| {
             if value["type"]["id"] != kind["id"] {
                 return Err(invalid(
                     "A policy configuration keeps its type; create a configuration for another type.",
@@ -277,8 +295,8 @@ impl Policies {
         })
     }
 
-    fn delete(&self, call: &Call<'_>) -> Result<Value, Response> {
-        self.write(call, |value| {
+    fn delete(&self, call: &Call<'_>, id: &str) -> Result<Value, Response> {
+        self.write(call, id, |value| {
             value["isDeleted"] = json!(true);
             Ok(())
         })?;
@@ -290,10 +308,11 @@ impl Policies {
     fn write(
         &self,
         call: &Call<'_>,
+        id: &str,
         change: impl Fn(&mut Value) -> Result<(), Response>,
     ) -> Result<Value, Response> {
         loop {
-            let (key, version, mut value) = self.read(call)?;
+            let (key, version, mut value) = self.read(call, id)?;
             change(&mut value)?;
             if self
                 .store
@@ -595,7 +614,9 @@ mod tests {
             .expect("the request is valid");
         let origins = Origins::new(vec![(Host::DevOps, "http://devops.test/".to_owned())]);
         let gate = Gate::standard();
-        let response = policies.handle(&Call::new(route, &params, &request, &origins, &gate));
+        let call = Call::new(route, &params, &request, &origins, &gate);
+        let route = PolicyRoute::of(&call).expect("a policy route");
+        let response = policies.handle(&call, route);
         assert_eq!(response.status(), StatusCode::OK);
         serde_json::from_slice(response.body()).expect("a JSON response")
     }

@@ -1,12 +1,12 @@
 //! The contract between Azure Double and the providers that emulate Azure services.
 //!
 //! A provider is a crate that implements [`Provider`]. It declares its versioned HTTP routes,
-//! optionally one command group for the `azure-double` command line, and the management
-//! operations that let a person or an agent manage its configuration and data. A provider crate
-//! also declares itself in the [`registry`], with what it needs, integrates with, and offers, and
-//! the executable starts the providers the registry resolves and passes them to the command line
-//! and the server, which serve every provider the same way. Adding a provider changes neither of
-//! them.
+//! optionally a listener for a protocol of its own ([`stream`]), optionally one command group for
+//! the `azure-double` command line, and the management operations that let a person or an agent
+//! manage its configuration and data. A provider crate also declares itself in the [`registry`],
+//! with what it needs, integrates with, and offers, and the executable starts the providers the
+//! registry resolves and passes them to the command line and the server, which serve every
+//! provider the same way. Adding a provider changes neither of them.
 //!
 //! The contract also covers hosts and the authorization gate, and the registry decides the order in
 //! which providers start. [Providers](https://github.com/Azure/double/blob/main/docs/providers.md) describes the contract. The
@@ -17,6 +17,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 use std::net::IpAddr;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use azure_double_cloud::CloudProfile;
 
@@ -37,6 +38,7 @@ pub mod resources;
 pub mod response;
 pub mod routes;
 pub mod secret;
+pub mod stream;
 mod trust;
 
 pub use authorization::{
@@ -74,11 +76,11 @@ pub trait Provider: Send + Sync {
     /// Answers a request that matched one of this provider's routes.
     fn handle(&self, call: &Call<'_>) -> Response;
 
-    /// The [`Access`] the route whose [`Route::id`] is `route` declares, which puts it behind
-    /// Resource Manager's checks: the server runs them before [`Provider::handle`], answers a
-    /// request that fails one without calling it, and sets [`Call::admitted`] for one that
-    /// passes. The default declares none, so each route keeps its own checks.
-    fn access(&self, _route: &str) -> Option<Access> {
+    /// The [`Access`] that the route `call` matched declares, which puts it behind Resource
+    /// Manager's checks: the server runs them before [`Provider::handle`], answers a request that
+    /// fails one without calling it, and sets [`Call::admitted`] for one that passes. The default
+    /// declares none, so each route keeps its own checks.
+    fn access(&self, _call: &Call<'_>) -> Option<Access> {
         None
     }
 
@@ -101,6 +103,14 @@ pub trait Provider: Send + Sync {
         _path: &str,
         _headers: &http::HeaderMap,
     ) -> Option<Response> {
+        None
+    }
+
+    /// Serves the connections of `host`, a listener this provider declares with
+    /// [`Protocol::Stream`](registry::Protocol::Stream). Azure Double asks only the
+    /// provider that declares the listener, when it starts, and refuses to start when it returns no
+    /// handler. The default has none.
+    fn stream_handler(&self, _host: Host) -> Option<Arc<dyn stream::StreamHandler>> {
         None
     }
 
@@ -203,8 +213,8 @@ fn literal_matches(first: &str, second: &str, any_case: bool) -> bool {
 /// Azure service at its own endpoint, so each service has its own listener, and a route is served
 /// only for its host. HTTPS services whose origins give the same port share one listener, which
 /// sends each request to the host whose name the request targets. `azure-double start` runs every
-/// host but [`Host::ManagedIdentity`], [`Host::DevOps`], [`Host::Blob`], [`Host::Queue`] and
-/// [`Host::AppConfiguration`], which require an explicit listener option;
+/// platform listener except [`Host::ManagedIdentity`]. Managed identity and provider-declared
+/// endpoints require an explicit listener option;
 /// `azure-double portal start` runs only [`Host::Portal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -246,6 +256,8 @@ pub enum Host {
     /// App Service request's `X-IDENTITY-HEADER` header carries the `IDENTITY_HEADER` secret and
     /// that an IMDS request carries the `Metadata: true` header.
     ManagedIdentity,
+    /// An endpoint declared by a provider under its own name.
+    Named(&'static str),
 }
 
 /// The path of the IMDS token endpoint, which Microsoft documents at
@@ -257,7 +269,7 @@ pub const IMDS_TOKEN_PATH: &str = "/metadata/identity/oauth2/token";
 pub const APP_SERVICE_TOKEN_PATH: &str = "/MSI/token";
 
 impl Host {
-    /// Every host, in the order `azure-double start` lists their endpoints.
+    /// The built-in host names, in their reporting order. Provider declarations can add more.
     pub const ALL: &'static [Self] = &[
         Self::Portal,
         Self::ResourceManager,
@@ -286,16 +298,39 @@ impl Host {
             Self::Queue => "queue",
             Self::AppConfiguration => "appConfiguration",
             Self::ManagedIdentity => "managedIdentity",
+            Self::Named(name) => name,
         }
     }
 
-    /// The host that [`Host::name`] names `name`, ignoring ASCII letter case, or `None`.
+    /// The built-in host that [`Host::name`] names `name`, ignoring ASCII letter case, or `None`.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL
             .iter()
             .copied()
             .find(|host| host.name().eq_ignore_ascii_case(name))
+    }
+
+    /// Platform hosts and declared built-in listeners in reporting order, followed by the
+    /// declared named listeners.
+    pub fn including(declared: impl Iterator<Item = Self> + Clone) -> impl Iterator<Item = Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .filter({
+                let declared = declared.clone();
+                move |host| !host.is_dedicated() || declared.clone().any(|entry| entry == *host)
+            })
+            .chain(declared.filter(|host| matches!(host, Self::Named(_))))
+    }
+
+    /// Whether one provider must declare this endpoint before serving routes on it.
+    #[must_use]
+    pub const fn is_dedicated(self) -> bool {
+        matches!(
+            self,
+            Self::DevOps | Self::Blob | Self::Queue | Self::AppConfiguration | Self::Named(_)
+        )
     }
 }
 
@@ -449,6 +484,13 @@ impl Origins {
             .map(|(_, origin)| origin.as_str())
     }
 
+    /// Every bound host and its advertised origin.
+    pub fn iter(&self) -> impl Iterator<Item = (Host, &str)> {
+        self.entries
+            .iter()
+            .map(|(host, origin)| (*host, origin.as_str()))
+    }
+
     /// Each host, with each name it's reached at, that the listener serving `host` serves: every
     /// origin and alias with the scheme and port of `host`'s origin, since each listener has its
     /// own port. Empty if `host` isn't running.
@@ -560,6 +602,20 @@ impl<'a> Call<'a> {
     pub fn with_admitted(mut self, principal: Principal) -> Self {
         self.admitted = Some(principal);
         self
+    }
+
+    /// The same call with `params` as its captured segments, as when a provider has replaced a
+    /// name in the path with its ID.
+    #[must_use]
+    pub fn with_params<'b>(&self, params: &'b [(&'static str, String)]) -> Call<'b>
+    where
+        'a: 'b,
+    {
+        Call {
+            params,
+            admitted: self.admitted.clone(),
+            ..*self
+        }
     }
 
     /// Returns the segment captured by `{name}`, or `None` if the route has no such segment.

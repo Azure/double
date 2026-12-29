@@ -7,30 +7,32 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use azure_double_provider::cloud::{CloudProfile, DEFAULT_SUFFIX};
+use azure_double_provider::registry::Protocol;
 use azure_double_provider::{Host, usage_error};
 use azure_double_tls::is_served_name;
 
 use super::super::addressing::{default_host, name_suffix};
 use super::managed_identity::{self, HttpOrigin};
-use super::origin::{HostCertificateFiles, HttpsOrigin};
-use super::{Arguments, HELP_COMMAND, SERVICES, usage_problem};
+use super::origin::{HostCertificateFiles, TlsOrigin};
+use super::{Arguments, HELP_COMMAND, Service, usage_problem};
 
 /// One listener `start` runs.
 pub(super) struct ListenerPlan {
     /// The port it listens on. Port 0 lets the operating system pick a free port.
     pub(super) port: u16,
-    /// The services it serves, by their indexes in [`SERVICES`], in that order.
+    /// The services it serves, by their indexes in the inventory, in that order.
     pub(super) services: Vec<usize>,
 }
 
 /// The listeners to run, once the arguments pass every check.
 pub(super) struct Plan {
+    pub(super) inventory: Vec<Service>,
     pub(super) listeners: Vec<ListenerPlan>,
-    /// Each service's HTTPS origin, or `None` for a service on plain HTTP, in [`SERVICES`] order.
-    pub(super) origins: Vec<Option<HttpsOrigin>>,
+    /// Each service's origin with TLS, or `None` for a service without TLS, in inventory order.
+    pub(super) origins: Vec<Option<TlsOrigin>>,
     /// The index of each service's listener, or `None` for an unselected optional service.
     pub(super) listener_of: Vec<Option<usize>>,
-    /// The option that chose each service's port, for messages, in [`SERVICES`] order.
+    /// The option that chose each service's port, for messages, in inventory order.
     pub(super) chosen_by: Vec<&'static str>,
     pub(super) host_certificates: Vec<HostCertificateFiles>,
     /// The files `--trust-root` names, in order.
@@ -99,6 +101,7 @@ pub(super) fn plan(mut arguments: Arguments) -> Result<Plan, io::Result<ExitCode
 /// managed identity listener.
 fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
     let Arguments {
+        inventory,
         ports,
         origins,
         host_certificates,
@@ -114,7 +117,7 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
     let cloud = addressing
         .profile()
         .map_err(|problem| usage_problem(&problem))?;
-    let (origin_options, mut origins): (Vec<Option<&'static str>>, Vec<Option<HttpsOrigin>>) =
+    let (origin_options, mut origins): (Vec<Option<&'static str>>, Vec<Option<TlsOrigin>>) =
         origins
             .into_iter()
             .map(|origin| {
@@ -124,6 +127,7 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
             })
             .unzip();
     if let Some(problem) = origin_problem(
+        &inventory,
         &ports,
         &origin_options,
         &origins,
@@ -132,29 +136,32 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
     ) {
         return Err(usage_problem(&problem));
     }
-    for (index, service) in SERVICES.iter().enumerate() {
+    for (index, service) in inventory.iter().enumerate() {
         if ports[index].is_some() || origins[index].is_some() {
             continue;
         }
-        origins[index] = default_host(&cloud, service.host)
-            .and_then(|host| HttpsOrigin::parse(&format!("https://{host}:{}", service.port)));
+        if let Some(port) = service.port {
+            origins[index] = default_host(&cloud, service.host)
+                .and_then(|host| TlsOrigin::parse(&format!("https://{host}:{port}")));
+        }
     }
     if !trust_roots.is_empty() && origins.iter().all(Option::is_none) {
         return Err(usage_problem(
-            "--trust-root needs an HTTPS listener, since Azure Double records what to trust only \
-             when it serves HTTPS. Choose one with an origin option, such as --graph-origin.",
+            "--trust-root needs a TLS listener, since Azure Double records what to trust only \
+             when it serves TLS. Choose one with an origin option, such as --graph-origin.",
         ));
     }
-    let chosen_by: Vec<&'static str> = SERVICES
+    let chosen_by: Vec<&'static str> = inventory
         .iter()
         .zip(&origin_options)
         .map(|(service, option)| option.unwrap_or(service.option))
         .collect();
-    let (listeners, listener_of) = assign_listeners(&ports, &origins, &chosen_by)?;
+    let (listeners, listener_of) = assign_listeners(&inventory, &ports, &origins, &chosen_by)?;
     if let Some(problem) = overlap(&binds) {
         return Err(usage_problem(&problem));
     }
     Ok(Plan {
+        inventory,
         listeners,
         origins,
         listener_of,
@@ -177,22 +184,22 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
 type Assigned = (Vec<ListenerPlan>, Vec<Option<usize>>);
 
 /// The listeners the services need, and the listener of each service: each service gets its own,
-/// except that HTTPS services with the same port and different hosts share one. Azure DevOps,
-/// which runs only when asked for, has none without a port or an origin.
+/// except that HTTPS services with the same port and different hosts share one. Opt-in listeners
+/// have none without a port or an origin.
 fn assign_listeners(
+    inventory: &[Service],
     ports: &[Option<u16>],
-    origins: &[Option<HttpsOrigin>],
+    origins: &[Option<TlsOrigin>],
     chosen_by: &[&'static str],
 ) -> Result<Assigned, io::Result<ExitCode>> {
     let mut listeners: Vec<ListenerPlan> = Vec::new();
-    let mut listener_of = Vec::with_capacity(SERVICES.len());
-    for (index, (service, &port)) in SERVICES.iter().zip(ports).enumerate() {
+    let mut listener_of = Vec::with_capacity(inventory.len());
+    for (index, (service, &port)) in inventory.iter().zip(ports).enumerate() {
         let origin = origins[index].as_ref();
-        if service.opt_in && port.is_none() && origin.is_none() {
+        let Some(port) = origin.map(|origin| origin.port).or(port).or(service.port) else {
             listener_of.push(None);
             continue;
-        }
-        let port = origin.map_or(port.unwrap_or(service.port), |origin| origin.port);
+        };
         let shared = listeners
             .iter()
             .position(|listener| port != 0 && listener.port == port);
@@ -206,16 +213,23 @@ fn assign_listeners(
         };
         let others = &listeners[at].services;
         let problem = match origin {
-            Some(origin) if origins[others[0]].is_some() => others.iter().find_map(|&other| {
-                let theirs = origins[other].as_ref()?;
-                (origin.host == theirs.host).then(|| {
-                    let name = &origin.host;
-                    format!(
-                        "{} and {} both serve {name} on port",
-                        chosen_by[other], chosen_by[index]
-                    )
+            Some(origin)
+                if origins[others[0]].is_some()
+                    && [index, others[0]]
+                        .iter()
+                        .all(|&service| inventory[service].protocol == Protocol::Http) =>
+            {
+                others.iter().find_map(|&other| {
+                    let theirs = origins[other].as_ref()?;
+                    (origin.host == theirs.host).then(|| {
+                        let name = &origin.host;
+                        format!(
+                            "{} and {} both serve {name} on port",
+                            chosen_by[other], chosen_by[index]
+                        )
+                    })
                 })
-            }),
+            }
             _ => Some(format!(
                 "{} and {} both choose port",
                 chosen_by[others[0]], chosen_by[index]
@@ -240,13 +254,14 @@ fn assign_listeners(
 /// configuration gives it, as each vault has its own name under `vault.azure.net` in the public
 /// cloud.
 fn origin_problem(
+    inventory: &[Service],
     ports: &[Option<u16>],
     origin_options: &[Option<&'static str>],
-    origins: &[Option<HttpsOrigin>],
+    origins: &[Option<TlsOrigin>],
     host_certificates: &[HostCertificateFiles],
     suffix: &str,
 ) -> Option<String> {
-    for (service, (port, option)) in SERVICES.iter().zip(ports.iter().zip(origin_options)) {
+    for (service, (port, option)) in inventory.iter().zip(ports.iter().zip(origin_options)) {
         if let (Some(_), Some(option)) = (port, option) {
             return Some(format!(
                 "{} and {option} both set the {} listener. Use one of them.",
@@ -256,12 +271,12 @@ fn origin_problem(
     }
     if !host_certificates.is_empty() && origins.iter().all(Option::is_none) {
         return Some(
-            "--host-certificate needs an HTTPS listener to serve it on. Choose one with an origin \
+            "--host-certificate needs a TLS listener to serve it on. Choose one with an origin \
              option, such as --graph-origin."
                 .to_owned(),
         );
     }
-    for (service, origin) in SERVICES.iter().zip(origins) {
+    for (service, origin) in inventory.iter().zip(origins) {
         let Some(origin) = origin else { continue };
         let wildcard = origin.host.starts_with("*.");
         if service.host == Host::KeyVault
@@ -289,12 +304,13 @@ fn origin_problem(
                 name_under_suffix(&origin.host, suffix)
             };
             let instead = instead.map_or_else(String::new, |host| {
-                let port = if origin.port == 443 {
+                let scheme = service.protocol.scheme(true);
+                let port = if service.protocol == Protocol::Http && origin.port == 443 {
                     String::new()
                 } else {
                     format!(":{}", origin.port)
                 };
-                format!(" Use https://{host}{port} instead.")
+                format!(" Use {scheme}://{host}{port} instead.")
             });
             return Some(format!(
                 "The {} origin {} must use localhost, 127.0.0.1, or a name under {suffix}, the \

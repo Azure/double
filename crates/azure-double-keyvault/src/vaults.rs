@@ -19,9 +19,10 @@ use azure_double_ambient::Randomness;
 use azure_double_provider::authority::target_name;
 use azure_double_provider::resources::{self, Admission, Holdings, Resources};
 use azure_double_provider::{
-    Access, Bytes, Call, Host, Origins, Response, Route,
+    Access, Bytes, Call, Host, Origins, Response,
     cloud::CloudProfile,
-    http::{HeaderValue, Method, StatusCode, header::CONTENT_TYPE},
+    http::{HeaderValue, StatusCode, header::CONTENT_TYPE},
+    routes,
 };
 use azure_double_state::{Precondition, Store, Version, Versioned};
 use serde_json::{Map, Value, json};
@@ -151,48 +152,33 @@ impl Answer {
     }
 }
 
-/// The Resource Manager routes of a vault, each naming its operation in the Key Vault
-/// resource-manager specification that `docs/services/services.yaml` pins at 2026-05-15.
-pub(crate) fn routes() -> Vec<Route> {
-    vec![
-        Route {
-            id: "vault-create-or-update",
-            host: Host::ResourceManager,
-            method: Method::PUT,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
-            operation: Some("Vaults_CreateOrUpdate"),
-        },
-        Route {
-            id: "vault-get",
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
-            operation: Some("Vaults_Get"),
-        },
-        Route {
-            id: "vault-delete",
-            host: Host::ResourceManager,
-            method: Method::DELETE,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
-            operation: Some("Vaults_Delete"),
-        },
-    ]
+routes! {
+    /// A request for a vault on the Resource Manager. Each route names its operation in the Key
+    /// Vault resource-manager specification that `docs/services/services.yaml` pins at 2026-05-15.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum VaultRoute<'a> on ResourceManager {
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}", operation = "Vaults_CreateOrUpdate")]
+        CreateOrUpdate { subscriptionId, resourceGroupName, vaultName } = "vault-create-or-update",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}", operation = "Vaults_Get")]
+        Get { subscriptionId, resourceGroupName, vaultName } = "vault-get",
+        #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}", operation = "Vaults_Delete")]
+        Delete { subscriptionId, resourceGroupName, vaultName } = "vault-delete",
+    }
 }
 
 /// The access each vault route declares, which puts it behind Resource Manager's checks: the
 /// route's action, the one api-version it serves, and the refusal of any other.
-pub(crate) fn access(route: &str) -> Option<Access> {
+pub(crate) fn access(route: VaultRoute<'_>) -> Access {
     let action = match route {
-        "vault-create-or-update" => "Microsoft.KeyVault/vaults/write",
-        "vault-get" => "Microsoft.KeyVault/vaults/read",
-        "vault-delete" => "Microsoft.KeyVault/vaults/delete",
-        _ => return None,
+        VaultRoute::CreateOrUpdate { .. } => "Microsoft.KeyVault/vaults/write",
+        VaultRoute::Get { .. } => "Microsoft.KeyVault/vaults/read",
+        VaultRoute::Delete { .. } => "Microsoft.KeyVault/vaults/delete",
     };
-    Some(Access {
+    Access {
         action,
         api_versions: &[API_VERSION],
         unsupported_version,
-    })
+    }
 }
 
 /// The answer to a vault request whose api-version isn't [`API_VERSION`] sent once.
@@ -208,7 +194,7 @@ fn unsupported_version(_sent: &[&str]) -> Response {
 /// Answers a vault request on the Resource Manager, as the caller Resource Manager's checks
 /// admitted: they have checked the api-version, the caller's token, the authorization point, the
 /// subscription and the resource group, so the caller's tenant holds the subscription.
-pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
+pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>, route: VaultRoute<'_>) -> Response {
     let Some(tenant) = call
         .admitted
         .as_ref()
@@ -221,18 +207,32 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
         )
         .response();
     };
-    let subscription = call.param("subscriptionId").unwrap_or_default();
-    let group = call.param("resourceGroupName").unwrap_or_default();
-    let name = call.param("vaultName").unwrap_or_default();
+    let (VaultRoute::CreateOrUpdate {
+        subscriptionId: subscription,
+        resourceGroupName: group,
+        vaultName: name,
+    }
+    | VaultRoute::Get {
+        subscriptionId: subscription,
+        resourceGroupName: group,
+        vaultName: name,
+    }
+    | VaultRoute::Delete {
+        subscriptionId: subscription,
+        resourceGroupName: group,
+        vaultName: name,
+    }) = route;
     let id =
         format!("/subscriptions/{subscription}/resourceGroups/{group}/providers/{TYPE}/{name}");
-    let answer = match *call.request.method() {
-        Method::PUT => match put(vault, call.origins, &id, tenant, name, call.request.body()) {
-            Ok(answer) => answer,
-            Err(refused) => return refused,
-        },
-        Method::DELETE => delete(vault, &id, name),
-        _ => get(vault, &id, name),
+    let answer = match route {
+        VaultRoute::CreateOrUpdate { .. } => {
+            match put(vault, call.origins, &id, tenant, name, call.request.body()) {
+                Ok(answer) => answer,
+                Err(refused) => return refused,
+            }
+        }
+        VaultRoute::Get { .. } => get(vault, &id, name),
+        VaultRoute::Delete { .. } => delete(vault, &id, name),
     };
     answer.response()
 }
@@ -1209,7 +1209,8 @@ mod tests {
     /// group, with no declaration besides the routes.
     #[test]
     fn the_vault_routes_serve_the_vault_type_in_a_resource_group() {
-        let types = ResourceTypes::new(&[("key-vault", super::routes())]).expect("one service");
+        let types =
+            ResourceTypes::new(&[("key-vault", super::VaultRoute::routes())]).expect("one service");
         let served = types
             .served()
             .map(|entry| {
@@ -1239,6 +1240,38 @@ mod tests {
                 vault(http::Method::PUT, "vault-create-or-update"),
                 vault(http::Method::GET, "vault-get"),
                 vault(http::Method::DELETE, "vault-delete"),
+            ]
+        );
+    }
+
+    /// Each vault route declares the Resource Manager action of its operation. The compiler checks
+    /// that each route declares access, and this test checks the action.
+    #[test]
+    fn each_vault_route_declares_its_action() {
+        let vault = KeyVault::with_clock(Arc::new(Directory::new()), ServiceClock::new());
+        let request = http::Request::new(Bytes::new());
+        let params = [
+            ("subscriptionId", "s".to_owned()),
+            ("resourceGroupName", "g".to_owned()),
+            ("vaultName", "sample-vault".to_owned()),
+        ];
+        let (origins, gate) = (own_port(), Gate::standard());
+        let actions = super::VaultRoute::routes()
+            .iter()
+            .map(|route| {
+                let call = Call::new(route.id, &params, &request, &origins, &gate);
+                (route.id, vault.access(&call).map(|access| access.action))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            actions,
+            [
+                (
+                    "vault-create-or-update",
+                    Some("Microsoft.KeyVault/vaults/write")
+                ),
+                ("vault-get", Some("Microsoft.KeyVault/vaults/read")),
+                ("vault-delete", Some("Microsoft.KeyVault/vaults/delete")),
             ]
         );
     }

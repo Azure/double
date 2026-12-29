@@ -14,7 +14,7 @@ pub(crate) fn set(
     configuration: &Value,
     name: &str,
 ) -> Response {
-    let input = match vault.input(call) {
+    let input = match vault.input(call, "set-secret") {
         Ok(input) => input,
         Err(response) => return response,
     };
@@ -126,6 +126,8 @@ pub(crate) fn get(
     )
 }
 
+/// Updates `version` of the secret `name`, or its latest version when `version` is `None`.
+///
 /// Update Secret omits `value` from the response, as the published spec example's `200` body
 /// does (`id`, `contentType`, `attributes` and `tags`, no `value`):
 /// <https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/examples/UpdateSecret-example.json>
@@ -134,8 +136,9 @@ pub(crate) fn update(
     call: &Call<'_>,
     configuration: &Value,
     name: &str,
+    version: Option<&str>,
 ) -> Response {
-    let input = match vault.input(call) {
+    let input = match vault.input(call, "update-secret") {
         Ok(input) => input,
         Err(response) => return response,
     };
@@ -156,8 +159,7 @@ pub(crate) fn update(
                 &json!({"error":{"code":"SecretNotFound","message":format!("UpdateSecret: live secret '{name}' was not found.")}}),
             );
         };
-        let version = call
-            .param("version")
+        let version = version
             .map(str::to_owned)
             .or_else(|| secret.versions.last().map(|v| v.version.clone()));
         let Some(version) = version else {

@@ -52,8 +52,11 @@ SOURCES = [
     "AZURE_TENANT_ID", "AZURE_FEDERATED_TOKEN_FILE", "AZURE_AUTHORITY_HOST",
 ]
 
-# Loopback only: never a proxy.
+# Never a proxy.
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+# The program that a token request's process runs.
+PROGRAM = Path(__file__).resolve()
 
 
 class AssertionFailure(Exception):
@@ -190,11 +193,18 @@ class Host:
         check(entries, f"the request log has a managed identity request at {path}")
         return entries[-1]
 
+    def check_keys_address(self, address):
+        check(address.startswith(("http://localhost:", "http://127.0.0.1:")), "the signing keys are published on loopback")
+
+    def audience(self, resource):
+        """The audience of a token for the resource. A v1.0 token can have the resource or its application ID:
+        https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference"""
+        return resource
+
     def validate(self, token, object_id, client_id, resource):
         """Validates the token as the resource would: signature against the authority's published
         keys, issuer, audience and lifetime, then that it expires after the test's instant, then
-        the identity claims. Reading the metadata over plain HTTP from a loopback authority is for
-        this emulator only."""
+        the identity claims. Reading the metadata over plain HTTP from a loopback authority is for this emulator only."""
         import jwt
 
         status, _, body = call("GET", f"{self.authority}/{self.tenant}/.well-known/openid-configuration")
@@ -203,7 +213,7 @@ class Host:
         issuer = metadata["issuer"]
         check(issuer == f"https://sts.windows.net/{self.tenant}/", "the v1 metadata names the tenant's sts.windows.net issuer")
         keys_uri = metadata["jwks_uri"]
-        check(keys_uri.startswith(("http://localhost:", "http://127.0.0.1:")), "the signing keys are published on loopback")
+        self.check_keys_address(keys_uri)
         status, _, body = call("GET", keys_uri)
         check(status == 200, f"the signing keys answered {status}")
         key_id = jwt.get_unverified_header(token).get("kid")
@@ -212,7 +222,7 @@ class Host:
         key = jwt.PyJWK(keys[0], algorithm="RS256")
         try:
             claims = jwt.decode(
-                token, key=key, algorithms=["RS256"], audience=resource, issuer=issuer, leeway=300,
+                token, key=key, algorithms=["RS256"], audience=self.audience(resource), issuer=issuer, leeway=300,
                 options={"require": ["exp", "iat", "nbf", "iss", "aud"]},
             )
         except jwt.PyJWTError as error:
@@ -234,7 +244,7 @@ def run_child(source, identity, scope, header=None):
             environment["IDENTITY_HEADER"] = header
         try:
             finished = subprocess.run(
-                [sys.executable, str(Path(__file__).resolve()), "--acquire", identity, scope, str(output)],
+                [sys.executable, str(PROGRAM), "--acquire", identity, scope, str(output)],
                 env=environment, capture_output=True, text=True, timeout=120, check=False,
             )
         except subprocess.TimeoutExpired:
@@ -308,16 +318,15 @@ def test_python_app_service_system_assigned():
 
 def test_python_app_service_wrong_header():
     """A request whose X-IDENTITY-HEADER isn't the host's IDENTITY_HEADER gets no token; the same
-    credential with the host's value then gets one. msal 1.40.0 reads the refusal's JSON body, finds
-    no access_token and returns an error, which azure-identity 1.27.1 raises as
-    CredentialUnavailableError."""
+    credential with the host's value then gets one. App Service on Linux in West US 3 answered 403
+    with an empty body, which msal 1.40.0 reads as JSON, and azure-identity 1.27.1 lets the
+    JSONDecodeError through."""
     host = Host("test_python_app_service_wrong_header", user_assigned=False)
     wrong = run_child("app-service", "system", KEY_VAULT + "/.default", header=host.header + "-wrong")
     check(not wrong["ok"], "the credential returned no token")
-    check(wrong["error"] == "CredentialUnavailableError",
-          f"the credential raised CredentialUnavailableError, not {wrong['error']}")
+    check(wrong["error"] == "JSONDecodeError", f"the credential raised JSONDecodeError, not {wrong['error']}")
     refused = host.last_entry("/MSI/token")
-    check(400 <= refused["status"] < 500, "the endpoint answered a 4xx status")
+    check(refused["status"] == 403, f"the endpoint answered 403, not {refused['status']}")
     check(refused["answeredBy"] == "identity-header", "the header check answered")
     right = run_child("app-service", "system", KEY_VAULT + "/.default", header=host.header)
     check(right["ok"], f"the same request with the host's IDENTITY_HEADER returned a token ({right['error']})")

@@ -11,7 +11,7 @@ use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
     Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Record, Reply, Response,
-    Route,
+    routes,
 };
 use serde_json::{Map, Value, json};
 
@@ -19,36 +19,29 @@ use crate::projects::Projects;
 use crate::protocol::{area_locations, error, json_response, organization_url};
 use crate::shared::Shared;
 
-/// The routes the released client's `PipelinesApi` and `BuildApi` tag methods call.
-pub(crate) fn routes() -> Vec<Route> {
-    [
-        (
-            "devops.pipelines.locations",
-            Method::OPTIONS,
-            "/{organization}/_apis/pipelines",
-        ),
-        (
-            "devops.pipelines.list",
-            Method::GET,
-            "/{organization}/{projectId}/_apis/pipelines",
-        ),
-        (
-            "devops.pipelines.get",
-            Method::GET,
-            "/{organization}/{projectId}/_apis/pipelines/{pipelineId}",
-        ),
-    ]
-    .into_iter()
-    .map(|(id, method, path)| Route {
-        id,
-        method,
-        path,
-        operation: None,
-        host: Host::DevOps,
-    })
-    .chain(runs::routes())
-    .chain(tags::routes())
-    .collect()
+routes! {
+    /// A request from the released client's `PipelinesApi` or from a tag method of its `BuildApi`.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum PipelineRoute<'a> on DevOps {
+        #[route(OPTIONS, "/{organization}/_apis/pipelines")]
+        Locations { organization } = "devops.pipelines.locations",
+        #[route(GET, "/{organization}/{projectId}/_apis/pipelines")]
+        List { organization, projectId } = "devops.pipelines.list",
+        #[route(GET, "/{organization}/{projectId}/_apis/pipelines/{pipelineId}")]
+        Get { organization, projectId, pipelineId } = "devops.pipelines.get",
+        #[route(POST, "/{organization}/{projectId}/_apis/pipelines/{pipelineId}/runs")]
+        CreateRun { organization, projectId, pipelineId } = "devops.pipelines.runs.create",
+        #[route(GET, "/{organization}/{projectId}/_apis/pipelines/{pipelineId}/runs")]
+        ListRuns { organization, projectId, pipelineId } = "devops.pipelines.runs.list",
+        #[route(GET, "/{organization}/{projectId}/_apis/pipelines/{pipelineId}/runs/{runId}")]
+        GetRun { organization, projectId, pipelineId, runId } = "devops.pipelines.runs.get",
+        #[route(OPTIONS, "/{organization}/_apis/build")]
+        BuildLocations { organization } = "devops.pipelines.buildLocations",
+        #[route(GET, "/{organization}/{projectId}/_apis/build/builds/{buildId}/tags")]
+        ListTags { organization, projectId, buildId } = "devops.pipelines.tags.list",
+        #[route(PUT, "/{organization}/{projectId}/_apis/build/builds/{buildId}/tags/{tag}")]
+        AddTag { organization, projectId, buildId, tag } = "devops.pipelines.tags.add",
+    }
 }
 
 #[derive(Debug)]
@@ -122,11 +115,9 @@ impl Pipelines {
         view(db.organizations.get(organization).unwrap_or(&empty))
     }
 
-    /// Answers a call to one of [`routes`].
-    pub(crate) fn handle(&self, call: &Call<'_>) -> Response {
-        let organization = call.param("organization").expect("every route captures it");
-        match call.route {
-            "devops.pipelines.locations" => area_locations(
+    pub(crate) fn handle(&self, call: &Call<'_>, route: PipelineRoute<'_>) -> Response {
+        match route {
+            PipelineRoute::Locations { .. } => area_locations(
                 "pipelines",
                 &[
                     (
@@ -138,22 +129,55 @@ impl Pipelines {
                     runs::LOCATION,
                 ],
             ),
-            "devops.pipelines.list" => self.list_pipelines(call, organization),
-            "devops.pipelines.runs.create" => self.run_pipeline(call, organization),
-            "devops.pipelines.runs.list" | "devops.pipelines.runs.get" => {
-                self.read_runs(call, organization)
-            }
-            "devops.pipelines.buildLocations" => tags::locations(),
-            "devops.pipelines.tags.list" => self.list_tags(call, organization),
-            "devops.pipelines.tags.add" => self.add_tag(call, organization),
-            _ => self.with_pipeline(call, organization, |_, id, pipeline, urls| {
-                json_response(StatusCode::OK, &urls.pipeline_json(id, pipeline))
-            }),
+            PipelineRoute::List {
+                organization,
+                projectId,
+            } => self.list_pipelines(call, organization, projectId),
+            PipelineRoute::Get {
+                organization,
+                projectId,
+                pipelineId,
+            } => self.with_pipeline(
+                call,
+                organization,
+                projectId,
+                pipelineId,
+                |_, id, pipeline, urls| {
+                    json_response(StatusCode::OK, &urls.pipeline_json(id, pipeline))
+                },
+            ),
+            PipelineRoute::CreateRun {
+                organization,
+                projectId,
+                pipelineId,
+            } => self.run_pipeline(call, route, organization, projectId, pipelineId),
+            PipelineRoute::ListRuns {
+                organization,
+                projectId,
+                pipelineId,
+            } => self.list_runs(call, organization, projectId, pipelineId),
+            PipelineRoute::GetRun {
+                organization,
+                projectId,
+                pipelineId,
+                runId,
+            } => self.get_run(call, organization, projectId, pipelineId, runId),
+            PipelineRoute::BuildLocations { .. } => tags::locations(),
+            PipelineRoute::ListTags {
+                organization,
+                projectId,
+                buildId,
+            } => self.list_tags(organization, projectId, buildId),
+            PipelineRoute::AddTag {
+                organization,
+                projectId,
+                buildId,
+                tag,
+            } => self.add_tag(organization, projectId, buildId, tag),
         }
     }
 
-    fn list_pipelines(&self, call: &Call<'_>, organization: &str) -> Response {
-        let project = call.param("projectId").expect("the route captures it");
+    fn list_pipelines(&self, call: &Call<'_>, organization: &str, project: &str) -> Response {
         let urls = Urls::new(&organization_url(call), project);
         let mut values: Vec<_> = self.read(organization, |org| {
             org.pipelines
@@ -174,13 +198,13 @@ impl Pipelines {
         &self,
         call: &Call<'_>,
         organization: &str,
+        project: &str,
+        pipeline: &str,
         view: impl FnOnce(&Organization, u64, &Pipeline, &Urls) -> Response,
     ) -> Response {
-        let project = call.param("projectId").expect("the route captures it");
         let urls = Urls::new(&organization_url(call), project);
-        let pipeline_id = number(call, "pipelineId");
         self.read(organization, |org| {
-            match pipeline_id
+            match number(pipeline)
                 .and_then(|id| org.pipelines.get(&id).map(|pipeline| (id, pipeline)))
                 .filter(|(_, pipeline)| pipeline.project == project)
             {
@@ -264,8 +288,8 @@ impl Pipelines {
 }
 
 /// A numeric path segment, or `None` when it isn't one.
-fn number(call: &Call<'_>, name: &str) -> Option<u64> {
-    call.param(name).and_then(|text| text.parse().ok())
+fn number(text: &str) -> Option<u64> {
+    text.parse().ok()
 }
 
 fn pipeline_missing() -> Response {

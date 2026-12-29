@@ -332,11 +332,12 @@ impl KeyVault {
         }
     }
 
-    fn input(&self, call: &Call<'_>) -> Result<Value, Response> {
+    /// The request's JSON body, or the answer that `operation` needs one.
+    fn input(&self, call: &Call<'_>, operation: &str) -> Result<Value, Response> {
         serde_json::from_slice(call.request.body()).map_err(|_error| {
             self.response(
                 StatusCode::BAD_REQUEST,
-                &json!({"error":{"code":"InvalidRequest","message":format!("The {} request body must be valid JSON.", call.route)}}),
+                &json!({"error":{"code":"InvalidRequest","message":format!("The {operation} request body must be valid JSON.")}}),
             )
         })
     }
@@ -569,8 +570,8 @@ impl Provider for KeyVault {
 
     /// The vault routes declare access, so Resource Manager's checks run before them. The data
     /// plane routes and the configured vault keep their own checks.
-    fn access(&self, route: &str) -> Option<Access> {
-        vaults::access(route)
+    fn access(&self, call: &Call<'_>) -> Option<Access> {
+        vaults::VaultRoute::of(call).map(vaults::access)
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {

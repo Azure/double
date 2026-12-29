@@ -12,11 +12,10 @@ use std::sync::Arc;
 
 use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_directory::Directory;
-use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::http::StatusCode;
 use azure_double_provider::{
-    Call, Host, Manage, ManagementError, Operation, Provider, Reply, Response, Route,
+    Call, Manage, ManagementError, Operation, Provider, Reply, Response, Route, routes,
 };
-use serde_json::json;
 
 mod agent;
 mod commits;
@@ -35,8 +34,51 @@ mod scenarios;
 mod shared;
 
 pub use declaration::declaration;
-use projects::Projects;
-use protocol::{error, json_response, project_not_found};
+use extensions::AssetRoute;
+use git::GitRoute;
+use git_transport::TransportRoute;
+use pipelines::PipelineRoute;
+use policies::PolicyRoute;
+use projects::{ProjectRoute, Projects};
+use protocol::{DiscoveryRoute, error, json_response, project_not_found};
+use pull_requests::{PullRequestRead, PullRequestWrite, PullRequestsRoute};
+
+routes! {
+    /// A request from the portal's page for an extension.
+    #[derive(Clone, Copy, Debug)]
+    enum PageRoute<'a> on Portal {
+        #[route(GET, "/api/devops/context/{organization}/{projectId}/{repositoryId}/{pullRequestId}")]
+        Context { organization, projectId, repositoryId, pullRequestId } = "devops.local.context",
+    }
+}
+
+/// A request whose api-version the provider checks, by the part of the provider that serves it.
+#[derive(Clone, Copy, Debug)]
+enum ApiRoute<'a> {
+    Discovery(DiscoveryRoute<'a>),
+    Project(ProjectRoute<'a>),
+    Git(GitRoute<'a>),
+    PullRequests(PullRequestsRoute<'a>),
+    PullRequestRead(PullRequestRead<'a>),
+    PullRequestWrite(PullRequestWrite<'a>),
+    Policy(PolicyRoute<'a>),
+    Pipeline(PipelineRoute<'a>),
+}
+
+impl<'a> ApiRoute<'a> {
+    /// The route that `call` matched, or `None` if none of these enums declares it.
+    fn of(call: &Call<'a>) -> Option<Self> {
+        DiscoveryRoute::of(call)
+            .map(Self::Discovery)
+            .or_else(|| ProjectRoute::of(call).map(Self::Project))
+            .or_else(|| GitRoute::of(call).map(Self::Git))
+            .or_else(|| PullRequestsRoute::of(call).map(Self::PullRequests))
+            .or_else(|| PullRequestRead::of(call).map(Self::PullRequestRead))
+            .or_else(|| PullRequestWrite::of(call).map(Self::PullRequestWrite))
+            .or_else(|| PolicyRoute::of(call).map(Self::Policy))
+            .or_else(|| PipelineRoute::of(call).map(Self::Pipeline))
+    }
+}
 
 /// The Azure DevOps project provider. All state belongs to this provider instance.
 #[derive(Debug)]
@@ -87,20 +129,8 @@ impl DevOps {
     /// either, or returns none when the path names neither.
     fn named_params(&self, call: &Call<'_>) -> Option<Vec<(&'static str, String)>> {
         let projects = self.projects.named_project_params(call);
-        let call = &Call::new(
-            call.route,
-            projects.as_deref().unwrap_or(call.params),
-            call.request,
-            call.origins,
-            call.gate,
-        );
+        let call = &call.with_params(projects.as_deref().unwrap_or(call.params));
         self.named_repository_params(call).or(projects)
-    }
-
-    /// Serves the Git routes, which see the repositories and active pull requests of imported or
-    /// created pull requests.
-    fn handle_git(&self, call: &Call<'_>) -> Response {
-        self.git.handle(&self.projects, &self.scenarios, call)
     }
 
     /// Replaces a repository name in the path with its ID. A segment that names no repository is
@@ -149,54 +179,51 @@ impl DevOps {
         if let Err(response) = protocol::authorize(call, self.directory.as_deref(), &self.clock) {
             return response;
         }
-        if let Err(response) = protocol::check_version(call) {
+        let params = self.named_params(call);
+        let call = &call.with_params(params.as_deref().unwrap_or(call.params));
+        let Some(route) = ApiRoute::of(call) else {
+            return error(
+                StatusCode::NOT_IMPLEMENTED,
+                "UnsupportedOperation",
+                "This Azure DevOps operation is not modeled.",
+            );
+        };
+        if let Err(response) = protocol::check_version(call, route) {
             return response;
         }
-        let params = self.named_params(call);
-        let call = &Call::new(
-            call.route,
-            params.as_deref().unwrap_or(call.params),
-            call.request,
-            call.origins,
-            call.gate,
-        );
-        match call.route {
-            "devops.locations" => protocol::locations(false),
-            "devops.coreLocations" => protocol::locations(true),
-            "devops.gitLocations" => protocol::git_locations(),
-            "devops.policyLocations" => protocol::policy_locations(),
-            "devops.pullRequest.byId" => self.scenarios.by_id(call),
-            "devops.evaluations.list" => self.scenarios.evaluations(&self.policies, call),
-            "devops.resourceAreas" => {
-                let areas = protocol::resource_areas(call);
-                let count = areas.len();
-                json_response(StatusCode::OK, &json!({ "count": count, "value": areas }))
+        match route {
+            ApiRoute::Discovery(route) => protocol::discover(call, route),
+            ApiRoute::Project(route) => self.projects.handle(call, route),
+            ApiRoute::Git(route) => self
+                .git
+                .handle(&self.projects, &self.scenarios, call, route),
+            ApiRoute::PullRequests(route) => self.handle_pull_requests(call, route),
+            ApiRoute::PullRequestRead(route) => self.scenarios.read(call, route),
+            ApiRoute::PullRequestWrite(route) => {
+                let services = scenarios::Services {
+                    git: &self.git,
+                    policies: &self.policies,
+                };
+                self.scenarios.write(services, call, route)
             }
-            route if route.starts_with("devops.pipelines.") => self.pipelines.handle(call),
-            route if route.starts_with("devops.policyConfiguration") => {
+            ApiRoute::Policy(route) => {
                 if self.project_exists(call) {
-                    self.policies.handle(call)
+                    self.policies.handle(call, route)
                 } else {
                     project_not_found()
                 }
             }
-            "devops.projects.create" => self.projects.create(call),
-            "devops.projects.list" => self.projects.list(call),
-            "devops.projects.get" => self.projects.get(call),
-            "devops.operations.get" => self.projects.operation(call),
-            "devops.repositories.create"
-            | "devops.repositories.list"
-            | "devops.repositories.get"
-            | "devops.refs.list"
-            | "devops.refs.update"
-            | "devops.pushes.create"
-            | "devops.pushes.list"
-            | "devops.pushes.get"
-            | "devops.commits.get"
-            | "devops.items.get" => self.handle_git(call),
-            "devops.pullRequests.create" => match self.git.repository(call) {
+            ApiRoute::Pipeline(route) => self.pipelines.handle(call, route),
+        }
+    }
+
+    /// Serves the routes that create, list, or find pull requests, or list the policy evaluations
+    /// of one.
+    fn handle_pull_requests(&self, call: &Call<'_>, route: PullRequestsRoute<'_>) -> Response {
+        match route {
+            PullRequestsRoute::Create { .. } => match self.git.repository(call) {
                 Ok(repository) => {
-                    let response = self.scenarios.create(&repository, call);
+                    let response = self.scenarios.create(&repository, call, route);
                     // A Git write between the repository read and the store missed the new pull
                     // request, so its source branch may have moved since its first iteration.
                     if response.status().is_success() {
@@ -206,260 +233,51 @@ impl DevOps {
                 }
                 Err(response) => response,
             },
-            "devops.pullRequests.list" => match self.git.repository(call) {
+            PullRequestsRoute::List { .. } => match self.git.repository(call) {
                 Err(response) if !self.scenarios.holds_repository(call) => response,
                 _ => self.scenarios.list(call),
             },
-            "devops.pullRequests.byProject" => self.project_pull_requests(call),
-            route if PULL_REQUEST_ROUTES.contains(&route) => self.scenarios.handle(
-                scenarios::Services {
-                    git: &self.git,
-                    policies: &self.policies,
-                },
-                call,
-            ),
-            _ => error(
-                StatusCode::NOT_IMPLEMENTED,
-                "UnsupportedOperation",
-                call.route,
-            ),
+            PullRequestsRoute::ByProject { .. } => self.project_pull_requests(call),
+            PullRequestsRoute::ById { pullRequestId, .. } => {
+                self.scenarios.by_id(call, pullRequestId)
+            }
+            PullRequestsRoute::Evaluations { .. } => {
+                self.scenarios.evaluations(&self.policies, call)
+            }
         }
     }
 }
 
-/// The routes that read or change one stored pull request.
-const PULL_REQUEST_ROUTES: [&str; 23] = [
-    "devops.pullRequest.get",
-    "devops.pullRequest.update",
-    "devops.statuses.list",
-    "devops.statuses.create",
-    "devops.statuses.update",
-    "devops.labels.list",
-    "devops.labels.create",
-    "devops.label.delete",
-    "devops.iterations.list",
-    "devops.iteration.get",
-    "devops.threads.get",
-    "devops.threads.create",
-    "devops.thread.get",
-    "devops.thread.update",
-    "devops.comments.create",
-    "devops.comment.update",
-    "devops.reviewers.reset",
-    "devops.reviewer.flag",
-    "devops.reviewers.list",
-    "devops.reviewers.create",
-    "devops.reviewer.get",
-    "devops.reviewer.put",
-    "devops.reviewer.delete",
-];
-
-/// The routes that serve the files of an installed extension.
-fn extension_asset_routes() -> [(&'static str, Method, &'static str); 3] {
-    [
-        (
-            "devops.extension.asset",
-            Method::GET,
-            "/{organization}/_extensions/{publisher}/{extension}/{version}/{folder}/{asset}",
-        ),
-        (
-            "devops.extension.nestedAsset",
-            Method::GET,
-            "/{organization}/_extensions/{publisher}/{extension}/{version}/{folder}/{subfolder}/{asset}",
-        ),
-        (
-            "devops.extension.rootAsset",
-            Method::GET,
-            "/{organization}/_extensions/{publisher}/{extension}/{version}/{asset}",
-        ),
-    ]
-}
-
-/// The routes that update a pull request, write its statuses, and read or write its labels.
-const PULL_REQUEST_UPDATES: [(&str, Method, &str); 6] = [
-    (
-        "devops.pullRequest.update",
-        Method::PATCH,
-        "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}",
-    ),
-    (
-        "devops.statuses.create",
-        Method::POST,
-        "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/statuses",
-    ),
-    (
-        "devops.statuses.update",
-        Method::PATCH,
-        "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/statuses",
-    ),
-    (
-        "devops.labels.list",
-        Method::GET,
-        "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/labels",
-    ),
-    (
-        "devops.labels.create",
-        Method::POST,
-        "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/labels",
-    ),
-    (
-        "devops.label.delete",
-        Method::DELETE,
-        "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/labels/{labelIdOrName}",
-    ),
-];
-
-/// The routes that list policy evaluations and create, read, list, replace and delete policy
-/// configurations.
-const POLICY_ROUTES: [(&str, Method, &str); 6] = [
-    (
-        "devops.evaluations.list",
-        Method::GET,
-        "/{organization}/{projectId}/_apis/policy/evaluations",
-    ),
-    (
-        "devops.policyConfigurations.create",
-        Method::POST,
-        "/{organization}/{projectId}/_apis/policy/configurations",
-    ),
-    (
-        "devops.policyConfigurations.list",
-        Method::GET,
-        "/{organization}/{projectId}/_apis/policy/configurations",
-    ),
-    (
-        "devops.policyConfiguration.get",
-        Method::GET,
-        "/{organization}/{projectId}/_apis/policy/configurations/{configurationId}",
-    ),
-    (
-        "devops.policyConfiguration.update",
-        Method::PUT,
-        "/{organization}/{projectId}/_apis/policy/configurations/{configurationId}",
-    ),
-    (
-        "devops.policyConfiguration.delete",
-        Method::DELETE,
-        "/{organization}/{projectId}/_apis/policy/configurations/{configurationId}",
-    ),
-];
-
 impl Provider for DevOps {
     fn routes(&self) -> Vec<Route> {
-        let mut routes: Vec<_> = [
-            (
-                "devops.locations",
-                Method::OPTIONS,
-                "/{organization}/_apis/Location",
-            ),
-            (
-                "devops.coreLocations",
-                Method::OPTIONS,
-                "/{organization}/_apis/core",
-            ),
-            ("devops.gitLocations", Method::OPTIONS, "/{organization}/_apis/git"),
-            ("devops.policyLocations", Method::OPTIONS, "/{organization}/_apis/policy"),
-            (
-                "devops.resourceAreas",
-                Method::GET,
-                "/{organization}/_apis/resourceAreas",
-            ),
-            (
-                "devops.projects.create",
-                Method::POST,
-                "/{organization}/_apis/projects",
-            ),
-            (
-                "devops.projects.list",
-                Method::GET,
-                "/{organization}/_apis/projects",
-            ),
-            (
-                "devops.projects.get",
-                Method::GET,
-                "/{organization}/_apis/projects/{projectId}",
-            ),
-            (
-                "devops.operations.get",
-                Method::GET,
-                "/{organization}/_apis/operations/{operationId}",
-            ),
-            ("devops.pullRequest.get", Method::GET,
-                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}"),
-            ("devops.pullRequest.byId", Method::GET, "/{organization}/{projectId}/_apis/git/pullRequests/{pullRequestId}"),
-            ("devops.pullRequests.byProject", Method::GET, "/{organization}/{projectId}/_apis/git/pullRequests"),
-            ("devops.statuses.list", Method::GET,
-                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/statuses"),
-            ("devops.iterations.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations"),
-            ("devops.iteration.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}"),
-            ("devops.repositories.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories"),
-            ("devops.repositories.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories"),
-            ("devops.repositories.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}"),
-            ("devops.refs.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs"),
-            ("devops.refs.update", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs"),
-            ("devops.pushes.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes"),
-            ("devops.pushes.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes"),
-            ("devops.pushes.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes/{pushId}"),
-            ("devops.commits.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/commits/{commitId}"),
-            ("devops.items.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/items"),
-            ("devops.pullRequests.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests"),
-            ("devops.pullRequests.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests"),
-            ("devops.reviewers.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
-            ("devops.reviewers.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
-            ("devops.reviewer.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
-            ("devops.reviewer.put", Method::PUT, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
-            ("devops.reviewer.delete", Method::DELETE, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
-            ("devops.threads.get", Method::GET,
-                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads"),
-            ("devops.threads.create", Method::POST,
-                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads"),
-            ("devops.thread.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}"),
-            ("devops.thread.update", Method::PATCH, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}"),
-            ("devops.comments.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments"),
-            ("devops.comment.update", Method::PATCH, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments/{commentId}"),
-            ("devops.reviewers.reset", Method::PATCH,
-                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
-            ("devops.reviewer.flag", Method::PATCH,
-                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
-        ]
-        .into_iter()
-        .chain(extension_asset_routes())
-        .chain(PULL_REQUEST_UPDATES.into_iter().chain(git_transport::ROUTES))
-        .chain(POLICY_ROUTES)
-        .map(|(id, method, path)| Route {
-            id,
-            method,
-            path,
-            operation: None,
-            host: Host::DevOps,
-        })
-        .collect();
-        routes.extend([Route {
-            id: "devops.local.context",
-            method: Method::GET,
-            host: Host::Portal,
-            path: "/api/devops/context/{organization}/{projectId}/{repositoryId}/{pullRequestId}",
-            operation: None,
-        }]);
-        routes.extend(agent::routes().into_iter().chain(pipelines::routes()));
-        routes
+        DiscoveryRoute::routes()
+            .into_iter()
+            .chain(ProjectRoute::routes())
+            .chain(GitRoute::routes())
+            .chain(PullRequestsRoute::routes())
+            .chain(PullRequestRead::routes())
+            .chain(AssetRoute::routes())
+            .chain(PullRequestWrite::routes())
+            .chain(TransportRoute::routes())
+            .chain(PolicyRoute::routes())
+            .chain(PageRoute::routes())
+            .chain(agent::routes())
+            .chain(PipelineRoute::routes())
+            .collect()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        if matches!(
-            call.route,
-            git_transport::DISCOVERY | git_transport::UPLOAD | git_transport::RECEIVE
-        ) {
-            return git_transport::handle(self, call);
+        if let Some(route) = TransportRoute::of(call) {
+            return git_transport::handle(self, call, route);
         }
         if let Some(response) = self.agents.handle(call) {
             return response;
         }
-        match call.route {
-            "devops.extension.asset"
-            | "devops.extension.rootAsset"
-            | "devops.extension.nestedAsset" => self.extensions.asset(call),
-            "devops.local.context" => match self.scenarios.context(call) {
+        if let Some(route) = AssetRoute::of(call) {
+            return self.extensions.asset(call, route);
+        }
+        match PageRoute::of(call) {
+            Some(PageRoute::Context { .. }) => match self.scenarios.context(call) {
                 Some(mut context) => {
                     context["extensions"] = self.extensions.project_extensions(call);
                     json_response(StatusCode::OK, &context)
@@ -470,7 +288,7 @@ impl Provider for DevOps {
                     "Create a local PR through the Git API, or import a fixture with 'azure-double devops scenario import'.",
                 ),
             },
-            _ => self.handle_projects(call),
+            None => self.handle_projects(call),
         }
     }
 
@@ -1028,6 +846,17 @@ mod tests {
         assert!(
             unknown.is_empty(),
             "docs/services/azure-devops/operations.yaml lists these routes, which DevOps doesn't register: {unknown:?}"
+        );
+    }
+
+    #[test]
+    fn a_call_to_an_undeclared_route_is_not_modeled() {
+        let provider = DevOps::new(Randomness::from_seed(1));
+        let (status, answer) = send(&provider, "undeclared", Method::GET, &PROJECT, &Value::Null);
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(
+            answer["message"],
+            "This Azure DevOps operation is not modeled."
         );
     }
 }
