@@ -31,6 +31,16 @@ fn dist_dir() -> PathBuf {
     env::var_os("XTASK_PORTAL_DIST").map_or_else(|| portal_dir().join("dist"), PathBuf::from)
 }
 
+/// Another folder for `check` to read the built extension modules from, if `XTASK_PORTAL_MODULES`
+/// names one, so tests can check a stale copy and leave the checkout alone.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
+fn modules_dir() -> Option<PathBuf> {
+    env::var_os("XTASK_PORTAL_MODULES").map(PathBuf::from)
+}
+
 /// Runs `build.mjs` into a throwaway staging directory, then syncs only the
 /// files that changed from there into `dist`, so a file the build happens
 /// to rewrite identically keeps its original modified time instead of
@@ -122,6 +132,44 @@ fn sync_dir(dir: &Path, target: &Snapshot) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Checks that `portal/dist` and the built files under `portal/extensions` are
+/// exactly what building their sources produces right now, leaving both as it
+/// found them either way.
+///
+/// # Errors
+///
+/// Returns the error of [`check_dist`], or of [`check_extensions`] when
+/// `portal/dist` is current.
+pub(super) fn check() -> Result<(), Box<dyn Error>> {
+    check_dist()?;
+    check_extensions()
+}
+
+/// Checks the built extension host and modules with `extensions/build.mjs --check`, which builds
+/// in memory and prints each file that differs. The service catalog among them is built from the
+/// service pages and the acceptance suites, so a change to either can make it stale.
+///
+/// # Errors
+///
+/// Returns an error when a file differs, when Node.js can't start, or when the build fails.
+fn check_extensions() -> Result<(), Box<dyn Error>> {
+    let mut command = Command::new("node");
+    command
+        .args(["extensions/build.mjs", "--check"])
+        .current_dir(portal_dir());
+    if let Some(modules) = modules_dir() {
+        command.arg("--modules").arg(modules);
+    }
+    let status = command
+        .status()
+        .map_err(|error| format!("could not start node; check that Node.js is on PATH: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("portal extension check failed: {status}").into())
+    }
+}
+
 /// Checks that `portal/dist` is exactly what building the portal sources
 /// produces right now, leaving `portal/dist` as it found it either way.
 ///
@@ -137,7 +185,7 @@ fn sync_dir(dir: &Path, target: &Snapshot) -> Result<(), Box<dyn Error>> {
 /// when `portal/dist` doesn't match the sources, an error from the build
 /// itself, or an error naming a missing prerequisite (Node.js, or
 /// `portal/node_modules`) when the build can't run at all.
-pub(super) fn check() -> Result<(), Box<dyn Error>> {
+fn check_dist() -> Result<(), Box<dyn Error>> {
     let dist = dist_dir();
     let before = snapshot(&dist)?;
     let build_result = run();
@@ -185,7 +233,7 @@ pub(super) fn check() -> Result<(), Box<dyn Error>> {
 
 #[cfg(test)]
 mod tests {
-    const WORKFLOW: &str = ".github/workflows/ci.yml";
+    const WORKFLOW: &str = ".github/workflows/ci-portal.yml";
 
     /// The portal job runs the image's checks as four groups side by side. Together the groups
     /// run every command that the image runs by default, so a check added to the image can't go

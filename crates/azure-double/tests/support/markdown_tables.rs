@@ -1,27 +1,20 @@
 //! Checks the tables in generated Markdown the way GitHub reads them.
 
 /// Each table row in `page` with another number of cells than its table's header row, as
-/// `<columns> columns, <cells> cells: <row>`. Like GitHub, it splits a row on every `|` without a
-/// backslash before it, even inside a code span.
+/// `<columns> columns, <cells> cells: <row>`. The tables and their cells come from
+/// `azure_double_markdown::tables`, which splits a row as GitHub does.
 pub fn uneven_rows(page: &str) -> Vec<String> {
-    let mut columns = None;
+    let lines: Vec<&str> = page.lines().collect();
     let mut uneven = Vec::new();
-    for line in page.lines() {
-        if !line.starts_with('|') {
-            columns = None;
-            continue;
-        }
-        let pipes = line
-            .match_indices('|')
-            .filter(|(at, _)| !line[..*at].ends_with('\\'))
-            .count();
-        let cells = pipes.saturating_sub(1);
-        match columns {
-            None => columns = Some(cells),
-            Some(header) if cells != header => {
-                uneven.push(format!("{header} columns, {cells} cells: {line}"));
+    for table in azure_double_markdown::tables(page) {
+        for (number, cells) in table.rows {
+            if cells != table.columns {
+                uneven.push(format!(
+                    "{} columns, {cells} cells: {}",
+                    table.columns,
+                    lines[number - 1]
+                ));
             }
-            Some(_) => {}
         }
     }
     uneven

@@ -26,7 +26,7 @@
         "id": "python-follow-group-continuation",
         "kind": "state-transition",
         "initial_state": "The tenant contains 3 synthetic groups.",
-        "action": "Call groups.get() with top=2, then call with_url on the returned odata_next_link.",
+        "action": "Call groups.get() with top=2 and a filter that names the 3 groups, then call with_url on the returned odata_next_link.",
         "expected_result": "The first page has 2 groups and a continuation link on the Graph origin. The second has the third group and no link.",
         "source": {
           "location": "https://github.com/microsoftgraph/msgraph-sdk-python/blob/v1.68.0/msgraph/generated/models/base_collection_pagination_count_response.py",

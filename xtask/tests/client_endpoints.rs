@@ -6,10 +6,12 @@
 
 #[path = "support/executable.rs"]
 mod executable;
+#[path = "support/process_group.rs"]
+mod process_group;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output};
 
 use serde_json::{Value, json};
 
@@ -588,6 +590,66 @@ fn wait_for_call(calls: &Path, prefix: &str) -> bool {
     false
 }
 
+/// A task started in its own process group. Dropping it while the task still runs stops every
+/// process in the group, so a failed assertion leaves neither the task nor its stand-in
+/// `podman` behind.
+struct Group(Child);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        // A reaped task's group ID may already name another group.
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = rustix::process::kill_process_group(
+                rustix::process::Pid::from_child(&self.0),
+                rustix::process::Signal::KILL,
+            );
+            let _ = self.0.wait();
+        }
+    }
+}
+
+/// What the forced-failure test unwinds with, so it can tell its own failure from any other.
+struct Injected;
+
+#[test]
+fn a_failed_test_stops_the_task_and_its_stand_in_podman() {
+    use std::os::unix::process::CommandExt;
+
+    let (mut command, calls, _) = prepare("unwound", &[Fault::Hang]);
+    command.process_group(0);
+    let mut group = None;
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let child = Group(command.spawn().unwrap());
+        group = Some(child.0.id());
+        // The stand-in `podman` sleeps in this call.
+        assert!(
+            wait_for_call(&calls, "logs client-endpoints-"),
+            "{}",
+            fs::read_to_string(&calls).unwrap_or_default()
+        );
+        // This unwinds like a failed assertion and prints no message.
+        std::panic::resume_unwind(Box::new(Injected));
+    }));
+    let failure = failed.expect_err("the test body fails");
+    assert!(
+        failure.is::<Injected>(),
+        "the task never reached the stand-in `podman` that sleeps"
+    );
+    let group = group.unwrap();
+    // A killed process can take a moment to exit, so poll for up to 10 seconds. It then stays in
+    // its group as a zombie until its new parent collects it, which the first process of a
+    // container may never do.
+    let mut emptied = false;
+    for _ in 0..100 {
+        emptied = !process_group::has_live_member(group).unwrap();
+        if emptied {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(emptied, "a process in the task's group still runs");
+}
+
 #[test]
 fn an_interrupt_after_the_pod_starts_removes_the_pod() {
     use std::os::unix::process::CommandExt;
@@ -596,19 +658,19 @@ fn an_interrupt_after_the_pod_starts_removes_the_pod() {
     // Its own process group stands in for the terminal's foreground group, which Ctrl+C
     // interrupts as a whole.
     command.process_group(0);
-    let mut child = command.spawn().unwrap();
+    let mut child = Group(command.spawn().unwrap());
     assert!(
         wait_for_call(&calls, "logs client-endpoints-"),
         "{}",
         fs::read_to_string(&calls).unwrap_or_default()
     );
-    let group = format!("-{}", child.id());
+    let group = format!("-{}", child.0.id());
     let kill = Command::new("kill")
         .args(["-INT", "--", &group])
         .status()
         .unwrap();
     assert!(kill.success());
-    let status = child.wait().unwrap();
+    let status = child.0.wait().unwrap();
     assert!(!status.success(), "{status}");
     assert!(
         wait_for_call(&calls, &format!("pod rm --force --ignore {POD_ID}")),

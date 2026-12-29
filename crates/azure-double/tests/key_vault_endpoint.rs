@@ -650,7 +650,7 @@ fn a_tenant_id_in_any_case_stores_the_directorys_tenant() {
 fn resource_manager_checks_the_caller_the_subscription_and_the_vault_document() {
     let server = Server::start();
     let path = Server::vault_path("sample-group", "checked-vault");
-    let (status, _, body) = exchange(
+    let (status, headers, body) = exchange(
         &server.resource_manager,
         &server.resource_manager,
         "PUT",
@@ -659,9 +659,11 @@ fn resource_manager_checks_the_caller_the_subscription_and_the_vault_document() 
         None,
     );
     assert_eq!(status, 401, "{body}");
+    assert_eq!(body["error"]["code"], "AuthenticationFailed", "{body}");
     assert_eq!(
-        body["error"]["code"], "InvalidAuthenticationToken",
-        "{body}"
+        header_named(&headers, "WWW-Authenticate").len(),
+        1,
+        "Resource Manager's challenge: {headers}"
     );
 
     let (status, _, body) = exchange(
@@ -710,6 +712,7 @@ fn resource_manager_checks_the_caller_the_subscription_and_the_vault_document() 
         &properties(TENANT, &all_secrets()),
     );
     assert_eq!(status, 201, "{body}");
+    server.create_group("other-group");
     let (status, body) = server.arm(
         "PUT",
         "other-group",
@@ -939,10 +942,87 @@ fn a_setting_the_vault_cannot_honor_is_refused_and_leaves_the_vault_unchanged() 
     assert_eq!(status, 200, "an update keeps the vault's secrets: {body}");
 }
 
+/// A vault body that isn't JSON, or that has a malformed or unsupported tag, setting or access
+/// policy, answers 400 with what to send, and leaves the vault as it was.
+#[test]
+fn a_malformed_vault_body_is_refused_and_leaves_the_vault_unchanged() {
+    let server = Server::start();
+    let created = create_strict_vault(&server);
+    // No refused update grants set, so set still working shows the update didn't apply.
+    let update = |pointer: &str, value: Value| {
+        let read_only = json!([
+            {"tenantId": TENANT, "objectId": PRINCIPAL, "permissions": {"secrets": ["get"]}}
+        ]);
+        let mut update = properties(TENANT, &read_only);
+        update["tags"] = json!({"purpose": "test"});
+        update["properties"]["enablePurgeProtection"] = json!(false);
+        *update
+            .pointer_mut(pointer)
+            .expect("the update has the value") = value;
+        update
+    };
+
+    let tags = "The vault's tags must be an object of strings.";
+    let sku = "The vault needs properties.sku with family A and name standard or premium.";
+    let rbac = "properties.enableRbacAuthorization must be a boolean.";
+    let purge = "properties.enablePurgeProtection must be a boolean.";
+    let policy = "Each access policy needs tenantId, objectId and permissions.";
+    let secrets = "permissions.secrets must be an array.";
+    for (pointer, value, message) in [
+        ("/tags", json!(["test"]), tags),
+        ("/tags", Value::Null, tags),
+        ("/tags/purpose", json!(1), tags),
+        ("/properties/sku/family", json!("B"), sku),
+        ("/properties/sku/name", json!("basic"), sku),
+        ("/properties/enableRbacAuthorization", json!("false"), rbac),
+        ("/properties/enablePurgeProtection", json!("true"), purge),
+        ("/properties/accessPolicies/0/tenantId", Value::Null, policy),
+        ("/properties/accessPolicies/0/objectId", json!(1), policy),
+        (
+            "/properties/accessPolicies/0/permissions",
+            json!(["get"]),
+            policy,
+        ),
+        (
+            "/properties/accessPolicies/0/permissions/secrets",
+            json!("get"),
+            secrets,
+        ),
+        (
+            "/properties/accessPolicies/0/permissions/secrets",
+            Value::Null,
+            secrets,
+        ),
+    ] {
+        assert_refused_and_unchanged(&server, &created, &update(pointer, value), message);
+    }
+
+    let stream = TcpStream::connect(&server.resource_manager).expect("connect to the product");
+    let authorization = format!("Bearer {}", server.arm_token);
+    let answer = instance::send_on(
+        stream,
+        &server.resource_manager,
+        "PUT",
+        &Server::vault_path("sample-group", "strict-vault"),
+        &[
+            ("Authorization", &authorization),
+            ("Content-Type", "application/json"),
+        ],
+        b"{\"location\":",
+    );
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    assert_eq!(
+        answer.json()["error"],
+        json!({"code": "BadRequest", "message": "The request body must be a JSON vault."})
+    );
+    let (status, body) = server.arm("GET", "sample-group", "strict-vault", &Value::Null);
+    assert_eq!((status, body), (200, created), "the vault is unchanged");
+}
+
 /// A vault here serves only secrets, so an access policy that names a key, certificate or storage
 /// permission, or a secret permission the published enum doesn't have, would report access the
-/// vault never applies. It's refused and leaves the vault unchanged. Empty lists for the
-/// families the vault doesn't serve grant nothing, so they're accepted.
+/// vault never applies. It's refused and leaves the vault unchanged. Empty lists or null for
+/// the families the vault doesn't serve grant nothing, so they're accepted.
 #[test]
 fn an_access_policy_naming_a_permission_the_vault_doesnt_apply_is_refused() {
     let server = Server::start();
@@ -992,6 +1072,33 @@ fn an_access_policy_naming_a_permission_the_vault_doesnt_apply_is_refused() {
         token,
     );
     assert_eq!(status, 200, "All grants set: {body}");
+
+    // So are null families, and the update applies: its policy grants only get, so set is refused.
+    let null_families = json!([{
+        "tenantId": TENANT,
+        "objectId": PRINCIPAL,
+        "permissions": {"secrets": ["get"], "keys": null, "certificates": null, "storage": null},
+    }]);
+    let (status, body) = server.arm(
+        "PUT",
+        "sample-group",
+        "strict-vault",
+        &properties(TENANT, &null_families),
+    );
+    assert_eq!(status, 200, "{body}");
+    for (method, body, expected) in [
+        ("GET", Value::Null, 200),
+        ("PUT", json!({"value": "synthetic-value"}), 403),
+    ] {
+        let (status, _, answer) = server.secrets(
+            "strict-vault",
+            method,
+            "/secrets/sample-secret",
+            &body,
+            token,
+        );
+        assert_eq!(status, expected, "{method}: {answer}");
+    }
 }
 
 /// The published `AccessPolicyEntry` requires every policy to use the vault's tenant and each
@@ -1287,9 +1394,9 @@ fn a_create_answers_once_finished_and_checks_the_name_and_the_document() {
     assert_eq!((status, body), (204, Value::Null));
 }
 
-/// A vault request needs exactly one supported api-version and a Resource Manager token, and the
-/// vault operations Azure Double doesn't serve, listing, deleted vaults and access-policy updates,
-/// answer 501.
+/// A vault request needs exactly one supported api-version and a Resource Manager token, a request
+/// without a token gets Resource Manager's challenge, and the vault operations Azure Double
+/// doesn't serve, listing, deleted vaults and access-policy updates, answer 501.
 #[test]
 fn resource_manager_answers_api_versions_tokens_and_unserved_vault_operations() {
     let server = Server::start();
@@ -1318,14 +1425,11 @@ fn resource_manager_answers_api_versions_tokens_and_unserved_vault_operations() 
         None,
     );
     assert_eq!(status, 401, "{body}");
+    assert_eq!(body["error"]["code"], "AuthenticationFailed", "{body}");
     assert_eq!(
-        body["error"]["code"], "InvalidAuthenticationToken",
-        "{body}"
-    );
-    assert_eq!(
-        header_named(&headers, "WWW-Authenticate"),
-        Vec::<String>::new(),
-        "{headers}"
+        header_named(&headers, "WWW-Authenticate").len(),
+        1,
+        "Resource Manager's challenge: {headers}"
     );
 
     let provider = format!("/subscriptions/{SUBSCRIPTION}/providers/Microsoft.KeyVault");

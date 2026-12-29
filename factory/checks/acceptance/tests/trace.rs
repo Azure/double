@@ -1,7 +1,6 @@
 //! Refuse required scenarios that don't trace to a cited source and a client release the suite
 //! runs. The refusals happen before any container starts, so only the last test needs Podman.
 
-use std::env;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -10,6 +9,8 @@ use std::process::{Command, Output};
 use serde_json::{Value, json};
 
 mod support;
+
+use support::Scratch;
 
 const IMAGE: &str = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545";
 
@@ -27,28 +28,27 @@ fn read_json(path: &Path) -> Value {
     serde_json::from_slice(&fs::read(path).expect("read JSON")).expect("parse JSON")
 }
 
-/// Writes a copy of a fixture suite and its pack to the temporary directory. The copied suite
-/// names the copied pack, and `edit` changes the pack's scenarios first.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
-fn suite_with_pack(suite: &str, pack: &str, edit: impl FnOnce(&mut Vec<Value>)) -> PathBuf {
+/// Writes a copy of a fixture suite and its pack into `scratch`, and returns the suite. The copied
+/// suite names the copied pack, and `edit` changes the pack's scenarios first.
+fn suite_with_pack(
+    scratch: &Scratch,
+    suite: &str,
+    pack: &str,
+    edit: impl FnOnce(&mut Vec<Value>),
+) -> PathBuf {
     let mut scenarios = read_json(&fixture(pack))["scenarios"]
         .as_array()
         .expect("the pack lists scenarios")
         .clone();
     edit(&mut scenarios);
-    let pack_name = scratch(pack);
     let pack_text = serde_json::to_string_pretty(&json!({"scenarios": scenarios}))
         .expect("serialize the pack copy");
-    fs::write(env::temp_dir().join(&pack_name), pack_text).expect("write the pack copy");
+    fs::write(scratch.path(pack), pack_text).expect("write the pack copy");
     let text = fs::read_to_string(fixture(suite)).expect("read the suite");
     let from = format!("pack = \"{pack}\"");
     assert!(text.contains(&from), "{suite} has no `{from}`");
-    let path = env::temp_dir().join(scratch(suite));
-    let to = format!("pack = \"{pack_name}\"");
-    fs::write(&path, text.replacen(&from, &to, 1)).expect("write the suite copy");
+    let path = scratch.path(suite);
+    fs::write(&path, text).expect("write the suite copy");
     path
 }
 
@@ -63,12 +63,14 @@ fn case<'a>(scenarios: &'a mut [Value], id: &str) -> &'a mut Value {
 /// The check on `suite`, writing `report`, with Podman's default capabilities as the engine's
 /// defaults, whatever the engine host's containers.conf files set.
 fn check(suite: &Path, report: &Path) -> Output {
+    let scratch = Scratch::new("trace", "settings");
+    let settings = support::defaults(&scratch);
     let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
         .args(["--image", IMAGE, "--suite"])
         .arg(suite)
         .arg("--report")
         .arg(report)
-        .env("CONTAINERS_CONF_OVERRIDE", support::defaults())
+        .env("CONTAINERS_CONF_OVERRIDE", settings)
         .output()
         .expect("start the acceptance check");
     writeln!(
@@ -83,12 +85,9 @@ fn check(suite: &Path, report: &Path) -> Output {
 }
 
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
 fn untraced_scenarios_are_refused() {
-    let suite = suite_with_pack("counts.toml", "counts-pack.json", |scenarios| {
+    let scratch = Scratch::new("trace", "untraced");
+    let suite = suite_with_pack(&scratch, "counts.toml", "counts-pack.json", |scenarios| {
         scenarios.retain(|scenario| scenario["case"]["id"] != "product-answers");
         case(scenarios, "skipped-scenario")["expected_result"] =
             json!({"status": "undetermined", "investigation": "sample-question"});
@@ -98,7 +97,7 @@ fn untraced_scenarios_are_refused() {
             .unwrap()
             .remove("client");
     });
-    let report = env::temp_dir().join(scratch("untraced.json"));
+    let report = scratch.path("untraced.json");
     let output = check(&suite, &report);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");
@@ -124,15 +123,12 @@ fn untraced_scenarios_are_refused() {
 }
 
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
 fn invalid_pack_cannot_run() {
-    let suite = suite_with_pack("pass.toml", "pass-pack.json", |scenarios| {
+    let scratch = Scratch::new("trace", "invalid");
+    let suite = suite_with_pack(&scratch, "pass.toml", "pass-pack.json", |scenarios| {
         case(scenarios, "app-answers")["expected"] = json!("Status 200.");
     });
-    let report = env::temp_dir().join(scratch("invalid.json"));
+    let report = scratch.path("invalid.json");
     let output = check(&suite, &report);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "{stderr}");
@@ -181,13 +177,15 @@ fn unknown_suite_keys_are_still_refused() {
     }
 }
 
-/// Runs the check on an evaluation file: `--evaluation` names it, and `--report -` means standard
-/// output only. `cwd` is the service worktree that relative suite paths start from.
-fn evaluated(cwd: &Path, evaluation: &Value) -> Output {
-    let path = cwd.join("evaluation.json");
+/// Runs the check on an evaluation file that it writes in `dir`: `--evaluation` names it, and
+/// `--report -` means standard output only. The check runs in the test's own working directory,
+/// the package's directory, because it runs the pack validator of the workspace that holds its
+/// working directory, as it does in a service worktree. `dir` is outside that workspace when the
+/// build's target directory is, as in the build image.
+fn evaluated(dir: &Path, evaluation: &Value) -> Output {
+    let path = dir.join("evaluation.json");
     fs::write(&path, evaluation.to_string()).expect("write the evaluation");
     Command::new(env!("CARGO_BIN_EXE_acceptance"))
-        .current_dir(cwd)
         .arg("--evaluation")
         .arg(&path)
         .args(["--report", "-"])
@@ -195,12 +193,12 @@ fn evaluated(cwd: &Path, evaluation: &Value) -> Output {
         .expect("start the acceptance check")
 }
 
-/// A private service worktree holding `suite.toml`, a copy of the fixture `suite`, beside its
-/// pack with `edit` applied. It sits in the build's temporary directory, inside the workspace
-/// whose pack validator the check runs, and its own directory keeps it apart from other copies.
-fn worktree(name: &str, suite: &str, pack: &str, edit: impl FnOnce(&mut Vec<Value>)) -> PathBuf {
+/// A private directory in the build's temporary directory holding `suite.toml`, a copy of the
+/// fixture `suite`, beside its pack with `edit` applied. Its own directory keeps it apart from
+/// other copies.
+fn suite_copy(name: &str, suite: &str, pack: &str, edit: impl FnOnce(&mut Vec<Value>)) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(scratch(name));
-    fs::create_dir_all(&dir).expect("create the worktree");
+    fs::create_dir_all(&dir).expect("create the suite's directory");
     let mut scenarios = read_json(&fixture(pack))["scenarios"]
         .as_array()
         .expect("the pack lists scenarios")
@@ -215,7 +213,7 @@ fn worktree(name: &str, suite: &str, pack: &str, edit: impl FnOnce(&mut Vec<Valu
 
 #[test]
 fn evaluation_option_reads_the_evaluation() {
-    let dir = worktree(
+    let dir = suite_copy(
         "evaluation",
         "counts.toml",
         "counts-pack.json",
@@ -224,7 +222,7 @@ fn evaluation_option_reads_the_evaluation() {
         },
     );
     let evaluation = json!({
-        "package": { "image": IMAGE.rsplit_once('@').unwrap().1, "suite": "suite.toml" }
+        "package": { "image": IMAGE.rsplit_once('@').unwrap().1, "suite": dir.join("suite.toml") }
     });
     let output = evaluated(&dir, &evaluation);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -235,7 +233,7 @@ fn evaluation_option_reads_the_evaluation() {
         report["reasons"][0],
         "required scenario product-answers has no case in the specification pack"
     );
-    assert!(!dir.join("-").exists(), "`--report -` writes no file");
+    assert!(!Path::new("-").exists(), "`--report -` writes no file");
 
     let unsuited = json!({ "package": { "image": evaluation["package"]["image"] } });
     let output = evaluated(&dir, &unsuited);
@@ -261,7 +259,7 @@ fn evaluation_option_reads_the_evaluation() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("--evaluation"), "{stderr}");
-    fs::remove_dir_all(&dir).expect("remove the worktree");
+    fs::remove_dir_all(&dir).expect("remove the suite's directory");
 }
 
 /// The engine reads a timeout of zero as no limit, so the check takes only a positive number.
@@ -307,12 +305,9 @@ fn only_the_product_and_the_control_run() {
 
 #[cfg(feature = "engine")]
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
 fn scenarios_trace_to_sources() {
-    let report = env::temp_dir().join(scratch("traced.json"));
+    let scratch = Scratch::new("trace", "traced");
+    let report = scratch.path("traced.json");
     let output = check(&fixture("pass.toml"), &report);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");

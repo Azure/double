@@ -1,6 +1,6 @@
 # Start Azure Double
 
-`azure-double start` runs the portal and each emulated Azure service in the foreground, each on its own TCP port unless HTTPS services [share a port](#share-a-port-among-https-services). By default, the portal and service listeners bind `127.0.0.1`; see the address options below. The portal speaks plain HTTP and advertises `127.0.0.1`. By default, Resource Manager, the sign-in authority, and Microsoft Graph speak HTTPS at `localhost`, with a certificate from the [installation root](manage-installation-root.md), and Key Vault and Azure DevOps speak plain HTTP at `localhost`. [`--addressing named`](#choose-the-addressing) serves Azure Double's own cloud instead, and an [origin option](#serve-a-listener-over-https) gives one service an HTTPS origin of its own. Before any listener starts, the command imports each tenant document given with [`--seed` or `AZURE_DOUBLE_SEED`](#load-tenants-at-start). When every listener accepts connections, the command prints each address and the Azure CLI cloud registration, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
+`azure-double start` runs the portal and each emulated Azure service in the foreground, each on its own TCP port unless HTTPS services [share a port](#share-a-port-among-https-services). By default, the portal and service listeners bind `127.0.0.1`; see the address options below. The portal speaks plain HTTP and advertises `127.0.0.1`. By default, Resource Manager, the sign-in authority, and Microsoft Graph speak HTTPS at `localhost`, with a certificate from the [installation root](manage-installation-root.md), and Key Vault and Azure DevOps speak plain HTTP at `localhost`. [`--addressing named`](#choose-the-addressing) serves Azure Double's own cloud instead, and an [origin option](#serve-a-listener-over-https) gives one service an HTTPS origin of its own. [Use the default addressing](#use-the-default-addressing) and [Use Azure Double's own cloud](#use-azure-doubles-own-cloud) set a machine up for each, step by step. Before any listener starts, the command imports each tenant document given with [`--seed` or `AZURE_DOUBLE_SEED`](#load-tenants-at-start). When every listener accepts connections, the command prints each address and the Azure CLI cloud registration, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
 
 ## Default ports
 
@@ -14,7 +14,8 @@ The following table lists the listeners. Each one uses a fixed port by default, 
 | Microsoft Graph | Microsoft Graph, the API for directory objects such as users, groups, and applications | 7403 | `--graph-port <port>` |
 | Key Vault | The Azure Key Vault service listener. The printed address identifies the listener, not an individual vault. | 7404 | `--key-vault-port <port>` |
 | Azure DevOps | The [project, Git, and reviewer workflows](services/azure-devops/README.md) | Off unless selected | `--devops-port <port>` or `--devops-origin <https-origin>` |
-| Blob Storage | The Azure Blob Storage data plane. Its provider serves no routes, so it answers `501`. | Off unless selected | `--blob-port <port>` or `--blob-origin <https-origin>` |
+| Blob Storage | The Azure Blob Storage data plane, as the [Azure Storage page](services/storage/README.md) describes. | Off unless selected | `--blob-port <port>` or `--blob-origin <https-origin>` |
+| Queue Storage | The Azure Queue Storage data plane, for storage accounts created through [Resource Manager](services/storage/README.md#use-queue-storage-in-azure-double). | Off unless selected | `--queue-port <port>` or `--queue-origin <https-origin>` |
 | App Configuration | The Azure App Configuration data plane. Its provider serves no routes, so it answers `501`. | Off unless selected | `--app-configuration-port <port>` or `--app-configuration-origin <https-origin>` |
 
 Each listener serves the routes of the [providers](providers.md) built into the executable for its service. A path that no route matches gets `501` on every listener but the portal, which serves its own pages for it, as the [provider guide](providers.md#matching-order) describes.
@@ -52,7 +53,7 @@ $ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --
 
 Selecting the Azure DevOps listener adds `endpoints.devOps`. With `--devops-port`, it speaks plain HTTP and advertises `127.0.0.1`. Its HTTPS origin follows the same local-only rules as the other service listeners.
 
-Selecting the Blob Storage listener with `--blob-port` or `--blob-origin` adds `endpoints.blob`. [Fault rules](management.md#fault-rules) and the [request log](management.md#request-log) name it by the host name `blob`.
+Selecting the Blob Storage listener with `--blob-port` or `--blob-origin` adds `endpoints.blob`, and selecting the Queue Storage listener with `--queue-port` or `--queue-origin` adds `endpoints.queue`. [Fault rules](management.md#fault-rules) and the [request log](management.md#request-log) name them by the host names `blob` and `queue`.
 
 Selecting the App Configuration listener adds `endpoints.appConfiguration`, and fault rules and the request log call it `appConfiguration`.
 
@@ -261,7 +262,7 @@ The listener validates requests. Token issuance requires a provider route, which
 
 `--name-suffix <suffix>` chooses the suffix of Azure Double's own cloud. It defaults to `azure-double.localhost` and must end in `.localhost`. Each suffix names its own cloud, so two instances with different suffixes register as different clouds. The suffix also bounds the [origin options](#serve-a-listener-over-https): every origin uses `localhost`, `127.0.0.1`, or a name under the suffix.
 
-`--addressing` doesn't name the opt-in listeners, Azure DevOps, Blob Storage, and App Configuration: under either addressing, each keeps the address its own port or origin option gives, such as `localhost`. In Azure, Blob Storage and App Configuration are named per resource, such as `<account>.blob.core.windows.net` and `<store>.azconfig.io`, so their names under the suffix belong with each service's double.
+`--addressing` doesn't name the opt-in listeners, Azure DevOps, Blob Storage, Queue Storage, and App Configuration: under either addressing, each keeps the address its own port or origin option gives, such as `localhost`. In Azure, Blob Storage, Queue Storage, and App Configuration are named per resource, such as `<account>.blob.core.windows.net`, `<account>.queue.core.windows.net`, and `<store>.azconfig.io`, so their names under the suffix belong with each service's double.
 
 Azure Double's own cloud needs a client whose resolver sends every `*.localhost` name to this machine on its own, as [RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) lets resolvers do. `start` never changes the hosts file, a resolver, a trust store, or a client's configuration, and it prints the same on a machine that's ready for its addressing as on one that isn't; `azure-double status` reports what's missing. A client without native `*.localhost` resolution uses the default.
 
@@ -314,6 +315,81 @@ A client trusts the root that issues the certificate with [`azure-double certifi
 
 [`azure-double init`](cli.md#create-a-seed-for-the-azure-cli) takes the same `--addressing` and `--name-suffix` options, and names Resource Manager's service principal in the seed for that cloud's audiences. Start with the options that you initialized with, so the seed's tenant signs in to Resource Manager.
 
+## Use the default addressing
+
+The default, `--addressing localhost`, serves every service at `localhost`, so a client needs no name resolution beyond `localhost`. Each step that changes something outside Azure Double's own state says how to undo it:
+
+1. Run `azure-double start`. It changes nothing outside Azure Double's own state. Press Ctrl+C to stop it.
+2. Trust the [installation root](manage-installation-root.md). For the clients you start from one shell, run `eval "$(azure-double certificate env)"` in Bash, or `azure-double certificate env | Invoke-Expression` in PowerShell, in that shell; closing the shell undoes it. For every program in an Azure Linux 4 container, run `azure-double certificate trust` as root there; `azure-double certificate untrust` undoes it.
+3. Give each client the settings that [`azure-double cloud settings`](cli.md#print-client-settings) prints, which changes nothing. To add the cloud to the Azure CLI and Azure PowerShell instead, run [`azure-double cloud register`](cli.md#register-azure-double-as-a-cloud); `azure-double cloud unregister` undoes it.
+
+[`azure-double status`](cli.md#check-readiness) reports what this machine still lacks, and changes nothing.
+
+Released clients stop at these limits under the default:
+
+- Key Vault speaks plain HTTP at `localhost`, and every Key Vault client that the [client endpoint probes](client-endpoints.md#results) ran refuses plain HTTP. Over HTTPS, a Key Vault client still refuses a vault at `localhost`, because it accepts a challenge only when the vault's host ends with a dot and the challenge resource's host, as [Client settings](services/key-vault/configure.md#client-settings) shows. A Key Vault client needs a vault name under the name suffix, from [Azure Double's own cloud](#use-azure-doubles-own-cloud) or from the [origin option](#serve-a-listener-over-https) `--key-vault-origin https://*.vault.azure-double.localhost:7404`, and a resolver that sends that name to loopback, as [vaults](services/key-vault/vaults.md) describes.
+- The .NET `GraphServiceClient(credential)` sends a token only to Microsoft Graph's own host names, so it sends none to Azure Double. The provider that takes other hosts is an option in code, as the [client endpoint probes](client-endpoints.md#where-each-client-checks-the-scheme) record. This holds under Azure Double's own cloud too.
+- An Azure Identity credential asks Microsoft's public cloud about an authority it doesn't know, and signs in to Azure Double only when the application's code turns [instance discovery](services/entra/README.md#instance-discovery) off. `cloud settings` names that gap for each SDK. The Azure CLI turns discovery off through the environment variable `AZURE_CORE_INSTANCE_DISCOVERY=false`. This holds under Azure Double's own cloud too.
+
+## Use Azure Double's own cloud
+
+Under `--addressing named`, every service has a name of its own under the name suffix and the cloud has identities of its own, as [Choose the addressing](#choose-the-addressing) lists. These steps set it up on a machine and take it down again. Each step that changes something outside Azure Double's own state says how to undo it, and Azure Double makes none of those changes on its own.
+
+1. Check that your clients [resolve `*.localhost` names](#which-clients-resolve-localhost-names) to loopback. If they don't, [use the default](#use-the-default-addressing).
+2. Run `azure-double start --addressing named`. Add `--name-suffix <suffix>`, such as `--name-suffix team.localhost`, to serve the cloud under a suffix other than `azure-double.localhost`; the cloud takes its name from the suffix too. Start changes nothing outside Azure Double's own state, and prints the same whether or not this machine is ready. Press Ctrl+C to stop it.
+3. In another shell, run `azure-double status`. It changes nothing, and gives each check's state, with what closes it when the check isn't ready. In this run, in an Azure Linux 4 container that has no `/etc/nsswitch.conf` and no network, the root isn't trusted, and each served name is `unknown`, because glibc would ask DNS for it:
+
+   ```console
+   # azure-double status
+   ready       instance: Azure Double answers at http://127.0.0.1:7400/ and serves Azure Double's own cloud.
+   gap         root trust: The system trust store doesn't hold the installation root CA:DB:4B:7F:78:60:0E:0D:95:A7:DC:62:9D:56:54:2B:C3:B0:C5:7B:C0:D5:BB:09:E3:A2:B8:4A:D0:FB:0C:C5, so clients that use it refuse Azure Double's HTTPS certificates.
+               Run: azure-double certificate trust
+   ready       served certificates: Each HTTPS listener presents a certificate that chains to the installation root CA:DB:4B:7F:78:60:0E:0D:95:A7:DC:62:9D:56:54:2B:C3:B0:C5:7B:C0:D5:BB:09:E3:A2:B8:4A:D0:FB:0C:C5: management.azure-double.localhost on port 7401, login.azure-double.localhost on port 7402, graph.azure-double.localhost on port 7403, azure-double-status.vault.azure-double.localhost on port 7404.
+   unknown     management.azure-double.localhost: /etc/hosts doesn't list management.azure-double.localhost, and a lookup in glibc's default order, which applies as /etc/nsswitch.conf gives none, asks dns, which can send it off this machine, so status can't tell how management.azure-double.localhost resolves without sending a lookup.
+               Run: azure-double start --addressing localhost
+   unknown     login.azure-double.localhost: /etc/hosts doesn't list login.azure-double.localhost, and a lookup in glibc's default order, which applies as /etc/nsswitch.conf gives none, asks dns, which can send it off this machine, so status can't tell how login.azure-double.localhost resolves without sending a lookup.
+               Run: azure-double start --addressing localhost
+   unknown     graph.azure-double.localhost: /etc/hosts doesn't list graph.azure-double.localhost, and a lookup in glibc's default order, which applies as /etc/nsswitch.conf gives none, asks dns, which can send it off this machine, so status can't tell how graph.azure-double.localhost resolves without sending a lookup.
+               Run: azure-double start --addressing localhost
+   unknown     *.vault.azure-double.localhost: /etc/hosts can't list every name under *.vault.azure-double.localhost, and a lookup in glibc's default order, which applies as /etc/nsswitch.conf gives none, asks dns, which can send it off this machine, so status can't tell how *.vault.azure-double.localhost resolves without sending a lookup.
+               Run: azure-double start --addressing localhost
+   1 gap, 4 checks unknown.
+   # echo "exit $?"
+   exit 1
+   ```
+
+4. Trust the installation root. In an Azure Linux 4 container, run `azure-double certificate trust` as root; `azure-double certificate untrust` undoes it. Elsewhere, run `eval "$(azure-double certificate env)"` in Bash, or `azure-double certificate env | Invoke-Expression` in PowerShell, in each shell you start clients from; closing the shell undoes it. On Linux, `status` checks only the system trust store, so after `certificate env` its root trust check stays as it was. On Windows and macOS, `status` doesn't read the trust store: it reports root trust as `unknown`, and prints the command that trusts the root for the current user on that system, as the [`root trust` check](cli.md#check-readiness) gives it. On Windows, `Remove-Item "Cert:\CurrentUser\Root\$((Get-PfxCertificate azure-double-root.cer).Thumbprint)"` undoes that command. On macOS, `security remove-trusted-cert azure-double-root.pem` removes the trust it adds.
+5. Close each name check that isn't ready. Such a check means that `status` can't show that this machine's resolver sends the name to loopback. On Linux, the resolver setting `hosts: files myhostname` in `/etc/nsswitch.conf`, which [vaults](services/key-vault/vaults.md) describes, closes them when the `myhostname` module is installed. An Azure Linux 4 container has the module and no `/etc/nsswitch.conf`, so there, as root, `echo 'hosts: files myhostname' > /etc/nsswitch.conf` closes them, and `rm /etc/nsswitch.conf` undoes it. Where the file exists, change its `hosts:` line instead, and put the old line back to undo it. On Windows and macOS, `status` reads only the hosts file, where one line, such as `127.0.0.1 management.azure-double.localhost`, maps one name, so each vault needs a line of its own; removing the lines undoes them. Otherwise, stop Azure Double and [use the default](#use-the-default-addressing), as the command that `status` names for each name check, `azure-double start --addressing localhost`, does.
+6. Run `azure-double status` again. In the same run, after `certificate trust` and the resolver setting, every check is ready:
+
+   ```console
+   # azure-double status
+   ready       instance: Azure Double answers at http://127.0.0.1:7400/ and serves Azure Double's own cloud.
+   ready       root trust: The system trust store holds the installation root CA:DB:4B:7F:78:60:0E:0D:95:A7:DC:62:9D:56:54:2B:C3:B0:C5:7B:C0:D5:BB:09:E3:A2:B8:4A:D0:FB:0C:C5.
+   ready       served certificates: Each HTTPS listener presents a certificate that chains to the installation root CA:DB:4B:7F:78:60:0E:0D:95:A7:DC:62:9D:56:54:2B:C3:B0:C5:7B:C0:D5:BB:09:E3:A2:B8:4A:D0:FB:0C:C5: management.azure-double.localhost on port 7401, login.azure-double.localhost on port 7402, graph.azure-double.localhost on port 7403, azure-double-status.vault.azure-double.localhost on port 7404.
+   ready       management.azure-double.localhost: management.azure-double.localhost resolves to loopback on this machine: a lookup in the order in /etc/nsswitch.conf ends with myhostname before any source that can send it off the machine, and myhostname resolves every name under localhost to loopback, as RFC 6761 reserves them.
+   ready       login.azure-double.localhost: login.azure-double.localhost resolves to loopback on this machine: a lookup in the order in /etc/nsswitch.conf ends with myhostname before any source that can send it off the machine, and myhostname resolves every name under localhost to loopback, as RFC 6761 reserves them.
+   ready       graph.azure-double.localhost: graph.azure-double.localhost resolves to loopback on this machine: a lookup in the order in /etc/nsswitch.conf ends with myhostname before any source that can send it off the machine, and myhostname resolves every name under localhost to loopback, as RFC 6761 reserves them.
+   ready       *.vault.azure-double.localhost: *.vault.azure-double.localhost resolves to loopback on this machine: a lookup in the order in /etc/nsswitch.conf ends with myhostname before any source that can send it off the machine, and myhostname resolves every name under localhost to loopback, as RFC 6761 reserves them.
+   No gaps: this machine is ready.
+   # echo "exit $?"
+   exit 0
+   ```
+
+7. Run `azure-double cloud register` to add the cloud to the Azure CLI and Azure PowerShell. Both name it after the suffix, such as `azure-double.localhost`. The Azure CLI selects it, and register prints the Azure PowerShell command that signs in to it, `Connect-AzAccount -Environment azure-double.localhost`. `azure-double cloud unregister` undoes it and selects the cloud that was selected before. [Register Azure Double as a cloud](cli.md#register-azure-double-as-a-cloud) has the detail, and [`azure-double cloud settings`](cli.md#print-client-settings) prints each client's settings without changing anything.
+
+To take the setup down, undo the steps in reverse order: run `azure-double cloud unregister`, undo the resolver setting or the hosts-file lines, run `azure-double certificate untrust`, and press Ctrl+C in the shell that runs `start`.
+
+### Which clients resolve `*.localhost` names
+
+[RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) lets a resolver send every name under `localhost` to loopback. Whether a client does depends on its platform and runtime:
+
+- On Linux, glibc does when its `hosts:` line in `/etc/nsswitch.conf` names a module that applies the rule before `dns`: `resolve`, for [systemd-resolved](https://www.freedesktop.org/software/systemd/man/latest/systemd-resolved.service.html#Synthetic%20Records), or `myhostname`, for [nss-myhostname](https://www.freedesktop.org/software/systemd/man/latest/nss-myhostname.html). Each answers `127.0.0.1` and `::1` for any name that ends in `.localhost`. Without one, glibc reads the hosts file and asks DNS. An Azure Linux 4 container has no `/etc/nsswitch.conf`, and installs both modules. In the run above, `getent hosts contoso.vault.azure-double.localhost` there finds no address without the file, and answers `::1` with `hosts: files myhostname` in it.
+- Programs that ask the operating system get its answer. Python's [`getaddrinfo`](https://docs.python.org/3/library/socket.html#socket.getaddrinfo), which the Azure CLI uses, and Node.js's [`dns.lookup`](https://nodejs.org/api/dns.html#dnslookuphostname-options-callback) do.
+- .NET, from .NET 11, answers loopback for a `*.localhost` name that the operating system doesn't resolve ([dotnet/runtime#123076](https://github.com/dotnet/runtime/pull/123076)). Earlier versions return the operating system's answer.
+- Current browsers answer loopback for every `*.localhost` name themselves, except Safari on macOS ([Support for the .localhost top-level domain](https://learn.microsoft.com/en-us/aspnet/core/test/localhost-tld#browser-compatibility)).
+- Azure Double's tests don't run on Windows or macOS, so this page doesn't say whether they resolve `*.localhost` names. There, map each name to loopback in the hosts file, as [Use Azure Double's own cloud](#use-azure-doubles-own-cloud) describes.
+
 ## Serve a listener over HTTPS
 
 Some released clients ask for sign-in metadata, keys, and tokens only over HTTPS. Configure the client with Azure Double's local base address, for example through a [`GraphServiceClient` constructor that takes a base address](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/5.99.0/src/Microsoft.Graph/GraphServiceClient.cs#L30-L93). An application that can't override a public endpoint doesn't reach Azure Double through that endpoint. See [Clients that refuse HTTP](design/values.md#clients-that-refuse-http).
@@ -327,6 +403,7 @@ Give a service one of the following options in place of its port option. The [ma
 | Microsoft Graph | `--graph-origin <origin>` |
 | Key Vault | `--key-vault-origin <origin>` |
 | Blob Storage | `--blob-origin <origin>` |
+| Queue Storage | `--queue-origin <origin>` |
 | App Configuration | `--app-configuration-origin <origin>` |
 
 An origin is `https://<host>` or `https://<host>:<port>`. Use `localhost`, `127.0.0.1`, or a concrete name under the [name suffix](#choose-the-addressing), `azure-double.localhost` by default, where the listener binds. The Key Vault origin can also be a wildcard, one leading `*.` label before a concrete name under the name suffix, such as `https://*.vault.azure-double.localhost`. A wildcard directly under the suffix, such as `https://*.azure-double.localhost`, is refused, since its certificate would also cover the other services' names. The instance serves one vault: the Key Vault configuration's `vaultName` chooses its name under the wildcard, such as `contoso` for `contoso.vault.azure-double.localhost`, as [Configure the Key Vault listener](services/key-vault/configure.md) describes. The listener returns `421 Misdirected Request` if the connection cannot serve the requested host. For requests routed to Key Vault, an unsupported method gets `405 Method Not Allowed` and an unknown path gets `501 Not Implemented` before Key Vault checks the configured vault name. A supported Key Vault route at any other name under the wildcard then gets `421 Misdirected Request` from the vault and reads and changes nothing. Returned identifiers and links use the name in the request.

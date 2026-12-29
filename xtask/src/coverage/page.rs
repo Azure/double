@@ -131,9 +131,7 @@ fn joined(parts: &[String]) -> String {
 
 /// The page with `block` between its markers, or `None` when the page lacks either marker.
 pub(crate) fn replace(page: &str, block: &str) -> Option<String> {
-    let start = page.find(START)? + START.len();
-    let end = start + page[start..].find(END)?;
-    Some(format!("{}\n{block}{}", &page[..start], &page[end..]))
+    crate::pages::between(page, START, END, block)
 }
 
 #[cfg(test)]
@@ -170,6 +168,7 @@ mod tests {
             api_version: "7.5".to_owned(),
             files: Vec::new(),
             optional_version: Vec::new(),
+            endpoint_paths: Vec::new(),
             owns: Vec::new(),
         }
     }

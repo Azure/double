@@ -7,22 +7,22 @@ mod registration;
 mod reports;
 
 use registration::{locations, pools};
+use reports::ReportRoute;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 
 use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_provider::http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
-use azure_double_provider::http::{HeaderValue, Method, StatusCode};
+use azure_double_provider::http::{HeaderValue, StatusCode};
 use azure_double_provider::{
-    Call, Host, Manage, ManagementError, Operation, Reply, Response, Route,
+    Call, Manage, ManagementError, Operation, Reply, Response, Route, routes,
 };
-use azure_double_state::{Precondition, Store};
 use serde_json::{Map, Value, json};
 
 use crate::protocol::{basic_marker, error, service_time};
+use crate::shared::Shared;
 
-const KEY: &str = "agents";
 const POOL_ID: u64 = 1;
 const TOKEN_LIFETIME: i64 = 3600;
 /// The one personal access token the agent routes accept, so a real one is never taken.
@@ -32,90 +32,47 @@ const LOCK_SECONDS: i64 = 300;
 /// How far ahead of the service clock an agent's client assertion may start.
 const CLOCK_SKEW_SECONDS: i64 = 300;
 
+routes! {
+    /// A request from the agent.
+    #[derive(Clone, Copy, Debug)]
+    enum AgentRoute<'a> on DevOps {
+        #[route(GET, "/{organization}/_apis/connectionData")]
+        ConnectionData { organization } = "devops.agent.connectionData",
+        #[route(OPTIONS, "/{organization}/_apis/")]
+        Locations { organization } = "devops.agent.locations",
+        #[route(POST, "/{organization}/_apis/oauth2/token")]
+        Token { organization } = "devops.agent.token",
+        #[route(GET, "/{organization}/_apis/distributedtask/pools")]
+        Pools { organization } = "devops.agent.pools",
+        #[route(GET, "/{organization}/_apis/distributedtask/pools/{poolId}/agents")]
+        ListAgents { organization, poolId } = "devops.agent.agents.list",
+        #[route(POST, "/{organization}/_apis/distributedtask/pools/{poolId}/agents")]
+        AddAgent { organization, poolId } = "devops.agent.agents.add",
+        #[route(POST, "/{organization}/_apis/distributedtask/pools/{poolId}/sessions")]
+        CreateSession { organization, poolId } = "devops.agent.sessions.create",
+        #[route(DELETE, "/{organization}/_apis/distributedtask/pools/{poolId}/sessions/{sessionId}")]
+        DeleteSession { organization, poolId, sessionId } = "devops.agent.sessions.delete",
+        #[route(GET, "/{organization}/_apis/distributedtask/pools/{poolId}/messages")]
+        GetMessage { organization, poolId } = "devops.agent.messages.get",
+        #[route(DELETE, "/{organization}/_apis/distributedtask/pools/{poolId}/messages/{messageId}")]
+        DeleteMessage { organization, poolId, messageId } = "devops.agent.messages.delete",
+        #[route(PATCH, "/{organization}/_apis/distributedtask/pools/{poolId}/jobrequests/{requestId}")]
+        UpdateRequest { organization, poolId, requestId } = "devops.agent.requests.update",
+        #[route(GET, "/{organization}/_apis/distributedtask/tasks/{taskId}")]
+        GetTask { organization, taskId } = "devops.agent.tasks.get",
+        #[route(GET, "/{organization}/_apis/distributedtask/tasks/{taskId}/{versionString}")]
+        GetTaskVersion { organization, taskId, versionString } = "devops.agent.tasks.zip",
+    }
+}
+
 /// The routes the agent and its worker call.
 pub(crate) fn routes() -> Vec<Route> {
-    [
-        (
-            "devops.agent.connectionData",
-            Method::GET,
-            "/{organization}/_apis/connectionData",
-        ),
-        (
-            "devops.agent.locations",
-            Method::OPTIONS,
-            "/{organization}/_apis/",
-        ),
-        (
-            "devops.agent.token",
-            Method::POST,
-            "/{organization}/_apis/oauth2/token",
-        ),
-        (
-            "devops.agent.pools",
-            Method::GET,
-            "/{organization}/_apis/distributedtask/pools",
-        ),
-        (
-            "devops.agent.agents.list",
-            Method::GET,
-            "/{organization}/_apis/distributedtask/pools/{poolId}/agents",
-        ),
-        (
-            "devops.agent.agents.add",
-            Method::POST,
-            "/{organization}/_apis/distributedtask/pools/{poolId}/agents",
-        ),
-        (
-            "devops.agent.sessions.create",
-            Method::POST,
-            "/{organization}/_apis/distributedtask/pools/{poolId}/sessions",
-        ),
-        (
-            "devops.agent.sessions.delete",
-            Method::DELETE,
-            "/{organization}/_apis/distributedtask/pools/{poolId}/sessions/{sessionId}",
-        ),
-        (
-            "devops.agent.messages.get",
-            Method::GET,
-            "/{organization}/_apis/distributedtask/pools/{poolId}/messages",
-        ),
-        (
-            "devops.agent.messages.delete",
-            Method::DELETE,
-            "/{organization}/_apis/distributedtask/pools/{poolId}/messages/{messageId}",
-        ),
-        (
-            "devops.agent.requests.update",
-            Method::PATCH,
-            "/{organization}/_apis/distributedtask/pools/{poolId}/jobrequests/{requestId}",
-        ),
-        (
-            "devops.agent.tasks.get",
-            Method::GET,
-            "/{organization}/_apis/distributedtask/tasks/{taskId}",
-        ),
-        (
-            "devops.agent.tasks.zip",
-            Method::GET,
-            "/{organization}/_apis/distributedtask/tasks/{taskId}/{versionString}",
-        ),
-    ]
-    .into_iter()
-    .chain(reports::ROUTES)
-    .map(|(id, method, path)| Route {
-        id,
-        method,
-        path,
-        operation: None,
-        host: Host::DevOps,
-    })
-    .collect()
+    [AgentRoute::routes(), ReportRoute::routes()].concat()
 }
 
 #[derive(Debug)]
 pub(crate) struct Agents {
-    store: Store<Database>,
+    store: Shared<Database>,
     clock: ServiceClock,
 }
 
@@ -243,79 +200,98 @@ enum Caller {
 
 impl Agents {
     pub(crate) fn new(randomness: Randomness, clock: ServiceClock) -> Self {
-        let store = Store::new();
-        let _ = store.put(
-            KEY,
-            Database {
-                randomness,
-                next: 0,
-                organizations: BTreeMap::new(),
-            },
-            Precondition::Absent,
-        );
+        let store = Shared::new(Database {
+            randomness,
+            next: 0,
+            organizations: BTreeMap::new(),
+        });
         Self { store, clock }
     }
 
     fn update<T>(&self, change: impl Fn(&mut Database) -> T) -> T {
-        match self.try_update(|db| Ok::<T, Infallible>(change(db))) {
+        match self.store.try_update(|db| Ok::<T, Infallible>(change(db))) {
             Ok(out) => out,
             Err(never) => match never {},
         }
     }
 
-    /// Applies `change` to the database, and stores nothing when it refuses.
-    fn try_update<T, E>(&self, change: impl Fn(&mut Database) -> Result<T, E>) -> Result<T, E> {
-        loop {
-            let current = self.store.get(KEY).expect("the database is initialized");
-            let mut next = (*current.value).clone();
-            let out = change(&mut next)?;
-            if self
-                .store
-                .put(KEY, next, Precondition::Matches(current.version))
-                .is_ok()
-            {
-                return Ok(out);
-            }
-        }
-    }
-
     fn read<T>(&self, organization: &str, view: impl FnOnce(&Organization) -> T) -> Option<T> {
-        let current = self.store.get(KEY).expect("the database is initialized");
-        current.value.organizations.get(organization).map(view)
+        self.store.read().organizations.get(organization).map(view)
     }
 
     /// Answers a call to one of [`routes`], or `None` when the route isn't one of them.
     pub(crate) fn handle(&self, call: &Call<'_>) -> Option<Response> {
-        let route = call.route.strip_prefix("devops.agent.")?;
-        let organization = call.param("organization").expect("every route captures it");
-        if route == "token" {
-            return Some(self.token(call, organization));
+        if let Some(route) = ReportRoute::of(call) {
+            return Some(self.report(call, route));
         }
-        let caller = match self.caller(call, organization) {
-            Ok(caller) => caller,
-            Err(response) => return Some(response),
-        };
-        let response = match (route, caller) {
-            ("connectionData", _) => self.connection_data(call, organization),
-            ("locations", _) => locations(),
-            ("pools", _) => pools(call),
-            ("agents.list", _) => self.list_agents(call, organization),
-            ("agents.add", Caller::Basic) => self.add_agent(call, organization),
-            ("tasks.get" | "tasks.zip", _) => self.task(call, organization),
-            (_, Caller::Token(Holder::Listener(agent))) => match route {
-                "sessions.create" => self.create_session(call, organization, agent),
-                "sessions.delete" => self.delete_session(call, organization, agent),
-                "messages.get" => self.message(call, organization, agent),
-                "messages.delete" => self.acknowledge(call, organization, agent),
-                "requests.update" => self.update_request(call, organization, agent),
-                _ => forbidden(),
-            },
-            (_, Caller::Token(Holder::Job(request))) if call.param("planId").is_some() => {
+        AgentRoute::of(call).map(|route| self.answer(call, route))
+    }
+
+    fn answer(&self, call: &Call<'_>, route: AgentRoute<'_>) -> Response {
+        let organization = call.param("organization").expect("every route captures it");
+        match (route, self.caller(call, organization)) {
+            // A token request proves who sends it with the assertion in its body.
+            (AgentRoute::Token { .. }, _) => self.token(call, organization),
+            (_, Err(refusal)) => refusal,
+            (AgentRoute::ConnectionData { .. }, Ok(_)) => self.connection_data(call, organization),
+            (AgentRoute::Locations { .. }, Ok(_)) => locations(),
+            (AgentRoute::Pools { .. }, Ok(_)) => pools(call),
+            (AgentRoute::ListAgents { poolId, .. }, Ok(_)) => {
+                self.list_agents(call, organization, poolId)
+            }
+            (AgentRoute::GetTask { taskId, .. }, Ok(_)) => {
+                self.task(call, organization, taskId, None)
+            }
+            (
+                AgentRoute::GetTaskVersion {
+                    taskId,
+                    versionString,
+                    ..
+                },
+                Ok(_),
+            ) => self.task(call, organization, taskId, Some(versionString)),
+            (AgentRoute::AddAgent { poolId, .. }, Ok(Caller::Basic)) => {
+                self.add_agent(call, organization, poolId)
+            }
+            (AgentRoute::CreateSession { .. }, Ok(Caller::Token(Holder::Listener(agent)))) => {
+                self.create_session(call, organization, agent)
+            }
+            (
+                AgentRoute::DeleteSession { sessionId, .. },
+                Ok(Caller::Token(Holder::Listener(agent))),
+            ) => self.delete_session(organization, agent, sessionId),
+            (AgentRoute::GetMessage { .. }, Ok(Caller::Token(Holder::Listener(agent)))) => {
+                self.message(call, organization, agent)
+            }
+            (
+                AgentRoute::DeleteMessage { messageId, .. },
+                Ok(Caller::Token(Holder::Listener(agent))),
+            ) => self.acknowledge(call, organization, agent, messageId),
+            (
+                AgentRoute::UpdateRequest { requestId, .. },
+                Ok(Caller::Token(Holder::Listener(agent))),
+            ) => self.update_request(call, organization, agent, requestId),
+            (AgentRoute::AddAgent { .. }, Ok(Caller::Token(_)))
+            | (
+                AgentRoute::CreateSession { .. }
+                | AgentRoute::DeleteSession { .. }
+                | AgentRoute::GetMessage { .. }
+                | AgentRoute::DeleteMessage { .. }
+                | AgentRoute::UpdateRequest { .. },
+                Ok(Caller::Basic | Caller::Token(Holder::Job(_))),
+            ) => forbidden(),
+        }
+    }
+
+    fn report(&self, call: &Call<'_>, route: ReportRoute<'_>) -> Response {
+        let organization = call.param("organization").expect("every route captures it");
+        match self.caller(call, organization) {
+            Ok(Caller::Token(Holder::Job(request))) => {
                 self.job_call(route, call, organization, request)
             }
-            _ => forbidden(),
-        };
-        Some(response)
+            Ok(_) => forbidden(),
+            Err(refusal) => refusal,
+        }
     }
 
     fn caller(&self, call: &Call<'_>, organization: &str) -> Result<Caller, Response> {

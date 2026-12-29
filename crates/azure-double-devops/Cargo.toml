@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-devops"
 version = "0.1.0"
-description = "The experimental Azure DevOps project, Git and extension provider"
+description = "The Azure DevOps provider."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -14,15 +14,24 @@ provider = true
 [dependencies]
 base64 = { workspace = true }
 azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
+azure-double-bearer = { version = "0.1.0", path = "../azure-double-bearer" }
+azure-double-directory = { version = "0.1.0", path = "../azure-double-directory" }
+azure-double-entra = { version = "0.1.0", path = "../azure-double-entra" }
+azure-double-guid = { version = "0.1.0", path = "../azure-double-guid" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
+diffy = { workspace = true }
+flate2 = { workspace = true }
 percent-encoding = { workspace = true }
 ring = { workspace = true }
 roxmltree = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-time = { workspace = true, features = ["formatting"] }
+time = { workspace = true, features = ["formatting", "parsing"] }
 zip = { workspace = true }
+
+[dev-dependencies]
+yaml-rust2 = { workspace = true }
 
 [lints]
 workspace = true

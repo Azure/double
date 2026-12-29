@@ -1,0 +1,16 @@
+{
+  "options": [
+    {
+      "usage": "--portal <url>",
+      "summary": "With register, [settings](#print-client-settings), or [`azure-double status`](#check-readiness), the running instance's portal address. Default: `http://127.0.0.1:7400/`. Use the address `azure-double start` prints when the portal runs on another port."
+    },
+    {
+      "usage": "--client <client>",
+      "summary": "With register or unregister, change only this client: `azure-cli` or `azure-powershell`. Repeat it for both. A client this option names must be installed, and one that isn't is an error. Without it, the command changes each installed client and skips the others."
+    },
+    {
+      "usage": "--output json",
+      "summary": "Print one JSON document instead of text. For register and unregister, its `clients` array has one entry for each client, with `client`, `outcome`, and, for each change, `change`, `affects`, and `undo`. For settings, it holds each setting: the root trust command and the Azure CLI commands as argument arrays, and the Azure PowerShell commands as PowerShell lines. For [`azure-double status`](#check-readiness), it lists each check, its state, and what closes a gap."
+    }
+  ]
+}

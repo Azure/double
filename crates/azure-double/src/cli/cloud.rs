@@ -24,6 +24,7 @@ use super::management::DEFAULT_PORTAL;
 use super::management::client::{self, Failure, Portal};
 use crate::environment::{Environment, Variable};
 
+mod options;
 mod settings;
 mod status;
 
@@ -56,6 +57,7 @@ const AZURE_CLI_DEFAULT_CLOUD: &str = "AzureCloud";
 /// again.
 const RECORD: &str = "cloud-registration.json";
 
+/// The help before its options, which [`options::options`] gives.
 const HELP: &str = "\
 Usage: azure-double cloud register [--portal <url>] [--client azure-cli|azure-powershell]...
                                    [--output json]
@@ -84,21 +86,6 @@ Commands:
               with the gap each has. On Windows, every line is for PowerShell.
               Changes nothing.
 
-Options:
-  --portal <url>
-           With register or settings, the running instance's portal address.
-           Default: http://127.0.0.1:7400/
-  --client <client>
-           Change only this client: azure-cli or azure-powershell. Repeat it for both. A client
-           this option names must be installed. Without it, the command changes each installed
-           client and skips the others.
-  --output json
-           Print one JSON document instead of text. For register and unregister, it lists
-           each client's outcome, with the change, what it affects, and its undo. For
-           settings, it holds each setting: the root trust command and the Azure CLI
-           commands as argument arrays, and the Azure PowerShell commands as PowerShell
-           lines.
-  --help   Show this help.
 ";
 
 const HELP_COMMAND: &str = "azure-double cloud --help";
@@ -111,7 +98,8 @@ instance answers, that the system trust store holds the installation root when t
 serves HTTPS, and that each name the instance serves, other than localhost and IP addresses,
 resolves to loopback, as does a sample name under the vault names. Each gap names what closes
 it on this system: a command, the resolver setting on Linux, or a hosts-file line on Windows
-and macOS. It changes nothing. Exits with 1 when any check isn't ready.
+and macOS. When another program uses the portal's port, the check says what to do instead. It
+changes nothing. Exits with 1 when any check isn't ready.
 
 Options:
   --portal <url>
@@ -373,7 +361,7 @@ pub(super) fn run(
             settings::run(&request, environment, Platform::current())
         }
         Ok(Some(request)) => change(&request, environment),
-        Ok(None) => help(HELP),
+        Ok(None) => help(&format!("{HELP}{}", options::help(&options::options()))),
         Err(Usage(message, argument)) => usage_error(message, &argument, HELP_COMMAND),
     }
 }
@@ -1252,16 +1240,18 @@ fn create_state_directory(state: &Path) -> io::Result<()> {
 /// The program that runs the Azure CLI.
 pub(super) const AZURE_CLI: &str = if cfg!(windows) { "az.cmd" } else { "az" };
 
-/// The documented settings that keep the Azure CLI and PowerShell from sending telemetry or
+/// The settings that keep the Azure CLI and PowerShell from sending telemetry or
 /// checking for a newer version while Azure Double runs them, so no data leaves the machine
 /// (P2). They apply only to the programs Azure Double starts and change no setting of the
 /// person's. Azure PowerShell's own data collection is turned off in the same process by
-/// [`azure_powershell`].
-const CLIENT_OPT_OUTS: [(&str, &str); 4] = [
+/// [`azure_powershell`]. Azure PowerShell documents the `CheckForUpgrade` option but not its
+/// variable, `AZUREPS_CHECK_FOR_UPGRADE`. A version without the option ignores the variable.
+const CLIENT_OPT_OUTS: [(&str, &str); 5] = [
     ("AZURE_CORE_COLLECT_TELEMETRY", "false"),
     ("AZURE_CORE_CHECK_VERSION", "false"),
     ("POWERSHELL_TELEMETRY_OPTOUT", "1"),
     ("POWERSHELL_UPDATECHECK", "Off"),
+    ("AZUREPS_CHECK_FOR_UPGRADE", "false"),
 ];
 
 /// Runs `program` with `args` and [`CLIENT_OPT_OUTS`]. `None` means the program isn't
@@ -1570,6 +1560,52 @@ mod tests {
 
     fn parsed(args: &[&str]) -> Result<Option<Request>, Usage> {
         parse(None, args.iter().map(OsString::from))
+    }
+
+    /// Each option's summary names the commands that accept it and no others, so the help and
+    /// the guide say where each option works.
+    #[test]
+    fn each_option_s_summary_names_the_commands_that_accept_it() {
+        let commands = [
+            Command::Register,
+            Command::Unregister,
+            Command::Settings,
+            Command::Status,
+        ];
+        for option in super::options::options() {
+            let args: Vec<&str> = option
+                .usage
+                .split(' ')
+                .map(|word| match word {
+                    "<url>" => "http://127.0.0.1:7400/",
+                    "<client>" => "azure-cli",
+                    word => word,
+                })
+                .collect();
+            let accepting: Vec<&str> = commands
+                .into_iter()
+                .filter(|&command| {
+                    let accepted = if command == Command::Status {
+                        parse(Some(command), args.iter().map(OsString::from))
+                    } else {
+                        parsed(&[&[command.name()], args.as_slice()].concat())
+                    };
+                    matches!(accepted, Ok(Some(_)))
+                })
+                .map(Command::name)
+                .collect();
+            let named: Vec<&str> = commands
+                .into_iter()
+                .map(Command::name)
+                .filter(|name| {
+                    option
+                        .summary
+                        .split(|c: char| !c.is_ascii_alphanumeric())
+                        .any(|word| word == *name)
+                })
+                .collect();
+            assert_eq!(named, accepting, "{}", option.usage);
+        }
     }
 
     /// The register command names the portal it was read from unless it's the default, quoted

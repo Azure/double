@@ -8,6 +8,7 @@
 //! compares what the suites report with `cases.json`.
 
 mod guard;
+mod page;
 mod report;
 
 use std::collections::hash_map::RandomState;
@@ -23,6 +24,7 @@ use std::thread;
 use std::time::Duration;
 
 use guard::Guard;
+pub(crate) use page::PAGE;
 use report::{Cases, Fixtures, Reports};
 
 use crate::moment::Moment;
@@ -606,6 +608,7 @@ impl<'a> Pod<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
 
     fn args(values: &[&str]) -> Vec<OsString> {
         values.iter().map(OsString::from).collect()
@@ -767,15 +770,9 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its process's environment, arguments, and scratch directories"
-    )]
     fn the_content_tag_changes_with_a_file_name_or_its_contents() {
-        let directory = std::env::temp_dir().join(format!(
-            "xtask-client-endpoints-tag-{:016x}",
-            RandomState::new().hash_one(0_u8)
-        ));
+        let scratch = Scratch::new("xtask", "client-endpoints-tag");
+        let directory = scratch.0.clone();
         fs::create_dir_all(directory.join("nested")).unwrap();
         fs::write(directory.join("Containerfile"), "FROM scratch\n").unwrap();
         let first = content_tag(&directory).unwrap();
@@ -796,7 +793,7 @@ mod tests {
         )
         .unwrap();
         assert_ne!(content_tag(&directory).unwrap(), changed);
-        fs::remove_dir_all(&directory).unwrap();
+        scratch.remove().expect("the scratch folder is removed");
     }
 
     #[test]

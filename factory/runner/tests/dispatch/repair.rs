@@ -1,5 +1,6 @@
 //! Repair tasks reach the agent that has to act on them: in the work order and in the prompt
 //! of the step a failure leads to.
+use crate::executable_copy::copy_executable;
 use crate::interruption::interrupt_build;
 use crate::support::{BUILD, PLAN, Scratch, commit_all, head, text};
 use serde_json::{Value, json};
@@ -340,7 +341,7 @@ fn second_prompt_after(test: &str, stderr: &str) -> (Vec<u8>, Value) {
     let dir = scratch.root.join("checks");
     fs::create_dir_all(&dir).unwrap();
     let name = format!("noisy{}", std::env::consts::EXE_SUFFIX);
-    fs::copy(std::env::current_exe().unwrap(), dir.join(name)).unwrap();
+    copy_executable(&std::env::current_exe().unwrap(), &dir.join(name));
     scratch.use_checks(&dir);
     scratch.prompt("build", "Build `{input:scope}`.\n");
     scratch.answers(&json!({
@@ -683,7 +684,7 @@ fn listed_in(test: &str, workflow: &str) -> Scratch {
     let dir = scratch.root.join("checks");
     fs::create_dir_all(&dir).unwrap();
     let name = format!("listed{}", std::env::consts::EXE_SUFFIX);
-    fs::copy(std::env::current_exe().unwrap(), dir.join(name)).unwrap();
+    copy_executable(&std::env::current_exe().unwrap(), &dir.join(name));
     scratch.use_checks(&dir);
     scratch
 }

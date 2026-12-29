@@ -15,13 +15,14 @@ use crate::support::child;
 use crate::support::instance;
 use std::cell::RefCell;
 use std::fs;
+use std::io::ErrorKind;
 use std::net::{Ipv6Addr, TcpListener, TcpStream};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 #[cfg(target_os = "linux")]
-use std::{collections::HashSet, io, io::ErrorKind, net::IpAddr, path::Path};
+use std::{collections::HashSet, io, net::IpAddr, path::Path};
 
 #[cfg(target_os = "linux")]
 use rustix::io::Errno;
@@ -109,6 +110,26 @@ impl Server {
         accepted
     }
 
+    /// Whether the service of `entry` accepts connections at `address`. The operating system picks
+    /// each port 0 on its own address, so services on different addresses can get one port number.
+    /// When another service reports `address` and that port, it holds them, and no other listener
+    /// can have them, so a connection there reaches that other service.
+    #[cfg(target_os = "linux")]
+    fn service_accepts(&self, address: &str, entry: &Value) -> bool {
+        let anothers = self.ready["hosts"]
+            .as_array()
+            .expect("readiness hosts")
+            .iter()
+            .any(|host| {
+                host["service"] != entry["service"]
+                    && port(host) == port(entry)
+                    && host["bind"]
+                        .as_array()
+                        .is_some_and(|bind| bind.contains(&json!(address)))
+            });
+        self.accepts(address, entry) && !anothers
+    }
+
     /// Whether this server's portal answers at `address` on `port`. The operating system can give
     /// a service on another address the portal's port number, so a listener the child owns there
     /// isn't necessarily the portal. Only the portal serves the management API, so this compares
@@ -154,9 +175,13 @@ fn assert_child_running(child: &mut Child, address: &str, port: u16) {
     }
 }
 
+fn state_path(test: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("bind-{test}"))
+}
+
 /// An empty state home for one test, openable only by its owner.
 fn state_home(test: &str) -> PathBuf {
-    let state_home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("bind-{test}"));
+    let state_home = state_path(test);
     if state_home.exists() {
         fs::remove_dir_all(&state_home).expect("the old state is removable");
     }
@@ -372,6 +397,42 @@ fn readiness_lists_each_host_with_its_port_and_address() {
     }
 }
 
+#[test]
+fn readiness_lists_opt_in_listeners_after_the_default_listeners() {
+    let server = Server::start(&[
+        "--devops-port",
+        "0",
+        "--blob-port",
+        "0",
+        "--queue-port",
+        "0",
+        "--app-configuration-port",
+        "0",
+    ]);
+    let services: Vec<_> = server.ready["hosts"]
+        .as_array()
+        .expect("readiness hosts")
+        .iter()
+        .map(|entry| &entry["service"])
+        .collect();
+    assert_eq!(
+        services,
+        [
+            "portal",
+            "resourceManager",
+            "authority",
+            "graph",
+            "keyVault",
+            "devOps",
+            "blob",
+            "queue",
+            "appConfiguration",
+        ],
+        "{}",
+        server.ready
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn every_listener_stays_on_127_0_0_1_by_default() {
@@ -406,7 +467,7 @@ fn bind_moves_every_service_but_the_portal() {
             server.ready
         );
         assert!(server.accepts("127.0.0.2", entry), "{entry}");
-        assert!(!server.accepts("127.0.0.1", entry), "{entry}");
+        assert!(!server.service_accepts("127.0.0.1", entry), "{entry}");
     }
     let stderr = server.stop();
     assert_eq!(stderr, "", "a loopback address needs no warning");
@@ -455,7 +516,32 @@ fn bind_is_repeatable() {
         assert_eq!(entry["host"], "127.0.0.2", "{entry}");
         assert!(server.accepts("127.0.0.2", entry), "{entry}");
         assert!(server.accepts("127.0.0.3", entry), "{entry}");
-        assert!(!server.accepts("127.0.0.1", entry), "{entry}");
+        assert!(!server.service_accepts("127.0.0.1", entry), "{entry}");
+    }
+}
+
+/// A connection to the portal's address on the portal's port reaches the portal, even when a
+/// service on another address has the same port number. The portal's own port stands in for that
+/// collision, because `start` can't be told to make it. A service that does listen on 127.0.0.1
+/// is still found there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_service_with_the_portals_port_number_isnt_found_at_the_portals_address() {
+    let server = Server::start(&["--bind", "127.0.0.2"]);
+    let hosts = server.hosts();
+    for entry in &hosts[1..] {
+        let mut collided = (*entry).clone();
+        collided["port"] = hosts[0]["port"].clone();
+        assert!(server.accepts("127.0.0.1", &collided), "{collided}");
+        assert!(
+            !server.service_accepts("127.0.0.1", &collided),
+            "{collided}"
+        );
+    }
+
+    let unmoved = Server::start(&[]);
+    for entry in &unmoved.hosts()[1..] {
+        assert!(unmoved.service_accepts("127.0.0.1", entry), "{entry}");
     }
 }
 
@@ -481,7 +567,7 @@ fn bind_leaves_the_managed_identity_listener_at_its_origin() {
     assert_eq!(entry["host"], "127.0.0.3", "{entry}");
     assert_eq!(entry["bind"], json!(["127.0.0.3"]), "{entry}");
     assert!(server.accepts("127.0.0.3", entry), "{entry}");
-    assert!(!server.accepts("127.0.0.2", entry), "{entry}");
+    assert!(!server.service_accepts("127.0.0.2", entry), "{entry}");
     for entry in &server.hosts()[1..] {
         assert_eq!(entry["bind"], json!(["127.0.0.2"]), "{entry}");
     }
@@ -588,6 +674,96 @@ fn concrete_local_dns_origins_but_not_numeric_origins_add_ipv6_loopback() {
     assert!(!server.accepts("::1", graph), "{graph}");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn status_does_not_probe_a_named_queue_origin_at_an_unadvertised_address() {
+    let test = "queue-named-status";
+    let server = Server::start_https(
+        test,
+        &[
+            "--queue-origin",
+            "https://queue.azure-double.localhost:0",
+            "--bind",
+            "127.0.0.2",
+        ],
+    );
+    let portal = server.ready["endpoints"]["portal"]
+        .as_str()
+        .expect("the portal origin");
+    let output = Command::new(BIN)
+        .args(["status", "--portal", portal, "--output", "json"])
+        .env("XDG_STATE_HOME", state_path(test))
+        .output()
+        .expect("status runs");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("a JSON status report");
+    let certificate = report["checks"]
+        .as_array()
+        .expect("status checks")
+        .iter()
+        .find(|check| check["name"] == "served certificates")
+        .expect("the certificate check");
+    assert_eq!(certificate["state"], "unknown", "{certificate}");
+    assert_eq!(report["ready"], false, "{report}");
+    assert_eq!(output.status.code(), Some(1), "{report}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn status_checks_the_certificate_and_reports_an_unreachable_queue_origin() {
+    let test = "queue-status";
+    let server = Server::start_https(
+        test,
+        &[
+            "--queue-origin",
+            "https://localhost:0",
+            "--bind",
+            "127.0.0.2",
+        ],
+    );
+    let endpoints = &server.ready["endpoints"];
+    let portal = endpoints["portal"].as_str().expect("the portal origin");
+    let queue = endpoints["queue"].as_str().expect("the queue origin");
+
+    let output = Command::new(BIN)
+        .args(["status", "--portal", portal, "--output", "json"])
+        .env("XDG_STATE_HOME", state_path(test))
+        .output()
+        .expect("status runs");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("a JSON status report");
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    let checks = report["checks"].as_array().expect("status checks");
+    let check = |name: &str| {
+        checks
+            .iter()
+            .find(|check| check["name"] == name)
+            .unwrap_or_else(|| panic!("missing check for {name}: {report}"))
+    };
+    let queue_port = queue.trim_end_matches('/').rsplit(':').next().unwrap();
+    let certificate = check("served certificates");
+    assert_eq!(certificate["state"], "ready", "{certificate}");
+    assert!(
+        certificate["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains(&format!("localhost on port {queue_port}"))),
+        "{certificate}"
+    );
+    let gap = check("queue");
+    assert_eq!(gap["state"], "gap", "{gap}");
+    assert_eq!(gap["addresses"], json!(["127.0.0.2"]), "{gap}");
+    assert!(
+        gap["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("--bind 127.0.0.1")),
+        "{gap}"
+    );
+
+    let api = instance::send(port(server.hosts()[0]), "GET", "/api/status", &[], b"");
+    assert_eq!(api.status, 200, "{}", api.text());
+    let binds = api.json();
+    assert_eq!(binds["bindAddresses"]["portal"], json!(["127.0.0.1"]));
+    assert_eq!(binds["bindAddresses"]["queue"], json!(["127.0.0.2"]));
+}
+
 /// An address that `--bind` names must exist. Without IPv6, `::1` doesn't.
 #[cfg(target_os = "linux")]
 #[test]
@@ -616,6 +792,57 @@ fn binding_ipv6_loopback_needs_it() {
             "{stderr}"
         );
     }
+}
+
+/// 192.0.2.1 is reserved for documentation (RFC 5737), but a machine can still have it or let a
+/// program listen on an address it lacks. The test first requires that this machine refuses it,
+/// and is skipped when it doesn't.
+#[expect(
+    clippy::print_stderr,
+    reason = "A skipped test says why in its output."
+)]
+#[test]
+fn an_address_this_machine_lacks_is_explained_with_the_bind_option() {
+    match TcpListener::bind(("192.0.2.1", 0)) {
+        Err(error) if error.kind() == ErrorKind::AddrNotAvailable => {}
+        other => {
+            eprintln!("skipped: this machine doesn't report 192.0.2.1 as unavailable: {other:?}");
+            return;
+        }
+    }
+    let (status, stdout, stderr) = run_start(BIN, &["--bind", "192.0.2.1"]);
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert_eq!(stdout, "", "nothing is reported ready");
+    assert!(
+        stderr.starts_with("The Resource Manager listener can't listen on 192.0.2.1: ")
+            && stderr.ends_with(". Choose an address this machine has with --bind.\n"),
+        "{stderr}"
+    );
+}
+
+/// The port may be free on 127.0.0.1, so the message names the address where it's taken.
+#[test]
+fn a_port_in_use_on_a_bind_address_is_explained_with_that_address() {
+    let address = if has_ipv6_loopback() {
+        "::1"
+    } else {
+        "127.0.0.2"
+    };
+    let taken = TcpListener::bind((address, 0)).expect("a free port");
+    let port = taken.local_addr().expect("a bound address").port();
+    let (status, stdout, stderr) = run_start(
+        BIN,
+        &["--bind", address, "--key-vault-port", &port.to_string()],
+    );
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert_eq!(stdout, "", "nothing is reported ready");
+    assert_eq!(
+        stderr,
+        format!(
+            "Port {port} on {address} is already in use, so the Key Vault listener can't start. \
+             Stop the program that uses it, or choose another port with --key-vault-port.\n"
+        )
+    );
 }
 
 #[test]
@@ -833,7 +1060,7 @@ fn parallel_servers_keep_connections_on_their_own_addresses() {
     for entry in &other.hosts()[1..] {
         assert!(other.accepts("127.0.0.2", entry), "{entry}");
         assert!(other.accepts("127.0.0.3", entry), "{entry}");
-        assert!(!other.accepts("127.0.0.1", entry), "{entry}");
+        assert!(!other.service_accepts("127.0.0.1", entry), "{entry}");
     }
 }
 

@@ -126,7 +126,7 @@ test("headers_show_one_option_each_and_set_the_same_rule", async (t) => {
 test("service_offers_every_listener", async (t) => {
   const instance = await start(t, [
     "--managed-identity-origin", "http://127.0.0.1:0", "--devops-port", "0", "--blob-port", "0",
-    "--app-configuration-port", "0",
+    "--queue-port", "0", "--app-configuration-port", "0",
   ]);
   const { page } = await openPage(t, instance.portal, "faults.html");
   const service = page.locator('form[data-command="azure-double fault set"]').getByLabel("Service", { exact: true });

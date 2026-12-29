@@ -4,6 +4,7 @@
 //! policy step as the compiled lock file defines it, under the command GitHub
 //! Actions uses for the step's shell, with a stand-in `gh`, and check the output
 //! the agent job's condition reads.
+#![cfg(unix)]
 
 #[path = "support/scratch.rs"]
 mod scratch;

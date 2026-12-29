@@ -6,8 +6,8 @@
 //! <https://learn.microsoft.com/en-us/graph/throttling#sample-response>.
 
 use crate::support::instance;
+use crate::support::tls_client::StateHome;
 use std::collections::BTreeSet;
-use std::env;
 use std::fs;
 use std::thread;
 use std::time::Duration;
@@ -336,7 +336,7 @@ fn bad_rules_are_refused_with_what_to_do() {
         (
             "storage",
             json!({ "host": "storage", "path": "/subscriptions", "count": 1, "retryAfter": 1 }),
-            "portal, resourceManager, authority, graph, keyVault, devOps, blob, appConfiguration, or managedIdentity",
+            "portal, resourceManager, authority, graph, keyVault, devOps, blob, queue, appConfiguration, or managedIdentity",
         ),
         (
             "relative",
@@ -765,13 +765,10 @@ fn every_listener_start_reports_takes_rules() {
 /// The new options make the same rule from the command line as from the API, whether the body
 /// comes from a file or inline, and the rules give the same answer.
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
 fn the_command_and_the_api_set_the_same_rule() {
     let server = Instance::start(BIN, &[]);
-    let file = env::temp_dir().join(format!("fault-body-{}.json", std::process::id()));
+    let scratch = StateHome::new("fault-body");
+    let file = scratch.path().join("body.json");
     fs::write(&file, format!("\u{feff}{ARM_UNAVAILABLE}")).expect("the body file is written");
     let file_text = file.to_str().expect("a UTF-8 path").to_owned();
     let options = |name: &'static str, body: &str| -> Vec<String> {
@@ -813,7 +810,6 @@ fn the_command_and_the_api_set_the_same_rule() {
         let output = server.run(&args);
         assert_eq!(output.status.code(), Some(0), "{name}: {}", stderr(&output));
     }
-    let _ = fs::remove_file(&file);
     let request = json!({
         "host": "keyVault",
         "method": "GET",

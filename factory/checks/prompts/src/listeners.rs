@@ -3,11 +3,14 @@
 //! over TLS with the development certificate when the client requires it, and either way when TLS
 //! is optional. The check validates
 //! those records against discovery; acceptance exercises the product itself. A protocol with no default network
-//! port, such as a local command, needs no listener. A scenario whose tests need privileges, such
+//! port, such as a local command, needs no listener, and neither does a protocol the emulator's
+//! server doesn't speak, because every operation the service answers in it sets `served_in`. A scenario whose tests need privileges, such
 //! as mounting a file system, records the runner that has them; acceptance doesn't select a
 //! runner from that record.
 use crate::{
-    Defect, defect,
+    Defect,
+    crates::served_outside,
+    defect,
     registry::Registry,
     scope::{items, matching, protocol, text},
     transports,
@@ -62,7 +65,7 @@ fn covered<'v>(
 }
 
 /// A defect for each protocol other than HTTP an implemented scenario speaks without a listener,
-/// unless every transport the clients list for it has no default network port, such as a local
+/// unless the protocol is [`served_outside`] the emulator's server, or every transport the clients list for it has no default network port, such as a local
 /// command; a listener on a port no served transport of its protocol lists, which a protocol
 /// whose clients list no port can never pass, under a name outside the service's, or whose TLS
 /// setting differs from every served transport on that port; and for each scenario over a
@@ -83,7 +86,7 @@ pub(crate) fn addressed(
     let spoken: BTreeSet<&str> = covered
         .iter()
         .map(|(_, operation)| protocol(operation))
-        .filter(|spoken| *spoken != "http")
+        .filter(|spoken| *spoken != "http" && !served_outside(scope, spoken))
         .collect();
     let transports = transports::served(discovery);
     let listeners = items(build, "listeners");

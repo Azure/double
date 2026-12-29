@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-monitor"
 version = "0.1.0"
-description = "An Activity Log projected from the Resource Manager requests Azure Double recorded"
+description = "An Activity Log of the Resource Manager writes that the server recorded."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -382,6 +382,59 @@ fn metadata_needs_a_200_json_answer() {
     assert!(matches!(error.problem, Problem::Json(_)), "{error}");
 }
 
+/// An answer that ends early, breaks its framing or has too large a body isn't metadata, and the
+/// error says what is wrong with it.
+#[test]
+fn metadata_in_a_broken_answer_is_refused_with_its_problem() {
+    let too_large = "x".repeat(FETCH_LIMIT + 1);
+    let chunked = |body: &str| format!("Transfer-Encoding: chunked\r\n\r\n{body}");
+    for (rest, problem) in [
+        (
+            "not a header\r\n\r\n".to_owned(),
+            "the response isn't HTTP/1.1",
+        ),
+        // The head ends after a whole line, then inside one.
+        (String::new(), "the response ended before its head did"),
+        (
+            "Content-Le".to_owned(),
+            "the response ended before its head did",
+        ),
+        (
+            "Content-Length: two\r\n\r\n{}".to_owned(),
+            "the response has an invalid Content-Length",
+        ),
+        (
+            "Content-Length: 3\r\n\r\n{}".to_owned(),
+            "the response ended before its body did",
+        ),
+        (
+            format!("Content-Length: {}\r\n\r\n{{}}", FETCH_LIMIT + 1),
+            "the body is over 1048576 bytes",
+        ),
+        (format!("\r\n{too_large}"), "the body is over 1048576 bytes"),
+        (chunked("2"), "the response ended inside a chunk size"),
+        (
+            chunked("two\r\n{}\r\n0\r\n\r\n"),
+            "the response has an invalid chunk size",
+        ),
+        (chunked("3\r\n{}"), "the response ended inside a chunk"),
+        (
+            chunked("2\r\n{}"),
+            "the response has a chunk without its line end",
+        ),
+        (
+            chunked("2\r\n{}0\r\n\r\n"),
+            "the response has a chunk without its line end",
+        ),
+    ] {
+        let (port, request) = answer_once(format!("HTTP/1.1 200 OK\r\n{rest}"));
+        let url = format!("http://localhost:{port}/keys");
+        let error = Origins::default().fetch_metadata(&url).expect_err(problem);
+        request.join().expect("the issuer answers");
+        assert_eq!(error.to_string(), format!("can't fetch {url}: {problem}"));
+    }
+}
+
 /// Metadata at a running listener's origin is fetched as [`Origins::fetch`] fetches it: at the
 /// address recorded for the listener, with the trust it uses for that name.
 #[test]

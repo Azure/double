@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-flags"
 version = "0.1.0"
-description = "The declaration of every Azure Double feature flag, and the flags one instance has on"
+description = "The feature flag declarations and their state in one instance."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

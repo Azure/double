@@ -1,17 +1,25 @@
 //! Development tasks for the Azure Double workspace, run as `cargo xtask <task>`.
+//!
+//! The [xtask page](https://github.com/Azure/double/blob/main/docs/xtask.md) describes each task. `src/ci.rs` runs the standard CI suite,
+//! which the [CI workflow](https://github.com/Azure/double/blob/main/.github/workflows/ci.yml) runs on every pull request. `src/run.rs`
+//! gives each check a [hermetic run](https://github.com/Azure/double/blob/main/docs/hermetic-runs.md) whose Podman resources and
+//! directories cleanup removes without touching anything else.
 
+mod acceptance_suite;
 mod ai_scan;
 mod artifact_check;
 mod bench;
 mod ci;
+mod cli_guide;
 mod client_endpoints;
 mod content;
 mod contoso_sample;
 mod coverage;
+mod crate_table;
 mod deny;
 mod dev_container;
 mod engine;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "../tests/support/executable.rs"]
 mod executable;
 mod factory_windows;
@@ -24,13 +32,19 @@ mod lint_fixtures;
 mod lint_map;
 mod moment;
 mod notices;
+mod operations;
 mod package;
+mod pages;
 mod portal_assets;
 mod release;
 mod run;
 mod rust_files;
+mod rust_modules;
 mod sample;
 mod sample_infra;
+#[cfg(test)]
+#[path = "../tests/support/scratch.rs"]
+mod scratch;
 mod version;
 mod verus;
 mod workspace_lints;
@@ -46,6 +60,11 @@ const USAGE: &str = "\
 Usage: cargo xtask <task>
 
 Tasks:
+  acceptance-suite <suite> [--executable <file> |
+                   --azure <subscription> --test-tenant <tenant-id>]
+                 Build an acceptance suite's images with Podman and run the
+                 acceptance check and its control run on them, or run the
+                 suite's client tests against Azure
   ai-scan        Run AI-Scan on every portal page in each theme; needs Node.js,
                  the portal's npm packages, and Microsoft Edge
   artifact-check Install the release in a clean Azure Linux 4 container with
@@ -59,7 +78,8 @@ Tasks:
                  the samples per measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails. --groups <names> runs only
-                 the steps of the groups tests, lint and portal that it names
+                 the steps of the groups that it names, from tests, factory,
+                 lint and portal
   client-endpoints
                  Run released Azure clients against a plain-HTTP stand-in in
                  a Podman pod with no network, and compare each outcome with
@@ -84,12 +104,13 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   dev-container-pins [<file>]
                  Check that the rustup and cargo-deny pins in
-                 .devcontainer/Containerfile and
+                 .devcontainer/Containerfile,
+                 factory/checks/acceptance/Containerfile, and
                  samples/contoso-dotnet/.devcontainer/Containerfile, or in
                  <file>, match xtask/ci/prepare.sh, and that the release
                  workflow names one rust-crate-release revision
   factory-windows [--out-dir <directory>]
-                 Build runner, copilot-dispatch, prompts, and acceptance for
+                 Build runner, agent-dispatch, prompts, and acceptance for
                  x86_64-pc-windows-gnu in the dev container image, and write
                  each .exe and the runtime notices to target/factory-windows
                  in the workspace, or to <directory>
@@ -106,11 +127,12 @@ Tasks:
                  for the engine's architecture, from the checked archive in
                  target/package or <directory>, save it as a gzip-compressed
                  docker-archive there, and add it to SHA256SUMS
-  input-cache <directory> [crates] [npm] [system]
-                 Download the locked crates, the portal's npm packages, and
+  input-cache <directory> [crates] [deny] [npm] [system]
+                 Download the locked crates, the pinned cargo-deny releases
+                 and the advisory database, the portal's npm packages, and
                  the system packages of an isolated run into a cache that
-                 DOUBLE_INPUT_CACHE names, with this account's Cargo and npm
-                 settings and the image's package repositories.
+                 DOUBLE_INPUT_CACHE names, with this account's Cargo, Git,
+                 and npm settings and the image's package repositories.
                  --manifest-path <Cargo.toml> reads another workspace
   lint [--staged]
                  Run the lint steps of ci, which build no executable and run
@@ -120,7 +142,8 @@ Tasks:
   lint-content [--staged]
                  Check that text files end with a newline, the wording of the
                  documentation, and that each script is on the allowed list,
-                 in the tracked files, or with --staged in the staged files
+                 in the tracked files, or with --staged in the staged files.
+                 The full check also fails on a stale generated page
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]
@@ -136,9 +159,18 @@ Tasks:
                  --merge <directory> --merge <directory> combines the
                  checked files of each static build into one release
                  with one SHA256SUMS, without rebuilding
+  pages [--check] [<root>]
+                 Write each documentation page that is generated from its
+                 sources, such as docs/client-endpoints.md from
+                 tests/acceptance/client-endpoints/cases.json, the crate
+                 table of docs/architecture.md from each crate's Cargo.toml,
+                 and each table that a service page takes from the YAML file
+                 beside it. --check, and lint-content, fail on a page that
+                 differs from what its sources give
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
-                 leaving portal/dist as it found it either way
+                 leaving portal/dist as it found it either way. It also
+                 fails on a stale built file under portal/extensions
   run            Manage one worktree's hermetic run (cargo xtask run for usage)
   sample <name> build|test|run|infra
                  Build the dev container image of a sample, or build it and
@@ -148,8 +180,11 @@ Tasks:
                  sample, and the Samples workflow runs each one
   version        Print the version that a build of this checkout reports and
                  that names its release files; docs/releases.md has the rule
-  verus          Verify the state store's write precondition offline.
-                 See docs/local-checks.md for the pinned tools and setup";
+  verus [--list-manifests]
+                 Verify the listed Rust functions offline.
+                 See docs/local-checks.md for the pinned tools and setup.
+                 --list-manifests prints each listed proof's manifest,
+                 read as the check reads the list, and verifies nothing";
 
 #[expect(
     clippy::disallowed_methods,
@@ -159,6 +194,9 @@ fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let task = args.next();
     let result = match task.as_ref().and_then(|task| task.to_str()) {
+        Some("acceptance-suite") => {
+            return acceptance_suite::run(args).unwrap_or_else(|error| fail(&*error));
+        }
         Some("ai-scan") => ai_scan::run(),
         Some("artifact-check") => artifact_check::run(args),
         Some("bench") => bench::run(args),
@@ -193,6 +231,7 @@ fn main() -> ExitCode {
         },
         Some("notices") => notices::run(args),
         Some("package") => package::run(args),
+        Some("pages") => pages::run(args),
         Some("portal-assets") => match args.next().as_deref().and_then(|arg| arg.to_str()) {
             None => portal_assets::run(),
             Some("--check") => portal_assets::check(),

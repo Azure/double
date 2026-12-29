@@ -17,6 +17,8 @@ mod check_fixture;
 mod evidence;
 #[path = "../../../../xtask/tests/support/executable.rs"]
 mod executable;
+#[path = "../../../../xtask/tests/support/executable_copy.rs"]
+mod executable_copy;
 mod folder;
 #[path = "../shared/harness.rs"]
 mod harness;
@@ -132,6 +134,22 @@ const TESTS: &[harness::Test] = &[
     (
         "missing_dispatch_program_names_path",
         interruption::missing_dispatch_program_names_path,
+    ),
+    (
+        "failed_test_stops_the_runner_and_releases_the_stand_in",
+        interruption::failed_test_stops_the_runner_and_releases_the_stand_in,
+    ),
+    (
+        "failed_test_waits_for_a_stand_in_that_has_not_reported",
+        interruption::failed_test_waits_for_a_stand_in_that_has_not_reported,
+    ),
+    (
+        "failed_test_keeps_the_folder_of_a_stand_in_that_outlives_it",
+        interruption::failed_test_keeps_the_folder_of_a_stand_in_that_outlives_it,
+    ),
+    (
+        "failed_test_keeps_the_folder_of_a_stand_in_that_has_not_reported_it_runs",
+        interruption::failed_test_keeps_the_folder_of_a_stand_in_that_has_not_reported_it_runs,
     ),
     (
         "interrupted_work_reruns_past_attempt_limit",
@@ -356,6 +374,14 @@ const TESTS: &[harness::Test] = &[
     (
         "agent_without_a_shell_gets_no_draft_check",
         shipped::agent_without_a_shell_gets_no_draft_check,
+    ),
+    (
+        "build_agent_gets_the_draft_check",
+        shipped::build_agent_gets_the_draft_check,
+    ),
+    (
+        "build_without_a_shell_or_before_contract_20_gets_no_draft_check",
+        shipped::build_without_a_shell_or_before_contract_20_gets_no_draft_check,
     ),
     (
         "reply_without_a_draft_check_still_fails_the_step_check",

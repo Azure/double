@@ -20,6 +20,9 @@
 //! Every change is conditional, like an HTTP request with `If-Match`: it names the version it
 //! read, and fails without changing anything when the tenant or the resource has moved on. The
 //! directory takes no lock; each change publishes a new tenant with one compare-and-swap.
+//!
+//! [Manage Azure Double](https://github.com/Azure/double/blob/main/docs/management.md#tenants) describes the tenants and the `tenant`
+//! management commands.
 
 mod build;
 mod certificate;

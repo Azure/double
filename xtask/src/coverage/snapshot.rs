@@ -356,6 +356,7 @@ mod tests {
             api_version: "7.5".to_owned(),
             files: vec!["specification/vault/stable/7.5/secrets.json".to_owned()],
             optional_version: Vec::new(),
+            endpoint_paths: Vec::new(),
             owns: Vec::new(),
         }
     }

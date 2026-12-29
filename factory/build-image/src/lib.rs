@@ -12,7 +12,9 @@
 //! pins and that its `rustc` reports the toolchain the commit pins. It provisions from that
 //! image's ID, not its tag. It never pulls an image or downloads a tool: it installs the system
 //! packages and the remote engine client from the image's own package repository, or from the
-//! input cache, and fetches the locked crates from the configured source only. Each cargo
+//! input cache, and fetches the locked crates from the configured source only. From an input
+//! cache it also installs cargo-deny, the advisory database, and the portal's npm packages, which
+//! the build-the-fake package build's workspace tests need. Each cargo
 //! command then runs in a container of the provisioned image's ID as `dev`, mapped to the
 //! engine's user, with no network, the committed Rust channel with no automatic toolchain
 //! install, the worktree mounted read-only, the worktree's `target/hermetic` mounted
@@ -156,6 +158,8 @@ pub struct Image {
     /// The build cache volume.
     target: String,
     socket: String,
+    /// Whether the harness's containers run without `SELinux` labelling.
+    disable_selinux_labels: bool,
     /// The run ID, which names each cargo container.
     run: String,
     /// How many cargo container names the run has reserved, shared with [`Build`], which
@@ -441,6 +445,11 @@ impl Image {
                 .arg(format!("{}:{}/{folder}", host.display(), self.mount));
         }
         if engine {
+            // An enforcing SELinux host denies a labelled container the socket. Only a caller
+            // that asks for it turns the labelling off.
+            if self.disable_selinux_labels {
+                command.args(["--security-opt", "label=disable"]);
+            }
             command
                 .arg("--volume")
                 .arg(format!("{}:{SOCKET}", self.socket))
@@ -487,7 +496,11 @@ struct Worktree {
               socket path must stay short, so the engine service's socket lives in the system's \
               temporary directory, as the CI job's does"
 )]
-pub fn build_image(dir: &Path, kept: Option<&Path>) -> Result<(Cargo, Build), String> {
+pub fn build_image(
+    dir: &Path,
+    kept: Option<&Path>,
+    disable_selinux_labels: bool,
+) -> Result<(Cargo, Build), String> {
     let cwd = dir
         .canonicalize()
         .map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -543,7 +556,14 @@ pub fn build_image(dir: &Path, kept: Option<&Path>) -> Result<(Cargo, Build), St
         .map_err(|e| format!("{}: {e}", log.display()))?;
     let _ = writeln!(io::stderr(), "Provisioning log: {}", host(&log).display());
     build.log = Some(host(&log));
-    let cargo = image(&worktree, &scratch, &toolchain, &sources, &mut build)?;
+    let cargo = image(
+        &worktree,
+        &scratch,
+        &toolchain,
+        &sources,
+        disable_selinux_labels,
+        &mut build,
+    )?;
     Ok((cargo, build))
 }
 
@@ -578,6 +598,7 @@ fn image(
     scratch: &Path,
     toolchain: &str,
     sources: &Sources,
+    disable_selinux_labels: bool,
     build: &mut Build,
 ) -> Result<Cargo, String> {
     let mount = mount(&worktree.root)?;
@@ -589,8 +610,14 @@ fn image(
     // The engine's socket is settled first, so an engine the harness can't reach fails the
     // check before it provisions anything.
     let (socket, which) = socket(scratch, build)?;
-    let line =
-        format!("Engine socket: {socket}, {which}, mounted only in the run harness's containers");
+    let labelling = if disable_selinux_labels {
+        ", which run without SELinux labelling"
+    } else {
+        ""
+    };
+    let line = format!(
+        "Engine socket: {socket}, {which}, mounted only in the run harness's containers{labelling}"
+    );
     let _ = writeln!(io::stderr(), "{line}");
     build.note(&line);
     let (id, channel, user) = provision(&worktree.root, scratch, toolchain, sources, build)?;
@@ -624,6 +651,7 @@ fn image(
         ],
         target: format!("{volume}:{TARGET}"),
         socket,
+        disable_selinux_labels,
         run: build.id.clone(),
         issued: Arc::clone(&build.cargo),
         root: worktree.root.clone(),
@@ -1004,7 +1032,8 @@ fn provision(
         CLONE,
     ];
     // `cargo xtask input-cache` keys the cached system packages by the full list, Node.js
-    // included, so the system step installs that list from a cache.
+    // included, so the system step installs that list from a cache. With a cache, the crates step
+    // then installs the portal's packages with that Node.js, for the workspace tests.
     let portal = if sources.cache.is_some() {
         "PORTAL=true"
     } else {
@@ -1029,7 +1058,7 @@ fn provision(
     let rustup = format!("RUSTUP_TOOLCHAIN={channel}");
     build.step(
         &[
-            &["exec", "--env", "PORTAL=false", "--env", &rustup][..],
+            &["exec", "--env", portal, "--env", &rustup][..],
             &dev,
             &[&name, "bash", script, "crates", &commit, &tree],
         ]

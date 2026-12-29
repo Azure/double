@@ -41,6 +41,8 @@ hyper-util = { version = "0.1.22", features = ["http1", "server-graceful", "toki
 # Draws the App Service secret's 16 random bytes from the operating system. azure-double-tls and
 # rustls already build ring, so it adds no crate, and it saves writing a random source per platform.
 ring = { workspace = true }
+# Matches each request's method and path to the path templates that the providers declare.
+routerama = { version = "0.3.4", default-features = false }
 serde_json = { workspace = true }
 socket2 = { workspace = true }
 time = { workspace = true, features = ["formatting"] }
@@ -56,6 +58,8 @@ rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
 aws-lc-rs = { workspace = true }
+# Reads the tables of generated Markdown the way GitHub does, for the reference tests.
+azure-double-markdown = { version = "0.1.0", path = "../azure-double-markdown" }
 # Builds the installation root and certificates that differ from it, for the tests of
 # trust --browser-profile --certificate. The workspace already builds rcgen.
 rcgen = { workspace = true }
@@ -76,6 +80,15 @@ path = "tests/main.rs"
 
 [[test]]
 name = "devops_node"
+required-features = ["engine"]
+
+[[test]]
+name = "devops_git"
+required-features = ["engine"]
+
+[[example]]
+name = "devops_git_smart_http"
+path = "../../tests/acceptance/azure-devops/git_smart_http.rs"
 required-features = ["engine"]
 
 [[test]]
@@ -100,3 +113,7 @@ required-features = ["trust-store"]
 
 [lints]
 workspace = true
+
+# The help banner prints the description, so the architecture page reads this crate's role here.
+[package.metadata.architecture]
+role = "The command line and server, which run the services that providers declare."

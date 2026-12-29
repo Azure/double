@@ -12,16 +12,21 @@ use serde_json::{Value, json};
 const TASK: &str = "d9bafed4-0b18-4f58-968d-86655b4d2ce9";
 const POOL: &str = "_apis/distributedtask/pools/1";
 
+/// A zip holding each path and its contents.
+pub(crate) fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (path, contents) in files {
+        archive
+            .start_file(*path, zip::write::SimpleFileOptions::default())
+            .expect("a zip entry");
+        archive.write_all(contents).expect("the file is written");
+    }
+    archive.finish().expect("a zip").into_inner()
+}
+
 /// A zip holding `manifest` as its task.json.
 fn task_zip(manifest: &Value) -> Vec<u8> {
-    let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    archive
-        .start_file("task.json", zip::write::SimpleFileOptions::default())
-        .expect("a zip entry");
-    archive
-        .write_all(manifest.to_string().as_bytes())
-        .expect("the manifest is written");
-    archive.finish().expect("a zip").into_inner()
+    zip(&[("task.json", manifest.to_string().as_bytes())])
 }
 
 /// Installs a synthetic package with the `CmdLine` 2.283.0 task's id and version.
@@ -107,6 +112,41 @@ fn a_job_needs_the_task_it_runs() {
     assert!(!refused.status.success(), "{refused:?}");
     let error = String::from_utf8_lossy(&refused.stderr);
     assert!(error.contains("devops task install"), "{error}");
+}
+
+#[test]
+fn a_job_is_read_by_the_request_id_it_was_queued_with() {
+    let organization = Organization::start();
+    install_task(&organization);
+    let queued = queue(&organization);
+    let show = |request: &str| {
+        organization.instance.run(&[
+            "devops",
+            "job",
+            "show",
+            "--organization",
+            "contoso",
+            "--request-id",
+            request,
+            "--output",
+            "json",
+        ])
+    };
+    for (request, message) in [
+        ("999", "No job request 999 was queued in contoso."),
+        (
+            "first",
+            "The request id is a number that 'devops job queue' returned.",
+        ),
+    ] {
+        let refused = show(request);
+        assert!(!refused.status.success(), "{refused:?}");
+        let error = String::from_utf8_lossy(&refused.stderr);
+        assert!(error.contains(message), "{error}");
+    }
+    let shown = show(&queued["requestId"].to_string());
+    let shown: Value = serde_json::from_slice(&shown.stdout).expect("JSON");
+    assert_eq!(shown["jobId"], queued["jobId"], "{shown}");
 }
 
 #[test]
@@ -247,6 +287,45 @@ fn an_agent_cannot_act_on_another_agents_session_or_request() {
 }
 
 #[test]
+fn a_listener_request_that_cannot_be_read_changes_nothing() {
+    let organization = Organization::start();
+    let agent = organization.register("agent-one");
+    let token = organization.listener(&agent);
+    install_task(&organization);
+    let request = queue(&organization)["requestId"]
+        .as_u64()
+        .expect("a request id");
+    let sessions = format!("{POOL}/sessions");
+    let job_request = format!("{POOL}/jobrequests/{request}");
+    let status = || {
+        let agents = organization.json("GET", &format!("{POOL}/agents"), PAT, &Value::Null);
+        agents["value"][0]["status"].clone()
+    };
+    let refuse_bodies = |method: &str, path: &str, names: &str| {
+        for body in ["", "{", "null", "[]", "\"text\"", "1"] {
+            let refused = organization.call(method, path, &token, body.as_bytes());
+            assert_eq!(refused.status, 400, "{path} {body}: {}", refused.text());
+            assert!(refused.text().contains(names), "{}", refused.text());
+        }
+    };
+
+    refuse_bodies("POST", &sessions, "TaskAgentSession");
+    assert_eq!(status(), "offline", "no session opened");
+    let session = open_session(&organization, &agent, &token);
+    assert_eq!(status(), "online");
+    receive(&organization, &session, &token);
+
+    refuse_bodies("PATCH", &job_request, "TaskAgentJobRequest");
+    for unknown in ["999", "first"] {
+        let path = format!("{POOL}/jobrequests/{unknown}");
+        let refused = organization.call("PATCH", &path, &token, b"{}");
+        assert_eq!(refused.status, 404, "{unknown}: {}", refused.text());
+    }
+    let renewed = organization.json("PATCH", &job_request, &token, &json!({}));
+    assert_eq!(renewed["requestId"], request, "{renewed}");
+}
+
+#[test]
 fn a_session_needs_a_listener_token_that_has_not_expired() {
     let organization = Organization::start();
     let agent = organization.register("agent-one");
@@ -270,9 +349,8 @@ fn a_task_install_refuses_a_bad_package_and_an_installed_version() {
         std::process::id(),
         organization.instance.port("portal")
     ));
-    let install = |base64: String| {
-        std::fs::write(&package, json!({ "base64": base64 }).to_string())
-            .expect("the package is written");
+    let install_document = |document: Value| {
+        std::fs::write(&package, document.to_string()).expect("the package is written");
         let output = organization.instance.run(&[
             "devops",
             "task",
@@ -284,6 +362,11 @@ fn a_task_install_refuses_a_bad_package_and_an_installed_version() {
         ]);
         String::from_utf8_lossy(&output.stderr).into_owned()
     };
+    let install = |base64: String| install_document(json!({ "base64": base64 }));
+    for document in [json!({}), json!({"base64": 1})] {
+        let refused = install_document(document);
+        assert!(refused.contains("must contain base64"), "{refused}");
+    }
     let version = json!({"Major": 2, "Minor": 283, "Patch": 0});
     for manifest in [
         json!({"name": "CmdLine", "version": version}),

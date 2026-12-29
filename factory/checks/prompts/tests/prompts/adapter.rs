@@ -117,6 +117,8 @@ fn step_command(file: &str, step: &str, inputs: &[(&str, PathBuf)]) -> Vec<Strin
 /// fixture stands in for. `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out, and a run on an earlier
 /// contract, or pinned to a workflow whose commands pass no contract, keeps the host's cargo
 /// unless `DOUBLE_ACCEPTANCE_BUILD_IMAGE=1` opts it in. Setting both fails before the check runs.
+/// The check keeps `SELinux` labelling unless `DOUBLE_ACCEPTANCE_DISABLE_SELINUX_LABELS=1` asks
+/// for the option that turns it off.
 pub(crate) fn workflow_runs_acceptance_cargo_in_the_build_image() {
     let tree = Tree::new("adapter-image");
     let suite = script_acceptance(&tree, 0, &fixture("run-acceptance"));
@@ -155,8 +157,10 @@ pub(crate) fn workflow_runs_acceptance_cargo_in_the_build_image() {
         "10".clone_into(&mut earlier[at + 1]);
         let host = ("DOUBLE_ACCEPTANCE_HOST_CARGO", "1");
         let opt_in = ("DOUBLE_ACCEPTANCE_BUILD_IMAGE", "1");
+        let labels = ("DOUBLE_ACCEPTANCE_DISABLE_SELINUX_LABELS", "1");
         for (args, vars, image) in [
             (&command, &[][..], Some(true)),
+            (&command, &[labels][..], Some(true)),
             (&command, &[host][..], Some(false)),
             (&command, &[opt_in][..], Some(true)),
             (&pinned, &[][..], Some(false)),
@@ -196,6 +200,11 @@ pub(crate) fn workflow_runs_acceptance_cargo_in_the_build_image() {
             );
             let recorded: Vec<String> =
                 serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
+            assert_eq!(
+                recorded.iter().any(|arg| arg == "--disable-selinux-labels"),
+                vars.contains(&labels),
+                "{file} {step} with {vars:?}: {recorded:?}"
+            );
             assert_eq!(
                 recorded.iter().any(|arg| arg == "--build-image"),
                 image,

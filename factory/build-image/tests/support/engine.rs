@@ -5,7 +5,8 @@
 //! records each command in the log [`LOG`] names, answers `info` as the engine [`ENGINE`]
 //! describes, serves a socket for `system service` unless [`SERVICE`] is `broken`, and runs each
 //! cargo command a container would run with the cargo that built the test, in the working
-//! directory the check gave the engine, so a command reads and writes real files. The run
+//! directory the check gave the engine, so a command reads and writes real files, and builds in
+//! that directory's own `target` folder, as [`fixture_cargo`] says. The run
 //! harness's `cargo xtask run` fails with [`REFUSED`], which ends a check before any product
 //! starts. With [`SCRIPTS`] set, it runs each `provision.sh` step it is given with bash in a
 //! stand-in container. It keeps the label of each container, image, and volume the check
@@ -137,6 +138,19 @@ fn record(args: &[String]) {
     writeln!(file, "{}", serde_json::to_string(args).unwrap()).unwrap();
 }
 
+/// The Cargo that built the tests, for a fixture workspace: it builds in the workspace's own
+/// `target` folder, not in a shared one the tests inherit, such as the `CARGO_TARGET_DIR` that the
+/// build image gives its containers. In a shared folder a fixture's binary replaces the
+/// repository's binary of the same name, and fixtures whose packages share a name build over each
+/// other.
+fn fixture_cargo() -> Command {
+    let mut cargo = Command::new(env!("CARGO"));
+    cargo
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET_DIR");
+    cargo
+}
+
 /// The stand-in engine.
 #[expect(
     clippy::disallowed_methods,
@@ -181,7 +195,7 @@ fn podman(args: &[String]) -> ExitCode {
                 say(&mut io::stderr(), REFUSED);
                 return ExitCode::from(1);
             }
-            let mut cargo = Command::new(env!("CARGO"));
+            let mut cargo = fixture_cargo();
             // A container in the image's clone runs in the clone the check copied in.
             if options(args, "--workdir") == ["/build"] {
                 cargo.current_dir(fs::read_to_string(state("record", "build")).unwrap());

@@ -49,8 +49,26 @@ impl Drop for StateHome {
     }
 }
 
-/// The installation root in `state`, as `azure-double certificate export` prints it.
-pub fn export_root(bin: &str, state: &StateHome) -> CertificateDer<'static> {
+/// The directory and the files in it go when the test that holds them fails.
+#[test]
+fn a_failed_test_leaves_no_state_home() {
+    let state = StateHome::new("state-home-failed");
+    let file = state.path().join("file");
+    fs::write(&file, "").expect("a file is written");
+    let path = state.path().to_owned();
+    assert!(file.is_file(), "the file exists before the failure");
+    let failed = std::panic::catch_unwind(move || {
+        let _held = state;
+        panic!("the test fails while it holds the directory");
+    });
+    assert!(failed.is_err());
+    let gone = fs::metadata(&path).expect_err("the directory is gone");
+    assert_eq!(gone.kind(), ErrorKind::NotFound, "{gone}");
+}
+
+/// Writes the installation root in `state`, as `azure-double certificate export` prints it, to a
+/// file in the same directory, and returns the file's path.
+pub fn export_root_file(bin: &str, state: &StateHome) -> PathBuf {
     let (name, value) = state.variable();
     let output = unseeded::command(bin)
         .args(["certificate", "export"])
@@ -62,7 +80,15 @@ pub fn export_root(bin: &str, state: &StateHome) -> CertificateDer<'static> {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    CertificateDer::from_pem_slice(&output.stdout).expect("the export is one PEM certificate")
+    let root = state.path().join("root.pem");
+    fs::write(&root, output.stdout).expect("the root certificate is written");
+    root
+}
+
+/// The installation root in `state`, read from the file that [`export_root_file`] writes.
+pub fn export_root(bin: &str, state: &StateHome) -> CertificateDer<'static> {
+    CertificateDer::from_pem_file(export_root_file(bin, state))
+        .expect("the export is one PEM certificate")
 }
 
 /// A TLS client configuration that trusts only `root`.

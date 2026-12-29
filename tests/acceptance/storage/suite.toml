@@ -1,0 +1,33 @@
+name = "queue-storage"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["127.0.0.1", "localhost"]
+required = [
+    "create-and-list",
+    "receive-visibility",
+    "peek-and-batch",
+    "update-and-delete",
+    "stale-after-update",
+    "stale-after-receive",
+    "update-with-stale-receipt",
+    "message-expiration",
+    "message-never-expires",
+    "metadata-and-cleanup",
+    "missing-queue",
+    "invalid-name",
+    "wrong-key",
+]
+
+[product]
+ready = 7406
+args = ["start", "--queue-port", "7406", "--output", "json"]
+
+[[client]]
+name = "dotnet-queue"
+image = "localhost/storage-client"
+results = "/tmp/results-queue.json"
+args = ["--results", "/tmp/results-queue.json"]
+env = { QUEUE_ENDPOINT = "http://127.0.0.1:7406/queueacceptance" }
+versions = { "Azure.Storage.Common" = "12.29.1", "Azure.Storage.Queues" = "12.28.2" }
+version_command = ["dotnet", "/acceptance/QueueAcceptance.dll", "--versions"]

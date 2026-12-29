@@ -7,6 +7,11 @@
 //! the executable starts the providers the registry resolves and passes them to the command line
 //! and the server, which serve every provider the same way. Adding a provider changes neither of
 //! them.
+//!
+//! The contract also covers hosts and the authorization gate, and the registry decides the order in
+//! which providers start. [Providers](https://github.com/Azure/double/blob/main/docs/providers.md) describes the contract. The
+//! [control plane design](https://github.com/Azure/double/blob/main/docs/design/arm-control-plane.md) proposes how providers declare
+//! resource types.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
@@ -30,6 +35,7 @@ pub mod registry;
 mod resource_manager;
 pub mod resources;
 pub mod response;
+pub mod routes;
 pub mod secret;
 mod trust;
 
@@ -68,11 +74,11 @@ pub trait Provider: Send + Sync {
     /// Answers a request that matched one of this provider's routes.
     fn handle(&self, call: &Call<'_>) -> Response;
 
-    /// The [`Access`] the route whose [`Route::id`] is `route` declares, which puts it behind
-    /// Resource Manager's checks: the server runs them before [`Provider::handle`], answers a
-    /// request that fails one without calling it, and sets [`Call::admitted`] for one that
-    /// passes. The default declares none, so each route keeps its own checks.
-    fn access(&self, _route: &str) -> Option<Access> {
+    /// The [`Access`] that the route `call` matched declares, which puts it behind Resource
+    /// Manager's checks: the server runs them before [`Provider::handle`], answers a request that
+    /// fails one without calling it, and sets [`Call::admitted`] for one that passes. The default
+    /// declares none, so each route keeps its own checks.
+    fn access(&self, _call: &Call<'_>) -> Option<Access> {
         None
     }
 
@@ -153,7 +159,9 @@ pub trait Provider: Send + Sync {
 /// One HTTP route: a method and a path template on one host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
-    /// Names the route in [`Call::route`], so a provider knows which of its routes matched.
+    /// Names the route in [`Call::route`], so a provider knows which of its routes matched, and in
+    /// the request log. A provider that declares its routes with [`routes!`] matches an enum
+    /// instead of this text.
     pub id: &'static str,
     /// The listener and host name that serve the route.
     pub host: Host,
@@ -162,7 +170,8 @@ pub struct Route {
     /// The path template. Segments are separated by `/`. A segment written `{name}` captures any
     /// non-empty segment, and one written with literal text around the capture, such as
     /// `items(key={key})`, captures the non-empty text between that literal text. Every other
-    /// segment and the literal text around a capture match only themselves. Literal text matches
+    /// segment and the literal text around a capture match only themselves. At most two captures
+    /// in a template can have literal text next to them. Literal text matches
     /// without regard to ASCII case on the [`Host::ResourceManager`] and [`Host::DevOps`] hosts and
     /// in its own case on every other host. See [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes) for why. The query string is not part of the match. When a service puts its API version in the path, the version is a literal
     /// segment, such as `v1.0` in `/v1.0/groups`, so a version the provider doesn't declare is not
@@ -175,73 +184,14 @@ pub struct Route {
     pub operation: Option<&'static str>,
 }
 
-impl Route {
-    /// Matches `path` against the template and returns the captured segments in template order,
-    /// or `None` if the path doesn't match. Captured segments are returned as sent, in their own
-    /// case and still percent-encoded.
-    #[must_use]
-    pub fn capture<'p>(&self, path: &'p str) -> Option<Vec<(&'static str, &'p str)>> {
-        capture(
-            self.path,
-            path,
-            matches!(self.host, Host::ResourceManager | Host::DevOps),
-        )
-    }
-}
-
-/// Matches `path` against a path `template` and returns the captured segments in template order,
-/// or `None` if the path doesn't match. With `any_case`, a literal segment matches in any ASCII
-/// case; a captured segment always keeps the case it was sent in.
-fn capture<'p>(
-    template: &'static str,
-    path: &'p str,
-    any_case: bool,
-) -> Option<Vec<(&'static str, &'p str)>> {
-    let mut template = template.split('/');
-    let mut segments = path.split('/');
-    let mut captured = Vec::new();
-    loop {
-        match (template.next(), segments.next()) {
-            (None, None) => return Some(captured),
-            (Some(pattern), Some(segment)) => match split_capture(pattern) {
-                Some((prefix, name, suffix)) => {
-                    if segment.len() <= prefix.len() + suffix.len() {
-                        return None;
-                    }
-                    let (start, rest) = segment.split_at_checked(prefix.len())?;
-                    let (value, end) = rest.split_at_checked(rest.len() - suffix.len())?;
-                    if !literal_matches(prefix, start, any_case)
-                        || !literal_matches(suffix, end, any_case)
-                    {
-                        return None;
-                    }
-                    captured.push((name, value));
-                }
-                None if !literal_matches(pattern, segment, any_case) => return None,
-                None => {}
-            },
-            _ => return None,
-        }
-    }
-}
-
-/// Splits a template segment that holds a capture, such as `items(key={key})`, into the literal
-/// text before it, the capture's name, and the literal text after it.
-fn split_capture(pattern: &'static str) -> Option<(&'static str, &'static str, &'static str)> {
-    let (prefix, rest) = pattern.split_once('{')?;
-    let (name, suffix) = rest.split_once('}')?;
-    Some((prefix, name, suffix))
-}
-
-/// Whether the request segment `segment` matches the template's literal segment `pattern`.
-/// Resource Manager and Azure DevOps routes match with `any_case`, and other hosts' literals keep
-/// their case, for the reasons in
-/// [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes).
-fn literal_matches(pattern: &str, segment: &str, any_case: bool) -> bool {
+/// Whether the literal template segments `first` and `second` match the same request segment. With
+/// `any_case`, two that differ only by ASCII case do, as on the hosts that
+/// [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes) names.
+fn literal_matches(first: &str, second: &str, any_case: bool) -> bool {
     if any_case {
-        pattern.eq_ignore_ascii_case(segment)
+        first.eq_ignore_ascii_case(second)
     } else {
-        pattern == segment
+        first == second
     }
 }
 
@@ -253,7 +203,7 @@ fn literal_matches(pattern: &str, segment: &str, any_case: bool) -> bool {
 /// Azure service at its own endpoint, so each service has its own listener, and a route is served
 /// only for its host. HTTPS services whose origins give the same port share one listener, which
 /// sends each request to the host whose name the request targets. `azure-double start` runs every
-/// host but [`Host::ManagedIdentity`], [`Host::DevOps`], [`Host::Blob`] and
+/// host but [`Host::ManagedIdentity`], [`Host::DevOps`], [`Host::Blob`], [`Host::Queue`] and
 /// [`Host::AppConfiguration`], which require an explicit listener option;
 /// `azure-double portal start` runs only [`Host::Portal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,6 +231,10 @@ pub enum Host {
     /// with `--blob-port` or `--blob-origin`. A client reaches each public storage account's Blob
     /// service at `<account>.blob.core.windows.net`.
     Blob,
+    /// Azure Queue Storage's data plane, which stores queues and their messages. Its listener runs
+    /// only with `--queue-port` or `--queue-origin`. A client reaches each public storage account's
+    /// Queue service at `<account>.queue.core.windows.net`.
+    Queue,
     /// Azure App Configuration's data plane, which stores key-values. Its listener runs only with
     /// `--app-configuration-port` or `--app-configuration-origin`.
     AppConfiguration,
@@ -312,6 +266,7 @@ impl Host {
         Self::KeyVault,
         Self::DevOps,
         Self::Blob,
+        Self::Queue,
         Self::AppConfiguration,
         Self::ManagedIdentity,
     ];
@@ -328,6 +283,7 @@ impl Host {
             Self::KeyVault => "keyVault",
             Self::DevOps => "devOps",
             Self::Blob => "blob",
+            Self::Queue => "queue",
             Self::AppConfiguration => "appConfiguration",
             Self::ManagedIdentity => "managedIdentity",
         }
@@ -605,12 +561,10 @@ impl<'a> Call<'a> {
         self.admitted = Some(principal);
         self
     }
-}
 
-impl Call<'_> {
     /// Returns the segment captured by `{name}`, or `None` if the route has no such segment.
     #[must_use]
-    pub fn param(&self, name: &str) -> Option<&str> {
+    pub fn param(&self, name: &str) -> Option<&'a str> {
         self.params
             .iter()
             .find(|(captured, _)| *captured == name)
@@ -651,75 +605,7 @@ pub fn usage_error(problem: &str, argument: &OsStr, help: &str) -> io::Result<Ex
 
 #[cfg(test)]
 mod tests {
-    use super::{Host, Route};
-
-    fn route(host: Host) -> Route {
-        Route {
-            id: "resource-group",
-            host,
-            method: http::Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}",
-            operation: None,
-        }
-    }
-
-    #[test]
-    fn a_resource_manager_literal_matches_in_any_case_and_a_captured_value_keeps_its_case() {
-        let captured =
-            route(Host::ResourceManager).capture("/SUBSCRIPTIONS/Sub-A/resourcegroups/MyGroup");
-        assert_eq!(
-            captured,
-            Some(vec![
-                ("subscriptionId", "Sub-A"),
-                ("resourceGroupName", "MyGroup")
-            ])
-        );
-    }
-
-    #[test]
-    fn an_azure_devops_literal_matches_in_any_case_and_a_captured_value_keeps_its_case() {
-        let route = Route {
-            id: "pull-request",
-            host: Host::DevOps,
-            method: http::Method::GET,
-            path: "/{organization}/{projectId}/_apis/git/pullRequests/{pullRequestId}",
-            operation: None,
-        };
-        assert_eq!(
-            route.capture("/Fabrikam/Review%20Sandbox/_apis/git/pullrequests/101"),
-            Some(vec![
-                ("organization", "Fabrikam"),
-                ("projectId", "Review%20Sandbox"),
-                ("pullRequestId", "101")
-            ])
-        );
-    }
-
-    #[test]
-    fn a_literal_on_another_host_matches_only_its_own_case() {
-        let route = route(Host::Graph);
-        assert_eq!(route.capture("/subscriptions/s/resourcegroups/g"), None);
-        assert!(route.capture("/subscriptions/s/resourceGroups/g").is_some());
-    }
-
-    #[test]
-    fn a_capture_inside_a_segment_takes_the_text_between_its_literals() {
-        let route = Route {
-            id: "by-key",
-            host: Host::Graph,
-            method: http::Method::GET,
-            path: "/v1.0/items(key={key})",
-            operation: None,
-        };
-        assert_eq!(
-            route.capture("/v1.0/items(key='a')"),
-            Some(vec![("key", "'a'")])
-        );
-        assert_eq!(route.capture("/v1.0/items(key=)"), None);
-        assert_eq!(route.capture("/v1.0/items(KEY='a')"), None);
-        assert_eq!(route.capture("/v1.0/items(key='a'"), None);
-        assert_eq!(route.capture("/v1.0/items"), None);
-    }
+    use super::Host;
 
     #[test]
     fn the_vault_host_suffix_is_the_cloud_vault_parent_when_the_listener_routes_it() {

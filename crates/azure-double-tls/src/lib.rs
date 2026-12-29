@@ -26,6 +26,10 @@
            key, where programs that read `SSL_CERT_DIR` or `NODE_EXTRA_CA_CERTS` find it."
 )]
 //! Nothing here adds the root to a trust store.
+//!
+//! The [certificates design](https://github.com/Azure/double/blob/main/docs/design/certificates.md) describes the root, the host certificates, and the
+//! certificate selection. The
+//! [CLI guide](https://github.com/Azure/double/blob/main/docs/cli.md#manage-the-installation-root) shows the commands that manage the root.
 
 mod der;
 mod host_certificate;

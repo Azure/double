@@ -1,7 +1,7 @@
 name = "graph-python"
 version = "1.0.0"
 pack = "pack.json"
-tools = "sha256:503e8f9502fd5d4c68c28e1eb02138c876501b84af1ccb779c8dad10e7acb007"
+tools = "localhost/acceptance-check-tools"
 hosts = ["localhost"]
 ready_seconds = 60
 required = [

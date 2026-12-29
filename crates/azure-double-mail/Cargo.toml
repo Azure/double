@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-mail"
 version = "0.1.0"
-description = "The fake email system that Azure Double's emulators send mail to"
+description = "The fake email system, with an inbox for each address."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

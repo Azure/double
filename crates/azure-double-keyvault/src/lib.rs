@@ -1,4 +1,9 @@
 //! The Azure Key Vault secrets data-plane provider.
+//!
+//! The [Key Vault secrets provider](https://github.com/Azure/double/blob/main/docs/services/key-vault/README.md) keeps versioned secret
+//! state and serves local authority discovery and bearer validation. It reads the runtime's shared
+//! directory to resolve callers and declares its listener configuration through the management
+//! contract.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -10,8 +15,8 @@ use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_directory::Directory;
 use azure_double_provider::resources::Resources;
 use azure_double_provider::{
-    Bytes, Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider, Record,
-    Reply, Response, Route, http::Method, http::StatusCode,
+    Access, Bytes, Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider,
+    Record, Reply, Response, Route, http::Method, http::StatusCode,
 };
 use azure_double_state::{Precondition, Store};
 use serde_json::{Value, json};
@@ -327,11 +332,12 @@ impl KeyVault {
         }
     }
 
-    fn input(&self, call: &Call<'_>) -> Result<Value, Response> {
+    /// The request's JSON body, or the answer that `operation` needs one.
+    fn input(&self, call: &Call<'_>, operation: &str) -> Result<Value, Response> {
         serde_json::from_slice(call.request.body()).map_err(|_error| {
             self.response(
                 StatusCode::BAD_REQUEST,
-                &json!({"error":{"code":"InvalidRequest","message":format!("The {} request body must be valid JSON.", call.route)}}),
+                &json!({"error":{"code":"InvalidRequest","message":format!("The {operation} request body must be valid JSON.")}}),
             )
         })
     }
@@ -480,7 +486,7 @@ impl Provider for KeyVault {
                     .get("authority")
                     .and_then(Value::as_str)
                     .is_some_and(|url| {
-                        authority::local_uri(url)
+                        authority::local_uri(url, call.origins.get(Host::Authority))
                             .is_some_and(|uri| uri.path() == "/" && uri.query().is_none())
                     })
                 && document
@@ -512,7 +518,7 @@ impl Provider for KeyVault {
                     .is_none_or(Value::is_boolean);
             if !valid {
                 return Err(ManagementError::invalid_input(
-                    "The vault configuration is invalid. Supply an imported tenant, an IPv4 loopback authority origin (localhost or 127.0.0.1) and operation grants.",
+                    "The vault configuration is invalid. Supply an imported tenant, an authority origin at localhost, 127.0.0.1 or the sign-in authority Azure Double serves, and operation grants.",
                 ));
             }
             if !vault_origin::accepts_vault_name(
@@ -560,6 +566,12 @@ impl Provider for KeyVault {
 
     fn routes(&self) -> Vec<Route> {
         routing::routes()
+    }
+
+    /// The vault routes declare access, so Resource Manager's checks run before them. The data
+    /// plane routes and the configured vault keep their own checks.
+    fn access(&self, call: &Call<'_>) -> Option<Access> {
+        vaults::VaultRoute::of(call).map(vaults::access)
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {

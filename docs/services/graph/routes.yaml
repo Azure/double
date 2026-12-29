@@ -1,0 +1,172 @@
+# The items in the tables of routes.md. That page is written by hand, except for each table
+# between `<!-- table:<name>:start -->` and `<!-- table:<name>:end -->`, which `cargo xtask pages`
+# writes from this file. Edit the items here and run the task.
+# An item's fields:
+#
+#   summary          One line for the page's table.
+#   in_full          The item in full, where the page shows it shortened.
+#   request          In `cases`, a request the Microsoft Graph listener serves.
+#   answer           What the listener returns.
+#   name             In `settings`, an environment variable the Microsoft Graph listener reads.
+#   meaning          What the setting does.
+#   name             In `clients`, a released client and the command or builder that sends the request.
+#   source           The client source line that builds the request.
+#   scenario         A behavior the acceptance suite checks.
+#   test             The acceptance test that checks it.
+#
+# The page shows each item and summary, and links here for the rest. See
+# docs/xtask.md#tables-from-yaml-files for the format.
+cases:
+  routes-and-queries:
+    heading: Request
+    items:
+      - request: '`GET /v1.0/users`, `GET /v1.0/groups`'
+        summary: A resource collection
+      - request: '`GET /v1.0/users/{id-or-principal-name}`'
+        summary: A user, including a URL-encoded guest principal name
+      - request: '`GET /v1.0/groups/{id}`'
+        summary: A group
+      - request: '`GET /v1.0/directoryObjects/{id}`'
+        summary: A user or group with its concrete `@odata.type`
+      - request: '`GET /v1.0/servicePrincipals`'
+        summary: A service principal collection
+        answer: A [service principal collection](https://learn.microsoft.com/en-us/graph/api/serviceprincipal-list?view=graph-rest-1.0)
+      - request: '`GET /v1.0/servicePrincipals/{id}`, `GET /v1.0/servicePrincipals(appId=''{appId}'')`'
+        summary: A service principal, by object ID or by `appId`
+        answer: A [service principal](https://learn.microsoft.com/en-us/graph/api/serviceprincipal-get?view=graph-rest-1.0) by object ID or by its `appId` alternate key
+      - request: '`GET /v1.0/me`'
+        summary: The delegated token's user
+      - request: '`GET /v1.0/me/memberOf`, `POST …/checkMemberGroups`, `POST …/getMemberGroups`'
+        summary: The delegated token's user's memberships and membership actions
+        in_full: '`GET /v1.0/me/memberOf`, `POST /v1.0/me/checkMemberGroups`, `POST /v1.0/me/getMemberGroups`'
+        answer: The same memberships and actions for the delegated token's user; [getMemberGroups](https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0#http-request), [checkMemberGroups](https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0#http-request) and [memberOf](https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0#http-request) document these forms
+      - request: '`GET /v1.0/users/{id}/memberOf`, `GET /v1.0/groups/{id}/memberOf`'
+        summary: Direct group memberships
+      - request: '`GET /v1.0/users/{id}/transitiveMemberOf`, `GET …/groups/{id}/transitiveMemberOf`'
+        summary: Direct and nested group memberships
+        in_full: '`GET /v1.0/users/{id}/transitiveMemberOf`, `GET /v1.0/groups/{id}/transitiveMemberOf`'
+      - request: '`POST /v1.0/{users,groups,directoryObjects}/{id}/checkMemberGroups`'
+        summary: The requested IDs that match transitive memberships
+      - request: '`POST /v1.0/{users,groups,directoryObjects}/{id}/getMemberGroups`'
+        summary: 'Transitive group IDs; `securityEnabledOnly: true` keeps users'' security groups'
+        answer: 'Transitive group IDs; `securityEnabledOnly: true` restricts user-target results to security groups'
+scenarios:
+  coverage-2:
+    heading: Scenario
+    items:
+      - scenario: Directory collections, individual reads and concrete types
+        summary: Lists and reads users, groups and directory objects.
+        test: '`test_read_directory_resources`'
+      - scenario: Group names, alias, mail and escaped literals
+        summary: Looks groups up by name, alias and mail.
+        test: '`test_lookup_groups`'
+      - scenario: Empty group lookup
+        summary: A group lookup that matches nothing.
+        test: '`test_lookup_absent_group`'
+      - scenario: Member and guest principal lookup, projection and count
+        summary: Looks up member and guest users.
+        test: '`test_lookup_member_and_guest_users`'
+      - scenario: Direct and nested user and group memberships
+        summary: Reads direct and nested memberships.
+        test: '`test_read_direct_and_transitive_memberships`'
+      - scenario: Transitive subset, including 20 candidates
+        summary: Checks up to 20 candidate groups.
+        test: '`test_check_transitive_group_subset`'
+      - scenario: No matching membership
+        summary: A membership check that matches nothing.
+        test: '`test_check_no_matching_memberships`'
+      - scenario: All groups and security-only user groups
+        summary: Gets all or only security group IDs.
+        test: '`test_get_transitive_group_ids`'
+      - scenario: '`/me` memberships for a member and a non-member, and the app-only refusal'
+        summary: Reads `/me` memberships, and refuses them to an application.
+        in_full: The signed-in user's `/me` memberships for a member and a non-member, and their application-only refusal
+        test: '`test_read_own_group_memberships`'
+      - scenario: User, group and membership continuation
+        summary: Follows continuation links.
+        test: '`test_follow_collection_continuations`'
+      - scenario: Delegated profile over HTTPS with both audiences and discovery/key fetches
+        summary: Reads the delegated profile over HTTPS.
+        test: '`test_read_own_profile_over_trusted_https`'
+      - scenario: v1.0 delegated profile with all 3 audiences, with and without `appid`
+        summary: Reads the profile with a v1.0 delegated token.
+        test: '`test_v1_delegated_profile`'
+      - scenario: v1.0 application-only user read with all 3 audiences, with and without `appid`
+        summary: Reads a user with a v1.0 application token.
+        test: '`test_v1_application_user_read`'
+      - scenario: v1.0 token with a v2.0 issuer rejected
+        summary: Refuses a v1.0 token with a v2.0 issuer.
+        test: '`test_v1_wrong_issuer_rejected`'
+      - scenario: 'Tokens: missing, malformed, tampered, wrong issuer or audience, expired, future'
+        summary: Refuses invalid tokens.
+        in_full: Missing, malformed, tampered, wrong-issuer, wrong-audience, expired and future tokens
+        test: '`test_reject_invalid_authentication`'
+      - scenario: Missing user, its documented error and deserialized error details
+        summary: Reads the error for a missing user.
+        test: '`test_read_missing_user_error`'
+      - scenario: '`memberOf` on a missing user and its documented error'
+        summary: Reads the error for `memberOf` on a missing user.
+        test: '`test_read_missing_membership_target`'
+      - scenario: Default user properties without `$select` in list, get and `/me`
+        summary: Returns default user properties without `$select`.
+        test: '`test_read_default_user_properties`'
+      - scenario: '`$select=aboutMe` refused with 501 on List users and returned on Get user'
+        summary: Refuses `aboutMe` on List users only.
+        test: '`test_reject_single_user_properties_on_user_list`'
+      - scenario: Application-only profile rejection
+        summary: Refuses `/me` to an application.
+        test: '`test_reject_app_only_own_profile`'
+      - scenario: Application-only profile rejection's exact status, code and message
+        summary: Matches the exact `/me` refusal.
+        test: '`test_app_only_own_profile_exact_error`'
+      - scenario: Injected 429 envelope and recovery
+        summary: Returns an injected 429, then recovers.
+        test: '`test_injected_throttling_envelope`'
+      - scenario: SDK retries and recovery
+        summary: Lets the SDK retry and recover.
+        test: '`test_retry_throttling_and_recover`'
+      - scenario: SDK retry exhaustion and subsequent recovery
+        summary: Lets the SDK exhaust its retries, then recovers.
+        test: '`test_exhaust_throttling_retries`'
+      - scenario: Shared tenant edits and membership removal
+        summary: Reflects shared tenant edits.
+        test: '`test_reflect_shared_tenant_edits`'
+      - scenario: Seeded `request-id` values match the body, differ per error and repeat per seed
+        summary: Derives `request-id` values from a seed.
+        in_full: 'Seeded `request-id` values: header matches body, consecutive errors differ, and two fresh products with the same seed return the same identifiers'
+        test: '`test_reproduce_request_ids_from_seed`'
+clients:
+  coverage:
+    heading: Client
+    items:
+      - name: Azure CLI 2.94.1 Key Vault, `az ad sp show` and role assignment commands
+        summary: Lists service principals filtered on `servicePrincipalNames`, percent-encoded.
+        in_full: Azure CLI 2.94.1 `az keyvault create`, `set-policy` and `delete-policy` signed in as a service principal, `az ad sp show`, and role assignments
+        request: '`GET /v1.0/servicePrincipals?$filter=servicePrincipalNames%2Fany%28c%3Ac%20eq%20%27<id>%27%29`, the whole filter percent-encoded'
+        source: '[keyvault/custom.py#L634](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/custom.py#L634), [keyvault/custom.py#L779](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/custom.py#L779), [role/util.py#L19](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/util.py#L19), [role/custom.py#L1628](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/custom.py#L1628), [role/custom.py#L1866](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/custom.py#L1866), [_graph_client.py#L184](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L184), [_graph_client.py#L361](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L361)'
+      - name: Azure CLI 2.94.1 `az ad sp show`
+        summary: Reads a service principal by object ID.
+        request: '`GET /v1.0/servicePrincipals/{id}`'
+        source: '[role/custom.py#L1397](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/custom.py#L1397), [_graph_client.py#L194](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L194)'
+      - name: Microsoft.Graph 5.99.0 `ServicePrincipals`
+        summary: Lists service principals with a filter and a projection.
+        request: '`GET /v1.0/servicePrincipals` with `$filter` and `$select`'
+        source: '[ServicePrincipalsRequestBuilder.cs#L69](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipals/ServicePrincipalsRequestBuilder.cs#L69)'
+      - name: Microsoft.Graph 5.99.0 `ServicePrincipals[id]`
+        summary: Reads a service principal by object ID.
+        request: '`GET /v1.0/servicePrincipals/{id}`'
+        source: '[ServicePrincipalItemRequestBuilder.cs#L195](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipals/Item/ServicePrincipalItemRequestBuilder.cs#L195)'
+      - name: Microsoft.Graph 5.99.0 `ServicePrincipalsWithAppId(appId)`
+        summary: Reads a service principal by its `appId` alternate key.
+        request: '`GET /v1.0/servicePrincipals(appId=''{appId}'')`'
+        source: '[ServicePrincipalsWithAppIdRequestBuilder.cs#L27](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipalsWithAppId/ServicePrincipalsWithAppIdRequestBuilder.cs#L27)'
+settings:
+  local-authentication:
+    heading: Setting
+    items:
+      - name: '`AZURE_DOUBLE_GRAPH_AUTHORITY`'
+        summary: An optional authority origin override
+        meaning: An optional authority origin override; otherwise Graph uses the runtime's authority listener origin
+      - name: '`AZURE_DOUBLE_GRAPH_SEED`'
+        summary: An optional seed for error `request-id` values
+        meaning: An optional seed for the `request-id` values in Graph's error responses, a whole number from 0 to 18446744073709551615. Send the same requests in the same order with the same seed to reproduce the error IDs. Otherwise Graph draws a seed from the host. Only a `start` that includes Graph validates this setting. An invalid value stops that startup. Other invocations ignore the value.

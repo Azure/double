@@ -26,6 +26,8 @@
 //!
 //! `--build-image` runs the check's own cargo commands, the run harness and the pack validator,
 //! in the pinned build image instead of with the host's cargo; see the `factory-build-image` crate.
+//! An enforcing `SELinux` host denies the harness's container the engine socket, and
+//! `--disable-selinux-labels` turns that container's labelling off.
 
 mod args;
 mod control;
@@ -52,10 +54,11 @@ use factory_build_image::Cargo;
 use session::Product;
 
 const USAGE: &str = "usage: acceptance --image IMAGE --suite FILE --report FILE|- \
-     [--timeout SECONDS] [--control] [--build-image]\n       \
-     acceptance --evaluation FILE --report FILE|- [--timeout SECONDS] [--build-image]\n       \
+     [--timeout SECONDS] [--control] [--build-image [--disable-selinux-labels]]\n       \
+     acceptance --evaluation FILE --report FILE|- [--timeout SECONDS] \
+     [--build-image [--disable-selinux-labels]]\n       \
      acceptance --replay FILE --image IMAGE --suite FILE --report FILE|- [--timeout SECONDS] \
-     [--build-image]";
+     [--build-image [--disable-selinux-labels]]";
 
 fn main() -> ExitCode {
     match check() {
@@ -92,7 +95,7 @@ fn check() -> Result<bool, String> {
             .report
             .as_ref()
             .map(|report| report.parent().unwrap_or(Path::new("")));
-        let (cargo, build) = build_image(kept)?;
+        let (cargo, build) = build_image(kept, args.disable_selinux_labels)?;
         (cargo, Some(build))
     } else {
         (Cargo::Host, None)
@@ -174,8 +177,12 @@ fn check() -> Result<bool, String> {
 
 /// Provisions the build image for the current directory, keeping its log in `kept`, and shows
 /// the pack validator's and run harness's commands on standard error and in the log.
-fn build_image(kept: Option<&Path>) -> Result<(Cargo, factory_build_image::Build), String> {
-    let (cargo, build) = factory_build_image::build_image(Path::new("."), kept)?;
+fn build_image(
+    kept: Option<&Path>,
+    disable_selinux_labels: bool,
+) -> Result<(Cargo, factory_build_image::Build), String> {
+    let (cargo, build) =
+        factory_build_image::build_image(Path::new("."), kept, disable_selinux_labels)?;
     for (role, command) in [
         ("pack validator", cargo.shown(false)),
         ("run harness", cargo.shown(true)),

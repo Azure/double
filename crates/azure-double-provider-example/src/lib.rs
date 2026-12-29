@@ -30,56 +30,34 @@
 //! with its own service's name, so a test can see which of the two receives the request. It also
 //! adds the `example` command group, and five management operations that list, show, set, import,
 //! and delete items in its own store.
+//!
+//! The crate's tests start the `azure-double-example` executable and check each route over HTTP.
 
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
 use azure_double_ambient::ServiceClock;
+use azure_double_provider::http::StatusCode;
 use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
-use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::{
-    APP_SERVICE_TOKEN_PATH, BODY_LIMIT, Bytes, Call, CommandGroup, Host, IMDS_TOKEN_PATH, Manage,
-    ManagementError, Operation, Provider, Reply, Response, Route, usage_error,
+    BODY_LIMIT, Bytes, Call, CommandGroup, Host, Manage, ManagementError, Operation, Provider,
+    Reply, Response, Route, usage_error,
 };
 use azure_double_state::Store;
+use routes::{AuthorityRoute, GraphRoute, IdentityRoute, ManagerRoute, PortalRoute, VaultRoute};
 use serde_json::{Map, Value, json};
 
 mod items;
 mod manage;
 mod own_client;
+mod routes;
 mod stored;
 mod token;
 
-const ECHO_WORD: &str = "echo-word";
-const ECHO_BODY: &str = "echo-body";
-const ECHO_LARGE_BODY: &str = "echo-large-body";
 /// The body limit of the route and the management operation that declare a larger one.
 const LARGE_BODY_LIMIT: usize = 2 * BODY_LIMIT;
-const ITEM_GET: &str = "item-get";
-const ITEM_PUT: &str = "item-put";
-const ORIGINS: &str = "origins";
-/// A Resource Manager route with the path of a resource group, registered as Resource Manager
-/// writes it (`resourceGroups`), which answers with the `resourceGroupName` it captured, so a test
-/// can see a client's other casing (`resourcegroups`) reach it and the captured name keep its case.
-const RESOURCE_GROUP: &str = "resource-group";
-/// The same path as a write, which answers as [`RESOURCE_GROUP`] does, so a test can see a write
-/// that a provider serves in the Activity Log.
-const RESOURCE_GROUP_PUT: &str = "resource-group-put";
-const IMDS_TOKEN: &str = "imds-token";
-const MANAGED_IDENTITY_IMDS_TOKEN: &str = "managed-identity-imds-token";
-const APP_SERVICE_TOKEN: &str = "app-service-token";
-const HOST_NAME: &str = "host-name";
-const AUTHORITY_HOST_NAME: &str = "authority-host-name";
-const GRAPH_HOST_NAME: &str = "graph-host-name";
-const AUTHORITY_DISCOVERY: &str = "authority-discovery";
-const GRAPH_DISCOVERY: &str = "graph-discovery";
-const DISCOVERY: &str = "/{tenant}/discovery/instance";
-/// A Resource Manager route that fetches the URL in its `url` query parameter with
-/// [`Origins::fetch`] and answers with what it got, as a provider fetches the sign-in authority's
-/// signing keys.
-const FETCH: &str = "fetch";
 
 const HELP: &str = "\
 Usage: azure-double example greet
@@ -138,135 +116,74 @@ impl Example {
 impl Provider for Example {
     fn routes(&self) -> Vec<Route> {
         [
-            (
-                ECHO_WORD,
-                Host::Portal,
-                Method::GET,
-                "/example/v1.0/echo/{word}",
-            ),
-            (ECHO_BODY, Host::Portal, Method::POST, "/example/v1.0/echo"),
-            (
-                ECHO_LARGE_BODY,
-                Host::Portal,
-                Method::POST,
-                "/example/v1.0/large-echo",
-            ),
-            (ITEM_GET, Host::Portal, Method::GET, "/example/items/{name}"),
-            (ITEM_PUT, Host::Portal, Method::PUT, "/example/items/{name}"),
-            (
-                ORIGINS,
-                Host::ResourceManager,
-                Method::GET,
-                "/example/v1.0/origins",
-            ),
-            (
-                RESOURCE_GROUP,
-                Host::ResourceManager,
-                Method::GET,
-                "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}",
-            ),
-            (
-                IMDS_TOKEN,
-                Host::ResourceManager,
-                Method::GET,
-                IMDS_TOKEN_PATH,
-            ),
-            (
-                MANAGED_IDENTITY_IMDS_TOKEN,
-                Host::ManagedIdentity,
-                Method::GET,
-                IMDS_TOKEN_PATH,
-            ),
-            (
-                APP_SERVICE_TOKEN,
-                Host::ManagedIdentity,
-                Method::GET,
-                APP_SERVICE_TOKEN_PATH,
-            ),
-            (HOST_NAME, Host::KeyVault, Method::GET, "/example/v1.0/host"),
-            (
-                AUTHORITY_HOST_NAME,
-                Host::Authority,
-                Method::GET,
-                "/example/v1.0/authority/host",
-            ),
-            (
-                GRAPH_HOST_NAME,
-                Host::Graph,
-                Method::GET,
-                "/example/v1.0/graph/host",
-            ),
-            (AUTHORITY_DISCOVERY, Host::Authority, Method::GET, DISCOVERY),
-            (GRAPH_DISCOVERY, Host::Graph, Method::GET, DISCOVERY),
-            (
-                FETCH,
-                Host::ResourceManager,
-                Method::GET,
-                "/example/v1.0/fetch",
-            ),
+            PortalRoute::routes(),
+            ManagerRoute::routes(),
+            IdentityRoute::routes(),
+            VaultRoute::routes(),
+            AuthorityRoute::routes(),
+            GraphRoute::routes(),
         ]
-        .into_iter()
-        .map(|(id, host, method, path)| Route {
-            id,
-            host,
-            method,
-            path,
-            operation: None,
-        })
-        .chain([token::route()])
-        .chain([resource_group_put()])
-        .chain(stored::routes())
-        .chain([own_client::route()])
-        .collect()
+        .concat()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        let body = match call.route {
-            ECHO_WORD => {
-                let word = call.param("word").expect("the route captures {word}");
-                Bytes::copy_from_slice(word.as_bytes())
-            }
-            ECHO_BODY | ECHO_LARGE_BODY => call.request.body().clone(),
-            RESOURCE_GROUP | RESOURCE_GROUP_PUT => {
-                let name = call
-                    .param("resourceGroupName")
-                    .expect("the route captures {resourceGroupName}");
-                Bytes::copy_from_slice(name.as_bytes())
-            }
-            IMDS_TOKEN => Bytes::from_static(b"example token"),
-            MANAGED_IDENTITY_IMDS_TOKEN => return imds_token(call, token::now(&self.clock)),
-            APP_SERVICE_TOKEN => return app_service_token(call, token::now(&self.clock)),
-            token::PROTECTED => return token::protected(call, &self.clock),
-            ITEM_GET => return items::get(call),
-            ITEM_PUT => return items::put(call),
-            HOST_NAME | AUTHORITY_HOST_NAME | GRAPH_HOST_NAME => call
-                .request
-                .headers()
-                .get(HOST)
-                .map(|host| Bytes::copy_from_slice(host.as_bytes()))
-                .unwrap_or_default(),
-            AUTHORITY_DISCOVERY => return discovery("authority", call),
-            GRAPH_DISCOVERY => return discovery("graph", call),
-            FETCH => return fetch(call),
-            own_client::READ => return own_client::read(call),
-            stored::CREATE => return stored::create(&self.items, call),
-            stored::READ => return stored::read(&self.items, call),
-            stored::WAIT => return stored::wait(&self.items, call),
-            // ORIGINS, the only other route.
-            _ => return origins(call),
-        };
-        let mut response = Response::new(body);
-        response.headers_mut().insert(
-            CONTENT_TYPE,
-            HeaderValue::from_static("text/plain; charset=utf-8"),
-        );
-        response
+        if let Some(route) = PortalRoute::of(call) {
+            return match route {
+                PortalRoute::EchoWord { word } => text(word.to_owned()),
+                PortalRoute::EchoBody | PortalRoute::EchoLargeBody => {
+                    text(call.request.body().clone())
+                }
+                PortalRoute::ItemGet { name } => items::get(name, call),
+                PortalRoute::ItemPut { name } => items::put(name, call),
+            };
+        }
+        if let Some(route) = ManagerRoute::of(call) {
+            return match route {
+                ManagerRoute::Origins => origins(call),
+                ManagerRoute::ResourceGroup {
+                    resourceGroupName, ..
+                }
+                | ManagerRoute::ResourceGroupPut {
+                    resourceGroupName, ..
+                } => text(resourceGroupName.to_owned()),
+                ManagerRoute::ImdsToken => text("example token"),
+                ManagerRoute::Fetch => fetch(call),
+                ManagerRoute::OwnClient => own_client::read(call),
+                ManagerRoute::StoredCreate { name } => stored::create(&self.items, name, call),
+                ManagerRoute::StoredRead { name } => stored::read(&self.items, name),
+                ManagerRoute::StoredWait { name } => stored::wait(&self.items, name),
+            };
+        }
+        if let Some(route) = IdentityRoute::of(call) {
+            let now = token::now(&self.clock);
+            return match route {
+                IdentityRoute::ImdsToken => imds_token(call, now),
+                IdentityRoute::AppServiceToken => app_service_token(call, now),
+            };
+        }
+        if let Some(route) = VaultRoute::of(call) {
+            return match route {
+                VaultRoute::HostName => host_name(call),
+            };
+        }
+        if let Some(route) = AuthorityRoute::of(call) {
+            return match route {
+                AuthorityRoute::HostName => host_name(call),
+                AuthorityRoute::Discovery { tenant } => discovery("authority", tenant, call),
+            };
+        }
+        match GraphRoute::of(call).expect("one of the example's routes") {
+            GraphRoute::HostName => host_name(call),
+            GraphRoute::Discovery { tenant } => discovery("graph", tenant, call),
+            GraphRoute::Protected => token::protected(call, &self.clock),
+        }
     }
 
     fn body_limit(&self, id: &str) -> usize {
-        match id {
-            ECHO_LARGE_BODY | manage::IMPORT => LARGE_BODY_LIMIT,
-            _ => BODY_LIMIT,
+        if id == PortalRoute::EchoLargeBody.id() || id == manage::IMPORT {
+            LARGE_BODY_LIMIT
+        } else {
+            BODY_LIMIT
         }
     }
 
@@ -292,15 +209,20 @@ impl Provider for Example {
     }
 }
 
-/// The write that shares [`RESOURCE_GROUP`]'s path.
-fn resource_group_put() -> Route {
-    Route {
-        id: RESOURCE_GROUP_PUT,
-        host: Host::ResourceManager,
-        method: Method::PUT,
-        path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}",
-        operation: None,
-    }
+/// Answers `200` with `body` as plain text.
+fn text(body: impl Into<Bytes>) -> Response {
+    let mut response = Response::new(body.into());
+    response.headers_mut().insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    response
+}
+
+/// Answers with the request's `Host` header, the host name that the client used.
+fn host_name(call: &Call<'_>) -> Response {
+    let host = call.request.headers().get(HOST);
+    text(host.map_or_else(Bytes::new, |host| Bytes::copy_from_slice(host.as_bytes())))
 }
 
 /// Answers with the origin of each running host, keyed by the host's name.
@@ -404,7 +326,7 @@ fn percent_decode(text: &str) -> String {
 
 /// Answers an instance discovery request with the name of the service that received it, and the
 /// host, tenant, and query string it received.
-fn discovery(service: &str, call: &Call<'_>) -> Response {
+fn discovery(service: &str, tenant: &str, call: &Call<'_>) -> Response {
     let host = call
         .request
         .headers()
@@ -415,14 +337,17 @@ fn discovery(service: &str, call: &Call<'_>) -> Response {
         &json!({
             "service": service,
             "host": host,
-            "tenant": call.param("tenant"),
+            "tenant": tenant,
             "query": call.request.uri().query(),
         }),
     )
 }
 
-/// Fetches the URL in the `url` query parameter and answers with the status, `Content-Type`, and
-/// body it got, or with `502` and the error's message when it got no response.
+/// Fetches the URL in the `url` query parameter with [`Origins::fetch`], as a provider fetches the
+/// sign-in authority's signing keys. Answers with the status, `Content-Type`, and body it got, or
+/// with `502` and the error's message when it got no response.
+///
+/// [`Origins::fetch`]: azure_double_provider::Origins::fetch
 fn fetch(call: &Call<'_>) -> Response {
     let (status, content_type, body) = match call.origins.fetch(&query_param(call, "url")) {
         Ok(fetched) => {

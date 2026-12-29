@@ -1,5 +1,6 @@
 //! Each action's commit must be one the pull request adds, one another layer of its stack adds,
-//! or one that a later action replaced with such a commit.
+//! one the other pull request of the run adds, or one that a later action replaced with such a
+//! commit.
 
 use crate::support::{Case, fails_with, problems};
 use serde_json::{Value, json};
@@ -145,6 +146,219 @@ fn a_stack_needs_a_trunk_and_a_head_that_contains_the_head() {
     assert_eq!(code, Some(1), "{report:#}");
     let error = report["error"].as_str().unwrap();
     assert!(error.contains("already contains head"), "{error}");
+}
+
+/// A run delivered in two pull requests that aren't one stack: an action whose commit is only in
+/// the other pull request passes with `--other-head`, alone or beside a stack, and the report says
+/// so. Without the option it fails.
+#[test]
+fn an_action_commit_in_the_other_pull_request_passes_with_its_head() {
+    let case = Case::new("other-pull-request");
+    let side = case.elsewhere();
+    let mut record = case.record();
+    record["actions"][1]["commit"] = json!(side);
+    case.save(11, &record);
+    let body = case.body().replace(&case.docs, &side);
+    fails_with(
+        &case.check(&body, "base", "HEAD"),
+        "commit",
+        "action 2",
+        &[&side, "head `HEAD` doesn't contain it"],
+    );
+    for options in [
+        &["--other-head", "side"][..],
+        &[
+            "--stack-head",
+            "HEAD",
+            "--trunk",
+            "base",
+            "--other-head",
+            "side",
+        ][..],
+    ] {
+        let (code, report) = case.check_with(&body, "base", "HEAD", options);
+        assert_eq!(code, Some(0), "{report:#}");
+        assert_eq!(report["other_head"], json!(side), "{report:#}");
+        let [other] = report["other_pull_request"].as_array().unwrap().as_slice() else {
+            panic!("expected one action in the other pull request: {report:#}");
+        };
+        assert_eq!(other["subject"], "action 2", "{report:#}");
+        let message = other["message"].as_str().unwrap();
+        assert!(message.contains("the other pull request"), "{message}");
+    }
+}
+
+/// A commit neither this pull request nor the other one adds still fails, and a head that this
+/// pull request already contains isn't another pull request.
+#[test]
+fn an_action_commit_outside_both_pull_requests_fails() {
+    let case = Case::new("outside-other");
+    let side = case.elsewhere();
+    let mut record = case.record();
+    record["actions"][1]["commit"] = json!(case.base);
+    case.save(11, &record);
+    let body = case.body().replace(&case.docs, &case.base);
+    fails_with(
+        &case.check_with(&body, "base", "HEAD", &["--other-head", &side]),
+        "commit",
+        "action 2",
+        &[&case.base, "isn't in the other pull request either"],
+    );
+    for (head, options) in [
+        ("HEAD", &["--other-head", case.fix.as_str()][..]),
+        (
+            case.fix.as_str(),
+            &[
+                "--stack-head",
+                "HEAD",
+                "--trunk",
+                "base",
+                "--other-head",
+                "HEAD",
+            ][..],
+        ),
+    ] {
+        let (code, report) = case.check_with(&case.body(), "base", head, options);
+        assert_eq!(code, Some(1), "{report:#}");
+        let error = report["error"].as_str().unwrap();
+        assert!(error.contains("isn't another pull request"), "{error}");
+    }
+}
+
+/// How the other pull request lands on the trunk.
+#[derive(Clone, Copy, Debug)]
+enum Landing {
+    /// Its commits themselves, as a fast-forward or a merge commit lands them.
+    Commits,
+    /// A copy of each commit, as a rebase merge lands them.
+    Rebased,
+    /// One commit with all of its changes.
+    Squashed,
+}
+
+/// A run split across two pull requests, after the other one landed: `side` adds two commits on
+/// `base`, the last of which is action 2's, and lands on `trunk` as `landing` says, after an
+/// unrelated commit. This pull request, `pr`, is the case's two commits rebased onto `trunk`.
+/// Returns the case, with its commits and record updated, the description, and action 2's commit.
+fn landed(name: &str, landing: Landing) -> (Case, String, String) {
+    let mut case = Case::new(name);
+    case.git(&["switch", "--quiet", "--create", "side", "base"]);
+    case.commit("notes.md", "Elsewhere.\n", "Add a note elsewhere");
+    let side = case.commit("notes.md", "Elsewhere, twice.\n", "Extend the note");
+    case.git(&["switch", "--quiet", "--create", "trunk", "base"]);
+    case.commit("LICENSE", "MIT\n", "Add a license");
+    match landing {
+        Landing::Commits => case.git(&["merge", "--quiet", "--no-edit", "side"]),
+        Landing::Rebased => case.git(&["cherry-pick", "base..side"]),
+        Landing::Squashed => {
+            case.git(&["merge", "--quiet", "--squash", "side"]);
+            case.git(&["commit", "--quiet", "--message", "Add a note elsewhere"])
+        }
+    };
+    case.git(&["switch", "--quiet", "--create", "pr", "trunk"]);
+    case.git(&["cherry-pick", &case.fix, &case.docs]);
+    case.fix = case.git(&["rev-parse", "HEAD~1"]);
+    case.docs = case.git(&["rev-parse", "HEAD"]);
+    let mut record = case.record();
+    record["actions"][1]["commit"] = json!(side);
+    case.save(11, &record);
+    let body = case.body().replace(&case.docs, &side);
+    (case, body, side)
+}
+
+/// After the other pull request lands, this one, on the new trunk, still passes with
+/// `--other-base`, the base the other one landed on, whether the trunk has its commits, copies of
+/// them, or one squashed commit, and when that base is ahead of the other head because it merged
+/// while behind. The report says how it landed.
+#[test]
+fn an_action_commit_the_other_pull_request_landed_passes_with_its_base() {
+    for (name, landing, how) in [
+        ("landed-commits", Landing::Commits, "as this commit"),
+        ("landed-rebased", Landing::Rebased, "with the same changes"),
+        ("landed-squashed", Landing::Squashed, "in one commit"),
+    ] {
+        let (case, body, side) = landed(name, landing);
+        let (code, report) = case.check_with(
+            &body,
+            "trunk",
+            "pr",
+            &["--other-head", "side", "--other-base", "base"],
+        );
+        assert_eq!(code, Some(0), "{landing:?}: {report:#}");
+        assert_eq!(report["other_base"], json!(case.base), "{report:#}");
+        assert_eq!(report["other_fork_point"], json!(case.base), "{report:#}");
+        let [other] = report["other_pull_request"].as_array().unwrap().as_slice() else {
+            panic!("{landing:?}: expected one action in the other pull request: {report:#}");
+        };
+        let message = other["message"].as_str().unwrap();
+        assert!(
+            message.contains(&side) && message.contains(how),
+            "{message}"
+        );
+    }
+    let (case, body, _) = landed("landed-behind", Landing::Rebased);
+    let (code, report) = case.check_with(
+        &body,
+        "trunk",
+        "pr",
+        &["--other-head", "side", "--other-base", "trunk~2"],
+    );
+    assert_eq!(code, Some(0), "merged while behind: {report:#}");
+    let behind = case.git(&["rev-parse", "trunk~2"]);
+    assert_eq!(report["other_base"], json!(behind), "{report:#}");
+    assert_eq!(report["other_fork_point"], json!(case.base), "{report:#}");
+    let (case, body, _) = landed("landed-without-base", Landing::Commits);
+    let (code, report) = case.check_with(&body, "trunk", "pr", &["--other-head", "side"]);
+    assert_eq!(code, Some(1), "{report:#}");
+    let error = report["error"].as_str().unwrap();
+    assert!(error.contains("isn't another pull request"), "{error}");
+}
+
+/// `--other-base` accepts only the other pull request's commits, and only once the trunk has them:
+/// not an unrelated trunk commit, not a commit of the other pull request that hasn't landed, and
+/// not a base that shares no history with the other head. Before it lands, `trunk~2` is the trunk.
+#[test]
+fn an_action_commit_the_other_pull_request_didnt_land_fails() {
+    let (case, body, side) = landed("not-landed", Landing::Rebased);
+    let landed = ["--other-head", "side", "--other-base", "base"];
+    fails_with(
+        &case.check_with(&body, "trunk~2", "pr", &landed),
+        "commit",
+        "action 2",
+        &[&side, "doesn't have it"],
+    );
+    let unrelated = case.git(&["rev-parse", "trunk~2"]);
+    let mut record = case.record();
+    record["actions"][1]["commit"] = json!(unrelated);
+    case.save(12, &record);
+    fails_with(
+        &case.check_with(
+            &case.body().replace(&case.docs, &unrelated),
+            "trunk",
+            "pr",
+            &landed,
+        ),
+        "commit",
+        "action 2",
+        &[
+            &unrelated,
+            "isn't in the other pull request either, between its base `base`",
+        ],
+    );
+    case.git(&["switch", "--quiet", "--orphan", "lone"]);
+    case.commit("lone.md", "Alone.\n", "Start elsewhere");
+    let (code, report) = case.check_with(
+        &body,
+        "trunk",
+        "pr",
+        &["--other-head", "side", "--other-base", "lone"],
+    );
+    assert_eq!(code, Some(1), "{report:#}");
+    let error = report["error"].as_str().unwrap();
+    assert!(
+        error.contains("shares no history with other base"),
+        "{error}"
+    );
 }
 
 /// The case's record with a first action whose commit the later two actions replace in turn, and

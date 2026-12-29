@@ -54,6 +54,20 @@ pub fn merge_base(base: &str, head: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out).trim().to_owned())
 }
 
+/// Returns `commit` when it's in the history of `head`, so a named base can stand for where
+/// `head` started.
+pub fn ancestor(commit: &str, head: &str) -> Result<String, String> {
+    let out = Command::new("git")
+        .args(["merge-base", "--is-ancestor", commit, head])
+        .output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    if out.status.success() {
+        Ok(commit.to_owned())
+    } else {
+        Err(format!("`{commit}` isn't in the history of `{head}`"))
+    }
+}
+
 /// Every path that differs between two commits. A renamed file is a deleted path and an added
 /// path, so each name is classified on its own.
 pub fn changes(from: &str, to: &str) -> Result<Vec<Change>, String> {

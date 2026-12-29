@@ -1,12 +1,13 @@
 //! Tests for `cargo xtask dev-container-pins`, which compares the rustup and
-//! cargo-deny pins in the dev container's and the sample's Containerfiles with
-//! `xtask/ci/prepare.sh`, which CI installs them from.
+//! cargo-deny pins in the dev container's, the acceptance tools image's, and the
+//! sample's Containerfiles with `xtask/ci/prepare.sh`, which CI installs them from.
 
 use std::fs;
 use std::path::Path;
 use std::process::{self, Command, Output};
 
 const DEV_CONTAINER: &str = ".devcontainer/Containerfile";
+const ACCEPTANCE: &str = "factory/checks/acceptance/Containerfile";
 const SAMPLE: &str = "samples/contoso-dotnet/.devcontainer/Containerfile";
 
 fn dev_container_pins(containerfile: Option<&Path>) -> Output {
@@ -91,12 +92,38 @@ fn dev_container_pins_match_workspace() {
     let output = dev_container_pins(None);
 
     assert!(output.status.success(), "{}", stderr(&output));
-    for containerfile in [DEV_CONTAINER, SAMPLE] {
+    for containerfile in [DEV_CONTAINER, ACCEPTANCE, SAMPLE] {
         assert!(
             stdout(&output).contains(containerfile),
             "the check doesn't name {containerfile}:\n{}",
             stdout(&output)
         );
+    }
+}
+
+#[test]
+fn dev_container_pins_match_acceptance_copy() {
+    let output = pins_on_copy(ACCEPTANCE, "acceptance", None);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn dev_container_pins_reject_acceptance_and_dev_container_aarch64_rustup_hash() {
+    for (containerfile, name) in [
+        (ACCEPTANCE, "acceptance-aarch64-rustup-hash"),
+        (DEV_CONTAINER, "aarch64-rustup-hash"),
+    ] {
+        let output = pins_on_copy(
+            containerfile,
+            name,
+            Some((
+                "ARG RUSTUP_AARCH64_SHA256=",
+                "ARG RUSTUP_AARCH64_SHA256=0000000000000000000000000000000000000000000000000000000000000000",
+            )),
+        );
+
+        assert_rejected_naming(&output, "RUSTUP_AARCH64_SHA256");
     }
 }
 

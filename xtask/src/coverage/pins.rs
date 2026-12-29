@@ -17,6 +17,11 @@ pub(crate) struct Pin {
     pub(crate) files: Vec<String>,
     /// The operations whose final version capture a route may leave out, from `optional_version`.
     pub(crate) optional_version: Vec<String>,
+    /// The path a request sends before an operation's specification path, for each group of
+    /// operations, from `endpoint_paths`: the group is the text of the operation ID before its first
+    /// `_`, and the path is the part of the specification's host template that a request sends in
+    /// its path, such as `/{account}/{queue}`.
+    pub(crate) endpoint_paths: Vec<(String, String)>,
     /// The path patterns of the service's own code: its registry `paths` and its provider crate.
     pub(crate) owns: Vec<String>,
 }
@@ -65,6 +70,7 @@ pub(crate) fn read(registry: &str) -> Result<Vec<Pin>, String> {
             name: field("name")?,
             api_version: field("api_version")?,
             optional_version: list(spec, "optional_version", &short)?,
+            endpoint_paths: endpoint_paths(spec, &short)?,
             commit,
             files,
             owns,
@@ -85,6 +91,36 @@ fn list(spec: &Yaml, key: &str, short: &str) -> Result<Vec<String>, String> {
             item.as_str().map(str::to_owned).ok_or_else(|| {
                 format!("The spec pin of {short} has an item in `{key}` that isn't a string.")
             })
+        })
+        .collect()
+}
+
+/// The group and path of each item in the `endpoint_paths` mapping of the `spec` entry of `short`,
+/// or none when it has no such mapping.
+fn endpoint_paths(spec: &Yaml, short: &str) -> Result<Vec<(String, String)>, String> {
+    let value = &spec["endpoint_paths"];
+    if value.is_badvalue() {
+        return Ok(Vec::new());
+    }
+    let Some(mapping) = value.as_hash() else {
+        return Err(format!(
+            "The spec pin of {short} has an `endpoint_paths` that isn't a mapping. Map each operation group to its path."
+        ));
+    };
+    mapping
+        .iter()
+        .map(|(group, path)| {
+            let (Some(group), Some(path)) = (group.as_str(), path.as_str()) else {
+                return Err(format!(
+                    "The spec pin of {short} has an item in `endpoint_paths` that isn't an operation group and a path."
+                ));
+            };
+            if !path.starts_with('/') || path.ends_with('/') || path.contains('?') {
+                return Err(format!(
+                    "The spec pin of {short} gives {group} the endpoint path `{path}`. Write a path that starts with `/` and has no trailing `/` or query."
+                ));
+            }
+            Ok((group.to_owned(), path.to_owned()))
         })
         .collect()
 }
@@ -118,6 +154,8 @@ services:
       files:
         - specification/vault/stable/7.5/secrets.json
       optional_version: [GetSecret]
+      endpoint_paths:
+        Secrets: /{vault}
 "#;
 
     #[test]
@@ -139,6 +177,10 @@ services:
         let pin = &read(REGISTRY).unwrap()[0];
 
         assert_eq!(pin.optional_version, ["GetSecret"]);
+        assert_eq!(
+            pin.endpoint_paths,
+            [("Secrets".to_owned(), "/{vault}".to_owned())]
+        );
         assert!(pin.contains("crates/vault-provider/src/routing.rs"));
         assert!(pin.contains("crates/server/src/vault.rs"));
         assert!(!pin.contains("crates/vault-provider-other/src/lib.rs"));
@@ -167,6 +209,31 @@ services:
         assert_eq!(
             read(&short).unwrap_err(),
             "The spec pin of vault gives the commit `abcdef0`, which isn't a full commit hash."
+        );
+    }
+
+    #[test]
+    fn an_endpoint_path_must_start_with_a_slash_and_end_before_a_query() {
+        for path in ["{vault}", "/{vault}/", "/{vault}?comp=list"] {
+            let invalid = REGISTRY.replace("Secrets: /{vault}", &format!("Secrets: \"{path}\""));
+
+            assert_eq!(
+                read(&invalid).unwrap_err(),
+                format!(
+                    "The spec pin of vault gives Secrets the endpoint path `{path}`. Write a path that starts with `/` and has no trailing `/` or query."
+                )
+            );
+        }
+        let listed = REGISTRY.replace("Secrets: /{vault}", "Secrets: [\"/{vault}\"]");
+        let sequence = REGISTRY.replace("        Secrets: /{vault}", "        - \"/{vault}\"");
+
+        assert_eq!(
+            read(&listed).unwrap_err(),
+            "The spec pin of vault has an item in `endpoint_paths` that isn't an operation group and a path."
+        );
+        assert_eq!(
+            read(&sequence).unwrap_err(),
+            "The spec pin of vault has an `endpoint_paths` that isn't a mapping. Map each operation group to its path."
         );
     }
 }

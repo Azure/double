@@ -395,6 +395,196 @@ pub(crate) fn a_build_cannot_change_the_shared_list() {
     }
 }
 
+/// The repository's architecture page, with `row` last in its crate table and `after` at its end.
+pub(crate) fn architecture(row: &str, after: &str) -> String {
+    let page = fs::read_to_string(repo().join("docs/architecture.md")).unwrap();
+    let listed = page.replace(TABLE_END, &format!("{row}{TABLE_END}"));
+    assert_eq!(listed.matches(TABLE_END).count(), 1);
+    format!("{listed}\n{after}\n")
+}
+
+const TABLE_END: &str = "<!-- crates:end -->";
+
+/// A build may change the crate table of the architecture page, so a crate it adds or describes
+/// again can have its row. The page's other text isn't its own, and neither is the page when the
+/// build takes the table's markers away.
+pub(crate) fn a_build_changes_only_the_crate_table_of_the_architecture_page() {
+    const PAGE: &str = "docs/architecture.md";
+    let tree = Tree::new("owned-crate-table");
+    history(&tree, &within());
+    write(&tree, PAGE, &architecture("", "After."));
+    let base = commit(&tree.work(), "Add the crate table");
+
+    let row = "| `new` | [crates/new](../crates/new) | New. |\n";
+    write(&tree, PAGE, &architecture(row, "After."));
+    let listed = commit(&tree.work(), "List a crate");
+    check_under(&tree, &base, &listed, "graph", UNBUILT, &[]).passes("build-the-fake");
+
+    for (page, change) in [
+        (architecture(row, "Something else."), "Change the text"),
+        (
+            architecture(row, "After.").replace(TABLE_END, ""),
+            "Remove a marker",
+        ),
+    ] {
+        write(&tree, PAGE, &page);
+        let changed = commit(&tree.work(), change);
+        refuses(
+            &check_under(&tree, &base, &changed, "graph", UNBUILT, &[]),
+            PAGE,
+        );
+    }
+
+    // The page's file mode isn't part of the crate table, so a commit that changes it is
+    // refused, whether it also adds a row or changes nothing else.
+    let work = tree.work();
+    for (page, change) in [
+        (
+            architecture(row, "After."),
+            "List a crate and change the mode",
+        ),
+        (architecture("", "After."), "Change only the mode"),
+    ] {
+        write(&tree, PAGE, &page);
+        git(&work, &["add", "--all"]);
+        git(&work, &["update-index", "--chmod=+x", PAGE]);
+        git(
+            &work,
+            &["commit", "--quiet", "--no-verify", "--message", change],
+        );
+        let changed = git(&work, &["rev-parse", "HEAD"]);
+        refuses(
+            &check_under(&tree, &base, &changed, "graph", UNBUILT, &[]),
+            PAGE,
+        );
+    }
+
+    // The page is executable at the last commit above. A commit that keeps that mode and only
+    // lists a crate is refused too: the build may edit a plain file, not any file whose mode
+    // stays the same.
+    let executable = git(&work, &["rev-parse", "HEAD"]);
+    write(&tree, PAGE, &architecture(row, "After."));
+    git(&work, &["add", "--all"]);
+    git(&work, &["update-index", "--chmod=+x", PAGE]);
+    let message = "List a crate in an executable page";
+    git(
+        &work,
+        &["commit", "--quiet", "--no-verify", "--message", message],
+    );
+    let listed = git(&work, &["rev-parse", "HEAD"]);
+    refuses(
+        &check_under(&tree, &executable, &listed, "graph", UNBUILT, &[]),
+        PAGE,
+    );
+
+    // A directory in the page's place has no crate table, so the page and the file in the
+    // directory are both refused.
+    fs::remove_file(work.join(PAGE)).unwrap();
+    write(&tree, &format!("{PAGE}/inner.md"), "Text.\n");
+    let replaced = commit(&work, "Replace the page with a directory");
+    let result = check_under(&tree, &base, &replaced, "graph", UNBUILT, &[]);
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    let refused = |path: &str| format!("build-the-fake: path-not-owned: {path}");
+    let expected = [refused(PAGE), refused(&format!("{PAGE}/inner.md"))].join("\n");
+    assert_eq!(result.stderr.trim(), expected);
+}
+
+/// A repair keeps the suite that check-and-repair committed and its entries in the lists of
+/// suites. The build owns no other part of those lists, so another service's entry isn't its own.
+pub(crate) fn a_build_changes_only_its_own_suites_in_the_lists_of_suites() {
+    const TASK: &str = "xtask/src/acceptance_suite.rs";
+    const WORKFLOW: &str = ".github/workflows/ci-acceptance.yml";
+    let read = |path: &str| fs::read_to_string(repo().join(path)).unwrap();
+    let insert = |text: &str, before: &str, entry: &str| {
+        assert_eq!(text.matches(before).count(), 1);
+        text.replace(before, &format!("{entry}{before}"))
+    };
+    let task = |text: &str, suite: &str| {
+        let entry = format!(
+            "    Suite {{\n        name: \"{suite}\",\n        product: \"{suite}/Product.Containerfile\",\n        \
+             clients: &[],\n        input: None,\n        azure: None,\n    }},\n"
+        );
+        insert(text, "    Suite {\n        name: \"graph\",\n", &entry)
+    };
+    let matrix = |text: &str, suite: &str| {
+        let entry = format!("          - {{ suite: {suite} }}\n");
+        insert(text, "          - { suite: graph }\n", &entry)
+    };
+    let tree = Tree::new("owned-suites");
+    history(&tree, &within());
+    let (tasks, workflow) = (read(TASK), read(WORKFLOW));
+    write(&tree, TASK, &tasks);
+    write(&tree, WORKFLOW, &workflow);
+    let base = commit(&tree.work(), "Add the lists of suites");
+
+    write(&tree, "tests/acceptance/graph/new/suite.toml", "name = 1\n");
+    write(&tree, TASK, &task(&tasks, "graph/new"));
+    write(&tree, WORKFLOW, &matrix(&workflow, "graph/new"));
+    commit(&tree.work(), "Add the suite");
+    write(&tree, "crates/azure-double/src/graph.rs", "repaired\n");
+    let repaired = commit(&tree.work(), "Repair the build");
+    check_under(&tree, &base, &repaired, "graph", UNBUILT, &[]).passes("build-the-fake");
+
+    let (task_added, row_added) = (task(&tasks, "graph/new"), matrix(&workflow, "graph/new"));
+    let within_task = |old: &str, new: &str| {
+        let at = task_added.find("name: \"graph/new\"").unwrap();
+        let (before, entry) = task_added.split_at(at);
+        assert!(entry.contains(old));
+        format!("{before}{}", entry.replacen(old, new, 1))
+    };
+    let own_row = "{ suite: graph/new }";
+    for (path, own, others) in [
+        (
+            TASK,
+            &task_added,
+            vec![
+                task(&tasks, "key-vault/new"),
+                task(&tasks, "graph/../key-vault"),
+                format!("{task_added}// More.\n"),
+                within_task(
+                    "        azure: None,\n",
+                    "        azure: None,\n    }, Suite {\n        name: \"key-vault/new\",\n",
+                ),
+                within_task(
+                    "        azure: None,\n",
+                    "        azure: None }, Suite { name: \"key-vault/new\",\n",
+                ),
+                within_task(
+                    "        azure: None,\n",
+                    "        azure: None }]; fn more() {} const MORE: &[Suite] = &[Suite {\n",
+                ),
+                within_task("        input: None,\n", "        input: None, // }\n"),
+                tasks.replace(
+                    "const SUITES: ",
+                    "    Suite {\n        name: \"graph/new\",\n    },\nconst SUITES: ",
+                ),
+            ],
+        ),
+        (
+            WORKFLOW,
+            &row_added,
+            vec![
+                matrix(&workflow, "key-vault/new"),
+                matrix(&workflow, "graph/../key-vault"),
+                format!("{row_added}# More.\n"),
+                row_added.replace(own_row, "{ suite: graph/new, os: other }"),
+                row_added.replace(own_row, "{ suite: graph/new } # More."),
+                format!("{workflow}          - {own_row}\n"),
+            ],
+        ),
+    ] {
+        for text in others {
+            write(&tree, path, &text);
+            let changed = commit(&tree.work(), "Change more of a list");
+            refuses(
+                &check_under(&tree, &base, &changed, "graph", UNBUILT, &[]),
+                path,
+            );
+        }
+        write(&tree, path, own);
+    }
+}
+
 /// A build changes only Graph's own files and the shared files.
 fn within() -> Vec<&'static str> {
     CHANGED
@@ -598,6 +788,194 @@ pub(crate) fn repeated_trailers_pass() {
     let (build, parsed) = trailer_build(&tree, &message);
     assert_eq!(parsed.lines().collect::<Vec<_>>(), [COPILOT, SECOND]);
     validate(&tree, &build, UNBUILT, "graph").passes("build-the-fake");
+}
+
+/// A fictional Shared Key as long as a storage account's, so rustfmt moves it to its own line.
+const LONG_KEY: &str =
+    "ZmljdGlvbmFsLXNoYXJlZC1rZXktZm9yLWF6dXJlLWRvdWJsZS1mYWN0b3J5LXRlc3RzLW5vdC1yZWFsLWtleXMh";
+
+/// A fictional 128-bit key.
+const SHORT_KEY: &str = "ZmljdGlvbmFsLWtleS1mb3ItdGVzdHM=";
+
+/// Graph source the build adds that reads a Queue key from the process environment and holds
+/// keys as constants, the way a build that needs startup credentials does, beside the same lines
+/// in its tests, a header name, and a version Cargo sets. The constants are written the ways
+/// rustfmt wraps them.
+fn startup_source() -> String {
+    format!(
+        "\
+#[cfg(test)]
+mod tests;
+
+pub(crate) fn account() -> Option<String> {{
+    std::env::var(\"AZURE_DOUBLE_QUEUE_KEY\").ok()
+}}
+// std::env::var(\"AZURE_DOUBLE_QUEUE_KEY\") isn't read here.
+pub(crate) const ACCOUNT_KEY: &str =
+    \"{LONG_KEY}\";
+pub(crate) static SHARED_KEY: &str = \"x-ms-queue-shared-key\";
+static SIGNING_SECRET: &[u8] = b\"{SHORT_KEY}\";
+const STORAGE: &str = \"AccountName=fictional;AccountKey={SHORT_KEY};\";
+pub(crate) const VERSION: &str = env!(\"CARGO_PKG_VERSION\");
+
+#[cfg(test)]
+mod more {{
+    const TEST_KEY: &str = \"{SHORT_KEY}\";
+    fn key() -> Option<String> {{
+        std::env::var(\"AZURE_DOUBLE_QUEUE_KEY\").ok()
+    }}
+}}
+
+pub(crate) fn port() -> Option<String> {{
+    std::env::var(\"AZURE_DOUBLE_QUEUE_PORT\").ok()
+}}
+use std::env::var;
+pub(crate) const RAW_KEY: &[u8; 88] =
+    b\"{LONG_KEY}\";
+const CONNECTION: &str = concat!(
+    \"AccountName=fictional;\",
+    \"AccountKey={SHORT_KEY};\",
+);
+"
+    )
+}
+
+/// Azurite's well-known account key, which its publisher documents.
+const AZURITE_KEY: &str =
+    "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
+
+/// The Azure Cosmos DB emulator's well-known key, which its publisher documents.
+const COSMOS_KEY: &str =
+    "C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw==";
+
+/// The page that documents Azurite's well-known key.
+const AZURITE_PAGE: &str = "learn.microsoft.com/azure/storage/common/storage-connect-azurite";
+
+/// Graph source the build adds that holds published emulator keys as constants: Azurite's,
+/// cited with and without a locale, and past an attribute rustfmt wraps, beside the same key
+/// uncited, a fictional key that cites Azurite's page, and the Cosmos DB emulator's key citing
+/// a page whose path only starts with its page's.
+fn published_source() -> String {
+    format!(
+        "\
+// Azurite's well-known account key, from
+// https://learn.microsoft.com/de-de/azure/storage/common/storage-connect-azurite.
+pub(crate) const ACCOUNT_KEY: &str =
+    \"{AZURITE_KEY}\";
+/// Azurite's well-known connection string, from
+/// <https://{AZURITE_PAGE}>
+#[expect(
+    dead_code,
+    reason = \"the connection string a released client is given\"
+)]
+const CONNECTION: &str = concat!(
+    \"AccountName=devstoreaccount1;\",
+    \"AccountKey={AZURITE_KEY};\",
+);
+
+const UNCITED_KEY: &str =
+    \"{AZURITE_KEY}\";
+// https://{AZURITE_PAGE}
+const FABRICATED_KEY: &str = \"{SHORT_KEY}\";
+// https://learn.microsoft.com/azure/cosmos-db/emulator-release-notes
+const COSMOS_KEY: &str =
+    \"{COSMOS_KEY}\";
+"
+    )
+}
+
+/// Commits Graph `source` at `path`, and checks the build as a draft under `contract`, which
+/// leaves the package build out.
+fn startup_credentials(test: &str, path: &str, contract: &str, source: &str) -> Checked {
+    let tree = Tree::new(test);
+    let (base, _) = history(&tree, &within());
+    let work = tree.work();
+    let file = work.join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, source).unwrap();
+    let head = commit(&work, "Read the Queue key at startup");
+    let mut build = recorded();
+    build["base"] = json!(base);
+    build["commit"] = json!(head);
+    let registration = json!({ "service": "graph", "base": base, "commit": base });
+    let based = Based {
+        crates: &base,
+        registration: Some(&registration),
+    };
+    let mut args = arguments(&tree, &build, &build, contract, "graph", &based);
+    args.push("--draft".to_owned());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    tree.prompts(&args)
+}
+
+/// Asserts that neither output stream of the shipped check holds any of `secrets`, the source
+/// text and synthetic key material the build added.
+fn hides_source(checked: &Checked, secrets: &[&str]) {
+    for secret in secrets {
+        assert!(
+            !checked.stdout.contains(secret) && !checked.stderr.contains(secret),
+            "`{secret}` reached the output:\n{}\n{}",
+            checked.stdout,
+            checked.stderr
+        );
+    }
+}
+
+/// From contract 38, a build whose service reads a credential from the process environment or
+/// holds one as a constant fails, naming each line outside the items its `#[cfg(test)]`
+/// attributes mark, and a wrapped constant at the line it starts on, but never the line's text. A
+/// header name and a version Cargo sets aren't credentials, and a comment reads nothing.
+pub(crate) fn startup_credentials_fail_the_build() {
+    let path = "crates/azure-double/src/graph/queue.rs";
+    let checked = startup_credentials("owned-credentials", path, CONTRACT, &startup_source());
+    assert_eq!(checked.code, Some(1), "{}", checked.stderr);
+    let mut found: Vec<&str> = checked
+        .stderr
+        .lines()
+        .filter(|line| line.contains("environment-read") || line.contains("credential-constant"))
+        .collect();
+    found.sort_unstable();
+    let mut expected = [
+        format!("build-the-fake: environment-read: {path}:5"),
+        format!("build-the-fake: environment-read: {path}:24"),
+        format!("build-the-fake: environment-read: {path}:26"),
+        format!("build-the-fake: credential-constant: {path}:8"),
+        format!("build-the-fake: credential-constant: {path}:11"),
+        format!("build-the-fake: credential-constant: {path}:12"),
+        format!("build-the-fake: credential-constant: {path}:27"),
+        format!("build-the-fake: credential-constant: {path}:29"),
+    ];
+    expected.sort_unstable();
+    assert_eq!(found, expected, "{}", checked.stderr);
+    hides_source(
+        &checked,
+        &[LONG_KEY, SHORT_KEY, "AZURE_DOUBLE_QUEUE", "std::env"],
+    );
+}
+
+/// The same lines in a file that holds only tests pass, and a run pinned to contract 37 doesn't
+/// read the build's lines.
+pub(crate) fn startup_credentials_in_tests_or_earlier_contracts_pass() {
+    for (test, path, contract) in [
+        (
+            "owned-credentials-tests",
+            "crates/azure-double/src/graph/tests.rs",
+            CONTRACT,
+        ),
+        (
+            "owned-credentials-37",
+            "crates/azure-double/src/graph/queue.rs",
+            "37",
+        ),
+    ] {
+        let checked = startup_credentials(test, path, contract, &startup_source());
+        assert!(
+            !checked.stderr.contains("environment-read")
+                && !checked.stderr.contains("credential-constant"),
+            "{path} under {contract}: {}",
+            checked.stderr
+        );
+    }
 }
 
 /// A build whose commit changes only Graph's own files and the shared files passes.
@@ -1067,4 +1445,37 @@ pub(crate) fn app_configuration_files_pass_only_for_app_configuration() {
     check(&tree, &base, &build, "app-configuration").passes("build-the-fake");
     check(&tree, &base, &build, "Azure App Configuration").passes("build-the-fake");
     refuses(&check(&tree, &base, &build, "key-vault"), SOURCE);
+}
+
+/// From contract 38, a constant that holds a key an official emulator's publisher documents
+/// passes when a comment directly above it cites that page, with or without a locale and past
+/// its attributes. The same key uncited, or citing a page that only starts the same, fails as
+/// `credential-uncited`, and a fictional key fails as `credential-constant` whatever it cites.
+pub(crate) fn published_emulator_keys_pass_only_when_cited() {
+    let path = "crates/azure-double/src/graph/queue.rs";
+    let checked = startup_credentials(
+        "owned-credentials-published",
+        path,
+        CONTRACT,
+        &published_source(),
+    );
+    assert_eq!(checked.code, Some(1), "{}", checked.stderr);
+    let mut found: Vec<&str> = checked
+        .stderr
+        .lines()
+        .filter(|line| line.contains("credential-"))
+        .collect();
+    found.sort_unstable();
+    let mut expected = [
+        format!(
+            "build-the-fake: credential-uncited: {path}:16: cite https://{AZURITE_PAGE} in a comment above it"
+        ),
+        format!("build-the-fake: credential-constant: {path}:19"),
+        format!(
+            "build-the-fake: credential-uncited: {path}:21: cite https://learn.microsoft.com/azure/cosmos-db/emulator in a comment above it"
+        ),
+    ];
+    expected.sort_unstable();
+    assert_eq!(found, expected, "{}", checked.stderr);
+    hides_source(&checked, &[AZURITE_KEY, COSMOS_KEY, SHORT_KEY]);
 }

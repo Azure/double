@@ -1,7 +1,8 @@
 //! Checks that a pull request description shows a factory run's evidence: each runner command
 //! the run's record keeps, the state the run ended in, and each action taken after it ended,
 //! with a commit the pull request adds. For a layer of a stack, a commit that another layer
-//! adds passes too, and so does a commit that a later action replaced with a passing one.
+//! adds passes too, as does one that another pull request of the run adds or has landed, and so
+//! does a commit that a later action replaced with a passing one.
 //!
 //! The check prints one JSON report and exits nonzero when it finds a problem.
 
@@ -18,9 +19,11 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "usage: evidence --body <file> --state <directory> --run <run-id> --base <revision> --head <revision> [--stack-head <revision> --trunk <revision>]";
+const USAGE: &str = "usage: evidence --body <file> --state <directory> --run <run-id> --base <revision> --head <revision> [--stack-head <revision> --trunk <revision>] [--other-head <revision> [--other-base <revision>]]";
 
-/// The options, each given once. `stack` holds the stack head and the trunk, given together.
+/// The options, each given once. `stack` holds the stack head and the trunk, given together, and
+/// `other` the head of another pull request that delivers part of the same run, with its base
+/// once it has landed.
 #[derive(Debug)]
 struct Options {
     body: PathBuf,
@@ -29,11 +32,12 @@ struct Options {
     base: String,
     head: String,
     stack: Option<(String, String)>,
+    other: Option<(String, Option<String>)>,
 }
 
 /// Reads the options, or explains what's wrong with them.
 fn options(args: impl Iterator<Item = OsString>) -> Result<Options, String> {
-    const FLAGS: [&str; 7] = [
+    const FLAGS: [&str; 9] = [
         "--body",
         "--state",
         "--run",
@@ -41,8 +45,10 @@ fn options(args: impl Iterator<Item = OsString>) -> Result<Options, String> {
         "--head",
         "--stack-head",
         "--trunk",
+        "--other-head",
+        "--other-base",
     ];
-    let mut values: [Option<OsString>; 7] = Default::default();
+    let mut values: [Option<OsString>; 9] = Default::default();
     let mut args = args;
     while let Some(flag) = args.next() {
         let Some(slot) = FLAGS.iter().position(|known| flag.to_str() == Some(known)) else {
@@ -63,6 +69,8 @@ fn options(args: impl Iterator<Item = OsString>) -> Result<Options, String> {
         Some(head),
         stack_head,
         trunk,
+        other,
+        other_base,
     ] = values
     else {
         let missing = FLAGS
@@ -92,6 +100,16 @@ fn options(args: impl Iterator<Item = OsString>) -> Result<Options, String> {
         base: text("--base", base)?,
         head: text("--head", head)?,
         stack,
+        other: match (other, other_base) {
+            (Some(other), other_base) => Some((
+                text("--other-head", other)?,
+                other_base
+                    .map(|base| text("--other-base", base))
+                    .transpose()?,
+            )),
+            (None, None) => None,
+            (None, Some(_)) => return Err("--other-head is missing".to_owned()),
+        },
     })
 }
 
@@ -134,7 +152,8 @@ fn evidence(options: &Options) -> Result<(serde_json::Value, bool), String> {
             }
         })
         .transpose()?;
-    let findings = check::problems(&evidence, &body, &range, stack.as_ref())?;
+    let other = other(options, &range, stack.as_ref())?;
+    let findings = check::problems(&evidence, &body, &range, stack.as_ref(), other.as_ref())?;
     let listed = |found: &[check::Problem]| {
         found
             .iter()
@@ -162,10 +181,77 @@ fn evidence(options: &Options) -> Result<(serde_json::Value, bool), String> {
         report["trunk"] = json!(stack.trunk.1);
         report["other_layers"] = json!(listed(&findings.other_layers));
     }
+    if let Some(other) = other {
+        report["other_head"] = json!(other.head.1);
+        if let Some(landed) = &other.landed {
+            report["other_base"] = json!(landed.base.1);
+            report["other_fork_point"] = json!(landed.fork_point);
+        }
+        report["other_pull_request"] = json!(listed(&findings.other_pull_request));
+    }
     if !findings.replaced.is_empty() {
         report["replaced"] = json!(listed(&findings.replaced));
     }
     Ok((report, findings.problems.is_empty()))
+}
+
+/// The other pull request the options name, if any: open, or landed when its base is given. While
+/// it's open, the pull request's head, or its stack head, mustn't contain its head.
+fn other(
+    options: &Options,
+    range: &check::Range,
+    stack: Option<&check::Stack>,
+) -> Result<Option<check::Other>, String> {
+    options
+        .other
+        .as_ref()
+        .map(|(head, other_base)| {
+            let head = (head.clone(), git::commit(head)?);
+            let Some(other_base) = other_base else {
+                let reach = stack.map_or(&range.head, |stack| &stack.head);
+                return if git::contains(&reach.1, &head.1)? {
+                    Err(format!(
+                        "`{}` already contains other head `{}`, so it isn't another pull request",
+                        reach.0, head.0
+                    ))
+                } else {
+                    Ok(check::Other { head, landed: None })
+                };
+            };
+            // A pull request merged while behind its target has a base its head doesn't contain,
+            // so its commits are the ones since the two last shared a commit.
+            let base = (other_base.clone(), git::commit(other_base)?);
+            let fork_point = git::merge_base(&base.1, &head.1)?.ok_or_else(|| {
+                format!(
+                    "other head `{}` shares no history with other base `{other_base}`",
+                    head.0
+                )
+            })?;
+            let trunk = stack.map_or(&range.base, |stack| &stack.trunk);
+            let landed = format!("{fork_point}..{}", trunk.1);
+            let patches = git::patch_ids(&[
+                "log",
+                "--no-merges",
+                "--no-color",
+                "--no-ext-diff",
+                "--pretty=medium",
+                "-p",
+                &landed,
+            ])?;
+            let whole =
+                git::patch_ids(&["diff", "--no-color", "--no-ext-diff", &fork_point, &head.1])?;
+            let squashed = whole.iter().any(|id| patches.contains(id));
+            Ok(check::Other {
+                head,
+                landed: Some(check::Landed {
+                    base,
+                    fork_point,
+                    patches,
+                    squashed,
+                }),
+            })
+        })
+        .transpose()
 }
 
 #[expect(

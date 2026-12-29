@@ -647,6 +647,30 @@ pub(crate) fn an_unlisted_build_whose_package_builds_is_asked_for_its_list() {
     assert_eq!(package_containers(&tree).len(), 1);
 }
 
+/// Package builds of two fixtures whose packages share a name, run with a shared target folder,
+/// such as the `CARGO_TARGET_DIR` that the build image gives its containers, each build in their
+/// own `target` folder and leave the shared folder empty.
+pub(crate) fn package_builds_keep_out_of_a_shared_target_folder() {
+    let (passing, failing) = (
+        Tree::new("package-shared-passes"),
+        Tree::new("package-shared-fails"),
+    );
+    let shared = passing.root.join("shared-target");
+    fs::create_dir_all(&shared).unwrap();
+    for (tree, source, code) in [(&passing, COMPILES, 0), (&failing, FAILS_TEST, 1)] {
+        tree.install_engine();
+        tree.set_env("CARGO_TARGET_DIR", shared.as_os_str());
+        let (base, own) = package_graph(tree, source);
+        let result = check_claim(tree, &base, &own, "passed", &[]);
+        assert_eq!(result.code, Some(code), "{}", result.stderr);
+    }
+    let built: Vec<_> = fs::read_dir(&shared).unwrap().collect();
+    assert!(
+        built.is_empty(),
+        "a fixture built into the shared target folder: {built:?}"
+    );
+}
+
 /// The build-the-fake check builds the package and runs its tests in the build image, in the
 /// image's clone of the committed `HEAD` with no part of the worktree mounted and no network,
 /// with the committed Rust channel, and never with the host's cargo.
@@ -1146,6 +1170,36 @@ pub(crate) fn draft_build_check_skips_the_package_build() {
             .ends_with("step `build-the-fake` draft passed its checks\n"),
         "{}",
         draft.stdout
+    );
+    assert_eq!(tree.engine_commands(), Vec::<Vec<String>>::new());
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+}
+
+/// With `--draft` the build-the-fake check refuses a `package.result` that carries anything
+/// besides `passed` or `failed` at `/package/result`, with no container or host cargo, and the
+/// same draft with `passed` gets no schema finding.
+pub(crate) fn draft_build_check_refuses_a_package_result_outside_the_schema() {
+    let tree = Tree::new("package-draft-result");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, COMPILES);
+    let draft = check_claim(&tree, &base, &own, "passed; gate_status=0", &["--draft"]);
+    assert_eq!(draft.code, Some(1), "{}", draft.stderr);
+    let invalid =
+        "build-the-fake: schema-invalid: /package/result: value must be one of 'passed', 'failed'";
+    assert!(
+        draft.stderr.lines().any(|line| line == invalid),
+        "{}",
+        draft.stderr
+    );
+    assert_eq!(tree.engine_commands(), Vec::<Vec<String>>::new());
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+
+    let passed = check_claim(&tree, &base, &own, "passed", &["--draft"]);
+    assert_eq!(passed.code, Some(0), "{}", passed.stderr);
+    assert!(
+        !passed.stderr.contains("schema-invalid"),
+        "{}",
+        passed.stderr
     );
     assert_eq!(tree.engine_commands(), Vec::<Vec<String>>::new());
     assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());

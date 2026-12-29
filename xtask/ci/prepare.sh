@@ -11,9 +11,12 @@
 #   portal  Installs the portal's locked npm packages into portal/node_modules. Runs from the
 #           repository root. The tools step runs it unless PORTAL=false, and the portal test
 #           image runs it on its own, so every portal restore follows the same rule.
+#   devops-client  Installs the locked npm packages of the Azure DevOps client scenarios into
+#           tests/clients/azure-devops/node_modules. Runs from the repository root, with
+#           Node.js already installed. The Coverage workflow runs it.
 #
-# The portal step restores from the public npm registry. Set NPM_REGISTRY to restore from
-# another registry, such as a mirror; npm's own registry setting doesn't apply.
+# The portal and devops-client steps restore from the public npm registry. Set NPM_REGISTRY to
+# restore from another registry, such as a mirror; npm's own registry setting doesn't apply.
 #
 # The script runs on x86_64 and aarch64 machines, and downloads the tools for the machine's
 # architecture.
@@ -100,14 +103,26 @@ retry() {
   return 1
 }
 
+# Prints the name of the pinned cargo-deny release archive for the machine, without its .tar.gz
+# suffix, and the archive's SHA-256. xtask/ci/provision.sh installs the same archive from an input
+# cache.
+cargo_deny_release() {
+  local arch sum=$CARGO_DENY_SHA256
+  arch=$(machine)
+  if [[ $arch == aarch64 ]]; then
+    sum=$CARGO_DENY_AARCH64_SHA256
+  fi
+  echo "cargo-deny-$CARGO_DENY_VERSION-$arch-unknown-linux-musl $sum"
+}
+
 tools() {
   local bin=${CARGO_HOME:-$HOME/.cargo}/bin
-  local arch downloads rustup_sha256=$RUSTUP_SHA256 deny_sha256=$CARGO_DENY_SHA256
+  local arch downloads rustup_sha256=$RUSTUP_SHA256 deny deny_sha256
   arch=$(machine)
   if [[ $arch == aarch64 ]]; then
     rustup_sha256=$RUSTUP_AARCH64_SHA256
-    deny_sha256=$CARGO_DENY_AARCH64_SHA256
   fi
+  read -r deny deny_sha256 < <(cargo_deny_release)
   downloads=$(mktemp -d)
   download "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$arch-unknown-linux-gnu/rustup-init" \
     "$downloads/rustup-init" "$rustup_sha256"
@@ -118,7 +133,6 @@ tools() {
   rustc --version
   cargo clippy --version
   cargo fmt --version
-  local deny=cargo-deny-$CARGO_DENY_VERSION-$arch-unknown-linux-musl
   download "https://github.com/EmbarkStudios/cargo-deny/releases/download/$CARGO_DENY_VERSION/$deny.tar.gz" \
     "$downloads/deny.tar.gz" "$deny_sha256"
   tar xzf "$downloads/deny.tar.gz" -C "$bin" --strip-components=1 "$deny/cargo-deny"
@@ -127,7 +141,7 @@ tools() {
   retry cargo deny fetch db
   cargo fetch --locked
   if [[ $portal == true ]]; then
-    portal_packages
+    npm_packages portal
   fi
   if [[ ${CI_TASK:-} == verus ]]; then
     verus_tools
@@ -139,11 +153,11 @@ verus_tools() {
     echo "The pinned Verus release requires x86-64 Linux." >&2
     return 1
   fi
-  local line version= checksum=
+  local line version= checksum= manifest manifests=() listed
   while IFS= read -r line; do
-    if [[ $line =~ ^version[[:blank:]]*=[[:blank:]]*\"([[:alnum:].-]+)\" ]]; then
+    if [[ $line =~ ^[[:blank:]]*version[[:blank:]]*=[[:blank:]]*\"([[:alnum:].-]+)\" ]]; then
       version=${BASH_REMATCH[1]}
-    elif [[ $line =~ ^x86-linux-sha256[[:blank:]]*=[[:blank:]]*\"([[:xdigit:]]{64})\" ]]; then
+    elif [[ $line =~ ^[[:blank:]]*x86-linux-sha256[[:blank:]]*=[[:blank:]]*\"([[:xdigit:]]{64})\" ]]; then
       checksum=${BASH_REMATCH[1]}
     fi
   done < xtask/ci/verus.toml
@@ -155,11 +169,28 @@ verus_tools() {
   download "https://github.com/verus-lang/verus/releases/download/release/$version/$archive" "$HOME/$archive" "$checksum"
   unzip -q "$HOME/$archive" -d "$HOME"
   rm "$HOME/$archive"
-  retry cargo fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml
+  # The checker lists the proofs' manifests, reading the pins as the offline check does, so every
+  # proof that the check verifies gets its locked crates. The tools step has fetched the
+  # workspace's crates by now, so xtask builds here.
+  if ! listed=$(cargo xtask verus --list-manifests); then
+    echo "cargo xtask verus --list-manifests failed, so preparation can't fetch the proofs' crates." >&2
+    return 1
+  fi
+  while IFS= read -r manifest; do
+    if [[ -n $manifest ]]; then manifests+=("$manifest"); fi
+  done <<< "$listed"
+  if [[ ${#manifests[@]} -eq 0 ]]; then
+    echo "cargo xtask verus --list-manifests listed no proof." >&2
+    return 1
+  fi
+  for manifest in "${manifests[@]}"; do
+    retry cargo fetch --locked --manifest-path "$manifest"
+  done
 }
 
-portal_packages() {
-  npm ci --prefix portal --registry="${NPM_REGISTRY:-$PUBLIC_NPM_REGISTRY}" \
+# Installs the locked npm packages of the folder $1.
+npm_packages() {
+  npm ci --prefix "$1" --registry="${NPM_REGISTRY:-$PUBLIC_NPM_REGISTRY}" \
     --ignore-scripts --no-audit --no-fund --no-update-notifier
 }
 
@@ -205,15 +236,16 @@ if [[ ${BASH_SOURCE[0]:-$0} != "$0" ]]; then
   return 0
 fi
 if [[ $# == 0 ]]; then
-  echo "Usage: prepare.sh system|tools|musl|portal..." >&2
+  echo "Usage: prepare.sh system|tools|musl|portal|devops-client..." >&2
   exit 2
 fi
 for step in "$@"; do
   case $step in
     system | tools | musl) "$step" ;;
-    portal) portal_packages ;;
+    portal) npm_packages portal ;;
+    devops-client) npm_packages tests/clients/azure-devops ;;
     *)
-      echo "Unknown step $step. Use system, tools, musl, or portal." >&2
+      echo "Unknown step $step. Use system, tools, musl, portal, or devops-client." >&2
       exit 2
       ;;
   esac

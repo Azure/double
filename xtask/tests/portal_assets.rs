@@ -7,8 +7,15 @@
 use std::env;
 use std::error::Error;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{self, Command, Output};
+
+#[path = "support/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
+
+/// The prefix of every scratch directory these tests make.
+const SCRATCH: &str = "xtask-portal-assets-test";
 
 const XTASK: &str = env!("CARGO_BIN_EXE_xtask");
 
@@ -17,19 +24,6 @@ fn build_with_path(path: &Path) -> std::io::Result<Output> {
         .arg("portal-assets")
         .env("PATH", path)
         .output()
-}
-
-/// A scratch directory unique to this test process and this test's label, under the system
-/// temp directory, never inside the checkout.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
-fn scratch_dir(label: &str) -> PathBuf {
-    env::temp_dir().join(format!(
-        "xtask-portal-assets-test-{}-{label}",
-        process::id()
-    ))
 }
 
 fn build_into(dist: &Path) -> std::io::Result<Output> {
@@ -50,8 +44,8 @@ fn check_into(dist: &Path) -> std::io::Result<Output> {
 /// real `portal/` checkout nor Node.js installed to prove the task's missing-Node.js message.
 #[test]
 fn missing_node_explains_how_to_build() -> Result<(), Box<dyn Error>> {
-    let portal = scratch_dir("missing-node");
-    let _ = fs::remove_dir_all(&portal);
+    let scratch = Scratch::new(SCRATCH, "missing-node");
+    let portal = scratch.path("portal");
     fs::create_dir_all(portal.join("node_modules"))?;
 
     let result = Command::new(XTASK)
@@ -59,7 +53,6 @@ fn missing_node_explains_how_to_build() -> Result<(), Box<dyn Error>> {
         .env("XTASK_PORTAL_DIR", &portal)
         .env("PATH", Path::new(XTASK).with_extension("missing-tools"))
         .output();
-    fs::remove_dir_all(&portal)?;
     let result = result?;
 
     assert!(!result.status.success());
@@ -68,6 +61,7 @@ fn missing_node_explains_how_to_build() -> Result<(), Box<dyn Error>> {
         message.contains("node") && message.contains("PATH"),
         "{message}"
     );
+    scratch.remove()?;
     Ok(())
 }
 
@@ -91,15 +85,14 @@ fn failed_node_build_fails_the_task() -> Result<(), Box<dyn Error>> {
 /// tries to start Node.js.
 #[test]
 fn missing_node_modules_explains_how_to_install() -> Result<(), Box<dyn Error>> {
-    let portal = scratch_dir("missing-node-modules");
-    let _ = fs::remove_dir_all(&portal);
+    let scratch = Scratch::new(SCRATCH, "missing-node-modules");
+    let portal = scratch.path("portal");
     fs::create_dir_all(&portal)?;
 
     let result = Command::new(XTASK)
         .arg("portal-assets")
         .env("XTASK_PORTAL_DIR", &portal)
         .output();
-    fs::remove_dir_all(&portal)?;
     let result = result?;
 
     assert!(!result.status.success());
@@ -109,6 +102,7 @@ fn missing_node_modules_explains_how_to_install() -> Result<(), Box<dyn Error>> 
             && message.contains("bash xtask/ci/prepare.sh portal"),
         "{message}"
     );
+    scratch.remove()?;
     Ok(())
 }
 
@@ -118,8 +112,8 @@ fn missing_node_modules_explains_how_to_install() -> Result<(), Box<dyn Error>> 
 /// so nothing else can race on the shared throwaway directory in between.
 #[test]
 fn check_fails_on_stale_dist_and_passes_once_it_matches_the_build() -> Result<(), Box<dyn Error>> {
-    let dist = scratch_dir("stale-dist");
-    let _ = fs::remove_dir_all(&dist);
+    let scratch = Scratch::new(SCRATCH, "stale-dist");
+    let dist = scratch.path("dist");
 
     let result = build_into(&dist)?;
     assert!(
@@ -174,7 +168,7 @@ fn check_fails_on_stale_dist_and_passes_once_it_matches_the_build() -> Result<()
         String::from_utf8_lossy(&result.stderr)
     );
 
-    fs::remove_dir_all(&dist)?;
+    scratch.remove()?;
     Ok(())
 }
 
@@ -182,8 +176,8 @@ fn check_fails_on_stale_dist_and_passes_once_it_matches_the_build() -> Result<()
 /// Windows line endings into must count as stale, not be tolerated as equivalent.
 #[test]
 fn check_fails_on_crlf_converted_file_and_leaves_it_untouched() -> Result<(), Box<dyn Error>> {
-    let dist = scratch_dir("crlf-dist");
-    let _ = fs::remove_dir_all(&dist);
+    let scratch = Scratch::new(SCRATCH, "crlf-dist");
+    let dist = scratch.path("dist");
 
     let result = build_into(&dist)?;
     assert!(
@@ -236,7 +230,69 @@ fn check_fails_on_crlf_converted_file_and_leaves_it_untouched() -> Result<(), Bo
         String::from_utf8_lossy(&result.stderr)
     );
 
-    fs::remove_dir_all(&dist)?;
+    scratch.remove()?;
+    Ok(())
+}
+
+/// The service catalog is built from the service pages and the acceptance suites, so a change
+/// outside `portal` can make the committed copy stale. `--check` reports that copy and leaves it
+/// as it found it.
+#[test]
+fn check_fails_on_a_stale_extension_module() -> Result<(), Box<dyn Error>> {
+    let scratch = Scratch::new(SCRATCH, "extension");
+    let dist = scratch.path("dist");
+    let modules = scratch.path("modules");
+    let result = build_into(&dist)?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let committed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../portal/extensions/modules");
+    copy_tree(&committed, &modules)?;
+    let check = || {
+        Command::new(XTASK)
+            .args(["portal-assets", "--check"])
+            .env("XTASK_PORTAL_DIST", &dist)
+            .env("XTASK_PORTAL_MODULES", &modules)
+            .output()
+    };
+
+    let result = check()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    let catalog = modules.join("catalog/data/all.json");
+    fs::write(&catalog, "{}\n")?;
+    let result = check()?;
+    assert!(!result.status.success());
+    let message = String::from_utf8(result.stderr)?;
+    assert!(
+        message.contains("modules/catalog/data/all.json differs from a clean build")
+            && message.contains("portal extension check failed"),
+        "{message}"
+    );
+    assert_eq!(fs::read_to_string(&catalog)?, "{}\n");
+
+    scratch.remove()?;
+    Ok(())
+}
+
+/// Copies the files and folders of `from` into the new folder `to`.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
     Ok(())
 }
 
@@ -244,8 +300,8 @@ fn check_fails_on_crlf_converted_file_and_leaves_it_untouched() -> Result<(), Bo
 /// keeps its original modified time instead of forcing a downstream tool to treat it as new.
 #[test]
 fn check_leaves_an_unchanged_files_mtime_alone() -> Result<(), Box<dyn Error>> {
-    let dist = scratch_dir("stable-mtime");
-    let _ = fs::remove_dir_all(&dist);
+    let scratch = Scratch::new(SCRATCH, "stable-mtime");
+    let dist = scratch.path("dist");
 
     let result = build_into(&dist)?;
     assert!(
@@ -270,6 +326,6 @@ fn check_leaves_an_unchanged_files_mtime_alone() -> Result<(), Box<dyn Error>> {
         "expected --check to leave an unchanged file's modified time alone"
     );
 
-    fs::remove_dir_all(&dist)?;
+    scratch.remove()?;
     Ok(())
 }

@@ -6,6 +6,22 @@
 
 Run `cargo xtask <task>` from the repository root. Without a task name, `cargo xtask` prints the list of tasks, which `USAGE` in [xtask/src/main.rs](../xtask/src/main.rs) holds, and exits with status 1.
 
+## cargo xtask acceptance-suite
+
+```console
+cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription> --test-tenant <tenant-id>]
+```
+
+Builds one acceptance suite's images from this checkout and runs the [acceptance check](../factory/checks/acceptance/README.md) on them, with its control run. `<suite>` is a directory under [tests/acceptance](../tests/acceptance) that holds a `suite.toml`: `arm`, `graph`, `graph/python`, `key-vault`, `managed-identity`, `storage`, `storage/blob`, or `storage/javascript`. It needs x86_64 Linux and rootless Podman, because the suites pin x86_64 base images. It downloads base images and packages while it builds.
+
+The task builds a static `azure-double`, which needs the musl target and C compiler that `bash xtask/ci/prepare.sh musl` installs. `--executable` names a static executable to test instead. It then builds the check's tools image, the suite's product image, and its client images, and runs the check on a copy of the suite file that holds the IDs of those images in place of the `localhost/` names, so the suite files hold no image IDs and another build on the same engine can't change what a run tests. For the Graph suites it has the Graph test program make a test certificate authority, and for Key Vault it compiles the .NET harness, both in the SDK image the suite's Containerfile pins. The report is `target/acceptance-suite/<suite>/report.json`, with a `/` in the suite's name written as `-`. The task exits with the check's status.
+
+A suite that adds link-local addresses runs its tools image with `NET_ADMIN`, so the check needs that image approved by name and digest. The task sets `ACCEPTANCE_TOOLS_IMAGE` to the tools image it built, under a tag of its own for each checkout.
+
+### Run a suite against Azure
+
+`--azure` runs the suite's client tests against temporary Azure resources instead of Azure Double, to check that Azure gives the answers the suite expects. `<subscription>` is the ID or name of the subscription. `<tenant-id>` is the ID of a Microsoft Entra tenant for tests. Every suite requires it, and the task creates nothing unless the subscription is in that tenant. [Run acceptance suites against Azure](run-suites-against-azure.md) gives the suites that support it, the steps, the outcomes, the report, and what a run creates and deletes.
+
 ## cargo xtask ai-scan
 
 This task checks every [portal](portal.md) page in the light, dark, and high contrast themes. It builds `azure-double` and runs the portal's `ai-scan.mjs`, which starts the portal on a free loopback port and uses Playwright and axe-core. It needs Node.js, the portal's npm packages, and Microsoft Edge or another browser that `PORTAL_BROWSER` names, as the [portal README](../portal/README.md) describes. The [portal README](../portal/README.md#check-accessibility) describes the report and the review it leaves for a person.
@@ -18,7 +34,7 @@ $ cargo xtask ai-scan
      Running `target/debug/xtask ai-scan`
 ...
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.24s
-Portal accessibility check with axe-core 4.11.3
+Portal accessibility check with axe-core 4.14.1
 light /: 0 failures; needs review: color-contrast
 ...
 high contrast /index.html: 0 failures; needs review: color-contrast
@@ -177,12 +193,12 @@ The task's argument tests run with the other `xtask` tests. The tests that build
 
 This comparison shows whether a change makes a row slower than the base revision. The [code instructions](../.github/instructions/code.instructions.md) ask for it when a change touches startup, a provider's request path, or the state store, and only a slowdown that it flags calls for a fix.
 
-1. Use one idle machine, and keep it idle through every run. For a pull request, use an Azure Linux 4 environment with the pinned toolchain.
+1. Use one idle machine, and keep it idle through every run. For a pull request, prefer an Azure Linux 4 environment with the pinned toolchain, the primary build and test platform, so reports from different pull requests compare.
 2. Run the task in a checkout of each revision, because `--exe` changes only the startup and request rows. Use the same options in every run.
 3. Run the task five times in each checkout, alternating between them and starting with the base: base, change, base, change, and so on. Each run prints one median for each row.
 4. Compare a row only when both revisions measure the same workload for it. Each checkout defines its own workloads, so the same command and row name can measure different work, such as when the change edits a benchmark's fixture or requests. Mark such a row as not comparable, say what differs, and flag no slowdown for it.
 5. Flag a slowdown for a comparable row when each of the change's five medians is slower than each of the base's five medians. A single run of each revision, or the spread within one run, flags no slowdown.
-6. Report the ten outputs in the order they ran, with both commit SHAs and the commands that produced them. When no row exercises the changed path, say so.
+6. Report the ten outputs in the order they ran, with both commit SHAs, the commands that produced them, and the operating system and toolchain they ran on. When no row exercises the changed path, say so.
 
 The comparison doesn't check a timing against a budget.
 
@@ -190,15 +206,17 @@ The comparison doesn't check a timing against a budget.
 
 To run only the CLI and directory suites, see [Test the CLI](test-cli.md).
 
-This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs), in that order. The [CI workflow](../.github/workflows/ci.yml) runs the [state store proof](#cargo-xtask-verus) in a separate job. To add a check to the standard suite, add a step to `STEPS`. A CI step must run offline, need no container engine, and give the same result on each run. Each step has a group: `tests` for steps that build, run tests or check generated files, `lint` for steps that check the code, the documentation and the dependencies, and `portal` for steps that need Node.js and the portal's locked packages. A plain run runs every group. `cargo xtask ci --groups tests,portal` runs only the steps of the groups it names, in suite order, and the CI workflow gives each job the groups it runs, so the `cargo xtask ci` and `cargo xtask lint` jobs don't run the same step. A name that isn't a group fails the task before it runs a step, and the error lists the groups. Give a step the `lint` group only when it builds no executable, runs no test, and needs neither Node.js nor the portal's packages, because [cargo xtask lint](#cargo-xtask-lint) then runs it too.
+This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs), in that order. The [CI workflow](../.github/workflows/ci.yml) runs the [state store proof](#cargo-xtask-verus) in a separate job. To add a check to the standard suite, add a step to `STEPS`. A CI step must run offline, need no container engine, and give the same result on each run. Each step has a group: `tests` for steps that build, run the tests outside the factory or check generated files, `factory` for the step that runs the factory's tests, `lint` for steps that check the code, the documentation and the dependencies, and `portal` for steps that need Node.js and the portal's locked packages. A plain run runs every group. `cargo xtask ci --groups tests,portal` runs only the steps of the groups it names, in suite order, and the CI workflow gives each job the groups it runs, so no two jobs run the same step. A name that isn't a group fails the task before it runs a step, and the error lists the groups. Give a step the `lint` group only when it builds no executable, runs no test, and needs neither Node.js nor the portal's packages, because [cargo xtask lint](#cargo-xtask-lint) then runs it too.
 
 The `portal-assets` step needs Node.js on `PATH` and the portal's locked packages installed first: run `bash xtask/ci/prepare.sh portal` (or follow the [portal README](../portal/README.md#build-and-open-the-portal)) before the first `cargo xtask ci` run. When Node.js or `portal/node_modules` is missing, that step fails naming the missing prerequisite instead of being skipped.
+
+The `factory-test` step runs the tests of the packages whose names start with `factory-`, and the `test` step runs the tests of every other package in the workspace. A new package's tests run in one of the two without a change to the steps.
 
 The `test` step runs the [concurrent check's engine-free tests](hermetic-runs.md#concurrent-engine-host-check), which need `rustc`, `sh`, `git`, `mkfifo`, `sleep`, and GNU `timeout` with `--kill-after` on `PATH`, and `ps` on hosts other than Linux. On macOS, install GNU `timeout` with Homebrew's `coreutils` package.
 
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
-The suite includes both `portal-assets` and `notices`. When all twelve steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
+The suite includes both `portal-assets` and `notices`. When all thirteen steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
 
 ```console
 $ cargo xtask ci
@@ -214,6 +232,9 @@ Advisory database commit: 9af89d8dc6de67777f9d58b78106c8add835ea2b
 advisories ok, bans ok, licenses ok, sources ok
 ok deny
 ==> portal-assets: cargo xtask portal-assets --check
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running `target/debug/xtask portal-assets --check`
+The extension build output is current: 5 files match a clean build.
 ok portal-assets
 ...
 $ echo "exit $?"
@@ -280,11 +301,11 @@ The test's README also describes `--output-directory` and the task's exit status
 
 This task writes the operations table of each service whose entry in the [service registry](services/services.yaml) has a `spec` pin: a commit of [azure-rest-api-specs](https://github.com/Azure/azure-rest-api-specs), the API version Azure Double emulates, and the specification files. When a provider emulates several API versions, the pin names the newest one. The Key Vault pin names `2026-04-01`, and the provider also serves `7.4` and `7.5`. The pin's files include the Key Vault resource-manager file at `2026-05-15`, whose `Vaults_CreateOrUpdate`, `Vaults_Get` and `Vaults_Delete` the Resource Manager listener answers. The table lists each operation of the pinned files, its method and path, whether Azure Double implements it, and the tests that cover it. A sentence above the table gives the count, such as `Azure Double implements 2 of 7 operations`, and names the newest stable version when the pinned specifications publish one newer than the pin's version beside the files at that version. When the pinned files sit in folders of different versions, the sentence also gives each file's count at that file's own version and names the surface that serves it, data plane or Resource Manager, from the file's path. The task writes the table into `docs/services/<short>/README.md` between the `<!-- operations:start -->` and `<!-- operations:end -->` comments and changes nothing else on the page. [xtask/src/coverage.rs](../xtask/src/coverage.rs) holds the task. The factory's check steps run it in the pinned build image instead of with the host's cargo, and a maintainer runs it the same way as `prompts --xtask-coverage [--check | --refresh]` from the repository root, as the [factory's acceptance environment](factory/README.md#acceptance-environment) describes.
 
-An operation counts as implemented when a route names it and a test covers it. A route names the operation it answers in the `operation` field of a [`Route`](../crates/azure-double-provider/src/lib.rs) expression, as `operation: Some("GetSecret")`. The task reads `Route { ... }` expressions, including a path such as `provider::Route { ... }`, from the Rust sources under each `src` folder in `crates`. It skips every file under a `tests` folder, and it does read `#[cfg(test)]` modules in a `src` file, so a unit test that writes a `Route` with an operation counts as a route. It reads tokens, so a comment, a string, another struct's field, or a `Route { ... }` pattern doesn't count, including one nested in a tuple or an `Option` in a `match` arm, a `let`, an `if let`, a `for` loop, or a function parameter. A route belongs to the service whose `provider_crate` or `paths` contain its file, which the task reads with the factory's rules from [azure-double-service-registry](../crates/azure-double-service-registry/src/lib.rs).
+An operation counts as implemented when a route names it and a test covers it. A route names the operation it answers in the `operation` field of a [`Route`](../crates/azure-double-provider/src/lib.rs) expression, as `operation: Some("GetSecret")`, or in the `operation` argument of a `#[route]` in a [`routes!`](../crates/azure-double-provider/src/routes.rs) declaration, as `operation = "GetSecret"`. The task reads both, including a path such as `provider::Route { ... }`, from the Rust sources under each `src` folder in `crates`. It skips every file under a `tests` folder, and it does read `#[cfg(test)]` modules in a `src` file, so a unit test that writes a `Route` with an operation counts as a route. It reads tokens, so a comment, a string, another struct's field, or a `Route { ... }` pattern doesn't count, including one nested in a tuple or an `Option` in a `match` arm, a `let`, an `if let`, a `for` loop, or a function parameter. A route belongs to the service whose `provider_crate` or `paths` contain its file, which the task reads with the factory's rules from [azure-double-service-registry](../crates/azure-double-service-registry/src/lib.rs).
 
-The route's method must be written as `Method::<NAME>`, or a path that ends in it, and be the operation's method. Its path must be a string literal, and the template must match the operation's path segment by segment. The literal text of each segment must be the same, and on the Resource Manager host it compares without regard to ASCII case. A `{capture}` matches a capture at the same place in the segment whatever its name, so `/items(key={id})` matches `/items(key={key})` but not `/items(id={key})`. A template can't hold a `?` query, because the server matches only the URI path. A pin's `optional_version` lists the operations whose final capture a route may leave out, or leave empty with a trailing `/`, because such a route answers the latest version. The Key Vault pin lists `GetSecret` and `UpdateSecret` for the clients that send those shapes.
+The method of a `Route` expression must be written as `Method::<NAME>`, or a path that ends in it. A `routes!` declaration writes it as `<NAME>`. It must be the operation's method. The route's path must be a string literal, and the template must match the operation's path segment by segment. The literal text of each segment must be the same, and on the Resource Manager host it compares without regard to ASCII case. A `{capture}` matches a capture at the same place in the segment whatever its name, so `/items(key={id})` matches `/items(key={key})` but not `/items(id={key})`. A template can't hold a `?` query, because the server matches only the URI path, and the task compares it with the operation's path without its query, such as `?comp=list`. Some specifications put the first part of the request path in the host template. The `{url}` of the Azure Storage specifications holds the account, or the account and the queue. A pin's `endpoint_paths` gives that part for each operation group. A group is the text of the operation ID before its first `_`. The task puts the part before the operation's path. With `Service: /{account}` and `Queue: /{account}/{queue}`, `GET /{account}` answers `Service_GetQueues` at `?comp=list`, `PUT /{account}/{queue}` answers `Queue_Create` at `/`, and `POST /{account}/{queue}/messages` answers `Queue_SendMessage` at `/messages`. Each endpoint path starts with `/` and has no trailing `/` or query. A pin's `optional_version` lists the operations whose final capture a route may leave out, or leave empty with a trailing `/`, because such a route answers the latest version. The capture must end the operation's path in the specification, so a route can't leave out a capture that comes from an endpoint path. The Key Vault pin lists `GetSecret` and `UpdateSecret` for the clients that send those shapes.
 
-A test covers an operation when a `// covers: <short> <OperationId>` comment comes before its `#[test]` function and the test sends that request over HTTP to a running Azure Double. `<short>` is the service's short name in the registry, so two services can share an operation ID. The task reads those comments from the Rust sources under each `tests` folder in `crates`. Write one comment per operation; a test that covers several operations has several comments. Mark a test that sends the path the table lists, not only an alias, at the pinned API version. The task reads only the comments: reviewers, not the task, check that a marked test sends the operation over HTTP. The task fails on a marker before a test with an `#[ignore]` attribute, which a test run skips, and on a marker in a Rust source outside a `tests` folder. The table's `Implemented` status means a route names the operation and a marked test covers it; it claims no released-client evidence.
+A test covers an operation when a `// covers: <short> <OperationId>` comment comes before its `#[test]` function and the test sends that request over HTTP to a running Azure Double. `<short>` is the service's short name in the registry, so two services can share an operation ID. The task reads those comments from the Rust sources under each `tests` folder in `crates`. Write one comment per operation; a test that covers several operations has several comments. Mark a test that sends the path the table lists, after the operation's endpoint path if the pin gives one, not only an alias, at the pinned API version. The task reads only the comments: reviewers, not the task, check that a marked test sends the operation over HTTP. The task fails on a marker before a test with an `#[ignore]` attribute, which a test run skips, and on a marker in a Rust source outside a `tests` folder. The table's `Implemented` status means a route names the operation and a marked test covers it; it claims no released-client evidence.
 
 The operations of each pinned file live in [docs/services/specs.json](services/specs.json), so the task needs no network. Each entry there holds the service's `short` name, the `commit`, `api_version`, and `files` it was read at, the `newest_stable` version beside the pinned files at the pin's `api_version`, which the page's sentence names when it is newer than the pin's version, and its `operations`, each with its `id`, `method`, `path`, `file`, and the `line` of its `operationId`. `--check` compares the `short`, `commit`, `api_version`, and `files` with the pin, and each operation's `file` with the pin's files. With `--refresh`, the task first reads each pinned file at its commit from `raw.githubusercontent.com`, and the stable versions beside each file at the pin's `api_version` from the GitHub contents API, with `curl`, and writes the snapshot again. Each file must sit in a `stable/<version>/` or `preview/<version>/` folder; its version may differ from the pin's, as the Key Vault resource-manager file's does. A pin names a preview file when the released clients send its preview API version, such as `2026-05-01-preview`. For a file in a `stable/<version>/` folder, the newest stable version is the newest folder in that `stable` folder. For a file in a `preview/<version>/` folder, it is the newest folder in the `stable` folder beside that `preview` folder, and when the surface has no `stable` folder, it is the pin's `api_version`, so the page names no newer version. A preview version is newer than each stable version with an earlier date and older than the stable version with the same date, so `2026-05-01-preview` is newer than `2026-04-01` and older than `2026-05-01`. Run `--refresh` after adding or changing a pin, and commit the snapshot with the pin.
 
@@ -296,9 +317,10 @@ With `--check`, the task writes nothing and fails with one line for each finding
 - The snapshot's entry was read at another commit, API version, or set of files than its pin.
 - An operation in the entry comes from a file the pin doesn't list.
 - The snapshot holds a service without a pin.
-- A pin's `optional_version` names an operation that the pinned files don't define with a final capture.
+- A pin's `optional_version` names an operation that the pinned files don't define with a path that ends in a capture.
+- A pin's `endpoint_paths` names a group that no operation ID in the pinned files starts with.
 - A route names an operation that the pinned files don't define, or answers another method or path than the operation, or its template holds a query.
-- A route names an operation, but its method isn't written as `Method::<NAME>` or its path isn't a string literal.
+- A route names an operation, but its path isn't a string literal, or the method of its `Route` expression isn't written as `Method::<NAME>`.
 - A route outside every pinned service names an operation, or the files of more than one pinned service contain the route's file.
 - A named operation has no `// covers:` comment for its service.
 - A `// covers:` comment names a service without a pin or an operation that none of the service's routes name, no `#[test]` function follows it, the test it marks is ignored, or it sits outside a `tests` folder.
@@ -332,13 +354,13 @@ This task checks every crate in `Cargo.lock` against the [dependency policy](dep
 
 ## cargo xtask dev-container-pins
 
-The [dev container's Containerfile](../.devcontainer/Containerfile) repeats three pins of [xtask/ci/prepare.sh](../xtask/ci/prepare.sh), which prepares the CI and release containers: `RUSTUP_VERSION`, `RUSTUP_SHA256`, and `CARGO_DENY_VERSION`. This task compares each copy with the variable of the same name in the script. The [Contoso Expenses sample's Containerfile](../samples/contoso-dotnet/.devcontainer/Containerfile) repeats the same pins except `CARGO_DENY_VERSION`, and the task checks it too. Neither file has a copy of its base image or Rust toolchain: both are build arguments with no default, which [xtask/ci/build-args.sh](../xtask/ci/build-args.sh) reads from [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image) and [rust-toolchain.toml](../rust-toolchain.toml). The task also checks that the [release workflow](../.github/workflows/release.yml) names one rust-crate-release revision in the release job's `uses:` line and `tool-ref` input and in the source job's `RCR_REF`. To check an edited copy of either Containerfile, pass its path: `cargo xtask dev-container-pins <file>`. A copy whose path ends with `samples/contoso-dotnet/.devcontainer/Containerfile` has the sample's pins; any other copy has the dev container's.
+The [dev container's Containerfile](../.devcontainer/Containerfile) repeats four pins of [xtask/ci/prepare.sh](../xtask/ci/prepare.sh), which prepares the CI and release containers: `RUSTUP_VERSION`, `RUSTUP_SHA256`, `RUSTUP_AARCH64_SHA256`, and `CARGO_DENY_VERSION`. This task compares each copy with the variable of the same name in the script. The [Contoso Expenses sample's Containerfile](../samples/contoso-dotnet/.devcontainer/Containerfile) and the [acceptance tools image's Containerfile](../factory/checks/acceptance/Containerfile) repeat the same pins except `CARGO_DENY_VERSION`, and the task checks them too. No file has a copy of its base image or Rust toolchain: both are build arguments with no default, which [xtask/ci/build-args.sh](../xtask/ci/build-args.sh) reads from [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image) and [rust-toolchain.toml](../rust-toolchain.toml). The task also checks that the [release workflow](../.github/workflows/release.yml) names one rust-crate-release revision in the release job's `uses:` line and `tool-ref` input and in the source job's `RCR_REF`. To check an edited copy of one of these Containerfiles, pass its path: `cargo xtask dev-container-pins <file>`. A copy whose path ends with the path of the sample's or the acceptance image's Containerfile has that file's pins, and any other copy has the dev container's.
 
 When every pin matches, the task prints one `ok:` line for each Containerfile with the number of pins, one that confirms that the release tool revisions match, and exits with status 0. Otherwise it prints each finding and exits with status 1. The `dev_container` tests run the task on the workspace's Containerfiles, so a mismatch also fails the `test` step of `cargo xtask ci`.
 
 ## cargo xtask factory-windows
 
-This task builds the four factory programs for Windows on Linux, so a Windows machine runs the factory without a Windows linker of its own. It builds `runner` and `copilot-dispatch` from `factory-runner`, `prompts` from `factory-prompts-check`, and `acceptance` from `factory-acceptance-check` with `cargo build --release --locked --target x86_64-pc-windows-gnu`. It copies `runner.exe`, `copilot-dispatch.exe`, `prompts.exe`, and `acceptance.exe` to `target/factory-windows` in the workspace, or to the folder after `--out-dir`, replacing an earlier copy, and writes `THIRD-PARTY-NOTICES.txt` there. It then prints the path of each file it wrote. The folder is in the workspace rather than in Cargo's target directory, so a container that mounts the checkout and sets `CARGO_TARGET_DIR` elsewhere still writes the files where the Windows machine sees them.
+This task builds the four factory programs for Windows on Linux, so a Windows machine runs the factory without a Windows linker of its own. It builds `runner` and `agent-dispatch` from `factory-runner`, `prompts` from `factory-prompts-check`, and `acceptance` from `factory-acceptance-check` with `cargo build --release --locked --target x86_64-pc-windows-gnu`. It copies `runner.exe`, `agent-dispatch.exe`, `prompts.exe`, and `acceptance.exe` to `target/factory-windows` in the workspace, or to the folder after `--out-dir`, replacing an earlier copy, and writes `THIRD-PARTY-NOTICES.txt` there. It then prints the path of each file it wrote. The folder is in the workspace rather than in Cargo's target directory, so a container that mounts the checkout and sets `CARGO_TARGET_DIR` elsewhere still writes the files where the Windows machine sees them.
 
 The task runs in the [dev container image](dev-container.md#build-the-factory-programs-for-windows), which has the target's standard library, the MinGW-w64 libraries the programs link statically, and the linker settings. Elsewhere the build fails, and the task names the image. Each executable links the MinGW-w64 runtime, winpthreads, and the GCC runtime libraries statically and loads only DLLs that Windows provides, so the folder needs no other file. `THIRD-PARTY-NOTICES.txt` holds the license texts of that runtime code and of every third-party crate the programs link on that target, generated as [cargo xtask notices](#cargo-xtask-notices) generates them, as [Windows factory programs](dependency-policy.md#windows-factory-programs) describes. After each build, the task reads the executable's import and delay-load import tables, prints each DLL it imports, and fails when one is outside its list of DLLs that Windows provides, `WINDOWS_DLLS` in [xtask/src/factory_windows.rs](../xtask/src/factory_windows.rs), and isn't a core API set (`api-ms-win-core-*`). The task's unit tests check its arguments, the files it writes, and that check, which they run on small executables they build in memory, one of which imports `libwinpthread-1.dll` and is refused. The CI `runtime (acceptance build image)` job runs the task in the image it builds from [.devcontainer/Containerfile](../.devcontainer/Containerfile).
 
@@ -461,7 +483,7 @@ The task prints `The pre-commit hook is on for this clone and its worktrees.`, o
 
 ## cargo xtask input-cache
 
-This task fills the input cache that `DOUBLE_INPUT_CACHE` names for [isolated workspace checks](hermetic-runs.md#input-cache). It downloads the locked crates with the account's Cargo settings, the portal's locked npm packages with the account's npm settings, and the system packages from the pinned image's repositories, and stores each file by the digest its lockfile records. It names each package the configured source can't supply and asks no other registry. `--manifest-path <path to Cargo.toml>` reads another workspace. Pass `crates`, `npm`, or `system` after the directory to fill only those kinds of input; without one, the task fills all three.
+This task fills the input cache that `DOUBLE_INPUT_CACHE` names for [isolated workspace checks](hermetic-runs.md#input-cache). It downloads the locked crates with the account's Cargo settings, the portal's locked npm packages with the account's npm settings, the cargo-deny releases that `xtask/ci/prepare.sh` pins, the advisory database with the account's Git settings, and the system packages from the pinned image's repositories, and stores each file by its digest, after checking the digest that its lockfile or pin records, where one does. It names each package the configured source can't supply and asks no other registry for the crates, npm packages, and system packages. The `deny` part downloads the cargo-deny archives from GitHub whatever the account's mirror settings are, so on a machine that reaches only a mirror, pass `crates npm system`. `--manifest-path <path to Cargo.toml>` reads another workspace. Pass `crates`, `deny`, `npm`, or `system` after the directory to fill only those kinds of input; without one, the task fills all four.
 
 ## cargo xtask lint
 
@@ -471,7 +493,7 @@ The task runs each step with the command that `cargo xtask ci` runs and prints t
 
 `cargo xtask lint --staged` runs only the rules of [cargo xtask lint-content](#cargo-xtask-lint-content), on the files staged for the next commit. It skips the other lint steps. The [pre-commit hook](local-checks.md#pre-commit-hook) runs it.
 
-[Continuous integration](continuous-integration.md) runs this task in its own job, at the same time as the job that runs `cargo xtask ci`.
+[Continuous integration](continuous-integration.md) runs this task in its own job, at the same time as the jobs that run the suite's other groups.
 
 ## cargo xtask lint-content
 
@@ -493,13 +515,51 @@ A target with a `#fragment` into a tracked Markdown file also has to name an anc
 
 The factory's `prompts --service-links` check shares only the anchor lookup and the fragment decoding with this rule: it finds anchors with `anchors` and compares a fragment, as written or decoded, with `names`, so the two agree on which anchors a page has and which anchor a fragment names. Its other link handling is its own, and [factory/README.md](factory/README.md#prompts-check-rules) describes it. It reads a link's path as written, it treats a query as part of the path, and it checks a line reference such as `#L10` as an anchor, so it rejects one unless the page has an anchor with that name.
 
+The table rule applies to the same Markdown files as the link rule. It reads the tables with `tables` from [azure-double-markdown](../crates/azure-double-markdown/src/tables.rs), which reads a page as the [GitHub Flavored Markdown tables extension](https://github.github.com/gfm/#tables-extension-) defines: a table is a header row followed by a delimiter row, such as `|---|---|`, with as many cells, and the rows after them up to an empty line or another block, such as a heading or a fence. A table in a list item or a block quote counts. Each line that starts with `|` outside a code block has to be in a table. Otherwise GitHub renders the line as text with its pipes, as it does when an empty line splits a table, and the rule reports the first line of each such block. The rule also reports a row with another number of cells than its table's header, because GitHub drops the extra cells and leaves missing ones empty. Like GitHub, it splits a row at each `|` without a backslash before it, even in inline code, so write `\|` for a pipe inside a cell. The rule is in [xtask/src/content/tables.rs](../xtask/src/content/tables.rs).
+
+The cell length rule applies to the Markdown files in `docs/services`, and reports each table cell there that shows more than 80 characters, because a longer cell is hard to read in a column. A cell that is only a method and a path may be longer, and so may the tables between the `operations`, `operations-matrix` and `coverage-matrix` markers, which other tools read cell by cell. It counts the characters of the rendered text, which it reads with `cell_texts` from [azure-double-markdown](../crates/azure-double-markdown/src/tables.rs). A link's target, an image, an HTML tag or comment, and the marks of emphasis and inline code don't count, and a table in a code block is no table. Each header cell counts too. The finding names the file, the line, and the length. To fix it, move the detail into a section below the table or into the code's documentation.
+
 The pinned source rule applies to every tracked Rust and Markdown file. It reads each link whose target is a `blob` or `tree` URL on `github.com` with a full 40-digit commit, and whose text has the URL's repository and a short commit, such as `azure-rest-api-specs@fa06e2af`. The repository may come with its owner, in emphasis or code marks, or after other words. The URL's commit has to start with the commit in the text. A reader checks the text and opens the URL, so the two have to agree. The rule skips a link to a branch or a tag, and text with another name before the `@`, such as a file name or a version.
 
 The package registry rule keeps committed files on the public registry of their ecosystem, `https://registry.npmjs.org/` for npm, crates.io for Rust, `https://api.nuget.org/v3/index.json` for NuGet, and PyPI for Python. It parses lockfiles, Cargo configuration, and `nuget.config`, so their formatting doesn't change the result, and it reports one that doesn't parse. It reports the `resolved` URL of a package record in a `package-lock.json` or `npm-shrinkwrap.json`, and the `source` of a package in a `Cargo.lock`. In a `.cargo/config.toml` or `.cargo/config`, it reports each `source` or `registries` entry other than `crates-io`, each key under `source.crates-io`, and `registries.crates-io.index`, so other settings for crates.io pass. In a `nuget.config`, it reports a source URL under `packageSources`, and it ignores comments and other sections. It also reports a `registry` setting or a `//` host line in a `.npmrc`, and any URL outside a comment in `requirements*.txt`, `constraints*.txt`, `pip.conf`, or `pip.ini` that names another source. It skips `tests/deny-fixtures`, which names other sources to test `cargo xtask deny`. Another registry can ask for authentication, so a build or a documented command that restores from it fails for a reader without access. If your environment requires another registry, set it when you run the command. The rule is in [xtask/src/content/registries.rs](../xtask/src/content/registries.rs).
 
+The pinned version rule asks that container images, actions, and runners are named exactly, so that they change only through a commit. It skips generated `.lock.yml` workflows, whose pins `gh aw compile` writes, and `fixtures` folders.
+
+It reports an image from `mcr.microsoft.com`, `ghcr.io`, `docker.io`, `quay.io`, `gcr.io`, `registry.k8s.io`, `public.ecr.aws`, `registry.access.redhat.com`, `registry.fedoraproject.org`, or an `azurecr.io` registry that has no digest, where these name it outside a comment line:
+
+- Containerfiles, workflows, actions, shell and PowerShell scripts, the hooks, dev container configurations, and VHS tapes.
+- The frontmatter of agentic workflows, and the fenced code blocks of Markdown pages.
+
+It also reports an image without a digest that names no registry, such as `debian:12`, only in these places:
+
+- A workflow's `container` and `services` images, a `docker://` action, and an action's `runs.image`.
+- In a Containerfile, `FROM`, `COPY --from`, `RUN --mount`, the `syntax` directive, and an `ARG` default that `FROM` names.
+- The image lists under `xtask/ci`.
+
+A digest is `@sha256:` and 64 lowercase hex characters, and it ends the image's name. Only closing quotes and brackets and the punctuation of a sentence or a command may follow it.
+
+In a workflow, an action, or agentic frontmatter, it reports:
+
+- An action or reusable workflow without a full commit and a version comment.
+- One that the rule's `ACTIONS` list doesn't name, because a pinned action can still download a tool at its latest release.
+- A `latest` runner in `runs-on` or in a matrix.
+
+The rule has limits:
+
+- It checks no install commands, such as `cargo install`, `pip install`, or `npm install`, and no requirements files or tool versions.
+- It doesn't see a short image name in a script, a Markdown page, a tape, or a dev container's `image`.
+- It can't tell a command from text, so an image in an `echo` or a trailing comment is reported too.
+- It leaves a name that a variable or a placeholder completes to whatever fills it in.
+- It doesn't check a value where a YAML alias repeats it, only where its anchor is.
+- It reads no Rust, so an image that code names isn't checked.
+
+A `localhost/` image is built on the machine, and `contoso.azurecr.io` is Microsoft's example registry, so both pass. Any other name from one of these registries in an example, including one that a command pushes to, needs a digest or a placeholder. The `ALLOWED` list names each image that some files may name without a digest, such as the latest release in the installation steps, with the reason, and the full check reports a file or an action that no longer needs its entry. The rule is in [xtask/src/content/versions.rs](../xtask/src/content/versions.rs).
+
 The layout rules keep the workspace quick to build and test as crates and tests are added, and only the full check runs them, because they compare several files. They read the members that the root [Cargo.toml](../Cargo.toml) lists, without the folders it excludes and without a member that is a workspace of its own, and they report a manifest that isn't valid TOML. The first rule reports a member that gives an external crate a version itself when the root manifest has it in `[workspace.dependencies]`, or when another member pins it too. A renamed dependency counts as the package it names. The finding names the manifest and line and says to write `workspace = true`. A crate that only one manifest uses may keep its version there, and a path dependency isn't external. The second rule applies to a crate that builds its integration tests as one executable, `tests/main.rs`: it reports a `.rs` file beside it that `main.rs` doesn't declare with `mod`, or name in a `#[path]` attribute, and that the manifest doesn't name as a `[[test]]` target. With `autotests = false`, Cargo never builds such a file, so its tests would pass by never running, and otherwise Cargo builds it as one more executable. The rules are in [xtask/src/content/layout.rs](../xtask/src/content/layout.rs).
 
-The cloud name rule keeps the public cloud's hosts out of product code. Each of a cloud's names comes from the cloud profile that Azure Double runs under, which [azure-double-cloud](../crates/azure-double-cloud/src/lib.rs) defines, so a host written into the code would stay the public cloud's under [Azure Double's own cloud](start-azure-double.md#choose-the-addressing). The rule reads every tracked Rust file under a crate's `src` folder, except that crate's files. It reads the file as Rust tokens and reports each literal, such as a string, that holds a public cloud host or a name under one, in any letter case. The hosts come from the public profile: the host of each Resource Manager audience, Microsoft Graph's host, Key Vault's host, the v1.0 issuer host, and the instance discovery host, `management.core.windows.net`, `management.azure.com`, `graph.microsoft.com`, `vault.azure.net`, `sts.windows.net`, and `login.microsoftonline.com`. A name with more labels after the host, such as `management.azure.com.example`, or a longer label before it, such as `my-graph.microsoft.com`, doesn't name it. The rule skips doc comments, each item under `#[cfg(test)]`, and each module file that a `#[cfg(test)] mod <name>;` declaration names, with the files under that module's folder. Test code may name public hosts to check how Azure Double handles them. The rule finds a test module's file from the file that declares it, which the staged check may not see, so only the full check runs this rule. It doesn't check names under `.localhost`. The rule is in [xtask/src/content/cloud_names.rs](../xtask/src/content/cloud_names.rs).
+The cloud name rule keeps the public cloud's hosts out of product code. Each of a cloud's names comes from the cloud profile that Azure Double runs under, which [azure-double-cloud](../crates/azure-double-cloud/src/lib.rs) defines, so a host written into the code would stay the public cloud's under [Azure Double's own cloud](start-azure-double.md#choose-the-addressing). The rule reads every tracked Rust file under a crate's `src` folder, except that crate's files. It reads the file as Rust tokens and reports each literal, such as a string, that holds a public cloud host or a name under one, in any letter case. The hosts come from the public profile: the host of each Resource Manager audience, Microsoft Graph's host, Key Vault's host, the v1.0 issuer host, and the instance discovery host, `management.core.windows.net`, `management.azure.com`, `graph.microsoft.com`, `vault.azure.net`, `sts.windows.net`, and `login.microsoftonline.com`. A name with more labels after the host, such as `management.azure.com.example`, or a longer label before it, such as `my-graph.microsoft.com`, doesn't name it. The rule skips doc comments, each item behind a `cfg` condition that is false outside tests, such as `#[cfg(test)]` or `#[cfg(all(test))]`, and the module files that only test code loads. It finds the file each `mod <name>;` declaration loads as the compiler does: from the module's name, or from a `path` attribute, including one that a `cfg_attr` whose condition holds in a production build applies. Inside an inline module, a declaration's file is under the folder named for that module, or under the folder that the inline module's own `path` attribute names, which is relative to the declaring file's folder for the outermost inline module, even in a file that isn't a crate root or `mod.rs`, and to the folder of the inline module around it for any other. A file, under `src` or outside it, is test-only only when a test-only declaration loads it, or it is under the folder of a test-only module found by name, no other declaration that the rule reads may load it, and it isn't a Cargo target's root. A declaration in a test-only file is test-only, so a chain of modules that only test code loads stays test-only through files outside `src`, and the rule skips each file under `src` in it. A declaration that isn't test-only keeps every file it may load read, so production wins when production and test code load the same file. The roots are the files Cargo compiles in production whatever else loads them: each crate's `src/lib.rs`, `src/main.rs`, the files in `src/bin`, each `main.rs` one folder below it and `build.rs`, which Cargo finds itself, and each library, binary or build script root that the crate's `Cargo.toml` names. A root that the manifest names replaces the one Cargo would find for the same target, as Cargo does: a `[lib]` `path` replaces `src/lib.rs`, a `[[bin]]` `path` replaces `src/bin/<name>.rs` and `src/bin/<name>/main.rs`, and also `src/main.rs` when the name is the package's, and a `build` value replaces `build.rs`. The rule reads the `mod` declarations of every file under `src` and of each root outside `src`, such as a build script, and follows each declaration that isn't test-only into every Rust file outside `src` that it may load, whose declarations it reads in turn. Modules can leave `src` and come back this way. A file outside `src` is production when a root or a declaration that isn't test-only in a production file loads it, and only then do its declarations keep the files they load read. It reports no literals outside `src`. When a declaration's file isn't settled, the rule reads every file it may load: a `path` that a `cfg_attr` with an unsettled condition may apply, on the declaration or on an inline module around it, leaves both the file or folder found by name and the one that path names read, and the modules of a file that a `path` attribute loads may be in either of two folders, so neither is skipped. A `path` whose value isn't a plain string, or that leaves the repository, could load any file, so the rule reads every file in that crate, and so does a crate whose manifest doesn't parse, names a root that way, or sets `autolib` or `autobins` to `false`, or whose root or module file outside `src` the rule can't read as Rust tokens. The rule sees only `mod` declarations, so a file that production code reaches another way, such as through `include!` or a macro that writes a `mod` declaration, can still be skipped when a test-only declaration loads it. Test code may name public hosts to check how Azure Double handles them. The rule finds a test module's file from the file that declares it, which the staged check may not see, so only the full check runs this rule. It doesn't check names under `.localhost`. The rule is in [xtask/src/content/cloud_names.rs](../xtask/src/content/cloud_names.rs).
+
+The generated page rule reports each page that [cargo xtask pages](#cargo-xtask-pages) writes when the page differs from what its sources give. Only the full check runs it, because a page's sources lie across the repository. For [tables from a YAML file](#tables-from-yaml-files), it reports a marker or a YAML entry that stops a table from being written, at its line.
 
 The test owner rule checks that each file under `crates/azure-double/tests/` has exactly one owner, and only the full check runs it. A service build may change only its service's `paths` in the [service registry](services/services.yaml) and the registry's top-level `shared` list, so a test file that no entry matches fails the build that must change it with `path-not-owned`. The rule reads the registry, and reports each tracked file under that folder that neither a service's `paths` nor `shared` matches, or that more than one of them matches. The finding names the file and, for a file with several owners, each owner, with `shared` for the list. A repository without the registry has no owners to check. The rule is in [xtask/src/content/owners.rs](../xtask/src/content/owners.rs).
 
@@ -617,11 +677,83 @@ exit 1
 
 `--merge <directory> --merge <directory>` doesn't rebuild Azure Double or run Podman. It combines the files that the release workflow's two build jobs built and checked, one directory for each static target that `release.rs` lists, `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, and takes no `--target`. Each directory holds one static build: its installer, its archive, `SHA256SUMS`, and optionally its container image, and nothing else. `SHA256SUMS` lists every other file in the directory, as [cargo xtask artifact-check](#cargo-xtask-artifact-check) reads it, and the files must have the checksums it lists, so the release holds the bytes that each build's own check passed. No file may be in both directories. The files together must be this version's release, with the installer and archive of each static target, and may hold each target's container image. They must pass the file checks that [cargo xtask artifact-check](#cargo-xtask-artifact-check) runs before it starts a container. `SHA256SUMS` and every file must be regular files, so the task refuses symbolic links and other special files. The output directory must be new or empty, and outside the input directories, so the merge never changes the files it reads, even when an output file would be a hard link to an input. The task refuses an output directory whose missing part holds `..`. Pass `--out-dir` when an input is `target/package`. The task writes the files unchanged into the output directory, with one `SHA256SUMS` that lists them in the order the build jobs write them: each target's installer, archive, and image. Each line is the line of that file in its directory's `SHA256SUMS`.
 
+## cargo xtask pages
+
+This task writes each documentation page that Azure Double generates from its sources, so the page shows what its sources hold. The pages are in `PAGES` in [xtask/src/pages.rs](../xtask/src/pages.rs). [Client endpoint probes](client-endpoints.md) comes from [cases.json](../tests/acceptance/client-endpoints/cases.json), which gives each results row its client package and outcomes and the text its client versions, and from [xtask/src/client_endpoints/page.rs](../xtask/src/client_endpoints/page.rs), which holds the rest of the page's text and rows. The [CLI guide](cli.md) comes from [xtask/src/cli_guide.rs](../xtask/src/cli_guide.rs), which holds its text and rows, and from [options.json](../crates/azure-double/src/cli/cloud/options.json), which declares the options of `azure-double cloud` for its option table and for `azure-double cloud --help`. The [crate table](architecture.md#workspace) of the architecture page comes from the root [Cargo.toml](../Cargo.toml) and each crate's manifest, as [xtask/src/crate_table.rs](../xtask/src/crate_table.rs) reads them: a row for each workspace member outside `factory` and `samples`, in path order, then for each crate the workspace excludes, with the crate's `description` as its role, or its `[package.metadata.architecture] role` when the description serves something else. Each is one plain sentence on one line, of at most 80 characters, and the task fails on a longer one or one with a line break, naming the manifest. Put a crate's detail in the `//!` documentation of its `lib.rs` or `main.rs`. For the crate table, the task writes only the text between the `<!-- crates:start -->` and `<!-- crates:end -->` comments. To change a generated page, change its sources, run the task, and commit the page with them. The task takes the workspace root as an optional argument, which the [pages tests](../xtask/tests/pages.rs) use to run it on a small workspace. It prints one line for each page, `Wrote <page>.` when it changed the page and `<page> is current.` otherwise:
+
+```console
+$ cargo xtask pages
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.81s
+     Running `target/debug/xtask pages`
+docs/client-endpoints.md is current.
+docs/cli.md is current.
+docs/architecture.md is current.
+```
+
+`--check` writes nothing and fails on a page that differs from what its sources give, or whose sources it can't render, such as a probe in `cases.json` that no results row shows or a crate without a `description` or with a long one, naming each such page; otherwise it prints `The generated pages are current.` [cargo xtask lint-content](#cargo-xtask-lint-content) runs the same check. It is a content rule, so the `content` step of [cargo xtask ci](#cargo-xtask-ci) and [cargo xtask lint](#cargo-xtask-lint) run it without a step of their own. The finding names the page and the command:
+
+```console
+$ cargo xtask lint-content
+...
+error: docs/client-endpoints.md:1: The page differs from what its sources give. Run `cargo xtask pages` and commit the result.
+The tracked files break the content rules in 1 place.
+$ echo "exit $?"
+exit 1
+```
+
+### Tables from YAML files
+
+A service page can keep its reference tables in YAML while its prose stays in Markdown. A `.yaml` file directly in a service's folder under [docs/services](services), such as [docs/services/azure-devops/operations.yaml](services/azure-devops/operations.yaml), holds the tables of the page with the same name beside it, such as `operations.md`, except that `reference.yaml` holds the tables of `README.md`. Write the page by hand, and mark where each table goes:
+
+```markdown
+<!-- table:reads:start -->
+<!-- table:reads:end -->
+```
+
+The task writes the table between its markers and changes nothing else on the page. It ignores a marker inside a fenced code block, so a page can show one as an example. To change a row, edit the YAML file, run the task and commit both files. [xtask/src/operations.rs](../xtask/src/operations.rs) and its modules write these tables, and the task finds each YAML file, so a new one needs no code.
+
+The YAML file holds status labels and entries grouped by their kind, and the task fails, naming the file and line, on any other key:
+
+- `statuses`: a list of status labels, each with a `label` and its `meaning`. The table that lists them goes between the markers named `statuses`. Keep each meaning short: the rule on [table cells](#cargo-xtask-lint-content) limits a cell to 80 characters.
+- `operations`, `cases`, `behaviors`, `scenarios`, `clients`, `settings`, `dependencies` and `contributions`: each a mapping from each table's name to the items of that kind that it shows.
+
+Each table has a `heading` for its first column, an optional `prefix`, which the page names before the table as the start of each path in it, and `items`. Each kind of item has a schema, a type in [xtask/src/operations/schema.rs](../xtask/src/operations/schema.rs), which refuses a field that it doesn't declare and an item without a field that it requires:
+
+| Kind | Item | Optional fields |
+|---|---|---|
+| `operations` | `method` and `path`, `name`, or all | `anchor`, `also`, `status`, `in_full`, and notes |
+| `cases` | `request` | `in_full`, `answer`, `source` |
+| `behaviors` | `behavior` | `status`, `in_full`, and notes |
+| `scenarios` | `scenario` | `status`, `in_full`, `behavior`, `source`, and notes |
+| `clients` | `name` | `in_full`, `version`, `setting`, `request`, `source` |
+| `settings` | `name` | `in_full`, and what the setting holds or accepts |
+| `dependencies` | `dependency` | None. `use` is required |
+| `contributions` | `contribution` | None. `target` and `context` are required |
+
+Every item needs a one-line `summary`, and what the first column shows must be one line of text too. An operation under [docs/services/azure-devops](services/azure-devops) also needs a `behavior`. The YAML file also holds other fields, such as the `behavior` of an operation or the `evidence` for it, each a string or a list of strings, except `also`. A `method` can list several methods, and `also` adds further methods and paths to an operation. The page shows one line per item, with its item, the summary, the status when any item in the table has one, and a `Details` link to the item's first line in the YAML file, such as `operations.yaml#L43`. A table that another program reads in its own layout, such as the portal's service catalog, adds a `contract` with a `summary`, an optional `marker`, and `columns`, each mapping a heading to a field of the items, with at least one column. The `item` column shows what the page's table shows, or `in_full` for an item that is shortened there. The task writes that table, with all its items, under a collapsed `<details>` element, between `<!-- <marker>:start -->` and `<!-- <marker>:end -->` comments when the contract names a marker.
+
+The YAML file is plain YAML without anchors, aliases, tags, or several documents, and its comments are for its readers. A link to a heading on the page names the page, such as `operations.md#policy`, so that it works in the YAML file, and a table on the page shows it as a fragment, such as `#policy`. The wording and link rules of [cargo xtask lint-content](#cargo-xtask-lint-content) apply to the YAML file as they apply to Markdown under `docs/`.
+
+The task refuses a page or a YAML file that is a link or isn't a regular file, or that sits under a linked folder, including a page with no YAML file. It replaces a changed page with a new file rather than writing into the old one.
+
+The task assumes a trusted checkout in a workspace that only your own account can change. Its link checks aren't a security boundary for a workspace that others can write to.
+
+Each table in the file needs its markers on the page, and each pair of markers needs its table. A page with markers and no YAML file fails too, so deleting or renaming the file can't leave old tables behind. With `--check`, the task fails on each page whose tables differ from what its YAML file gives, naming the page, the YAML file and the command that writes it, and at the line of a marker or a YAML entry that stops a table from being written. In this run, a table was edited by hand:
+
+```console
+$ cargo xtask pages --check
+docs/services/azure-devops/operations.md: The tables differ from what docs/services/azure-devops/operations.yaml gives. Make the change in docs/services/azure-devops/operations.yaml and run `cargo xtask pages`.
+$ echo "exit $?"
+exit 1
+```
+
+The Azure DevOps provider's unit tests also read [operations.yaml](services/azure-devops/operations.yaml), and fail when a registered route has no operation or an operation names a route that the provider doesn't register.
+
 ## cargo xtask portal-assets
 
 This task builds the static [portal](portal.md) into `portal/dist`. It runs the portal's `build.mjs` with Node.js, so install the portal's packages first, as the [portal README](../portal/README.md#build-and-open-the-portal) describes. [`cargo xtask ci`](#cargo-xtask-ci) and `cargo test -p xtask` both need Node.js on `PATH` and `portal/node_modules` installed (run `bash xtask/ci/prepare.sh portal` first); when either is missing, the task and its tests fail with a message naming the missing prerequisite instead of skipping. When the build fails for another reason, the task prints `portal asset build failed:` and the build's exit status, and exits with status 1.
 
-Most of the [portal asset tests](../xtask/tests/portal_assets.rs) need Node.js and `portal/node_modules` installed. They run the real build against a throwaway copy of `portal/dist` (set with the `XTASK_PORTAL_DIST` environment variable the task reads), so a killed test run can't corrupt the real `portal/dist`. The two missing-prerequisite tests point the task at a stand-in `portal` directory (`XTASK_PORTAL_DIR`) instead, so neither needs the real checkout.
+Most of the [portal asset tests](../xtask/tests/portal_assets.rs) need Node.js and `portal/node_modules` installed. They run the real build against a throwaway copy of `portal/dist` (set with the `XTASK_PORTAL_DIST` environment variable the task reads), so a killed test run can't corrupt the real `portal/dist`. The stale module test does the same with a copy of `portal/extensions/modules`, set with `XTASK_PORTAL_MODULES`. The two missing-prerequisite tests point the task at a stand-in `portal` directory (`XTASK_PORTAL_DIR`) instead, so neither needs the real checkout.
 
 When `node` isn't on the `PATH`, the task can't start the build:
 
@@ -638,6 +770,8 @@ exit 1
 ```
 
 `--check` rebuilds `portal/dist` the same way, then compares the result byte-for-byte with what was there before the build. `portal/dist` is marked `-text` in [.gitattributes](../.gitattributes) and embedded verbatim at compile time, so even a line-ending-only difference (such as one a tool reintroduces on a Windows checkout) counts as stale. It restores what was there before the build either way, writing back only the files that actually changed so an unchanged file keeps its original mtime, and it never leaves `portal/dist` changed. It fails and names every file the build adds, removes, or writes differently, telling you to run `cargo xtask portal-assets` and commit the result. [`cargo xtask ci`](#cargo-xtask-ci) runs `cargo xtask portal-assets --check` as its `portal-assets` step, so a stale `portal/dist` fails continuous integration.
+
+When `portal/dist` is current, `--check` also runs `node extensions/build.mjs --check` in `portal`. That check builds the [portal extension host](design/portal-extension-host.md#check-the-host) and its modules in memory and names each file under `portal/extensions/dist` and `portal/extensions/modules` that differs. The modules hold the service catalog, which is built from each service's page and acceptance suite, so a change to either can make it stale. To update it, run `npm run build` in `portal` and commit the result.
 
 ```console
 $ cargo xtask portal-assets --check
@@ -698,12 +832,71 @@ A changed tracked file adds `.dirty`, such as `0.1.1-dev+3f2c9a1b4d5e.dirty`, an
 
 ## cargo xtask verus
 
-This task checks the executable `Precondition::check` against its current `ensures` clause. The task cannot tell whether the clause is correct or strong enough to specify the intended write decision. Compare the clause with the [precondition proof](design/state-store.md#precondition-proof).
+This task checks each listed executable function against its current `ensures` clause. The task cannot tell whether a clause is correct or strong enough to specify the intended behavior. Compare the state store's clause with the [precondition proof](design/state-store.md#precondition-proof), and the Graph page range's clause with the [Graph page contract](services/graph/routes.md#routes-and-queries).
 
-The [CI workflow](continuous-integration.md#state-store-proof) runs it separately from `cargo xtask ci`. Ordinary builds and tests need no Verus installation. [Prepare the pinned tools and run the proof offline](local-checks.md#verify-the-state-store-precondition).
+The [CI workflow](continuous-integration.md#verus-proofs) runs it separately from `cargo xtask ci`. Ordinary builds and tests need no Verus installation. [Prepare the pinned tools and run the proofs offline](local-checks.md#verify-the-verus-proofs).
 
-The task checks that only the [proof package](../crates/azure-double-state/verus/Cargo.toml) sets `package.metadata.verus.verify = true` outside `tests/`. Both the proof and the product must build the same library source. The task checks the proof's own locked dependencies with [cargo xtask deny](#cargo-xtask-deny), then runs Verus in a fresh target directory. It rejects a partial or empty result, a verifier error or a result without a successful check of the executable `Precondition::check`. The separate `vstd` result and generated methods cannot establish that proof.
+The `[[proofs]]` list in the [tool pins](../xtask/ci/verus.toml) names each proof package, its production package and source, and the full production paths of the executable functions it verifies:
 
-Keep the checkout unchanged during verification. The task reads the manifests, library source, proof lockfile, tool pins and dependency policy before and after the check. It fails if those reads differ. It cannot detect an edit that another process undoes between the two reads.
+```toml
+[[proofs]]
+manifest = "crates/azure-double-state/verus/Cargo.toml"
+package = "azure-double-state-proof"
+production = "azure-double-state"
+source = "crates/azure-double-state/src/lib.rs"
+functions = ["azure_double_state::Precondition::check"]
+```
 
-On success the task exits with status 0. After the dependency report, the last line is JSON. `target` identifies the executable method, `verus` gives the verifier version, `verified` counts functions in the proof package, `errors` counts verification errors and `duration_ms` measures the verifier run in milliseconds, including dependencies. On failure the task exits with status 1 and prints the cause to standard error.
+The listed manifests must be exactly the ones outside `tests/` that set `package.metadata.verus.verify = true`. Each proof package must build its library from the listed source. The production package's library or one of its binaries must compile that source as its crate root or as a module that `mod` declarations reach. The task reads those declarations as Rust tokens, as the [cloud name rule](#cargo-xtask-lint-content) does, so comments, doc comments, inline modules and attributes split across lines read as the compiler reads them. A `cfg` condition is evaluated as a production build sets it: `test` is false, and `all`, `any` and `not` combine their conditions. A `cfg_attr` applies its attributes when its condition holds there and none when it is false, so `cfg_attr(not(test), cfg(test))` makes a module test code. A module behind a condition that is false there, such as `cfg(test)` or `cfg(all(test))`, or whose file a `path` attribute names, doesn't count, and `cfg(not(test))` keeps a module. A declaration on the way to the source behind any other condition, such as a feature or a target, stops the task with its file, line and condition, because the task can't settle whether a production build compiles it. So does a `cfg_attr` whose condition is unsettled and whose attributes include `cfg`, `cfg_attr` or `path`, and a `cfg_attr` that applies a `path`. Each function must be in that source, named by the crate that compiles it: a binary's crate name is its target name with `-` replaced by `_`. The Graph page range, for example, is `azure_double::graph::range::page` because the `azure-double` binary declares `mod graph;` and `graph.rs` declares `mod range;`. A manifest, package or source listed twice, or a function listed twice in one proof, stops the task.
+
+`cargo xtask verus --list-manifests` prints each listed proof's manifest, one per line, read with the same parser as the check, and verifies nothing. Because the list is one path per line, the parser rejects a manifest path that contains a line feed or carriage return, and both the listing and the check stop with an error that names the proof's package. [Preparation](continuous-integration.md#verus-proofs) fetches the proofs' locked crates from that list.
+
+The task checks each proof's own locked dependencies with [cargo xtask deny](#cargo-xtask-deny), then runs Verus on each proof package, the **root**, in turn. The roots share one fresh build folder, so the first one compiles and verifies `vstd` and the others reuse that build: in one local run the state store root took 77,250 milliseconds and the Graph root 1,851. No root reuses a result from an earlier run. The task rejects a root's partial or empty result or a verifier error. Each listed function needs exactly one successful result in executable mode in its own root's report. A missing, duplicate or failed result, or a result from another root, fails the task even when every other function passes. The separate `vstd` result and generated methods cannot establish a proof.
+
+Keep the checkout unchanged during verification. The task reads the manifests, the listed sources and the module files that reach them, the proof lockfiles, the tool pins and the dependency policy before and after the check. It fails if those reads differ. It cannot detect an edit that another process undoes between the two reads.
+
+On success the task exits with status 0. After the dependency reports, the last line is JSON, shown here on several lines:
+
+```json
+{
+  "duration_ms": 79104,
+  "errors": 0,
+  "roots": [
+    {
+      "duration_ms": 77250,
+      "manifest": "crates/azure-double-state/verus/Cargo.toml",
+      "package": "azure-double-state-proof",
+      "source": "crates/azure-double-state/src/lib.rs",
+      "targets": [
+        {"function": "azure_double_state::Precondition::check", "mode": "exec", "success": true}
+      ],
+      "verified": 15
+    },
+    {
+      "duration_ms": 1851,
+      "manifest": "crates/azure-double/verus/Cargo.toml",
+      "package": "azure-double-graph-proof",
+      "source": "crates/azure-double/src/graph/range.rs",
+      "targets": [
+        {"function": "azure_double::graph::range::page", "mode": "exec", "success": true}
+      ],
+      "verified": 8
+    }
+  ],
+  "verified": 23,
+  "verus": "0.2026.12.13.c2ee748"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `verus` | The verifier version |
+| `verified` | The functions verified across all roots |
+| `errors` | The verification errors, always 0 on success |
+| `duration_ms` | All verifier runs in milliseconds, including dependencies |
+| `roots[].package`, `manifest`, `source` | The proof package, its manifest and the production source it builds |
+| `roots[].verified` | The functions verified in that root |
+| `roots[].duration_ms` | That root's verifier run in milliseconds; the first root includes `vstd` |
+| `roots[].targets[]` | Each listed function by its production path, with its mode and result |
+
+On failure the task exits with status 1 and prints the cause to standard error. Each verification failure starts with the root's package and manifest, such as `azure-double-state-proof (crates/azure-double-state/verus/Cargo.toml):`. The task still runs the other roots, so it reports every failing root at once.

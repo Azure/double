@@ -25,6 +25,14 @@
 //! ```
 //!
 //! [Microsoft Entra national clouds]: https://learn.microsoft.com/en-us/entra/identity-platform/authentication-national-cloud
+//!
+//! The crate also names `azure-double.localhost`, the suffix of Azure Double's own names, and the
+//! wildcard vault name under it. Each vault at `<vault>.vault.<suffix>` challenges for
+//! `vault.<suffix>`, and the installation leaf's Key Vault name reads the suffix too. `Origins`
+//! carries the profile to every provider. `init` names Resource Manager's service principal in its
+//! seed for the audiences of the profile that `--addressing` chooses, and the cloud name rule of
+//! [cargo xtask lint-content](https://github.com/Azure/double/blob/main/docs/xtask.md#cargo-xtask-lint-content) reads the public cloud's
+//! hosts from [`CloudProfile::public`]. The crate has no dependencies.
 
 use std::error::Error;
 use std::fmt;

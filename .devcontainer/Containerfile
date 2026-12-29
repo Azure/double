@@ -20,6 +20,7 @@ LABEL org.azure.double.base="${AZURE_LINUX_IMAGE}" org.azure.double.toolchain="$
 # cargo xtask dev-container-pins checks that these pins match xtask/ci/prepare.sh.
 ARG RUSTUP_VERSION=1.29.3
 ARG RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+ARG RUSTUP_AARCH64_SHA256=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
 # The SHA-256 of rust-mingw-<RUST_TOOLCHAIN>-x86_64-pc-windows-gnu.tar.xz for the toolchain in
 # rust-toolchain.toml. Update it with the toolchain, from the .sha256 file Rust publishes beside the
 # archive; the build fails while it names another toolchain's archive.
@@ -57,9 +58,15 @@ RUN mkdir -p .cargo/registry .cargo/advisory-dbs \
         printf '[source.mirror]\nregistry = "%s"\n\n[source.crates-io]\nreplace-with = "mirror"\n' \
             "$CARGO_REGISTRY_MIRROR" > .cargo/config.toml; \
     fi \
+    && arch=$(uname -m) \
+    && case "$arch" in \
+        x86_64) sha256=$RUSTUP_SHA256 ;; \
+        aarch64) sha256=$RUSTUP_AARCH64_SHA256 ;; \
+        *) echo "The build runs on x86_64 or aarch64, not $arch." >&2; exit 1 ;; \
+    esac \
     && curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --output rustup-init \
-        "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
-    && echo "${RUSTUP_SHA256}  rustup-init" | sha256sum --check --strict \
+        "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${arch}-unknown-linux-gnu/rustup-init" \
+    && echo "${sha256}  rustup-init" | sha256sum --check --strict \
     && chmod +x rustup-init \
     && ./rustup-init -y --no-modify-path --profile minimal \
         --default-toolchain "$RUST_TOOLCHAIN" --component clippy --component rustfmt \
@@ -73,7 +80,7 @@ RUN mkdir -p .cargo/registry .cargo/advisory-dbs \
     && tar -xJf "$mingw" --strip-components=7 --wildcards \
         -C "$sysroot/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained" '*/self-contained/*.a' \
     && rm "$mingw" \
-    && ln -s "$sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-ar" \
+    && ln -s "$sysroot/lib/rustlib/${arch}-unknown-linux-gnu/bin/llvm-ar" \
         .cargo/bin/x86_64-w64-mingw32-dlltool \
     && if [ "$INSTALL_CARGO_DENY" = true ]; then \
         cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked; \

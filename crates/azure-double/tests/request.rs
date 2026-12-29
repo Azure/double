@@ -3,11 +3,21 @@
 //! `GET /api/management/requests` shows the newest entries. `start --request-log <path>` also
 //! appends each entry to a file as one line of JSON.
 
+#[cfg(unix)]
+use crate::support::child::{Child, HANG_LIMIT};
 use crate::support::instance;
+#[cfg(unix)]
+use crate::support::pipe::Pipe;
+use crate::support::tls_client::StateHome;
 use crate::support::unseeded;
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
+#[cfg(unix)]
+use std::fs::OpenOptions;
+#[cfg(unix)]
+use std::io::{BufRead as _, BufReader, Write as _};
+#[cfg(unix)]
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -44,6 +54,8 @@ fn host_help_and_management_choices_match_the_listeners_and_optional_filters_wor
             "--devops-port",
             "0",
             "--blob-port",
+            "0",
+            "--queue-port",
             "0",
             "--app-configuration-port",
             "0",
@@ -142,6 +154,47 @@ fn cloud_discovery_reports_the_running_listeners_and_records_the_request() {
         405
     );
     assert_eq!(server.send("graph", "GET", path, &[]).status, 501);
+}
+
+/// The entry gives the ID of the sign-in route, so a script finds token requests by `route:token`.
+#[test]
+fn a_sign_in_request_is_recorded_with_the_id_of_its_route() {
+    let server = Instance::start(BIN, &[]);
+    for (method, path) in [
+        ("POST", "/common/oauth2/v2.0/token"),
+        ("GET", "/common/.well-known/openid-configuration"),
+        ("GET", "/common/discovery/v2.0/keys"),
+        ("GET", "/common/discovery/keys"),
+    ] {
+        server.send("authority", method, path, &[]);
+    }
+    let entries = list(&server, "?host=authority");
+    let answered: Vec<&Value> = entries.iter().map(|entry| &entry["answeredBy"]).collect();
+    assert_eq!(
+        answered,
+        [
+            "route:token",
+            "route:discovery-v1",
+            "route:keys",
+            "route:keys-v1"
+        ]
+    );
+}
+
+/// An update of a named version has its own route ID, so a script tells it apart from an update of
+/// the newest version.
+#[test]
+fn a_secret_update_is_recorded_with_the_id_of_its_route() {
+    let server = Instance::start(BIN, &[]);
+    for path in ["/secrets/s1/", "/secrets/s1/0123"] {
+        server.send("keyVault", "PATCH", path, &[]);
+    }
+    let entries = list(&server, "?host=keyVault");
+    let answered: Vec<&Value> = entries.iter().map(|entry| &entry["answeredBy"]).collect();
+    assert_eq!(
+        answered,
+        ["route:update-secret", "route:update-secret-version"]
+    );
 }
 
 /// The list that `ARM_CLOUD_METADATA_URL` makes the Azure CLI read holds the cloud twice: as the
@@ -559,6 +612,43 @@ fn each_filter_narrows_the_entries() {
     }
 }
 
+/// The status filter takes 100 to 599. A number that isn't an HTTP status code is refused rather
+/// than matching nothing.
+#[test]
+fn the_status_filter_refuses_a_number_that_is_not_an_http_status_code() {
+    let server = Instance::start(BIN, &[]);
+    assert_eq!(server.send("graph", "GET", "/one", &[]).status, 501);
+    for bound in ["100", "599"] {
+        assert_eq!(
+            paths(&list(&server, &format!("?host=graph&status={bound}"))),
+            Vec::<&str>::new(),
+            "{bound}"
+        );
+    }
+    // 66037 is 501 in its low 16 bits, so a conversion that drops the others matches the request.
+    for status in ["99", "600", "-1", "66037"] {
+        let refusal = format!(
+            "The status {status} isn't an HTTP status code. Send one from 100 to 599, such as 501."
+        );
+        let answer = server.call(
+            "GET",
+            &format!("/api/management/requests?status={status}"),
+            None,
+            None,
+        );
+        assert_eq!(answer.status, 400, "{status}: {}", answer.text());
+        assert_eq!(answer.json()["error"]["code"], "InvalidInput", "{status}");
+        assert_eq!(answer.json()["error"]["message"], refusal, "{status}");
+    }
+    let output = server.run(&["request", "list", "--status", "600"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(output.stdout, b"");
+    assert_eq!(
+        stderr(&output).trim_end(),
+        "InvalidInput: The status 600 isn't an HTTP status code. Send one from 100 to 599, such as 501."
+    );
+}
+
 /// The command sends its options as the API's query and prints what the API returns. Without
 /// `--output json` it prints the same table `fault list` does.
 #[test]
@@ -670,7 +760,8 @@ fn concurrent_requests_below_the_bound_lose_no_entries() {
 /// any lines already in the file.
 #[test]
 fn the_json_lines_file_matches_the_ring() {
-    let path = scratch("matches");
+    let scratch = StateHome::new("request-log-matches");
+    let path = scratch.path().join("log.jsonl");
     fs::write(&path, "{\"earlier\":true}\n").expect("the file is written");
     let server = Instance::start(BIN, &["--request-log", path.to_str().expect("UTF-8 path")]);
     assert_eq!(
@@ -706,29 +797,30 @@ fn the_json_lines_file_matches_the_ring() {
     assert!(!text.contains("key=v"), "{text}");
 
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let fresh = scratch("fresh");
-        let _ = fs::remove_file(&fresh);
-        let second = Instance::start(BIN, &["--request-log", fresh.to_str().expect("UTF-8 path")]);
-        assert_eq!(second.send("graph", "GET", "/p", &[]).status, 501);
-        let mode = fs::metadata(&fresh)
-            .expect("the log exists")
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600, "{mode:o}");
-        drop(second);
-        let _ = fs::remove_file(&fresh);
-    }
+    assert_a_new_log_is_private();
     drop(server);
-    let _ = fs::remove_file(&path);
+}
+
+/// A file that `--request-log` creates is readable and writable by its owner only.
+#[cfg(unix)]
+fn assert_a_new_log_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = StateHome::new("request-log-fresh");
+    let fresh = scratch.path().join("log.jsonl");
+    let second = Instance::start(BIN, &["--request-log", fresh.to_str().expect("UTF-8 path")]);
+    assert_eq!(second.send("graph", "GET", "/p", &[]).status, 501);
+    let mode = fs::metadata(&fresh)
+        .expect("the log exists")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600, "{mode:o}");
 }
 
 /// Requests that race reach the `--request-log` file in the order the API lists them.
 #[test]
 fn concurrent_requests_reach_the_file_in_the_listed_order() {
-    let path = scratch("order");
-    let _ = fs::remove_file(&path);
+    let scratch = StateHome::new("request-log-order");
+    let path = scratch.path().join("log.jsonl");
     let server = Instance::start(BIN, &["--request-log", path.to_str().expect("UTF-8 path")]);
     let port = server.port("graph");
     let threads = 32;
@@ -757,7 +849,6 @@ fn concurrent_requests_reach_the_file_in_the_listed_order() {
     assert_eq!(ring.len(), threads * each);
     assert_eq!(paths(&file), paths(&ring));
     drop(server);
-    let _ = fs::remove_file(&path);
 }
 
 /// Without `--request-log` the log stays in memory, and a path that cannot be opened stops `start`
@@ -811,6 +902,67 @@ fn a_request_log_that_cannot_be_opened_stops_start() {
         String::from_utf8_lossy(&help.stdout).contains("--request-log <path>"),
         "{}",
         String::from_utf8_lossy(&help.stdout)
+    );
+}
+
+/// When the file `--request-log` names can't be written any more, Azure Double warns once on
+/// standard error, stops writing the file, and keeps answering requests and listing them. The file
+/// here is a named pipe, because a write to one fails once nothing reads it.
+#[cfg(unix)]
+#[test]
+fn a_request_log_that_cannot_be_written_warns_once_and_keeps_the_list() {
+    let path = scratch("unwritable");
+    let _ = fs::remove_file(&path);
+    let pipe = Pipe::make(path);
+    let path = &pipe.0;
+    // Another process reads the pipe. Were it open in this one, a process that another test starts
+    // at the same moment could hold a copy of it, and the writes below would succeed.
+    let mut reader = Child::spawn(Command::new("head").args(["-n", "1"]).arg(path));
+
+    let server = Instance::start(BIN, &["--request-log", path.to_str().expect("UTF-8 path")]);
+    assert_eq!(server.send("graph", "GET", "/written", &[]).status, 501);
+    let entry: Value = serde_json::from_str(&reader.line()).expect("the entry is JSON");
+    assert_eq!(entry["path"], "/written", "{entry}");
+    let (status, _, errors) = reader.exit_within(HANG_LIMIT);
+    assert!(status.success(), "{errors}");
+
+    for path in ["/first-failure", "/after-failure"] {
+        assert_eq!(server.send("graph", "GET", path, &[]).status, 501, "{path}");
+    }
+
+    // The pipe can be written again, but its first line is the test's, not a later request's.
+    // Opening it to read and write doesn't wait for another process to open it.
+    let mut opened = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .expect("the pipe opens");
+    assert_eq!(server.send("graph", "GET", "/writable", &[]).status, 501);
+    opened
+        .write_all(b"from the test\n")
+        .expect("the pipe is writable");
+    let mut line = String::new();
+    BufReader::new(opened)
+        .read_line(&mut line)
+        .expect("the line is readable");
+    assert_eq!(line, "from the test\n");
+
+    let entries = list(&server, "?host=graph");
+    assert_eq!(
+        paths(&entries),
+        ["/written", "/first-failure", "/after-failure", "/writable"]
+    );
+    let errors = server.stop();
+    let warnings: Vec<_> = errors
+        .lines()
+        .filter(|line| line.contains("request log"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{errors}");
+    assert!(
+        warnings[0].starts_with(
+            "warning: the request log file can't be written, so it stops recording here; the API still lists requests: "
+        ),
+        "{errors}"
     );
 }
 
@@ -873,6 +1025,7 @@ fn later(seconds: u64) -> String {
 }
 
 /// A file path in the temporary folder that no other test uses.
+#[cfg(unix)]
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"

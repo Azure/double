@@ -53,6 +53,17 @@ fn commit(root: &Path, manifest: &str) -> Option<Commit> {
     if Path::new(top.trim_end()).canonicalize().ok()? != root.canonicalize().ok()? {
         return None;
     }
+    let (id, dirty) = head(root)?;
+    let tag = format!("v{manifest}");
+    let tagged = git(root, &["tag", "--points-at", "HEAD", "--list", &tag])?
+        .lines()
+        .any(|line| line == tag);
+    Some(Commit { id, dirty, tagged })
+}
+
+/// The ID of the commit checked out at `root`, and whether tracked files differ from it, or `None`
+/// when Git can't read them.
+pub(crate) fn head(root: &Path) -> Option<(String, bool)> {
     let id = git(root, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])?
         .trim_end()
         .to_owned();
@@ -68,11 +79,7 @@ fn commit(root: &Path, manifest: &str) -> Option<Commit> {
         ],
     )?
     .is_empty();
-    let tag = format!("v{manifest}");
-    let tagged = git(root, &["tag", "--points-at", "HEAD", "--list", &tag])?
-        .lines()
-        .any(|line| line == tag);
-    Some(Commit { id, dirty, tagged })
+    Some((id, dirty))
 }
 
 /// The standard output of `git` with `args` in `dir`, or `None` when it fails. The variables that

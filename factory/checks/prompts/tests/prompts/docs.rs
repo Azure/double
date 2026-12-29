@@ -1320,6 +1320,26 @@ pub(crate) fn operation_and_client_links_have_sources() {
     )
     .names("write-service-docs: operation-spec-mismatch: ResourceGroups_List");
 
+    // The scope's location can add a note after the specification's URL.
+    let mut scope = fixture("select-scope");
+    for operation in scope["operations"].as_array_mut().unwrap() {
+        if operation["name"] == "ResourceGroups_List" {
+            let url = operation["source"]["location"].as_str().unwrap();
+            let url = url.split('#').next().unwrap();
+            operation["source"]["location"] = json!(format!("{url} (path /resourcegroups, get)"));
+        }
+    }
+    let tree = Tree::new("docs-op-note");
+    tree.edit(DOC, &format!("({LIST})"), &format!("({SPEC})"));
+    let mut docs = fixture(STEP);
+    for link in docs["links"].as_array_mut().unwrap() {
+        if link["target"] == LIST {
+            link["target"] = json!(SPEC);
+        }
+    }
+    tree.check_with(STEP, &docs, &[("select-scope", &scope)])
+        .passes(STEP);
+
     let tree = Tree::new("docs-client-setting");
     let client = "https://learn.microsoft.com/python/api/azure-mgmt-resource/azure.mgmt.resource.resourcemanagementclient";
     tree.edit(

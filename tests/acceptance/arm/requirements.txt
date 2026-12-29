@@ -1,0 +1,10 @@
+azure-core==1.41.0
+azure-mgmt-core==1.6.0
+azure-mgmt-resource-subscriptions==1.0.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
+idna==3.21
+isodate==0.7.2
+requests==2.34.2
+typing-extensions==4.16.0
+urllib3==2.8.1

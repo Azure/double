@@ -362,6 +362,40 @@ fn a_port_in_use_is_explained_with_the_option_that_changes_it() {
     );
 }
 
+/// Services whose origins have the same port share one listener, so the message names them all and
+/// the option of each.
+#[test]
+fn a_port_in_use_is_explained_with_every_service_that_shares_it() {
+    let taken = TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
+    let port = taken.local_addr().expect("a bound address").port();
+    let origin = |name: &str| format!("https://{name}.azure-double.localhost:{port}");
+    let state = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("shared-port-in-use");
+    if state.exists() {
+        std::fs::remove_dir_all(&state).expect("the old test directory is removable");
+    }
+    let (status, stdout, stderr) = run_start_in(
+        &state,
+        &[
+            "--authority-origin",
+            &origin("login"),
+            "--graph-origin",
+            &origin("graph"),
+            "--key-vault-origin",
+            &origin("contoso.vault"),
+        ],
+    );
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert_eq!(stdout, "", "nothing is reported ready");
+    assert_eq!(
+        stderr,
+        format!(
+            "Port {port} is already in use, so the listener that sign-in authority, Microsoft \
+             Graph, and Key Vault share can't start. Stop the program that uses it, or choose \
+             another port with --authority-origin, --graph-origin, and --key-vault-origin.\n"
+        )
+    );
+}
+
 /// An HTTPS origin is `https://`, a host, and an optional port, with nothing else.
 #[test]
 fn an_origin_that_isnt_https_or_has_more_than_a_host_and_port_is_refused() {
