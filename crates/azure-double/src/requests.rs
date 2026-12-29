@@ -4,12 +4,13 @@
 //! Every listener records each request it answers in a ring of the last [`RING_SIZE`] entries,
 //! held in memory. An entry has the time the request arrived, the listener's host, the method,
 //! the path, the query with every value but `api-version` replaced by `REDACTED`, the status, how
-//! long the answer took, and what answered it. An entry never holds a header, a body, or any
-//! other part of a request, so tokens and credentials never reach it. The values taken from a
-//! header are a GUID in the answer's `x-ms-correlation-request-id`, kept as a parsed `Guid`, which
-//! the monitor reads, and the client: the first product token of the request's `User-Agent`, kept
-//! only when it is a short name, so no free text reaches the log. A list with `after` shows both,
-//! and the service whose route the request matches.
+//! long the answer took, and what answered it. An entry never holds a body or a whole header, so
+//! an `Authorization` header and its token never reach it. The values taken from a header are a
+//! GUID in the answer's `x-ms-correlation-request-id`, kept as a parsed `Guid`, which the monitor
+//! reads, and the client: the first product token of the request's `User-Agent`, kept only when it
+//! is a short name, so no free text reaches the log. The client is kept as it arrived, and the log
+//! can't tell a name from a secret, so the guide warns against a secret in a `User-Agent`. A list
+//! with `after` shows both, and the service whose route the request matches.
 //!
 //! `azure-double request list` and the `/api/management/requests` route list the ring, and the
 //! management listing declares the operations for any generated page. With `after`, the list reads
@@ -640,7 +641,8 @@ const CLIENT_LIMIT: usize = 64;
 /// The client a `User-Agent` value names: its first product token (RFC 9110, section 10.1.5), the
 /// text before the first `/` or whitespace, kept only when it is 1 to [`CLIENT_LIMIT`] ASCII
 /// letters, digits, `.`, `_`, or `-`. Any other value names no client, so a version, a comment or
-/// free text never reaches the log.
+/// free text never reaches the log. A token that passes is kept as it arrived: the check can't
+/// tell a client's name from a secret.
 pub(crate) fn client(user_agent: &[u8]) -> Option<String> {
     let token = user_agent
         .split(|byte| *byte == b'/' || byte.is_ascii_whitespace())
