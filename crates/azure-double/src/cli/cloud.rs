@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode, Stdio};
 
 use azure_double_provider::cloud::CloudProfile;
+use azure_double_provider::registry::{Protocol, Registry};
 use azure_double_provider::{Host, Origins, usage_error};
 use serde_json::{Map, Value, json};
 
@@ -370,9 +371,27 @@ pub(super) fn run(
 pub(super) fn status(
     args: impl Iterator<Item = OsString>,
     environment: &Environment,
+    registry: &Registry,
 ) -> io::Result<ExitCode> {
     match parse(Some(Command::Status), args) {
-        Ok(Some(request)) => status::run(&request, environment, Platform::current()),
+        Ok(Some(request)) => match registry.endpoints() {
+            Ok(endpoints) => {
+                let hosts: Vec<Host> =
+                    Host::including(endpoints.iter().map(|endpoint| endpoint.host)).collect();
+                let streams: Vec<(Host, &str)> = endpoints
+                    .iter()
+                    .filter_map(|endpoint| match endpoint.protocol {
+                        Protocol::Http => None,
+                        Protocol::Stream { scheme } => Some((endpoint.host, scheme)),
+                    })
+                    .collect();
+                status::run(&request, environment, Platform::current(), &hosts, &streams)
+            }
+            Err(problem) => {
+                writeln!(io::stderr().lock(), "{problem}")?;
+                Ok(ExitCode::FAILURE)
+            }
+        },
         Ok(None) => help(STATUS_HELP),
         Err(Usage(message, argument)) => usage_error(message, &argument, STATUS_HELP_COMMAND),
     }

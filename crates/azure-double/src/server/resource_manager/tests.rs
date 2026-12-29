@@ -473,6 +473,7 @@ impl Server {
                     authorizer,
                     resources,
                     admission,
+                    streams: Vec::new(),
                 },
                 None,
                 CloudProfile::public(),

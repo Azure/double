@@ -2,10 +2,12 @@
 
 use std::path::PathBuf;
 
+use azure_double_provider::registry::Protocol;
 use tokio_rustls::rustls::pki_types::{IpAddr, ServerName};
 
-/// An HTTPS origin given on the command line.
-pub(in crate::cli) struct HttpsOrigin {
+/// The origin of a listener with TLS, given on the command line: an HTTPS origin, or the origin of a
+/// provider's stream listener.
+pub(in crate::cli) struct TlsOrigin {
     /// The value as given, for messages.
     pub(super) given: String,
     /// The host, in lowercase.
@@ -13,17 +15,22 @@ pub(in crate::cli) struct HttpsOrigin {
     pub(super) port: u16,
 }
 
-impl HttpsOrigin {
+impl TlsOrigin {
     /// Parses `https://<host>` or `https://<host>:<port>`, with an optional trailing `/`. The
     /// host is a DNS name or an IPv4 address; for IPv6 loopback, `localhost` also listens on
     /// `::1`. It may also be `*.` followed by a DNS name, for every name one label under it, such
     /// as `*.vault.azure.net` for every vault.
     pub(in crate::cli) fn parse(given: &str) -> Option<Self> {
-        let scheme = given.get(..8)?;
-        if !scheme.eq_ignore_ascii_case("https://") {
+        Self::parse_as(Protocol::Http, given)
+    }
+
+    /// Parses an origin that speaks `protocol` over TLS, as [`TlsOrigin::parse`] does for
+    /// HTTPS. Only HTTPS has a default port, so any other origin needs one.
+    pub(super) fn parse_as(protocol: Protocol, given: &str) -> Option<Self> {
+        let (scheme, rest) = given.split_once("://")?;
+        if !scheme.eq_ignore_ascii_case(&protocol.scheme(true)) {
             return None;
         }
-        let rest = &given[8..];
         let authority = rest.strip_suffix('/').unwrap_or(rest);
         if authority.contains(['/', '?', '#', '@', '[', ']']) {
             return None;
@@ -32,8 +39,8 @@ impl HttpsOrigin {
             Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
                 (host, port.parse().ok()?)
             }
-            Some(_) => return None,
-            None => (authority, 443),
+            None if protocol == Protocol::Http => (authority, 443),
+            _ => return None,
         };
         let (wildcard, name) = match host.strip_prefix("*.") {
             Some(name) => (true, name),
@@ -77,10 +84,12 @@ impl HostCertificateFiles {
 
 #[cfg(test)]
 mod tests {
-    use super::{HostCertificateFiles, HttpsOrigin};
+    use azure_double_provider::registry::Protocol;
+
+    use super::{HostCertificateFiles, TlsOrigin};
 
     fn parsed(origin: &str) -> Option<(String, u16)> {
-        HttpsOrigin::parse(origin).map(|origin| (origin.host, origin.port))
+        TlsOrigin::parse(origin).map(|origin| (origin.host, origin.port))
     }
 
     #[test]
@@ -108,6 +117,26 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_origin_has_its_own_scheme_and_always_a_port() {
+        let parsed = |origin: &str| {
+            TlsOrigin::parse_as(Protocol::Stream { scheme: "amqp" }, origin)
+                .map(|origin| (origin.host, origin.port))
+        };
+        assert_eq!(
+            parsed("AMQPS://LocalHost:5671/"),
+            Some(("localhost".to_owned(), 5671))
+        );
+        for origin in [
+            "amqps://localhost",
+            "amqp://localhost:5671",
+            "https://localhost:5671",
+            "localhost:5671",
+        ] {
+            assert_eq!(parsed(origin), None, "{origin}");
+        }
+    }
+
+    #[test]
     fn an_origin_with_a_malformed_port_or_host_is_refused() {
         for origin in [
             "https://localhost:",
@@ -119,7 +148,7 @@ mod tests {
             "https://::1",
             "https://local host",
         ] {
-            assert!(HttpsOrigin::parse(origin).is_none(), "{origin}");
+            assert!(TlsOrigin::parse(origin).is_none(), "{origin}");
         }
     }
 
@@ -142,7 +171,7 @@ mod tests {
             "https://*.127.0.0.1",
             "https://*.vault.azure.net.",
         ] {
-            assert!(HttpsOrigin::parse(origin).is_none(), "{origin}");
+            assert!(TlsOrigin::parse(origin).is_none(), "{origin}");
         }
     }
 

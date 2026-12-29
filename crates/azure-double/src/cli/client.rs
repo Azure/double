@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
 use super::cloud;
 use super::management::{DEFAULT_PORTAL, printable};
-use super::start::HttpsOrigin;
+use super::start::TlsOrigin;
 use crate::environment::Environment;
 
 const HELP_COMMAND: &str = "azure-double client --help";
@@ -242,7 +242,7 @@ fn local_registration(portal: &str) -> Result<cloud::Registration, String> {
         &registration.resource_manager,
         &registration.graph,
     ] {
-        let local = HttpsOrigin::parse(endpoint).is_some_and(|origin| {
+        let local = TlsOrigin::parse(endpoint).is_some_and(|origin| {
             is_local_dns_name(&origin.host)
                 || origin
                     .host

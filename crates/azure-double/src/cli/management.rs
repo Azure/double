@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use azure_double_provider::{CommandGroup, Field, Kind, MANAGEMENT_PREFIX, Operation, usage_error};
 use serde_json::{Map, Value, json};
 
-use crate::management::{Catalog, host_names, is_listener_input, usage};
+use crate::management::{Catalog, Listeners, is_listener_input, usage};
 
 pub(super) mod client;
 mod show;
@@ -41,7 +41,12 @@ pub(super) fn dispatch(
         if let Some(length) = noun_length(operation, &words)
             && words.get(length) == Some(&operation.verb)
         {
-            return Some(run(operation, versioned, &args[length + 1..]));
+            return Some(run(
+                operation,
+                versioned,
+                catalog.listeners(),
+                &args[length + 1..],
+            ));
         }
     }
     if let Some((operation, _)) = catalog
@@ -152,13 +157,18 @@ struct Invocation {
 }
 
 /// Runs one operation's command with the arguments after its verb.
-fn run(operation: &Operation, versioned: bool, args: &[OsString]) -> io::Result<ExitCode> {
+fn run(
+    operation: &Operation,
+    versioned: bool,
+    listeners: &Listeners,
+    args: &[OsString],
+) -> io::Result<ExitCode> {
     let help = format!("{} --help", operation.command());
     let invocation = match parse(operation, versioned, args, &help)? {
         Parsed::Help => {
             io::stdout()
                 .lock()
-                .write_all(command_help(operation, versioned).as_bytes())?;
+                .write_all(command_help(operation, versioned, listeners).as_bytes())?;
             return Ok(ExitCode::SUCCESS);
         }
         Parsed::Refused(code) => return Ok(code),
@@ -423,7 +433,7 @@ fn kebab(name: &str) -> String {
 }
 
 /// The help for one operation's command.
-fn command_help(operation: &Operation, versioned: bool) -> String {
+fn command_help(operation: &Operation, versioned: bool, listeners: &Listeners) -> String {
     let mut usage_line = vec![format!("Usage: {}", operation.command())];
     let mut options: Vec<(String, String)> = Vec::new();
     for field in operation.input {
@@ -444,7 +454,7 @@ fn command_help(operation: &Operation, versioned: bool) -> String {
         let mut description = format!("{prefix}{}{suffix}", field.summary);
         if is_listener_input(operation, field) {
             description.push_str(" Choose ");
-            description.push_str(&host_names());
+            description.push_str(&listeners.names());
             description.push('.');
         }
         options.push((option, description));

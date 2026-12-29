@@ -114,7 +114,7 @@ fn dispatch(
         return start::run(args, registry, environment);
     }
     if option.as_deref().is_some_and(|command| command == "status") {
-        return cloud::status(args, environment);
+        return cloud::status(args, environment, &registry);
     }
     if option.as_deref().is_some_and(|command| command == "init") {
         return init::run(args);
