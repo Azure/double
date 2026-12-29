@@ -110,6 +110,26 @@ impl Server {
         accepted
     }
 
+    /// Whether the service of `entry` accepts connections at `address`. The operating system picks
+    /// each port 0 on its own address, so services on different addresses can get one port number.
+    /// When another service reports `address` and that port, it holds them, and no other listener
+    /// can have them, so a connection there reaches that other service.
+    #[cfg(target_os = "linux")]
+    fn service_accepts(&self, address: &str, entry: &Value) -> bool {
+        let anothers = self.ready["hosts"]
+            .as_array()
+            .expect("readiness hosts")
+            .iter()
+            .any(|host| {
+                host["service"] != entry["service"]
+                    && port(host) == port(entry)
+                    && host["bind"]
+                        .as_array()
+                        .is_some_and(|bind| bind.contains(&json!(address)))
+            });
+        self.accepts(address, entry) && !anothers
+    }
+
     /// Whether this server's portal answers at `address` on `port`. The operating system can give
     /// a service on another address the portal's port number, so a listener the child owns there
     /// isn't necessarily the portal. Only the portal serves the management API, so this compares
@@ -447,7 +467,7 @@ fn bind_moves_every_service_but_the_portal() {
             server.ready
         );
         assert!(server.accepts("127.0.0.2", entry), "{entry}");
-        assert!(!server.accepts("127.0.0.1", entry), "{entry}");
+        assert!(!server.service_accepts("127.0.0.1", entry), "{entry}");
     }
     let stderr = server.stop();
     assert_eq!(stderr, "", "a loopback address needs no warning");
@@ -496,7 +516,32 @@ fn bind_is_repeatable() {
         assert_eq!(entry["host"], "127.0.0.2", "{entry}");
         assert!(server.accepts("127.0.0.2", entry), "{entry}");
         assert!(server.accepts("127.0.0.3", entry), "{entry}");
-        assert!(!server.accepts("127.0.0.1", entry), "{entry}");
+        assert!(!server.service_accepts("127.0.0.1", entry), "{entry}");
+    }
+}
+
+/// A connection to the portal's address on the portal's port reaches the portal, even when a
+/// service on another address has the same port number. The portal's own port stands in for that
+/// collision, because `start` can't be told to make it. A service that does listen on 127.0.0.1
+/// is still found there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_service_with_the_portals_port_number_isnt_found_at_the_portals_address() {
+    let server = Server::start(&["--bind", "127.0.0.2"]);
+    let hosts = server.hosts();
+    for entry in &hosts[1..] {
+        let mut collided = (*entry).clone();
+        collided["port"] = hosts[0]["port"].clone();
+        assert!(server.accepts("127.0.0.1", &collided), "{collided}");
+        assert!(
+            !server.service_accepts("127.0.0.1", &collided),
+            "{collided}"
+        );
+    }
+
+    let unmoved = Server::start(&[]);
+    for entry in &unmoved.hosts()[1..] {
+        assert!(unmoved.service_accepts("127.0.0.1", entry), "{entry}");
     }
 }
 
@@ -522,7 +567,7 @@ fn bind_leaves_the_managed_identity_listener_at_its_origin() {
     assert_eq!(entry["host"], "127.0.0.3", "{entry}");
     assert_eq!(entry["bind"], json!(["127.0.0.3"]), "{entry}");
     assert!(server.accepts("127.0.0.3", entry), "{entry}");
-    assert!(!server.accepts("127.0.0.2", entry), "{entry}");
+    assert!(!server.service_accepts("127.0.0.2", entry), "{entry}");
     for entry in &server.hosts()[1..] {
         assert_eq!(entry["bind"], json!(["127.0.0.2"]), "{entry}");
     }
@@ -1015,7 +1060,7 @@ fn parallel_servers_keep_connections_on_their_own_addresses() {
     for entry in &other.hosts()[1..] {
         assert!(other.accepts("127.0.0.2", entry), "{entry}");
         assert!(other.accepts("127.0.0.3", entry), "{entry}");
-        assert!(!other.accepts("127.0.0.1", entry), "{entry}");
+        assert!(!other.service_accepts("127.0.0.1", entry), "{entry}");
     }
 }
 
