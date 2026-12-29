@@ -329,6 +329,28 @@ fn status_needs_a_readiness_report_not_just_json() {
     }
 }
 
+/// A listener that another executable declares can have a scheme this one doesn't know. Only
+/// that listener is unknown, and the rest of the instance is still checked.
+#[test]
+fn status_reports_only_a_listener_with_an_unfamiliar_scheme_as_unknown() {
+    let server = answering_json(
+        r#"{"status":"ready","addressing":"localhost","endpoints":{"portal":"http://127.0.0.1:7400/","futureCache":"redis://localhost:6379/"}}"#,
+    );
+    let output = run(&["status", "--portal", &server.url(), "--output", "json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("a JSON report");
+    let checks = report["checks"].as_array().expect("checks");
+    let state = |name: &str| {
+        &checks
+            .iter()
+            .find(|check| check["name"] == name)
+            .unwrap_or_else(|| panic!("{report} has a check named {name}"))["state"]
+    };
+    assert_eq!(state("instance"), "ready", "{report}");
+    assert_eq!(state("root trust"), "not needed", "{report}");
+    assert_eq!(state("futureCache"), "unknown", "{report}");
+}
+
 /// When another program uses the portal's port, `azure-double start` can't listen there, so status
 /// reports the gap and how to close it, and names no command.
 #[test]
