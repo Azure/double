@@ -1,0 +1,55 @@
+# Sorts the pull requests that wait for a person: docs/factory/workflows/review-triage.md.
+# The runner resolves programs on PATH from the run's working directory, a repository of a
+# branch the operator trusts. `prompts` is the factory/checks/prompts binary and `pr-dispatch`
+# the factory/checks/pr-dispatch binary. The agent steps' prompts are in
+# factory/prompts/review-triage.
+#
+# Input: `waiting` is what `pr-dispatch --waiting` prints (schemas/waiting.schema.json). The run
+# approves, merges, dismisses, posts, and files nothing: it ends with a report for a maintainer.
+name: review-triage
+inputs: [waiting]
+required_checks: [sort, confirmation]
+start: check-input
+budget: 40
+steps:
+  - id: check-input
+    kind: command
+    command: [prompts, --copy-input, --input, waiting, "{input:waiting}"]
+    inputs: [waiting]
+    output_schema: schemas/waiting.schema.json
+    validation: [prompts, --workflow, factory/workflows/review-triage.yaml, --step, check-input, --output, "{output}", --contract, "22"]
+    transitions: { success: sort-waiting, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+
+  - id: sort-waiting
+    kind: agent
+    agent: River
+    inputs: [waiting]
+    output_schema: schemas/triage.schema.json
+    validation: [prompts, --workflow, factory/workflows/review-triage.yaml, --step, sort-waiting, --output, "{output}", --contract, "22", --input, waiting, "{input:waiting}"]
+    checks: [sort]
+    transitions: { success: confirm-settled, failure: sort-waiting }
+    limits: { attempts: 2, minutes: 60, spending: 15 }
+    after_interruption: { mode: rerun }
+
+  - id: confirm-settled
+    kind: agent
+    agent: Ellis
+    inputs: [waiting, sort-waiting]
+    output_schema: schemas/confirmation.schema.json
+    validation: [prompts, --workflow, factory/workflows/review-triage.yaml, --step, confirm-settled, --output, "{output}", --contract, "22", --input, sort-waiting, "{input:sort-waiting}"]
+    checks: [confirmation]
+    transitions: { success: write-report, failure: confirm-settled }
+    limits: { attempts: 2, minutes: 60, spending: 15 }
+    after_interruption: { mode: rerun }
+
+  - id: write-report
+    kind: command
+    command: [pr-dispatch, --triage-report, "{input:waiting}", "{input:sort-waiting}", "{input:confirm-settled}"]
+    inputs: [waiting, sort-waiting, confirm-settled]
+    output_schema: schemas/triage-report.schema.json
+    validation: [prompts, --workflow, factory/workflows/review-triage.yaml, --step, write-report, --output, "{output}", --contract, "22"]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }

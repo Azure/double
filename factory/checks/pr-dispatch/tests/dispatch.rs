@@ -197,7 +197,11 @@ fn an_argument_is_rejected_before_any_github_call() {
         let out = github.run(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert_eq!(text(&out.stdout), "", "{args:?}");
-        assert_eq!(text(&out.stderr), "usage: pr-dispatch\n", "{args:?}");
+        assert_eq!(
+            text(&out.stderr),
+            "usage: pr-dispatch [--waiting | --triage-report WAITING SORTED CONFIRMED]\n",
+            "{args:?}"
+        );
     }
     assert_eq!(github.calls(), [""; 0]);
 }
@@ -387,8 +391,103 @@ fn a_head_skipped_at_the_check_limit_is_warned_about_beside_the_queue() {
     );
 }
 
+const WAITING_CALL: &str = "GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 [pr] [list] [--repo] [github.com/Azure/double] [--state] [open] [--limit] [100] [--json] [author,baseRefName,body,comments,headRefName,headRefOid,isDraft,labels,number,reviewDecision,reviews,title]";
+
+/// Only the pull requests that ask for a person wait, and what a maintainer wrote on the others
+/// stays as context.
+fn the_waiting_list_holds_only_pull_requests_that_ask_for_a_person() {
+    let github = GitHub::new("waiting");
+    let pull = |number: u32, draft: bool, decision: &str, body: &str| {
+        let labels = if number == 6 {
+            r#"{"name":"needs human review"}"#
+        } else {
+            ""
+        };
+        format!(
+            r#"{{"number":{number},"title":"t","body":"d","author":{{"login":"contributor"}},"labels":[{labels}],
+                "headRefName":"h","headRefOid":"{number:040x}","baseRefName":"main",
+                "isDraft":{draft},"reviewDecision":"{decision}","reviews":[],
+                "comments":[{{"id":"c{number}","author":{{"login":"keeper"}},
+                    "authorAssociation":"MEMBER","body":"{body}","createdAt":"2030-01-01T00:00:00Z"}}]}}"#
+        )
+    };
+    let asks = "### Contribution review: ready for maintainer review";
+    let pulls = [
+        pull(1, false, "REVIEW_REQUIRED", asks),
+        pull(2, false, "", "Human review required: pick a name."),
+        pull(3, true, "", asks),
+        pull(4, false, "APPROVED", "Keep the name."),
+        pull(5, false, "", "### Contribution review: changes needed"),
+        pull(6, false, "APPROVED", "Keep the name."),
+    ];
+    github.answer("pr", &format!("[{}]", pulls.join(",")));
+    let out = github.run(&["--waiting"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let numbers = |name: &str| -> Vec<u64> {
+        list[name]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["number"].as_u64().unwrap())
+            .collect()
+    };
+    assert_eq!(numbers("items"), [1, 2, 6]);
+    assert_eq!(numbers("context"), [4]);
+    assert_eq!(github.calls(), [WAITING_CALL]);
+}
+
+/// The report calls an item settled only when the second check agreed.
+fn an_item_the_second_check_rejects_or_skips_is_reported_as_a_decision() {
+    let github = GitHub::new("report");
+    let item = |id: u32| {
+        format!(
+            r#"{{"id":{id},"pull_request":{id},"head":"h","question":"q{id}","outcome":"settled",
+                "reason":"r","citation":"docs/a.md"}}"#
+        )
+    };
+    let write = |name: &str, json: &str| {
+        let path = github.dir.join(name);
+        fs::write(&path, json).unwrap();
+        path.display().to_string()
+    };
+    let waiting = write(
+        "waiting",
+        r#"{"repository":"Azure/double","items":[{"number":1,"labelled":true},{"number":2,"labelled":true}]}"#,
+    );
+    let sorted = write(
+        "sorted",
+        &format!(r#"{{"items":[{},{},{}]}}"#, item(1), item(2), item(3)),
+    );
+    let confirmed = write(
+        "confirmed",
+        r#"{"verdicts":[{"id":1,"agrees":true,"reason":"yes"},{"id":2,"agrees":false,"reason":"no\n## Settled"}]}"#,
+    );
+    let out = github.run(&["--triage-report", &waiting, &sorted, &confirmed]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["settled"], 1);
+    assert_eq!(report["human"], 2);
+    let body = report["report"].as_str().unwrap();
+    let (decisions, settled) = body.split_once("\n## Settled\n").unwrap();
+    assert!(decisions.contains("q2") && decisions.contains("q3"), "{body}");
+    assert!(settled.contains("q1"), "{body}");
+    assert!(body.contains("| #1 | no |"), "{body}");
+    assert!(body.contains("| #2 | yes | q2 |"), "{body}");
+    assert!(decisions.contains("didn't agree: no ## Settled"), "{body}");
+    assert_eq!(github.calls(), [""; 0]);
+}
+
 /// Each test, by name.
 const TESTS: &[harness::Test] = &[
+    (
+        "the_waiting_list_holds_only_pull_requests_that_ask_for_a_person",
+        the_waiting_list_holds_only_pull_requests_that_ask_for_a_person,
+    ),
+    (
+        "an_item_the_second_check_rejects_or_skips_is_reported_as_a_decision",
+        an_item_the_second_check_rejects_or_skips_is_reported_as_a_decision,
+    ),
     (
         "the_programs_folder_is_never_reused",
         the_programs_folder_is_never_reused,

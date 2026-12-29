@@ -1,0 +1,36 @@
+# Sort the reviews that wait for a person
+
+**Start:** a maintainer, or a program they run, wants to clear the pull requests that wait for a person. [`review-triage.yaml`](../../../factory/workflows/review-triage.yaml) sorts every question on them and returns one report that a maintainer can accept in one pass. It never approves, merges, dismisses, posts, or files anything.
+
+## What it gives each item
+
+The [test for asking a person](../../../.github/skills/contribution-review/references/ask-a-person.md) gives each item one outcome with a citation: settled, a fix for the author or an agent, a follow-up issue that doesn't block, or a decision for a person with a short brief. The contribution review applies the same test before it asks a maintainer anything, and both cite the [maintainer rulings](../../../.github/skills/contribution-review/references/maintainer-rulings.md).
+
+## Steps
+
+```mermaid
+flowchart LR
+    List["pr-dispatch --waiting"] --> Sort["River sorts each item"]
+    Sort --> Confirm["Ellis checks what would leave the queue"]
+    Confirm --> Report["pr-dispatch renders the report"]
+```
+
+`pr-dispatch --waiting` lists the open pull requests with the `needs human review` label, and those that aren't drafts, that GitHub doesn't record as approved, and that either have a latest contribution review asking for a maintainer or a comment or review saying `Human review required`. The report ends by saying for each labelled pull request whether it holds an open decision, so that a maintainer can remove the label from the others. It only reads GitHub, and stops with an error when 100 or more pull requests are open.
+
+The second agent doesn't see its own work: it checks every item that the first one didn't leave to a person. The report is rendered by a program, which reports an item as settled, a fix, or a follow-up only when the second check agreed. A check of each step's output refuses a waiting pull request with no item, a citation that names neither a rules file nor an entry of the input, a settled item that rests on the author's own words, and an item with no verdict.
+
+## Run it
+
+Build `factory-runner`, `agent-dispatch`, `prompts`, and `pr-dispatch`, and put them on `PATH`. From a checkout of `main`, save the list outside the worktree and run the workflow with it, as [run a workflow](../../../factory/runner/README.md#run-a-workflow) describes:
+
+```bash
+pr-dispatch --waiting > ../waiting.json
+```
+
+The run's input is `waiting`, the saved file. The last step's output holds the report in `report` and the number of items with each outcome.
+
+The agents run on your machine under your account. Limit their tools as [agent dispatch](../agent-dispatch.md) describes, because pull request text is untrusted.
+
+## Accept the report
+
+Read the decisions first. To accept the rest, approve the report as a whole or name the items you reject. Then do the actions yourself or tell an agent to: answer on each pull request, file the follow-up issues, and send fixes to the authors. Accepting the report doesn't approve any pull request, and the [merge conditions](../../../CONTRIBUTING.md#how-a-pull-request-merges) still hold. Each item names the head it was sorted at, so sort again when that head changed.

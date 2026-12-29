@@ -1,0 +1,25 @@
+{
+  "repository": "Azure/double",
+  "items": [
+    {
+      "number": 1,
+      "title": "Add a widget",
+      "description": "Adds a widget.",
+      "author": "contributor",
+      "head": "1111111111111111111111111111111111111111",
+      "branch": "widget",
+      "base_branch": "main",
+      "labelled": false,
+      "entries": [
+        {
+          "id": "entry-author",
+          "author": "contributor",
+          "maintainer": true,
+          "time": "2030-01-01T00:00:00Z",
+          "body": "### Contribution review: ready for maintainer review"
+        }
+      ]
+    }
+  ],
+  "context": []
+}

@@ -1,5 +1,5 @@
-//! `prompts` checks the evidence a service-build, version-update, official-integration, or
-//! pr-review step returns against that step's contract.
+//! `prompts` checks the evidence a service-build, version-update, official-integration,
+//! pr-review, or review-triage step returns against that step's contract.
 //!
 //! - `prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
 //!   [--shared PATH]... [--draft]` checks one step's output. It validates the output against the schema
@@ -447,6 +447,7 @@ mod shown;
 mod sources;
 mod trailers;
 mod transports;
+mod triage;
 mod update;
 mod usecase;
 mod version;
@@ -1046,6 +1047,9 @@ fn check_step(
         }
         "publish-results" => defects.extend(publish_results(&output, workflow, &input, contract)?),
         "review" => defects.extend(review::check(&output, input("pull-request"), contract)),
+        step if triage::STEPS.contains(&step) => {
+            defects.extend(triage::check(step, &output, &workflow::root(workflow), &input));
+        }
         _ => {}
     }
     Ok(defects)

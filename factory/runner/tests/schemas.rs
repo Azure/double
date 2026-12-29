@@ -88,6 +88,7 @@ fn every_schema_accepts_a_passing_output() {
         "version-update",
         "official-integration",
         "pr-review",
+        "review-triage",
     ] {
         for (step, schema) in step_schemas(workflow) {
             let file = format!("returned/{step}.json");
@@ -103,6 +104,7 @@ fn every_schema_accepts_a_passing_output() {
         ("version-update", "candidate", "version.schema.json"),
         ("official-integration", "decisions", "decisions.schema.json"),
         ("pr-review", "pull-request", "pull-request.schema.json"),
+        ("review-triage", "waiting", "waiting.schema.json"),
     ] {
         let value = fixture_of(workflow, &format!("inputs/{input}.json"));
         accepted(schema, &value);

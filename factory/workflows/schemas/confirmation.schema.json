@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The second check of the items that aren't left to a person",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdicts"],
+  "properties": {
+    "verdicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "agrees", "reason"],
+        "properties": {
+          "id": { "type": "integer", "minimum": 1 },
+          "agrees": { "type": "boolean" },
+          "reason": { "$ref": "common.schema.json#/$defs/text" }
+        }
+      }
+    }
+  }
+}

@@ -3,24 +3,38 @@
 //! The command reads the signed-in GitHub login and the open pull requests through GitHub CLI,
 //! and prints one compact JSON array. It only reads: it starts no agent, posts nothing, and
 //! keeps no state.
+//!
+//! `pr-dispatch --waiting` prints the pull requests that wait for a person, and
+//! `pr-dispatch --triage-report WAITING SORTED CONFIRMED` renders the review-triage report from
+//! three files without calling GitHub.
 mod gh;
+mod report;
 mod select;
+mod waiting;
 
 use std::{
-    env,
+    env, fs,
     io::{self, Write},
+    path::Path,
     process::ExitCode,
 };
 
-const USAGE: &str = "usage: pr-dispatch";
+const USAGE: &str = "usage: pr-dispatch [--waiting | --triage-report WAITING SORTED CONFIRMED]";
 
 const FIELDS: &str = "author,headRefOid,isDraft,number,statusCheckRollup";
 
 fn main() -> ExitCode {
-    if has_arguments() {
-        return say(&mut io::stderr().lock(), USAGE, 2);
-    }
-    let (queue, warnings) = match dispatch() {
+    let arguments = arguments();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let result = match arguments.as_slice() {
+        [] => dispatch(),
+        ["--waiting"] => waiting().map(|list| (list, Vec::new())),
+        ["--triage-report", waiting, sorted, confirmed] => {
+            report(waiting, sorted, confirmed).map(|report| (report, Vec::new()))
+        }
+        _ => return say(&mut io::stderr().lock(), USAGE, 2),
+    };
+    let (queue, warnings) = match result {
         Ok(result) => result,
         Err(error) => return say(&mut io::stderr().lock(), &error, 1),
     };
@@ -66,13 +80,52 @@ fn dispatch() -> Result<(String, Vec<String>), String> {
     Ok((queue, selection.warnings))
 }
 
-/// Whether the command line has any argument after the program's name.
+/// The pull requests that wait for a person, as compact JSON.
+fn waiting() -> Result<String, String> {
+    let limit = select::PULL_LIMIT.to_string();
+    let repository = format!("github.com/{}", gh::REPOSITORY);
+    let pulls: Vec<waiting::Pull> = gh::json(&[
+        "pr",
+        "list",
+        "--repo",
+        &repository,
+        "--state",
+        "open",
+        "--limit",
+        &limit,
+        "--json",
+        waiting::FIELDS,
+    ])?;
+    // A full page can hide a pull request that waits, so the list is refused, not shortened.
+    if pulls.len() >= select::PULL_LIMIT {
+        return Err(format!(
+            "{limit} or more pull requests are open, so the list may be incomplete."
+        ));
+    }
+    serde_json::to_string(&waiting::select(gh::REPOSITORY, pulls)).map_err(|e| e.to_string())
+}
+
+/// The review-triage report, as compact JSON.
+fn report(waiting: &str, sorted: &str, confirmed: &str) -> Result<String, String> {
+    let read = |path: &str| -> Result<serde_json::Value, String> {
+        let bytes =
+            fs::read(Path::new(path)).map_err(|error| format!("cannot read {path}: {error}"))?;
+        serde_json::from_slice(&bytes).map_err(|error| format!("{path} isn't JSON: {error}"))
+    };
+    report::render(&read(waiting)?, &read(sorted)?, &read(confirmed)?)
+        .map(|report| report.to_string())
+}
+
+/// The arguments after the program's name. One that isn't UTF-8 matches no command.
 #[expect(
     clippy::disallowed_methods,
     reason = "tooling reads its configuration from its own command line and environment"
 )]
-fn has_arguments() -> bool {
-    env::args_os().len() > 1
+fn arguments() -> Vec<String> {
+    env::args_os()
+        .skip(1)
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect()
 }
 
 #[cfg(test)]

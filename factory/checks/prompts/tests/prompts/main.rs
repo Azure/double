@@ -48,6 +48,7 @@ mod rerun;
 mod review;
 mod stand_in;
 mod support;
+mod triage;
 mod usecase;
 mod version;
 mod version_walk;
@@ -1816,6 +1817,18 @@ const TESTS: &[harness::Test] = &[
     (
         "call_step_takes_the_returned_result",
         official::call_step_takes_the_returned_result,
+    ),
+    (
+        "review_triage_workflow_is_valid",
+        triage::review_triage_workflow_is_valid,
+    ),
+    (
+        "review_triage_refuses_an_unsupported_sort",
+        triage::review_triage_refuses_an_unsupported_sort,
+    ),
+    (
+        "review_triage_needs_a_verdict_for_each_item_that_leaves_the_queue",
+        triage::review_triage_needs_a_verdict_for_each_item_that_leaves_the_queue,
     ),
     (
         "pr_review_workflow_is_valid",
