@@ -363,10 +363,10 @@ fn an_app_service_request_refused_for_its_secret_names_the_service() {
     let query = "/MSI/token?api-version=2019-08-01&resource=https%3A%2F%2Fvault.azure.net";
     let (status, head, _) =
         request_with(managed_identity, query, &[("X-IDENTITY-HEADER", "guess")]);
-    assert_eq!(status, 401, "{head}");
+    assert_eq!(status, 403, "{head}");
 
     let entry = only_entry(&server, "/MSI/token");
-    assert_eq!(entry["status"], 401, "{entry}");
+    assert_eq!(entry["status"], 403, "{entry}");
     assert_eq!(entry["answeredBy"], "identity-header", "{entry}");
     assert_eq!(entry["service"], "example", "{entry}");
 }
