@@ -327,7 +327,7 @@ It makes these checks, in this order:";
 const CHECKS: &[[&str; 3]] = &[
     [
         r"`instance`",
-        r"An Azure Double portal answers [`GET /api/status`](portal.md#pages-navigation-and-status) at `--portal`, by default `http://127.0.0.1:7400/`, with a readiness report: `status` is `ready`, `addressing` is `localhost` or `named`, `endpoints` gives an origin for each running host, the portal among them, and under Azure Double's own cloud `cloud` names it. An answer without them, such as `{}` from another service or an older Azure Double, reports `unknown`, and no certificate or name check runs on it.",
+        r"An Azure Double portal answers [`GET /api/status`](portal.md#pages-navigation-and-status) at `--portal`, by default `http://127.0.0.1:7400/`, with a readiness report: `status` is `ready`, `addressing` is `localhost` or `named`, `endpoints` gives an origin for each running host, the portal among them, and under Azure Double's own cloud `cloud` names it. An answer without them, such as `{}` from another service or an older Azure Double, reports `unknown`, and no certificate or name check runs on it. A host this `azure-double` doesn't know, such as a listener another executable declares, can give an origin with any scheme, a name, and a port. It reports `unknown` in a check of its own.",
         r"When nothing accepts the connection, `azure-double start`, or `--portal` with the address `start` prints. When another program uses the port, no one command: stop that program, or start Azure Double on another port with `--portal-port` and pass the address it prints with `--portal`.",
     ],
     [
