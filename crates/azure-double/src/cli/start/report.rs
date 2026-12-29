@@ -2,6 +2,7 @@
 
 use std::net::IpAddr;
 
+use azure_double_provider::registry::Protocol;
 use azure_double_provider::{APP_SERVICE_TOKEN_PATH, Host, Origins};
 use serde_json::{Map, Value, json};
 
@@ -108,6 +109,12 @@ page points its own host name at this machine, but any program that reaches the 
 name 127.0.0.1 and use the API, so start warns about an address beyond loopback.
 ";
 
+/// The end of the help when a provider declares a stream listener.
+const HELP_STREAMS: &str = "
+A listener that speaks a protocol other than HTTP runs without TLS on its port option, or with TLS
+at its origin option, whose origin always has a port. It shares its port with no other listener.
+";
+
 /// The help rows of the options that name a file, two rows each.
 const FILE_OPTIONS: [(&str, &str); 6] = [
     (
@@ -131,7 +138,12 @@ const FILE_OPTIONS: [(&str, &str); 6] = [
 fn listener_options(service: &Service) -> impl Iterator<Item = (String, String)> {
     let port = (
         format!("{} <port>", service.option),
-        if let Some(default) = service.port {
+        if let Protocol::Stream { .. } = service.protocol {
+            format!(
+                "Run the {} listener on this port without TLS. Off by default.",
+                service.listener
+            )
+        } else if let Some(default) = service.port {
             format!(
                 "The {} listener's plain-HTTP port. Default: {}.",
                 service.listener, default
@@ -146,10 +158,17 @@ fn listener_options(service: &Service) -> impl Iterator<Item = (String, String)>
     let origin = service.origin.map(|origin| {
         (
             format!("{origin} <origin>"),
-            format!(
-                "Serve the {} listener over HTTPS at <origin>.",
-                service.listener
-            ),
+            match service.protocol {
+                Protocol::Http => format!(
+                    "Serve the {} listener over HTTPS at <origin>.",
+                    service.listener
+                ),
+                Protocol::Stream { .. } => format!(
+                    "Serve the {} listener over TLS at {}://<host>:<port>.",
+                    service.listener,
+                    service.protocol.scheme(true)
+                ),
+            },
         )
     });
     [Some(port), origin].into_iter().flatten()
@@ -239,6 +258,12 @@ pub(super) fn help(inventory: &[Service]) -> String {
         text.extend(["  ", option, &padding, "  ", summary, "\n"]);
     }
     text.extend(["\n", HELP_TAIL]);
+    if inventory
+        .iter()
+        .any(|service| service.protocol != Protocol::Http)
+    {
+        text.push_str(HELP_STREAMS);
+    }
     text
 }
 
@@ -249,8 +274,8 @@ fn endpoint(origins: &Origins, host: Host) -> &str {
 
 /// Where clients reach one service, for its entry in the `hosts` list of `--output json`.
 pub(super) struct Reach {
-    /// `http` or `https`.
-    pub(super) scheme: &'static str,
+    /// `http`, `https`, or the scheme of a stream listener.
+    pub(super) scheme: String,
     /// The concrete host name clients connect to. For
     /// plain HTTP it's localhost by default for services, or the listener's first address, in URL form, such as `127.0.0.1` or `[::1]`.
     pub(super) host: String,
@@ -284,13 +309,9 @@ fn app_service_settings(origin: &str, secret: &str) -> [(&'static str, String); 
 /// Each running host's origin by the host's name, such as `resourceManager`, as `start --output
 /// json` and the portal's `/api/status` report them in `endpoints`.
 pub(crate) fn endpoints(origins: &Origins) -> Map<String, Value> {
-    Host::ALL
+    origins
         .iter()
-        .filter_map(|&host| {
-            origins
-                .get(host)
-                .map(|origin| (host.name().to_owned(), Value::from(origin)))
-        })
+        .map(|(host, origin)| (host.name().to_owned(), Value::from(origin)))
         .collect()
 }
 
@@ -450,7 +471,7 @@ mod tests {
             tenants: Vec::new(),
             sign_in: seed::SignIn::Running,
         };
-        banner(origins, &super::super::SERVICES, None, &unseeded)
+        banner(origins, &super::super::PLATFORM, None, &unseeded)
     }
 
     fn origins(key_vault: &str) -> Origins {

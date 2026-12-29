@@ -27,6 +27,110 @@ const ISSUED_AT: &str = "2030-01-02T03:04:05Z";
 const ISSUED: u64 = 1_893_553_445;
 
 #[test]
+fn start_help_lists_only_the_listeners_the_executable_declares() {
+    let output = unseeded::command(BIN)
+        .args(["start", "--help"])
+        .output()
+        .expect("the example executable runs");
+    assert!(output.status.success(), "{output:?}");
+    let help = String::from_utf8(output.stdout).expect("UTF-8 help");
+    for option in ["--example-port", "--example-origin"] {
+        assert!(help.contains(option), "{help}");
+    }
+    for option in ["--queue-port", "--queue-origin"] {
+        assert!(!help.contains(option), "{help}");
+    }
+}
+
+#[test]
+fn the_banner_reports_the_declared_listener_on_its_bound_port() {
+    let mut child = Child::spawn(unseeded::command(BIN).args([
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-port",
+        "0",
+        "--authority-port",
+        "0",
+        "--graph-port",
+        "0",
+        "--key-vault-port",
+        "0",
+        "--example-port",
+        "0",
+    ]));
+    let line = (0..40)
+        .map(|_| child.line())
+        .find(|line| line.contains("http://localhost:") && line.contains("Example"))
+        .expect("the banner lists the example listener");
+    let origin = line.split_whitespace().last().expect("an origin");
+    let port = port_of(&Value::from(origin));
+    let (status, _, body) = request(port, "GET", "/example/v1.0/listener");
+    assert_eq!(status, 200, "{body:?}");
+}
+
+#[test]
+fn a_provider_declares_an_opt_in_listener_without_shared_wiring() {
+    let server = Server::start(&[
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-port",
+        "0",
+        "--authority-port",
+        "0",
+        "--graph-port",
+        "0",
+        "--key-vault-port",
+        "0",
+        "--example-port",
+        "0",
+        "--output",
+        "json",
+    ]);
+    let endpoints = &server.ready["endpoints"];
+    let portal = port_of(&endpoints["portal"]);
+    let example = port_of(&endpoints["example"]);
+    let path = "/example/v1.0/listener";
+
+    assert!(
+        server.ready["hosts"]
+            .as_array()
+            .expect("readiness hosts")
+            .iter()
+            .any(|host| { host["service"] == "example" && host["port"] == example })
+    );
+    let (status, head, body) = request(example, "GET", path);
+    assert_eq!(status, 200, "{head}");
+    assert_eq!(body, b"example");
+    assert_eq!(request(portal, "GET", path).0, 404);
+
+    let (status, head, body) = request(portal, "GET", "/api/status");
+    assert_eq!(status, 200, "{head}");
+    let status: Value = serde_json::from_slice(&body).expect("JSON status");
+    assert_eq!(&status["endpoints"], endpoints);
+
+    let output = unseeded::command(BIN)
+        .args([
+            "status",
+            "--portal",
+            endpoints["portal"].as_str().expect("a portal origin"),
+            "--output",
+            "json",
+        ])
+        .output()
+        .expect("the example executable runs");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("JSON status report");
+    let checks = report["checks"].as_array().expect("status checks");
+    assert_eq!(checks[0]["name"], "instance", "{report}");
+    assert_eq!(checks[0]["state"], "ready", "{report}");
+    assert!(
+        checks.iter().all(|check| check["name"] != "example"),
+        "the loopback example listener needs no address check: {report}"
+    );
+}
+
+#[test]
 fn each_listener_serves_the_routes_on_its_host() {
     let server = Server::start(&[
         "start",
@@ -44,6 +148,7 @@ fn each_listener_serves_the_routes_on_its_host() {
         "json",
     ]);
     let endpoints = &server.ready["endpoints"];
+    assert!(endpoints.get("example").is_none());
     let port = |name: &str| port_of(&endpoints[name]);
 
     let (status, head, body) = request(port("portal"), "GET", "/example/v1.0/echo/hi");
