@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use azure_double_ambient::{Randomness, ServiceClock};
-use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::{Call, Response};
+use azure_double_provider::http::StatusCode;
+use azure_double_provider::{Call, Response, routes};
 use azure_double_state::{Precondition, PutRefused, Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -17,6 +17,33 @@ use crate::protocol::{
     query, refuse_links, service_time, unsupported,
 };
 use crate::scenarios::Scenarios;
+
+routes! {
+    /// A request for a project's repositories, or for the refs, pushes, commits, or items of one.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum GitRoute<'a> on DevOps {
+        #[route(POST, "/{organization}/{projectId}/_apis/git/repositories")]
+        CreateRepository { organization, projectId } = "devops.repositories.create",
+        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories")]
+        ListRepositories { organization, projectId } = "devops.repositories.list",
+        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}")]
+        GetRepository { organization, projectId, repositoryId } = "devops.repositories.get",
+        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs")]
+        ListRefs { organization, projectId, repositoryId } = "devops.refs.list",
+        #[route(POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs")]
+        UpdateRefs { organization, projectId, repositoryId } = "devops.refs.update",
+        #[route(POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes")]
+        CreatePush { organization, projectId, repositoryId } = "devops.pushes.create",
+        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes")]
+        ListPushes { organization, projectId, repositoryId } = "devops.pushes.list",
+        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes/{pushId}")]
+        GetPush { organization, projectId, repositoryId, pushId } = "devops.pushes.get",
+        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/commits/{commitId}")]
+        GetCommit { organization, projectId, repositoryId, commitId } = "devops.commits.get",
+        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/items")]
+        GetItem { organization, projectId, repositoryId } = "devops.items.get",
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct Git {
@@ -160,82 +187,107 @@ impl Git {
         projects: &Projects,
         scenarios: &Scenarios,
         call: &Call<'_>,
+        route: GitRoute<'_>,
     ) -> Response {
         let organization = call.param("organization").expect("organization");
         let project_id = call.param("projectId").expect("project");
         let Some(project) = projects.metadata(organization, project_id) else {
             return project_not_found();
         };
-        if call.request.method() == Method::GET {
-            if call.route == "devops.repositories.list" {
-                let mut values: Vec<_> = self
-                    .store
-                    .snapshot()
-                    .iter()
-                    .filter(|(_key, item)| in_scope(&item.value, call))
-                    .map(|(_key, item)| item.value.metadata.clone())
-                    .collect();
-                for repository in scenarios.repositories(call) {
-                    if !values.iter().any(|listed| listed["id"] == repository["id"]) {
-                        values.push(repository);
-                    }
-                }
-                return json_response(
-                    StatusCode::OK,
-                    &json!({ "count": values.len(), "value": values }),
-                );
+        let (status, result) = match route {
+            GitRoute::CreateRepository { .. } => (
+                StatusCode::CREATED,
+                self.create(&project, &scenarios.repositories(call), call, route),
+            ),
+            GitRoute::ListRepositories { .. } => (StatusCode::OK, Ok(self.list(scenarios, call))),
+            GitRoute::GetRepository { repositoryId, .. } => (
+                StatusCode::OK,
+                self.read(call, |repository| Ok(repository.metadata.clone()))
+                    .or_else(|missing| {
+                        scenarios
+                            .repositories(call)
+                            .into_iter()
+                            .find(|repository| repository["id"] == repositoryId)
+                            .ok_or(missing)
+                    }),
+            ),
+            GitRoute::ListRefs { .. } => (
+                StatusCode::OK,
+                self.read(call, |repository| list_refs(repository, call)),
+            ),
+            GitRoute::UpdateRefs { .. } => {
+                let in_review = scenarios.active_branches(call, None);
+                let result = self.write(scenarios, call, |repository| {
+                    let updates: Vec<RefUpdate> = input(call, route.id())?;
+                    update_refs(repository, &updates, &in_review)
+                });
+                (StatusCode::OK, result)
             }
-            let repository = self.repository(call);
-            if call.route == "devops.repositories.get"
-                && repository.is_err()
-                && let Some(repository) = scenarios
-                    .repositories(call)
-                    .into_iter()
-                    .find(|repository| repository["id"].as_str() == call.param("repositoryId"))
-            {
-                return json_response(StatusCode::OK, &repository);
-            }
-            return match repository.and_then(|repo| read(&repo, call)) {
-                Ok(value) => json_response(StatusCode::OK, &value),
-                Err(response) => response,
-            };
-        }
-        if call.route == "devops.repositories.create" {
-            return match self.create(&project, &scenarios.repositories(call), call) {
-                Ok(value) => json_response(StatusCode::CREATED, &value),
-                Err(response) => response,
-            };
-        }
-        let in_review = if call.route == "devops.refs.update" {
-            scenarios.active_branches(call, None)
-        } else {
-            BTreeSet::new()
+            GitRoute::CreatePush { .. } => (
+                StatusCode::CREATED,
+                self.write(scenarios, call, |repository| {
+                    commits::push(repository, &input(call, route.id())?, &self.clock)
+                }),
+            ),
+            GitRoute::ListPushes { .. } => (
+                StatusCode::OK,
+                self.read(call, |repository| list_pushes(repository, call)),
+            ),
+            GitRoute::GetPush { pushId, .. } => (
+                StatusCode::OK,
+                self.read(call, |repository| read_push(repository, call, pushId)),
+            ),
+            GitRoute::GetCommit { commitId, .. } => (
+                StatusCode::OK,
+                self.read(call, |repository| read_commit(repository, commitId)),
+            ),
+            GitRoute::GetItem { .. } => (
+                StatusCode::OK,
+                self.read(call, |repository| item(repository, call)),
+            ),
         };
-        let key = repository_key(call);
-        loop {
-            let Some(current) = self.store.get(&key) else {
-                return not_found("RepositoryNotFound");
-            };
-            let mut next = (*current.value).clone();
-            let value = match self.change(&mut next, call, &in_review) {
-                Ok(value) => value,
-                Err(response) => return response,
-            };
-            next.keep_moves(&current.value.refs);
-            if self
-                .store
-                .put(&key, next, Precondition::Matches(current.version))
-                .is_ok()
-            {
-                scenarios.follow(self, crate::scenarios::scope(call));
-                let status = if call.route == "devops.refs.update" {
-                    StatusCode::OK
-                } else {
-                    StatusCode::CREATED
-                };
-                return json_response(status, &value);
+        match result {
+            Ok(value) => json_response(status, &value),
+            Err(response) => response,
+        }
+    }
+
+    fn list(&self, scenarios: &Scenarios, call: &Call<'_>) -> Value {
+        let mut values: Vec<_> = self
+            .store
+            .snapshot()
+            .iter()
+            .filter(|(_key, item)| in_scope(&item.value, call))
+            .map(|(_key, item)| item.value.metadata.clone())
+            .collect();
+        for repository in scenarios.repositories(call) {
+            if !values.iter().any(|listed| listed["id"] == repository["id"]) {
+                values.push(repository);
             }
         }
+        json!({ "count": values.len(), "value": values })
+    }
+
+    fn read(
+        &self,
+        call: &Call<'_>,
+        view: impl FnOnce(&Repository) -> Result<Value, Response>,
+    ) -> Result<Value, Response> {
+        self.repository(call)
+            .and_then(|repository| view(&repository))
+    }
+
+    /// Changes the call's repository with [`Git::modify`], and then updates its pull requests with
+    /// [`Scenarios::follow`].
+    fn write(
+        &self,
+        scenarios: &Scenarios,
+        call: &Call<'_>,
+        change: impl Fn(&mut Repository) -> Result<Value, Response>,
+    ) -> Result<Value, Response> {
+        let value = self.modify(call, change)?;
+        scenarios.follow(self, crate::scenarios::scope(call));
+        Ok(value)
     }
 
     /// Creates a repository, unless a created or an imported repository in the project has its
@@ -245,10 +297,11 @@ impl Git {
         project: &Value,
         imported: &[Value],
         call: &Call<'_>,
+        route: GitRoute<'_>,
     ) -> Result<Value, Response> {
         loop {
             let id = self.next_id();
-            let repository = create(project, call, &id)?;
+            let repository = create(project, call, &id, route)?;
             let metadata = repository.metadata.clone();
             let key = json!([call.param("organization"), call.param("projectId"), id]).to_string();
             match self
@@ -334,25 +387,15 @@ impl Git {
             }
         }
     }
-
-    fn change(
-        &self,
-        repository: &mut Repository,
-        call: &Call<'_>,
-        in_review: &BTreeSet<String>,
-    ) -> Result<Value, Response> {
-        match call.route {
-            "devops.pushes.create" => commits::push(repository, &input(call)?, &self.clock),
-            "devops.refs.update" => {
-                update_refs(repository, &input::<Vec<RefUpdate>>(call)?, in_review)
-            }
-            _ => Err(unsupported(call.route)),
-        }
-    }
 }
 
-fn create(project: &Value, call: &Call<'_>, id: &str) -> Result<Repository, Response> {
-    let input: Create = input(call)?;
+fn create(
+    project: &Value,
+    call: &Call<'_>,
+    id: &str,
+    route: GitRoute<'_>,
+) -> Result<Repository, Response> {
+    let input: Create = input(call, route.id())?;
     if input.name.trim().is_empty()
         || input.name.len() > 128
         || input
@@ -386,54 +429,50 @@ fn create(project: &Value, call: &Call<'_>, id: &str) -> Result<Repository, Resp
     })
 }
 
-fn read(repository: &Repository, call: &Call<'_>) -> Result<Value, Response> {
-    match call.route {
-        "devops.repositories.get" => Ok(repository.metadata.clone()),
-        "devops.refs.list" => {
-            let filter = decoded_query(call, "filter")?.unwrap_or_default();
-            let prefix = format!("refs/{filter}");
-            let refs: Vec<_> = repository
-                .refs
-                .iter()
-                .filter(|(name, _id)| filter.is_empty() || name.starts_with(&prefix))
-                .map(|(name, id)| json!({ "name": name, "objectId": id }))
-                .collect();
-            Ok(json!({ "count": refs.len(), "value": refs }))
+fn list_refs(repository: &Repository, call: &Call<'_>) -> Result<Value, Response> {
+    let filter = decoded_query(call, "filter")?.unwrap_or_default();
+    let prefix = format!("refs/{filter}");
+    let refs: Vec<_> = repository
+        .refs
+        .iter()
+        .filter(|(name, _id)| filter.is_empty() || name.starts_with(&prefix))
+        .map(|(name, id)| json!({ "name": name, "objectId": id }))
+        .collect();
+    Ok(json!({ "count": refs.len(), "value": refs }))
+}
+
+fn read_commit(repository: &Repository, id: &str) -> Result<Value, Response> {
+    repository
+        .commits
+        .get(id)
+        .map(|commit| commit.metadata.clone())
+        .ok_or_else(|| not_found("CommitNotFound"))
+}
+
+fn read_push(repository: &Repository, call: &Call<'_>, id: &str) -> Result<Value, Response> {
+    let mut push = repository
+        .pushes
+        .get(id)
+        .cloned()
+        .ok_or_else(|| not_found("PushNotFound"))?;
+    let count = query(call, "includeCommits")
+        .unwrap_or("0")
+        .parse::<usize>()
+        .ok()
+        .filter(|count| *count <= 16)
+        .ok_or_else(|| unsupported("includeCommits must be an integer from 0 to 16."))?;
+    push["commits"]
+        .as_array_mut()
+        .expect("push commits")
+        .truncate(count);
+    match query(call, "includeRefUpdates") {
+        None | Some("false") => {
+            push.as_object_mut().expect("push").remove("refUpdates");
         }
-        "devops.commits.get" => repository
-            .commits
-            .get(call.param("commitId").expect("commit"))
-            .map(|commit| commit.metadata.clone())
-            .ok_or_else(|| not_found("CommitNotFound")),
-        "devops.pushes.get" => {
-            let mut push = repository
-                .pushes
-                .get(call.param("pushId").expect("push"))
-                .cloned()
-                .ok_or_else(|| not_found("PushNotFound"))?;
-            let count = query(call, "includeCommits")
-                .unwrap_or("0")
-                .parse::<usize>()
-                .ok()
-                .filter(|count| *count <= 16)
-                .ok_or_else(|| unsupported("includeCommits must be an integer from 0 to 16."))?;
-            push["commits"]
-                .as_array_mut()
-                .expect("push commits")
-                .truncate(count);
-            match query(call, "includeRefUpdates") {
-                None | Some("false") => {
-                    push.as_object_mut().expect("push").remove("refUpdates");
-                }
-                Some("true") => {}
-                _ => return Err(unsupported("includeRefUpdates must be a boolean.")),
-            }
-            Ok(push)
-        }
-        "devops.pushes.list" => list_pushes(repository, call),
-        "devops.items.get" => item(repository, call),
-        _ => Err(unsupported(call.route)),
+        Some("true") => {}
+        _ => return Err(unsupported("includeRefUpdates must be a boolean.")),
     }
+    Ok(push)
 }
 
 /// Lists the repository's pushes newest first, as the Pushes - List sample orders them, from
