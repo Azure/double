@@ -91,7 +91,7 @@ A `refused` entry carries text only: the provider's name and the error's message
 The crate is separate from the shell, the server, and `main`. These lines in them serve extensions.
 
 1. A provider that adds to the portal gives its `PortalExtension` to the executable through a defaulted `Provider::portal(&self) -> Option<(&'static str, PortalExtension)>`, so a provider with nothing to add changes nothing. The string is the provider's name.
-2. The executable builds the registry once with `PortalExtensions::gather` and writes each refusal from `refused()` to standard error before it binds, as one line that starts with `The portal leaves out a provider's additions:`. `azure-double start` and `azure-double portal start` both serve it.
+2. The executable builds the registry once with `PortalExtensions::gather` and writes each refusal from `refused()` to standard error before it binds, as one line that starts with `The portal leaves out a provider's additions:`. Writing that line is best effort: the refusal stays in the portal descriptor, so a standard error that can't be written doesn't stop startup. `azure-double start` and `azure-double portal start` both serve it.
 3. The server answers `GET /api/portal/extensions` with `PortalExtensions::descriptor()` as `application/json`, so the `refused` list reaches the portal.
 4. The server answers `GET /extensions/{path}` with `PortalExtensions::file(path)`, using the decoded path, and sends the file's `content_type()`. It answers 404 when `file` returns `None`: a path outside every installed provider's files, a path that leaves a provider's folder, and a provider that isn't installed.
 5. The shell loads the browser host with one line in `<head>`: `<script src="./extensions/host.js" defer></script>`.

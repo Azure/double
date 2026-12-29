@@ -274,20 +274,18 @@ pub(crate) fn run(
 
 /// What providers add to the portal, gathered once before anything listens. Each provider whose
 /// declaration breaks a rule is left out, and its problem is written to `refusals` as one line;
-/// the other providers are unaffected.
-fn extensions(
-    providers: &[Arc<dyn Provider>],
-    refusals: &mut impl io::Write,
-) -> io::Result<PortalExtensions> {
+/// the other providers are unaffected. Writing the line is best effort: the refusal stays in the
+/// portal descriptor, so startup goes on when `refusals` can't be written.
+fn extensions(providers: &[Arc<dyn Provider>], refusals: &mut impl io::Write) -> PortalExtensions {
     let extensions =
         PortalExtensions::gather(providers.iter().filter_map(|provider| provider.portal()));
     for (_, problem) in extensions.refused() {
-        writeln!(
+        let _ = writeln!(
             refusals,
             "The portal leaves out a provider's additions: {problem}"
-        )?;
+        );
     }
-    Ok(extensions)
+    extensions
 }
 
 /// The distinct roots, each DER encoded, that the listeners with TLS trust: the installation root
@@ -416,7 +414,7 @@ async fn serve(
     cloud: CloudProfile,
     ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
-    let extensions = extensions(providers, &mut io::stderr().lock())?;
+    let extensions = extensions(providers, &mut io::stderr().lock());
     let (roots, certificates) = (roots(&listeners), certificates(&listeners));
     let mut bound = Vec::with_capacity(listeners.len());
     let mut addresses = Vec::with_capacity(listeners.len());
@@ -791,7 +789,7 @@ mod tests {
     fn a_refused_portal_declaration_is_reported_and_left_out() {
         let providers: Vec<Arc<dyn Provider>> = vec![Arc::new(Broken)];
         let mut refusals = Vec::new();
-        let gathered = extensions(&providers, &mut refusals).expect("the refusal is written");
+        let gathered = extensions(&providers, &mut refusals);
         assert_eq!(gathered.providers().count(), 0);
         let refusals = String::from_utf8(refusals).expect("the refusal is text");
         assert_eq!(refusals.lines().count(), 1, "{refusals}");
@@ -818,8 +816,7 @@ mod tests {
     #[test]
     fn a_refusal_that_cannot_be_written_still_leaves_the_provider_out() {
         let providers: Vec<Arc<dyn Provider>> = vec![Arc::new(Broken)];
-        let gathered = extensions(&providers, &mut Closed)
-            .expect("startup goes on when the refusal can't be written");
+        let gathered = extensions(&providers, &mut Closed);
         assert_eq!(gathered.providers().count(), 0);
         assert_eq!(gathered.refused().count(), 1);
     }
