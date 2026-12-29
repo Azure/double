@@ -33,7 +33,7 @@ function endpoint(setting, fallback, service) {
   return url.toString().replace(/\/$/, "");
 }
 
-async function request(method, url, { token, json, form } = {}) {
+export async function request(method, url, { token, json, form } = {}) {
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   let body;
   if (json) {
@@ -47,7 +47,7 @@ async function request(method, url, { token, json, form } = {}) {
   return response.json();
 }
 
-async function createAccountKey() {
+export async function provisionAccount(name) {
   const authority = process.env.AUTHORITY ?? "https://localhost:7402";
   const manager = process.env.RESOURCE_MANAGER ?? "https://localhost:7401";
   const { access_token: token } = await request("POST", `${authority}/${TENANT}/oauth2/v2.0/token`, {
@@ -60,18 +60,29 @@ async function createAccountKey() {
   });
   const group = `${manager}/subscriptions/${SUBSCRIPTION}/resourcegroups/azurite-acceptance`;
   await request("PUT", `${group}?api-version=2024-11-01`, { token, json: { location: "westus" } });
-  const account = `${group}/providers/Microsoft.Storage/storageAccounts/${ACCOUNT}`;
-  await request("PUT", `${account}?api-version=2026-09-01`, {
+  const account = `${group}/providers/Microsoft.Storage/storageAccounts/${name}`;
+  const resource = await request("PUT", `${account}?api-version=2026-09-01`, {
     token,
     json: { sku: { name: "Standard_LRS" }, kind: "StorageV2", location: "westus" },
   });
   const { keys } = await request("POST", `${account}/listKeys?api-version=2026-09-01`, { token });
-  return keys.find((key) => key.keyName === "key1").value;
+  return {
+    resource,
+    key: keys.find((key) => key.keyName === "key1").value,
+    deleteAccount: async () => {
+      const response = await fetch(`${account}?api-version=2026-09-01`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+        redirect: "error",
+      });
+      assert.equal(response.status, 200);
+    },
+  };
 }
 
 let accountKey;
 export function key() {
-  accountKey ??= ON_AZURE ? Promise.resolve(AZURE_KEY) : createAccountKey();
+  accountKey ??= ON_AZURE ? Promise.resolve(AZURE_KEY) : provisionAccount(ACCOUNT).then(({ key }) => key);
   return accountKey;
 }
 

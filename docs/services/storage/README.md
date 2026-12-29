@@ -1,6 +1,6 @@
 # Azure Storage
 
-Use the Azure Double [Queue Storage](https://learn.microsoft.com/en-us/azure/storage/queues/storage-queues-introduction) listener for local queue tests, and the [Blob Storage](https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blobs-introduction) listener for local container and block blob tests.
+Use the Azure Double [Queue Storage](https://learn.microsoft.com/en-us/azure/storage/queues/storage-queues-introduction), [Blob Storage](https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blobs-introduction), and [Table Storage](https://learn.microsoft.com/en-us/azure/storage/tables/table-storage-overview) listeners to test queues, block blobs, and tables locally.
 
 ## What it emulates
 
@@ -54,7 +54,7 @@ The matrix lists each acceptance scenario of the Blob Storage build with its res
 | `container-not-found` | Supported | Required. Acceptance: passed with Azure.Storage.Blobs 12.30.2 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Common 12.29.1. |
 | `wrong-key-refused` | Supported | Required. Acceptance: passed with Azure.Storage.Blobs 12.30.2 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Common 12.29.1. [Details](#coverage-details) |
 | `common-shared-key-blob-flow` | Supported | Required. Acceptance: passed with Azure.Storage.Common 12.29.1 on runner dotnet-blob; suite dependencies: Azure.ResourceManager.Storage 1.9.0, Azure.Storage.Blobs 12.30.2. |
-| A test uses shared access signatures, block lists, page or append blobs, leases, snapshots, versions, soft delete, tags, access tiers, copy, access policies, public access, Entra ID data-plane authorization, hierarchical namespace, Table Storage, or Azure Files. | Unsupported | The use case names these as later work outside this slice. Leaving them out keeps the double to proven behavior ([Support only proven behavior](../../design/principles.md#p3-support-only-proven-behavior)); a request for them gets no emulated behavior. Sources: https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-rest-api; docs/design/principles.md |
+| A Blob Storage test uses shared access signatures, block lists, page or append blobs, leases, snapshots, versions, soft delete, tags, access tiers, copy, access policies, public access, Entra ID data-plane authorization, or hierarchical namespace. | Unsupported | The use case names these as later work outside this slice. Leaving them out keeps the double to proven behavior ([Support only proven behavior](../../design/principles.md#p3-support-only-proven-behavior)); a request for them gets no emulated behavior. Sources: https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-rest-api; docs/design/principles.md |
 | `token` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |
 | `ResourceGroups_CreateOrUpdate` | Provided by [Azure Resource Manager](../arm/README.md) | Azure Resource Manager serves this operation; this service's build doesn't implement it. |
 <!-- coverage-matrix:end -->
@@ -147,7 +147,7 @@ Fictional beach photo notes
 
 ## Differences from Azure
 
-- "A test uses shared access signatures, block lists, page or append blobs, leases, snapshots, versions, soft delete, tags, access tiers, copy, access policies, public access, Entra ID data-plane authorization, hierarchical namespace, Table Storage, or Azure Files." Azure Double doesn't emulate them. The Blob Storage listener answers a page blob upload, an append blob, a lease, a tier, or a tag request with `501 NotImplemented`, as [Use Blob Storage in Azure Double](#use-blob-storage-in-azure-double) lists, and has no Table Storage or Azure Files listener.
+- The Blob Storage listener answers a page blob upload, an append blob, a lease, a tier, or a tag request with `501 NotImplemented`, as [Use Blob Storage in Azure Double](#use-blob-storage-in-azure-double) lists. Azure Double has no Azure Files listener.
 
 ## Use Queue Storage in Azure Double
 
@@ -193,6 +193,79 @@ It creates, lists, and deletes containers, and uploads, downloads, reads the pro
 - A list takes `prefix`, `marker`, and `maxresults`, and returns names in order. A `maxresults` of zero or less gets `400 OutOfRangeQueryParameterValue`, and one that isn't an integer gets `400 InvalidQueryParameterValue`, both from the [common error codes](https://learn.microsoft.com/en-us/rest/api/storageservices/common-rest-api-error-codes).
 
 Container metadata and public access, page and append blobs, ranges, copies, conditional requests other than `If-None-Match: *`, leases, tiers, tags, checksums, encryption scopes, and content properties other than the content type get `501 NotImplemented`. A client call that sends a range to download a whole blob gets `501` too, so download with `DownloadContent`. A blob keeps the `x-ms-meta-*` metadata of its upload. It also keeps the MD5 of its content, which the upload, a download, a properties read, and List Blobs return as `Content-MD5`, as [Put Blob](https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob) documents. An upload that sends its own `Content-MD5` gets `501 NotImplemented`. An upload larger than 16 MiB gets `413`. A blob name with a control character, which Azure [doesn't allow](https://learn.microsoft.com/en-us/rest/api/storageservices/naming-and-referencing-containers--blobs--and-metadata#blob-names), gets `501 NotImplemented`, and so does a `prefix` with a control character, or a `marker` with a control character, U+FFFE, or U+FFFF. A list returns a name or `prefix` with U+FFFE or U+FFFF percent-encoded and marked `Encoded="true"`, and the client decodes names. Azure Double doesn't encrypt blobs, so an upload answers `x-ms-request-server-encrypted: false`. A blob name has at most four `/`-separated segments; a deeper name gets `501 NotImplemented`.
+
+## Use Table Storage in Azure Double
+
+The Table Storage listener is off by default. Add `--table-origin https://localhost:7410` to `azure-double start` to enable HTTPS, or `--table-port 7410` to enable plain HTTP. Use HTTPS with `@azure/data-tables` and trust the [installation root](../../cli.md#manage-the-installation-root) in the Node.js process with `NODE_EXTRA_CA_CERTS`. The management commands identify the listener as `table`; it appears as Azure Table Storage in the portal.
+
+Create a `StorageV2` account through local Resource Manager at `api-version=2026-09-01` using [StorageAccounts_Create](https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/create?view=rest-storagerp-2026-09-01#endpoints). When the Table listener is enabled, the create response's `properties.primaryEndpoints.table` points to the account path on that listener, such as `https://localhost:7410/contosoorchard/`. Read either key through [StorageAccounts_ListKeys](https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/list-keys?view=rest-storagerp-2026-09-01), and pass the endpoint and an `AzureNamedKeyCredential` made with the account name and key to `TableServiceClient` or `TableClient`. Requests use [Shared Key Lite](https://learn.microsoft.com/en-us/rest/api/storageservices/authorize-with-shared-key#shared-key-lite-and-table-service-format-for-2009-09-19-and-later); a key from a different account gets `403 AuthenticationFailed`.
+
+When the Table listener is disabled, Resource Manager omits `properties.primaryEndpoints.table` from the account response. A table list returns at most 1,000 tables; a larger collection gets `501 NotImplemented` because continuation is not emulated, without changing the collection. Partition and row keys have at most 1,024 characters and cannot contain `/`, `\`, `#`, `?`, or control characters U+0000 through U+001F and U+007F through U+009F, as the [Table service data model](https://learn.microsoft.com/en-us/rest/api/storageservices/understanding-the-table-service-data-model#characters-disallowed-in-key-fields) specifies. An invalid insert returns `400 InvalidInput` without storing an entity. Entity deletion accepts a matching ETag or `If-Match: *` for unconditional deletion, which the SDK sends when no explicit ETag is supplied.
+
+The listener implements these requests at `x-ms-version: 2019-02-02`, the default in `@azure/data-tables` 13.3.2. Prepend `/{account}` to each path.
+
+| Operation | Method and path |
+| --- | --- |
+| [Create Table](https://learn.microsoft.com/en-us/rest/api/storageservices/create-table) | `POST /Tables` |
+| [Query Tables](https://learn.microsoft.com/en-us/rest/api/storageservices/query-tables) | `GET /Tables` |
+| [Delete Table](https://learn.microsoft.com/en-us/rest/api/storageservices/delete-table) | `DELETE /Tables('{table}')` |
+| [Insert Entity](https://learn.microsoft.com/en-us/rest/api/storageservices/insert-entity) with `Prefer: return-no-content` | `POST /{table}` |
+| [Get Entity](https://learn.microsoft.com/en-us/rest/api/storageservices/query-entities) | `GET /{table}(PartitionKey='{partitionKey}',RowKey='{rowKey}')` |
+| [Delete Entity](https://learn.microsoft.com/en-us/rest/api/storageservices/delete-entity1) | `DELETE /{table}(PartitionKey='{partitionKey}',RowKey='{rowKey}')` |
+
+Tables and entities live in memory and are isolated by account. An entity stores string and Boolean properties and has an opaque ETag. For point requests, the client doubles apostrophes in the partition and row keys, as the [released client's OData helper](https://github.com/Azure/azure-sdk-for-js/blob/659538c762dbfe16b228bb5f5170927e4445ee6a/sdk/tables/data-tables/src/odata.ts) shows. A point read of a missing entity returns `404 EntityNotFound`, a duplicate insert returns `409 EntityAlreadyExists`, and a delete with a nonmatching ETag returns `412 UpdateConditionNotSatisfied`, as listed in the [Table Storage error codes](https://learn.microsoft.com/en-us/rest/api/storageservices/table-service-error-codes). The exact Azure error envelope with this SDK version is unverified. Filters, pagination, entity scans, updates, upserts, batches, SAS, and Microsoft Entra ID authentication on the Table listener are not emulated.
+
+### Native Table Storage Differences
+
+The native listener implements the six operations above. Its scope is smaller than Azure Storage and Azurite's Table preview. The [Table service REST API](https://learn.microsoft.com/en-us/rest/api/storageservices/table-service-rest-api) describes Azure's surface; [Azurite's published support matrix](https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/README.md#support-matrix) describes its Table preview, including its own limitations.
+
+| Feature | Azure Storage | Azurite Table Preview | Native Azure Double |
+| --- | --- | --- | --- |
+| Table and point-entity creation, reads, and deletion | REST operations | Listed as supported | Six operations above |
+| Entity queries | Filters, scans, and projection | Query Entities; complex conditions are limited | Point reads only; queries are refused |
+| Entity updates and merges | Update and Merge Entity | Both listed as supported | Refused |
+| Entity batches | Entity group transactions | Batch API; transaction limitations listed | Refused |
+| Data-plane authentication | Shared Key/Lite, SAS, and Microsoft Entra ID | Shared Key, Shared Key Lite, SAS, and basic OAuth over HTTPS | Shared Key Lite only |
+| REST versions | Released API versions | `2026-06-06` baseline; older versions use its behavior | `2019-02-02` only |
+| Service properties, table access policies, and statistics | REST operations | Listed as unsupported or limited | Refused |
+| Persistence | Cloud storage | Disk by default; optional in-memory storage | Memory until the process exits |
+
+The native listener also lacks Azure's continuation tokens: a table list above 1,000 tables returns `501 NotImplemented`, and entity pagination is refused. It accepts only string and Boolean entity properties; Azure also defines binary, date/time, floating-point, GUID, and integer types in the [Table service data model](https://learn.microsoft.com/en-us/rest/api/storageservices/understanding-the-table-service-data-model#property-types). Azurite's pagination and property-type parity are not verified by this build.
+
+Azure limits an entity to 1 MiB and 255 properties, including its three system properties. The native listener does not enforce those limits or the per-property size limits. [#1026](https://github.com/Azure/double/issues/1026) tracks entity size and property-count enforcement. Table names retain their creation spelling; table lookup is case-insensitive, as Azure's [table naming rules](https://learn.microsoft.com/en-us/rest/api/storageservices/understanding-the-table-service-data-model#table-names) require. Azure error envelopes, persistence, and production-scale behavior are not verified by the local acceptance suite.
+
+Measure the six native request paths with [`cargo xtask bench --table --samples 100`](../../xtask.md#cargo-xtask-bench). The benchmark uses signed HTTP requests against the built executable; it does not compare performance with Azure or Azurite, include SDK or TLS costs, or establish a Table-specific budget.
+
+Tables and entities belong to the account incarnation, just like Blob and Queue data. Repeating a Resource Manager create preserves the keys and Table contents. Deleting and recreating the account gives it new keys and an empty table collection; old clients cannot authenticate, while other accounts retain their entities. The opt-in listener defaults to HTTP, and an HTTPS `--table-origin` enables certificate-validated clients.
+
+The [JavaScript acceptance suite](../../../tests/acceptance/storage/javascript/README.md#table-storage) exercises the following behavior with `@azure/data-tables` 13.3.2 over certificate-validated HTTPS. The locked cases are in [the suite's specification pack](../../../tests/acceptance/storage/javascript/pack.json).
+
+| Behavior | Local Acceptance Scenario | Azure Contract |
+| --- | --- | --- |
+| Use the account key to list tables at the endpoint from Resource Manager | `table-endpoint-from-local-arm` | [Storage Accounts - Create](https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/create?view=rest-storagerp-2026-09-01#endpoints) |
+| Create, list, and delete a table | `table-create-list-delete` | [Table Service REST API](https://learn.microsoft.com/en-us/rest/api/storageservices/table-service-rest-api) |
+| List 1,000 tables; refuse a larger list without changing the collection | `table-create-list-delete` | [Query Tables](https://learn.microsoft.com/en-us/rest/api/storageservices/query-tables) |
+| Refuse the reserved table name `Tables` regardless of case | `reserved-table-name-refused` | [Table names](https://learn.microsoft.com/en-us/rest/api/storageservices/understanding-the-table-service-data-model#table-names) |
+| Insert, read and conditionally delete an entity whose keys contain quotes | `entity-insert-read-delete` | [Delete Entity](https://learn.microsoft.com/en-us/rest/api/storageservices/delete-entity1) and [Table Storage error codes](https://learn.microsoft.com/en-us/rest/api/storageservices/table-service-error-codes) |
+| Delete with the SDK's default wildcard ETag and verify absence | `entity-insert-read-delete` | [Delete Entity](https://learn.microsoft.com/en-us/rest/api/storageservices/delete-entity1#remarks) |
+| Refuse an unsupported `Edm.Int64` value and leave the entity absent | `unsupported-entity-type-refused` | [Released SDK serialization](https://github.com/Azure/azure-sdk-for-js/blob/659538c762dbfe16b228bb5f5170927e4445ee6a/sdk/tables/data-tables/src/serialization.ts) |
+| Refuse forbidden or oversized keys without insertion; read a 1,024-character key | `unsupported-entity-type-refused` | [Key fields](https://learn.microsoft.com/en-us/rest/api/storageservices/understanding-the-table-service-data-model#characters-disallowed-in-key-fields) |
+| Refuse a duplicate insert and keep the original entity | `duplicate-entity-preserves-original` | [Insert Entity](https://learn.microsoft.com/en-us/rest/api/storageservices/insert-entity) |
+| Refuse a nonmatching ETag and keep the original entity | `stale-etag-preserves-entity` | [Delete Entity](https://learn.microsoft.com/en-us/rest/api/storageservices/delete-entity1) |
+| Preserve repeat creates; isolate account deletion and recreation | `table-and-entity-account-isolation` | [Table service data model](https://learn.microsoft.com/en-us/rest/api/storageservices/understanding-the-table-service-data-model), [Storage account deletion](https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/delete?view=rest-storagerp-2026-09-01) |
+| Refuse a request signed with a different account's key | `wrong-account-key-refused` | [Authorize with Shared Key](https://learn.microsoft.com/en-us/rest/api/storageservices/authorize-with-shared-key) |
+
+The executable ARM test [`an_account_omits_the_table_endpoint_when_the_listener_is_disabled`](../../../crates/azure-double/tests/storage/queue.rs) covers endpoint omission when Table is off, against the [Storage Accounts - Create contract](https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/create?view=rest-storagerp-2026-09-01#endpoints).
+
+Additional cases use curl 8.11.1 over HTTPS with the installation root. The [HTTP tests](../../../crates/azure-double/tests/storage/table.rs) exercise the same server behavior.
+
+| Behavior | Local Result | Azure Contract |
+| --- | --- | --- |
+| Insert properties with matching `Edm.String` and `Edm.Boolean` annotations | `204`; both values read back unchanged | [JSON property types](https://learn.microsoft.com/en-us/rest/api/storageservices/payload-format-for-table-service-operations#property-types-in-a-json-feed) |
+| Refuse a mismatched annotation or one without its property | `501 NotImplemented`; a point read returns `404 EntityNotFound` | [JSON property types](https://learn.microsoft.com/en-us/rest/api/storageservices/payload-format-for-table-service-operations#property-types-in-a-json-feed) |
+| Delete without the required `If-Match` header | `400 MissingRequiredHeader`; the entity and ETag stay unchanged | [Delete Entity](https://learn.microsoft.com/en-us/rest/api/storageservices/delete-entity1#remarks) |
+
+Azure Double does not emulate invalid annotation handling beyond this refusal. The generated operations table below covers Blob and Queue Storage. The Storage registry's REST specification pin does not contain a Table service specification. No run against Azure verifies the Table scenarios.
 
 ## Azurite Tests
 

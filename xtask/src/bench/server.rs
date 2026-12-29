@@ -5,6 +5,8 @@
 //! connection, and accepts it only when it is complete, as its header declares, and has the
 //! status the request expects.
 
+mod table;
+
 use std::error::Error;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -144,12 +146,17 @@ struct Instance {
 impl Instance {
     /// Starts the executable without a seed and waits for its ready line.
     fn start(executable: &Path) -> Result<Self, Box<dyn Error>> {
+        Self::start_with(executable, &[])
+    }
+
+    fn start_with(executable: &Path, args: &[&str]) -> Result<Self, Box<dyn Error>> {
         let mut command = Command::new(executable);
         command
             .arg("start")
             .args(["--portal-port", "0", "--resource-manager-port", "0"])
             .args(["--authority-port", "0", "--graph-port", "0"])
             .args(["--key-vault-port", "0", "--output", "json"])
+            .args(args)
             .env_remove("AZURE_DOUBLE_SEED");
         Self::ready(command, READY_LIMIT)
     }
@@ -624,6 +631,14 @@ fn expect(request: &Request<'_>, status: u16) -> Result<(), Box<dyn Error>> {
         )
         .into())
     }
+}
+
+pub(super) fn table_requests(
+    executable: &Path,
+    samples: usize,
+    measurements: &mut Measurements,
+) -> Result<(), Box<dyn Error>> {
+    table::requests(executable, samples, measurements)
 }
 
 #[cfg(all(test, unix))]

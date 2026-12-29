@@ -6,13 +6,29 @@ import { readFile, writeFile } from "node:fs/promises";
 import * as blob from "./blob.mjs";
 import { ACCOUNT, ON_AZURE, takeResponses, waitForAccount } from "./fixture.mjs";
 import * as queue from "./queue.mjs";
+import * as table from "./table.mjs";
 
 const TIMEOUT = 120_000;
-const suites = { "blob.mjs": blob.tests, "queue.mjs": queue.tests };
-const scenarios = Object.entries(suites).flatMap(([file, tests]) =>
-  Object.entries(tests).map(([id, test]) => ({ id, test, name: `${file}::${id}` })));
+const suites = [
+  ["blob.mjs", blob.tests, false],
+  ["queue.mjs", queue.tests, false],
+  ["tests/acceptance/storage/javascript/table.mjs", table.tests, true],
+];
+const scenarios = suites.flatMap(([file, tests, localOnly]) =>
+  Object.entries(tests).map(([id, test]) => ({ id, test, localOnly, name: `${file}::${id}` })));
+
+function show({ id, outcome, detail }) {
+  const label = { passed: "PASS", failed: "FAIL", skipped: "SKIP" }[outcome];
+  console.log(`${label} ${id}${detail ? `\n${detail}` : ""}`);
+}
 
 async function run(scenario) {
+  if (ON_AZURE && scenario.localOnly) {
+    return {
+      id: scenario.id, outcome: "skipped", tests: [scenario.name],
+      detail: "This case needs a Table listener and accounts provisioned through local Resource Manager.",
+    };
+  }
   let timer;
   const expired = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error(`Timed out after ${TIMEOUT / 1000} seconds.`)), TIMEOUT);
@@ -49,7 +65,7 @@ if (first === "--versions") {
       result.responses = takeResponses();
       result.detail = (result.detail ?? "The released Storage clients matched the expected result.").replaceAll(ACCOUNT, "<account>");
     }
-    console.log(`${result.outcome === "passed" ? "PASS" : "FAIL"} ${result.id}${result.detail ? `\n${result.detail}` : ""}`);
+    show(result);
     report.cases.push(result);
   }
   await writeFile(rest[0], JSON.stringify(report, null, 2));
@@ -62,6 +78,6 @@ if (first === "--versions") {
     process.exit(2);
   }
   const result = await run(scenario);
-  console.log(`${result.outcome === "passed" ? "PASS" : "FAIL"} ${result.id}${result.detail ? `\n${result.detail}` : ""}`);
-  process.exit(result.outcome === "passed" ? 0 : 1);
+  show(result);
+  process.exit(result.outcome === "failed" ? 1 : 0);
 }

@@ -177,7 +177,7 @@ services:
       - portal/protocols/xdm.js
       - portal/dist/devops.js
       - tests/acceptance/azure-devops/**
-  # Azure Double serves Queue Storage and Blob Storage. Table Storage and Azure Files have no listener.
+  # Azure Double serves Blob, Queue, and Table Storage. Azure Files has no listener.
   - short: storage
     name: Azure Storage
     source: https://learn.microsoft.com/en-us/azure/storage/common/storage-introduction

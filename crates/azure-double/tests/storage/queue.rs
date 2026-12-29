@@ -401,6 +401,21 @@ pub(super) fn create_account(server: &Instance, name: &str) -> Vec<Vec<u8>> {
     Arm::new(server).create_account(name)
 }
 
+#[test]
+fn an_account_omits_the_table_endpoint_when_the_listener_is_disabled() {
+    let server = Instance::start(BIN, &["--queue-port", "0"]);
+    let arm = Arm::new(&server);
+    let (status, account) = arm.put(GROUP, "tableofffixture", &account_body());
+    assert_eq!(status, 200, "{account}");
+    assert_eq!(account["kind"], "StorageV2");
+    assert!(
+        account["properties"]["primaryEndpoints"]
+            .get("table")
+            .is_none(),
+        "{account}"
+    );
+}
+
 fn request(server: &Instance, key: &hmac::Key, method: &str, path: &str, body: &str) -> Answer {
     request_as(server, (ACCOUNT, key), method, path, body)
 }

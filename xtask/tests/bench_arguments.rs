@@ -13,6 +13,7 @@ fn bench_rejects_invalid_arguments_before_building_or_timing() {
         vec!["--samples", "many"],
         vec!["--exe"],
         vec!["--exe", "one", "--exe", "two"],
+        vec!["--table", "--table"],
         vec!["--quick"],
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_xtask"))

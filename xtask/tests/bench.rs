@@ -83,6 +83,87 @@ fn bench_prints_one_row_for_each_measurement() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn bench_times_successful_signed_table_requests_when_enabled() {
+    let executable = azure_double();
+    let dir = Scratch::new("xtask-bench", "table-requests");
+    let log = dir.0.join("azure-double.jsonl");
+    std::os::unix::fs::symlink(&executable, dir.0.join("azure-double.real"))
+        .expect("a link to the executable");
+    let wrapper = dir.script(
+        "azure-double",
+        "#!/bin/sh\nexec \"$0.real\" \"$@\" --request-log \"$0.jsonl\"\n",
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["bench", "--table", "--exe"])
+        .arg(wrapper)
+        .args(["--samples", "3"])
+        .output()
+        .expect("the xtask executable starts");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
+    let entries: Vec<Value> = std::fs::read_to_string(log)
+        .expect("the request log")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a JSON entry"))
+        .collect();
+    for (name, method, path, status) in [
+        ("create table", "POST", "/tablebenchmark/Tables", 201),
+        ("list tables", "GET", "/tablebenchmark/Tables", 200),
+        ("insert entity", "POST", "/tablebenchmark/Orchard", 204),
+        (
+            "read entity",
+            "GET",
+            "/tablebenchmark/Orchard(PartitionKey='north',RowKey='pear')",
+            200,
+        ),
+        (
+            "delete entity",
+            "DELETE",
+            "/tablebenchmark/Orchard(PartitionKey='north',RowKey='pear')",
+            204,
+        ),
+        (
+            "delete table",
+            "DELETE",
+            "/tablebenchmark/Tables('Orchard')",
+            204,
+        ),
+    ] {
+        let row = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("request: Table {name}")))
+            .unwrap_or_else(|| panic!("missing Table measurement: {stdout}"));
+        assert_eq!(row.split_whitespace().next(), Some("3"));
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| {
+                    entry["method"] == method && entry["path"] == path && entry["status"] == status
+                })
+                .count(),
+            if name == "list tables" { 6 } else { 3 },
+            "{name}: {entries:?}"
+        );
+    }
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| {
+                entry["method"] == "GET"
+                    && entry["path"]
+                        == "/tablebenchmark/Orchard(PartitionKey='north',RowKey='pear')"
+                    && entry["status"] == 404
+            })
+            .count(),
+        3,
+        "each sample checks entity absence outside the timed interval"
+    );
+    assert_eq!(stdout.lines().count(), MEASUREMENTS.len() + 6 + 1);
+}
+
 /// Runs a Cargo command that builds `target` and returns the executable path Cargo reports for
 /// it, so the target directory's setting never matters.
 fn built(args: &[&str], target: &str) -> PathBuf {
