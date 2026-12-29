@@ -604,7 +604,7 @@ fn a_host_certificate_needs_an_https_listener() {
     assert_eq!(stdout, "");
     assert_eq!(
         stderr,
-        "--host-certificate needs an HTTPS listener to serve it on. Choose one with an origin \
+        "--host-certificate needs a TLS listener to serve it on. Choose one with an origin \
          option, such as --graph-origin. Run 'azure-double start --help' for usage.\n"
     );
 }
@@ -633,8 +633,8 @@ fn a_trust_root_needs_an_https_listener() {
     assert_eq!(stdout, "");
     assert_eq!(
         stderr,
-        "--trust-root needs an HTTPS listener, since Azure Double records what to trust only \
-         when it serves HTTPS. Choose one with an origin option, such as --graph-origin. Run \
+        "--trust-root needs a TLS listener, since Azure Double records what to trust only \
+         when it serves TLS. Choose one with an origin option, such as --graph-origin. Run \
          'azure-double start --help' for usage.\n"
     );
 }
@@ -662,7 +662,7 @@ fn a_trust_root_that_cant_be_read_stops_start() {
     assert_eq!(status.code(), Some(1), "{stderr}");
     assert_eq!(stdout, "", "nothing is reported ready");
     let expected = format!(
-        "Azure Double can't serve HTTPS: trust root {}: cannot read it: ",
+        "Azure Double can't serve TLS: trust root {}: cannot read it: ",
         root.display()
     );
     assert!(stderr.starts_with(&expected), "{stderr}");
@@ -699,7 +699,7 @@ fn a_trust_root_that_cant_be_a_root_stops_start() {
     assert_eq!(status.code(), Some(1), "{stderr}");
     assert_eq!(stdout, "", "nothing is reported ready");
     let expected = format!(
-        "Azure Double can't serve HTTPS: trust root {}: certificate 1 in the file can't be a \
+        "Azure Double can't serve TLS: trust root {}: certificate 1 in the file can't be a \
          root: ",
         root.display()
     );
@@ -735,7 +735,7 @@ fn a_host_certificate_that_cant_be_read_stops_start() {
     assert_eq!(status.code(), Some(1), "{stderr}");
     assert_eq!(stdout, "", "nothing is reported ready");
     let expected = format!(
-        "Azure Double can't serve HTTPS: host certificate for graph.azure-double.localhost: cannot read {}: ",
+        "Azure Double can't serve TLS: host certificate for graph.azure-double.localhost: cannot read {}: ",
         certificate.display()
     );
     assert!(stderr.starts_with(&expected), "{stderr}");

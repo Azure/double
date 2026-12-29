@@ -331,12 +331,12 @@ const CHECKS: &[[&str; 3]] = &[
     ],
     [
         r"`root trust`",
-        r"The system trust store holds the [installation root](manage-installation-root.md#trust-the-root-on-the-system). When every endpoint the instance serves is `http://`, no client needs the root, so the check reports `not needed` and passes.",
+        r"The system trust store holds the [installation root](manage-installation-root.md#trust-the-root-on-the-system). When no endpoint the instance serves uses TLS, no client needs the root, so the check reports `not needed` and passes.",
         r"On Linux, `azure-double certificate trust`. On Windows, `azure-double certificate export --out azure-double-root.cer; Import-Certificate -FilePath azure-double-root.cer -CertStoreLocation Cert:\CurrentUser\Root`, which asks once for consent. On macOS, `azure-double certificate export --out azure-double-root.pem && security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db azure-double-root.pem`, which asks for your password.",
     ],
     [
-        r"`served certificates`, when any endpoint is `https://`",
-        r"Each HTTPS listener completes a handshake that trusts only the installation root, for the name a client sends: its origin's name, a name under a wildcard, and under the default a vault name to the Key Vault listener at `localhost`. Status probes an IP origin only at its advertised address and only if it is loopback. For `localhost`, it probes the listener's reported loopback addresses. For a named opt-in listener, it uses the hosts-file addresses when the name check confirms that the listener serves them all. Otherwise it probes the standard loopback addresses. Status makes no name lookups. A listener that presents another certificate, such as one `start --host-certificate` names, reports `unknown`, since clients here may not trust it.",
+        r"`served certificates`, when any endpoint uses TLS",
+        r"Each TLS listener completes a handshake that trusts only the installation root, for the name a client sends: its origin's name, a name under a wildcard, and under the default a vault name to the Key Vault listener at `localhost`. Status probes an IP origin only at its advertised address and only if it is loopback. For `localhost`, it probes the listener's reported loopback addresses. For a named opt-in listener, it uses the hosts-file addresses when the name check confirms that the listener serves them all. Otherwise it probes the standard loopback addresses. Status makes no name lookups. A listener that presents another certificate, such as one `start --host-certificate` names, reports `unknown`, since clients here may not trust it.",
         r"None: trust that certificate's issuer, or serve the listener without `--host-certificate`",
     ],
     [

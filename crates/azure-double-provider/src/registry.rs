@@ -52,12 +52,13 @@ use std::sync::Arc;
 use azure_double_ambient::ServiceClock;
 use serde_json::{Value, json};
 
+use crate::stream::StreamHandler;
 use crate::{Host, Provider, Route};
 
 mod endpoint;
 mod resource_types;
 
-pub use endpoint::Endpoint;
+pub use endpoint::{Endpoint, Protocol};
 pub use resource_types::{ResourceTypes, Scope, Served, Target};
 
 /// The instance's one service clock, offered by the clock service that every instance starts.
@@ -559,7 +560,11 @@ pub struct Running {
     roster: Roster,
     handles: Handles,
     resource_types: ResourceTypes,
+    streams: StreamHandlers,
 }
+
+/// The handler of each stream listener that a running service declares, with the listener's host.
+pub type StreamHandlers = Vec<(Host, Arc<dyn StreamHandler>)>;
 
 impl fmt::Debug for Running {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -587,6 +592,13 @@ impl Running {
     #[must_use]
     pub fn resource_types(&self) -> &ResourceTypes {
         &self.resource_types
+    }
+
+    /// The handler of each stream listener that a running service declares, from the provider of
+    /// that service. No other provider can serve the listener.
+    #[must_use]
+    pub fn stream_handlers(&self) -> &StreamHandlers {
+        &self.streams
     }
 
     /// The providers of the running services, in build order.
@@ -665,6 +677,11 @@ impl Registry {
                         "The service '{service}' declares an invalid listener for '{host}'."
                     )));
                 }
+                if let Some(scheme) = endpoint.protocol.invalid_scheme() {
+                    return Err(RegistryError::new(format!(
+                        "The service '{service}' declares the scheme '{scheme}' for '{host}'. Use a lowercase letter followed by lowercase letters and digits, and neither http nor https."
+                    )));
+                }
                 if let Some((other, _)) = endpoints.iter().find(|(_, previous)| {
                     previous.host.name().eq_ignore_ascii_case(host)
                         || previous.port_option == endpoint.port_option
@@ -709,10 +726,11 @@ impl Registry {
     ///
     /// Returns an error before building anything when a listener declaration is invalid, a
     /// service name is unknown, a needed handle has no offerer, two services offer one handle or
-    /// one name, or the order has a cycle, and after
-    /// building when a service fails, offers other than it declared, serves a route another
-    /// service serves, or serves a Resource Manager resource type that another service serves,
-    /// with any method, on a resource or the collection, at any scope ([`ResourceTypes::new`]).
+    /// one name, or the order has a cycle, and after building when a service fails, offers other
+    /// than it declared, declares a stream listener without a handler, serves a route on a stream
+    /// listener, serves a route another service serves, or serves a Resource Manager resource type
+    /// that another service serves, with any method, on a resource or the collection, at any scope
+    /// ([`ResourceTypes::new`]).
     pub fn start(
         mut self,
         selection: &[&str],
@@ -730,6 +748,7 @@ impl Registry {
             .collect();
         let mut handles = platform;
         let mut providers = Vec::new();
+        let mut streams = StreamHandlers::new();
         let mut routes: Vec<(&'static str, Vec<Route>)> = Vec::new();
         for &index in &order {
             let declaration = &self.declarations[index];
@@ -746,6 +765,7 @@ impl Registry {
                 ))
             })?;
             offer(declaration, built.offers, &mut handles)?;
+            streams.extend(stream_handlers(declaration, built.provider.as_deref())?);
             if let Some(provider) = built.provider {
                 let served = provider.routes();
                 if let Some(route) = served
@@ -776,6 +796,7 @@ impl Registry {
             roster,
             handles,
             resource_types,
+            streams,
         })
     }
 
@@ -1058,6 +1079,37 @@ fn offer(
         handles.insert(key, value);
     }
     Ok(())
+}
+
+/// The handler of every stream listener the service declares. Each must have one, and no routes,
+/// because the server gives its connections to the handler and never reads a request from them.
+fn stream_handlers(
+    declaration: &Declaration,
+    provider: Option<&dyn Provider>,
+) -> Result<StreamHandlers, RegistryError> {
+    let mut handlers = StreamHandlers::new();
+    let streams = declaration
+        .endpoints
+        .iter()
+        .filter(|endpoint| matches!(endpoint.protocol, Protocol::Stream { .. }));
+    for Endpoint { host, .. } in streams {
+        let name = host.name();
+        let Some(handler) = provider.and_then(|provider| provider.stream_handler(*host)) else {
+            return Err(RegistryError::new(format!(
+                "The service '{}' declares the stream listener '{name}' without a handler. Return one from its provider's stream_handler().",
+                declaration.name
+            )));
+        };
+        let routes = provider.map(Provider::routes).unwrap_or_default();
+        if let Some(route) = routes.iter().find(|route| route.host == *host) {
+            return Err(RegistryError::new(format!(
+                "The service '{}' serves the route {} {} on the stream listener '{name}', which doesn't speak HTTP. Serve it on another host.",
+                declaration.name, route.method, route.path
+            )));
+        }
+        handlers.push((*host, handler));
+    }
+    Ok(handlers)
 }
 
 /// Refuses two services that serve a request on one host with the same method.

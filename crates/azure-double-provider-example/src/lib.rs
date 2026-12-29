@@ -28,6 +28,9 @@
 //! host name a client used. The sign-in authority and Microsoft Graph listeners both serve
 //! `/{tenant}/discovery/instance`, the path of MSAL's instance discovery request, and each answers
 //! with its own service's name, so a test can see which of the two receives the request. It also
+//! has a stream listener that speaks a protocol of its own: it greets each connection with a line
+//! that names the host, the TLS server name, and the portal's origin, and then writes back what it
+//! reads, so a test can see that a provider gets the connection itself. It also
 //! adds the `example` command group, and five management operations that list, show, set, import,
 //! and delete items in its own store.
 //!
@@ -36,11 +39,13 @@
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::StatusCode;
 use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint, Protocol};
+use azure_double_provider::stream::StreamHandler;
 use azure_double_provider::{
     BODY_LIMIT, Bytes, Call, CommandGroup, Host, Manage, ManagementError, Operation, Provider,
     Reply, Response, Route, usage_error,
@@ -56,10 +61,13 @@ mod manage;
 mod own_client;
 mod routes;
 mod stored;
+mod stream;
 mod token;
 
 /// The listener that the example declares itself.
 const EXAMPLE_LISTENER: Host = Host::Named("example");
+/// A listener that speaks no HTTP: [`stream::Echo`] serves it.
+const STREAM_LISTENER: Host = Host::Named("exampleStream");
 /// The body limit of the route and the management operation that declare a larger one.
 const LARGE_BODY_LIMIT: usize = 2 * BODY_LIMIT;
 
@@ -95,13 +103,24 @@ impl Example {
             },
         )
         .needs(&CLOCK)
-        .endpoints(&[Endpoint {
-            host: EXAMPLE_LISTENER,
-            label: "Example",
-            listener: "example",
-            port_option: "--example-port",
-            origin_option: "--example-origin",
-        }])
+        .endpoints(&[
+            Endpoint {
+                host: EXAMPLE_LISTENER,
+                label: "Example",
+                listener: "example",
+                protocol: Protocol::Http,
+                port_option: "--example-port",
+                origin_option: "--example-origin",
+            },
+            Endpoint {
+                host: STREAM_LISTENER,
+                label: "Example stream",
+                listener: "example stream",
+                protocol: Protocol::Stream { scheme: "example" },
+                port_option: "--example-stream-port",
+                origin_option: "--example-stream-origin",
+            },
+        ])
         .hosts(&[
             Host::Portal,
             Host::ResourceManager,
@@ -125,6 +144,10 @@ impl Example {
 }
 
 impl Provider for Example {
+    fn stream_handler(&self, host: Host) -> Option<Arc<dyn StreamHandler>> {
+        (host == STREAM_LISTENER).then(|| Arc::new(stream::Echo) as Arc<dyn StreamHandler>)
+    }
+
     fn routes(&self) -> Vec<Route> {
         [
             PortalRoute::routes(),
