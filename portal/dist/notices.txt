@@ -2380,7 +2380,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-block-buffer 0.12.2
+block-buffer 0.12.3
 License: MIT OR Apache-2.0
 Repository: https://github.com/RustCrypto/utils
 
@@ -7845,7 +7845,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-libc 0.2.191
+libc 0.2.192
 License: MIT OR Apache-2.0
 Repository: https://github.com/rust-lang/libc
 
@@ -13249,7 +13249,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-smallvec 1.16.6
+smallvec 1.16.7
 License: MIT OR Apache-2.0
 Repository: https://github.com/smallvec/smallvec
 
@@ -15643,7 +15643,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-zlib-rs 0.6.9
+zlib-rs 0.6.10
 License: Zlib
 Repository: https://github.com/trifectatechfoundation/zlib-rs
 

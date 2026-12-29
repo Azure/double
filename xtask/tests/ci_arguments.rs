@@ -6,7 +6,9 @@
 #[path = "support/executable.rs"]
 mod executable;
 
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::path::Path;
 use std::process::Command;
 

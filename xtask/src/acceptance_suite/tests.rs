@@ -5,6 +5,8 @@ use std::path::Path;
 
 use yaml_rust2::YamlLoader;
 
+use crate::scratch::Scratch;
+
 use super::azure::{Client, Fixture, Program};
 use super::{
     DOTNET_SDK, ROOT, SUITES, TOOLS, Target, copy_tree, exit_status, has_addresses, parse, pin,
@@ -220,9 +222,12 @@ fn arguments() {
         ("storage/javascript", &JAVASCRIPT),
     ] {
         assert_eq!(
-            parse(&[suite, "--azure", "Test"]).expect("valid").target,
+            parse(&[suite, "--azure", "Test", "--test-tenant", "tenant"])
+                .expect("valid")
+                .target,
             Target::Azure {
                 subscription: "Test".to_owned(),
+                test_tenant: "tenant".to_owned(),
                 client,
             }
         );
@@ -233,17 +238,42 @@ fn arguments() {
         &["graph", "--executable"],
         &["graph", "--other", "value"],
         &["graph", "--executable", "a", "--executable", "b"],
-        &["graph", "--azure", "Test"],
+        &["graph", "--azure", "Test", "--test-tenant", "tenant"],
         &["storage", "--azure"],
-        &["storage", "--azure", ""],
-        &["storage", "--azure", "--executable"],
+        &["storage", "--azure", "", "--test-tenant", "tenant"],
+        &[
+            "storage",
+            "--azure",
+            "--executable",
+            "--test-tenant",
+            "tenant",
+        ],
         &["storage", "--azure", "Test", "--executable", "a"],
+        &["storage", "--azure", "Test", "--test-tenant"],
+        &["storage", "--azure", "Test", "--test-tenant", ""],
+        &[
+            "storage",
+            "--azure",
+            "Test",
+            "--test-tenant",
+            "tenant",
+            "extra",
+        ],
     ] {
         let error = parse(invalid).err().expect("refused");
         assert!(
             error.contains("Suites: arm, graph, graph/python"),
             "{error}"
         );
+    }
+}
+
+#[test]
+fn every_suite_that_runs_against_azure_requires_a_test_tenant() {
+    for suite in SUITES.iter().filter(|suite| suite.azure.is_some()) {
+        let args = [suite.name, "--azure", "Test"].map(OsString::from);
+        let error = parse(args).err().expect("refused");
+        assert!(error.contains("--test-tenant <tenant-id>"), "{error}");
     }
 }
 
@@ -290,24 +320,19 @@ fn only_an_accepting_check_succeeds() {
 }
 
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its scratch directories"
-)]
 fn the_copy_leaves_out_local_build_output() {
-    let scratch = std::env::temp_dir().join(format!("xtask-suite-copy-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
-    let source = scratch.join("source");
+    let scratch = Scratch::new("xtask", "suite-copy");
+    let source = scratch.path("source");
     for directory in ["dotnet/bin", "dotnet/obj", "python/__pycache__"] {
         fs::create_dir_all(source.join(directory)).expect("a directory");
         fs::write(source.join(directory).join("built"), "").expect("a file");
     }
     fs::write(source.join("dotnet/Program.cs"), "").expect("a file");
-    let target = scratch.join("target");
+    let target = scratch.path("target");
     copy_tree(&source, &target).expect("copied");
     assert!(target.join("dotnet/Program.cs").is_file());
     for built in ["dotnet/bin", "dotnet/obj", "python/__pycache__"] {
         assert!(!target.join(built).exists(), "{built}");
     }
-    fs::remove_dir_all(scratch).expect("removed");
+    scratch.remove().expect("the scratch folder is removed");
 }

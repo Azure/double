@@ -19,7 +19,7 @@ The check compares head with its *merge base*: the last commit that head and bas
 |---|---|
 | 0 | Every package with a code change also has a test update and a documentation update, or no code changed. |
 | 1 | A package's code changed without a test update, a documentation update, or both. The check also exits with 1 when Git can't resolve a revision or isn't available, and prints the reason on standard error, such as `` `main` isn't a commit in this repository ``. |
-| 2 | The arguments are wrong: `--base` or `--head` is missing, repeated, or has no value, `--since` is repeated or has no value, or another argument is given. The check prints its usage line on standard error. |
+| 2 | The arguments are wrong: `--base` or `--head` is missing, repeated, or has no value, `--since` or `--since-base` is repeated or has no value, `--since-base` is given without `--since`, or another argument is given. The check prints its usage line on standard error. |
 
 Rule changes don't change the exit code. They're listed for a maintainer whatever the code result is.
 
@@ -38,7 +38,13 @@ The report names the earlier head in a line after the revision line. The rule ha
 - Code, test, and documentation completeness is judged on those files alone, so a fix that changes code needs its own test update and documentation update.
 - Maintainer review required still lists every rule file the branch changes from its merge base with base, whether or not the fix touched it, because a maintainer approves the whole pull request in every round.
 
-An unknown `--since` revision fails like an unknown `--base`. The `--since` option needs Git 2.40 or later, which added `merge-tree --write-tree --merge-base=`. A path where applying the earlier change conflicts is shown as `conflicted` under other changes, even when the fix also changed it, and never counts as a test or documentation update. A fix with no changes reports `The fix changed no files.`
+When base was rewritten since the earlier review, for example a stacked pull request's lower branch was force-pushed, the merge base of base and the earlier head can be older than the base the earlier review read, and the old base's own commits would count as part of the earlier change. Add `--since-base <revision>`, the base the earlier review read, to start the earlier change there instead. It must be in the earlier head's history: otherwise the check exits with 1 and says so on standard error.
+
+```powershell
+target/debug/contribution-review --base main --head HEAD --since <previously reviewed head> --since-base <previously reviewed base>
+```
+
+An unknown `--since` or `--since-base` revision fails like an unknown `--base`. The `--since` option needs Git 2.40 or later, which added `merge-tree --write-tree --merge-base=`. A path where applying the earlier change conflicts is shown as `conflicted` under other changes, even when the fix also changed it, and never counts as a test or documentation update. A fix with no changes reports `The fix changed no files.`
 
 ## Read the report
 

@@ -173,6 +173,7 @@ fn engine(args: &[&str]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
 
     fn args(list: &[&str]) -> Vec<OsString> {
         list.iter().map(OsString::from).collect()
@@ -195,14 +196,9 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
     fn refuses_an_archive_that_sha256sums_does_not_list_or_an_image_already_there() {
-        let dir = std::env::temp_dir().join(format!("xtask-image-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("the directory is created");
+        let scratch = Scratch::new("xtask", "image");
+        let dir = scratch.0.clone();
         let target = release::STATIC_TARGET;
         let archive = package::archive_name("1.2.3", target);
         let executable = package::test_executable(target);
@@ -230,6 +226,5 @@ mod tests {
             error(&dir),
             format!("{} already holds {image}.", dir.display())
         );
-        let _ = fs::remove_dir_all(&dir);
     }
 }

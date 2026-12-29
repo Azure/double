@@ -108,6 +108,10 @@ impl Scratch {
 
     /// The short minute for a scratch folder that holds the file `minute`, which a test of the
     /// time limit writes, and no setting for any other.
+    #[cfg_attr(
+        not(unix),
+        expect(clippy::unused_self, reason = "only Unix reads the folder")
+    )]
     fn minute(&self) -> Option<(&'static str, &'static str)> {
         #[cfg(unix)]
         if self.root.join("minute").exists() {
@@ -3311,6 +3315,35 @@ steps:
 const TICK: &str =
     "(i=0; while [ $i -lt 750 ]; do echo tick >> ticks; i=$((i+1)); sleep 0.2; done) & wait";
 
+/// A started `next`. Dropping it waits for the command, which stops its step's process group at
+/// the time limit. Killing it instead would leave that group running.
+#[cfg(unix)]
+struct Reaped(std::process::Child);
+
+#[cfg(unix)]
+impl Reaped {
+    /// Starts `next` for run `r` without waiting, with the scratch folder's short minute.
+    fn next(s: &Scratch) -> Self {
+        let next = Command::new(env!("CARGO_BIN_EXE_runner"))
+            .args(["next", "--state", s.state.to_str().unwrap(), "--run", "r"])
+            .env_remove(MINUTE)
+            .envs(s.minute())
+            .current_dir(&s.work)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        Self(next)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        let _ = self.0.wait();
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn step_stops_at_time_limit() {
@@ -3337,23 +3370,15 @@ fn step_stops_at_time_limit() {
         s.shorten();
         let workflow = SLOW.replace(slow, TICK).replace(quick, "true");
         s.start("r", &workflow, "9", &["scope=scope.txt"]);
-        let next = Command::new(env!("CARGO_BIN_EXE_runner"))
-            .args(["next", "--state", s.state.to_str().unwrap(), "--run", "r"])
-            .env_remove(MINUTE)
-            .envs(s.minute())
-            .current_dir(&s.work)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        (s, next, output, slow)
+        // The command comes first, so it ends before its scratch folder goes.
+        (Reaped::next(&s), s, output, slow)
     });
     let (verified, next) = verifying.join().unwrap();
     assert_eq!(next["blocked"]["cause"], "unknown-outcome");
     let verify_ticks = ticks(&verified);
     assert!((15..100).contains(&verify_ticks), "{verify_ticks} ticks");
-    for (s, mut next, output, slow) in runs {
-        assert!(next.wait().unwrap().success());
+    for (mut next, s, output, slow) in runs {
+        assert!(next.0.wait().unwrap().success());
         let stopped = ticks(&s);
         assert!((15..100).contains(&stopped), "{stopped} ticks");
         thread::sleep(Duration::from_secs(3));
@@ -3375,6 +3400,53 @@ fn step_stops_at_time_limit() {
         assert_eq!(retained, output);
     }
     assert_eq!(ticks(&verified), verify_ticks);
+}
+
+/// What the forced-failure test unwinds with, so it can tell its own failure from any other.
+#[cfg(unix)]
+struct Injected;
+
+/// A test that fails while `next` runs a step leaves nothing running: the drop waits for `next`,
+/// which stops the step at its time limit.
+#[cfg(unix)]
+#[test]
+fn failed_test_waits_for_next_to_stop_its_step() {
+    use std::{panic, thread, time::Duration};
+
+    let s = Scratch::new("time-limit-unwound");
+    s.shorten();
+    let workflow = SLOW.replace("COMMAND", TICK).replace("VALIDATION", "true");
+    s.start("r", &workflow, "9", &["scope=scope.txt"]);
+    let ticks = s.work.join("ticks");
+    let lines = || {
+        fs::read_to_string(&ticks)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let failed = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let mut next = Reaped::next(&s);
+        // About sixty seconds of polls for the step's first tick.
+        for poll in 0.. {
+            assert!(poll < 1200, "the step never ran");
+            assert_eq!(next.0.try_wait().unwrap(), None, "`next` ended");
+            if lines() > 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        // This unwinds like a failed assertion and prints no message.
+        panic::resume_unwind(Box::new(Injected));
+    }));
+    let failure = failed.expect_err("the test body fails");
+    assert!(
+        failure.is::<Injected>(),
+        "the test failed before its step ran"
+    );
+    let stopped = lines();
+    thread::sleep(Duration::from_secs(3));
+    assert_eq!(lines(), stopped, "the step still runs");
+    assert_eq!(s.status("r")["status"], "blocked");
 }
 
 #[test]

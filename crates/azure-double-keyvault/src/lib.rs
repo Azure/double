@@ -15,8 +15,8 @@ use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_directory::Directory;
 use azure_double_provider::resources::Resources;
 use azure_double_provider::{
-    Bytes, Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider, Record,
-    Reply, Response, Route, http::Method, http::StatusCode,
+    Access, Bytes, Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider,
+    Record, Reply, Response, Route, http::Method, http::StatusCode,
 };
 use azure_double_state::{Precondition, Store};
 use serde_json::{Value, json};
@@ -566,6 +566,12 @@ impl Provider for KeyVault {
 
     fn routes(&self) -> Vec<Route> {
         routing::routes()
+    }
+
+    /// The vault routes declare access, so Resource Manager's checks run before them. The data
+    /// plane routes and the configured vault keep their own checks.
+    fn access(&self, call: &Call<'_>) -> Option<Access> {
+        vaults::VaultRoute::of(call).map(vaults::access)
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {

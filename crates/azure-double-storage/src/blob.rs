@@ -166,11 +166,15 @@ fn captured(route: BlobRoute<'_>) -> [String; 3] {
 pub(super) struct Blobs {
     clock: ServiceClock,
     accounts: Accounts,
-    contents: Contents,
+}
+
+struct BlobRequest<'a> {
+    clock: &'a ServiceClock,
+    contents: &'a Contents,
 }
 
 /// The stored containers and blobs.
-struct Contents {
+pub(super) struct Contents {
     /// Each account's containers, keyed by the account name, a slash, and the container name.
     containers: Store<Container>,
     /// Each blob, keyed by its container's scope and the blob name.
@@ -197,11 +201,7 @@ struct Blob {
 
 impl Blobs {
     pub(super) fn new(clock: ServiceClock, accounts: Accounts) -> Self {
-        Self {
-            clock,
-            accounts,
-            contents: Contents::new(),
-        }
+        Self { clock, accounts }
     }
 
     pub(super) fn handle(&self, call: &Call<'_>, route: BlobRoute<'_>) -> Response {
@@ -231,13 +231,14 @@ impl Blobs {
         if wire::shared_access_signature(request, &query) {
             return not_modeled(request);
         }
-        let [account, name, blob] = captured(route);
-        if let Some(refused) = self
+        let [account, name, blob_name] = captured(route);
+        let incarnation = match self
             .accounts
             .authorize(call, Host::Blob, action, &account, &query)
         {
-            return refused;
-        }
+            Ok(incarnation) => incarnation,
+            Err(refused) => return refused,
+        };
         if wire::header(request.headers(), "x-ms-version") != API_VERSION {
             return error(
                 StatusCode::NOT_IMPLEMENTED,
@@ -261,7 +262,7 @@ impl Blobs {
         let control = |text: &str| text.chars().any(char::is_control);
         if query.get("prefix").is_some_and(|prefix| control(prefix))
             || query.get("marker").is_some_and(|marker| !listable(marker))
-            || control(&blob)
+            || control(&blob_name)
         {
             return not_modeled(request);
         }
@@ -271,8 +272,12 @@ impl Blobs {
         {
             return refused;
         }
+        let blob = BlobRequest {
+            clock: &self.clock,
+            contents: &incarnation.blobs,
+        };
         if action == "list-containers" {
-            return self.list_containers(call, &account, &query);
+            return blob.list_containers(call, &account, &query);
         }
         if !valid_name(&name) {
             return error(
@@ -283,13 +288,15 @@ impl Blobs {
         }
         let container = format!("{account}/{name}");
         match action {
-            "create-container" => self.create_container(&container),
-            "delete-container" => self.delete_container(&container),
-            "list-blobs" => self.list_blobs(call, &container, &query),
-            _ => self.blob(call, action, &container, &blob),
+            "create-container" => blob.create_container(&container),
+            "delete-container" => blob.delete_container(&container),
+            "list-blobs" => blob.list_blobs(call, &container, &query),
+            _ => blob.blob(call, action, &container, &blob_name),
         }
     }
+}
 
+impl BlobRequest<'_> {
     fn create_container(&self, key: &str) -> Response {
         let modified = self.clock.now();
         match self.contents.create_container(key, modified) {
@@ -474,7 +481,7 @@ impl Blobs {
 }
 
 impl Contents {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             containers: Store::new(),
             blobs: Store::new(),

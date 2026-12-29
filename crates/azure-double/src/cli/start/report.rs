@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::super::addressing::{ADDRESSING_OPTION, NAME_SUFFIX_OPTION};
 use super::super::cloud::Registration;
 use super::seed::{self, Seeding};
-use super::{SERVICES, Service, managed_identity};
+use super::{Service, managed_identity};
 
 const HELP_HEAD: &str = "\
 Usage: azure-double start [--addressing localhost|named [--name-suffix <suffix>]]
@@ -131,15 +131,15 @@ const FILE_OPTIONS: [(&str, &str); 6] = [
 fn listener_options(service: &Service) -> impl Iterator<Item = (String, String)> {
     let port = (
         format!("{} <port>", service.option),
-        if service.opt_in {
+        if let Some(default) = service.port {
             format!(
-                "Run the {} listener on this plain-HTTP port. Off by default.",
-                service.listener
+                "The {} listener's plain-HTTP port. Default: {}.",
+                service.listener, default
             )
         } else {
             format!(
-                "The {} listener's plain-HTTP port. Default: {}.",
-                service.listener, service.port
+                "Run the {} listener on this plain-HTTP port. Off by default.",
+                service.listener
             )
         },
     );
@@ -156,8 +156,8 @@ fn listener_options(service: &Service) -> impl Iterator<Item = (String, String)>
 }
 
 /// The help, with lines for each listener's port and origin options.
-pub(super) fn help() -> String {
-    let options: Vec<(String, String)> = SERVICES
+pub(super) fn help(inventory: &[Service]) -> String {
+    let options: Vec<(String, String)> = inventory
         .iter()
         .flat_map(listener_options)
         .chain(
@@ -296,7 +296,7 @@ pub(crate) fn endpoints(origins: &Origins) -> Map<String, Value> {
 
 /// Readiness as one JSON object, such as
 /// `{"endpoints":{"authority":"http://localhost:7402/",...},"hosts":[...],"ready":true}`.
-/// `reach` has one entry for each service, in [`SERVICES`] order. `hosts` lists them, each as
+/// `reach` has one entry for each service in inventory order. `hosts` lists them, each as
 /// `{"service":"authority","scheme":"http","host":"localhost","port":7402,"bind":["127.0.0.1"]}`,
 /// so a client can find the port of a service whose origin leaves out its scheme's default port,
 /// and the addresses its listener is bound to.
@@ -307,11 +307,12 @@ pub(crate) fn endpoints(origins: &Origins) -> Map<String, Value> {
 /// to it.
 pub(super) fn ready_json(
     origins: &Origins,
+    inventory: &[Service],
     reach: &[Option<Reach>],
     managed_identity: Option<&ManagedIdentity<'_>>,
     seeding: &Seeding,
 ) -> String {
-    let mut hosts: Vec<Value> = SERVICES
+    let mut hosts: Vec<Value> = inventory
         .iter()
         .zip(reach)
         .filter_map(|(service, reach)| {
@@ -374,10 +375,11 @@ fn host_entry(service: &str, reach: &Reach) -> Value {
 /// leave that unset too.
 pub(super) fn banner(
     origins: &Origins,
+    inventory: &[Service],
     managed_identity: Option<&ManagedIdentity<'_>>,
     seeding: &Seeding,
 ) -> String {
-    let mut rows: Vec<(&str, &str)> = SERVICES
+    let mut rows: Vec<(&str, &str)> = inventory
         .iter()
         .filter_map(|service| {
             origins
@@ -448,7 +450,7 @@ mod tests {
             tenants: Vec::new(),
             sign_in: seed::SignIn::Running,
         };
-        banner(origins, None, &unseeded)
+        banner(origins, &super::super::SERVICES, None, &unseeded)
     }
 
     fn origins(key_vault: &str) -> Origins {

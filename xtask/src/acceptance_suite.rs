@@ -19,8 +19,7 @@ use std::process::{self, Command, ExitCode, Stdio};
 
 use crate::{cargo, engine, package, succeeded, workspace_root};
 
-const USAGE: &str =
-    "Usage: cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription>]";
+const USAGE: &str = "Usage: cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription> --test-tenant <tenant-id>]";
 const ENGINE: &str = "podman";
 /// The repository of the image that .NET programs are built in.
 const DOTNET_SDK: &str = "/dotnet/sdk:";
@@ -168,6 +167,51 @@ const SUITES: &[Suite] = &[
         }),
     },
     Suite {
+        name: "storage/lifecycle",
+        product: "storage/Product.Containerfile",
+        clients: &[
+            Client {
+                image: "localhost/storage-lifecycle-cli",
+                containerfile: "Client.Containerfile",
+                from_product: true,
+            },
+            Client {
+                image: "localhost/storage-lifecycle-queue",
+                containerfile: "../Client.Containerfile",
+                from_product: true,
+            },
+            Client {
+                image: "localhost/storage-lifecycle-blob",
+                containerfile: "../blob/Client.Containerfile",
+                from_product: true,
+            },
+        ],
+        input: None,
+        azure: None,
+    },
+    Suite {
+        name: "storage/listing",
+        product: "storage/listing/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/storage-listing-cli",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
+    },
+    Suite {
+        name: "storage/update",
+        product: "storage/listing/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/storage-account-metadata-acceptance-cli",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
+    },
+    Suite {
         name: "storage/blob",
         product: "storage/Product.Containerfile",
         clients: &[Client {
@@ -196,6 +240,8 @@ enum Target {
     /// Azure itself, in the subscription with this ID or name.
     Azure {
         subscription: String,
+        /// The ID of the tenant for tests, which the subscription must be in.
+        test_tenant: String,
         client: &'static azure::Client,
     },
 }
@@ -231,14 +277,24 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
             let value = args.next().ok_or_else(names)?;
             match (flag.to_str(), &suite.azure) {
                 (Some("--executable"), _) => Target::Executable(PathBuf::from(value)),
-                (Some("--azure"), Some(client)) => Target::Azure {
-                    subscription: value
-                        .into_string()
-                        .ok()
-                        .filter(|value| !value.is_empty() && !value.starts_with('-'))
-                        .ok_or_else(names)?,
-                    client,
-                },
+                (Some("--azure"), Some(client)) => {
+                    let text = |value: OsString| {
+                        value
+                            .into_string()
+                            .ok()
+                            .filter(|value| !value.is_empty() && !value.starts_with('-'))
+                            .ok_or_else(names)
+                    };
+                    let subscription = text(value)?;
+                    if args.next().is_none_or(|flag| flag != "--test-tenant") {
+                        return Err(names());
+                    }
+                    Target::Azure {
+                        subscription,
+                        test_tenant: text(args.next().ok_or_else(names)?)?,
+                        client,
+                    }
+                }
                 _ => return Err(names()),
             }
         }
@@ -278,8 +334,15 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, Box<dyn
         Target::Executable(executable) => build_and_check(root, &work, suite, &executable, &report),
         Target::Azure {
             subscription,
+            test_tenant,
             client,
-        } => azure::run(root, &work, suite, client, &subscription, &report),
+        } => {
+            let account = azure::Account {
+                subscription: &subscription,
+                test_tenant: &test_tenant,
+            };
+            azure::run(root, &work, suite, client, &account, &report)
+        }
     };
     let cleaned = fs::remove_dir_all(&work);
     // The run's own error can name resources that are still in Azure, so it comes first.

@@ -6,6 +6,9 @@
 #[cfg(unix)]
 use crate::support::child::{Child, HANG_LIMIT};
 use crate::support::instance;
+#[cfg(unix)]
+use crate::support::pipe::Pipe;
+use crate::support::tls_client::StateHome;
 use crate::support::unseeded;
 use std::collections::BTreeSet;
 use std::env;
@@ -14,6 +17,7 @@ use std::fs;
 use std::fs::OpenOptions;
 #[cfg(unix)]
 use std::io::{BufRead as _, BufReader, Write as _};
+#[cfg(unix)]
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -756,7 +760,8 @@ fn concurrent_requests_below_the_bound_lose_no_entries() {
 /// any lines already in the file.
 #[test]
 fn the_json_lines_file_matches_the_ring() {
-    let path = scratch("matches");
+    let scratch = StateHome::new("request-log-matches");
+    let path = scratch.path().join("log.jsonl");
     fs::write(&path, "{\"earlier\":true}\n").expect("the file is written");
     let server = Instance::start(BIN, &["--request-log", path.to_str().expect("UTF-8 path")]);
     assert_eq!(
@@ -792,29 +797,30 @@ fn the_json_lines_file_matches_the_ring() {
     assert!(!text.contains("key=v"), "{text}");
 
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let fresh = scratch("fresh");
-        let _ = fs::remove_file(&fresh);
-        let second = Instance::start(BIN, &["--request-log", fresh.to_str().expect("UTF-8 path")]);
-        assert_eq!(second.send("graph", "GET", "/p", &[]).status, 501);
-        let mode = fs::metadata(&fresh)
-            .expect("the log exists")
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600, "{mode:o}");
-        drop(second);
-        let _ = fs::remove_file(&fresh);
-    }
+    assert_a_new_log_is_private();
     drop(server);
-    let _ = fs::remove_file(&path);
+}
+
+/// A file that `--request-log` creates is readable and writable by its owner only.
+#[cfg(unix)]
+fn assert_a_new_log_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = StateHome::new("request-log-fresh");
+    let fresh = scratch.path().join("log.jsonl");
+    let second = Instance::start(BIN, &["--request-log", fresh.to_str().expect("UTF-8 path")]);
+    assert_eq!(second.send("graph", "GET", "/p", &[]).status, 501);
+    let mode = fs::metadata(&fresh)
+        .expect("the log exists")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600, "{mode:o}");
 }
 
 /// Requests that race reach the `--request-log` file in the order the API lists them.
 #[test]
 fn concurrent_requests_reach_the_file_in_the_listed_order() {
-    let path = scratch("order");
-    let _ = fs::remove_file(&path);
+    let scratch = StateHome::new("request-log-order");
+    let path = scratch.path().join("log.jsonl");
     let server = Instance::start(BIN, &["--request-log", path.to_str().expect("UTF-8 path")]);
     let port = server.port("graph");
     let threads = 32;
@@ -843,7 +849,6 @@ fn concurrent_requests_reach_the_file_in_the_listed_order() {
     assert_eq!(ring.len(), threads * each);
     assert_eq!(paths(&file), paths(&ring));
     drop(server);
-    let _ = fs::remove_file(&path);
 }
 
 /// Without `--request-log` the log stays in memory, and a path that cannot be opened stops `start`
@@ -908,14 +913,11 @@ fn a_request_log_that_cannot_be_opened_stops_start() {
 fn a_request_log_that_cannot_be_written_warns_once_and_keeps_the_list() {
     let path = scratch("unwritable");
     let _ = fs::remove_file(&path);
-    let made = Command::new("mkfifo")
-        .arg(&path)
-        .status()
-        .expect("mkfifo starts");
-    assert!(made.success(), "mkfifo: {made}");
+    let pipe = Pipe::make(path);
+    let path = &pipe.0;
     // Another process reads the pipe. Were it open in this one, a process that another test starts
     // at the same moment could hold a copy of it, and the writes below would succeed.
-    let mut reader = Child::spawn(Command::new("head").args(["-n", "1"]).arg(&path));
+    let mut reader = Child::spawn(Command::new("head").args(["-n", "1"]).arg(path));
 
     let server = Instance::start(BIN, &["--request-log", path.to_str().expect("UTF-8 path")]);
     assert_eq!(server.send("graph", "GET", "/written", &[]).status, 501);
@@ -930,16 +932,17 @@ fn a_request_log_that_cannot_be_written_warns_once_and_keeps_the_list() {
 
     // The pipe can be written again, but its first line is the test's, not a later request's.
     // Opening it to read and write doesn't wait for another process to open it.
-    let mut pipe = OpenOptions::new()
+    let mut opened = OpenOptions::new()
         .read(true)
         .write(true)
-        .open(&path)
+        .open(path)
         .expect("the pipe opens");
     assert_eq!(server.send("graph", "GET", "/writable", &[]).status, 501);
-    pipe.write_all(b"from the test\n")
+    opened
+        .write_all(b"from the test\n")
         .expect("the pipe is writable");
     let mut line = String::new();
-    BufReader::new(pipe)
+    BufReader::new(opened)
         .read_line(&mut line)
         .expect("the line is readable");
     assert_eq!(line, "from the test\n");
@@ -961,7 +964,6 @@ fn a_request_log_that_cannot_be_written_warns_once_and_keeps_the_list() {
         ),
         "{errors}"
     );
-    let _ = fs::remove_file(&path);
 }
 
 fn paths(entries: &[Value]) -> Vec<&str> {
@@ -1023,6 +1025,7 @@ fn later(seconds: u64) -> String {
 }
 
 /// A file path in the temporary folder that no other test uses.
+#[cfg(unix)]
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"

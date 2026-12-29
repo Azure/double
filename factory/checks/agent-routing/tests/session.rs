@@ -16,8 +16,8 @@ use std::path::Path;
 use std::process::Command;
 use std::thread;
 
-const AGENTS: [&str; 10] = [
-    "avery", "dana", "ellis", "iris", "linden", "marin", "noor", "quinn", "rowan", "sage",
+const AGENTS: [&str; 11] = [
+    "avery", "dana", "ellis", "iris", "linden", "marin", "noor", "quinn", "river", "rowan", "sage",
 ];
 
 fn normalize(text: &str) -> String {

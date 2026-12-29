@@ -2,6 +2,11 @@
 //!
 //! The script maps each step to a list of answers. The Nth dispatch of a step gets the Nth
 //! answer, or the last one. Every dispatch appends its work order to `<script>.log`.
+//! `<script>.<PID>.running` exists from the stand-in's first step until it returns, so a test can
+//! wait for a stand-in that has created no other marker. A stand-in that is killed leaves the file.
+//! While `<script>.late` exists, a stand-in creates `<script>.spawned` and waits up to about a
+//! minute for a test to remove `<script>.late` before it creates that file, as a program that is
+//! slow to start.
 //!
 //! Each answer first prints `{"started": true}`, as a dispatch program reports before it starts
 //! work that can spend. `"silent": true` leaves that line out, as a program that failed before
@@ -23,6 +28,8 @@
 //!   `<script>.done`, as a program that finished reporting after the runner stopped. With
 //!   `output`, it writes that output after the release and exits 0, as work that finished
 //!   while the test changed something around it.
+//!   `"pause": MS` waits that many milliseconds before it creates `<script>.started`, as a
+//!   program that is slow to report.
 //! - `{"spawn": true}` starts a grandchild that appends to `<script>.heartbeat` about ten
 //!   times a second until its folder is removed, creates `<script>.started`, then waits about
 //!   three minutes and exits 1. It stands for an agent host that starts its own processes and
@@ -43,11 +50,41 @@ use std::{
     time::Duration,
 };
 
+/// The file that exists while this stand-in runs.
+struct Running(String);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+impl Running {
+    /// Creates the file, after the wait that `<script>.late` asks for.
+    fn start(script: &str) -> Self {
+        let late = format!("{script}.late");
+        if Path::new(&late).exists() {
+            fs::write(format!("{script}.spawned"), "").unwrap();
+            // About sixty seconds of polls, counted rather than read from a clock.
+            for _ in 0..1200 {
+                if !Path::new(&late).exists() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+        let running = Self(format!("{script}.{}.running", std::process::id()));
+        fs::write(&running.0, "").unwrap();
+        running
+    }
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"
 )]
 pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
+    let _running = Running::start(script);
     // Leave the runner's working directory so a test can remove it while this process waits.
     env::set_current_dir(env::temp_dir()).unwrap();
     let order: Value = serde_json::from_slice(&fs::read(order).unwrap()).unwrap();
@@ -193,6 +230,9 @@ fn run_check(script: &str, order: &Value, check: &Value) {
 }
 
 fn hang(script: &str, answer: &Value, order: &Value) -> ExitCode {
+    if let Some(pause) = answer["pause"].as_u64() {
+        thread::sleep(Duration::from_millis(pause));
+    }
     fs::write(format!("{script}.started"), "").unwrap();
     let release = format!("{script}.release");
     // About sixty seconds of polls, counted rather than read from a clock.

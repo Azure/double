@@ -49,16 +49,29 @@ fn add(root: &Path, folder: &Path, skip: &[&Path], files: &mut Vec<String>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process;
+    use crate::scratch::Scratch;
+
+    /// The scratch folder goes when the test that made it fails.
+    #[test]
+    fn a_failed_test_leaves_no_scratch_folder() {
+        let scratch = Scratch::new("xtask", "failed");
+        let file = scratch.path("file");
+        fs::write(&file, "").expect("a file is written");
+        let folder = scratch.0.clone();
+        assert!(file.is_file(), "the file exists before the failure");
+        let failed = std::panic::catch_unwind(move || {
+            let _held = scratch;
+            panic!("the test fails while it holds the folder");
+        });
+        assert!(failed.is_err());
+        let gone = fs::metadata(&folder).expect_err("the folder is gone");
+        assert_eq!(gone.kind(), std::io::ErrorKind::NotFound, "{gone}");
+    }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its scratch directories"
-    )]
     fn lists_rust_sources_in_path_order_past_only_the_skipped_folders() {
-        let root = std::env::temp_dir().join(format!("xtask-rust-files-{}", process::id()));
-        fs::create_dir(&root).expect("a new folder");
+        let scratch = Scratch::new("xtask", "rust-files");
+        let root = scratch.0.clone();
         for file in [
             "crates/b/src/lib.rs",
             "crates/a/src/main.rs",
@@ -72,7 +85,6 @@ mod tests {
         }
 
         let files = rust_files(&root, Path::new("crates"), &[Path::new("crates/skipped")]);
-        fs::remove_dir_all(&root).expect("the folder is removed");
 
         assert_eq!(
             files.expect("the files are listed"),
@@ -82,5 +94,6 @@ mod tests {
                 "crates/b/src/lib.rs",
             ]
         );
+        scratch.remove().expect("the scratch folder is removed");
     }
 }

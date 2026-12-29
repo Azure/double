@@ -117,6 +117,9 @@ fn captured(route: QueueRoute<'_>) -> [String; 3] {
 pub(super) struct Queues {
     clock: ServiceClock,
     accounts: Accounts,
+}
+
+pub(super) struct Contents {
     /// Each account's queues, keyed by the account name, a slash, and the queue name.
     store: Store<Queue>,
 }
@@ -162,11 +165,7 @@ impl Deadline {
 
 impl Queues {
     pub(super) fn new(clock: ServiceClock, accounts: Accounts) -> Self {
-        Self {
-            clock,
-            accounts,
-            store: Store::new(),
-        }
+        Self { clock, accounts }
     }
 
     pub(super) fn handle(&self, call: &Call<'_>, route: QueueRoute<'_>) -> Response {
@@ -181,12 +180,13 @@ impl Queues {
         }
         let [account, name, message] = captured(route);
         let clock = self.clock.progress();
-        if let Some(refused) = self
+        let incarnation = match self
             .accounts
             .authorize(call, Host::Queue, action, &account, &query)
         {
-            return refused;
-        }
+            Ok(incarnation) => incarnation,
+            Err(refused) => return refused,
+        };
 
         if !API_VERSIONS.contains(&wire::header(call.request.headers(), "x-ms-version")) {
             return error(
@@ -206,7 +206,7 @@ impl Queues {
             return not_modeled(call.request);
         }
         if action == "list" {
-            return self.list(&account, &query);
+            return incarnation.queues.list(&account, &query);
         }
         if !valid_name(&name) {
             return error(
@@ -215,7 +215,7 @@ impl Queues {
                 "The queue name is invalid.",
             );
         }
-        self.queue(
+        incarnation.queues.queue(
             call,
             &format!("{account}/{name}"),
             action,
@@ -223,6 +223,14 @@ impl Queues {
             &query,
             &clock,
         )
+    }
+}
+
+impl Contents {
+    pub(super) fn new() -> Self {
+        Self {
+            store: Store::new(),
+        }
     }
 
     fn queue(

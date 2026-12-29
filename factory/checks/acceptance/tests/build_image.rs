@@ -18,7 +18,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, ExitCode};
+use std::process::{Command, ExitCode};
 
 use serde_json::Value;
 
@@ -28,6 +28,11 @@ mod engine;
 mod executable;
 #[path = "../../../../xtask/tests/support/executable_copy.rs"]
 mod executable_copy;
+#[expect(dead_code, reason = "these tests let the guard remove its folder")]
+#[path = "../../../../xtask/tests/support/scratch.rs"]
+mod scratch;
+
+use scratch::Scratch;
 
 use engine::{
     ABSENT, BASH, BREAK, BROKEN, CHECKED, EDIT, ENGINE, FAIL_CREATED, FAIL_RM, LABEL, LABELS,
@@ -101,7 +106,6 @@ fn main() -> ExitCode {
             failed.push(name);
         }
     }
-    let _ = fs::remove_dir_all(&stand_ins.dir);
     if failed.is_empty() {
         ExitCode::SUCCESS
     } else {
@@ -165,7 +169,9 @@ exit 0"#,
 
 /// The stand-ins on `PATH`, and the worktree and suite the check runs on.
 struct StandIns {
-    dir: PathBuf,
+    /// The folder of the stand-ins and of every file and socket the tests write. Dropping it
+    /// removes them, also when a panic outside a test ends the run.
+    dir: Scratch,
     path: Vec<PathBuf>,
     root: PathBuf,
     suite: PathBuf,
@@ -187,15 +193,13 @@ impl StandIns {
         reason = "the test harness owns its environment, arguments, and scratch directories"
     )]
     fn new() -> Self {
-        let dir = env::temp_dir().join(format!("build-image-{}", process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = Scratch::new("build-image", "stand-ins");
         let exe = env::current_exe().unwrap();
         for name in ["podman", "cargo"] {
-            let stand_in = dir.join(name).with_extension(env::consts::EXE_EXTENSION);
+            let stand_in = dir.path(name).with_extension(env::consts::EXE_EXTENSION);
             executable_copy::copy_executable(&exe, &stand_in);
         }
-        let mut path = vec![dir.clone()];
+        let mut path = vec![dir.as_ref().to_path_buf()];
         path.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let root = manifest.ancestors().find(|p| p.join(".git").exists());
@@ -212,7 +216,7 @@ impl StandIns {
 
     /// The Cargo settings that point crates.io at [`CONFIGURED`].
     fn settings(&self) -> PathBuf {
-        let settings = self.dir.join("config.toml");
+        let settings = self.dir.path("config.toml");
         fs::write(
             &settings,
             format!(
@@ -287,9 +291,9 @@ impl StandIns {
         suite: &Path,
         report: &OsStr,
     ) -> Checked {
-        let log = self.dir.join("commands.log");
+        let log = self.dir.path("commands.log");
         let _ = fs::remove_file(&log);
-        let state = self.dir.join("engine");
+        let state = self.dir.path("engine");
         let _ = fs::remove_dir_all(&state);
         let output = command
             .args(["--image", "localhost/sample-product", "--suite"])
@@ -641,7 +645,7 @@ fn disabling_the_labelling_needs_the_build_image(_: &StandIns) {
 }
 
 fn a_local_engine_without_a_socket_gets_a_service(stand_ins: &StandIns) {
-    let absent = stand_ins.dir.join("absent.sock");
+    let absent = stand_ins.dir.path("absent.sock");
     let checked = stand_ins.check(&format!("local:{}", absent.display()), "");
     checked.reached_the_harness();
     let service = checked.starting(&["system", "service", "--time=0"]);
@@ -656,7 +660,7 @@ fn a_local_engine_without_a_socket_gets_a_service(stand_ins: &StandIns) {
 }
 
 fn a_service_that_cannot_start_fails_the_check(stand_ins: &StandIns) {
-    let absent = stand_ins.dir.join("absent.sock");
+    let absent = stand_ins.dir.path("absent.sock");
     let checked = stand_ins.check(&format!("local:{}", absent.display()), "broken");
     assert_eq!(checked.code, Some(2), "{}", checked.stderr);
     assert!(
@@ -712,10 +716,10 @@ fn provisioning_reads_the_configured_package_source(stand_ins: &StandIns) {
         "{:?}",
         checked.commands
     );
-    let record = stand_ins.dir.join("engine").join("record");
+    let record = stand_ins.dir.path("engine").join("record");
     assert_eq!(parsed(&record.join("config")), parsed(&settings));
 
-    let cache = stand_ins.dir.join("input-cache");
+    let cache = stand_ins.dir.path("input-cache");
     let image = (TOOLCHAIN, OsStr::new(STAND_IN_IMAGE));
     let checked = stand_ins.check_with(
         "remote",
@@ -824,7 +828,7 @@ fn the_image_tag_follows_the_provisioning_inputs(stand_ins: &StandIns) {
     let second = tag(&stand_ins.check("remote", ""));
     assert_eq!(first.0, second.0);
     assert_ne!(first.1, second.1);
-    let other = stand_ins.dir.join("other.toml");
+    let other = stand_ins.dir.path("other.toml");
     fs::write(
         &other,
         "[source.crates-io]\nreplace-with = \"other\"\n\n[source.other]\n\
@@ -844,7 +848,7 @@ fn the_image_tag_follows_the_provisioning_inputs(stand_ins: &StandIns) {
 
 /// A fresh stand-in container folder, with the tool stand-ins.
 fn scripted(stand_ins: &StandIns) -> PathBuf {
-    let dir = stand_ins.dir.join("container");
+    let dir = stand_ins.dir.path("container");
     let _ = fs::remove_dir_all(&dir);
     let stubs = dir.join("stubs");
     fs::create_dir_all(&stubs).unwrap();
@@ -884,7 +888,7 @@ done
 /// every repository off, and no step reaches the image's package repository.
 fn the_engine_client_installs_from_the_input_cache(stand_ins: &StandIns) {
     let dir = scripted(stand_ins);
-    let cache = stand_ins.dir.join("filled-cache");
+    let cache = stand_ins.dir.path("filled-cache");
     let _ = fs::remove_dir_all(&cache);
     let status = Command::new(bash())
         .args(["-c", FILL, "fill"])
@@ -954,13 +958,13 @@ fn a_client_never_removes_another_clients_resources(stand_ins: &StandIns) {
         })
         .collect();
     assert!(removals.is_empty(), "{removals:?}");
-    let left = fs::read_dir(stand_ins.dir.join("engine").join("container")).unwrap();
+    let left = fs::read_dir(stand_ins.dir.path("engine").join("container")).unwrap();
     assert_eq!(left.count(), 1, "the other client's container is gone");
 }
 
 /// A repository at `name` in the scratch folder that commits the stand-in pins.
 fn scratch_repo(stand_ins: &StandIns, name: &str) -> PathBuf {
-    let repo = stand_ins.dir.join(name);
+    let repo = stand_ins.dir.path(name);
     let _ = fs::remove_dir_all(&repo);
     fs::create_dir_all(repo.join("xtask/ci")).unwrap();
     let (base, channel) = stand_ins.pins.split_once('\t').unwrap();
@@ -1006,7 +1010,7 @@ fn link(to: &Path, link: &Path) {
 /// command, and creates nothing where the link points.
 fn redirected_run_storage_is_rejected(stand_ins: &StandIns) {
     let repo = scratch_repo(stand_ins, "redirected");
-    let elsewhere = stand_ins.dir.join("elsewhere");
+    let elsewhere = stand_ins.dir.path("elsewhere");
     let _ = fs::remove_dir_all(&elsewhere);
     fs::create_dir_all(&elsewhere).unwrap();
     link(&elsewhere, &repo.join("target"));
@@ -1066,7 +1070,7 @@ fn the_committed_pins_are_checked_not_the_worktree(stand_ins: &StandIns) {
 fn unapproved_address_setup_provisions_nothing(stand_ins: &StandIns) {
     let pass = fs::read_to_string(&stand_ins.suite).unwrap();
     let pack = stand_ins.suite.with_file_name("pass-pack.json");
-    let suite = stand_ins.dir.join("addresses.toml");
+    let suite = stand_ins.dir.path("addresses.toml");
     let text = pass
         .replace(
             "pack = \"pass-pack.json\"",
@@ -1254,7 +1258,7 @@ fn unix_only() -> Vec<Test> {
 #[cfg(unix)]
 fn a_long_temporary_folder_still_gets_a_short_service_socket(stand_ins: &StandIns) {
     let long = fresh(stand_ins, &"long".repeat(25));
-    let absent = stand_ins.dir.join("absent.sock");
+    let absent = stand_ins.dir.path("absent.sock");
     let settings = stand_ins.settings();
     let checked = stand_ins.check_with(
         &format!("local:{}", absent.display()),
@@ -1274,7 +1278,7 @@ fn a_long_temporary_folder_still_gets_a_short_service_socket(stand_ins: &StandIn
 
 #[cfg(unix)]
 fn a_local_engine_serving_its_socket_is_reused(stand_ins: &StandIns) {
-    let live = stand_ins.dir.join("live.sock");
+    let live = stand_ins.dir.path("live.sock");
     let _listener = std::os::unix::net::UnixListener::bind(&live).unwrap();
     let checked = stand_ins.check(&format!("local:{}", live.display()), "");
     checked.reached_the_harness();
@@ -1290,7 +1294,7 @@ fn a_local_engine_serving_its_socket_is_reused(stand_ins: &StandIns) {
 fn untraced(stand_ins: &StandIns) -> PathBuf {
     let pass = fs::read_to_string(&stand_ins.suite).unwrap();
     let pack = stand_ins.suite.with_file_name("pass-pack.json");
-    let suite = stand_ins.dir.join("untraced.toml");
+    let suite = stand_ins.dir.path("untraced.toml");
     let text = pass
         .replace(
             "pack = \"pass-pack.json\"",
@@ -1303,7 +1307,7 @@ fn untraced(stand_ins: &StandIns) -> PathBuf {
 
 /// A new empty folder `name` in the scratch folder.
 fn fresh(stand_ins: &StandIns, name: &str) -> PathBuf {
-    let dir = stand_ins.dir.join(name);
+    let dir = stand_ins.dir.path(name);
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -1381,7 +1385,7 @@ fn provisioning_starts_from_the_checked_image(stand_ins: &StandIns) {
     checked.reached_the_harness();
     let rustc = checked.starting(&["run", "--pull=never", "--rm", "--network=none"]);
     let probed = &rustc[0][rustc[0].len() - 3];
-    let record = stand_ins.dir.join("engine").join("record");
+    let record = stand_ins.dir.path("engine").join("record");
     let started = fs::read_to_string(record.join("provisioned_from")).unwrap();
     assert_eq!(&started, probed, "{:?}", checked.commands);
     assert_eq!(started, CHECKED);
@@ -1523,7 +1527,7 @@ fn the_log_records_the_toolchain_probe(stand_ins: &StandIns) {
 /// The Cargo settings copied into the provisioning container are the settings the check read
 /// and keyed the image by, even when the file changes while provisioning runs.
 fn settings_edited_during_provisioning_dont_reach_the_image(stand_ins: &StandIns) {
-    let settings = stand_ins.dir.join("edited.toml");
+    let settings = stand_ins.dir.path("edited.toml");
     let original = fs::read_to_string(stand_ins.settings()).unwrap();
     fs::write(&settings, &original).unwrap();
     let checked = stand_ins.check_with(
@@ -1537,7 +1541,7 @@ fn settings_edited_during_provisioning_dont_reach_the_image(stand_ins: &StandIns
     );
     checked.reached_the_harness();
     assert_ne!(fs::read_to_string(&settings).unwrap(), original);
-    let record = stand_ins.dir.join("engine").join("record");
+    let record = stand_ins.dir.path("engine").join("record");
     assert_eq!(
         parsed(&record.join("config")),
         original.parse::<toml::Table>().unwrap()
@@ -1572,7 +1576,7 @@ fn a_log_write_failure_still_removes_what_was_created(stand_ins: &StandIns) {
             "a log write failure after {at} didn't stop the check:\n{}",
             checked.stderr
         );
-        let engine = stand_ins.dir.join("engine");
+        let engine = stand_ins.dir.path("engine");
         for kind in ["container", "image", "volume"] {
             let left: Vec<_> = fs::read_dir(engine.join(kind))
                 .map(|dir| dir.map(|entry| entry.unwrap().file_name()).collect())
@@ -1619,7 +1623,7 @@ fn a_failed_removal_is_tried_again_before_the_image(stand_ins: &StandIns) {
         image.is_some_and(|image| tries[1] < image),
         "cleanup didn't try the container again before the image: {removals:?}"
     );
-    let engine = stand_ins.dir.join("engine");
+    let engine = stand_ins.dir.path("engine");
     for kind in ["container", "image", "volume"] {
         let left: Vec<_> = fs::read_dir(engine.join(kind))
             .map(|dir| dir.map(|entry| entry.unwrap().file_name()).collect())
@@ -1638,7 +1642,7 @@ fn a_probe_or_cargo_container_left_by_an_engine_error_is_removed(stand_ins: &Sta
     for container in ["rustc", "cargo"] {
         let checked = stand_ins.check_in(&stand_ins.root, &[(FAIL_CREATED, OsStr::new(container))]);
         assert_ne!(checked.code, Some(0), "{container}: {}", checked.stderr);
-        let left = fs::read_to_string(stand_ins.dir.join("engine/record/left")).unwrap();
+        let left = fs::read_to_string(stand_ins.dir.path("engine/record/left")).unwrap();
         let removals: Vec<_> = checked
             .commands
             .iter()
@@ -1668,7 +1672,7 @@ fn a_probe_or_cargo_container_left_by_an_engine_error_is_removed(stand_ins: &Sta
                 "{container}: {removals:?}"
             );
         }
-        let engine = stand_ins.dir.join("engine");
+        let engine = stand_ins.dir.path("engine");
         for kind in ["container", "image", "volume"] {
             let rest: Vec<_> = fs::read_dir(engine.join(kind))
                 .map(|dir| dir.map(|entry| entry.unwrap().file_name()).collect())
@@ -1701,7 +1705,7 @@ fn settings_that_keep_crates_io_are_refused(stand_ins: &StandIns) {
         ),
     ] {
         let dir = scripted(stand_ins);
-        let settings = stand_ins.dir.join("incomplete.toml");
+        let settings = stand_ins.dir.path("incomplete.toml");
         fs::write(&settings, text).unwrap();
         let checked =
             stand_ins.check_scripts(&dir, &[("DOUBLE_CARGO_CONFIG", settings.as_os_str())]);
@@ -1906,7 +1910,7 @@ fn both_settings_checks_agree(stand_ins: &StandIns) {
     let channel = stand_ins.pins.split_once('\t').unwrap().1;
     for (case, text, accepted, reason) in settings_forms() {
         let dir = scripted(stand_ins);
-        let settings = stand_ins.dir.join("forms.toml");
+        let settings = stand_ins.dir.path("forms.toml");
         fs::write(&settings, &text).unwrap();
         let checked =
             stand_ins.check_scripts(&dir, &[("DOUBLE_CARGO_CONFIG", settings.as_os_str())]);
@@ -1968,7 +1972,7 @@ fn the_crates_step_takes_the_channel_the_check_read(stand_ins: &StandIns) {
         crates[0]
     );
 
-    let build = stand_ins.dir.join("literal-channel");
+    let build = stand_ins.dir.path("literal-channel");
     let _ = fs::remove_dir_all(&build);
     fs::create_dir_all(build.join("xtask/ci")).unwrap();
     for script in ["provision.sh", "prepare.sh"] {
