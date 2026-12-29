@@ -6,11 +6,35 @@ use azure_double_directory::Directory;
 use azure_double_provider::http::header::ACCEPT;
 use azure_double_provider::http::{Method, StatusCode};
 pub(crate) use azure_double_provider::response::json as json_response;
-use azure_double_provider::{Call, Host, Response};
+use azure_double_provider::{Call, Host, Response, routes};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::{Rfc2822, Rfc3339};
+
+use crate::ApiRoute;
+use crate::git::GitRoute;
+use crate::policies::PolicyRoute;
+use crate::projects::ProjectRoute;
+use crate::pull_requests::{PullRequestRead, PullRequestWrite, PullRequestsRoute};
+
+routes! {
+    /// A request for what the organization serves and where, which the released client sends
+    /// before its first request to an area.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum DiscoveryRoute<'a> on DevOps {
+        #[route(OPTIONS, "/{organization}/_apis/Location")]
+        Locations { organization } = "devops.locations",
+        #[route(OPTIONS, "/{organization}/_apis/core")]
+        CoreLocations { organization } = "devops.coreLocations",
+        #[route(OPTIONS, "/{organization}/_apis/git")]
+        GitLocations { organization } = "devops.gitLocations",
+        #[route(OPTIONS, "/{organization}/_apis/policy")]
+        PolicyLocations { organization } = "devops.policyLocations",
+        #[route(GET, "/{organization}/_apis/resourceAreas")]
+        ResourceAreas { organization } = "devops.resourceAreas",
+    }
+}
 
 pub(crate) const LOCAL_MARKER: &str = "azure-double-local";
 
@@ -41,6 +65,23 @@ pub(crate) fn project_not_found() -> Response {
         "No project with this ID or name exists in this organization.",
     )
 }
+
+pub(crate) fn discover(call: &Call<'_>, route: DiscoveryRoute<'_>) -> Response {
+    match route {
+        DiscoveryRoute::Locations { .. } => locations(false),
+        DiscoveryRoute::CoreLocations { .. } => locations(true),
+        DiscoveryRoute::GitLocations { .. } => git_locations(),
+        DiscoveryRoute::PolicyLocations { .. } => policy_locations(),
+        DiscoveryRoute::ResourceAreas { .. } => {
+            let areas = resource_areas(call);
+            json_response(
+                StatusCode::OK,
+                &json!({ "count": areas.len(), "value": areas }),
+            )
+        }
+    }
+}
+
 pub(crate) fn organization_url(call: &Call<'_>) -> String {
     format!(
         "{}{}/",
@@ -224,7 +265,8 @@ pub(crate) fn refuse_links(call: &Call<'_>, list: &str) -> Result<(), Response> 
     Ok(())
 }
 
-pub(crate) fn input<T: DeserializeOwned>(call: &Call<'_>) -> Result<T, Response> {
+/// Reads the request's JSON body. The refusal of a body with another shape names the route `id`.
+pub(crate) fn input<T: DeserializeOwned>(call: &Call<'_>, id: &str) -> Result<T, Response> {
     let value: Value = serde_json::from_slice(call.request.body()).map_err(|_invalid| {
         error(
             StatusCode::BAD_REQUEST,
@@ -232,8 +274,7 @@ pub(crate) fn input<T: DeserializeOwned>(call: &Call<'_>) -> Result<T, Response>
             "The request body must be JSON.",
         )
     })?;
-    serde_json::from_value(value)
-        .map_err(|why| unsupported(&format!("{} request: {why}", call.route)))
+    serde_json::from_value(value).map_err(|why| unsupported(&format!("{id} request: {why}")))
 }
 
 pub(crate) fn service_time(clock: &ServiceClock) -> Result<(String, i64), Response> {
@@ -263,12 +304,14 @@ pub(crate) fn identifier(text: &str) -> bool {
 }
 
 /// The query parameters a route accepts.
-fn allowed_query(route: &str) -> &'static [&'static str] {
+fn allowed_query(route: ApiRoute<'_>) -> &'static [&'static str] {
     match route {
-        "devops.projects.get" => &["api-version", "includeCapabilities", "includeHistory"],
-        "devops.operations.get" => &["api-version", "pluginId"],
-        "devops.refs.list" => &["api-version", "filter"],
-        "devops.pullRequests.list" => &[
+        ApiRoute::Project(ProjectRoute::Get { .. }) => {
+            &["api-version", "includeCapabilities", "includeHistory"]
+        }
+        ApiRoute::Project(ProjectRoute::GetOperation { .. }) => &["api-version", "pluginId"],
+        ApiRoute::Git(GitRoute::ListRefs { .. }) => &["api-version", "filter"],
+        ApiRoute::PullRequests(PullRequestsRoute::List { .. }) => &[
             "api-version",
             "searchCriteria",
             "searchCriteria.status",
@@ -282,7 +325,7 @@ fn allowed_query(route: &str) -> &'static [&'static str] {
             "$skip",
             "$top",
         ],
-        "devops.pullRequests.byProject" => &[
+        ApiRoute::PullRequests(PullRequestsRoute::ByProject { .. }) => &[
             "api-version",
             "searchCriteria",
             "searchCriteria.repositoryId",
@@ -297,7 +340,7 @@ fn allowed_query(route: &str) -> &'static [&'static str] {
             "$skip",
             "$top",
         ],
-        "devops.pushes.list" => &[
+        ApiRoute::Git(GitRoute::ListPushes { .. }) => &[
             "api-version",
             "$skip",
             "$top",
@@ -305,11 +348,17 @@ fn allowed_query(route: &str) -> &'static [&'static str] {
             "searchCriteria.includeRefUpdates",
             "searchCriteria.includeLinks",
         ],
-        "devops.iterations.list" => &["api-version", "includeCommits"],
-        "devops.evaluations.list" => &["api-version", "artifactId", "includeNotApplicable"],
-        "devops.policyConfigurations.list" => &["api-version", "scope", "policyType"],
-        "devops.pushes.get" => &["api-version", "includeCommits", "includeRefUpdates"],
-        "devops.items.get" => &[
+        ApiRoute::PullRequestRead(PullRequestRead::ListIterations { .. }) => {
+            &["api-version", "includeCommits"]
+        }
+        ApiRoute::PullRequests(PullRequestsRoute::Evaluations { .. }) => {
+            &["api-version", "artifactId", "includeNotApplicable"]
+        }
+        ApiRoute::Policy(PolicyRoute::List { .. }) => &["api-version", "scope", "policyType"],
+        ApiRoute::Git(GitRoute::GetPush { .. }) => {
+            &["api-version", "includeCommits", "includeRefUpdates"]
+        }
+        ApiRoute::Git(GitRoute::GetItem { .. }) => &[
             "api-version",
             "path",
             "includeContent",
@@ -320,8 +369,8 @@ fn allowed_query(route: &str) -> &'static [&'static str] {
     }
 }
 
-pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
-    let allowed = allowed_query(call.route);
+pub(crate) fn check_version(call: &Call<'_>, route: ApiRoute<'_>) -> Result<(), Response> {
+    let allowed = allowed_query(route);
     let mut seen = Vec::new();
     for pair in call
         .request
@@ -359,7 +408,7 @@ pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
     {
         return Ok(());
     }
-    let versions = versions(call.route);
+    let versions = versions(route);
     let version = query_version.or(header_version);
     if version.is_none_or(|version| !versions.contains(&version))
         || header_version.is_some_and(|sent| Some(sent) != version)
@@ -374,18 +423,20 @@ pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
 
 /// The API versions a route accepts. The pull request status and update routes also take
 /// 7.2-preview.2, the version the published Git 7.2 reference gives for them.
-fn versions(route: &str) -> &'static [&'static str] {
+fn versions(route: ApiRoute<'_>) -> &'static [&'static str] {
     match route {
-        "devops.evaluations.list" => &["7.1-preview.1"],
-        "devops.statuses.list"
-        | "devops.statuses.create"
-        | "devops.statuses.update"
-        | "devops.pullRequest.update" => &["7.1", "7.2-preview.2"],
+        ApiRoute::PullRequests(PullRequestsRoute::Evaluations { .. }) => &["7.1-preview.1"],
+        ApiRoute::PullRequestRead(PullRequestRead::ListStatuses { .. })
+        | ApiRoute::PullRequestWrite(
+            PullRequestWrite::AddStatus { .. }
+            | PullRequestWrite::RemoveStatuses { .. }
+            | PullRequestWrite::Update { .. },
+        ) => &["7.1", "7.2-preview.2"],
         _ => &["7.1"],
     }
 }
 
-pub(crate) fn git_locations() -> Response {
+fn git_locations() -> Response {
     let resources = [
         (
             "225f7195-f9c7-4d14-ab28-a83f7ff77e1f",
@@ -492,7 +543,7 @@ pub(crate) fn area_locations(area: &str, resources: &[(&str, &str, &str, u32)]) 
 /// its maximum, so the client, which asks for 7.2-preview.1, negotiates 7.1-preview.1, the version
 /// the Learn reference gives Evaluations - List. The configurations location is released at 7.1,
 /// the version the Learn reference gives each Configurations operation.
-pub(crate) fn policy_locations() -> Response {
+fn policy_locations() -> Response {
     let location = |id: &str, resource: &str, template: &str, released: &str| {
         json!({
             "id": id, "area": "policy", "resourceName": resource, "routeTemplate": template,
@@ -514,7 +565,7 @@ pub(crate) fn policy_locations() -> Response {
     )
 }
 
-pub(crate) fn locations(core: bool) -> Response {
+fn locations(core: bool) -> Response {
     let (id, area, resource, template, resource_version) = if core {
         (
             "603fe2ac-9723-48b9-88ad-09305aa6c6e1",

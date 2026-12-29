@@ -40,21 +40,21 @@ impl Report {
     fn read(route: ReportRoute<'_>, call: &Call<'_>) -> Result<Self, Response> {
         match route {
             ReportRoute::UpdateRecords { .. } => {
-                let body: Value = input(call)?;
+                let body: Value = input(call, route.id())?;
                 let records = list(&body)?;
                 if records.iter().any(|record| !record["id"].is_string()) {
                     return Err(bad_request("Each timeline record needs a string id."));
                 }
                 Ok(Self::Records(records.clone()))
             }
-            ReportRoute::AppendFeed { .. } => list(&input(call)?)?
+            ReportRoute::AppendFeed { .. } => list(&input(call, route.id())?)?
                 .iter()
                 .map(|line| line.as_str().map(str::to_owned))
                 .collect::<Option<_>>()
                 .map(Self::Feed)
                 .ok_or_else(|| bad_request("Each feed line must be a string.")),
             ReportRoute::CreateLog { .. } => {
-                let body: Value = input(call)?;
+                let body: Value = input(call, route.id())?;
                 if !body["path"].is_string() {
                     return Err(bad_request("A log needs a string path."));
                 }
@@ -62,7 +62,7 @@ impl Report {
             }
             ReportRoute::AppendLog { .. } => Ok(Self::Append(call.request.body().clone())),
             ReportRoute::SendEvent { .. } => {
-                let body: Value = input(call)?;
+                let body: Value = input(call, route.id())?;
                 if body["name"] != "JobCompleted" {
                     return Err(unsupported(&format!(
                         "Only the JobCompleted plan event is implemented, not {}.",

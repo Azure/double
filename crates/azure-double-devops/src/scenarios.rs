@@ -23,7 +23,8 @@ use crate::protocol::{
     refuse_links, resource_areas, service_time, unsupported,
 };
 use crate::pull_requests::{
-    self, CompletionOptions, MergeCommit, PullRequestRead, PullRequestWrite, reviewer_index,
+    self, CompletionOptions, MergeCommit, PullRequestRead, PullRequestWrite, PullRequestsRoute,
+    reviewer_index,
 };
 
 const ORGANIZATION: Field = Field {
@@ -450,8 +451,13 @@ impl Scenarios {
         }))
     }
 
-    pub(crate) fn create(&self, repository: &GitRepository, call: &Call<'_>) -> Response {
-        let value = match pull_requests::create(repository, &self.clock, call) {
+    pub(crate) fn create(
+        &self,
+        repository: &GitRepository,
+        call: &Call<'_>,
+        route: PullRequestsRoute<'_>,
+    ) -> Response {
+        let value = match pull_requests::create(repository, &self.clock, call, route) {
             Ok(value) => value,
             Err(response) => return response,
         };
@@ -947,7 +953,7 @@ impl Scenarios {
         call: &Call<'_>,
         route: PullRequestWrite<'_>,
     ) -> Result<Value, Response> {
-        let body = || input::<Value>(call);
+        let body = || input::<Value>(call, route.id());
         match route {
             PullRequestWrite::Update { .. } => {
                 self.update(scenario, (services, completion), call, &body()?)
