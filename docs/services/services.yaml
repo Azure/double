@@ -250,3 +250,9 @@ services:
       - crates/azure-double/tests/compute_microsoft_compute/**
       - docs/services/compute-microsoft-compute/**
       - tests/acceptance/compute-microsoft-compute/**
+    spec:
+      name: Microsoft.Compute
+      commit: 3afe65f7239e0e1f26202c75d960266adddb1eeb
+      api_version: "2026-03-01"
+      files:
+        - specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json

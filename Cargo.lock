@@ -206,6 +206,7 @@ name = "azure-double-compute-microsoft-compute"
 version = "0.1.0"
 dependencies = [
  "azure-double-provider",
+ "azure-double-state",
 ]
 
 [[package]]

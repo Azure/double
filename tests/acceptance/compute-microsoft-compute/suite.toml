@@ -1,0 +1,37 @@
+name = "compute-microsoft-compute"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["localhost"]
+ready_seconds = 90
+required = [
+    "local-arm-sign-in",
+    "local-tenant-endpoints",
+    "verify-local-arm-token",
+    "offline-group-first",
+    "uniform-create-read-replace",
+    "group-pages",
+    "delete-and-confirm",
+    "flexible-local-boundary",
+]
+
+[excluded]
+"deleted-set-get" = "Support only proven behavior: discovery found only default CloudError for GET. The released SDK maps any 404 to ResourceNotFoundError but does not establish the post-delete status and service code. DELETE 204 describes a different request."
+"never-created" = "Support only proven behavior: generic ARM not-found documentation and the SDK's 404 mapping do not settle the VMSS GET pair for a never-created set. Discovery found no matching recording."
+"missing-parent" = "Support only proven behavior: the proposed pair was found for Key Vault. Compute's default CloudError and client mapping do not establish the VMSS PUT response or side effects."
+"invalid-uniform-inputs" = "Support only proven behavior: TrackedResource requires location and https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules excludes spaces. Neither establishes the precise rejection or absence of writes for either input."
+"version-omitted" = "Support only proven behavior: api-version is required and the generated builder supplies it. Discovery found MissingApiVersionParameter on another route only."
+"version-not-served" = "Support only proven behavior: a version outside local coverage can be valid in Azure. Generic resource errors do not establish a VMSS rejection status and code."
+"expired-local-bearer" = "Support only proven behavior: 401 maps to ClientAuthenticationError, but neither a missing header on another ARM route nor an insufficient_claims challenge establishes the expired-bearer status and code on VMSS."
+
+[product]
+ready = 18445
+args = []
+
+[[client]]
+name = "compute-sdk"
+image = "localhost/compute-microsoft-compute-sdk"
+results = "/tmp/results.json"
+args = ["--results", "/tmp/results.json"]
+versions = { "azure-mgmt-resource" = "26.0.0", "azure-mgmt-compute" = "38.2.0", "azure-identity" = "1.27.1", "msal" = "1.40.0", "PyJWT" = "2.15.1" }
+version_command = ["/locked/bin/python", "-c", "from importlib.metadata import version; import sys; [print(version(name)) for name in sys.argv[1:]]"]

@@ -1,18 +1,314 @@
-//! The `compute-microsoft-compute` provider for Azure Double.
-//!
-//! Registration declares the service before its build. It serves no route, so a request
-//! for it is answered `501` until the build adds its routes.
+//! Uniform scale sets from [ComputeRP](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json).
+//! Capacity and the VM profile are configuration. They never start a VM.
 
+use std::sync::Arc;
+
+use azure_double_provider::http::{HeaderValue, StatusCode};
 use azure_double_provider::registry::{Built, Declaration};
+use azure_double_provider::resources::{RESOURCES, Resources, decode};
+use azure_double_provider::serde_json::{self, Value, json};
+use azure_double_provider::{
+    ADMISSION, Access, Call, Host, Provider, Response, Route, form, response, routes,
+};
+use azure_double_state::{Precondition, Store};
 
-/// The service's short name in `docs/services/services.yaml`.
+mod sets;
+use sets::Sets;
+
 const NAME: &str = "compute-microsoft-compute";
+const VERSION: &str = "2026-03-01";
+const TYPE: &str = "Microsoft.Compute/virtualMachineScaleSets";
 
-/// The service's one-line summary.
-const SUMMARY: &str = "Azure Compute (Microsoft.Compute).";
+routes! {
+    enum Operation<'a> on ResourceManager {
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}", operation = "VirtualMachineScaleSets_CreateOrUpdate")]
+        Put { subscriptionId, resourceGroupName, vmScaleSetName } = "scale-set-put",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}", operation = "VirtualMachineScaleSets_Get")]
+        Get { subscriptionId, resourceGroupName, vmScaleSetName } = "scale-set-get",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets", operation = "VirtualMachineScaleSets_List")]
+        List { subscriptionId, resourceGroupName } = "scale-set-list",
+        #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}", operation = "VirtualMachineScaleSets_Delete")]
+        Delete { subscriptionId, resourceGroupName, vmScaleSetName } = "scale-set-delete",
+        #[route(GET, "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/operationResults/{operationId}")]
+        Result { subscriptionId, operationId } = "scale-set-result",
+    }
+}
 
-/// The service `compute-microsoft-compute`. It serves no route.
+/// Registers scale sets on the Resource Manager listener.
 #[must_use]
 pub fn declaration() -> Declaration {
-    Declaration::new(NAME, SUMMARY, |_| Ok(Built::new()))
+    Declaration::new(NAME, "Azure Compute (Microsoft.Compute).", |handles| {
+        let resources = handles.require(&RESOURCES)?;
+        let sets = Arc::new(Sets::default());
+        resources.register(NAME, Arc::<Sets>::clone(&sets));
+        Ok(Built::new().provider(Box::new(Compute {
+            resources,
+            sets,
+            deletions: Store::new(),
+        })))
+    })
+    .hosts(&[Host::ResourceManager])
+    .needs(&RESOURCES)
+    .needs(&ADMISSION)
+}
+
+struct Compute {
+    resources: Resources,
+    sets: Arc<Sets>,
+    deletions: Store<()>,
+}
+
+impl Provider for Compute {
+    fn routes(&self) -> Vec<Route> {
+        Operation::routes()
+    }
+
+    fn access(&self, call: &Call<'_>) -> Option<Access> {
+        let action = match Operation::of(call)? {
+            Operation::Put { .. } => "Microsoft.Compute/virtualMachineScaleSets/write",
+            Operation::Get { .. } | Operation::List { .. } => {
+                "Microsoft.Compute/virtualMachineScaleSets/read"
+            }
+            Operation::Delete { .. } => "Microsoft.Compute/virtualMachineScaleSets/delete",
+            Operation::Result { .. } => "Microsoft.Compute/operationResults/read",
+        };
+        Some(Access {
+            action,
+            api_versions: &[VERSION],
+            unsupported_version: |_| unsupported("Scale sets require api-version=2026-03-01."),
+        })
+    }
+
+    fn handle(&self, call: &Call<'_>) -> Response {
+        let Some(operation) = Operation::of(call) else {
+            return unsupported("Unknown scale set operation.");
+        };
+        let query = form::fields(call.request.uri().query().unwrap_or_default());
+        if let Some(field) = query.keys().find(|field| {
+            !(field.eq_ignore_ascii_case("api-version")
+                || (operation.id() == "scale-set-list" && *field == "continuation"))
+        }) {
+            return unsupported(&format!(
+                "Scale sets don't support the query parameter '{field}'."
+            ));
+        }
+        match operation {
+            Operation::Put {
+                subscriptionId: sub,
+                resourceGroupName: group,
+                vmScaleSetName: name,
+            } => self.put(call, &collection(sub, group), &decode(name)),
+            Operation::Get {
+                subscriptionId: sub,
+                resourceGroupName: group,
+                vmScaleSetName: name,
+            } => {
+                let id = format!("{}/{}", collection(sub, group), decode(name));
+                self.sets.get(&self.resources, &id).map_or_else(
+                    || unsupported("Azure Double only reads existing scale sets."),
+                    |entry| response::json(StatusCode::OK, &entry.value.document),
+                )
+            }
+            Operation::List {
+                subscriptionId: sub,
+                resourceGroupName: group,
+            } => self.list(call, &collection(sub, group), query.get("continuation")),
+            Operation::Delete {
+                subscriptionId: sub,
+                resourceGroupName: group,
+                vmScaleSetName: name,
+            } => {
+                let id = format!("{}/{}", collection(sub, group), decode(name));
+                self.delete(call, sub, &id)
+            }
+            Operation::Result {
+                subscriptionId: sub,
+                operationId: number,
+            } => {
+                if self.deletions.get(&operation_path(sub, number)).is_some() {
+                    empty(StatusCode::NO_CONTENT)
+                } else {
+                    unsupported("Unknown scale set delete operation.")
+                }
+            }
+        }
+    }
+}
+
+fn collection(subscription: &str, group: &str) -> String {
+    format!(
+        "/subscriptions/{}/resourceGroups/{}/providers/{TYPE}",
+        decode(subscription),
+        decode(group)
+    )
+}
+
+fn operation_path(subscription: &str, number: &str) -> String {
+    format!("/subscriptions/{subscription}/providers/Microsoft.Compute/operationResults/{number}")
+}
+
+fn link(call: &Call<'_>, path: &str) -> String {
+    let origin = call.origins.get(Host::ResourceManager).unwrap_or_default();
+    format!(
+        "{}{path}?api-version={VERSION}",
+        origin.trim_end_matches('/')
+    )
+}
+
+fn empty(status: StatusCode) -> Response {
+    let mut answer = Response::default();
+    *answer.status_mut() = status;
+    answer
+}
+
+fn polling(mut answer: Response, location: HeaderValue) -> Response {
+    answer.headers_mut().insert("location", location);
+    answer
+        .headers_mut()
+        .insert("retry-after", HeaderValue::from_static("1"));
+    answer
+}
+
+fn unsupported(message: &str) -> Response {
+    response::json(
+        StatusCode::NOT_IMPLEMENTED,
+        &json!({
+            "error":{"code":"NotImplemented","message":message}
+        }),
+    )
+}
+
+impl Compute {
+    fn put(&self, call: &Call<'_>, collection: &str, name: &str) -> Response {
+        let Ok(mut model) = serde_json::from_slice::<Value>(call.request.body()) else {
+            return unsupported("Scale sets require a JSON model.");
+        };
+        if model["properties"]["orchestrationMode"] == "Flexible" {
+            return unsupported("Azure Double doesn't support Flexible orchestrationMode.");
+        }
+        if !supported(&model, name) {
+            return unsupported(
+                "Azure Double supports Uniform scale sets in westus with a SKU, Manual upgrade policy and VM profile.",
+            );
+        }
+        let Ok(location) = HeaderValue::from_str(&link(call, call.request.uri().path())) else {
+            return unsupported("The scale set URL can't be a Location header.");
+        };
+        let id = format!("{collection}/{name}");
+        model["id"] = json!(id);
+        model["name"] = json!(name);
+        model["type"] = json!(TYPE);
+        model["properties"]["provisioningState"] = json!("Succeeded");
+        match self.sets.write(&self.resources, &id, &model) {
+            Err(refused) => refused,
+            Ok(false) => response::json(StatusCode::OK, &model),
+            Ok(true) => {
+                // A Location poll returns the completed resource, not a status envelope.
+                model["properties"]["provisioningState"] = json!("Creating");
+                polling(response::json(StatusCode::CREATED, &model), location)
+            }
+        }
+    }
+
+    fn list(&self, call: &Call<'_>, collection: &str, cursor: Option<&String>) -> Response {
+        let prefix = format!("{}/", collection.to_ascii_lowercase());
+        let snapshot = self.sets.0.snapshot();
+        let mut matches = snapshot.iter().filter_map(|(key, entry)| {
+            let name = key.strip_prefix(&prefix)?;
+            (cursor.is_none_or(|last| name > last.as_str())
+                && self.resources.reachable(key, &entry.value.admission))
+            .then_some((name, entry.value.document.as_ref()))
+        });
+        let mut page = json!({"value":[]});
+        if let Some((name, first)) = matches.next() {
+            page["value"] = json!([first]);
+            if matches.next().is_some() {
+                let url = link(call, call.request.uri().path());
+                page["nextLink"] = json!(format!("{url}&continuation={name}"));
+            }
+        }
+        response::json(StatusCode::OK, &page)
+    }
+
+    fn delete(&self, call: &Call<'_>, subscription: &str, id: &str) -> Response {
+        while let Some(current) = self.sets.get(&self.resources, id) {
+            let path = operation_path(subscription, &current.version.to_string());
+            let Ok(location) = HeaderValue::from_str(&link(call, &path)) else {
+                return unsupported("The delete URL can't be a Location header.");
+            };
+            if self
+                .sets
+                .0
+                .delete(
+                    &id.to_ascii_lowercase(),
+                    Precondition::Matches(current.version),
+                )
+                .is_err()
+            {
+                continue;
+            }
+            let _ = self.deletions.put(&path, (), Precondition::None);
+            return polling(empty(StatusCode::ACCEPTED), location);
+        }
+        empty(StatusCode::NO_CONTENT)
+    }
+}
+
+fn supported(model: &Value, name: &str) -> bool {
+    let properties = &model["properties"];
+    (1..=64).contains(&name.len())
+        && !name.ends_with('-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        && model.as_object().is_some_and(|fields| {
+            fields
+                .keys()
+                .all(|key| matches!(key.as_str(), "location" | "tags" | "sku" | "properties"))
+        })
+        && properties.as_object().is_some_and(|fields| {
+            fields.keys().all(|key| {
+                matches!(
+                    key.as_str(),
+                    "orchestrationMode" | "upgradePolicy" | "virtualMachineProfile"
+                )
+            })
+        })
+        && model["location"] == "westus"
+        && model["sku"]["name"].as_str().is_some_and(|s| !s.is_empty())
+        && model["sku"]["capacity"].is_u64()
+        && model["tags"]
+            .as_object()
+            .is_some_and(|tags| tags.values().all(Value::is_string))
+        && properties["orchestrationMode"] == "Uniform"
+        && properties["upgradePolicy"]["mode"] == "Manual"
+        && supported_profile(&properties["virtualMachineProfile"])
+}
+
+fn supported_profile(profile: &Value) -> bool {
+    profile["storageProfile"]["imageReference"].is_object()
+        && profile["osProfile"]["adminUsername"].is_string()
+        && profile["osProfile"].get("adminPassword").is_none()
+        && profile["osProfile"]["linuxConfiguration"]["ssh"]["publicKeys"]
+            .as_array()
+            .is_some_and(|keys| {
+                !keys.is_empty()
+                    && keys
+                        .iter()
+                        .all(|key| key["keyData"].is_string() && key["path"].is_string())
+            })
+        && profile["networkProfile"]["networkInterfaceConfigurations"]
+            .as_array()
+            .is_some_and(|interfaces| interfaces.iter().any(primary_with_subnet))
+}
+
+fn primary_with_subnet(interface: &Value) -> bool {
+    let properties = &interface["properties"];
+    properties["primary"] == true
+        && properties["ipConfigurations"]
+            .as_array()
+            .is_some_and(|ips| {
+                ips.iter()
+                    .any(|ip| ip["properties"]["subnet"]["id"].is_string())
+            })
 }

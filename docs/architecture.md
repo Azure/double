@@ -118,6 +118,7 @@ The table gives each crate's role from the `description` in the crate's `Cargo.t
 | `azure-double-arm` | [crates/azure-double-arm](../crates/azure-double-arm) | The Azure Resource Manager provider. |
 | `azure-double-bearer` | [crates/azure-double-bearer](../crates/azure-double-bearer) | The bearer token check that several providers share. |
 | `azure-double-cloud` | [crates/azure-double-cloud](../crates/azure-double-cloud) | The one definition of the cloud identities that Azure Double serves. |
+| `azure-double-compute-microsoft-compute` | [crates/azure-double-compute-microsoft-compute](../crates/azure-double-compute-microsoft-compute) | Azure Compute (Microsoft.Compute) provider for Azure Double |
 | `azure-double-devops` | [crates/azure-double-devops](../crates/azure-double-devops) | The Azure DevOps provider. |
 | `azure-double-directory` | [crates/azure-double-directory](../crates/azure-double-directory) | The Microsoft Entra tenant store that providers share. |
 | `azure-double-entra` | [crates/azure-double-entra](../crates/azure-double-entra) | The Microsoft Entra ID authority provider for local sign-in and tokens. |
