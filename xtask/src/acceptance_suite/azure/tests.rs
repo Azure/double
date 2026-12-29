@@ -197,7 +197,10 @@ fn each_program_starts_with_its_own_runtime() {
         ),
         (Program::Node("run.mjs"), ["node", "/acceptance/run.mjs"]),
         (
-            Program::Python("run_azure.py"),
+            Program::Python {
+                folder: ".",
+                script: "run_azure.py",
+            },
             ["/acceptance/venv/bin/python", "/acceptance/run_azure.py"],
         ),
     ] {
@@ -395,6 +398,7 @@ fn every_run_says_its_names_and_tag_before_it_creates_anything() {
         (Fixture::BlobAndQueue, &[group]),
         (Fixture::BlobAccount, &[group]),
         (Fixture::Vault, &[group, vault, principal]),
+        (Fixture::Machine, &[group, vault]),
         (Fixture::Directory, &[directory]),
     ] {
         let written = written_before_creating(fixture);
