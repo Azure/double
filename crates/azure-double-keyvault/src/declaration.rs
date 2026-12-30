@@ -12,7 +12,7 @@ use crate::KeyVault;
 /// What Key Vault's routes can't say about its Resource Manager types.
 ///
 /// The locations and capabilities of `vaults` are those in a
-/// [recorded Providers - Get answer](https://github.com/Azure/azure-cli/blob/7da635db87c573ba5628dd9451af9bda10b1bee2/src/azure-cli/azure/cli/command_modules/storage/tests/latest/recordings/test_customer_managed_key.yaml#L512-L513)
+/// [recorded Providers - Get answer](https://github.com/Azure/azure-cli/blob/7da635db87c573ba5628dd9451af9bda10b1bee2/src/azure-cli/azure/cli/command_modules/storage/tests/latest/recordings/test_customer_managed_key.yaml#L512-L530)
 /// for `Microsoft.KeyVault` (27 October 2026, api-version 2024-11-01), without the capabilities
 /// `CrossResourceGroupResourceMove` and `CrossSubscriptionResourceMove`, because no route moves a
 /// vault. The vault routes also accept a location that the list doesn't hold.
