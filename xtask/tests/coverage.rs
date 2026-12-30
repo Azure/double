@@ -243,10 +243,10 @@ fn the_task_writes_the_counts_of_each_pinned_file() {
     assert_eq!(
         scratch.read("docs/services.md"),
         "# Coverage\n\n<!-- coverage:start -->\n\
-         | Service | API | Surface | Specification version | Implemented operations |\n\
-         |---|---|---|---|---|\n\
-         | [Vault](services/vault/README.md) | [Secrets](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/data-plane/Secrets/stable/7.5/secrets.json) | Data plane | 7.5 | 1 of 2 |\n\
-         | [Vault](services/vault/README.md) | [Contoso.Vault](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/resource-manager/Contoso.Vault/stable/2026-05-15/openapi.json) | Resource Manager | 2026-05-15 | 0 of 1 |\n\
+         |  | Service | API | Surface | Specification version | Implemented operations |\n\
+         |---|---|---|---|---|---|\n\
+         | 🟡 | [Vault](services/vault/README.md) | [Secrets](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/data-plane/Secrets/stable/7.5/secrets.json) | Data plane | 7.5 | 1 of 2 |\n\
+         | ❌ | [Vault](services/vault/README.md) | [Contoso.Vault](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/resource-manager/Contoso.Vault/stable/2026-05-15/openapi.json) | Resource Manager | 2026-05-15 | 0 of 1 |\n\
          <!-- coverage:end -->\n\nAfter the counts.\n"
     );
     let checked = scratch.coverage(&["--check"]);

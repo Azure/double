@@ -86,39 +86,79 @@ fn counted(spec: &Spec, named: &BTreeSet<&str>, file: Option<&str>) -> (usize, u
     (implemented, total)
 }
 
-/// The coverage table's rows for one pinned service: one for each specification file, with the
-/// count of that file's operations alone.
-pub(crate) fn coverage_rows(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>) -> Vec<[String; 5]> {
+/// A row of the coverage table: a specification file and the count of its operations alone.
+pub(crate) struct Coverage {
+    service: String,
+    api: String,
+    surface: &'static str,
+    version: String,
+    implemented: usize,
+    total: usize,
+}
+
+impl Coverage {
+    /// The icon for whether all, some, or none of the operations are implemented.
+    const fn icon(&self) -> &'static str {
+        if self.implemented == 0 {
+            "❌"
+        } else if self.implemented == self.total {
+            "✅"
+        } else {
+            "🟡"
+        }
+    }
+
+    /// Orders the row with the larger implemented share first. A row without operations has a
+    /// share of zero.
+    fn by_share(&self, other: &Self) -> Ordering {
+        (other.implemented * self.total.max(1)).cmp(&(self.implemented * other.total.max(1)))
+    }
+}
+
+/// The coverage table's rows for one pinned service: one for each specification file.
+pub(crate) fn coverage_rows(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>) -> Vec<Coverage> {
     spec.files
         .iter()
         .map(|file| {
             let (implemented, total) = counted(spec, named, Some(file));
-            [
-                format!("[{}](services/{}/README.md)", pin.service, pin.short),
-                format!(
+            Coverage {
+                service: format!("[{}](services/{}/README.md)", pin.service, pin.short),
+                api: format!(
                     "[{}]({SPECS}/blob/{}/{file})",
                     api_title(file).unwrap_or_else(|| file.clone()),
                     spec.commit
                 ),
-                Surface::of(file).map_or("", Surface::name).to_owned(),
-                file_version(file).unwrap_or(&spec.api_version).to_owned(),
-                format!("{implemented} of {total}"),
-            ]
+                surface: Surface::of(file).map_or("", Surface::name),
+                version: file_version(file).unwrap_or(&spec.api_version).to_owned(),
+                implemented,
+                total,
+            }
         })
         .collect()
 }
 
-/// The text between the coverage markers: the table with `rows`.
-pub(crate) fn coverage(rows: Vec<[String; 5]>) -> String {
+/// The text between the coverage markers: the table with `rows`, the most implemented first.
+pub(crate) fn coverage(mut rows: Vec<Coverage>) -> String {
+    rows.sort_by(Coverage::by_share);
     crate::pages::table(
         [
+            "",
             "Service",
             "API",
             "Surface",
             "Specification version",
             "Implemented operations",
         ],
-        rows,
+        rows.into_iter().map(|row| {
+            [
+                row.icon().to_owned(),
+                row.service,
+                row.api,
+                row.surface.to_owned(),
+                row.version,
+                format!("{} of {}", row.implemented, row.total),
+            ]
+        }),
     )
 }
 
@@ -226,6 +266,59 @@ mod tests {
             line: 1,
             test: test.to_owned(),
         }
+    }
+
+    fn row(version: &str, implemented: usize, total: usize) -> Coverage {
+        Coverage {
+            service: "Vault".to_owned(),
+            api: "Secrets".to_owned(),
+            surface: "Data plane",
+            version: version.to_owned(),
+            implemented,
+            total,
+        }
+    }
+
+    #[test]
+    fn the_coverage_table_starts_with_the_most_implemented_api() {
+        let text = coverage(vec![
+            row("none", 0, 3),
+            row("a fifth", 2, 10),
+            row("none, later", 0, 9),
+            row("half", 1, 2),
+            row("all", 4, 4),
+        ]);
+
+        let rows: Vec<&str> = text.lines().skip(2).collect();
+        assert_eq!(
+            rows,
+            [
+                "| ✅ | Vault | Secrets | Data plane | all | 4 of 4 |",
+                "| 🟡 | Vault | Secrets | Data plane | half | 1 of 2 |",
+                "| 🟡 | Vault | Secrets | Data plane | a fifth | 2 of 10 |",
+                "| ❌ | Vault | Secrets | Data plane | none | 0 of 3 |",
+                "| ❌ | Vault | Secrets | Data plane | none, later | 0 of 9 |",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_api_without_operations_sorts_as_not_implemented() {
+        let text = coverage(vec![
+            row("none", 0, 1),
+            row("empty", 0, 0),
+            row("all", 1, 1),
+        ]);
+
+        let rows: Vec<&str> = text.lines().skip(2).collect();
+        assert_eq!(
+            rows,
+            [
+                "| ✅ | Vault | Secrets | Data plane | all | 1 of 1 |",
+                "| ❌ | Vault | Secrets | Data plane | none | 0 of 1 |",
+                "| ❌ | Vault | Secrets | Data plane | empty | 0 of 0 |",
+            ]
+        );
     }
 
     #[test]
