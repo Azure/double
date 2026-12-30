@@ -10,8 +10,9 @@ use crate::scratch::Scratch;
 
 use super::azure::{Client, Fixture, Program, staged};
 use super::{
-    DOTNET_SDK, ROOT, SUITES, TOOLS, Target, copy_tree, dotnet_script, exit_status, has_addresses,
-    parse, pin, pinned_image, prepare, suite_directory, tools_tag,
+    DOTNET_SDK, GRAPH_UNRECORDED, IDENTITY_UNRECORDED, ROOT, SUITES, Suite, TOOLS, Target,
+    copy_tree, dotnet_script, exit_status, has_addresses, parse, pin, pinned_image, prepare,
+    suite_directory, tools_tag,
 };
 use crate::workspace_root;
 
@@ -72,6 +73,113 @@ fn continuous_integration_runs_every_suite_that_is_not_waiting() {
         );
     }
     assert_eq!(run, expected);
+}
+
+/// The suites that run against Azure and aren't compared with Azure's exchanges. A maintainer
+/// decides whether a suite can be here. Each gives its reason in `not_compared`.
+const NOT_COMPARED: &[&str] = &[
+    "event-hubs",
+    "graph",
+    "graph/python",
+    "managed-identity",
+    "service-bus",
+];
+
+/// Each suite that runs against Azure and isn't compared with Azure's exchanges, with its reason.
+fn exceptions(suites: &[Suite]) -> Vec<(&'static str, &'static str)> {
+    suites
+        .iter()
+        .filter_map(|suite| Some((suite.name, suite.azure.as_ref()?.not_compared?)))
+        .collect()
+}
+
+/// Only the listed suites leave the comparison out, each with a reason. None of them has rules, a
+/// recording, or a client that sets `exchanges`, so a suite that gets them leaves the list.
+#[test]
+fn only_the_listed_suites_are_not_compared() {
+    let mut found = Vec::new();
+    for (suite, reason) in exceptions(SUITES) {
+        found.push(suite);
+        assert!(reason.ends_with('.'), "{suite} needs a reason");
+        let folder = workspace_root().join(ROOT).join(suite);
+        for file in [RULES, RECORDING] {
+            assert!(!folder.join(file).exists(), "{suite} has {file}");
+        }
+        let table: toml::Table = toml::from_str(&suite_file(suite)).expect("valid TOML");
+        for client in table["client"].as_array().expect("clients") {
+            assert!(client.get("exchanges").is_none(), "{suite}");
+        }
+    }
+    found.sort_unstable();
+    assert_eq!(found, NOT_COMPARED);
+}
+
+/// The suites that the acceptance check must compare with Azure's exchanges: each that runs against
+/// Azure and gives no reason in `not_compared`.
+fn compared(suites: &[Suite]) -> Vec<&'static str> {
+    suites
+        .iter()
+        .filter(|suite| {
+            suite
+                .azure
+                .as_ref()
+                .is_some_and(|azure| azure.not_compared.is_none())
+        })
+        .map(|suite| suite.name)
+        .collect()
+}
+
+/// Every other suite that runs against Azure has rules and a recording with exchanges of every
+/// case in it, and each of its clients sets `exchanges`, so the acceptance check compares every
+/// client with Azure.
+#[test]
+fn a_suite_that_runs_against_azure_compares_every_client_with_azures_exchanges() {
+    for suite in compared(SUITES) {
+        let read = |file: &str| {
+            fs::read_to_string(workspace_root().join(ROOT).join(suite).join(file))
+                .unwrap_or_else(|error| panic!("{suite} needs {file}: {error}"))
+        };
+        Rules::parse(&read(RULES)).expect("rules");
+        let recording = Recording::parse(&read(RECORDING)).expect("a recording");
+        assert_eq!(recording.suite, suite);
+        assert!(
+            !recording.cases.is_empty() && recording.cases.values().all(|case| !case.is_empty()),
+            "{suite} has a recording without an exchange, or a case without one"
+        );
+        let table: toml::Table = toml::from_str(&suite_file(suite)).expect("valid TOML");
+        for client in table["client"].as_array().expect("clients") {
+            assert_eq!(
+                client.get("exchanges").and_then(toml::Value::as_bool),
+                Some(true),
+                "the client {} of {suite} sets no `exchanges = true`",
+                client["name"]
+            );
+        }
+    }
+}
+
+/// Runs against Azure are opt-in, so a new suite without one needs no recording, reason, or entry
+/// in a list here. The same suite is compared once it runs against Azure.
+#[test]
+fn a_new_suite_needs_nothing_about_azure() {
+    let new = |azure| Suite {
+        name: "new",
+        product: "new/Product.Containerfile",
+        clients: &[],
+        input: None,
+        azure,
+    };
+    let without = [new(None)];
+    assert_eq!(compared(&without), [""; 0]);
+    assert_eq!(exceptions(&without), [("", ""); 0]);
+    let with = [new(Some(Client {
+        programs: &[Program::Node("run.mjs")],
+        fixture: Fixture::BlobAccount,
+        skips: None,
+        not_compared: None,
+    }))];
+    assert_eq!(compared(&with), ["new"]);
+    assert_eq!(exceptions(&with), [("", ""); 0]);
 }
 
 /// An image ID names a build on one machine, so a suite file that holds one runs nowhere else.
@@ -238,6 +346,7 @@ const IDENTITY: Client = Client {
     ],
     fixture: Fixture::MachineAndApp,
     skips: None,
+    not_compared: Some(IDENTITY_UNRECORDED),
 };
 
 #[test]
@@ -249,6 +358,7 @@ fn arguments() {
         }],
         fixture: Fixture::QueueAccount,
         skips: None,
+        not_compared: None,
     };
     const BLOB: Client = Client {
         programs: &[Program::Dotnet {
@@ -257,11 +367,13 @@ fn arguments() {
         }],
         fixture: Fixture::BlobAccount,
         skips: None,
+        not_compared: None,
     };
     const JAVASCRIPT: Client = Client {
         programs: &[Program::Node("run.mjs")],
         fixture: Fixture::BlobAndQueue,
         skips: None,
+        not_compared: None,
     };
     const DIRECTORY: Client = Client {
         programs: &[Program::Dotnet {
@@ -270,6 +382,7 @@ fn arguments() {
         }],
         fixture: Fixture::Directory,
         skips: None,
+        not_compared: Some(GRAPH_UNRECORDED),
     };
     const VAULT: Client = Client {
         programs: &[
@@ -284,6 +397,7 @@ fn arguments() {
         ],
         fixture: Fixture::Vault,
         skips: None,
+        not_compared: None,
     };
     const PYTHON: Client = Client {
         programs: &[Program::Python {
@@ -292,6 +406,7 @@ fn arguments() {
         }],
         fixture: Fixture::Directory,
         skips: None,
+        not_compared: Some(GRAPH_UNRECORDED),
     };
     let parse = |args: &[&str]| parse(args.iter().map(OsString::from));
     let options = parse(&["graph/python", "--executable", "bin"]).expect("valid");

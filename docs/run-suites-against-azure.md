@@ -95,7 +95,7 @@ Each case has one of three outcomes:
 | `failed` | Azure gave another answer, or the case couldn't finish. The line gives the reason. |
 | `skipped` | The run against Azure leaves the case out, and the line gives the reason. It shows nothing about Azure's answer. |
 
-The task exits with status 0 when every case that the suite's `suite.toml` requires passed or was skipped with a reason, at least one case passed, and everything that the run created is deleted. Otherwise it exits with status 1. The task also lists the cases that the `service-bus` suite may skip, and exits with status 1 when the driver skips another case or runs one of those.
+The task exits with status 0 when every case that the suite's `suite.toml` requires passed or was skipped with a reason, at least one case passed, each case that passed has a recorded exchange, and everything that the run created is deleted. Otherwise it exits with status 1. A suite that [isn't compared](#compared-suites) needs no exchange. The task also lists the cases that the `service-bus` suite may skip, and exits with status 1 when the driver skips another case or runs one of those.
 
 The report is `target/acceptance-suite/<suite>/azure-report.json`, with a `/` in the suite's name written as `-`. The next `--azure` run of the same suite deletes it at the start, and writes a new one only if every test program of the suite finishes. Copy a report that you want to keep. The report holds:
 
@@ -113,7 +113,7 @@ When a case fails, first find out which side is wrong. Azure's answer can show t
 
 ## The recording
 
-A `key-vault`, `storage`, `storage/blob`, or `storage/javascript` run in which every required case passes or is skipped with a reason also rewrites `azure-exchanges.json` in the suite's directory, and prints its path after the report's. The file is the recording. It holds each exchange of a case that passed, and the reason of each case the run skipped. The comparison leaves a skipped case out. An exchange is one request that one of the suite's clients sent and Azure's response to it, with the method, the path and query, the headers, and the body of both. A run of the suite against Azure Double [compares its own requests and responses with the recording](../factory/checks/acceptance/README.md#exchanges).
+A successful run of a [compared suite](#compared-suites) rewrites `azure-exchanges.json` in the suite's directory and prints its path after the report's. The compared suites are `key-vault`, `storage`, `storage/blob`, and `storage/javascript`. [Read the result](#read-the-result) lists what a successful run needs. A run that fails only because it can't delete what it created rewrites the file too. The file is the recording. It holds each exchange of a case that passed, and the reason of each case the run skipped. The comparison leaves a skipped case out. An exchange is one request that one of the suite's clients sent and Azure's response to it, with the method, the path and query, the headers, and the body of both. A run of the suite against Azure Double [compares its own requests and responses with the recording](../factory/checks/acceptance/README.md#exchanges).
 
 The test program writes each exchange as the client saw it, without the value of `Authorization`, to a results file that is the container's standard output. What the program prints goes to standard error, so the two don't mix. The task keeps the results in memory, and the container engine keeps no log, so no file holds an exchange before the task has checked it. A [test with a container](local-checks.md#azure-runs-container-test) checks this, also for a run that is refused or interrupted. The task replaces these values before it writes the recording, by the rules in `exchange-rules.json` beside it. For `storage/blob`:
 
@@ -187,6 +187,27 @@ The recording is public, so the run fails and writes none when it can't show tha
 The task looks for the key and the names in any case, and through percent-encoding, JSON and XML escapes, Base64, and hexadecimal, also one inside another or split by spaces, line breaks, or hyphens. An identifier that the task doesn't know and that has none of these forms, such as a computer's name without a dot, doesn't stop the run, so look for one when you read the changes. When a value is the same in every run and is no secret, such as the MD5 of a body or the name of a blob that the suite sends, add it to `fixed` with what it is, and run the suite again.
 
 Read the recording's changes before you commit them, and remove nothing by hand: add a rule and run the suite again. Commit the recording with the change that needs it. A change to the suite's client calls or client versions needs a new recording, because the run against Azure Double fails until the recording matches.
+
+### Compared suites
+
+A suite that runs against Azure is compared with Azure's recorded answers, unless this table lists it. Runs against Azure are opt-in, so a new suite without one needs no recording, reason, or entry in a list. A maintainer decides whether a suite can be an exception:
+
+| Exception | Reason |
+|---|---|
+| `event-hubs` and `service-bus` | The client sends and receives over AMQP. A recording holds HTTP requests. |
+| `graph` and `graph/python` | The program doesn't record headers and bodies. |
+| `managed-identity` | The programs don't record headers and bodies. Most answers hold access tokens. |
+
+The sign-in and management requests of the `event-hubs` and `service-bus` clients are HTTP, and aren't compared either.
+
+A [test of the task](../xtask/src/acceptance_suite/tests.rs) fails when any other suite that runs against Azure lacks one of these:
+
+- `exchange-rules.json` and `azure-exchanges.json` in the suite's directory, with at least one exchange of each case in the recording.
+- `exchanges = true` on each `[[client]]` in the suite's `suite.toml`.
+
+Each exception also gives its reason in the [task's list of suites](../xtask/src/acceptance_suite.rs). A second test fails when a suite is an exception and isn't in the test's own list, or is in it and has rules, a recording, or a client that sets `exchanges`.
+
+The run itself fails before it builds an image or creates a resource in Azure when a compared suite has no `exchange-rules.json`. It also fails, and writes no recording, when a compared suite's test program passes a case and records no exchange for it. A case that the run skips isn't compared, and the recording gives its reason.
 
 ## What a run creates and deletes
 

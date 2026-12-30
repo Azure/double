@@ -1,18 +1,21 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
-#[cfg(unix)]
-use std::process::Command;
+use std::process::{Command, ExitCode};
 
+use factory_exchanges::{RECORDING, Recording};
 use serde_json::{Value, json};
 
+use super::super::{ROOT, Suite};
 use super::{
-    Account, Case, Fixture, Names, Program, REGION, Results, Rules, Run, START,
+    Account, Case, Client, Conclusion, Fixture, Names, Program, REGION, Results, Rules, Run, START,
     announce_and_create, cli_command, in_test_tenant, private, problems, recording, required,
-    results, secrets, test_command, with_fixture, with_token,
+    results, secrets, silent, test_command, with_fixture, with_token,
 };
+use crate::scratch::Scratch;
 
 const GROUP: &str = "azure-double-acceptance-00000000000000ab";
 
@@ -745,9 +748,7 @@ fn a_recording_holds_the_exchanges_of_passed_cases() {
         ],
     };
 
-    let text = recording("storage/blob", &results, &rules(), &[])
-        .expect("a recording")
-        .expect("exchanges");
+    let text = recording("storage/blob", &results, &rules(), &[]).expect("a recording");
 
     assert!(text.ends_with("}\n"));
     assert_eq!(
@@ -766,8 +767,8 @@ fn a_recording_holds_the_exchanges_of_passed_cases() {
     );
 }
 
-/// The program's exchanges become comparable with the suite's rules, and a suite without rules
-/// keeps none. A key in an exchange fails the run.
+/// The program's exchanges become comparable with the suite's rules. A key in an exchange fails
+/// the run.
 #[test]
 fn exchanges_become_comparable_and_hold_no_key() {
     let rules = rules();
@@ -806,6 +807,7 @@ fn exchanges_become_comparable_and_hold_no_key() {
         Err("In an exchange of the case first, the request header authorization holds a secret of the run.".to_owned())
     );
 
+    // A suite that isn't compared has no rules and keeps no exchange.
     let mut results = read();
     results.comparable(None, Vec::new()).expect("no rules");
     assert_eq!(results.cases[0].exchanges, Vec::<Value>::new());
@@ -822,20 +824,202 @@ fn the_settings_with_a_key_or_a_secret_are_secrets() {
     assert_eq!(secrets(&settings), ["key", "secret"]);
 }
 
-/// A suite whose programs record no exchange gets no recording.
+/// The folder is a repository without a commit, which a run needs before it builds an image or starts
+/// the Azure CLI. So the error about the rules shows that neither started, also when the scratch
+/// folder is inside another checkout.
 #[test]
-fn results_without_exchanges_make_no_recording() {
-    let results = Results {
+fn a_suite_without_rules_fails_before_a_build_or_an_azure_command() {
+    let scratch = Scratch::new("xtask", "suite-without-rules");
+    let root = scratch.path("root");
+    let source = root.join(ROOT).join("example");
+    let work = scratch.path("work");
+    for directory in [&source, &work] {
+        fs::create_dir_all(directory).expect("a directory");
+    }
+    let git = Command::new("git")
+        .args(["init", "--quiet", "--template="])
+        .arg(&root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env("GIT_CONFIG_GLOBAL", scratch.path("gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .expect("git starts");
+    assert!(git.success(), "a repository without a commit");
+    fs::write(source.join("suite.toml"), "required = [\"reads\"]\n").expect("a suite file");
+    fs::write(source.join("Client.Containerfile"), "").expect("a Containerfile");
+    fs::write(source.join("run.py"), "").expect("a program");
+    let suite = Suite {
+        name: "example",
+        product: "Product.Containerfile",
+        clients: &[],
+        input: None,
+        azure: None,
+    };
+    let run = |not_compared| {
+        let client = Client {
+            programs: &[Program::Python {
+                folder: ".",
+                script: "run.py",
+            }],
+            fixture: Fixture::QueueAccount,
+            skips: None,
+            not_compared,
+        };
+        super::run(
+            &root,
+            &work,
+            &suite,
+            &client,
+            &Account {
+                subscription: "Test",
+                test_tenant: "00000000-0000-0000-0000-000000000000",
+            },
+            &work.join("report.json"),
+        )
+        .expect_err("a run that stops")
+        .to_string()
+    };
+
+    let error = run(None);
+    assert!(
+        error.starts_with("The suite example needs exchange-rules.json: "),
+        "{error}"
+    );
+    let left = fs::read_dir(&work).expect("the work folder").count();
+    assert_eq!(left, 0, "a run without rules prepares nothing");
+
+    // A suite that isn't compared needs no rules, so it gets as far as the commit.
+    let error = run(Some("A reason."));
+    assert!(error.contains("run this in a Git checkout"), "{error}");
+
+    // With rules, so does a suite that is compared.
+    let rules = r#"{"description": "", "redact": [], "connection": [], "patterns": []}"#;
+    fs::write(source.join("exchange-rules.json"), rules).expect("rules");
+    let error = run(None);
+    assert!(error.contains("run this in a Git checkout"), "{error}");
+    scratch.remove().expect("the scratch folder is removed");
+}
+
+/// A case that passed without an exchange fails the run, also beside a case that has one. A case
+/// that failed or was skipped needs none.
+#[test]
+fn every_passed_case_records_an_exchange() {
+    let results = |cases: Vec<Case>| Results {
         started: "now".to_owned(),
         versions: BTreeMap::new(),
         run: Run::default(),
-        cases: vec![case("first", "passed")],
+        cases,
+    };
+    let recorded = Case {
+        exchanges: vec![json!({"response": {"status": 200}})],
+        ..case("second", "passed")
     };
 
+    let mixed = results(vec![
+        case("first", "passed"),
+        recorded.clone(),
+        case("third", "failed"),
+        case("fourth", "skipped"),
+        case("fifth", "passed"),
+    ]);
+    assert_eq!(mixed.unrecorded(), ["first", "fifth"]);
+
+    // The problem names the program's file and the cases. A program that records every case has
+    // no problem, and neither has a suite that isn't compared.
+    let python = Program::Python {
+        folder: ".",
+        script: "run_azure.py",
+    };
+    let client = |not_compared| Client {
+        programs: &[],
+        fixture: Fixture::QueueAccount,
+        skips: None,
+        not_compared,
+    };
+    let all = [
+        (python, mixed),
+        (Program::Node("run.mjs"), results(vec![recorded])),
+    ];
     assert_eq!(
-        recording("storage", &results, &rules(), &[]).expect("a recording"),
-        None
+        silent(&client(None), &all),
+        [
+            "run_azure.py recorded no exchange for first, fifth, so the acceptance check can't \
+             compare that with Azure Double. Make it write the `exchanges` of each case."
+        ]
     );
+    assert_eq!(silent(&client(None), &all[1..]), Vec::<String>::new());
+    assert_eq!(
+        silent(&client(Some("A reason.")), &all),
+        Vec::<String>::new()
+    );
+}
+
+/// A run in which one passed case recorded an exchange and another didn't fails, and leaves the
+/// recording of an earlier run as it was. With an exchange for both, it replaces the recording.
+#[test]
+fn a_run_with_a_silent_case_fails_and_keeps_the_recording() {
+    let scratch = Scratch::new("xtask", "silent-case");
+    let source = scratch.path("suite");
+    fs::create_dir_all(&source).expect("the suite's folder");
+    let file = source.join(RECORDING);
+    fs::write(&file, "an earlier recording").expect("a recording");
+    let report = scratch.path("report.json");
+    let client = Client {
+        programs: &[],
+        fixture: Fixture::QueueAccount,
+        skips: None,
+        not_compared: None,
+    };
+    let rules = rules();
+    let conclusion = Conclusion {
+        suite: "example",
+        source: &source,
+        client: &client,
+        // The silent case isn't required, so only its missing exchange can fail the run.
+        required: &["recorded".to_owned()],
+        rules: Some(&rules),
+        commit: "a commit",
+        uncommitted_changes: false,
+        report: &report,
+    };
+    let run = |exchanges: Vec<Value>| {
+        let recorded = Case {
+            exchanges: vec![json!({"request": {}, "response": {"status": 200}})],
+            ..case("recorded", "passed")
+        };
+        let other = Case {
+            exchanges,
+            ..case("other", "passed")
+        };
+        let results = Results {
+            started: "now".to_owned(),
+            versions: BTreeMap::new(),
+            run: Run::default(),
+            cases: vec![recorded, other],
+        };
+        let account = Account {
+            subscription: "the-subscription",
+            test_tenant: "the-tenant",
+        };
+        let program = Program::Node("run.mjs");
+        let names = Names::new(0xab, 0xcd, 0xef);
+        conclusion
+            .write(vec![(program, results)], &names, &account, &[])
+            .expect("a conclusion")
+    };
+    let read = || fs::read_to_string(&file).expect("the recording");
+
+    assert_eq!(run(Vec::new()), ExitCode::FAILURE);
+    assert_eq!(read(), "an earlier recording");
+    assert!(report.exists(), "a run that fails still leaves its report");
+
+    let exchange = json!({"request": {}, "response": {"status": 201}});
+    assert_eq!(run(vec![exchange]), ExitCode::SUCCESS);
+    let recording = Recording::parse(&read()).expect("a recording");
+    let cases: Vec<_> = recording.cases.keys().map(String::as_str).collect();
+    assert_eq!(cases, ["other", "recorded"]);
+    scratch.remove().expect("the scratch folder is removed");
 }
 
 /// Nothing that names the run, its subscription, or its tenant gets into a recording, wherever a
@@ -897,8 +1081,7 @@ fn a_recording_with_a_private_value_is_refused() {
     }
 }
 
-/// A case without exchanges in the program's file has none, so the programs that record none
-/// still report.
+/// A case without exchanges in the program's file has none, as a case that sends no request does.
 #[test]
 fn a_case_reads_without_exchanges() {
     let read: Case = serde_json::from_value(json!({

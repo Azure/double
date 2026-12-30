@@ -45,6 +45,18 @@ const SERVICE_BUS_SKIPS: [&str; 7] = [
     "management-link-queue-delete",
 ];
 
+/// Why the Service Bus and Event Hubs suites aren't compared with Azure's recorded exchanges.
+const OVER_AMQP: &str = "Its client sends and receives over AMQP, and a recording holds HTTP requests. \
+                         Only its sign-in and management requests are HTTP.";
+
+/// Why the Graph suites aren't compared with Azure's recorded exchanges.
+const GRAPH_UNRECORDED: &str = "Its program doesn't record the headers and bodies of its \
+                                requests to Microsoft Graph and of the answers.";
+
+/// Why the managed identity suite isn't compared with Azure's recorded exchanges.
+const IDENTITY_UNRECORDED: &str = "Its programs don't record the headers and bodies of their \
+                                   requests and of the answers. Most answers hold access tokens.";
+
 /// What a suite's build context needs beyond the product and the suite's own files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Input {
@@ -109,6 +121,7 @@ const SUITES: &[Suite] = &[
             }],
             fixture: azure::Fixture::Directory,
             skips: None,
+            not_compared: Some(GRAPH_UNRECORDED),
         }),
     },
     Suite {
@@ -126,6 +139,7 @@ const SUITES: &[Suite] = &[
             }],
             fixture: azure::Fixture::Directory,
             skips: None,
+            not_compared: Some(GRAPH_UNRECORDED),
         }),
     },
     Suite {
@@ -144,6 +158,7 @@ const SUITES: &[Suite] = &[
             }],
             fixture: azure::Fixture::EventHubs,
             skips: None,
+            not_compared: Some(OVER_AMQP),
         }),
     },
     Suite {
@@ -182,6 +197,7 @@ const SUITES: &[Suite] = &[
             ],
             fixture: azure::Fixture::Vault,
             skips: None,
+            not_compared: None,
         }),
     },
     Suite {
@@ -212,6 +228,7 @@ const SUITES: &[Suite] = &[
             ],
             fixture: azure::Fixture::MachineAndApp,
             skips: None,
+            not_compared: Some(IDENTITY_UNRECORDED),
         }),
     },
     Suite {
@@ -230,6 +247,7 @@ const SUITES: &[Suite] = &[
             }],
             fixture: azure::Fixture::ServiceBus,
             skips: Some(&SERVICE_BUS_SKIPS),
+            not_compared: Some(OVER_AMQP),
         }),
     },
     Suite {
@@ -259,6 +277,7 @@ const SUITES: &[Suite] = &[
             }],
             fixture: azure::Fixture::QueueAccount,
             skips: None,
+            not_compared: None,
         }),
     },
     Suite {
@@ -274,6 +293,7 @@ const SUITES: &[Suite] = &[
             programs: &[azure::Program::Node("run.mjs")],
             fixture: azure::Fixture::BlobAndQueue,
             skips: None,
+            not_compared: None,
         }),
     },
     Suite {
@@ -337,6 +357,7 @@ const SUITES: &[Suite] = &[
             }],
             fixture: azure::Fixture::BlobAccount,
             skips: None,
+            not_compared: None,
         }),
     },
     Suite {
