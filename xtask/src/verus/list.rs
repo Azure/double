@@ -318,12 +318,13 @@ fn crates(root: &Path, package: &Value, name: &str) -> Result<(Vec<Crate>, Vec<S
             .ok_or("a required feature isn't a string")?;
         let mut skip = false;
         if binary && !required.is_empty() {
-            if resolved.is_none() {
-                resolved = Some(DefaultBuild::resolve(root, name)?);
+            let default = match &mut resolved {
+                Some(default) => default,
+                empty => empty.insert(DefaultBuild::resolve(root, name)?),
+            };
+            for feature in &required {
+                skip |= !default.enables(root, package, feature)?;
             }
-            skip = !resolved
-                .as_ref()
-                .is_some_and(|build| required.iter().all(|f| build.enables(package, f)));
         }
         if skip {
             skipped.push((krate.to_owned(), source, required));
@@ -337,7 +338,7 @@ fn crates(root: &Path, package: &Value, name: &str) -> Result<(Vec<Crate>, Vec<S
 /// The features that Cargo resolves for a default build of a package, without dev-dependencies.
 struct DefaultBuild {
     features: BTreeSet<String>,
-    /// Each direct dependency's package name and features.
+    /// Each direct dependency's package, as `cargo tree` prints it, and features.
     dependencies: Vec<(String, BTreeSet<String>)>,
 }
 
@@ -378,7 +379,6 @@ impl DefaultBuild {
             if depth == "0" {
                 build.features = features;
             } else {
-                let package = package.split(' ').next().unwrap_or(package);
                 build.dependencies.push((package.to_owned(), features));
             }
         }
@@ -387,26 +387,105 @@ impl DefaultBuild {
 
     /// Whether the build enables an entry of `required-features`: a feature of `package`, or
     /// `dependency/feature`.
-    fn enables(&self, package: &Value, required: &str) -> bool {
+    fn enables(&self, root: &Path, package: &Value, required: &str) -> Result<bool> {
         let Some((dependency, feature)) = required.split_once('/') else {
-            return self.features.contains(required);
+            return Ok(self.features.contains(required));
         };
-        package["dependencies"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|entry| entry["kind"] != "dev")
-            .filter(|entry| entry["rename"].as_str().or(entry["name"].as_str()) == Some(dependency))
-            .any(|entry| {
-                let mut found = self
-                    .dependencies
-                    .iter()
-                    .filter(|(name, _)| entry["name"] == name.as_str())
-                    .peekable();
-                // Two versions of one package can't be told apart here, so both must have it.
-                found.peek().is_some() && found.all(|(_, features)| features.contains(feature))
-            })
+        let named = named_packages(root, package, dependency)?;
+        let mut found = self
+            .dependencies
+            .iter()
+            .filter(|(printed, _)| named.iter().any(|named| named.is_printed_as(printed)))
+            .peekable();
+        // A package that is both a normal and a build dependency is listed once for each.
+        Ok(found.peek().is_some() && found.all(|(_, features)| features.contains(feature)))
     }
+}
+
+/// A resolved package, told apart from others as far as `cargo tree` tells them apart.
+struct Resolved {
+    /// The name and version, as in `serde v1.0.0`.
+    release: String,
+    /// The directory of a path package.
+    directory: Option<String>,
+}
+
+impl Resolved {
+    fn is_printed_as(&self, printed: &str) -> bool {
+        let Some(rest) = printed.strip_prefix(&self.release) else {
+            return false;
+        };
+        if !rest.is_empty() && !rest.starts_with(' ') {
+            return false;
+        }
+        match &self.directory {
+            Some(directory) => rest.ends_with(&format!(" ({directory})")),
+            None => !rest
+                .rsplit_once(" (")
+                .is_some_and(|(_, last)| Path::new(last.trim_end_matches(')')).is_absolute()),
+        }
+    }
+}
+
+/// The packages that `package`'s normal and build dependencies called `dependency` resolve to.
+/// The name is the one the manifest gives, so a renamed dependency's is its alias. An inactive
+/// optional dependency resolves to none.
+fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<Resolved>> {
+    let metadata: Value =
+        serde_json::from_str(&output(Command::new(cargo()).current_dir(root).args([
+            "metadata",
+            "--locked",
+            "--offline",
+            "--format-version=1",
+            "--manifest-path",
+            "Cargo.toml",
+        ]))?)?;
+    let node = entries(&metadata["resolve"]["nodes"])
+        .find(|node| node["id"] == package["id"])
+        .ok_or("cargo metadata didn't resolve the production package")?;
+    let declared = || entries(&package["dependencies"]).filter(|entry| entry["kind"] != "dev");
+    let mut named = Vec::new();
+    for entry in declared() {
+        let rename = entry["rename"].as_str();
+        if rename.or(entry["name"].as_str()) != Some(dependency) {
+            continue;
+        }
+        // The resolve data names a renamed dependency with `_` for `-`, and any other dependency
+        // by its library.
+        let renamed: Vec<String> = declared()
+            .filter(|other| other["name"] == entry["name"])
+            .filter_map(|other| other["rename"].as_str())
+            .map(|other| other.replace('-', "_"))
+            .collect();
+        for linked in entries(&node["deps"]) {
+            let name = linked["name"].as_str().unwrap_or_default();
+            let is_named = match rename {
+                Some(rename) => name == rename.replace('-', "_"),
+                None => !renamed.iter().any(|other| other == name),
+            };
+            let Some(found) = entries(&metadata["packages"]).find(|found| {
+                is_named && found["id"] == linked["pkg"] && found["name"] == entry["name"]
+            }) else {
+                continue;
+            };
+            let version = found["version"].as_str().ok_or("missing package version")?;
+            let directory = found["manifest_path"]
+                .as_str()
+                .filter(|_| found["source"].is_null())
+                .and_then(|manifest| Path::new(manifest).parent())
+                .map(|directory| directory.display().to_string());
+            named.push(Resolved {
+                release: format!("{} v{version}", found["name"].as_str().unwrap_or_default()),
+                directory,
+            });
+        }
+    }
+    Ok(named)
+}
+
+/// The items of a JSON list, or none when `value` isn't one.
+fn entries(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
 }
 
 /// The canonical root source file of a Cargo target.
