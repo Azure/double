@@ -7,13 +7,12 @@
 //! stand-in is reachable and that Azure Resource Manager is not, runs each probe suite, and
 //! compares what the suites report with `cases.json`.
 
-mod guard;
 mod page;
 mod report;
 
 use std::collections::hash_map::RandomState;
 use std::error::Error;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::hash::BuildHasher;
 use std::io::{self, Read, Write};
@@ -23,11 +22,11 @@ use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use guard::Guard;
 pub(crate) use page::PAGE;
 use report::{Cases, Fixtures, Reports};
 
 use crate::moment::Moment;
+use crate::watcher::Watcher;
 use crate::{package, workspace_root};
 
 const USAGE: &str = "\
@@ -127,8 +126,6 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, Box<dyn
     {
         return Err("client-endpoints needs Podman on PATH".into());
     }
-    // The watcher needs `sh`, so start it before the builds rather than fail after them.
-    let guard = Guard::start()?;
     let address = resource_manager_address()?;
     let root = workspace_root().join(SUITE);
     let cases = Cases::parse(&fs::read_to_string(root.join("cases.json"))?)?;
@@ -200,7 +197,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, Box<dyn
             ]),
         ),
     ];
-    let reports = probe_and_remove(guard, &pod, &python_image, &suites)?;
+    let reports = probe_and_remove(&pod, &python_image, &suites)?;
     finish(&cases, &reports, port, &output)
 }
 
@@ -232,7 +229,7 @@ fn resource_manager_address() -> Result<Option<Ipv4Addr>, String> {
 
 /// Reads the value of `DOUBLE_TEST_RESOURCE_MANAGER_ADDRESS`: empty for no address, or an IPv4
 /// address.
-fn address_override(value: &std::ffi::OsStr) -> Result<Option<Ipv4Addr>, String> {
+fn address_override(value: &OsStr) -> Result<Option<Ipv4Addr>, String> {
     let text = value.to_string_lossy();
     if text.is_empty() {
         return Ok(None);
@@ -256,33 +253,23 @@ fn boundary_args(python_image: &str, port: u16, address: Option<Ipv4Addr>) -> Ve
     args
 }
 
-/// Runs the probes in the pod and removes it, with a guard that removes it if the task ends
+/// Runs the probes in the pod and removes it, with a watcher that removes it if the task ends
 /// first. Reports both errors when the probes and the removal fail.
 fn probe_and_remove(
-    mut guard: Guard,
     pod: &Pod<'_>,
     python_image: &str,
     suites: &[(&str, Vec<String>)],
 ) -> Result<Reports, Box<dyn Error>> {
-    let id = match pod.create() {
-        Ok(id) => id,
-        // Without a pod this run created, there's nothing to remove.
-        Err(error) => {
-            return match guard.release() {
-                Ok(()) => Err(error),
-                Err(released) => Err(format!("{error}\n{released}").into()),
-            };
-        }
-    };
-    let result = guard
-        .watch(&id)
-        .and_then(|()| pod.probe(python_image, suites));
+    // The pod's ID is known only once `podman pod create` prints it, so the watcher starts
+    // without it and is given it then.
+    let mut watcher =
+        Watcher::start_before_target(&[ENGINE, "pod", "rm", "--force", "--ignore"].map(OsStr::new));
+    // Without a pod this run created, there's nothing to remove.
+    let id = pod.create()?;
+    watcher.target(&id);
+    let result = pod.probe(python_image, suites);
     let cleanup = pod.remove(&id);
-    let cleanup = match (cleanup, guard.release()) {
-        (Ok(()), released) => released,
-        (Err(error), Ok(())) => Err(error),
-        (Err(error), Err(released)) => Err(format!("{error}\n{released}").into()),
-    };
+    watcher.release();
     match (result, cleanup) {
         (Ok(reports), Ok(())) => Ok(reports),
         (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
