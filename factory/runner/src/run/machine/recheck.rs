@@ -5,6 +5,7 @@ use super::{
     calls::{beside, caller},
     pins::Started,
     process::{checked, limit, locate},
+    reask::{OWN_OUTPUT, exit_status},
 };
 use crate::{
     run::{
@@ -83,9 +84,12 @@ impl Run {
                     ));
                 }
             };
+            let own_output = exit_status(&ended) == Some(OWN_OUTPUT);
             let failure = checked(&step.id, &argv, ended).1;
             let next = failure.as_ref().map(|_| {
-                step.transitions.failure.as_deref().map_or_else(
+                let rules = &step.transitions;
+                let output = rules.output_failure.as_deref().filter(|_| own_output);
+                output.or(rules.failure.as_deref()).map_or_else(
                     || BLOCKED.to_owned(),
                     |failure| beside(&result.step, failure),
                 )

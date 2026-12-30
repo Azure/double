@@ -2,7 +2,7 @@
 //! and the move to the next step, which reaches `complete` only when every required check passed.
 use super::calls::{beside, caller};
 use super::pins::Program;
-use super::reask::expected;
+use super::reask::{OWN_OUTPUT, UNLISTED, expected};
 use super::{CANNOT_START, Run};
 use crate::run::record::{
     Block, Cause, Checking, Hold, Pending, Repair, Route, Status, StepResult, Transition,
@@ -59,20 +59,22 @@ impl Run {
             None => Vec::new(),
         };
         // When the step's own command failed, its validation doesn't run.
-        let (failure, unlisted) = match (failure, &output) {
-            (Some(failure), _) => (Some(failure), false),
+        let (failure, status) = match (failure, &output) {
+            (Some(failure), _) => (Some(failure), None),
             (None, None) => (
                 Some((validation.clone(), "no output was retained".to_owned())),
-                false,
+                None,
             ),
             (None, Some(_)) => self.validate(step, &validation, &bytes, held)?,
         };
+        let unlisted = status == Some(UNLISTED);
+        let own_output = status == Some(OWN_OUTPUT);
         let asked = failure
             .as_ref()
             .and_then(|_| self.ask_again(pending, unlisted));
         let (next, exhausted, route, holds) = match &asked {
             Some(_) => (pending.step.clone(), None, None, None),
-            None => self.settled_move(step, &pending.step, failure.is_some(), &bytes),
+            None => self.settled_move(step, &pending.step, failure.is_some(), own_output, &bytes),
         };
         if let Some((program, actual)) = &failure {
             let role = self.role(step, &next);
@@ -130,6 +132,7 @@ impl Run {
         step: &Step,
         id: &str,
         failed: bool,
+        own_output: bool,
         bytes: &[u8],
     ) -> (String, Option<String>, Option<Route>, Option<Why>) {
         if !failed && let Err(problem) = read_checked(step, bytes) {
@@ -140,7 +143,8 @@ impl Run {
                 Some(Why::Held(Err(problem))),
             );
         }
-        let (next, exhausted, route, branch) = self.next_step(step, id, failed, bytes);
+        let (next, exhausted, route, branch) =
+            self.next_step(step, id, failed.then_some(own_output), bytes);
         let holds = branch.and_then(|branch| self.held(id, Some(branch), bytes));
         (next, exhausted, route, holds)
     }
@@ -155,11 +159,13 @@ impl Run {
         &self,
         step: &'a Step,
         id: &str,
-        failed: bool,
+        failed: Option<bool>,
         bytes: &[u8],
     ) -> (String, Option<String>, Option<Route>, Option<&'a Branch>) {
-        if failed {
-            let next = step.transitions.failure.as_deref().unwrap_or(BLOCKED);
+        if let Some(own_output) = failed {
+            let rules = &step.transitions;
+            let output = rules.output_failure.as_deref().filter(|_| own_output);
+            let next = output.or(rules.failure.as_deref()).unwrap_or(BLOCKED);
             return (beside(id, next), None, None, None);
         }
         if let Some(caller) = self.called_by(id) {

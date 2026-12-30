@@ -119,6 +119,10 @@ pub(crate) struct Derived {
 pub(crate) struct Transitions {
     pub(crate) success: Option<String>,
     pub(crate) failure: Option<String>,
+    /// The target of a failure whose check exits with status 4, which says that every finding is
+    /// about the output itself and none names a defect in the work of an earlier step. Without
+    /// it, such a failure takes `failure`.
+    pub(crate) output_failure: Option<String>,
     #[serde(default)]
     pub(crate) branches: Vec<Branch>,
 }

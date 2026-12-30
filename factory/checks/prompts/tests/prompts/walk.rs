@@ -1,4 +1,5 @@
 //! The production workflow under the real runner, with stand-ins for agents and acceptance.
+
 use crate::{
     adapter::script_acceptance,
     early::{
@@ -8,8 +9,7 @@ use crate::{
     questions::{DECLINED, asked, declined_question},
     rerun::prior,
     support::{
-        CONTRACT, Tree, WORKFLOW, authorized, both_scope, checked, fixture, official_scope, repo,
-        scenario,
+        Tree, WORKFLOW, authorized, both_scope, checked, fixture, official_scope, repo, scenario,
     },
 };
 use serde_json::{Map, Value, json};
@@ -18,6 +18,9 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
+
+/// The contract the shipped workflow pins; most tests check under an older one.
+const WORKFLOW_CONTRACT: &str = "48";
 
 const AGENT_STEPS: &[&str] = &[
     "select-scope",
@@ -504,7 +507,7 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     // The first workflow passed no contract and gave select-scope no use case or request to
     // check against.
     let pinned = current
-        .replace(&format!(", --contract, \"{CONTRACT}\""), "")
+        .replace(&format!(", --contract, \"{WORKFLOW_CONTRACT}\""), "")
         .replace(", --input, use-case, \"{input:use-case}\"", "")
         .replace(", --input, service, \"{input:service}\"", "");
     assert_ne!(pinned, current);
@@ -901,7 +904,10 @@ pub(crate) fn pinned_build_starts_from_the_target_base() {
             ", --input, register-service, \"{input:register-service}\"",
             "",
         )
-        .replace(&format!("--contract, \"{CONTRACT}\""), "--contract, \"19\"");
+        .replace(
+            &format!("--contract, \"{WORKFLOW_CONTRACT}\""),
+            "--contract, \"19\"",
+        );
     assert!(!pinned.contains("build-protocol-crates"), "{pinned}");
     assert!(!pinned.contains("register-service"), "{pinned}");
     fs::write(&workflow, &pinned).unwrap();

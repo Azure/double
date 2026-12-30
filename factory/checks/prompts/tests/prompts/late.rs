@@ -84,6 +84,30 @@ pub(crate) fn hollow_evaluation_is_named() {
     ));
 }
 
+/// From contract 48, findings that are all about the evaluation's own output exit with status 4,
+/// so the runner checks the step again; under contract 42 the same findings exit with status 1, and
+/// a finding that may name a defect in the build, a file from an earlier attempt, keeps status 1.
+pub(crate) fn evaluation_output_findings_exit_4_from_contract_48() {
+    let tree = Tree::new("own-output");
+    let mut hollow = fixture("check-and-repair");
+    hollow["package"].as_object_mut().unwrap().remove("record");
+    let own = check_in_run_under("48", &tree, &hollow, &pending());
+    assert_eq!(own.code, Some(4), "{}", own.stderr);
+    assert!(
+        own.stderr
+            .contains("check-and-repair: package-record-missing: "),
+        "{}",
+        own.stderr
+    );
+    let pinned = check_in_run_under("42", &tree, &hollow, &pending());
+    pinned.names("check-and-repair: evaluation-file-missing: ");
+
+    let stale = evaluated(&tree, BEFORE);
+    let build = check_in_run_under("48", &tree, &stale, &pending());
+    build.names("check-and-repair: evaluation-file-stale: ");
+    assert_eq!(build.code, Some(1), "{}", build.stderr);
+}
+
 /// Files written before the attempt began are from an earlier attempt or step.
 pub(crate) fn evaluation_from_before_the_attempt_is_named() {
     let tree = Tree::new("earlier");

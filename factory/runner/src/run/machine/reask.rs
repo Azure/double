@@ -15,8 +15,21 @@ use std::{collections::BTreeMap, fs::File};
 /// describing work the step committed. Any other failing status is an ordinary failure.
 pub(super) const UNLISTED: i32 = 3;
 
-/// A failed check paired with its detail, and whether the check exited `UNLISTED`.
-type Validated = (Option<(Vec<String>, String)>, bool);
+/// The exit status with which a check says that every finding is about the output itself, and
+/// none names a defect in the work of an earlier step. A step with an `output_failure` transition
+/// takes it; any other step takes its `failure` transition.
+pub(super) const OWN_OUTPUT: i32 = 4;
+
+/// The status a program exited with, or `None` when it didn't exit.
+pub(super) fn exit_status(ended: &Result<Ended, String>) -> Option<i32> {
+    match ended {
+        Ok(Ended::Exited(status, ..)) => status.code(),
+        _ => None,
+    }
+}
+
+/// A failed check paired with its detail, and the status the check exited with.
+type Validated = (Option<(Vec<String>, String)>, Option<i32>);
 
 /// What the repair task expects of the next attempt. When the step is asked again, it names the
 /// commit that holds the step's work.
@@ -52,14 +65,11 @@ impl Run {
             ),
             None => self.spawn(validation, Some(bytes), limit(step)?),
         };
-        let unlisted = matches!(
-            &ended,
-            Ok(Ended::Exited(status, ..)) if status.code() == Some(UNLISTED)
-        );
+        let status = exit_status(&ended);
         let failure = checked(&step.id, validation, ended)
             .1
             .map(|detail| (validation.to_vec(), detail));
-        Ok((failure, unlisted))
+        Ok((failure, status))
     }
 
     /// The commit `HEAD` names in the working directory, or `None` when it names none, such as
