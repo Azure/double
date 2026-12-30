@@ -178,8 +178,8 @@ pub(crate) fn modules(text: &str) -> Result<Vec<Module>, proc_macro2::LexError> 
     Ok(modules)
 }
 
-/// Reports each literal outside test code, each `mod name;` declaration, and each group of test
-/// code in `tokens`, in order.
+/// Reports each literal outside test code, each `mod name;` declaration, each group of test code,
+/// and each `;` that ends a test item in `tokens`, in order.
 pub(crate) fn walk(tokens: TokenStream, visit: &mut impl FnMut(Item<'_>)) {
     items(tokens, &[], &Build::Production, visit);
 }
