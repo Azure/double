@@ -152,9 +152,10 @@ fn pull_segment(path: &str) -> bool {
     })
 }
 
-/// Whether `url` is a pull request on GitHub, in any repository: its path is the owner, the
-/// repository, `pull`, and a number, as in `https://github.com/Azure/double/pull/12`. A file
-/// whose path holds `/pull/12` is no pull request.
+/// Whether `url` is a pull request of this repository on GitHub: its path is `Azure/double`, in
+/// any letter case, then `pull` and a number, as in `https://github.com/Azure/double/pull/12`.
+/// Another repository's pull request is a source citation, and a file whose path holds `/pull/12`
+/// is no pull request.
 fn github_pull_request(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     let path = ["https://", "http://", "//"]
@@ -168,6 +169,8 @@ fn github_pull_request(url: &str) -> bool {
         let path = path.split(['#', '?']).next().unwrap_or_default();
         let segments: Vec<&str> = path.split('/').collect();
         segments.len() >= 4
+            && segments[0] == "azure"
+            && segments[1] == "double"
             && segments[2] == "pull"
             && !segments[3].is_empty()
             && segments[3].chars().all(|c| c.is_ascii_digit())
@@ -223,12 +226,12 @@ mod tests {
     }
 
     #[test]
-    fn a_relative_pull_request_link_and_a_link_in_another_repository_fail() {
-        let text = "See [it](../../pull/123).\n\nSee [it](https://github.com/dotnet/runtime/pull/123076).\n";
+    fn a_relative_pull_request_link_fails_and_another_repository_s_passes() {
+        let text = "See [it](../../pull/123).\n\nSee [it](https://github.com/dotnet/runtime/pull/123076).\n\nSee [it](https://github.com/AZURE/Double/pull/9).\n";
         let found = messages("docs/start.md", text);
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found[0].contains("docs/start.md:1:"), "{found:?}");
-        assert!(found[1].contains("docs/start.md:3:"), "{found:?}");
+        assert!(found[1].contains("docs/start.md:5:"), "{found:?}");
     }
 
     #[test]
@@ -252,9 +255,11 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_github_pull_request_url_fails() {
+    fn a_bare_pull_request_url_of_this_repository_fails_and_another_s_passes() {
         let text = "Measured in https://github.com/Azure/double/pull/990.\n\nSee <https://github.com/dotnet/runtime/pull/123076>.\n";
-        assert_eq!(messages("docs/start.md", text).len(), 2);
+        let found = messages("docs/start.md", text);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("docs/start.md:1:"), "{found:?}");
     }
 
     #[test]
