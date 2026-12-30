@@ -3,11 +3,23 @@
 //! checks for its vault routes.
 
 use azure_double_directory::DIRECTORY;
-use azure_double_provider::registry::{Built, CLOCK, Declaration, SPACE};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, Manifest, ManifestType, SPACE};
 use azure_double_provider::resources::RESOURCES;
 use azure_double_provider::{ADMISSION, Host};
 
 use crate::KeyVault;
+
+/// What Key Vault's routes can't say about its Resource Manager types. The routes accept a vault
+/// in any location; the manifest lists East US.
+const MANIFEST: Manifest = Manifest {
+    namespace: "Microsoft.KeyVault",
+    resource_types: &[ManifestType {
+        name: "vaults",
+        locations: &["East US"],
+        capabilities: "SupportsTags, SupportsLocation",
+    }],
+    default_resource: None,
+};
 
 /// Key Vault's declaration: the service `key-vault`, which serves the Key Vault listener and the
 /// `/key-vault` management operations.
@@ -39,4 +51,5 @@ pub fn declaration() -> Declaration {
     .needs(&ADMISSION)
     .hosts(&[Host::KeyVault, Host::ResourceManager])
     .management(&["key-vault"])
+    .manifest(MANIFEST)
 }

@@ -376,10 +376,10 @@ fn a_subscriptions_registered_providers_are_stored_and_returned_unchanged() {
     let mut subscription = read.json()["document"].clone();
     subscription["registeredProviders"] = json!(["Microsoft.Storage"]);
     let body = json!({ "resource": subscription }).to_string();
-    let changed = server.call("PUT", &path, Some(&etag), Some(&body));
-    assert_eq!(changed.status, 200, "{}", changed.text());
+    let stored = server.call("PUT", &path, Some(&etag), Some(&body));
+    assert_eq!(stored.status, 200, "{}", stored.text());
     assert_eq!(
-        changed.json()["document"]["registeredProviders"],
+        stored.json()["document"]["registeredProviders"],
         json!(["Microsoft.Storage"])
     );
 }

@@ -4,7 +4,8 @@
 //! `Microsoft.Resources` API version 2022-12-01. The model gives no property a default, so the document holds what the emulators return and the check fills in
 //! only what ARM always returns and a seed can't get wrong: the `id`, which ARM builds from the
 //! `subscriptionId`, the `tenantId` of the document's tenant, and `state`, which is `Enabled` until
-//! something changes it.
+//! something changes it. A subscription also takes [`REGISTERED_PROVIDERS`], which the model
+//! doesn't have.
 
 use std::collections::BTreeMap;
 
@@ -28,8 +29,12 @@ const SPENDING_LIMITS: [&str; 3] = ["On", "Off", "CurrentPeriodOff"];
 /// The properties of the model's `SubscriptionPolicies`.
 const POLICIES: [&str; 3] = ["locationPlacementId", "quotaId", "spendingLimit"];
 
-/// The properties of the model's `Subscription`.
-const PROPERTIES: [&str; 9] = [
+/// The property Azure Double adds to ARM's `Subscription`: the resource provider namespaces
+/// registered for the subscription. The tenant document keeps it, and the resource leaves it out.
+pub(crate) const REGISTERED_PROVIDERS: &str = "registeredProviders";
+
+/// The properties of the model's `Subscription`, and [`REGISTERED_PROVIDERS`].
+const PROPERTIES: [&str; 10] = [
     "id",
     "subscriptionId",
     "displayName",
@@ -39,6 +44,7 @@ const PROPERTIES: [&str; 9] = [
     "authorizationSource",
     "managedByTenants",
     "tags",
+    REGISTERED_PROVIDERS,
 ];
 
 /// The subscription's resource id, as ARM writes it.
@@ -47,7 +53,7 @@ pub(crate) fn resource_id(subscription_id: &str) -> String {
 }
 
 /// Checks the document's subscriptions and returns each one, by its lowercase `subscriptionId`,
-/// in the form the tenant keeps and the emulators return.
+/// in the form the tenant document keeps.
 pub(crate) fn check(document: &Object, tenant: &str) -> Result<BTreeMap<String, Object>, Problem> {
     let name = Collection::Subscriptions.name();
     let items = match document.get(name) {
@@ -133,6 +139,7 @@ fn one(item: &Object, at: &str, id: &str, tenant: &str) -> Result<Object, Proble
         subscription.insert("managedByTenants".to_owned(), tenants);
     }
     tags(item, at)?;
+    registered_providers(item, at, id)?;
     subscription.insert("id".to_owned(), Value::String(expected));
     subscription.insert("subscriptionId".to_owned(), Value::String(id.to_owned()));
     subscription.insert("tenantId".to_owned(), Value::String(tenant.to_owned()));
@@ -251,6 +258,34 @@ fn tags(item: &Object, at: &str) -> Result<(), Problem> {
             "{at}.tags needs to be an object of text values, such as {{\"environment\": \"test\"}}."
         ))),
     }
+}
+
+/// Checks that `registeredProviders` lists each namespace once, in any letter case.
+fn registered_providers(item: &Object, at: &str, id: &str) -> Result<(), Problem> {
+    let at = format!("{at}.{REGISTERED_PROVIDERS}");
+    let namespaces = match item.get(REGISTERED_PROVIDERS) {
+        None | Some(Value::Null) => return Ok(()),
+        Some(Value::Array(namespaces)) => namespaces,
+        Some(given) => {
+            return Err(problem(format!(
+                "{at} of subscription {id} is {given}. List the namespaces as an array of text, such as [\"Microsoft.KeyVault\"]."
+            )));
+        }
+    };
+    let mut seen = BTreeMap::new();
+    for (index, given) in namespaces.iter().enumerate() {
+        let Some(namespace) = given.as_str() else {
+            return Err(problem(format!(
+                "{at}[{index}] of subscription {id} is {given}, which isn't text."
+            )));
+        };
+        if let Some(first) = seen.insert(namespace.to_ascii_lowercase(), index) {
+            return Err(problem(format!(
+                "{at}[{index}] of subscription {id} is {given}, which {at}[{first}] already lists. List each namespace once; letter case doesn't matter."
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The problem a message describes. The message starts with the path of the field it names, such
