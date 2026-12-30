@@ -1,5 +1,5 @@
 //! The rules for which files a service build may change. The build-the-fake check holds the
-//! build's commit to them.
+//! build's commit to them, and the check-branch step the whole branch.
 use crate::docs::SERVICES;
 use crate::late::{changed, declared_crate, text_at};
 use crate::lists::{beside_catalog, beside_crate_table, beside_suites};

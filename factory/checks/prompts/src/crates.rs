@@ -170,7 +170,7 @@ fn package_at(root: &Path, commit: &str, directory: &str) -> Result<Option<toml:
 
 /// Whether `directory` is where a shared crate lives, `crates/<name>`, the only place the
 /// report can name.
-fn shared(directory: &str) -> bool {
+pub(crate) fn shared(directory: &str) -> bool {
     let mut parts = directory.split('/');
     parts.next() == Some("crates")
         && parts.next().is_some_and(|name| {
@@ -920,7 +920,7 @@ fn tracked(root: &Path, commit: &str, path: &str) -> bool {
 /// Each listed protocol has an entry at `commit`; an `existing` one already has it at `base` and
 /// a `new` one doesn't, and its implementation is new code; and its implementation is a file or
 /// directory at `commit`. Returns defects for the others.
-fn implemented(
+pub(crate) fn implemented(
     root: &Path,
     base: &str,
     commit: &str,
@@ -1247,7 +1247,7 @@ fn settings(mut manifest: toml::Table) -> toml::Table {
 /// crates needs: it may add a granted crate's directory to `members` and drop one from
 /// `exclude`, and nothing else. Every other member and exclusion, and every other setting, stays
 /// as it is at `base`. Read from Git, before Cargo runs.
-fn enrolling(root: &Path, base: &str, commit: &str, granted: &[String]) -> Vec<Defect> {
+pub(crate) fn enrolling(root: &Path, base: &str, commit: &str, granted: &[String]) -> Vec<Defect> {
     let (before, after) = match (
         manifest_at(root, base, "Cargo.toml"),
         manifest_at(root, commit, "Cargo.toml"),

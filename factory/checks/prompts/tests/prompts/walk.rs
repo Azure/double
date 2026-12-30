@@ -329,6 +329,12 @@ impl Walk {
 /// scripted builds return.
 fn package_stand_in(work: &Path) {
     for (path, text) in [
+        // What the build's package run and the acceptance stand-in write in the work tree, which
+        // check-branch requires to be clean.
+        (
+            ".gitignore",
+            "target/\n*.args\n*.plan.json\n*.replay-args\n*.report-path\n",
+        ),
         (
             "Cargo.toml",
             "[package]\nname = \"walk\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
@@ -1432,7 +1438,12 @@ pub(crate) fn pinned_build_starts_from_the_target_base() {
     let start = current.find("  # 4. Build protocol crates").unwrap();
     let end = current.find("  # 6. Build the fake").unwrap();
     let pinned = format!("{}{}", &current[..start], &current[end..])
-        .replace("success: build-protocol-crates", "success: build-the-fake")
+        .replace("success: build-protocol-crates", "success: build-the-fake");
+    // A workflow from that contract has no branch check either.
+    let start = pinned.find("  # 11. Check the whole branch").unwrap();
+    let end = pinned.find("  # 12. Publish results").unwrap();
+    let pinned = format!("{}{}", &pinned[..start], &pinned[end..])
+        .replace("success: check-branch", "success: publish-results")
         .replace(
             ", build-protocol-crates, register-service, target-base]",
             ", target-base]",
@@ -2293,7 +2304,7 @@ pub(crate) fn finished_run_gets_its_docs_from_its_record() {
     let start = current
         .find("  # 9. Write the service's user documentation")
         .unwrap();
-    let end = current.find("  # 11. Publish results").unwrap();
+    let end = current.find("  # 12. Publish results").unwrap();
     let pinned = format!("{}{}", &current[..start], &current[end..])
         .replace("success: write-service-docs", "success: publish-results")
         .replace(", write-service-docs, target-base", ", target-base");
