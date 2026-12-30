@@ -314,7 +314,7 @@ The [JavaScript acceptance suite](../../../tests/acceptance/storage/javascript/R
 
 The executable ARM test [`an_account_omits_the_table_endpoint_when_the_listener_is_disabled`](../../../crates/azure-double/tests/storage/queue.rs) covers endpoint omission when Table is off, against the [Storage Accounts - Create contract](https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/create?view=rest-storagerp-2026-09-01#endpoints).
 
-The [curl 8.11.1 HTTPS results](https://github.com/Azure/double/pull/971#issuecomment-8224236700) include the commands, artifact revisions, and results for these cases with the installation root. They apply to their recorded artifact revisions, not a rerun of `main`. The [plain HTTP tests](../../../crates/azure-double/tests/storage/table.rs) exercise the same server behavior.
+The curl 8.11.1 HTTPS runs recorded the commands, artifact revisions, and results for these cases with the installation root. They apply to their recorded artifact revisions, not a rerun of `main`. The [plain HTTP tests](../../../crates/azure-double/tests/storage/table.rs) exercise the same server behavior.
 
 | Behavior | Local Result | Azure Contract |
 | --- | --- | --- |
