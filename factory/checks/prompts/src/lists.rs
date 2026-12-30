@@ -1,14 +1,22 @@
-//! The parts of the repository's lists that a build may change with the crate or the suite it adds.
-//! A test in `xtask` compares each list with the files it lists, so a build that adds one without
-//! its entry fails that test.
+//! The parts of the repository's lists that a build may change with the crate, the suite, or the
+//! service it adds. A test in `xtask` compares each list with the files it lists, so a build that
+//! adds one without its entry fails that test.
 use crate::late::{git, text_at};
 use azure_double_markdown::between;
+use serde_json::Value;
 use std::path::Path;
 
 /// The page whose crate table has a row for each crate that `cargo xtask pages` finds, and the
 /// comments around that table.
 const CRATES: &str = "docs/architecture.md";
 const TABLE: (&str, &str) = ("<!-- crates:start -->", "<!-- crates:end -->");
+
+/// The portal's service catalog, which `portal/extensions/catalog/generate.mjs` builds from the
+/// registry, the service pages, and the acceptance suites: a `services` list with an entry for
+/// each registered service, and a record under `records` for each service with coverage, read from
+/// `docs/providers/<short>/coverage.json` when that file holds a valid record and otherwise from
+/// the service page's coverage matrix.
+const CATALOG: &str = "portal/extensions/modules/catalog/data/all.json";
 
 /// A list of the acceptance suites: its file, the lines that lead to its first entry, in order,
 /// and how to read the entry that starts the lines given, as its suite and its number of lines.
@@ -60,6 +68,27 @@ pub(crate) fn beside_suites(
         beside(root, base, commit, files, list.path, |text| {
             without_suites(text, list, owned)
         })
+    })
+}
+
+/// `files` without [`CATALOG`] when `commit` changes only the entry of the service `short` in the
+/// catalog's `services` list and its record under `records`. The comparison reads the JSON, so
+/// the layout of the file is left to the test that compares it with the generator's.
+pub(crate) fn beside_catalog(
+    root: &Path,
+    base: &str,
+    commit: &str,
+    files: Vec<String>,
+    short: &str,
+) -> Result<Vec<String>, String> {
+    beside(root, base, commit, files, CATALOG, |text| {
+        let mut catalog: Value = serde_json::from_str(text).ok()?;
+        catalog
+            .get_mut("services")?
+            .as_array_mut()?
+            .retain(|service| service.get("id").and_then(Value::as_str) != Some(short));
+        catalog.get_mut("records")?.as_object_mut()?.remove(short);
+        Some(vec![catalog.to_string()])
     })
 }
 

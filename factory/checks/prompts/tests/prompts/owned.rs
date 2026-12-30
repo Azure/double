@@ -594,6 +594,132 @@ pub(crate) fn a_build_changes_only_its_own_suites_in_the_lists_of_suites() {
     }
 }
 
+/// The portal's service catalog, which a test in `xtask` compares with the one its generator
+/// builds from the registry.
+const CATALOG: &str = "portal/extensions/modules/catalog/data/all.json";
+
+/// Registration lists a new service in the registry, and the portal's service catalog then has an
+/// entry for it. A build may add that entry and the service's record, and may change nothing
+/// else in the catalog, which isn't its service's own.
+pub(crate) fn a_build_changes_only_its_own_entry_in_the_service_catalog() {
+    let catalog = |schema: u32, services: &[(&str, &str)], records: &[&str]| {
+        let services: Vec<Value> = services
+            .iter()
+            .map(|(id, title)| json!({ "id": id, "title": title }))
+            .collect();
+        let records: serde_json::Map<String, Value> = records
+            .iter()
+            .map(|id| ((*id).to_owned(), json!({ "service": id, "entries": [] })))
+            .collect();
+        let value = json!({ "schema": schema, "services": services, "records": records });
+        format!("{}\n", serde_json::to_string_pretty(&value).unwrap())
+    };
+    let entra = ("entra", "Microsoft Entra ID");
+    let graph = ("graph", "Microsoft Graph");
+    let tree = Tree::new("owned-catalog");
+    let work = tree.work();
+    history(&tree, &within());
+    write(&tree, CATALOG, &catalog(1, &[entra], &["entra"]));
+    let base = commit(&work, "Add the service catalog");
+
+    for (text, change) in [
+        (catalog(1, &[entra, graph], &["entra"]), "List the service"),
+        (
+            catalog(1, &[entra, graph], &["entra", "graph"]),
+            "List the service and its record",
+        ),
+    ] {
+        write(&tree, CATALOG, &text);
+        let listed = commit(&work, change);
+        check_under(&tree, &base, &listed, "graph", UNBUILT, &[]).passes("build-the-fake");
+    }
+
+    let own = catalog(1, &[entra, graph], &["entra", "graph"]);
+    for text in [
+        catalog(2, &[entra, graph], &["entra", "graph"]),
+        catalog(1, &[("entra", "Entra"), graph], &["entra", "graph"]),
+        catalog(1, &[graph], &["graph"]),
+        catalog(
+            1,
+            &[entra, graph, ("key-vault", "Azure Key Vault")],
+            &["entra", "graph"],
+        ),
+        catalog(1, &[entra, graph], &["entra", "graph", "key-vault"]),
+        format!("{own}}}\n"),
+    ] {
+        write(&tree, CATALOG, &text);
+        let changed = commit(&work, "Change more of the catalog");
+        refuses(
+            &check_under(&tree, &base, &changed, "graph", UNBUILT, &[]),
+            CATALOG,
+        );
+    }
+
+    a_build_updates_only_its_own_record(&tree);
+
+    write(&tree, CATALOG, &own);
+    git(&work, &["add", "--all"]);
+    git(&work, &["update-index", "--chmod=+x", CATALOG]);
+    let message = "List the service and change the mode";
+    git(
+        &work,
+        &["commit", "--quiet", "--no-verify", "--message", message],
+    );
+    let changed = git(&work, &["rev-parse", "HEAD"]);
+    refuses(
+        &check_under(&tree, &base, &changed, "graph", UNBUILT, &[]),
+        CATALOG,
+    );
+}
+
+/// A build may update its service's existing entry and record in a catalog that already lists both
+/// services, and may not change only the other service's existing record.
+fn a_build_updates_only_its_own_record(tree: &Tree) {
+    let work = tree.work();
+    let both = |title: &str, graph_entries: Value, entra_entries: Value| {
+        let value = json!({
+            "schema": 1,
+            "services": [{ "id": "entra", "title": "Microsoft Entra ID" }, { "id": "graph", "title": title }],
+            "records": {
+                "entra": { "service": "entra", "entries": entra_entries },
+                "graph": { "service": "graph", "entries": graph_entries },
+            },
+        });
+        format!("{}\n", serde_json::to_string_pretty(&value).unwrap())
+    };
+    write(
+        tree,
+        CATALOG,
+        &both("Microsoft Graph", json!(["get-user"]), json!(["sign-in"])),
+    );
+    let listed = commit(&work, "List both services and their records");
+    write(
+        tree,
+        CATALOG,
+        &both(
+            "Graph",
+            json!(["get-user", "list-users"]),
+            json!(["sign-in"]),
+        ),
+    );
+    let updated = commit(&work, "Update the service's entry and record");
+    check_under(tree, &listed, &updated, "graph", UNBUILT, &[]).passes("build-the-fake");
+    write(
+        tree,
+        CATALOG,
+        &both(
+            "Microsoft Graph",
+            json!(["get-user"]),
+            json!(["sign-in", "sign-out"]),
+        ),
+    );
+    let other = commit(&work, "Change another service's record");
+    refuses(
+        &check_under(tree, &listed, &other, "graph", UNBUILT, &[]),
+        CATALOG,
+    );
+}
+
 /// A build changes only Graph's own files and the shared files.
 fn within() -> Vec<&'static str> {
     CHANGED
