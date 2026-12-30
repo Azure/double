@@ -837,6 +837,8 @@ fn checkout(root: &Path, scratch: &Path) -> Result<(PathBuf, String, String), St
             .args([
                 "-c",
                 "core.autocrlf=false",
+                "-c",
+                "core.eol=lf",
                 "clone",
                 "--quiet",
                 "--no-local",
