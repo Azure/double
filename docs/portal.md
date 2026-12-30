@@ -49,6 +49,8 @@ The runtime status shows the product version, the loopback address, and availabl
 
 For portal pages and built assets, `GET` serves the content and `HEAD` returns the same status and headers without the body. Unknown paths return `404`; other methods return `405` with `Allow: GET, HEAD`.
 
+What the installed providers add to the portal, such as a button in the header, comes from the same origin: `GET /api/portal/extensions` lists each provider's additions and the providers left out, and `GET /extensions/{path}` serves the extension host and each provider's files. Every page loads the host, which adds only what that list names, so an executable whose providers add nothing shows the pages above unchanged. The [portal extensions design](design/portal-extensions.md) describes what a provider can add.
+
 The portal's origin also serves the [management API](management.md) under `/api/management`. `GET /api/management` lists every management operation with its HTTP request, its `azure-double` command, and its inputs. A portal page that reads or changes Azure Double's data sends the same request as the matching command, so a change made in the portal can also be made from the command line or a script, and each sees the result of the other. The API refuses a change sent from any other origin, as [who can call it](management.md#who-can-call-it) describes.
 
 The screenshots show a 1280-pixel-wide window after the live status request succeeds. The port in each portal address is an example; each run picks a free port.

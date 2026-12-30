@@ -47,6 +47,7 @@ COPY crates crates
 COPY factory factory
 COPY xtask xtask
 COPY portal/dist portal/dist
+COPY portal/extensions/dist portal/extensions/dist
 COPY samples/contoso-dotnet/launcher samples/contoso-dotnet/launcher
 RUN --mount=type=cache,id=contoso-dotnet-sample-azl-cargo-registry,target=/root/.cargo/registry \
     . /etc/os-release && test "$ID" = azurelinux && test "$VERSION_ID" = 4.0 \

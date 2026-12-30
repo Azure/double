@@ -4,6 +4,9 @@ import test from "node:test";
 import { startPortal } from "../launch.mjs";
 
 const dist = new URL("../dist/", import.meta.url);
+// The one script a page loads that the executable serves from what the providers add to the
+// portal, not from the built assets: the host that mounts their additions.
+const HOST_SCRIPT = "./extensions/host.js";
 
 test("shell_uses_relative_urls", async () => {
   const files = await readdir(dist);
@@ -14,7 +17,7 @@ test("shell_uses_relative_urls", async () => {
     const references = Array.from(html.matchAll(/\b(?:href|src)="([^"]+)"/g), ([, url]) => url);
     assert.ok(references.length > 0);
     for (const ref of references) {
-      if (ref.startsWith("#")) continue;
+      if (ref.startsWith("#") || ref === HOST_SCRIPT) continue;
       assert.match(ref, /^\.\/[\w.-]+$/);
       assert.ok(files.includes(ref.slice(2)), ref);
     }
