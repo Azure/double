@@ -15,6 +15,7 @@ pub(crate) mod layout;
 mod links;
 mod owners;
 mod pins;
+mod pipes;
 mod registries;
 mod scripts;
 mod tables;
@@ -115,6 +116,19 @@ fn count(number: usize, noun: &str) -> String {
     }
 }
 
+/// The findings of the rules that read a source file: the pinned source rule and the named pipe
+/// rule.
+fn source_rules(path: &str, text: &str) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    if pins::applies(path) {
+        findings.extend(pins::check(path, text));
+    }
+    if pipes::applies(path) {
+        findings.extend(pipes::check(path, text));
+    }
+    findings
+}
+
 /// Runs every rule on the files that `scope` selects in the repository at
 /// `root`.
 fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
@@ -167,14 +181,14 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         let documentation = wording::applies(path) || operations::applies(path);
         let shebang = scripts::needs_contents(path);
         let linked = scope == Scope::Tree && (links::applies(path) || operations::applies(path));
-        let pinned = pins::applies(path);
+        let source = pins::applies(path) || pipes::applies(path);
         // The cloud name rule finds a test module's file from the file that
         // declares it, which the staged check may not see.
         let product = scope == Scope::Tree && cloud_names::applies(path);
         let registry = registries::applies(path);
         let tabled = tables::applies(path);
         let version = versions::applies(path);
-        let textual = documentation || linked || pinned || product || registry || tabled || version;
+        let textual = documentation || linked || source || product || registry || tabled || version;
         if !newline && !shebang && !textual {
             continue;
         }
@@ -198,8 +212,8 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         if documentation {
             findings.extend(wording::check(path, &text));
         }
-        if pinned {
-            findings.extend(pins::check(path, &text));
+        if source {
+            findings.extend(source_rules(path, &text));
         }
         if tabled {
             findings.extend(tables::check(path, &text));

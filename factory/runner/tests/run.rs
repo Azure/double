@@ -1,6 +1,10 @@
 //! The run record survives restarts, and only checks advance a run.
 #![cfg(test)]
 
+#[cfg(unix)]
+#[path = "../../../xtask/tests/support/pipe.rs"]
+mod pipe;
+
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -3501,8 +3505,7 @@ fn start_stores_the_text_it_validated() {
 
     let s = Scratch::new("single-read");
     let fifo = s.work.join("workflow.yaml");
-    let made = Command::new("mkfifo").arg(&fifo).status().unwrap();
-    assert!(made.success());
+    let _pipe = pipe::Pipe::make(fifo.clone());
     let invalid = SAMPLE.replace(
         "    inputs: [scope]\n    output_schema",
         "    inputs: [missing]\n    output_schema",

@@ -685,6 +685,31 @@ fn a_pinned_source_label_that_differs_from_its_link_fails() {
 }
 
 #[test]
+fn a_source_that_makes_its_own_named_pipe_fails() {
+    let scratch = Scratch::new("pipes");
+    // The name is built here so that this file doesn't break the rule.
+    let program = concat!("mk", "fifo");
+    let source = format!("fn pipe() {{\n    Command::new(\"{program}\");\n}}\n");
+    scratch.stage("tests/pipe.rs", &source);
+    scratch.stage("xtask/tests/support/pipe.rs", &source);
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&staged);
+    assert_eq!(staged.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&format!(
+            "error: tests/pipe.rs:2: This line contains the quoted program name `{program}`."
+        )),
+        "{output}"
+    );
+    assert!(
+        !output.contains("error: xtask/tests/support/pipe.rs"),
+        "{output}"
+    );
+}
+
+#[test]
 fn an_unpinned_image_fails_in_both_checks_and_an_unneeded_entry_in_the_full_one() {
     let scratch = Scratch::new("versions");
     let page = |image: &str| format!("# Run\n\n```shell\npodman run {image} sleep\n```\n");

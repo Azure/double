@@ -8,6 +8,8 @@ use scratch::Scratch;
 
 #[path = "support/concurrent.rs"]
 mod concurrent;
+#[path = "support/pipe.rs"]
+mod pipe;
 
 use std::fs;
 use std::io::{Read as _, Write as _};
@@ -643,11 +645,7 @@ fn the_host_digest_tells_a_pipe_from_a_socket_without_opening_either() {
     let (left, right) = (scratch.0.join("left"), scratch.0.join("right"));
     fs::create_dir(&left).unwrap();
     fs::create_dir(&right).unwrap();
-    let made = Command::new("mkfifo")
-        .arg(left.join("entry"))
-        .status()
-        .unwrap();
-    assert!(made.success(), "mkfifo: {made}");
+    let _pipe = pipe::Pipe::make(left.join("entry"));
     let _socket = std::os::unix::net::UnixListener::bind(right.join("entry")).unwrap();
     for dir in [&left, &right] {
         fs::set_permissions(dir.join("entry"), fs::Permissions::from_mode(0o600)).unwrap();
