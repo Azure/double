@@ -158,21 +158,33 @@ pub(crate) fn report_that_disagrees_with_its_fields_fails() {
     check(&tree, &review, &pull_request).names("review: review-revisions:");
 }
 
-/// A re-review names the earlier head, and a first review has no earlier findings.
+/// A re-review names the earlier head, and a first review has no sentence about an earlier head
+/// directly after its revision line. Its other sentences can start with "Since".
 pub(crate) fn re_review_names_the_earlier_head() {
     let tree = tree("pr-review-earlier");
     check(&tree, &fixture("review"), &re_review()).names("review: review-earlier:");
-    let mut review = fixture("review");
-    let report = review["report"].as_str().unwrap().replacen(
-        "\n\n|",
-        &format!("\n\nThe fix since `{EARLIER}` changed nothing.\n\n|"),
-        1,
-    );
-    review["report"] = json!(report);
-    check(&tree, &review, &re_review()).passes("review");
-    let report = format!("{report}\n\n### Earlier findings\n");
-    review["report"] = json!(report);
-    check(&tree, &review, &fixture("inputs/pull-request")).names("review: review-earlier:");
+    let after_revision = |sentence: &str| {
+        let mut review = fixture("review");
+        let report = review["report"].as_str().unwrap().replacen(
+            "\n\n### Checks",
+            &format!("\n\n{sentence}\n\n### Checks"),
+            1,
+        );
+        review["report"] = json!(report);
+        review
+    };
+    let summary = after_revision(&format!("Since `{EARLIER}`, nothing changed."));
+    check(&tree, &summary, &re_review()).passes("review");
+    check(&tree, &summary, &fixture("inputs/pull-request")).names("review: review-earlier:");
+    let request = after_revision("Since `list` returns every page, the request fits.");
+    check(&tree, &request, &fixture("inputs/pull-request")).passes("review");
+    let mut question = fixture("review");
+    let report = question["report"].as_str().unwrap();
+    let base = question["base"].as_str().unwrap();
+    question["report"] = json!(format!(
+        "{report}\n\nSince `{base}`, `list` returns every page. Should the page size stay 100?\n"
+    ));
+    check(&tree, &question, &fixture("inputs/pull-request")).passes("review");
 }
 
 /// A bundle written as the workflow's page says, for a re-review, holds both heads, and the

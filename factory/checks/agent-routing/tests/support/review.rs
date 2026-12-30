@@ -269,22 +269,71 @@ pub fn review(profile: &Profile, base: &str, description: &str) -> String {
     reply[start..].to_owned()
 }
 
-/// The report's Scope row.
-pub fn scope_row(report: &str) -> &str {
-    report
+/// The results a report's title can give.
+const RESULTS: [&str; 3] = [
+    "no problems found",
+    "ready for maintainer review",
+    "changes needed",
+];
+
+/// The sections a report can have.
+const SECTIONS: [&str; 3] = ["What to fix", "Follow-ups", "Checks"];
+
+/// The section that `line` starts, as in `### What to fix`, or `None` when it's not a heading of
+/// level three. The report format and the findings read the same headings with this function.
+fn section(line: &str) -> Option<&str> {
+    line.trim().strip_prefix("### ").map(str::trim)
+}
+
+/// What keeps the report of a review against `base` from following the report format. The title
+/// gives a known result, the line under it names the base, the only headings are the level-three
+/// ones of `SECTIONS`, Checks is one of them, and a table belongs to one of them.
+pub fn format_problems(report: &str, base: &str) -> Vec<String> {
+    let mut lines = report
         .lines()
-        .find(|line| line.starts_with('|') && line.contains("| Scope |"))
-        .unwrap_or_else(|| panic!("no Scope row in: {report}"))
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let mut problems = Vec::new();
+    let title = lines.next().unwrap_or_default();
+    let result = title.strip_prefix("Contribution review: ");
+    if !result.is_some_and(|result| RESULTS.contains(&result)) {
+        problems.push(format!("the title gives no known result: {title}"));
+    }
+    let revision = lines.next().unwrap_or_default();
+    if !revision.contains(base) {
+        problems.push(format!(
+            "the line under the title doesn't name the base: {revision}"
+        ));
+    }
+    let mut in_section = false;
+    for line in lines {
+        if line.starts_with('#') {
+            in_section = section(line).is_some_and(|heading| SECTIONS.contains(&heading));
+            if !in_section {
+                problems.push(format!("the format has no section: {line}"));
+            }
+        } else if line.starts_with('|') && !in_section {
+            problems.push(format!("a table row is outside the sections: {line}"));
+        }
+    }
+    if !report.lines().any(|line| section(line) == Some("Checks")) {
+        problems.push("the report has no Checks section".to_owned());
+    }
+    problems
 }
 
 /// The rows under What to fix whose lowercase text `matches`.
 fn rows_where(report: &str, matches: impl Fn(&str) -> bool) -> Vec<&str> {
+    let mut in_section = false;
     report
         .lines()
-        .skip_while(|line| !line.starts_with("### What to fix"))
-        .skip(1)
-        .take_while(|line| !line.starts_with("### "))
-        .filter(|line| matches(&line.to_lowercase()))
+        .filter(|line| {
+            if let Some(heading) = section(line) {
+                in_section = heading == "What to fix";
+                return false;
+            }
+            in_section && line.starts_with('|') && matches(&line.to_lowercase())
+        })
         .collect()
 }
 

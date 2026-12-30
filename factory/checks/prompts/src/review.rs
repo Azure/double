@@ -40,7 +40,12 @@ pub(crate) fn check(output: &Value, pull_request: Option<&Value>) -> Vec<Defect>
         }
     }
     let earlier = &pull_request["earlier"];
-    let has_earlier = report.lines().any(|line| line == "### Earlier findings");
+    let has_earlier = report
+        .lines()
+        .skip_while(|line| *line != revision)
+        .skip(1)
+        .find(|line| !line.trim().is_empty())
+        .is_some_and(names_earlier_head);
     match earlier["head"].as_str() {
         Some(earlier) if !report.contains(&format!("`{earlier}`")) => defects.push(defect(
             "review-earlier",
@@ -48,9 +53,16 @@ pub(crate) fn check(output: &Value, pull_request: Option<&Value>) -> Vec<Defect>
         )),
         None if has_earlier => defects.push(defect(
             "review-earlier",
-            "a first review has no `### Earlier findings` section",
+            "a first review has no sentence directly after its revision line that starts with \"Since\" and an earlier head",
         )),
         _ => {}
     }
     defects
+}
+
+/// Whether `line` starts as a re-review's sentence does: "Since" and a full commit SHA in backticks.
+fn names_earlier_head(line: &str) -> bool {
+    line.strip_prefix("Since `")
+        .and_then(|rest| rest.split_once('`'))
+        .is_some_and(|(sha, _)| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
 }
