@@ -831,8 +831,9 @@ fn canonical(text: &[u8]) -> Result<Vec<u8>, String> {
 
 /// The command that clones the worktree `root`'s `HEAD` to `checkout` for the Linux build image.
 ///
-/// Text files get LF whatever the host's Git settings, since the image is Linux; an explicit
-/// `eol` rule in `.gitattributes` still applies, and binary files are copied as they are.
+/// Text that Git normalizes checks out with LF whatever the host's Git settings, since the image
+/// is Linux. An explicit `eol` rule in `.gitattributes` still applies, a file committed with CRLF
+/// keeps it, and binary files are copied as they are.
 #[must_use]
 pub fn clone(root: &Path, checkout: &Path) -> Command {
     let mut command = Command::new("git");
