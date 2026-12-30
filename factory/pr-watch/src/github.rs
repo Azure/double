@@ -72,13 +72,28 @@ pub(crate) fn opener(number: u64) -> Result<Opener, String> {
     ])
 }
 
+#[derive(Deserialize)]
+struct Edited {
+    updated_at: String,
+}
+
 /// Every comment on the pull request `number`, oldest first.
 pub(crate) fn comments(number: u64) -> Result<Vec<Comment>, String> {
+    pages(&format!("issues/{number}/comments"))
+}
+
+/// Every review submitted on the pull request `number`, oldest first.
+pub(crate) fn reviews(number: u64) -> Result<Vec<Comment>, String> {
+    pages(&format!("pulls/{number}/reviews"))
+}
+
+/// Every comment or review that the repository's `list` holds.
+fn pages(list: &str) -> Result<Vec<Comment>, String> {
     let pages: Vec<Vec<Comment>> = gh::json(&[
         "api",
         "--paginate",
         "--slurp",
-        &format!("repos/{REPOSITORY}/issues/{number}/comments"),
+        &format!("repos/{REPOSITORY}/{list}"),
         HOST[0],
         HOST[1],
     ])?;
@@ -100,8 +115,9 @@ pub(crate) fn post(number: u64, body: &Path) -> Result<u64, String> {
     Ok(created.id)
 }
 
-/// Replaces the text of comment `id` with `body`, a JSON file with a `body` field.
-pub(crate) fn edit(id: u64, body: &Path) -> Result<(), String> {
+/// Replaces the text of comment `id` with `body`, a JSON file with a `body` field, and returns
+/// GitHub's answer unread, because the comment has changed even when the answer can't be read.
+pub(crate) fn edit(id: u64, body: &Path) -> Result<Vec<u8>, String> {
     gh::run(&[
         "api",
         "-X",
@@ -112,7 +128,13 @@ pub(crate) fn edit(id: u64, body: &Path) -> Result<(), String> {
         HOST[0],
         HOST[1],
     ])
-    .map(drop)
+}
+
+/// When GitHub changed a comment, from its `answer` to [`edit`].
+pub(crate) fn edited_at(answer: &[u8]) -> Result<String, String> {
+    serde_json::from_slice(answer)
+        .map(|edited: Edited| edited.updated_at)
+        .map_err(|error| format!("cannot read when GitHub posted the review: {error}"))
 }
 
 /// Deletes comment `id`.

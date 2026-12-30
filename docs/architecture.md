@@ -166,7 +166,7 @@ Some jobs recur across the code, the build, and the test infrastructure. This ca
 
 A row that names an issue has a second way to do its job in the code, and the issue asks a maintainer to choose one. Until the issue is decided, use the home the row names. A row with no shared home does its job in several places. A change to that job keeps the way the code it changes already uses and adds no other. The Guard column names the behavior test or code-analysis lint, such as a Clippy disallowed method, that fails when code does the job another way. Documentation that repeats a fact is not a row: the change that edits the fact updates its documentation in review.
 
-The [service guide check](../factory/checks/prompts/src/guides.rs) gives each guide section the line, level, and anchor returned by `headings` in the [shared Markdown reader](../crates/azure-double-markdown/src/anchors.rs). It uses the same heading anchors as link lint.
+The [service guide check](../factory/checks/prompts/src/guides.rs) gives each guide section the line, level, and anchor returned by `headings` in the [shared Markdown reader](../crates/azure-double-markdown/src/anchors.rs). It uses the same heading anchors as link lint. The [pull request watcher](../factory/pr-watch/src/claim.rs) finds the heading of a contribution report and its `Reviewed head` line with `top_level` in [the same crate](../crates/azure-double-markdown/src/top_level.rs), which gives the headings and paragraphs that no other block holds.
 
 | Job | Home | Guard |
 |---|---|---|

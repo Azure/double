@@ -371,7 +371,7 @@ impl Watcher {
         );
         match claimed {
             Some(id) => {
-                post.review(id, &text)?;
+                let answer = post.review(id, &text)?;
                 if prepared.contract < maintainer::FROM {
                     log(&format!(
                         "#{number}: left the `{}` label alone, the trusted branch reviews with contract {}, and a report says whether it needs a maintainer only from contract {}; read the review and set the label by hand",
@@ -381,7 +381,13 @@ impl Watcher {
                     ));
                     return Ok(());
                 }
-                post.label(maintainer::needed(&review.report))
+                post.label(maintainer::needed(&review.report), || {
+                    let posted = github::edited_at(&answer)?;
+                    let mut all = github::comments(number)?;
+                    all.extend(github::reviews(number)?);
+                    let reading = self.reading(author);
+                    Ok(claim::superseded(&all, head, id, &posted, &reading))
+                })
             }
             None => say(&text),
         }
@@ -434,20 +440,20 @@ impl Post<'_> {
         Ok(id)
     }
 
-    /// Edits the claim `id` into the review `text`. When the review can't be saved or the edit
-    /// fails, it deletes the claim, so the head doesn't look taken, and says where a saved review
-    /// is.
-    fn review(&self, id: u64, text: &str) -> Result<(), String> {
+    /// Edits the claim `id` into the review `text` and returns GitHub's answer. When the review
+    /// can't be saved or the edit fails, it deletes the claim, so the head doesn't look taken, and
+    /// says where a saved review is.
+    fn review(&self, id: u64, text: &str) -> Result<Vec<u8>, String> {
         let file = write_body(&self.dir.join("review.json"), text).inspect_err(|_| {
             self.withdraw(id);
         })?;
         match github::edit(id, &file) {
-            Ok(()) => {
+            Ok(answer) => {
                 log(&format!(
                     "#{}: posted the review of {}",
                     self.number, self.head
                 ));
-                Ok(())
+                Ok(answer)
             }
             Err(error) => {
                 self.withdraw(id);
@@ -460,12 +466,24 @@ impl Post<'_> {
     }
 
     /// Adds the label to the pull request when its posted review needs a maintainer, as `needed`
-    /// says, and removes it otherwise. A label that is already right isn't written, and when the
-    /// pull request moved to another head, the label is left for that head's review.
-    fn label(&self, needed: bool) -> Result<(), String> {
+    /// says, and removes it otherwise. A label that is already right isn't written. When a newer
+    /// review of the head `superseded` this one, or the pull request moved to another head, the
+    /// label is left for that review.
+    fn label(
+        &self,
+        needed: bool,
+        superseded: impl Fn() -> Result<bool, String>,
+    ) -> Result<(), String> {
         let (number, name) = (self.number, github::LABEL);
         let set = || {
             if github::labeled(number)? == needed {
+                return Ok(());
+            }
+            if superseded()? {
+                log(&format!(
+                    "#{number}: left the `{name}` label alone, someone posted a newer review of {}",
+                    self.head
+                ));
                 return Ok(());
             }
             // GitHub can't change a label only for a given head, so check the head last.
