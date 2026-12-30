@@ -40,6 +40,11 @@ const fn allow(path: &'static str, count: usize, reason: &'static str) -> Allowe
 /// Each file that turns validation off, and why it has to.
 pub(super) const ALLOWED: &[Allowed] = &[
     allow(
+        ".github/workflows/ci-github-action.yml",
+        1,
+        "Signs the Azure CLI in at the local authority in the job that tests the GitHub Action.",
+    ),
+    allow(
         "README.md",
         1,
         "The quick start signs the Azure CLI in, which reaches the local authority only with instance discovery off.",
@@ -78,6 +83,11 @@ pub(super) const ALLOWED: &[Allowed] = &[
         "docs/getting-started.md",
         2,
         "Gives the Bash and PowerShell steps that sign the Azure CLI in at the local authority.",
+    ),
+    allow(
+        "docs/github-actions.md",
+        3,
+        "Shows the variable that later Azure CLI steps of a job need to sign in at the local authority.",
     ),
     allow(
         "docs/images/getting-started.tape",
