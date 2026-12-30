@@ -109,7 +109,24 @@
       "additionalProperties": false,
       "properties": {
         "select-scope": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/evidence_question" } },
-        "discover-behavior": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/evidence_question" } }
+        "discover-behavior": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/evidence_question" } },
+        "write-and-validate-scenarios": {
+          "description": "From contract 43, a defect in a locked scenario's comparison: an assertion that fails the fake for a reason the scenario's expected result doesn't give, such as comparing Azure's message text more strictly than the expected result needs. Each entry names the scenarios, the assertion, the actual and expected values, and the sources that show the comparison is at fault. The run routes back to the scenarios step, which corrects the named case's comparison rules, or its expected result only with a cited source, and validates again, and this step runs again.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["question", "scenarios", "assertion", "actual", "expected", "sources"],
+            "properties": {
+              "question": { "description": "The defect in one sentence.", "$ref": "common.schema.json#/$defs/text" },
+              "scenarios": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/id" } },
+              "assertion": { "description": "The driver's assertion that fails, by file and name.", "$ref": "common.schema.json#/$defs/text" },
+              "actual": { "description": "What the fake returned.", "$ref": "common.schema.json#/$defs/text" },
+              "expected": { "description": "What the driver required.", "$ref": "common.schema.json#/$defs/text" },
+              "sources": { "$ref": "common.schema.json#/$defs/cited" }
+            }
+          }
+        }
       }
     },
     "documentation": { "$ref": "common.schema.json#/$defs/texts" },

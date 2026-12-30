@@ -84,6 +84,12 @@ The scenarios' expected results are fixed. Copy each one into your output unchan
 
 If you believe an expected result is wrong, stop building that behavior. Set `scenario_review` to `true`, and list the scenario IDs, your reason, and the sources that contradict the expectation. The run holds for scenario review.
 
+{contract:43}## A comparison that checks too strictly goes back to the scenarios step
+{contract:43}
+{contract:43}A locked scenario's `comparison_rules` say how its test compares the result with its expected result. When a scenario fails against your fake only because those rules, or the test that applies them, demand more than the expected result needs, such as comparing Azure's message text whole when it holds tracking IDs, timestamps, or a troubleshooting link, the defect is in the scenario, and you can't change it. Don't weaken the comparison yourself, and don't set `scenario_review`: the expected result is right, and the comparison is wrong.
+{contract:43}
+{contract:43}Put one entry for each defect under `write-and-validate-scenarios` in `needs_evidence`, with the `question` as one sentence naming the defect, the `scenarios` it fails, the `assertion` by file and name, the `actual` value your fake returns, the `expected` value the comparison requires, and the `sources` that show the comparison is at fault, such as the expected result or the documentation of the field that varies. Build everything else, and leave each scenario that waits `not-implemented` with the defect as its `reason`. The run routes back to the scenarios step, which corrects the named case's `comparison_rules`, or its `expected_result` only with a cited source, and validates again, and this step runs again with its answer in `{input:write-and-validate-scenarios}`. A defect it answered or recorded a gap for fails the attempt as `reply-asks-question` when you ask it again, so word a new defect differently. The route back counts toward the same limit as the others.
+{contract:43}
 ## Credentials
 
 Follow the rules in `factory/prompts/service-build/credentials.md`.
@@ -107,5 +113,7 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 ## Output
 
 Return one JSON object that matches `factory/workflows/schemas/build.schema.json`: `commit`, `base`, `branch`, `scenario_review`, `review` when you request one, `scenarios` with the named released-client tests for each implemented one, a `validator` for each one in which the fake issues a token, and a `reason` and `sources` for each one that's `not-implemented`, `unresolved` for each stated requirement whose scenarios stay open, `needs_evidence` when a question goes back to scope or discovery, `tests`, `documentation`, and `package`.
+
+{contract:43}Also return, under `write-and-validate-scenarios` in `needs_evidence`, each comparison defect, as the section above says.
 
 {contract:17}Also return a `runner` for each scenario whose tests need privileges, and `listeners` for each protocol other than HTTP an implemented scenario speaks, except one the server doesn't speak and one none of whose served transports lists a default network port.

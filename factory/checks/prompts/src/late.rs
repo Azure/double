@@ -152,12 +152,17 @@ pub(crate) fn build(
     defects
 }
 
-/// The questions the build sends back to scope and discovery.
+/// The questions the build sends back to scope, discovery, and, for a comparison defect, the
+/// scenarios step.
 fn asked(build: &Value) -> Vec<&Value> {
-    ["select-scope", "discover-behavior"]
-        .iter()
-        .flat_map(|step| items(&build["needs_evidence"], step))
-        .collect()
+    [
+        "select-scope",
+        "discover-behavior",
+        "write-and-validate-scenarios",
+    ]
+    .iter()
+    .flat_map(|step| items(&build["needs_evidence"], step))
+    .collect()
 }
 
 /// Whether a question in `asked` names a scenario that exists and that the build leaves not

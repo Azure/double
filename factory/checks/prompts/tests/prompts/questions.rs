@@ -169,6 +169,82 @@ pub(crate) fn scope_answers_a_scenarios_question() {
         .passes("select-scope");
 }
 
+/// From contract 43, the scenarios step answers a driver defect the build routed back: a reply
+/// that leaves it out fails, an answer with sources passes, a named case may change its
+/// `comparison_rules`, and its `expected_result` only when an answer cites a source. Any other
+/// change to a case, and any change to a case no defect names, fails as `driver-case-changed`.
+/// A build result that names a driver defect under an earlier contract fails as
+/// `driver-defect-unrouted`.
+pub(crate) fn scenarios_step_answers_a_driver_defect() {
+    let tree = Tree::new("question-driver");
+    let question = "The driver compares the message text whole, tracking ID included.";
+    let prior = fixture("write-and-validate-scenarios");
+    let id = prior["scenarios"][0]["case"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut build = fixture("build-the-fake");
+    build["needs_evidence"] = json!({ "write-and-validate-scenarios": [{
+        "question": question,
+        "scenarios": [id],
+        "assertion": "tests/drivers/groups.rs::create",
+        "actual": "message ends with a tracking ID",
+        "expected": "message equals the recorded text",
+        "sources": ["docs/design/principles.md"]
+    }] });
+    let inputs = [
+        ("build-the-fake", &build),
+        ("write-and-validate-scenarios", &prior),
+    ];
+    let step = "write-and-validate-scenarios";
+    let mut reply = prior.clone();
+    tree.check_under(Some("43"), step, &reply, &inputs)
+        .names(&format!("{step}: question-unanswered: {question}"));
+    reply["evidence_answers"] = json!([{
+        "question": question,
+        "answer": "The driver now compares the error code and the message prefix.",
+        "sources": ["docs/design/principles.md"]
+    }]);
+    tree.check_under(Some("43"), step, &reply, &inputs)
+        .passes(step);
+    let other = reply["scenarios"][1]["case"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    reply["scenarios"][1]["case"]["expected_result"] = json!("Status 404 with a different body.");
+    tree.check_under(Some("43"), step, &reply, &inputs)
+        .names(&format!(
+            "{step}: driver-case-changed: {other}: expected_result"
+        ));
+    reply["scenarios"][1]["case"] = prior["scenarios"][1]["case"].clone();
+    reply["scenarios"][1]["case"]["comparison_rules"] = json!("Compare the whole message.");
+    tree.check_under(Some("43"), step, &reply, &inputs)
+        .names(&format!(
+            "{step}: driver-case-changed: {other}: comparison_rules"
+        ));
+    reply["scenarios"][1]["case"] = prior["scenarios"][1]["case"].clone();
+    reply["scenarios"][0]["case"]["action"] = json!("Send a different request.");
+    tree.check_under(Some("43"), step, &reply, &inputs)
+        .names(&format!("{step}: driver-case-changed: {id}: action"));
+    reply["scenarios"][0]["case"] = prior["scenarios"][0]["case"].clone();
+    reply["scenarios"][0]["case"]["comparison_rules"] =
+        json!("Compare the error code and the message up to its first tracking ID.");
+    tree.check_under(Some("43"), step, &reply, &inputs)
+        .passes(step);
+    reply["scenarios"][0]["case"]["expected_result"] = json!("Status 404 with a different body.");
+    tree.check_under(Some("43"), step, &reply, &inputs)
+        .passes(step);
+    reply["evidence_answers"] = json!([{
+        "question": question,
+        "gap": "No source shows the driver is at fault.",
+        "sources": ["docs/design/principles.md"]
+    }]);
+    tree.check_under(Some("43"), step, &reply, &inputs)
+        .names(&format!("{step}: expected-result-uncited: {id}"));
+    tree.check_under(Some("42"), "build-the-fake", &build, &[])
+        .names("build-the-fake: driver-defect-unrouted: ");
+}
+
 /// From contract 9, a structured question in `needs_evidence` that repeats one the step it asks
 /// already answered, or recorded a gap for, fails as `reply-asks-question` and names the question
 /// and what that step found, for the scenarios step and the build alike. Under contract 8 the same
