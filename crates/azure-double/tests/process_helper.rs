@@ -29,6 +29,13 @@ const STARTED: Duration = Duration::from_secs(3);
 const BOUND: Duration = Duration::from_secs(10);
 /// How long, in seconds, the processes below hold on.
 const HOLD: &str = "30";
+/// How long, in seconds, a process that ignores the request to stop holds on: far longer than
+/// any wait in the helper, so it ends with the kill signal only if the helper kills it.
+const OUTLAST: &str = "3600";
+/// How long the kill check waits before it calls the helper hung. The exit signal, not this limit,
+/// shows that the helper killed the process, so the limit stays far above the helper's own waits,
+/// which a busy machine stretches.
+const HUNG: Duration = Duration::from_secs(600);
 
 /// Starts `script` under `sh`, runs `check` against it on a thread of its own, and returns the
 /// panic message `check` ended with and the process IDs the script printed on its first line.
@@ -154,7 +161,7 @@ fn a_process_with_coverage_counters_that_ignores_the_request_is_killed() {
             Command::new("sh")
                 .args([
                     "-c",
-                    &format!("trap '' TERM; echo started; exec sleep {HOLD}"),
+                    &format!("trap '' TERM; echo started; exec sleep {OUTLAST}"),
                 ])
                 .env("LLVM_PROFILE_FILE", "/dev/null"),
         );
@@ -163,7 +170,7 @@ fn a_process_with_coverage_counters_that_ignores_the_request_is_killed() {
         let _ = sender.send(child.try_wait().expect("the exit status is readable"));
     });
     let status = receiver
-        .recv_timeout(child::HANG_LIMIT + BOUND)
+        .recv_timeout(HUNG)
         .expect("the helper kills the process");
     let killed = 9;
     assert_eq!(status.and_then(|status| status.signal()), Some(killed));
