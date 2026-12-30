@@ -9,7 +9,7 @@ Run `cargo xtask <task>` from the repository root. Without a task name, `cargo x
 ## cargo xtask acceptance-suite
 
 ```console
-cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription>]
+cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription> --test-tenant <tenant-id>]
 ```
 
 Builds one acceptance suite's images from this checkout and runs the [acceptance check](../factory/checks/acceptance/README.md) on them, with its control run. `<suite>` is a directory under [tests/acceptance](../tests/acceptance) that holds a `suite.toml`: `arm`, `graph`, `graph/python`, `key-vault`, `managed-identity`, `storage`, `storage/blob`, or `storage/javascript`. It needs x86_64 Linux and rootless Podman, because the suites pin x86_64 base images. It downloads base images and packages while it builds.
@@ -20,7 +20,7 @@ A suite that adds link-local addresses runs its tools image with `NET_ADMIN`, so
 
 ### Run a suite against Azure
 
-`--azure` runs the suite's client tests against temporary Azure resources instead of Azure Double, to check that Azure gives the answers the suite expects. `<subscription>` is the ID or name of the subscription. [Run acceptance suites against Azure](run-suites-against-azure.md) gives the suites that support it, the steps, the outcomes, the report, and what a run creates and deletes.
+`--azure` runs the suite's client tests against temporary Azure resources instead of Azure Double, to check that Azure gives the answers the suite expects. `<subscription>` is the ID or name of the subscription. `<tenant-id>` is the ID of a Microsoft Entra tenant for tests. Every suite requires it, and the task creates nothing unless the subscription is in that tenant. [Run acceptance suites against Azure](run-suites-against-azure.md) gives the suites that support it, the steps, the outcomes, the report, and what a run creates and deletes.
 
 ## cargo xtask ai-scan
 
@@ -34,7 +34,7 @@ $ cargo xtask ai-scan
      Running `target/debug/xtask ai-scan`
 ...
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.24s
-Portal accessibility check with axe-core 4.11.3
+Portal accessibility check with axe-core 4.14.1
 light /: 0 failures; needs review: color-contrast
 ...
 high contrast /index.html: 0 failures; needs review: color-contrast
@@ -232,6 +232,9 @@ Advisory database commit: 9af89d8dc6de67777f9d58b78106c8add835ea2b
 advisories ok, bans ok, licenses ok, sources ok
 ok deny
 ==> portal-assets: cargo xtask portal-assets --check
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running `target/debug/xtask portal-assets --check`
+The extension build output is current: 5 files match a clean build.
 ok portal-assets
 ...
 $ echo "exit $?"
@@ -357,7 +360,7 @@ When every pin matches, the task prints one `ok:` line for each Containerfile wi
 
 ## cargo xtask factory-windows
 
-This task builds the four factory programs for Windows on Linux, so a Windows machine runs the factory without a Windows linker of its own. It builds `runner` and `copilot-dispatch` from `factory-runner`, `prompts` from `factory-prompts-check`, and `acceptance` from `factory-acceptance-check` with `cargo build --release --locked --target x86_64-pc-windows-gnu`. It copies `runner.exe`, `copilot-dispatch.exe`, `prompts.exe`, and `acceptance.exe` to `target/factory-windows` in the workspace, or to the folder after `--out-dir`, replacing an earlier copy, and writes `THIRD-PARTY-NOTICES.txt` there. It then prints the path of each file it wrote. The folder is in the workspace rather than in Cargo's target directory, so a container that mounts the checkout and sets `CARGO_TARGET_DIR` elsewhere still writes the files where the Windows machine sees them.
+This task builds the four factory programs for Windows on Linux, so a Windows machine runs the factory without a Windows linker of its own. It builds `runner` and `agent-dispatch` from `factory-runner`, `prompts` from `factory-prompts-check`, and `acceptance` from `factory-acceptance-check` with `cargo build --release --locked --target x86_64-pc-windows-gnu`. It copies `runner.exe`, `agent-dispatch.exe`, `prompts.exe`, and `acceptance.exe` to `target/factory-windows` in the workspace, or to the folder after `--out-dir`, replacing an earlier copy, and writes `THIRD-PARTY-NOTICES.txt` there. It then prints the path of each file it wrote. The folder is in the workspace rather than in Cargo's target directory, so a container that mounts the checkout and sets `CARGO_TARGET_DIR` elsewhere still writes the files where the Windows machine sees them.
 
 The task runs in the [dev container image](dev-container.md#build-the-factory-programs-for-windows), which has the target's standard library, the MinGW-w64 libraries the programs link statically, and the linker settings. Elsewhere the build fails, and the task names the image. Each executable links the MinGW-w64 runtime, winpthreads, and the GCC runtime libraries statically and loads only DLLs that Windows provides, so the folder needs no other file. `THIRD-PARTY-NOTICES.txt` holds the license texts of that runtime code and of every third-party crate the programs link on that target, generated as [cargo xtask notices](#cargo-xtask-notices) generates them, as [Windows factory programs](dependency-policy.md#windows-factory-programs) describes. After each build, the task reads the executable's import and delay-load import tables, prints each DLL it imports, and fails when one is outside its list of DLLs that Windows provides, `WINDOWS_DLLS` in [xtask/src/factory_windows.rs](../xtask/src/factory_windows.rs), and isn't a core API set (`api-ms-win-core-*`). The task's unit tests check its arguments, the files it writes, and that check, which they run on small executables they build in memory, one of which imports `libwinpthread-1.dll` and is refused. The CI `runtime (acceptance build image)` job runs the task in the image it builds from [.devcontainer/Containerfile](../.devcontainer/Containerfile).
 
@@ -750,7 +753,7 @@ The Azure DevOps provider's unit tests also read [operations.yaml](services/azur
 
 This task builds the static [portal](portal.md) into `portal/dist`. It runs the portal's `build.mjs` with Node.js, so install the portal's packages first, as the [portal README](../portal/README.md#build-and-open-the-portal) describes. [`cargo xtask ci`](#cargo-xtask-ci) and `cargo test -p xtask` both need Node.js on `PATH` and `portal/node_modules` installed (run `bash xtask/ci/prepare.sh portal` first); when either is missing, the task and its tests fail with a message naming the missing prerequisite instead of skipping. When the build fails for another reason, the task prints `portal asset build failed:` and the build's exit status, and exits with status 1.
 
-Most of the [portal asset tests](../xtask/tests/portal_assets.rs) need Node.js and `portal/node_modules` installed. They run the real build against a throwaway copy of `portal/dist` (set with the `XTASK_PORTAL_DIST` environment variable the task reads), so a killed test run can't corrupt the real `portal/dist`. The two missing-prerequisite tests point the task at a stand-in `portal` directory (`XTASK_PORTAL_DIR`) instead, so neither needs the real checkout.
+Most of the [portal asset tests](../xtask/tests/portal_assets.rs) need Node.js and `portal/node_modules` installed. They run the real build against a throwaway copy of `portal/dist` (set with the `XTASK_PORTAL_DIST` environment variable the task reads), so a killed test run can't corrupt the real `portal/dist`. The stale module test does the same with a copy of `portal/extensions/modules`, set with `XTASK_PORTAL_MODULES`. The two missing-prerequisite tests point the task at a stand-in `portal` directory (`XTASK_PORTAL_DIR`) instead, so neither needs the real checkout.
 
 When `node` isn't on the `PATH`, the task can't start the build:
 
@@ -767,6 +770,8 @@ exit 1
 ```
 
 `--check` rebuilds `portal/dist` the same way, then compares the result byte-for-byte with what was there before the build. `portal/dist` is marked `-text` in [.gitattributes](../.gitattributes) and embedded verbatim at compile time, so even a line-ending-only difference (such as one a tool reintroduces on a Windows checkout) counts as stale. It restores what was there before the build either way, writing back only the files that actually changed so an unchanged file keeps its original mtime, and it never leaves `portal/dist` changed. It fails and names every file the build adds, removes, or writes differently, telling you to run `cargo xtask portal-assets` and commit the result. [`cargo xtask ci`](#cargo-xtask-ci) runs `cargo xtask portal-assets --check` as its `portal-assets` step, so a stale `portal/dist` fails continuous integration.
+
+When `portal/dist` is current, `--check` also runs `node extensions/build.mjs --check` in `portal`. That check builds the [portal extension host](design/portal-extension-host.md#check-the-host) and its modules in memory and names each file under `portal/extensions/dist` and `portal/extensions/modules` that differs. The modules hold the service catalog, which is built from each service's page and acceptance suite, so a change to either can make it stale. To update it, run `npm run build` in `portal` and commit the result.
 
 ```console
 $ cargo xtask portal-assets --check

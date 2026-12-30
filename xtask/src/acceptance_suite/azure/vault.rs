@@ -29,11 +29,28 @@ pub(super) fn create(
     objects: &mut entra::Made,
     made: &mut Made,
 ) -> Result<Vec<Setting>, Box<dyn Error>> {
-    let Names { group, account, .. } = names;
     let tenant = entra::tenant(az, objects)?;
     objects.plan(Kind::ServicePrincipal, 1);
     objects.plan(Kind::Application, 1);
-    let application = create_application(az, names, objects, group)?;
+    let application = create_application(az, names, objects, &names.group)?;
+    let endpoint = create_vault(az, names, &application.principal, made)?;
+    Ok(vec![
+        ("KEY_VAULT_ENDPOINT", endpoint),
+        ("KEY_VAULT_AZURE_TENANT", tenant),
+        ("KEY_VAULT_AZURE_CLIENT", application.client),
+        ("KEY_VAULT_AZURE_SECRET", application.secret),
+    ])
+}
+
+/// Creates the vault, gives the service principal with the ID `principal` the role on it, and
+/// returns its address. `made` holds whether the run must delete it, also when this fails.
+pub(super) fn create_vault(
+    az: &mut impl FnMut(&[&str]) -> Result<String, String>,
+    names: &Names,
+    principal: &str,
+    made: &mut Made,
+) -> Result<String, Box<dyn Error>> {
+    let Names { group, account, .. } = names;
     *made = Made::Asked;
     let vault = az(&[
         "keyvault",
@@ -68,7 +85,7 @@ pub(super) fn create(
             "--role",
             ROLE,
             "--assignee-object-id",
-            &application.principal,
+            principal,
             "--assignee-principal-type",
             "ServicePrincipal",
             "--scope",
@@ -77,12 +94,7 @@ pub(super) fn create(
             "none",
         ],
     )?;
-    Ok(vec![
-        ("KEY_VAULT_ENDPOINT", endpoint.to_owned()),
-        ("KEY_VAULT_AZURE_TENANT", tenant),
-        ("KEY_VAULT_AZURE_CLIENT", application.client),
-        ("KEY_VAULT_AZURE_SECRET", application.secret),
-    ])
+    Ok(endpoint.to_owned())
 }
 
 /// Deletes for good the vault that [`create`] made. Call it after the resource group is deleted,

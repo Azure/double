@@ -15,18 +15,7 @@ use serde_json::{Value, json};
 mod executable;
 mod support;
 
-use support::DEFAULTS;
-
-/// Files a test writes, removed when the test ends, whether it passes or fails.
-struct Scratch(Vec<PathBuf>);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        for path in &self.0 {
-            let _ = fs::remove_file(path);
-        }
-    }
-}
+use support::{DEFAULTS, Scratch};
 
 const IMAGE: &str = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545";
 
@@ -50,13 +39,9 @@ const ROLES: [&str; 8] = [
     "runner",
 ];
 
-/// A path in the temporary directory that names this process and test.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
-fn scratch(test: &str, file: &str) -> PathBuf {
-    env::temp_dir().join(format!("control-run-{}-{test}-{file}", std::process::id()))
+/// A folder for the files of the test called `test`, removed when dropped.
+fn scratch(test: &str) -> Scratch {
+    Scratch::new("control-run", test)
 }
 
 /// The sample suite's text, with its pack path made absolute.
@@ -74,7 +59,7 @@ fn sample_suite() -> String {
 /// why that test failed when the product doesn't answer. The sample's other scenarios keep their
 /// outcomes: `app-answers` asks the sample app, and `name-resolves-locally` reports an error, not
 /// a failure, when its request gets no answer.
-fn named_suite(label: &str) -> PathBuf {
+fn named_suite(scratch: &Scratch) -> PathBuf {
     let mut text = sample_suite();
     let from = r#"{"id": "product-answers", "outcome": outcome("http://127.0.0.1:8080/")}"#;
     assert!(
@@ -95,14 +80,14 @@ def checked(url):
         return {"outcome": "failed", "detail": f"{type(error).__name__}: {error}"}
 "#;
     text = text.replacen(from, to, 1);
-    let path = scratch(label, "named.toml");
+    let path = scratch.path("named.toml");
     fs::write(&path, text).expect("write the suite");
     path
 }
 
 /// A copy of the sample suite whose runner writes its results only when the product answers, so
 /// under control it exits without results.
-fn silent_suite(label: &str) -> PathBuf {
+fn silent_suite(scratch: &Scratch) -> PathBuf {
     let mut text = sample_suite();
     let from = "with open(\"/tmp/results.json\", \"w\") as results:\n";
     assert!(text.contains(from), "the sample runner writes its results");
@@ -110,7 +95,7 @@ fn silent_suite(label: &str) -> PathBuf {
         "if outcome(\"http://127.0.0.1:8080/\") != \"passed\":\n    raise SystemExit(3)\n{from}"
     );
     text = text.replacen(from, &to, 1);
-    let path = scratch(label, "silent.toml");
+    let path = scratch.path("silent.toml");
     fs::write(&path, text).expect("write the suite");
     path
 }
@@ -119,8 +104,8 @@ fn silent_suite(label: &str) -> PathBuf {
 /// control run in which it fails, as it should, adds no reason of its own. The sample's other
 /// scenarios are excluded, since `app-answers` never reaches the product and
 /// `name-resolves-locally` reports an error, not a failure, without one.
-fn product_only_suite(label: &str) -> PathBuf {
-    let path = named_suite(label);
+fn product_only_suite(scratch: &Scratch) -> PathBuf {
+    let path = named_suite(scratch);
     let mut text = fs::read_to_string(&path).expect("read the suite");
     let from = r#"required = ["product-answers", "app-answers", "name-resolves-locally"]"#;
     assert!(text.contains(from), "the sample requires three scenarios");
@@ -341,10 +326,10 @@ fn field<'a>(list: &'a Value, id: &str, name: &str) -> &'a Value {
 #[test]
 fn control_product_needs_a_recorded_failure_for_each_required_scenario() {
     let test = "control";
-    let suite = named_suite(test);
-    let report = scratch(test, "report.json");
-    let _scratch = Scratch(vec![suite.clone(), report.clone()]);
-    let (code, report) = check(&suite, &report, &support::defaults(), true);
+    let scratch = scratch(test);
+    let suite = named_suite(&scratch);
+    let report = scratch.path("report.json");
+    let (code, report) = check(&suite, &report, &support::defaults(&scratch), true);
     assert_eq!(code, Some(1), "{report:#}");
 
     let tested = report["scenarios"]
@@ -410,10 +395,10 @@ fn control_product_needs_a_recorded_failure_for_each_required_scenario() {
 #[test]
 fn control_in_which_no_runner_gave_results_is_rejected() {
     let test = "silent";
-    let suite = silent_suite(test);
-    let report = scratch(test, "report.json");
-    let _scratch = Scratch(vec![suite.clone(), report.clone()]);
-    let (code, report) = check(&suite, &report, &support::defaults(), true);
+    let scratch = scratch(test);
+    let suite = silent_suite(&scratch);
+    let report = scratch.path("report.json");
+    let (code, report) = check(&suite, &report, &support::defaults(&scratch), true);
     assert_eq!(code, Some(1), "{report:#}");
 
     // The product run gave results, so only the control's lack of them is a reason.
@@ -444,12 +429,12 @@ fn a_held_capability_alone_rejects_the_run() {
     // goes beyond the engine's defaults, so the record adds nothing and the capability shows
     // only in the effective set.
     let test = "held";
-    let suite = named_suite(test);
-    let report = scratch(test, "report.json");
+    let scratch = scratch(test);
+    let suite = named_suite(&scratch);
+    let report = scratch.path("report.json");
     let mut capabilities = DEFAULTS.to_vec();
     capabilities.push("NET_ADMIN");
-    let settings = support::settings(test, &capabilities);
-    let _scratch = Scratch(vec![suite.clone(), report.clone(), settings.clone()]);
+    let settings = support::settings(&scratch, &capabilities);
     let (code, report) = check(&suite, &report, &settings, false);
     assert_eq!(code, Some(1), "{report:#}");
     assert_eq!(report["accepted"], json!(false), "{report:#}");
@@ -472,11 +457,11 @@ fn a_control_inventory_finding_alone_rejects_the_check() {
     // stand-in `podman` makes the control product's record list an added capability, so that
     // finding, which only the control session has, is the only reason.
     let test = "control-finding";
-    let suite = product_only_suite(test);
-    let report = scratch(test, "report.json");
-    let _scratch = Scratch(vec![suite.clone(), report.clone()]);
+    let scratch = scratch(test);
+    let suite = product_only_suite(&scratch);
+    let report = scratch.path("report.json");
     let stand_ins = StandIns::new(test, Fault::Capability);
-    let settings = support::defaults();
+    let settings = support::defaults(&scratch);
     let (code, report) = run_check(&suite, &report, &settings, &["--control"], Some(&stand_ins));
     assert_eq!(code, Some(1), "{report:#}");
     assert_eq!(report["passed"], json!(1), "{report:#}");
@@ -509,11 +494,11 @@ fn a_failed_control_cleanup_alone_rejects_the_check() {
     // The stand-in `cargo` runs the real cleanup of the control run and then exits 1, so the
     // failed cleanup is the only reason, and nothing of the control run is left behind.
     let test = "control-cleanup";
-    let suite = product_only_suite(test);
-    let report = scratch(test, "report.json");
-    let _scratch = Scratch(vec![suite.clone(), report.clone()]);
+    let scratch = scratch(test);
+    let suite = product_only_suite(&scratch);
+    let report = scratch.path("report.json");
     let stand_ins = StandIns::new(test, Fault::Cleanup);
-    let settings = support::defaults();
+    let settings = support::defaults(&scratch);
     let (code, report) = run_check(&suite, &report, &settings, &["--control"], Some(&stand_ins));
     assert_eq!(code, Some(1), "{report:#}");
     let id = report["control"]["run"].as_str().expect("the control ran");
@@ -553,17 +538,17 @@ fn a_held_capability_alone_rejects_a_replay() {
     // An engine whose defaults give every container CAP_NET_ADMIN. The demonstration runs, and
     // the inventory's findings are the only reasons.
     let test = "replay-held";
-    let plan = scratch(test, "plan.json");
+    let scratch = scratch(test);
+    let plan = scratch.path("plan.json");
     fs::write(
         &plan,
         json!({"setup": [], "demonstrations": ["echo replayed"]}).to_string(),
     )
     .expect("write the plan");
-    let report = scratch(test, "report.json");
+    let report = scratch.path("report.json");
     let mut capabilities = DEFAULTS.to_vec();
     capabilities.push("NET_ADMIN");
-    let settings = support::settings(test, &capabilities);
-    let _scratch = Scratch(vec![plan.clone(), report.clone(), settings.clone()]);
+    let settings = support::settings(&scratch, &capabilities);
     let replay = ["--replay", plan.to_str().expect("a UTF-8 path")];
     let (code, report) = run_check(&fixture("pass.toml"), &report, &settings, &replay, None);
     assert_eq!(code, Some(1), "{report:#}");

@@ -2,13 +2,14 @@
 
 use std::net::IpAddr;
 
+use azure_double_provider::registry::Protocol;
 use azure_double_provider::{APP_SERVICE_TOKEN_PATH, Host, Origins};
 use serde_json::{Map, Value, json};
 
 use super::super::addressing::{ADDRESSING_OPTION, NAME_SUFFIX_OPTION};
 use super::super::cloud::Registration;
 use super::seed::{self, Seeding};
-use super::{SERVICES, Service, managed_identity};
+use super::{Service, managed_identity};
 
 const HELP_HEAD: &str = "\
 Usage: azure-double start [--addressing localhost|named [--name-suffix <suffix>]]
@@ -83,7 +84,7 @@ The managed identity listener runs only with --managed-identity-origin, at http:
 http://<address>:<port>, whose port defaults to 80. <address> is a loopback address, or
 169.254.169.254, where released clients reach the Azure Instance Metadata Service (IMDS). It
 serves IMDS's /metadata/identity/oauth2/token and App Service's /MSI/token, and answers an App
-Service request whose X-IDENTITY-HEADER isn't the secret with 401. Azure Double never adds an
+Service request whose X-IDENTITY-HEADER isn't the secret with 403. Azure Double never adds an
 address to a network interface. To serve 169.254.169.254, give it to a container, as in
 'podman network create --internal --subnet 169.254.169.0/24 imds' and
 'podman run --network imds --ip 169.254.169.254 ...', or add it to a host's loopback interface
@@ -106,6 +107,12 @@ and publish the port only on the host's loopback address, as in
 names another address than 127.0.0.1, localhost, or [::1]. That stops DNS rebinding, where a web
 page points its own host name at this machine, but any program that reaches the port can still
 name 127.0.0.1 and use the API, so start warns about an address beyond loopback.
+";
+
+/// The end of the help when a provider declares a stream listener.
+const HELP_STREAMS: &str = "
+A listener that speaks a protocol other than HTTP runs without TLS on its port option, or with TLS
+at its origin option, whose origin always has a port. It shares its port with no other listener.
 ";
 
 /// The help rows of the options that name a file, two rows each.
@@ -131,33 +138,45 @@ const FILE_OPTIONS: [(&str, &str); 6] = [
 fn listener_options(service: &Service) -> impl Iterator<Item = (String, String)> {
     let port = (
         format!("{} <port>", service.option),
-        if service.opt_in {
+        if let Protocol::Stream { .. } = service.protocol {
             format!(
-                "Run the {} listener on this plain-HTTP port. Off by default.",
+                "Run the {} listener on this port without TLS. Off by default.",
                 service.listener
+            )
+        } else if let Some(default) = service.port {
+            format!(
+                "The {} listener's plain-HTTP port. Default: {}.",
+                service.listener, default
             )
         } else {
             format!(
-                "The {} listener's plain-HTTP port. Default: {}.",
-                service.listener, service.port
+                "Run the {} listener on this plain-HTTP port. Off by default.",
+                service.listener
             )
         },
     );
     let origin = service.origin.map(|origin| {
         (
             format!("{origin} <origin>"),
-            format!(
-                "Serve the {} listener over HTTPS at <origin>.",
-                service.listener
-            ),
+            match service.protocol {
+                Protocol::Http => format!(
+                    "Serve the {} listener over HTTPS at <origin>.",
+                    service.listener
+                ),
+                Protocol::Stream { .. } => format!(
+                    "Serve the {} listener over TLS at {}://<host>:<port>.",
+                    service.listener,
+                    service.protocol.scheme(true)
+                ),
+            },
         )
     });
     [Some(port), origin].into_iter().flatten()
 }
 
 /// The help, with lines for each listener's port and origin options.
-pub(super) fn help() -> String {
-    let options: Vec<(String, String)> = SERVICES
+pub(super) fn help(inventory: &[Service]) -> String {
+    let options: Vec<(String, String)> = inventory
         .iter()
         .flat_map(listener_options)
         .chain(
@@ -239,6 +258,12 @@ pub(super) fn help() -> String {
         text.extend(["  ", option, &padding, "  ", summary, "\n"]);
     }
     text.extend(["\n", HELP_TAIL]);
+    if inventory
+        .iter()
+        .any(|service| service.protocol != Protocol::Http)
+    {
+        text.push_str(HELP_STREAMS);
+    }
     text
 }
 
@@ -249,8 +274,8 @@ fn endpoint(origins: &Origins, host: Host) -> &str {
 
 /// Where clients reach one service, for its entry in the `hosts` list of `--output json`.
 pub(super) struct Reach {
-    /// `http` or `https`.
-    pub(super) scheme: &'static str,
+    /// `http`, `https`, or the scheme of a stream listener.
+    pub(super) scheme: String,
     /// The concrete host name clients connect to. For
     /// plain HTTP it's localhost by default for services, or the listener's first address, in URL form, such as `127.0.0.1` or `[::1]`.
     pub(super) host: String,
@@ -284,19 +309,15 @@ fn app_service_settings(origin: &str, secret: &str) -> [(&'static str, String); 
 /// Each running host's origin by the host's name, such as `resourceManager`, as `start --output
 /// json` and the portal's `/api/status` report them in `endpoints`.
 pub(crate) fn endpoints(origins: &Origins) -> Map<String, Value> {
-    Host::ALL
+    origins
         .iter()
-        .filter_map(|&host| {
-            origins
-                .get(host)
-                .map(|origin| (host.name().to_owned(), Value::from(origin)))
-        })
+        .map(|(host, origin)| (host.name().to_owned(), Value::from(origin)))
         .collect()
 }
 
 /// Readiness as one JSON object, such as
 /// `{"endpoints":{"authority":"http://localhost:7402/",...},"hosts":[...],"ready":true}`.
-/// `reach` has one entry for each service, in [`SERVICES`] order. `hosts` lists them, each as
+/// `reach` has one entry for each service in inventory order. `hosts` lists them, each as
 /// `{"service":"authority","scheme":"http","host":"localhost","port":7402,"bind":["127.0.0.1"]}`,
 /// so a client can find the port of a service whose origin leaves out its scheme's default port,
 /// and the addresses its listener is bound to.
@@ -307,11 +328,12 @@ pub(crate) fn endpoints(origins: &Origins) -> Map<String, Value> {
 /// to it.
 pub(super) fn ready_json(
     origins: &Origins,
+    inventory: &[Service],
     reach: &[Option<Reach>],
     managed_identity: Option<&ManagedIdentity<'_>>,
     seeding: &Seeding,
 ) -> String {
-    let mut hosts: Vec<Value> = SERVICES
+    let mut hosts: Vec<Value> = inventory
         .iter()
         .zip(reach)
         .filter_map(|(service, reach)| {
@@ -374,10 +396,11 @@ fn host_entry(service: &str, reach: &Reach) -> Value {
 /// leave that unset too.
 pub(super) fn banner(
     origins: &Origins,
+    inventory: &[Service],
     managed_identity: Option<&ManagedIdentity<'_>>,
     seeding: &Seeding,
 ) -> String {
-    let mut rows: Vec<(&str, &str)> = SERVICES
+    let mut rows: Vec<(&str, &str)> = inventory
         .iter()
         .filter_map(|service| {
             origins
@@ -448,7 +471,7 @@ mod tests {
             tenants: Vec::new(),
             sign_in: seed::SignIn::Running,
         };
-        banner(origins, None, &unseeded)
+        banner(origins, &super::super::PLATFORM, None, &unseeded)
     }
 
     fn origins(key_vault: &str) -> Origins {

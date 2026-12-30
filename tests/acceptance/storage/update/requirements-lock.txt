@@ -1,0 +1,5 @@
+azure-cli==2.94.1 --hash=sha256:51d79175ffeef3dbb4abe4aba16d0cd951dd128a892aa4a2331179119b679b98
+azure-cli-core==2.94.1 --hash=sha256:c8ac8b157754aa888151d528ab650a667422d9bb3d83e162e603d4db8344ed30
+azure-core==1.39.0 --hash=sha256:4ac7b70fab5438c3f68770649a78daf97833caa83827f91df9c14e0e0ea7d34f
+azure-mgmt-storage==25.3.0 --hash=sha256:cb26707847202a4eb34d6d4ba621d9f4d0b322b2af1565da6109d2a1ec161b8e
+azure-storage-blob==12.29.0b1 --hash=sha256:64702c0c67b7ac709feb80aacb61183bb5960ad615d36c43e95fe197c9bf610c

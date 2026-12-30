@@ -2716,10 +2716,13 @@
         "docs/services/storage/README.md",
         "tests/acceptance/storage/suite.toml",
         "tests/acceptance/storage/blob/suite.toml",
-        "tests/acceptance/storage/javascript/suite.toml"
+        "tests/acceptance/storage/javascript/suite.toml",
+        "tests/acceptance/storage/lifecycle/suite.toml",
+        "tests/acceptance/storage/listing/suite.toml",
+        "tests/acceptance/storage/update/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 63,
+        "requiredScenarios": 94,
         "passedRecorded": 16,
         "clients": [
           "Azure.Storage.Common 12.29.1",
@@ -2727,7 +2730,13 @@
           "Azure.ResourceManager.Storage 1.9.0",
           "Azure.Storage.Blobs 12.30.2",
           "@azure/storage-blob 12.34.0",
-          "@azure/storage-queue 12.32.0"
+          "@azure/storage-queue 12.32.0",
+          "azure-cli 2.94.1",
+          "azure-cli-core 2.94.1",
+          "azure-mgmt-storage 25.3.0",
+          "azure-core 1.39.0",
+          "Azure.ResourceManager 1.14.0",
+          "azure-storage-blob 12.29.0b1"
         ]
       },
       "entries": [

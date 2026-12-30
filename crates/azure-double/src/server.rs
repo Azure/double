@@ -1,7 +1,8 @@
 //! Azure Double's server. It runs each listener it's given on the addresses it's given, usually
-//! the loopback address, each serving one host over plain HTTP, or one or more hosts that share
-//! its port over HTTPS, and serves the portal, the management API, and every provider's routes on
-//! them until a stop request, such as Ctrl+C, arrives.
+//! the loopback address, each serving one host over plain HTTP, one or more hosts that share its
+//! port over HTTPS, or one host over a protocol of its provider's own. It serves the portal, the
+//! management API, and every provider's routes on them until a stop request, such as Ctrl+C,
+//! arrives.
 
 use std::convert::Infallible;
 use std::future;
@@ -13,7 +14,9 @@ use std::time::Duration;
 
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::cloud::CloudProfile;
+use azure_double_provider::registry::StreamHandlers;
 use azure_double_provider::resources::Resources;
+use azure_double_provider::stream::{Connection, StreamHandler};
 use azure_double_provider::{Admission, Authorizer, Host, Origins, Provider};
 use hyper::Request;
 use hyper::body::Incoming;
@@ -28,6 +31,7 @@ use tokio::runtime;
 use tokio::time;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
+use tokio_rustls::server::TlsStream;
 
 mod assets;
 #[cfg(test)]
@@ -86,6 +90,8 @@ pub(crate) struct Services {
     /// Resource Manager's checks, which the Resource Manager service offers, for the routes that
     /// declare access. `None` when that service doesn't run.
     pub(crate) admission: Option<Arc<dyn Admission>>,
+    /// The handlers of the stream listeners that the running services declare.
+    pub(crate) streams: StreamHandlers,
 }
 
 /// One listener the server runs.
@@ -96,7 +102,7 @@ pub(crate) struct Listener {
     pub(crate) addresses: Vec<IpAddr>,
     /// Whether it also listens on `::1`, on the same port, when this machine has that address.
     pub(crate) ipv6_loopback: bool,
-    /// Whether a default plain HTTP service advertises localhost instead of the bound IP.
+    /// Whether a default service without TLS advertises localhost instead of the bound IP.
     pub(crate) localhost_name: bool,
     pub(crate) transport: Transport,
 }
@@ -123,12 +129,81 @@ pub(crate) enum Transport {
         roots: Vec<Vec<u8>>,
         certificates: Vec<(String, Vec<u8>)>,
     },
+    /// The protocol of one host's provider, without TLS. The origin is
+    /// `<scheme>://<address>:<port>/`, as for [`Transport::Http`]. The provider's
+    /// [`StreamHandler`] gets each connection.
+    Stream { host: Host, scheme: String },
+    /// The protocol of one host's provider, over TLS. The origin is `<scheme>://<name>:<port>/`.
+    /// `tls`, `roots`, and `certificates` are as for [`Transport::Https`].
+    StreamTls {
+        host: Host,
+        scheme: String,
+        name: String,
+        tls: TlsAcceptor,
+        roots: Vec<Vec<u8>>,
+        certificates: Vec<(String, Vec<u8>)>,
+    },
+}
+
+/// What the server takes from a [`Transport`] to run its listener.
+struct Parts {
+    /// The scheme of the listener's origins.
+    scheme: String,
+    /// Each host, with the name in its origin.
+    hosts: Vec<(Host, String)>,
+    tls: Option<TlsAcceptor>,
+    /// The host of a stream listener, or `None` for an HTTP listener.
+    stream: Option<Host>,
+}
+
+impl Transport {
+    /// The parts of this transport, for a listener whose name without TLS is `plain_name`.
+    fn into_parts(self, plain_name: String) -> Parts {
+        match self {
+            Self::Http(host) => Parts {
+                scheme: "http".to_owned(),
+                hosts: vec![(host, plain_name)],
+                tls: None,
+                stream: None,
+            },
+            Self::Https { hosts, tls, .. } => Parts {
+                scheme: "https".to_owned(),
+                hosts,
+                tls: Some(tls),
+                stream: None,
+            },
+            Self::Stream { host, scheme } => Parts {
+                scheme,
+                hosts: vec![(host, plain_name)],
+                tls: None,
+                stream: Some(host),
+            },
+            Self::StreamTls {
+                host,
+                scheme,
+                name,
+                tls,
+                ..
+            } => Parts {
+                scheme,
+                hosts: vec![(host, name)],
+                tls: Some(tls),
+                stream: Some(host),
+            },
+        }
+    }
 }
 
 /// The TLS acceptor for HTTPS listeners. Clients that negotiate an application protocol get
 /// HTTP/1.1, the only one the server speaks.
 pub(crate) fn tls_acceptor(mut config: ServerConfig) -> TlsAcceptor {
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    TlsAcceptor::from(Arc::new(config))
+}
+
+/// The TLS acceptor for a stream listener. It selects no application protocol, because the
+/// provider's protocol isn't HTTP.
+pub(crate) fn stream_tls_acceptor(config: ServerConfig) -> TlsAcceptor {
     TlsAcceptor::from(Arc::new(config))
 }
 
@@ -193,12 +268,14 @@ pub(crate) fn run(
     result
 }
 
-/// The distinct roots, each DER encoded, that the HTTPS listeners trust: the installation root and
-/// each root an operator named.
+/// The distinct roots, each DER encoded, that the listeners with TLS trust: the installation root
+/// and each root an operator named.
 fn roots(listeners: &[Listener]) -> Vec<Vec<u8>> {
     let mut roots: Vec<Vec<u8>> = Vec::new();
     for listener in listeners {
-        if let Transport::Https { roots: added, .. } = &listener.transport {
+        if let Transport::Https { roots: added, .. } | Transport::StreamTls { roots: added, .. } =
+            &listener.transport
+        {
             for root in added {
                 if !roots.contains(root) {
                     roots.push(root.clone());
@@ -209,12 +286,14 @@ fn roots(listeners: &[Listener]) -> Vec<Vec<u8>> {
     roots
 }
 
-/// The distinct operator's certificates, each DER encoded with its name, that the HTTPS listeners
-/// present.
+/// The distinct operator's certificates, each DER encoded with its name, that the listeners with
+/// TLS present.
 fn certificates(listeners: &[Listener]) -> Vec<(String, Vec<u8>)> {
     let mut all: Vec<(String, Vec<u8>)> = Vec::new();
     for listener in listeners {
-        if let Transport::Https { certificates, .. } = &listener.transport {
+        if let Transport::Https { certificates, .. } | Transport::StreamTls { certificates, .. } =
+            &listener.transport
+        {
             for certificate in certificates {
                 if !all.contains(certificate) {
                     all.push(certificate.clone());
@@ -225,11 +304,64 @@ fn certificates(listeners: &[Listener]) -> Vec<(String, Vec<u8>)> {
     all
 }
 
-/// A bound socket, the hosts its listener serves, and its TLS acceptor if it serves HTTPS.
+/// A bound socket, what its listener serves, and its TLS acceptor if it uses TLS.
 struct Bound {
     socket: TcpListener,
-    hosts: Hosts,
+    serves: Serves,
     tls: Option<TlsAcceptor>,
+}
+
+impl Bound {
+    /// Starts serving a connection this listener accepted. `watcher` lets an HTTP connection drain
+    /// when the server stops.
+    fn spawn(
+        &self,
+        stream: TcpStream,
+        served: &Arc<Served>,
+        origins: &Arc<Origins>,
+        watcher: Watcher,
+    ) {
+        match (&self.serves, &self.tls) {
+            (Serves::Requests(hosts), None) => {
+                tokio::spawn(serve_connection(
+                    TokioIo::new(stream),
+                    Arc::clone(hosts),
+                    None,
+                    Arc::clone(served),
+                    watcher,
+                ));
+            }
+            (Serves::Requests(hosts), Some(tls)) => {
+                tokio::spawn(serve_tls(
+                    tls.clone(),
+                    stream,
+                    Arc::clone(hosts),
+                    Arc::clone(served),
+                    watcher,
+                ));
+            }
+            (Serves::Stream(host, Some(handler)), tls) => {
+                tokio::spawn(serve_stream(
+                    tls.clone(),
+                    stream,
+                    *host,
+                    Arc::clone(handler),
+                    Arc::clone(origins),
+                ));
+            }
+            (Serves::Stream(_, None), _) => drop(stream),
+        }
+    }
+}
+
+/// What a listener serves on each connection.
+#[derive(Clone)]
+enum Serves {
+    /// HTTP requests for these hosts.
+    Requests(Hosts),
+    /// The connection itself, which goes to the host's handler. Without one, because the service
+    /// that declares the listener doesn't run, the server closes the connection.
+    Stream(Host, Option<Arc<dyn StreamHandler>>),
 }
 
 /// Waits for the next connection, checking listeners from `first` until a stop request arrives.
@@ -267,39 +399,46 @@ async fn serve(
     let mut bound = Vec::with_capacity(listeners.len());
     let mut addresses = Vec::with_capacity(listeners.len());
     let mut served = Vec::with_capacity(listeners.len());
+    let mut hosts_by_listener = Vec::with_capacity(listeners.len());
     for (index, listener) in listeners.into_iter().enumerate() {
         let sockets = bind(index, &listener)?;
         let local = sockets
             .iter()
             .map(TcpListener::local_addr)
             .collect::<io::Result<Vec<_>>>()?;
-        let Some(first) = local.first() else {
-            return Err(
-                io::Error::new(io::ErrorKind::InvalidInput, "a listener has no address").into(),
-            );
-        };
-        let (scheme, hosts, tls) = match listener.transport {
-            Transport::Http(host) => (
-                "http",
-                vec![(
-                    host,
-                    advertised_http_name(first.ip(), listener.localhost_name),
-                )],
-                None,
-            ),
-            Transport::Https { hosts, tls, .. } => ("https", hosts, Some(tls)),
-        };
+        let first = local.first().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "a listener has no address")
+        })?;
+        let plain_name = advertised_http_name(first.ip(), listener.localhost_name);
+        let Parts {
+            scheme,
+            hosts,
+            tls,
+            stream,
+        } = listener.transport.into_parts(plain_name);
         let reached = reached_from(&local);
         served.extend(
             hosts
                 .iter()
-                .map(|&(host, ref name)| (host, origin(scheme, name, first.port()), reached)),
+                .map(|&(host, ref name)| (host, origin(&scheme, name, first.port()), reached)),
         );
         let hosts: Hosts = hosts.into();
+        hosts_by_listener.push(Arc::clone(&hosts));
+        let content = match stream {
+            Some(host) => Serves::Stream(
+                host,
+                services
+                    .streams
+                    .iter()
+                    .find(|&&(declared, _)| declared == host)
+                    .map(|(_, handler)| Arc::clone(handler)),
+            ),
+            None => Serves::Requests(hosts),
+        };
         for socket in sockets {
             bound.push(Bound {
                 socket,
-                hosts: Arc::clone(&hosts),
+                serves: content.clone(),
                 tls: tls.clone(),
             });
         }
@@ -316,10 +455,12 @@ async fn serve(
         providers.to_vec(),
         services,
         identity_header,
+        respond::Listening::new(hosts_by_listener, addresses),
     )
     .map_err(|problem| io::Error::new(io::ErrorKind::InvalidInput, problem))?;
     let served = Arc::new(served);
-    ready(served.origins(), &addresses)?;
+    let origins = Arc::new(served.origins().clone());
+    ready(&origins, served.addresses())?;
     // Readiness doesn't wait for work a provider starts here.
     for provider in providers {
         provider.serving(&hosts);
@@ -332,33 +473,15 @@ async fn serve(
             break;
         };
         first = (first + 1) % bound.len();
-        let listener = &bound[index];
-        let hosts = Arc::clone(&listener.hosts);
-        let served = Arc::clone(&served);
-        match (accepted, &listener.tls) {
-            (Ok((stream, _)), None) => {
-                tokio::spawn(serve_connection(
-                    TokioIo::new(stream),
-                    hosts,
-                    None,
-                    served,
-                    connections.watcher(),
-                ));
-            }
-            (Ok((stream, _)), Some(tls)) => {
-                tokio::spawn(serve_tls(
-                    tls.clone(),
-                    stream,
-                    hosts,
-                    served,
-                    connections.watcher(),
-                ));
-            }
-            (Err(_), _) => time::sleep(ACCEPT_RETRY).await,
-        }
+        let Ok((stream, _)) = accepted else {
+            time::sleep(ACCEPT_RETRY).await;
+            continue;
+        };
+        bound[index].spawn(stream, &served, &origins, connections.watcher());
     }
 
-    // Closing the listeners first releases the ports while open connections drain.
+    // Closing the listeners first releases the ports while open HTTP connections drain. The
+    // connections of stream listeners close when the runtime drops their work.
     drop(bound);
     let _ = time::timeout(DRAIN_LIMIT, connections.shutdown()).await;
     Ok(())
@@ -444,7 +567,7 @@ fn has_ipv6_loopback() -> bool {
 /// The address at which a client on this machine reaches a listener bound to `address`. An
 /// unspecified address, such as `0.0.0.0`, includes its family's loopback address, which every
 /// client on this machine reaches, so it's reached there.
-fn reached_at(address: IpAddr) -> IpAddr {
+pub(crate) fn reached_at(address: IpAddr) -> IpAddr {
     match address {
         IpAddr::V4(address) if address.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
         IpAddr::V6(address) if address.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
@@ -507,9 +630,9 @@ fn http_name(address: IpAddr) -> String {
 
 /// Writes the origin `<scheme>://<name>:<port>/`. It leaves out the port when it's the scheme's
 /// default, 80 for `http` or 443 for `https`, as URL parsers do when they write a URL back out.
+/// They know no default for a stream listener's scheme, so its origin always has the port.
 fn origin(scheme: &str, name: &str, port: u16) -> String {
-    let default = if scheme == "https" { 443 } else { 80 };
-    if port == default {
+    if matches!((scheme, port), ("http", 80) | ("https", 443)) {
         format!("{scheme}://{name}/")
     } else {
         format!("{scheme}://{name}:{port}/")
@@ -524,12 +647,44 @@ async fn serve_tls(
     served: Arc<Served>,
     watcher: Watcher,
 ) {
-    // A handshake that fails or stalls affects only its own connection.
-    let Ok(Ok(stream)) = time::timeout(HANDSHAKE_LIMIT, tls.accept(stream)).await else {
-        return;
-    };
+    if let Some((stream, server_name)) = handshake(&tls, stream).await {
+        serve_connection(TokioIo::new(stream), hosts, server_name, served, watcher).await;
+    }
+}
+
+/// Completes a TLS handshake, and returns the decrypted stream and the server name the client
+/// sent. A handshake that fails or stalls gives `None` and affects only its own connection.
+async fn handshake(
+    tls: &TlsAcceptor,
+    stream: TcpStream,
+) -> Option<(TlsStream<TcpStream>, Option<String>)> {
+    let stream = time::timeout(HANDSHAKE_LIMIT, tls.accept(stream))
+        .await
+        .ok()?
+        .ok()?;
     let server_name = stream.get_ref().1.server_name().map(normalize_name);
-    serve_connection(TokioIo::new(stream), hosts, server_name, served, watcher).await;
+    Some((stream, server_name))
+}
+
+/// Gives a stream listener's connection to its provider, after the TLS handshake if the listener
+/// uses TLS, until the provider is done with it.
+async fn serve_stream(
+    tls: Option<TlsAcceptor>,
+    stream: TcpStream,
+    host: Host,
+    handler: Arc<dyn StreamHandler>,
+    origins: Arc<Origins>,
+) {
+    let connection = match tls {
+        None => Connection::new(host, Box::new(stream), None, origins),
+        Some(tls) => {
+            let Some((stream, server_name)) = handshake(&tls, stream).await else {
+                return;
+            };
+            Connection::new(host, Box::new(stream), server_name, origins)
+        }
+    };
+    handler.serve(connection).await;
 }
 
 /// Serves HTTP/1.1 on one connection until it closes or the server stops. Each request goes to
@@ -603,5 +758,7 @@ mod tests {
             "https://*.keys.azure-double.localhost/"
         );
         assert_eq!(origin("https", "localhost", 80), "https://localhost:80/");
+        assert_eq!(origin("amqp", "localhost", 80), "amqp://localhost:80/");
+        assert_eq!(origin("amqps", "localhost", 443), "amqps://localhost:443/");
     }
 }

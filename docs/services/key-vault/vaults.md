@@ -13,6 +13,8 @@ Every vault endpoint is a name under `vault.azure-double.localhost`, on the Key 
      --authority-origin https://localhost:7402 --key-vault-origin https://localhost:7404
    ```
 
+   If you start only some services, `--service key-vault` also starts `arm`, the Resource Manager service, because Resource Manager checks each vault request before Key Vault answers it.
+
    Vault endpoints use the listener's port whatever host its origin names. The listener must answer names under `vault.azure-double.localhost`, or `vault.<suffix>` under Azure Double's own cloud: an origin of its own, as above, or a wildcard origin such as `https://*.vault.azure-double.localhost:7404`. A create on a listener that shares its port with another host under concrete names, or whose wildcard origin is for another suffix such as `https://*.keys.localhost:7404`, answers `400 BadRequest` and creates no vault, because the listener couldn't serve the vault's endpoint.
 
 2. Trust Azure Double's installation root in the shell that runs your client, so the client accepts the HTTPS listeners' certificates with its normal checks. In Bash, run `eval "$(azure-double certificate env)"`. See [Trust the root in one shell](../../manage-installation-root.md#trust-the-root-in-one-shell).
@@ -30,23 +32,32 @@ Every vault endpoint is a name under `vault.azure-double.localhost`, on the Key 
        {"id": "55555555-5555-4555-8555-555555555555", "appId": "cfa8b339-82a2-471a-a3c9-0fc0be7a4093",
         "servicePrincipalNames": ["cfa8b339-82a2-471a-a3c9-0fc0be7a4093", "https://vault.azure-double.localhost:7404"]},
        {"id": "77777777-7777-4777-8777-777777777777", "appId": "797f4846-ba00-4fd7-ba43-dac1f8f63013",
-        "servicePrincipalNames": ["797f4846-ba00-4fd7-ba43-dac1f8f63013", "https://localhost:7401", "https://localhost:7401/"]}
+        "servicePrincipalNames": ["797f4846-ba00-4fd7-ba43-dac1f8f63013", "https://localhost:7401", "https://localhost:7401/",
+         "https://management.azure.com/", "https://management.azure.com"]}
      ]
    }
    ```
 
-   The Resource Manager service principal is required: without it, the authority can't issue the Resource Manager token of step 4. Its `servicePrincipalNames` list the local Resource Manager address, with and without its final slash, as [Read a subscription](../arm/README.md#read-a-subscription) describes. The Key Vault service principal lists `https://vault.azure-double.localhost:7404`, the Key Vault listener's scheme and port on `vault.azure-double.localhost`, the parent of every vault name, so the authority issues tokens for the vault endpoints. Under Azure Double's own cloud, list `vault.<suffix>` instead, such as `https://vault.team.localhost:7404`. A client that asks for a Key Vault token before any challenge asks for its cloud's Key Vault audience, `https://vault.azure.net` by default or `https://vault.<suffix>` under Azure Double's own cloud, so list that too for such a client. Every vault accepts it. The application's service principal, `33333333-3333-4333-8333-333333333333`, is the object the access policy below names.
+   The Resource Manager service principal is required: without it, the authority can't issue the Resource Manager token of step 4. Its `servicePrincipalNames` list the local Resource Manager address, with and without its final slash, as [Read a subscription](../arm/README.md#read-a-subscription) describes, for the `curl` requests below. They also list the public cloud's Resource Manager audience, `https://management.azure.com/`, with and without its final slash, for a released management client such as `Azure.ResourceManager` 1.14.0 set up as [Point a client at the emulator](README.md#point-a-client-at-the-emulator) shows: the client asks for a token for that audience. The Key Vault service principal lists `https://vault.azure-double.localhost:7404`, the Key Vault listener's scheme and port on `vault.azure-double.localhost`, the parent of every vault name, so the authority issues tokens for the vault endpoints. Under Azure Double's own cloud, list `vault.<suffix>` instead, such as `https://vault.team.localhost:7404`. A client that asks for a Key Vault token before any challenge asks for its cloud's Key Vault audience, `https://vault.azure.net` by default or `https://vault.<suffix>` under Azure Double's own cloud, so list that too for such a client. Every vault accepts it. The application's service principal, `33333333-3333-4333-8333-333333333333`, is the object the access policy below names.
 
-4. Get a Resource Manager token from the local authority, with the scope `797f4846-ba00-4fd7-ba43-dac1f8f63013/.default` or the Resource Manager origin followed by `/.default`:
+4. Get a Resource Manager token from the local authority, with the Resource Manager origin followed by `/.default` as the scope. Resource Manager accepts a token whose audience is its origin or an address the cloud metadata publishes; a token for the application ID `797f4846-ba00-4fd7-ba43-dac1f8f63013` gets Azure Double's `501`:
 
    ```bash
    token=$(curl -sS https://localhost:7402/11111111-1111-4111-8111-111111111111/oauth2/v2.0/token \
      -d grant_type=client_credentials -d client_id=22222222-2222-4222-8222-222222222222 \
-     -d client_secret=not-a-real-secret -d scope=797f4846-ba00-4fd7-ba43-dac1f8f63013/.default |
+     -d client_secret=not-a-real-secret -d scope=https://localhost:7401/.default |
      sed -E 's/.*"access_token":"([^"]+)".*/\1/')
    ```
 
    A token for the secrets uses the scope `https://vault.azure-double.localhost:7404/.default` the same way.
+
+5. Create the resource group that holds the vault, as [Create and read resource groups](../arm/README.md#create-and-read-resource-groups) shows:
+
+   ```bash
+   printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -H 'Content-Type: application/json' -X PUT \
+     -d '{"location":"westus"}' -w '\nHTTP %{http_code}\n' \
+     "https://localhost:7401/subscriptions/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/resourcegroups/sample-group?api-version=2024-11-01"
+   ```
 
 ## Create a vault
 
@@ -107,17 +118,17 @@ A vault keeps only settings whose behavior Azure Double provides. A create or up
 <!-- table:settings-a-vault-accepts:start -->
 | Property | Summary | Details |
 | --- | --- | --- |
-| `tenantId` | The subscription's tenant, in any letter case. | [Details](vaults.yaml#L110) |
-| `sku` | Family `A`, name `standard` or `premium`. | [Details](vaults.yaml#L113) |
-| `accessPolicies` | Required on every create and update. | [Details](vaults.yaml#L116) |
-| `enableRbacAuthorization`, `enablePurgeProtection` | `true` or `false`; purge protection can't be turned off. | [Details](vaults.yaml#L119) |
-| `enableSoftDelete` | `true`. | [Details](vaults.yaml#L122) |
-| `softDeleteRetentionInDays` | `90`. | [Details](vaults.yaml#L125) |
-| `enabledForDeployment`, `enabledForDiskEncryption`, `enabledForTemplateDeployment` | `false`. | [Details](vaults.yaml#L128) |
-| `createMode` | `default`. | [Details](vaults.yaml#L131) |
-| `publicNetworkAccess` | `Enabled`. | [Details](vaults.yaml#L134) |
-| `networkAcls` | `defaultAction` `Allow`, with no IP or virtual network rules. | [Details](vaults.yaml#L137) |
-| `vaultUri`, `provisioningState`, `privateEndpointConnections`, `hsmPoolResourceId` | Any; they're read-only. | [Details](vaults.yaml#L140) |
+| `tenantId` | The subscription's tenant, in any letter case. | [Details](vaults.yaml#L138) |
+| `sku` | Family `A`, name `standard` or `premium`. | [Details](vaults.yaml#L141) |
+| `accessPolicies` | Required on every create and update. | [Details](vaults.yaml#L144) |
+| `enableRbacAuthorization`, `enablePurgeProtection` | `true` or `false`; purge protection can't be turned off. | [Details](vaults.yaml#L147) |
+| `enableSoftDelete` | `true`. | [Details](vaults.yaml#L150) |
+| `softDeleteRetentionInDays` | `90`. | [Details](vaults.yaml#L153) |
+| `enabledForDeployment`, `enabledForDiskEncryption`, `enabledForTemplateDeployment` | `false`. | [Details](vaults.yaml#L156) |
+| `createMode` | `default`. | [Details](vaults.yaml#L159) |
+| `publicNetworkAccess` | `Enabled`. | [Details](vaults.yaml#L162) |
+| `networkAcls` | `defaultAction` `Allow`, with no IP or virtual network rules. | [Details](vaults.yaml#L165) |
+| `vaultUri`, `provisioningState`, `privateEndpointConnections`, `hsmPoolResourceId` | Any; they're read-only. | [Details](vaults.yaml#L168) |
 <!-- table:settings-a-vault-accepts:end -->
 
 Any other property is refused. A `null` value counts as leaving the property out. An update replaces the vault's resource and the access its secrets are served with in one step, so a secret request sees either the old settings or the new ones, never a mix, and concurrent updates apply in the order they land.
@@ -149,6 +160,16 @@ Requests to the listener's own origin, such as `https://localhost:7404/`, still 
 
 Each answer below comes from a local test run. Each row's details link the Microsoft page that describes the answer, or say Azure Double defines it where Microsoft documents no answer for that case.
 
+Resource Manager checks a vault request before Key Vault reads it, in this order. The first check that fails gives the answer, so a row in the table applies only when every earlier check passes:
+
+1. The api-version. A repeated one, or one the vault routes don't serve, gets `400 UnsupportedApiVersion` whatever the token, as test [a_vault_api_version_is_checked_before_the_token](../../../crates/azure-double/tests/arm_resource_groups.rs) shows.
+2. The token, checked for the tenant that holds the subscription. A missing, expired or other-tenant token gets Resource Manager's `401`. Any token that fails otherwise, and a missing or expired token for a subscription no tenant holds, gets Azure Double's `501`. A failed token on a request without an api-version also gets `501`. Tests [a_refused_vault_caller_gets_the_same_answer_whether_the_group_exists](../../../crates/azure-double/tests/arm_resource_groups.rs), [a_token_that_fails_otherwise_gets_501_for_a_vault](../../../crates/azure-double/tests/arm_resource_groups.rs) and [a_vault_api_version_is_checked_before_the_token](../../../crates/azure-double/tests/arm_resource_groups.rs) show these answers.
+3. The authorization point, which by default keeps the token check's verdict.
+4. A request with a valid token and no api-version gets `400 UnsupportedApiVersion`, as test [resource_manager_answers_api_versions_tokens_and_unserved_vault_operations](../../../crates/azure-double/tests/key_vault_endpoint.rs) shows.
+5. The subscription. With a valid token, a subscription no tenant holds gets `404 SubscriptionNotFound`, as test [resource_manager_checks_the_caller_the_subscription_and_the_vault_document](../../../crates/azure-double/tests/key_vault_endpoint.rs) shows, and the subscription's state can refuse the request, as test [a_vault_request_follows_the_subscription_state](../../../crates/azure-double/tests/arm_resource_groups.rs) shows.
+6. The resource group. A group that doesn't exist gets `404 ResourceGroupNotFound`, as test [a_vault_request_into_a_missing_group_answers_404_and_creates_nothing](../../../crates/azure-double/tests/arm_resource_groups.rs) shows.
+7. Key Vault's own checks of the name and the document.
+
 <!-- table:answers-and-their-sources:start -->
 | Request | Summary | Details |
 | --- | --- | --- |
@@ -167,18 +188,24 @@ Each answer below comes from a local test run. Each row's details link the Micro
 | `GET` a vault that doesn't exist | `404 ResourceNotFound`. | [Details](vaults.yaml#L73) |
 | `DELETE` a vault | `200`: deletes the vault. | [Details](vaults.yaml#L77) |
 | `DELETE` a vault that doesn't exist | `204`, with nothing to delete. | [Details](vaults.yaml#L81) |
-| Any vault request without a valid Resource Manager token | `401 InvalidAuthenticationToken`. | [Details](vaults.yaml#L85) |
-| Any vault request with a missing, repeated or other api-version | `400 UnsupportedApiVersion`. | [Details](vaults.yaml#L89) |
-| Any vault request for a subscription outside the token's tenant | `404 SubscriptionNotFound`: the subscription is outside the token's tenant. | [Details](vaults.yaml#L93) |
-| A secret request to a vault endpoint without a token | `401` with the challenge for a token. | [Details](vaults.yaml#L97) |
-| A request to a name under `vault.azure-double.localhost` that no vault holds | `421 Misdirected Request`: no vault holds the name, under a concrete origin. | [Details](vaults.yaml#L101) |
+| Any vault request with a repeated or unsupported api-version | `400 UnsupportedApiVersion` before the token check. | [Details](vaults.yaml#L85) |
+| Any vault request without an api-version and with a valid token | `400 UnsupportedApiVersion`. | [Details](vaults.yaml#L89) |
+| A request without a token for a known subscription | `401 AuthenticationFailed` with a challenge. | [Details](vaults.yaml#L93) |
+| A request with an expired token for a known subscription | `401 ExpiredAuthenticationToken` with a challenge. | [Details](vaults.yaml#L98) |
+| A token from a tenant other than the subscription's tenant | `401 InvalidAuthenticationTokenTenant` with a challenge. | [Details](vaults.yaml#L103) |
+| A request with a valid token for a subscription no tenant holds | `404 SubscriptionNotFound`. | [Details](vaults.yaml#L108) |
+| A request for a missing resource group after the earlier checks pass | `404 ResourceGroupNotFound`. | [Details](vaults.yaml#L112) |
+| A vault `PUT` or `DELETE` in a `Disabled` subscription | `409 ReadOnlyDisabledSubscription`. | [Details](vaults.yaml#L116) |
+| A vault request Resource Manager refuses without a more specific answer | Azure Double's `501`. | [Details](vaults.yaml#L120) |
+| A secret request to a vault endpoint without a token | `401` with the challenge for a token. | [Details](vaults.yaml#L125) |
+| A request to a name under `vault.azure-double.localhost` that no vault holds | `421 Misdirected Request`: no vault holds the name, under a concrete origin. | [Details](vaults.yaml#L129) |
 <!-- table:answers-and-their-sources:end -->
 
-The [HTTP tests](../../../crates/azure-double/tests/key_vault_endpoint.rs) start Azure Double and check these answers. The [released-client check](../../../tests/acceptance/key-vault-endpoint/README.md) creates, reads and deletes a vault with `Azure.ResourceManager.KeyVault` 1.5.0 and sets and reads a secret at its endpoint with `Azure.Security.KeyVault.Secrets` 4.12.0. Azure.Identity 1.21.0 with default options sent 4 instance-discovery requests to login.microsoftonline.com; in the offline test container they failed and the credential then used the local authority.
+The [HTTP tests](../../../crates/azure-double/tests/key_vault_endpoint.rs) start Azure Double and check these answers. The [Resource Manager coverage table](../arm/README.md#coverage) shows which released clients reach each of Resource Manager's answers on these routes, and which can't send the request. The [released-client check](../../../tests/acceptance/key-vault-endpoint/README.md) creates, reads and deletes a vault with `Azure.ResourceManager.KeyVault` 1.5.0 and sets and reads a secret at its endpoint with `Azure.Security.KeyVault.Secrets` 4.12.0. Azure.Identity 1.21.0 with default options sent 4 instance-discovery requests to login.microsoftonline.com; in the offline test container they failed and the credential then used the local authority.
 
 ## Differences from Azure
 
-- Azure Double doesn't model resource groups for vaults. A vault can name any resource group. A vault does keep its group from being deleted: deleting a [resource group](../arm/README.md#delete-resource-groups) that holds a vault gets Azure Double's `501` until the vault is deleted, because Azure Double doesn't delete a group's resources with it. While a group's delete runs, a vault `PUT` into the group gets the Resource Manager's `409 ResourceGroupBeingDeleted` before Key Vault writes anything, and a vault whose `PUT` finishes before the delete's end keeps the group: the delete's poll gets the same `501`. The exception is a vault that another `PUT` replaced before the first one marked it confirmed: it keeps the group only if the other `PUT` confirms it with the group before the end. A vault `PUT` still in progress at the delete's end gets the Resource Manager's `404 ResourceGroupNotFound`, and no vault from it stays. Key Vault publishes a vault through the resource index, which asks the group before and after the write: a `PUT` allowed before the delete started that reaches its publish while the delete runs gets the same `409`, and one that reaches it after the delete finished gets the Resource Manager's `404 ResourceGroupNotFound`, without writing a vault. The delete doesn't wait for a vault `PUT`. A write admitted under a group that has since been deleted is refused with `404`, and its vault is never readable, even if a group with the same name exists now; Key Vault removes only the version that write stored, so a newer write of the same vault stays. Such a write that finds the vault already created in the group created again writes nothing, so that vault stays as its write left it. A vault is readable once a write confirmed it with the group. An update of a confirmed vault keeps it readable, and confirms it with the group itself, even while the write that confirmed it is still in progress. The vault's group segment names the group decoded and in any letter case, so a vault created under `Demo%2DGroup` keeps `demo-group` from being deleted.
+- A vault's resource group must exist, and Resource Manager checks the token, the subscription and the group for a vault request as it does for a group request. A vault keeps its group from being deleted: deleting a [resource group](../arm/README.md#delete-resource-groups) that holds a vault gets Azure Double's `501` until the vault is deleted, because Azure Double doesn't delete a group's resources with it. While a group's delete runs, a vault `PUT` into the group gets the Resource Manager's `409 ResourceGroupBeingDeleted` before Key Vault writes anything, and a vault whose `PUT` finishes before the delete's end keeps the group: the delete's poll gets the same `501`. The exception is a vault that another `PUT` replaced before the first one marked it confirmed: it keeps the group only if the other `PUT` confirms it with the group before the end. A vault `PUT` still in progress at the delete's end gets the Resource Manager's `404 ResourceGroupNotFound`, and no vault from it stays. Key Vault publishes a vault through the resource index, which asks the group before and after the write: a `PUT` allowed before the delete started that reaches its publish while the delete runs gets the same `409`, and one that reaches it after the delete finished gets the Resource Manager's `404 ResourceGroupNotFound`, without writing a vault. The delete doesn't wait for a vault `PUT`. A write admitted under a group that has since been deleted is refused with `404`, and its vault is never readable, even if a group with the same name exists now; Key Vault removes only the version that write stored, so a newer write of the same vault stays. Such a write that finds the vault already created in the group created again writes nothing, so that vault stays as its write left it. A vault is readable once a write confirmed it with the group. An update of a confirmed vault keeps it readable, and confirms it with the group itself, even while the write that confirmed it is still in progress. The vault's group segment names the group decoded and in any letter case, so a vault created under `Demo%2DGroup` keeps `demo-group` from being deleted.
 - Resource Manager role assignments aren't checked. Any valid Resource Manager token from the subscription's tenant can create, read and delete vaults.
 - Deleting a vault removes it at once. Azure keeps a deleted vault for its retention period so you can recover or purge it; Azure Double serves no deleted-vault operations.
 - Listing vaults, updating access policies and the other vault operations still answer `501`.

@@ -3,6 +3,8 @@
 //! A provider that intercepts the request, such as a fault rule, answers it before any route
 //! does. A managed identity request missing its required header is refused before routing. Each answered request is recorded in the request log.
 
+use std::collections::BTreeMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use azure_double_ambient::{ServiceClock, SystemClock};
@@ -31,6 +33,30 @@ use crate::router::Router;
 /// connection with the body unread would reset it instead.
 const DISCARD_LIMIT: usize = 64 * 1024 * 1024;
 
+pub(super) struct Listening {
+    hosts: Vec<super::Hosts>,
+    addresses: Vec<Vec<SocketAddr>>,
+}
+
+impl Listening {
+    /// Both lists follow the order in which the server binds the listeners.
+    pub(super) fn new(hosts: Vec<super::Hosts>, addresses: Vec<Vec<SocketAddr>>) -> Self {
+        Self { hosts, addresses }
+    }
+
+    fn report(&self) -> BTreeMap<&'static str, Vec<IpAddr>> {
+        let mut binds = BTreeMap::new();
+        for (hosts, sockets) in self.hosts.iter().zip(&self.addresses) {
+            for (host, _) in hosts.iter() {
+                binds
+                    .entry(host.name())
+                    .or_insert_with(|| sockets.iter().map(SocketAddr::ip).collect());
+            }
+        }
+        binds
+    }
+}
+
 /// What every listener serves, built once when the server starts.
 pub(super) struct Served {
     /// The routes, providers, catalog, origins, authorization point, resource index and Resource
@@ -44,6 +70,7 @@ pub(super) struct Served {
     service_clock: ServiceClock,
     /// The App Service secret that the managed identity listener checks.
     identity_header: Option<String>,
+    listening: Listening,
 }
 
 impl Served {
@@ -58,6 +85,7 @@ impl Served {
         providers: Vec<Arc<dyn Provider>>,
         services: Services,
         identity_header: Option<String>,
+        listening: Listening,
     ) -> Result<Self, String> {
         let management = catalog.router()?;
         Ok(Self {
@@ -75,11 +103,16 @@ impl Served {
             clock: SystemClock::new(),
             service_clock: services.service_clock,
             identity_header,
+            listening,
         })
     }
 
     pub(super) fn origins(&self) -> &Origins {
         &self.dispatcher.origins
+    }
+
+    pub(super) fn addresses(&self) -> &[Vec<SocketAddr>] {
+        &self.listening.addresses
     }
 
     /// Answers a request that arrived on the listener for `host`, and records it in the request
@@ -143,6 +176,33 @@ impl Served {
         }
     }
 
+    /// The managed identity listener's answer to a token request without the header its endpoint
+    /// requires, or `None` for any other request.
+    fn identity_refusal<B>(
+        &self,
+        host: Host,
+        request: &Request<B>,
+    ) -> Option<(Response<Full<Bytes>>, Answerer)> {
+        if host != Host::ManagedIdentity {
+            return None;
+        }
+        let path = request.uri().path();
+        if path == APP_SERVICE_TOKEN_PATH
+            && !carries_secret(request.headers(), self.identity_header.as_deref())
+        {
+            return Some((identity_header_refused(), Answerer::IdentityHeader));
+        }
+        if path == IMDS_TOKEN_PATH
+            && request
+                .headers()
+                .get("metadata")
+                .is_none_or(|value| value.as_bytes() != b"true")
+        {
+            return Some((metadata_header_missing(), Answerer::MetadataHeader));
+        }
+        None
+    }
+
     /// Answers a request that arrived on the listener for `host`, and says what answered it.
     async fn answer(
         &self,
@@ -169,24 +229,11 @@ impl Served {
                 .map_or(Answerer::Interceptor, |name| Answerer::Fault(name.0));
             return (intercepted.map(Full::new), by);
         }
-        if host == Host::ManagedIdentity
-            && request.uri().path() == APP_SERVICE_TOKEN_PATH
-            && !carries_secret(request.headers(), self.identity_header.as_deref())
-        {
+        if let Some(refused) = self.identity_refusal(host, &request) {
             discard(request.into_body()).await;
-            return (identity_header_refused(), Answerer::IdentityHeader);
+            return refused;
         }
-        if host == Host::ManagedIdentity
-            && request.uri().path() == IMDS_TOKEN_PATH
-            && request
-                .headers()
-                .get("metadata")
-                .is_none_or(|value| value.as_bytes() != b"true")
-        {
-            discard(request.into_body()).await;
-            return (metadata_header_missing(), Answerer::MetadataHeader);
-        }
-        let (provider, id, params) =
+        let (provider, id, template, params) =
             match self
                 .dispatcher
                 .routes
@@ -195,8 +242,9 @@ impl Served {
                 Found::Route {
                     provider,
                     id,
+                    template,
                     params,
-                } => (provider, id, params),
+                } => (provider, id, template, params),
                 Found::OtherMethods(methods) => {
                     let response = answer_unread(request, full(method_not_allowed(&methods))).await;
                     return (response, Answerer::Unrouted);
@@ -241,7 +289,7 @@ impl Served {
         let dispatcher = Arc::clone(&self.dispatcher);
         // A provider may call another host, even this server's, while it answers, so it runs on
         // the blocking pool and the server's thread keeps serving.
-        let run = move || dispatcher.call(&*provider, id, &params, &request, None);
+        let run = move || dispatcher.call(&*provider, id, template, &params, &request, None);
         let handled = tokio::task::spawn_blocking(run).await;
         let response = match handled {
             Ok(response) => response.map(Full::new),
@@ -272,6 +320,7 @@ impl Served {
             let response = status(
                 &self.dispatcher.origins,
                 &self.dispatcher.catalog.roster().report(),
+                &self.listening.report(),
             );
             return (response, Answerer::Portal);
         }
@@ -288,11 +337,15 @@ impl Served {
 
 /// The status report of the hosts at `origins`. `addressing` says how they're named: `named` for
 /// Azure Double's own cloud, or `localhost` for the default. `endpoints` gives each running host's
-/// origin, as `start --output json` does, which `azure-double status` reads to check that
-/// each name resolves. `cloud` is the registration of the cloud the running hosts serve, when
+/// origin, as `start --output json` does, and `bindAddresses` gives its listening addresses.
+/// `cloud` is the registration of the cloud the running hosts serve, when
 /// Resource Manager, the authority, and Microsoft Graph run, which `azure-double cloud register`
 /// reads.
-fn status(origins: &Origins, providers: &serde_json::Value) -> Response<Full<Bytes>> {
+fn status(
+    origins: &Origins,
+    providers: &serde_json::Value,
+    binds: &BTreeMap<&str, Vec<IpAddr>>,
+) -> Response<Full<Bytes>> {
     let portal = origins.get(Host::Portal).unwrap_or_default();
     let addressing = if origins.cloud().suffix.is_some() {
         "named"
@@ -307,6 +360,7 @@ fn status(origins: &Origins, providers: &serde_json::Value) -> Response<Full<Byt
         "providers": providers,
         "addressing": addressing,
         "endpoints": cli::endpoints(origins),
+        "bindAddresses": binds,
     });
     if let Some(cloud) = cli::Registration::of(origins) {
         body["cloud"] = cloud.to_json();
@@ -409,17 +463,13 @@ pub(super) async fn discard(mut body: Incoming) {
     }
 }
 
-/// The `401` for an App Service token request without the secret. App Service documents no error
-/// body, so this is the managed identity token error that Microsoft documents for a malformed
-/// request, `invalid_request` with status `401`
-/// (<https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference>),
-/// in the OAuth 2.0 error fields `error` and `error_description`
-/// (<https://www.rfc-editor.org/rfc/rfc6749#section-5.2>), which MSAL.NET reads.
+/// The `403` with an empty body for an App Service token request without the secret. The REST
+/// endpoint reference (<https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference>)
+/// gives no error response. App Service on Linux in West US 3 answered this way.
 fn identity_header_refused() -> Response<Full<Bytes>> {
-    json_error(
-        StatusCode::UNAUTHORIZED,
-        r#"{"error":"invalid_request","error_description":"The X-IDENTITY-HEADER header doesn't match IDENTITY_HEADER."}"#,
-    )
+    let mut response = Response::new(Full::new(Bytes::new()));
+    *response.status_mut() = StatusCode::FORBIDDEN;
+    response
 }
 
 /// The `400` for an IMDS token request whose `Metadata` header isn't `true` in lowercase: the

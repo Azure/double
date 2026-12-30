@@ -1,12 +1,12 @@
 //! The Azure Storage provider for Azure Double.
 //!
 //! The crate declares the `storage` service on [`Host::Blob`], [`Host::Queue`] and
-//! [`Host::ResourceManager`]. Resource Manager creates storage accounts and lists their keys, and
-//! the Blob Storage and Queue Storage listeners serve path-style requests with Shared Key
-//! authentication for those accounts.
+//! [`Host::ResourceManager`]. Resource Manager creates, reads, updates and deletes accounts and
+//! lists their keys. The Blob Storage and Queue Storage listeners serve path-style requests with
+//! Shared Key authentication for those accounts.
 
 use azure_double_provider::Access;
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint, Protocol};
 use azure_double_provider::resources::RESOURCES;
 use azure_double_provider::{Call, Host, Provider, Response, Route};
 
@@ -44,7 +44,25 @@ pub fn declaration() -> Declaration {
             })))
         },
     )
-    .hosts(&[Host::Blob, Host::Queue, Host::ResourceManager])
+    .hosts(&[Host::ResourceManager])
+    .endpoints(&[
+        Endpoint {
+            host: Host::Blob,
+            label: "Azure Blob Storage",
+            listener: "Blob Storage",
+            protocol: Protocol::Http,
+            port_option: "--blob-port",
+            origin_option: "--blob-origin",
+        },
+        Endpoint {
+            host: Host::Queue,
+            label: "Azure Queue Storage",
+            listener: "Queue Storage",
+            protocol: Protocol::Http,
+            port_option: "--queue-port",
+            origin_option: "--queue-origin",
+        },
+    ])
     .needs(&CLOCK)
     .needs(&RESOURCES)
 }

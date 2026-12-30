@@ -1,0 +1,10 @@
+{
+  "repository": "Azure/double",
+  "number": 4242,
+  "title": "Document the Key Vault secret list's page size",
+  "description": "Adds the default page size of the Key Vault secret list to the service page.",
+  "head": "1111111111111111111111111111111111111111",
+  "base": "2222222222222222222222222222222222222222",
+  "checks": "passed",
+  "earlier": null
+}

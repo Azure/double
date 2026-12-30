@@ -4,16 +4,235 @@
 //! The memo's first-consumer cases use two stand-ins: `mail`, which needs the clock and offers a
 //! mailbox handle, and `alert-mail`, which needs the clock and integrates with the mailbox.
 
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::registry::{
-    Built, CLOCK, Declaration, Handle, Handles, Reason, Registry, RegistryError, Running,
+    Built, CLOCK, Declaration, Endpoint, Handle, Handles, Protocol, Reason, Registry,
+    RegistryError, Running,
 };
+use azure_double_provider::stream::{Connection, Serving, StreamHandler};
 use azure_double_provider::{Call, Host, Provider, Response, Route};
 
 const MAILBOX: Handle<String> = Handle::new("mail.mailbox");
 const MAILBOX_AS_NUMBER: Handle<u32> = Handle::new("mail.mailbox");
+
+const OWN_ENDPOINT: Endpoint = Endpoint {
+    host: Host::Named("example"),
+    label: "Example",
+    listener: "example",
+    protocol: Protocol::Http,
+    port_option: "--example-port",
+    origin_option: "--example-origin",
+};
+
+#[test]
+fn a_listener_claim_cannot_replace_another_providers_even_when_it_does_not_start() {
+    const DUPLICATES: &[Endpoint] = &[
+        Endpoint {
+            host: Host::Named("examplE"),
+            port_option: "--other-port",
+            origin_option: "--other-origin",
+            ..OWN_ENDPOINT
+        },
+        Endpoint {
+            host: Host::Named("other"),
+            origin_option: "--other-origin",
+            ..OWN_ENDPOINT
+        },
+        Endpoint {
+            host: Host::Named("other"),
+            port_option: "--other-port",
+            ..OWN_ENDPOINT
+        },
+    ];
+    for duplicate in DUPLICATES.as_chunks::<1>().0 {
+        let registry = Registry::new(vec![
+            Declaration::new("first", "", |_| panic!("must not build")).endpoints(&[OWN_ENDPOINT]),
+            Declaration::new("second", "", |_| panic!("must not build")).endpoints(duplicate),
+        ]);
+        let err = start(registry, &["first"]).expect_err("the endpoint claims overlap");
+        assert!(err.message().contains("'first'"), "{err}");
+        assert!(err.message().contains("'second'"), "{err}");
+    }
+}
+
+#[test]
+fn another_provider_cannot_serve_routes_on_a_dedicated_host() {
+    let registry = Registry::new(vec![
+        Declaration::new("first", "", |_| Ok(Built::new())).endpoints(&[OWN_ENDPOINT]),
+        Declaration::new("second", "", |_| {
+            let routes = vec![route(
+                "read",
+                OWN_ENDPOINT.host,
+                http::Method::GET,
+                "/example",
+            )];
+            Ok(Built::new().provider(Box::new(Serves(routes))))
+        }),
+    ]);
+    let err = start(registry, &["second"]).expect_err("the second provider cannot serve the host");
+    assert!(err.message().contains("'second'"), "{err}");
+    assert!(err.message().contains("on the example host"), "{err}");
+    assert!(err.message().contains("unused host name"), "{err}");
+}
+
+const STREAM_ENDPOINT: Endpoint = Endpoint {
+    protocol: Protocol::Stream { scheme: "example" },
+    ..OWN_ENDPOINT
+};
+
+/// A provider with a stream handler for every host, and routes.
+#[derive(Debug)]
+struct Streams(Vec<Route>);
+
+impl Provider for Streams {
+    fn routes(&self) -> Vec<Route> {
+        self.0.clone()
+    }
+
+    fn handle(&self, _call: &Call<'_>) -> Response {
+        Response::new(azure_double_provider::Bytes::new())
+    }
+
+    fn stream_handler(&self, _host: Host) -> Option<Arc<dyn StreamHandler>> {
+        Some(Arc::new(Closes))
+    }
+}
+
+/// Closes each connection at once.
+struct Closes;
+
+impl StreamHandler for Closes {
+    fn serve(&self, _connection: Connection) -> Serving {
+        Box::pin(std::future::ready(()))
+    }
+}
+
+fn stream_service(provider: Option<Box<dyn Provider>>) -> Registry {
+    Registry::new(vec![
+        Declaration::new("first", "", move |_| {
+            let built = Built::new();
+            Ok(match provider {
+                Some(provider) => built.provider(provider),
+                None => built,
+            })
+        })
+        .endpoints(&[STREAM_ENDPOINT]),
+    ])
+}
+
+#[test]
+fn a_stream_listener_starts_with_a_handler_and_not_without_one() {
+    let handled = stream_service(Some(Box::new(Streams(Vec::new()))));
+    start(handled, &["first"]).expect("the listener has a handler");
+
+    for provider in [
+        None,
+        Some(Box::new(Serves(Vec::new())) as Box<dyn Provider>),
+    ] {
+        let err = start(stream_service(provider), &["first"]).expect_err("no handler");
+        for text in [
+            "'first'",
+            "'example'",
+            "without a handler",
+            "stream_handler()",
+        ] {
+            assert!(err.message().contains(text), "{err}");
+        }
+    }
+}
+
+#[test]
+fn a_running_service_gives_only_the_handlers_of_the_listeners_it_declares() {
+    for (selection, hosts) in [
+        (&["first", "second"][..], &[STREAM_ENDPOINT.host][..]),
+        (&["second"][..], &[][..]),
+    ] {
+        let registry = Registry::new(vec![
+            Declaration::new("second", "", |_| {
+                Ok(Built::new().provider(Box::new(Streams(Vec::new()))))
+            }),
+            Declaration::new("first", "", |_| {
+                Ok(Built::new().provider(Box::new(Streams(Vec::new()))))
+            })
+            .endpoints(&[STREAM_ENDPOINT]),
+        ]);
+        let running = start(registry, selection).expect("the listener has a handler");
+        let handled: Vec<Host> = running
+            .stream_handlers()
+            .iter()
+            .map(|(host, _)| *host)
+            .collect();
+        assert_eq!(handled, hosts, "{selection:?}");
+    }
+}
+
+#[test]
+fn a_stream_listener_serves_no_routes() {
+    let routes = vec![route(
+        "read",
+        STREAM_ENDPOINT.host,
+        http::Method::GET,
+        "/example",
+    )];
+    let err = start(stream_service(Some(Box::new(Streams(routes)))), &["first"])
+        .expect_err("a stream listener reads no request");
+    for text in ["'first'", "GET /example", "doesn't speak HTTP"] {
+        assert!(err.message().contains(text), "{err}");
+    }
+}
+
+#[test]
+fn a_stream_scheme_is_a_lowercase_word_other_than_http() {
+    const fn with_scheme(scheme: &'static str) -> Endpoint {
+        Endpoint {
+            protocol: Protocol::Stream { scheme },
+            ..OWN_ENDPOINT
+        }
+    }
+    const VALID: &[Endpoint] = &[with_scheme("amqp"), with_scheme("redis"), with_scheme("h2")];
+    const INVALID: &[Endpoint] = &[
+        with_scheme(""),
+        with_scheme("http"),
+        with_scheme("https"),
+        with_scheme("Amqp"),
+        with_scheme("2amqp"),
+        with_scheme("amqp://"),
+        with_scheme("am-qp"),
+    ];
+    let declared = |endpoint: &'static [Endpoint; 1]| {
+        Registry::new(vec![
+            Declaration::new("first", "", |_| Ok(Built::new())).endpoints(endpoint),
+        ])
+        .endpoints()
+        .map(<[Endpoint]>::len)
+    };
+    for endpoint in VALID.as_chunks::<1>().0 {
+        assert_eq!(declared(endpoint), Ok(1), "{endpoint:?}");
+    }
+    for endpoint in INVALID.as_chunks::<1>().0 {
+        let err = declared(endpoint).expect_err("the scheme is invalid");
+        assert_eq!(
+            err.message(),
+            format!(
+                "The service 'first' declares the scheme '{}' for 'example'. Use a lowercase \
+                 letter followed by lowercase letters and digits, and neither http nor https.",
+                endpoint[0].protocol.scheme(false)
+            )
+        );
+    }
+}
+
+#[test]
+fn a_protocol_names_its_scheme_with_and_without_tls() {
+    let redis = Protocol::Stream { scheme: "redis" };
+    assert_eq!(Protocol::Http.scheme(false), "http");
+    assert_eq!(Protocol::Http.scheme(true), "https");
+    assert_eq!(redis.scheme(false), "redis");
+    assert_eq!(redis.scheme(true), "rediss");
+}
 
 /// A provider that only declares routes.
 #[derive(Debug)]

@@ -13,7 +13,8 @@ use crate::Call;
 /// [`Provider::body_limit`](crate::Provider::body_limit). Write each `match` on the enum without a
 /// `_` branch, so the provider doesn't compile while a route has no handler.
 ///
-/// The word after `on` is a variant of [`Host`](crate::Host). Each `#[route]` gives a method and a
+/// The word after `on` is a variant of [`Host`](crate::Host), such as `Graph`, or
+/// `Named("example")` for a listener that the provider declares. Each `#[route]` gives a method and a
 /// path that the variant answers, and the text after `=` is their [`Route::id`](crate::Route::id).
 /// `operation = "Items_Get"` after the path is the [`Route::operation`](crate::Route::operation).
 /// A variant's fields are the captures of its path, in the order of the path, and hold the text
@@ -86,9 +87,9 @@ use crate::Call;
 #[macro_export]
 macro_rules! routes {
     (
-        @enum [$($generics:tt)*] $life:lifetime
+        @enum [$($generics:tt)*] $life:lifetime on [$host:expr]
         $(#[$meta:meta])*
-        $vis:vis enum $name:ident on $host:ident {
+        $vis:vis enum $name:ident {
             $(
                 $(#[route($method:ident, $path:expr $(, operation = $operation:literal)?)])+
                 $variant:ident $({ $($field:ident),+ $(,)? })? = $id:literal,
@@ -116,7 +117,7 @@ macro_rules! routes {
                 vec![$($(
                     $crate::Route::new(
                         $id,
-                        $crate::Host::$host,
+                        $host,
                         $crate::http::Method::$method,
                         $path,
                         None$(.or(Some($operation)))?,
@@ -145,22 +146,22 @@ macro_rules! routes {
     };
     (
         $(#[$meta:meta])*
-        $vis:vis enum $name:ident<$life:lifetime> on $host:ident { $($routes:tt)+ }
+        $vis:vis enum $name:ident<$life:lifetime> on $host:ident $(($listener:literal))? { $($routes:tt)+ }
     ) => {
         $crate::routes! {
-            @enum [<$life>] $life
+            @enum [<$life>] $life on [$crate::Host::$host $(($listener))?]
             $(#[$meta])*
-            $vis enum $name on $host { $($routes)+ }
+            $vis enum $name { $($routes)+ }
         }
     };
     (
         $(#[$meta:meta])*
-        $vis:vis enum $name:ident on $host:ident { $($routes:tt)+ }
+        $vis:vis enum $name:ident on $host:ident $(($listener:literal))? { $($routes:tt)+ }
     ) => {
         $crate::routes! {
-            @enum [] '_
+            @enum [] '_ on [$crate::Host::$host $(($listener))?]
             $(#[$meta])*
-            $vis enum $name on $host { $($routes)+ }
+            $vis enum $name { $($routes)+ }
         }
     };
 }

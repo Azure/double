@@ -33,13 +33,14 @@ use super::super::management::DEFAULT_PORTAL;
 use super::super::management::client::Portal;
 use super::{NoStatus, Platform, Request, cloud_profile, instance_status};
 use crate::environment::{Environment, Variable};
+use crate::server::reached_at;
 
 /// The label `status` puts in place of a wildcard's `*` for the server name it sends in a TLS
 /// handshake, such as `azure-double-status.vault.azure-double.localhost` for
 /// `*.vault.azure-double.localhost`.
 const WILDCARD_LABEL: &str = "azure-double-status";
 
-/// How long `status` waits for each HTTPS listener to connect and to finish a handshake.
+/// How long `status` waits for each TLS listener to connect and to finish a handshake.
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(5);
 
 /// The placeholder for a vault's name in the hosts-file line `status` prints.
@@ -52,12 +53,19 @@ const LOCALHOST: &str = "azure-double start --addressing localhost";
 /// loopback, as RFC 6761 reserves them.
 const RESOLVER_SETTING: &str = "hosts: files myhostname";
 const RESOLVER_FILE: &str = "/etc/nsswitch.conf";
+const FILES_FIRST: &str = "in the hosts line, put files first and return when files succeeds";
+/// The addresses that nss-myhostname and systemd-resolved give every name under `localhost`.
+const LOOPBACK: [IpAddr; 2] = [
+    IpAddr::V4(Ipv4Addr::LOCALHOST),
+    IpAddr::V6(Ipv6Addr::LOCALHOST),
+];
 const VAULTS_DOCS: &str =
     "https://github.com/Azure/double/blob/main/docs/services/key-vault/vaults.md";
 
 /// The order in which glibc asks sources for a host when `/etc/nsswitch.conf` doesn't exist or
-/// has no `hosts` line, as nsswitch.conf(5) gives it.
-const GLIBC_DEFAULT_HOSTS: &str = "dns [!UNAVAIL=return] files";
+/// has no `hosts` line: the hosts file, then DNS, since glibc 2.35 (`nss/nss_database.c`, glibc
+/// bug 28700). Earlier releases asked DNS first.
+const GLIBC_DEFAULT_HOSTS: &str = "files dns";
 
 /// The socket through which nss-resolve asks systemd-resolved, as nss-resolve(8) names it.
 /// Without it, nss-resolve answers that it's unavailable.
@@ -113,11 +121,21 @@ enum Remedy {
     Run(String),
     /// [`RESOLVER_SETTING`], which only the machine's owner can set. It's Linux-only.
     Resolver,
-    /// A hosts-file line for each vault name, on Windows and macOS, which have no resolver
-    /// setting that resolves every name under `localhost` to loopback.
+    /// A hosts-file line for each vault.
     HostsLine { line: String, file: &'static str },
     /// Removing what maps `name` to an address other than loopback, such as a line in `file`.
     Unmap { name: String, file: &'static str },
+    /// Each change that `name` needs to reach its dedicated listener through the hosts file.
+    MapName {
+        name: String,
+        /// The addresses to remove from the hosts-file entries for `name`.
+        remove: Vec<IpAddr>,
+        /// The hosts-file line to add.
+        add: Option<String>,
+        file: &'static str,
+        /// Whether Linux must also ask the hosts file first.
+        files_first: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,7 +172,9 @@ struct Check {
     detail: String,
     remedy: Option<Remedy>,
     /// The addresses a name check found.
-    addresses: Option<Vec<String>>,
+    addresses: Option<Vec<IpAddr>>,
+    /// A local resolver other than the hosts file that can end the lookup.
+    resolver: Option<String>,
 }
 
 impl Check {
@@ -165,6 +185,7 @@ impl Check {
             detail,
             remedy,
             addresses: None,
+            resolver: None,
         }
     }
 
@@ -181,7 +202,7 @@ impl Check {
     }
 
     fn with_addresses(mut self, addresses: &[IpAddr]) -> Self {
-        self.addresses = Some(addresses.iter().map(ToString::to_string).collect());
+        self.addresses = Some(addresses.to_vec());
         self
     }
 
@@ -207,6 +228,30 @@ impl Check {
                 check["remove"] = json!(name);
                 check["file"] = json!(file);
             }
+            Some(Remedy::MapName {
+                name,
+                remove,
+                add,
+                file,
+                files_first,
+            }) => {
+                if !remove.is_empty() {
+                    check["remove"] = json!(name);
+                    check["removeAddresses"] = json!(remove);
+                }
+                if let Some(line) = add {
+                    check["hostsLine"] = json!(line);
+                }
+                let edits_hosts = !remove.is_empty() || add.is_some();
+                if edits_hosts {
+                    check["file"] = json!(file);
+                }
+                if *files_first {
+                    check["setting"] = json!(FILES_FIRST);
+                    let key = if edits_hosts { "resolverFile" } else { "file" };
+                    check[key] = json!(RESOLVER_FILE);
+                }
+            }
             None => {}
         }
         if let Some(addresses) = &self.addresses {
@@ -222,6 +267,8 @@ struct Report {
     named: bool,
     /// Each running host's origin, by the host's name, such as `keyVault`.
     endpoints: Value,
+    /// The running hosts' bind addresses, when the instance reports them.
+    binds: Value,
     /// The cloud the instance serves, which gives the vault names.
     cloud: CloudProfile,
 }
@@ -230,18 +277,20 @@ pub(super) fn run(
     request: &Request,
     environment: &Environment,
     platform: Platform,
+    hosts: &[Host],
+    streams: &[(Host, &str)],
 ) -> io::Result<ExitCode> {
     let url = request.portal.as_deref().unwrap_or(DEFAULT_PORTAL);
-    let (instance, report) = instance(url);
+    let (instance, report) = instance(url, streams);
     let mut checks = vec![instance];
-    let https = report
+    let tls = report
         .as_ref()
-        .is_some_and(|report| serves_https(&report.endpoints));
-    checks.push(if report.is_some() && !https {
+        .is_some_and(|report| serves_tls(&report.endpoints, streams));
+    checks.push(if report.is_some() && !tls {
         Check::new(
             "root trust",
             State::NotNeeded,
-            "Every endpoint the instance serves is http://, so no client needs to trust the \
+            "No endpoint the instance serves uses TLS, so no client needs to trust the \
              installation root."
                 .to_owned(),
             None,
@@ -250,37 +299,21 @@ pub(super) fn run(
         root_trust(environment, platform)
     });
     if let Some(report) = &report {
-        if https {
-            checks.extend(served_certificates(environment, report));
-        }
-        checks.extend(unknown_endpoints(&report.endpoints));
-        checks.extend(off_machine_addresses(&report.endpoints));
-        let fix = start_remedy(if report.named { LOCALHOST } else { START }, url);
-        let vaults = vault_host(&report.cloud, "*");
         let sources = NameSources::read(platform, environment);
-        let file = hosts_file(platform);
-        checks.extend(
-            served_names(&report.endpoints, Some(&vaults))
-                .into_iter()
-                .map(|name| {
-                    // Under the default, vault names stay under `vault.azure-double.localhost`
-                    // whatever the listeners' addresses, so no Azure Double command closes the
-                    // gap.
-                    if name == vaults && !report.named {
-                        name_check(
-                            &name,
-                            &sources,
-                            &vault_remedy(platform, &report.cloud),
-                            &|listed| Remedy::Unmap {
-                                name: listed.to_owned(),
-                                file,
-                            },
-                        )
-                    } else {
-                        name_check(&name, &sources, &fix, &|_| fix.clone())
-                    }
-                }),
-        );
+        let names = name_checks(report, &sources, hosts, url);
+        if tls {
+            checks.extend(served_certificates(
+                environment,
+                report,
+                hosts,
+                streams,
+                &names,
+            ));
+        }
+        checks.extend(unknown_endpoints(&report.endpoints, hosts));
+        checks.extend(off_machine_addresses(&report.endpoints));
+        checks.extend(localhost_checks(report, hosts));
+        checks.extend(names);
     }
     let ready = checks.iter().all(|check| check.state.passes());
     let mut stdout = io::stdout().lock();
@@ -303,13 +336,32 @@ pub(super) fn run(
     })
 }
 
-/// Whether any of `endpoints`, the running hosts' origins from `/api/status`, is `https`.
-fn serves_https(endpoints: &Value) -> bool {
+/// Whether an origin of `host` with `scheme` uses TLS, or `None` when the host doesn't have such an
+/// origin. `streams` gives the host and the scheme without TLS of each stream listener that a
+/// provider declares, because one listener's TLS scheme can be another's plain one. A host with no
+/// such listener, which a newer Azure Double can report, can use HTTP or any of the schemes.
+fn uses_tls(host: &str, scheme: &str, streams: &[(Host, &str)]) -> Option<bool> {
+    let speaks = |plain: &str| {
+        if scheme == plain {
+            Some(false)
+        } else {
+            (scheme.strip_suffix('s') == Some(plain)).then_some(true)
+        }
+    };
+    if let Some((_, plain)) = streams.iter().find(|(stream, _)| stream.name() == host) {
+        return speaks(plain);
+    }
+    speaks("http").or_else(|| streams.iter().find_map(|(_, plain)| speaks(plain)))
+}
+
+/// Whether any of `endpoints`, the running hosts' origins from `/api/status`, uses TLS.
+fn serves_tls(endpoints: &Value, streams: &[(Host, &str)]) -> bool {
     endpoints.as_object().is_some_and(|endpoints| {
-        endpoints
-            .values()
-            .filter_map(Value::as_str)
-            .any(|origin| origin_parts(origin).0 == "https")
+        endpoints.iter().any(|(host, origin)| {
+            origin
+                .as_str()
+                .is_some_and(|origin| uses_tls(host, origin_parts(origin).0, streams) == Some(true))
+        })
     })
 }
 
@@ -325,6 +377,234 @@ fn vault_remedy(platform: Platform, cloud: &CloudProfile) -> Remedy {
     }
 }
 
+fn name_checks(report: &Report, sources: &NameSources, hosts: &[Host], url: &str) -> Vec<Check> {
+    let fix = start_remedy(if report.named { LOCALHOST } else { START }, url);
+    let vaults = vault_host(&report.cloud, "*");
+    let file = hosts_file(sources.platform);
+    let unmap = |listed: &str| Remedy::Unmap {
+        name: listed.to_owned(),
+        file,
+    };
+    served_names(&report.endpoints, Some(&vaults), hosts)
+        .into_iter()
+        .map(|(host, name)| {
+            if name == vaults && !report.named {
+                name_check(
+                    &name,
+                    sources,
+                    &vault_remedy(sources.platform, &report.cloud),
+                    &unmap,
+                )
+            } else if host.is_dedicated()
+                && let Some(binds) = report.binds.get(host.name())
+            {
+                dedicated_name_check(&name, sources, binds)
+            } else {
+                name_check(&name, sources, &fix, &|_| fix.clone())
+            }
+        })
+        .collect()
+}
+
+fn dedicated_name_check(name: &str, sources: &NameSources, binds: &Value) -> Check {
+    let addresses = bind_addresses(Some(binds));
+    let mut reached = addresses
+        .iter()
+        .copied()
+        .map(reached_at)
+        .filter(|ip| on_machine(*ip))
+        .peekable();
+    if reached.peek().is_none() {
+        return Check::unknown(
+            name,
+            format!("The instance reports no loopback bind address for {name}."),
+            None,
+        );
+    }
+    let Some(address) = reached.find(|ip| ip.to_canonical().is_ipv4()) else {
+        return ipv6_only_check(name, sources.platform, &addresses);
+    };
+    // glibc answers an IPv4-only lookup with 127.0.0.1 when the hosts file maps the name to ::1.
+    let bound = |ip: &IpAddr| {
+        on_machine(*ip)
+            && accepts_address(&addresses, *ip)
+            && (sources.platform != Platform::Linux
+                || *ip != Ipv6Addr::LOCALHOST
+                || accepts_address(&addresses, Ipv4Addr::LOCALHOST.into()))
+    };
+    let (mapped, conflicts) = hosts_conflicts(sources, name, bound);
+    // Only glibc is known to give an IPv4-only lookup an address for an IPv6 entry.
+    let has_mapping = mapped
+        .iter()
+        .any(|ip| sources.platform == Platform::Linux || ip.to_canonical().is_ipv4());
+    let files_first = skips_hosts_entry(sources, name, bound);
+    let needs_change = !has_mapping || !conflicts.is_empty() || files_first;
+    let remedy = Remedy::MapName {
+        name: name.to_owned(),
+        remove: conflicts,
+        add: (!has_mapping).then(|| format!("{address} {name}")),
+        file: hosts_file(sources.platform),
+        files_first,
+    };
+    let mut check = name_check(name, sources, &remedy, &|_| remedy.clone());
+    if check.state == State::Ready {
+        let found = check.addresses.clone().unwrap_or_default();
+        let outside: Vec<_> = found.iter().copied().filter(|ip| !bound(ip)).collect();
+        if outside.is_empty() {
+            if has_mapping || sources.platform == Platform::Linux {
+                return check;
+            }
+            return Check::unknown(
+                name,
+                format!(
+                    "{} maps {name} only to {}, so status can't tell what an IPv4-only lookup \
+                     finds.",
+                    hosts_file(sources.platform),
+                    listed(&found)
+                ),
+                Some(remedy),
+            )
+            .with_addresses(&found);
+        }
+        let source = check.resolver.map_or_else(String::new, |source| {
+            format!(" {source} can answer instead of the hosts file.")
+        });
+        return Check::gap(
+            name,
+            format!(
+                "{name} resolves to {}, outside the listener's bind addresses.{source}",
+                listed(&outside)
+            ),
+            remedy,
+        )
+        .with_addresses(&found);
+    }
+    if check.state == State::Gap
+        && let (Platform::Linux, Err(why)) = (sources.platform, &sources.sources)
+    {
+        check.detail = format!(
+            "{} {why}, so status can't tell which source answers after that change.",
+            check.detail
+        );
+    }
+    if !needs_change {
+        check.remedy = None;
+    }
+    check
+}
+
+/// The check for `name` when its listener accepts only IPv6 connections, at `binds`. No hosts-file
+/// entry lets an IPv4-only client reach it.
+fn ipv6_only_check(name: &str, platform: Platform, binds: &[IpAddr]) -> Check {
+    let binds = listed(binds);
+    let remedy = "Also give --bind 127.0.0.1 when you start it.";
+    if platform == Platform::Linux {
+        Check::new(
+            name,
+            State::Gap,
+            format!(
+                "The listener for {name} binds only to {binds}, so a client that looks up only \
+                 IPv4 addresses can't reach it. {remedy}"
+            ),
+            None,
+        )
+    } else {
+        Check::unknown(
+            name,
+            format!(
+                "The listener for {name} binds only to {binds}, and status can't tell what an \
+                 IPv4-only lookup finds. {remedy}"
+            ),
+            None,
+        )
+    }
+}
+
+/// Whether a lookup of `name` on Linux can end outside the listener's addresses, which `bound`
+/// accepts, even after the hosts file maps `name` only to them. An order that can't be read
+/// or parsed doesn't tell.
+fn skips_hosts_entry(sources: &NameSources, name: &str, bound: impl Fn(&IpAddr) -> bool) -> bool {
+    let (Platform::Linux, Ok(order)) = (sources.platform, &sources.sources) else {
+        return false;
+    };
+    let serves_loopback = LOOPBACK.iter().all(bound);
+    !sources
+        .lookup_ends(order, name, true)
+        .iter()
+        .all(|end| matches!(end, LookupEnd::Found(by) if by == "files" || serves_loopback))
+}
+
+/// The addresses in the hosts-file entries for `name`: those that `bound` accepts, and the others.
+fn hosts_conflicts(
+    sources: &NameSources,
+    name: &str,
+    bound: impl Fn(&IpAddr) -> bool,
+) -> (Vec<IpAddr>, Vec<IpAddr>) {
+    let mut mapped = Vec::new();
+    let mut conflicts = Vec::new();
+    for (_, ip) in sources
+        .hosts
+        .iter()
+        .flatten()
+        .filter(|(listed, _)| listed.eq_ignore_ascii_case(name))
+    {
+        if bound(ip) {
+            mapped.push(*ip);
+        } else {
+            conflicts.push(*ip);
+        }
+    }
+    conflicts.sort_unstable();
+    conflicts.dedup();
+    (mapped, conflicts)
+}
+
+/// Whether a listener at `binds` accepts connections to `address`. A connection to an IPv4-mapped
+/// address reaches the IPv4 listener.
+fn accepts_address(binds: &[IpAddr], address: IpAddr) -> bool {
+    let address = address.to_canonical();
+    binds.iter().any(|bind| {
+        bind.to_canonical() == address
+            || (bind.is_unspecified() && bind.is_ipv4() == address.is_ipv4())
+    })
+}
+
+/// A localhost origin must accept at least one standard loopback address. This checks the
+/// server's bind options, without a resolver lookup.
+fn localhost_checks(report: &Report, hosts: &[Host]) -> Vec<Check> {
+    hosts
+        .iter()
+        .filter_map(|host| {
+            let host = host.name();
+            let origin = report.endpoints.get(host)?.as_str()?;
+            if !origin_parts(origin).1.eq_ignore_ascii_case("localhost") {
+                return None;
+            }
+            let addresses = bind_addresses(Some(report.binds.get(host)?));
+            if addresses.is_empty()
+                || [Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()]
+                    .into_iter()
+                    .any(|address| accepts_address(&addresses, address))
+            {
+                return None;
+            }
+            Some(
+                Check::new(
+                    host,
+                    State::Gap,
+                    format!(
+                        "{origin} uses localhost, but the listener binds to {}. Start it with \
+                         --bind 127.0.0.1 or --bind ::1 to serve a standard localhost address.",
+                        listed(&addresses)
+                    ),
+                    None,
+                )
+                .with_addresses(&addresses),
+            )
+        })
+        .collect()
+}
+
 /// `command`, which starts an instance, with `--portal-port` when the portal at `url` isn't on the
 /// default port, so the instance it starts answers where status looked.
 fn start_remedy(command: &str, url: &str) -> Remedy {
@@ -337,11 +617,11 @@ fn start_remedy(command: &str, url: &str) -> Remedy {
 
 /// The instance check for the portal at `url`, with the readiness report the instance gives when
 /// it answers with one.
-fn instance(url: &str) -> (Check, Option<Report>) {
+fn instance(url: &str, streams: &[(Host, &str)]) -> (Check, Option<Report>) {
     let pass = "pass --portal with the portal address 'azure-double start' prints";
     let (why, in_use) = match Portal::parse(url).map(|portal| instance_status(&portal)) {
         Some(Ok(status)) => {
-            return match readiness(&status) {
+            return match readiness(&status, streams) {
                 Ok(report) => {
                     let check = Check::ready(
                         "instance",
@@ -408,7 +688,7 @@ fn instance(url: &str) -> (Check, Option<Report>) {
 /// The readiness report in `status`, an answer from `/api/status`, or why it isn't one: it must
 /// say it's ready, whether it serves the default or Azure Double's own cloud, the origin of each
 /// running host, the portal among them, and under Azure Double's own cloud the cloud's name.
-fn readiness(status: &Value) -> Result<Report, String> {
+fn readiness(status: &Value, streams: &[(Host, &str)]) -> Result<Report, String> {
     match status["status"].as_str() {
         Some("ready") => {}
         Some(other) => return Err(format!("it reports the status {other}, not ready")),
@@ -429,9 +709,11 @@ fn readiness(status: &Value) -> Result<Report, String> {
         .as_object()
         .filter(|endpoints| {
             endpoints.contains_key(Host::Portal.name())
-                && endpoints
-                    .values()
-                    .all(|origin| origin.as_str().is_some_and(is_origin))
+                && endpoints.iter().all(|(host, origin)| {
+                    origin
+                        .as_str()
+                        .is_some_and(|origin| is_origin(host, origin, streams))
+                })
         })
         .ok_or_else(|| {
             "its answer has no endpoints field that gives the origin of each running host, the \
@@ -444,30 +726,36 @@ fn readiness(status: &Value) -> Result<Report, String> {
     Ok(Report {
         named,
         endpoints: Value::Object(endpoints.clone()),
+        binds: status["bindAddresses"].clone(),
         cloud,
     })
 }
 
-/// Whether `origin` is an `http` or `https` origin as `start` reports one: a scheme, a name, an
-/// optional port, and an optional trailing slash.
-fn is_origin(origin: &str) -> bool {
+/// Whether `origin` is an origin of `host` as `start` reports one: a scheme, a name, a port, and an
+/// optional trailing slash. The scheme is one that [`uses_tls`] knows for the host. Only `http` and
+/// `https` have a default port, which can be left out.
+fn is_origin(host: &str, origin: &str, streams: &[(Host, &str)]) -> bool {
     let (scheme, name, port) = origin_parts(origin);
     let bare = origin.strip_suffix('/').unwrap_or(origin);
-    let default = if scheme == "https" { 443 } else { 80 };
-    matches!(scheme, "http" | "https")
+    let default = match scheme {
+        "http" => Some(80),
+        "https" => Some(443),
+        _ => None,
+    };
+    uses_tls(host, scheme, streams).is_some()
         && !name.is_empty()
         && (bare == format!("{scheme}://{name}:{port}")
-            || (port == default && bare == format!("{scheme}://{name}")))
+            || (default == Some(port) && bare == format!("{scheme}://{name}")))
 }
 
 /// An unknown check for each host in `endpoints` that this `azure-double` doesn't know, as a
 /// newer Azure Double may run, since `status` can't tell what a client needs to reach it.
-fn unknown_endpoints(endpoints: &Value) -> Vec<Check> {
+fn unknown_endpoints(endpoints: &Value, hosts: &[Host]) -> Vec<Check> {
     endpoints
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(host, _)| !Host::ALL.iter().any(|known| known.name() == host.as_str()))
+        .filter(|(host, _)| !hosts.iter().any(|known| known.name() == host.as_str()))
         .map(|(host, origin)| {
             Check::unknown(
                 host,
@@ -547,6 +835,28 @@ fn to_text(checks: &[Check]) -> String {
             Some(Remedy::Unmap { name, file }) => vec![format!(
                 "Remove: what maps {name} to another address, such as a line in {file}"
             )],
+            Some(Remedy::MapName {
+                name,
+                remove,
+                add,
+                file,
+                files_first,
+            }) => {
+                let mut lines = Vec::new();
+                if !remove.is_empty() {
+                    lines.push(format!(
+                        "Remove: entries in {file} that map {name} to {}",
+                        listed(remove)
+                    ));
+                }
+                if let Some(line) = add {
+                    lines.push(format!("Add: {line} to {file}"));
+                }
+                if *files_first {
+                    lines.push(format!("Set: {FILES_FIRST} in {RESOLVER_FILE}"));
+                }
+                lines
+            }
             None => Vec::new(),
         };
         lines.extend(remedy.into_iter().map(|line| format!("            {line}")));
@@ -631,42 +941,59 @@ fn trust_check(platform: Platform, trust: RootTrust) -> Check {
     }
 }
 
-/// Whether each HTTPS listener in `report` presents a certificate that chains to the
+/// Whether each TLS listener in `report` presents a certificate that chains to the
 /// installation root, which root trust puts in the system trust store. A listener can present
 /// another certificate, such as one `start --host-certificate` names, which clients that trust
 /// only the installation root refuse. It sends each listener the name a client sends: its
 /// origin's name, a name under a wildcard, and under the default a vault name to the Key Vault
 /// listener. `None` when there's no installation root, which the root trust check reports.
-fn served_certificates(environment: &Environment, report: &Report) -> Option<Check> {
+fn served_certificates(
+    environment: &Environment,
+    report: &Report,
+    hosts: &[Host],
+    streams: &[(Host, &str)],
+    names: &[Check],
+) -> Option<Check> {
     let root = InstallationRoot::load(&state_directory(environment)?).ok()??;
-    let mut targets: Vec<(String, u16)> = Vec::new();
-    let mut add = |name: String, port: u16| {
-        if !targets.contains(&(name.clone(), port)) {
-            targets.push((name, port));
+    let mut targets = Vec::new();
+    let mut add = |name: String, port: u16, addresses| {
+        let target = (name, port, addresses);
+        if !targets.contains(&target) {
+            targets.push(target);
         }
     };
-    for host in Host::ALL {
+    for host in hosts {
         let Some(origin) = report.endpoints[host.name()].as_str() else {
             continue;
         };
         let (scheme, name, port) = origin_parts(origin);
-        if scheme != "https" {
+        if uses_tls(host.name(), scheme, streams) != Some(true) {
             continue;
         }
-        add(server_name(name), port);
+        let binds = report.binds.get(host.name());
+        let sni = server_name(name);
+        let addresses = if host.is_dedicated() {
+            resolved_probe(name, port, binds, names)
+        } else {
+            None
+        };
+        let addresses = addresses.or_else(|| connect_addresses(&sni, port, binds));
+        add(sni, port, addresses);
         if *host == Host::KeyVault && name.eq_ignore_ascii_case("localhost") {
-            add(vault_host(&report.cloud, WILDCARD_LABEL), port);
+            let vault = vault_host(&report.cloud, WILDCARD_LABEL);
+            let addresses = connect_addresses(&vault, port, binds);
+            add(vault, port, addresses);
         }
     }
     let mut verified = Vec::new();
     let mut refused = Vec::new();
     let mut elsewhere = Vec::new();
-    for (name, port) in &targets {
-        let Some(addresses) = connect_addresses(name, *port) else {
+    for (name, port, addresses) in &targets {
+        let Some(addresses) = addresses else {
             elsewhere.push(format!("{name} on port {port}"));
             continue;
         };
-        match verify_served_chain(root.certificate_der(), &addresses, name, HANDSHAKE_LIMIT) {
+        match verify_served_chain(root.certificate_der(), addresses, name, HANDSHAKE_LIMIT) {
             Ok(()) => verified.push(format!("{name} on port {port}")),
             Err(error) => refused.push(format!("{name} on port {port}: {error}")),
         }
@@ -677,7 +1004,7 @@ fn served_certificates(environment: &Environment, report: &Report) -> Option<Che
         Check::ready(
             name,
             format!(
-                "Each HTTPS listener presents a certificate that chains to the installation root \
+                "Each TLS listener presents a certificate that chains to the installation root \
                  {fingerprint}: {}.",
                 verified.join(", ")
             ),
@@ -695,12 +1022,37 @@ fn served_certificates(environment: &Environment, report: &Report) -> Option<Che
         }
         if !elsewhere.is_empty() {
             why.push(format!(
-                "The instance reports {}, at an address that isn't loopback, so status doesn't \
-                 connect there: it checks only listeners on this machine.",
+                "For {}, the origin's address isn't loopback or the listener has no loopback \
+                 bind address. Status checks only this machine and doesn't connect there.",
                 elsewhere.join(", ")
             ));
         }
         Check::unknown(name, why.join(" "), None)
+    })
+}
+
+/// Named probes can leave the standard loopback addresses only after the name check
+/// confirms the hosts-file addresses and the listener serves them all.
+fn resolved_probe(
+    name: &str,
+    port: u16,
+    binds: Option<&Value>,
+    names: &[Check],
+) -> Option<Vec<SocketAddr>> {
+    let binds = bind_addresses(Some(binds?));
+    let check = names.iter().find(|check| {
+        check.name == name && check.state == State::Ready && check.resolver.is_none()
+    })?;
+    let addresses = check.addresses.as_deref()?;
+    (!addresses.is_empty()
+        && addresses
+            .iter()
+            .all(|&ip| on_machine(ip) && accepts_address(&binds, ip)))
+    .then(|| {
+        addresses
+            .iter()
+            .map(|&ip| SocketAddr::new(ip, port))
+            .collect()
     })
 }
 
@@ -717,40 +1069,60 @@ fn server_name(name: &str) -> String {
     )
 }
 
-/// Where `status` connects to reach the listener for `name` on `port`: the address itself when
-/// it's loopback, or for a name, the loopback addresses it resolves to, so connecting sends no
-/// lookup. `None` for an address that isn't loopback, which `status` never connects to.
-fn connect_addresses(name: &str, port: u16) -> Option<Vec<SocketAddr>> {
-    match name.parse::<IpAddr>() {
-        Ok(address) => on_machine(address).then(|| vec![SocketAddr::new(address, port)]),
-        Err(_) => Some(vec![
-            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
-            SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), port),
-        ]),
+fn bind_addresses(binds: Option<&Value>) -> Vec<IpAddr> {
+    match binds {
+        Some(value) => value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|ip| ip.as_str()?.parse().ok())
+            .collect(),
+        None => vec![Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()],
     }
+}
+
+/// For an IP origin, probe that address when it's loopback. Use reported bind addresses only
+/// for localhost, whose reachability is checked separately. Other names keep the legacy
+/// probe on the standard loopback addresses.
+fn connect_addresses(name: &str, port: u16, binds: Option<&Value>) -> Option<Vec<SocketAddr>> {
+    if let Ok(address) = name.parse::<IpAddr>() {
+        return on_machine(address).then(|| vec![SocketAddr::new(address, port)]);
+    }
+    let binds = binds.filter(|_| name.eq_ignore_ascii_case("localhost"));
+    let addresses: Vec<_> = bind_addresses(binds)
+        .into_iter()
+        .map(reached_at)
+        .filter(|address| on_machine(*address))
+        .map(|address| SocketAddr::new(address, port))
+        .collect();
+    (!addresses.is_empty()).then_some(addresses)
 }
 
 /// Each name in `endpoints`, the running hosts' origins from `/api/status`, that a client must
 /// resolve, in the order `start` lists the hosts. `localhost` and IP addresses need no lookup.
 /// When Key Vault runs, `vaults`, the vault names, follows its origin's name.
-fn served_names(endpoints: &Value, vaults: Option<&str>) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    let mut add = |name: &str| {
-        if !names.iter().any(|served| served == name) {
-            names.push(name.to_owned());
+fn served_names(endpoints: &Value, vaults: Option<&str>, hosts: &[Host]) -> Vec<(Host, String)> {
+    let mut names: Vec<(Host, String)> = Vec::new();
+    let mut add = |host: Host, name: &str| {
+        if let Some((previous, _)) = names.iter_mut().find(|(_, served)| served == name) {
+            if host.is_dedicated() {
+                *previous = host;
+            }
+        } else {
+            names.push((host, name.to_owned()));
         }
     };
-    for host in Host::ALL {
+    for host in hosts {
         let Some(origin) = endpoints[host.name()].as_str() else {
             continue;
         };
         let (_, name, _) = origin_parts(origin);
         let address = origin_address(name).is_some();
         if !(name.eq_ignore_ascii_case("localhost") || address) {
-            add(name);
+            add(*host, name);
         }
         if let (Host::KeyVault, Some(vaults)) = (host, vaults) {
-            add(vaults);
+            add(*host, vaults);
         }
     }
     names
@@ -922,8 +1294,8 @@ impl NameSources {
     /// `localhost` to loopback, as RFC 6761 reserves them.
     fn statuses(&self, source: &str, name: &str, listed: bool) -> Option<&'static [Status]> {
         Some(match source {
-            "files" if !self.hosts_exist => &[Status::Unavail],
             "files" if listed => &[Status::Success],
+            "files" if !self.hosts_exist => &[Status::Unavail],
             "myhostname" if under_localhost(name) => &[Status::Success],
             "files" | "myhostname" => &[Status::NotFound],
             "resolve" if !self.resolved => &[Status::Unavail],
@@ -1116,7 +1488,7 @@ fn name_check(
         .iter()
         .filter(|(listed, _)| !listed.contains('*') && host_matches(name, listed))
         .collect();
-    if let Some((other, _)) = matching.iter().find(|(_, address)| !address.is_loopback()) {
+    if let Some((other, _)) = matching.iter().find(|(_, address)| !on_machine(*address)) {
         let addresses: Vec<IpAddr> = matching
             .iter()
             .filter(|(listed, _)| listed == other)
@@ -1285,7 +1657,7 @@ fn nsswitch_check(
         .iter()
         .find(|source| **source != "files")
         .unwrap_or(&found[0]);
-    Check::ready(
+    let mut check = Check::ready(
         name,
         format!(
             "{name} resolves to loopback on this machine: a lookup in {order} ends with \
@@ -1293,10 +1665,9 @@ fn nsswitch_check(
              resolves every name under localhost to loopback, as RFC 6761 reserves them."
         ),
     )
-    .with_addresses(&[
-        IpAddr::V4(Ipv4Addr::LOCALHOST),
-        IpAddr::V6(Ipv6Addr::LOCALHOST),
-    ])
+    .with_addresses(&LOOPBACK);
+    check.resolver = Some((*source).to_owned());
+    check
 }
 
 #[cfg(test)]
@@ -1332,6 +1703,440 @@ mod tests {
     const DEFAULT_VAULTS: &str = "*.vault.azure-double.localhost";
 
     #[test]
+    fn name_checks_keep_an_opt_in_listener_when_its_name_does_not_resolve() {
+        let name = "example.azure-double.localhost";
+        let report = Report {
+            named: false,
+            endpoints: json!({"example": format!("https://{name}:12345/")}),
+            binds: json!({"example": ["127.0.0.2"]}),
+            cloud: CloudProfile::public(),
+        };
+        let check = |hosts, order| {
+            let sources = NameSources::from_files(Platform::Linux, Ok(hosts), Ok(Some(order)));
+            let checks = name_checks(&report, &sources, &[Host::Named("example")], DEFAULT_PORTAL);
+            assert_eq!(checks.len(), 1);
+            checks[0].to_json()
+        };
+        let missing = check(String::new(), "hosts: files");
+        assert_eq!(missing["hostsLine"], format!("127.0.0.2 {name}"));
+        assert!(missing.get("command").is_none(), "{missing}");
+        assert!(missing.get("docs").is_none(), "{missing}");
+        let elsewhere = check(format!("192.0.2.1 {name}"), "hosts: files");
+        assert_eq!(elsewhere["remove"], name);
+        assert_eq!(elsewhere["hostsLine"], format!("127.0.0.2 {name}"));
+        assert!(elsewhere.get("command").is_none(), "{elsewhere}");
+        let wrong_loopback = check(format!("127.0.0.1 {name}"), "hosts: files");
+        assert_eq!(wrong_loopback["state"], "gap");
+        assert_eq!(wrong_loopback["remove"], name);
+        let replacement = wrong_loopback["hostsLine"]
+            .as_str()
+            .expect("replacement line");
+        assert_eq!(replacement, format!("127.0.0.2 {name}"));
+        assert_eq!(
+            check(replacement.to_owned(), "hosts: files")["state"],
+            "ready"
+        );
+        let mapped = check(format!("127.0.0.2 {name}"), "hosts: files myhostname");
+        assert_eq!(mapped["state"], "ready");
+        let dns_first = check(format!("127.0.0.2 {name}"), "hosts: dns files");
+        assert_eq!(dns_first["state"], "unknown");
+        assert!(dns_first.get("hostsLine").is_none(), "{dns_first}");
+        let skipped = check(format!("127.0.0.2 {name}"), "hosts: myhostname files");
+        assert_eq!(skipped["state"], "gap", "{skipped}");
+        assert!(
+            skipped["setting"]
+                .as_str()
+                .is_some_and(|setting| setting.contains("put files first")),
+            "{skipped}"
+        );
+        assert_eq!(skipped["file"], RESOLVER_FILE, "{skipped}");
+        assert!(skipped.get("hostsLine").is_none(), "{skipped}");
+        assert!(skipped.get("docs").is_none(), "{skipped}");
+        let continued = check(
+            format!("127.0.0.2 {name}"),
+            "hosts: files [SUCCESS=continue] myhostname",
+        );
+        assert_eq!(continued["state"], "gap", "{continued}");
+        assert_eq!(continued["setting"], FILES_FIRST, "{continued}");
+        assert_eq!(
+            check(
+                format!("127.0.0.2 {name}"),
+                "hosts: files [SUCCESS=return] myhostname",
+            )["state"],
+            "ready"
+        );
+        let absent = check(String::new(), "hosts: myhostname files");
+        assert_eq!(absent["hostsLine"], format!("127.0.0.2 {name}"), "{absent}");
+        assert_eq!(absent["setting"], FILES_FIRST, "{absent}");
+        assert!(absent.get("remove").is_none(), "{absent}");
+        let conflicting = check(format!("127.0.0.1 {name}"), "hosts: myhostname files");
+        assert_eq!(conflicting["remove"], name, "{conflicting}");
+        assert_eq!(conflicting["removeAddresses"], json!(["127.0.0.1"]));
+        assert_eq!(conflicting["hostsLine"], format!("127.0.0.2 {name}"));
+        assert_eq!(conflicting["file"], "/etc/hosts");
+        assert_eq!(conflicting["setting"], FILES_FIRST);
+        assert_eq!(conflicting["resolverFile"], RESOLVER_FILE);
+        let mixed = check(
+            format!("127.0.0.1 {name}\n127.0.0.2 {name}"),
+            "hosts: files myhostname",
+        );
+        assert_eq!(mixed["state"], "gap", "{mixed}");
+        assert_eq!(mixed["addresses"], json!(["127.0.0.1", "127.0.0.2"]));
+        assert_eq!(mixed["remove"], name, "{mixed}");
+        assert!(mixed.get("hostsLine").is_none(), "{mixed}");
+    }
+
+    /// Applies each change that the JSON report `check` names to the hosts file `hosts` and the
+    /// resolver order `nsswitch`, and nothing else.
+    fn apply(check: &Value, hosts: &str, nsswitch: Option<&str>) -> (String, Option<String>) {
+        let removed: Vec<&str> = check["removeAddresses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let mut lines: Vec<&str> = hosts
+            .lines()
+            .filter(|line| !removed.iter().any(|ip| line.starts_with(&format!("{ip} "))))
+            .collect();
+        lines.extend(check["hostsLine"].as_str());
+        let nsswitch = if check["setting"] == FILES_FIRST {
+            Some("hosts: files myhostname dns".to_owned())
+        } else {
+            nsswitch.map(str::to_owned)
+        };
+        (lines.join("\n"), nsswitch)
+    }
+
+    #[test]
+    fn the_structured_remedy_alone_makes_a_dedicated_name_ready() {
+        let name = "queue.azure-double.localhost";
+        let right = format!("127.0.0.2 {name}");
+        let wrong = format!("127.0.0.1 {name}");
+        let elsewhere = format!("192.0.2.1 {name}");
+        let mixed = format!("{wrong}\n{right}");
+        // Each order, with whether it lets the hosts file answer first.
+        let orders = [
+            (Some("hosts: files"), true),
+            (Some("hosts: files myhostname"), true),
+            (Some("hosts: files dns"), true),
+            (Some("hosts: myhostname files"), false),
+            (Some("hosts: files [SUCCESS=continue] myhostname"), false),
+            (Some("hosts: files [SUCCESS=merge] dns"), false),
+            (Some("hosts: dns files"), false),
+            (Some("hosts: myhostname"), false),
+            (None, true),
+        ];
+        // Each hosts file, with the address to remove and whether a line is missing.
+        let files = [
+            ("", None, true),
+            (right.as_str(), None, false),
+            (wrong.as_str(), Some("127.0.0.1"), true),
+            (elsewhere.as_str(), Some("192.0.2.1"), true),
+            (mixed.as_str(), Some("127.0.0.1"), false),
+        ];
+        let binds = json!(["127.0.0.2"]);
+        for (order, files_first) in orders {
+            for (hosts, removed, missing) in files {
+                let check = dedicated_name_check(name, &linux(order, hosts), &binds);
+                let report = check.to_json();
+                let case = format!("{order:?} with {hosts:?}: {report}");
+                let changes = removed.is_some() || missing;
+                assert_eq!(
+                    check.state == State::Ready,
+                    files_first && !changes,
+                    "{case}"
+                );
+                assert_eq!(report["removeAddresses"][0].as_str(), removed, "{case}");
+                assert_eq!(report.get("remove").is_some(), removed.is_some(), "{case}");
+                assert_eq!(report.get("hostsLine").is_some(), missing, "{case}");
+                assert_eq!(report.get("setting").is_some(), !files_first, "{case}");
+                assert_eq!(
+                    report.get("resolverFile").is_some(),
+                    changes && !files_first,
+                    "{case}"
+                );
+                let text = to_text(&[check]);
+                assert_eq!(text.contains("Remove: "), removed.is_some(), "{text}");
+                assert_eq!(text.contains("Add: "), missing, "{text}");
+                assert_eq!(text.contains("Set: "), !files_first, "{text}");
+                let (hosts, order) = apply(&report, hosts, order);
+                let fixed = dedicated_name_check(name, &linux(order.as_deref(), &hosts), &binds);
+                assert_eq!(fixed.state, State::Ready, "{case}, then {fixed:?}");
+                assert_eq!(fixed.remedy, None, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_order_glibc_cannot_parse_gets_only_the_hosts_file_changes() {
+        let name = "queue.azure-double.localhost";
+        let binds = json!(["127.0.0.2"]);
+        let order = Some("hosts: files [SUCCESS");
+        let right = format!("127.0.0.2 {name}");
+        let check = |hosts: &str| dedicated_name_check(name, &linux(order, hosts), &binds);
+        let mapped = check(&right);
+        assert_eq!(mapped.state, State::Unknown);
+        assert_eq!(mapped.remedy, None);
+        let missing = check("").to_json();
+        assert_eq!(missing["state"], "unknown", "{missing}");
+        assert_eq!(missing["hostsLine"], right, "{missing}");
+        assert!(missing.get("setting").is_none(), "{missing}");
+        let elsewhere = check(&format!("192.0.2.1 {name}")).to_json();
+        assert_eq!(elsewhere["state"], "gap", "{elsewhere}");
+        assert_eq!(
+            elsewhere["removeAddresses"],
+            json!(["192.0.2.1"]),
+            "{elsewhere}"
+        );
+        assert_eq!(elsewhere["hostsLine"], right, "{elsewhere}");
+        assert!(elsewhere.get("setting").is_none(), "{elsewhere}");
+        assert!(
+            elsewhere["detail"]
+                .as_str()
+                .unwrap()
+                .contains(RESOLVER_FILE),
+            "{elsewhere}"
+        );
+        let unreadable = NameSources::from_files(
+            Platform::Linux,
+            Err("Cannot read /etc/hosts".to_owned()),
+            Ok(Some("hosts: dns files")),
+        );
+        let unreadable = dedicated_name_check(name, &unreadable, &binds);
+        assert_eq!(unreadable.state, State::Unknown);
+        assert_eq!(unreadable.remedy, None);
+    }
+
+    #[test]
+    fn a_missing_hosts_file_needs_only_the_line_when_linux_asks_files_first() {
+        let name = "queue.azure-double.localhost";
+        let mut sources = linux(Some("hosts: files [UNAVAIL=return] dns"), "");
+        sources.hosts_exist = false;
+        let check = dedicated_name_check(name, &sources, &json!(["127.0.0.2"])).to_json();
+        assert_eq!(check["state"], "gap", "{check}");
+        assert_eq!(check["hostsLine"], format!("127.0.0.2 {name}"), "{check}");
+        assert!(check.get("setting").is_none(), "{check}");
+    }
+
+    #[test]
+    fn a_dedicated_listener_must_serve_the_address_an_ipv4_client_uses() {
+        let name = "queue.azure-double.localhost";
+        let binds = json!(["127.0.0.2"]);
+        let sources = linux(Some("hosts: myhostname"), "");
+        let check = dedicated_name_check(name, &sources, &binds).to_json();
+        assert_eq!(check["state"], "gap", "{check}");
+        assert!(
+            check["detail"].as_str().unwrap().contains("127.0.0.1"),
+            "{check}"
+        );
+        assert_eq!(check["setting"], FILES_FIRST);
+        let hosts = format!("127.0.0.2 {name}");
+        let corrected = linux(Some("hosts: files myhostname"), &hosts);
+        assert_eq!(
+            dedicated_name_check(name, &corrected, &binds).state,
+            State::Ready
+        );
+    }
+
+    #[test]
+    fn an_ipv6_only_listener_is_not_ready_for_ipv4_only_lookups() {
+        let name = "queue.azure-double.localhost";
+        for hosts in ["::1", "::ffff:127.0.0.1", "127.0.0.1"] {
+            let hosts = format!("{hosts} {name}");
+            for binds in [json!(["::1"]), json!(["::"])] {
+                let check = |binds| {
+                    let sources = linux(Some("hosts: files [SUCCESS=return] myhostname"), &hosts);
+                    dedicated_name_check(name, &sources, binds).to_json()
+                };
+                let report = check(&binds);
+                assert_eq!(report["state"], "gap", "{hosts}: {report}");
+                assert!(
+                    report["detail"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("Also give --bind 127.0.0.1")),
+                    "{report}"
+                );
+                // Every entry works once the listener has the IPv4 address too.
+                let fixed = check(&json!([binds[0], "127.0.0.1"]));
+                assert_eq!(fixed["state"], "ready", "{hosts}: {fixed}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_ipv6_hosts_entry_needs_the_ipv4_address_glibc_gives_for_it() {
+        let name = "queue.azure-double.localhost";
+        let binds = json!(["::1", "127.0.0.2"]);
+        let sources = linux(Some("hosts: files myhostname"), &format!("::1 {name}"));
+        let check = dedicated_name_check(name, &sources, &binds).to_json();
+        assert_eq!(check["state"], "gap", "{check}");
+        assert_eq!(check["removeAddresses"], json!(["::1"]), "{check}");
+        let right = format!("127.0.0.2 {name}");
+        assert_eq!(check["hostsLine"], right, "{check}");
+        let fixed = linux(Some("hosts: files myhostname"), &right);
+        assert_eq!(
+            dedicated_name_check(name, &fixed, &binds).state,
+            State::Ready
+        );
+    }
+
+    #[test]
+    fn an_ipv4_mapped_hosts_entry_reaches_the_ipv4_listener() {
+        let name = "queue.azure-double.localhost";
+        let mapped = format!("::ffff:127.0.0.2 {name}");
+        let sources = linux(Some("hosts: files myhostname"), &mapped);
+        let check = dedicated_name_check(name, &sources, &json!(["127.0.0.2"])).to_json();
+        assert_eq!(check["state"], "ready", "{check}");
+        assert_eq!(check["addresses"], json!(["::ffff:127.0.0.2"]), "{check}");
+        let other = dedicated_name_check(name, &sources, &json!(["127.0.0.1"])).to_json();
+        assert_eq!(other["state"], "gap", "{other}");
+        assert_eq!(other["removeAddresses"], json!(["::ffff:127.0.0.2"]));
+        let ipv6 = dedicated_name_check(name, &sources, &json!(["::1"])).to_json();
+        assert_eq!(ipv6["state"], "gap", "{ipv6}");
+    }
+
+    #[test]
+    fn status_cannot_tell_ipv4_only_lookups_from_an_ipv6_entry_off_linux() {
+        let name = "queue.azure-double.localhost";
+        let both = json!(["::1", "127.0.0.1"]);
+        for platform in [Platform::Windows, Platform::MacOs] {
+            let check = |hosts: &str, binds| {
+                let mut sources = linux(None, hosts);
+                sources.platform = platform;
+                dedicated_name_check(name, &sources, binds).to_json()
+            };
+            let ipv6 = format!("::1 {name}");
+            let report = check(&ipv6, &both);
+            assert_eq!(report["state"], "unknown", "{report}");
+            let line = format!("127.0.0.1 {name}");
+            assert_eq!(report["hostsLine"], line, "{report}");
+            let fixed = check(&format!("{ipv6}\n{line}"), &both);
+            assert_eq!(fixed["state"], "ready", "{fixed}");
+            let only = check(&ipv6, &json!(["::1"]));
+            assert_eq!(only["state"], "unknown", "{only}");
+        }
+    }
+
+    #[test]
+    fn the_resolver_must_keep_an_existing_working_hosts_mapping() {
+        let name = "queue.azure-double.localhost";
+        let binds = json!(["127.0.0.2"]);
+        let hosts = format!("127.0.0.2 {name}");
+        let mut sources = linux(
+            Some("hosts: files [SUCCESS=continue] resolve [UNAVAIL=return]"),
+            &hosts,
+        );
+        sources.resolved = false;
+        let check = dedicated_name_check(name, &sources, &binds).to_json();
+        assert_eq!(check["state"], "gap", "{check}");
+        assert_eq!(check["setting"], FILES_FIRST, "{check}");
+        assert_eq!(check["file"], RESOLVER_FILE);
+        assert!(check.get("hostsLine").is_none(), "{check}");
+        let fixed = linux(
+            Some("hosts: files [SUCCESS=return] resolve [UNAVAIL=return]"),
+            &hosts,
+        );
+        assert_eq!(
+            dedicated_name_check(name, &fixed, &binds).state,
+            State::Ready
+        );
+    }
+
+    #[test]
+    fn fixing_a_skipped_mixed_hosts_mapping_requires_both_changes() {
+        let name = "queue.azure-double.localhost";
+        let binds = json!(["127.0.0.2"]);
+        let wrong = format!("127.0.0.1 {name}");
+        let correct = format!("127.0.0.2 {name}");
+        let mixed = format!("{wrong}\n{correct}");
+        let check = |order, hosts| {
+            let mut sources = linux(Some(order), hosts);
+            sources.resolved = false;
+            dedicated_name_check(name, &sources, &binds)
+        };
+        let skips = "hosts: files [SUCCESS=continue] resolve [UNAVAIL=return]";
+        let keeps = "hosts: files [SUCCESS=return] resolve [UNAVAIL=return]";
+        let initial = check(skips, &mixed);
+        let report = initial.to_json();
+        assert_eq!(report["state"], "gap", "{report}");
+        assert_eq!(report["remove"], name, "{report}");
+        assert_eq!(report["removeAddresses"], json!(["127.0.0.1"]));
+        assert_eq!(report["file"], "/etc/hosts");
+        assert_eq!(report["setting"], FILES_FIRST);
+        assert_eq!(report["resolverFile"], RESOLVER_FILE);
+        assert!(report.get("hostsLine").is_none(), "{report}");
+        let text = to_text(&[initial]);
+        assert!(
+            text.contains(&format!(
+                "Remove: entries in /etc/hosts that map {name} to 127.0.0.1"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("Set: {FILES_FIRST} in {RESOLVER_FILE}")),
+            "{text}"
+        );
+        assert_eq!(check(keeps, &mixed).state, State::Gap);
+        assert_eq!(check(skips, &correct).state, State::Gap);
+        assert_eq!(check(keeps, &correct).state, State::Ready);
+        let missing = check(skips, &wrong).to_json();
+        assert_eq!(missing["remove"], name, "{missing}");
+        assert_eq!(missing["hostsLine"], correct, "{missing}");
+        assert_eq!(missing["setting"], FILES_FIRST, "{missing}");
+        let mut sources = linux(Some(skips), &mixed);
+        sources.resolved = false;
+        let reversed = dedicated_name_check(name, &sources, &json!(["127.0.0.1"])).to_json();
+        assert_eq!(reversed["removeAddresses"], json!(["127.0.0.2"]));
+    }
+
+    #[test]
+    fn a_named_certificate_probe_uses_only_confirmed_addresses() {
+        let name = "queue.azure-double.localhost";
+        let binds = json!(["0.0.0.0", "::1"]);
+        let probe = |hosts, order| {
+            let sources = linux(Some(order), hosts);
+            let check = dedicated_name_check(name, &sources, &binds);
+            resolved_probe(name, 7443, Some(&binds), &[check])
+        };
+        let mapped = "127.0.0.2 queue.azure-double.localhost";
+        assert_eq!(
+            probe(mapped, "hosts: files myhostname"),
+            Some(vec!["127.0.0.2:7443".parse().expect("an address")])
+        );
+        assert_eq!(probe(mapped, "hosts: dns files"), None);
+        assert_eq!(probe(mapped, "hosts: myhostname files"), None);
+        assert_eq!(
+            probe(
+                "127.0.0.2 queue.azure-double.localhost\n192.0.2.1 queue.azure-double.localhost",
+                "hosts: files"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn the_text_report_explains_how_to_replace_a_wrong_hosts_entry() {
+        let name = "queue.azure-double.localhost";
+        let sources = NameSources::from_files(
+            Platform::Linux,
+            Ok(format!("127.0.0.1 {name}")),
+            Ok(Some("hosts: files")),
+        );
+        let binds = json!(["127.0.0.2"]);
+        let check = dedicated_name_check(name, &sources, &binds);
+        let output = to_text(&[check]);
+        assert!(
+            output.contains(&format!("Remove: entries in /etc/hosts that map {name}")),
+            "{output}"
+        );
+        assert!(
+            output.contains(&format!("Add: 127.0.0.2 {name} to /etc/hosts")),
+            "{output}"
+        );
+    }
+
+    #[test]
     fn only_names_other_than_localhost_and_addresses_are_checked() {
         let endpoints = json!({
             "portal": "http://127.0.0.1:7400/",
@@ -1343,16 +2148,19 @@ mod tests {
         });
         let team = CloudProfile::azure_double("team.localhost").expect("a valid suffix");
         let vaults = vault_host(&team, "*");
-        let named = ["management.team.localhost", "*.vault.team.localhost"];
-        assert_eq!(served_names(&endpoints, Some(&vaults)), named);
+        let named = [
+            (Host::DevOps, "management.team.localhost".to_owned()),
+            (Host::KeyVault, "*.vault.team.localhost".to_owned()),
+        ];
+        assert_eq!(served_names(&endpoints, Some(&vaults), Host::ALL), named);
         assert_eq!(
-            served_names(&endpoints, None),
+            served_names(&endpoints, None, Host::ALL),
             named,
             "the wildcard Key Vault origin gives the same name as the vault names"
         );
         assert_eq!(
-            served_names(&Value::Null, Some(&vaults)),
-            Vec::<String>::new()
+            served_names(&Value::Null, Some(&vaults), Host::ALL),
+            Vec::new()
         );
 
         let default = json!({
@@ -1360,8 +2168,12 @@ mod tests {
             "keyVault": "https://localhost:7404/",
         });
         assert_eq!(
-            served_names(&default, Some(&vault_host(&CloudProfile::public(), "*"))),
-            [DEFAULT_VAULTS],
+            served_names(
+                &default,
+                Some(&vault_host(&CloudProfile::public(), "*")),
+                Host::ALL
+            ),
+            [(Host::KeyVault, DEFAULT_VAULTS.to_owned())],
             "under the default, vault names are under vault.azure-double.localhost"
         );
     }
@@ -1376,7 +2188,7 @@ mod tests {
                 "keyVault": "https://localhost:7404/",
             },
         });
-        let report = readiness(&ready).expect("a readiness report");
+        let report = readiness(&ready, &[]).expect("a readiness report");
         assert!(!report.named);
         assert_eq!(report.endpoints, ready["endpoints"]);
 
@@ -1405,7 +2217,7 @@ mod tests {
             json!({"status": "ready", "addressing": "named",
                    "endpoints": {"portal": "http://127.0.0.1:7400/"}}),
         ] {
-            assert!(readiness(&status).is_err(), "{status}");
+            assert!(readiness(&status, &[]).is_err(), "{status}");
         }
 
         let named = json!({
@@ -1414,7 +2226,7 @@ mod tests {
             "cloud": {"name": "team.localhost"},
             "endpoints": {"portal": "http://127.0.0.1:7400/"},
         });
-        let report = readiness(&named).expect("a readiness report");
+        let report = readiness(&named, &[]).expect("a readiness report");
         assert!(report.named);
         assert_eq!(vault_host(&report.cloud, "*"), "*.vault.team.localhost");
     }
@@ -1429,7 +2241,7 @@ mod tests {
             "https://management.team.localhost/",
             "http://localhost/",
         ] {
-            assert!(is_origin(origin), "{origin}");
+            assert!(is_origin("keyVault", origin, &[]), "{origin}");
         }
         for origin in [
             "",
@@ -1439,16 +2251,78 @@ mod tests {
             "https://localhost:7400/path",
             "https://localhost:port/",
         ] {
-            assert!(!is_origin(origin), "{origin}");
+            assert!(!is_origin("keyVault", origin, &[]), "{origin}");
+        }
+    }
+
+    /// The stream listener that the tests declare.
+    const AMQP: [(Host, &str); 1] = [(Host::Named("serviceBus"), "amqp")];
+
+    /// Two stream listeners, where the TLS scheme of the first is the plain scheme of the second.
+    const OVERLAPPING: [(Host, &str); 2] = [
+        (Host::Named("redis"), "redis"),
+        (Host::Named("other"), "rediss"),
+    ];
+
+    #[test]
+    fn a_stream_origin_has_a_declared_scheme_and_a_port() {
+        for origin in ["amqp://localhost:5672/", "amqps://localhost:5671"] {
+            assert!(is_origin("serviceBus", origin, &AMQP), "{origin}");
+            assert!(!is_origin("keyVault", origin, &[]), "{origin}");
+        }
+        for origin in [
+            "amqps://localhost/",
+            "amqp://localhost",
+            "amqpss://localhost:5671/",
+            "amqps://localhost:5671/path",
+            "ftp://localhost:7400/",
+        ] {
+            assert!(!is_origin("serviceBus", origin, &AMQP), "{origin}");
+        }
+    }
+
+    #[test]
+    fn a_listeners_own_declaration_says_whether_its_scheme_uses_tls() {
+        for (host, origin, tls) in [
+            ("redis", "redis://localhost:6379/", Some(false)),
+            ("redis", "rediss://localhost:6379/", Some(true)),
+            ("redis", "redisss://localhost:6379/", None),
+            ("other", "redis://localhost:6379/", None),
+            ("other", "rediss://localhost:6379/", Some(false)),
+            ("other", "redisss://localhost:6379/", Some(true)),
+            ("redis", "https://localhost:6379/", None),
+            ("portal", "https://localhost:6379/", Some(true)),
+        ] {
+            let mut declared = OVERLAPPING;
+            for _ in 0..declared.len() {
+                let scheme = origin_parts(origin).0;
+                assert_eq!(uses_tls(host, scheme, &declared), tls, "{host} {origin}");
+                assert_eq!(
+                    is_origin(host, origin, &declared),
+                    tls.is_some(),
+                    "{origin}"
+                );
+                let endpoints = json!({"portal": "http://127.0.0.1:7400/", host: origin});
+                assert_eq!(
+                    serves_tls(&endpoints, &declared),
+                    tls == Some(true),
+                    "{endpoints}"
+                );
+                declared.reverse();
+            }
         }
     }
 
     #[test]
     fn a_host_this_azure_double_does_not_know_is_unknown() {
-        let checks = unknown_endpoints(&json!({
-            "portal": "http://127.0.0.1:7400/",
-            "futureService": "https://localhost:7499/",
-        }));
+        let checks = unknown_endpoints(
+            &json!({
+                "portal": "http://127.0.0.1:7400/",
+                "example": "https://localhost:7409/",
+                "futureService": "https://localhost:7499/",
+            }),
+            &[Host::Portal, Host::Named("example")],
+        );
         assert_eq!(checks.len(), 1);
         assert_eq!(checks[0].name, "futureService");
         assert_eq!(checks[0].state, State::Unknown);
@@ -1535,7 +2409,7 @@ mod tests {
         assert_eq!(ready.state, State::Ready, "{}", ready.detail);
         assert_eq!(
             ready.addresses,
-            Some(vec!["127.0.0.1".to_owned(), "::1".to_owned()])
+            Some(vec![Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()])
         );
         assert_eq!(
             vault_check(&linux(
@@ -1559,7 +2433,7 @@ mod tests {
         assert_eq!(
             default_order.state,
             State::Unknown,
-            "glibc's default order asks dns first"
+            "glibc's default order asks dns after the hosts file, which can't list every vault"
         );
         assert!(
             default_order.detail.contains("glibc's default order"),
@@ -1612,6 +2486,16 @@ mod tests {
         let line = "127.0.0.1 management.team.localhost\n";
         assert_eq!(check(Some("hosts: files dns\n"), line).state, State::Ready);
         assert_eq!(
+            check(None, line).state,
+            State::Ready,
+            "glibc's default order reads the hosts file first"
+        );
+        assert_eq!(
+            check(None, "").state,
+            State::Unknown,
+            "glibc's default order then asks dns"
+        );
+        assert_eq!(
             check(Some("hosts: dns files\n"), line).state,
             State::Unknown,
             "dns is asked before the hosts file"
@@ -1623,7 +2507,10 @@ mod tests {
         );
         assert_eq!(elsewhere.state, State::Gap);
         assert_eq!(elsewhere.remedy, Some(fix.clone()));
-        assert_eq!(elsewhere.addresses, Some(vec!["10.0.0.1".to_owned()]));
+        assert_eq!(
+            elsewhere.addresses,
+            Some(vec![Ipv4Addr::new(10, 0, 0, 1).into()])
+        );
     }
 
     /// A source that finds a name ends the lookup only when the action after `SUCCESS` is
@@ -1714,15 +2601,15 @@ mod tests {
     }
 
     /// `status` connects only to loopback: to an address a report names only when it's
-    /// loopback, and for a name, to the loopback addresses.
+    /// loopback, and for a name, to the applicable loopback addresses.
     #[test]
     fn status_connects_to_no_address_off_the_machine() {
         for address in ["192.0.2.1", "0.0.0.0", "::", "::ffff:10.0.0.1", "fe80::1"] {
-            assert_eq!(connect_addresses(address, 443), None, "{address}");
+            assert_eq!(connect_addresses(address, 443, None), None, "{address}");
         }
         for address in ["127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1"] {
             assert_eq!(
-                connect_addresses(address, 443),
+                connect_addresses(address, 443, None),
                 Some(vec![SocketAddr::new(
                     address.parse().expect("an address"),
                     443
@@ -1731,11 +2618,41 @@ mod tests {
             );
         }
         assert!(
-            connect_addresses("management.team.localhost", 443)
+            connect_addresses("management.team.localhost", 443, None)
                 .expect("loopback addresses")
                 .iter()
                 .all(|address| address.ip().is_loopback())
         );
+        assert_eq!(
+            connect_addresses(
+                "LOCALHOST",
+                443,
+                Some(&json!(["192.0.2.1", "127.0.0.2", "::"]))
+            ),
+            Some(vec![
+                "127.0.0.2:443".parse().expect("an address"),
+                "[::1]:443".parse().expect("an address")
+            ])
+        );
+        assert_eq!(
+            connect_addresses("localhost", 443, Some(&json!(["192.0.2.1"]))),
+            None
+        );
+        let disjoint_bind = json!(["127.0.0.2"]);
+        assert_eq!(
+            connect_addresses("127.0.0.1", 443, Some(&disjoint_bind)),
+            Some(vec!["127.0.0.1:443".parse().expect("an address")])
+        );
+        for name in [
+            "queue.azure-double.localhost",
+            "probe.vault.azure-double.localhost",
+        ] {
+            assert_eq!(
+                connect_addresses(name, 443, Some(&disjoint_bind)),
+                connect_addresses(name, 443, None),
+                "{name}"
+            );
+        }
         let checks = off_machine_addresses(&json!({
             "portal": "http://127.0.0.1:7400/",
             "graph": "http://10.0.0.5:7403/",
@@ -1808,11 +2725,12 @@ mod tests {
         assert_eq!(server_name("[::1]"), "::1");
         assert_eq!(server_name("localhost"), "localhost");
         assert_eq!(
-            connect_addresses("::1", 7404),
+            connect_addresses("::1", 7404, None),
             Some(vec![SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 7404)])
         );
         assert_eq!(
-            connect_addresses("management.team.localhost", 7401).map(|addresses| addresses.len()),
+            connect_addresses("management.team.localhost", 7401, None)
+                .map(|addresses| addresses.len()),
             Some(2)
         );
     }
@@ -1837,16 +2755,34 @@ mod tests {
     }
 
     #[test]
-    fn https_needs_root_trust_and_http_alone_does_not() {
-        assert!(serves_https(&json!({
-            "portal": "http://127.0.0.1:7400/",
-            "keyVault": "https://localhost:7404/",
-        })));
-        assert!(!serves_https(&json!({
-            "portal": "http://127.0.0.1:7400/",
-            "resourceManager": "http://localhost:7401/",
-        })));
-        assert!(!serves_https(&Value::Null));
+    fn tls_needs_root_trust_and_http_alone_does_not() {
+        assert!(serves_tls(
+            &json!({
+                "portal": "http://127.0.0.1:7400/",
+                "keyVault": "https://localhost:7404/",
+            }),
+            &[]
+        ));
+        assert!(!serves_tls(
+            &json!({
+                "portal": "http://127.0.0.1:7400/",
+                "resourceManager": "http://localhost:7401/",
+            }),
+            &[]
+        ));
+        assert!(!serves_tls(&Value::Null, &[]));
+
+        let stream =
+            |origin: &str| json!({"portal": "http://127.0.0.1:7400/", "serviceBus": origin});
+        assert!(serves_tls(&stream("amqps://localhost:5671/"), &AMQP));
+        assert!(!serves_tls(&stream("amqp://localhost:5672/"), &AMQP));
+        assert!(
+            !serves_tls(
+                &stream("status://localhost:5672/"),
+                &[(Host::Named("serviceBus"), "status")]
+            ),
+            "a scheme that ends in s isn't TLS by itself"
+        );
     }
 
     #[test]

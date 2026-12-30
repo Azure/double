@@ -1,0 +1,35 @@
+name = "storage-account-metadata"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["127.0.0.1", "localhost"]
+required = [
+    "cli-native-account-fixture",
+    "cli-replace-and-clear-tags",
+    "sdk-switch-standard-sku",
+    "az-rest-tags-and-lists",
+    "cli-core-raw-empty-and-tags",
+    "cli-core-native-management",
+    "sdk-repeat-and-isolate-metadata",
+    "pipeline-patch-and-read",
+    "pipeline-absent-account",
+    "pipeline-no-authorization-header",
+    "pipeline-valid-tag-limits",
+    "shared-key-blob-survives-metadata-update",
+    "shared-key-queue-survives-metadata-update",
+]
+
+[excluded]
+pipeline-invalid-tag-limits = "Open: the PATCH status and unchanged state lack qualified reference evidence."
+
+[product]
+ready = 7400
+args = ["start", "--queue-origin", "https://localhost:7406", "--blob-origin", "https://localhost:7407", "--output", "json"]
+
+[[client]]
+name = "azure-cli-storage-update"
+image = "localhost/storage-account-metadata-acceptance-cli"
+results = "/tmp/storage-update-results.json"
+args = ["/tmp/storage-update-results.json"]
+versions = { "azure-cli" = "2.94.1", "azure-cli-core" = "2.94.1", "azure-mgmt-storage" = "25.3.0", "azure-core" = "1.39.0", "azure-storage-blob" = "12.29.0b1" }
+version_command = ["python3", "/acceptance/update.py", "--versions"]

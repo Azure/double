@@ -30,6 +30,8 @@ pub(super) enum Found<'a> {
     Route {
         provider: Arc<dyn Provider>,
         id: &'static str,
+        /// The route's path template, from which Resource Manager builds a resource ID.
+        template: &'static str,
         params: Vec<(&'static str, String)>,
     },
     /// The path matches routes on this host, but only for these other methods.
@@ -100,6 +102,7 @@ impl HostRoutes {
                 Found::Route {
                     provider: Arc::clone(provider),
                     id: route.id,
+                    template: route.path,
                     params: captured
                         .into_iter()
                         .map(|(name, value)| (name, value.to_owned()))
