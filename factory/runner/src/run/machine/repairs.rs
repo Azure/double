@@ -19,15 +19,34 @@ impl Run {
             .filter(|repair| {
                 (repair.step == id
                     || self.step(&repair.step).is_ok_and(|failing| {
-                        failing
-                            .transitions
-                            .failure
-                            .as_deref()
-                            .is_some_and(|failure| beside(&repair.step, failure) == id)
+                        let rules = &failing.transitions;
+                        let leads = |to: &Option<String>| {
+                            to.as_deref()
+                                .is_some_and(|to| beside(&repair.step, to) == id)
+                        };
+                        (leads(&rules.failure) || leads(&rules.output_failure))
+                            && self.sent_here(repair, id)
                     }))
                     && self.current(repair, id, inputs)
             })
             .collect()
+    }
+
+    /// Whether the failed attempt that `repair` records went on to step `id`: a step whose
+    /// failure transitions lead to different steps sends each failure to one of them. Attempts
+    /// count again from one when the inputs change, so the result is the one that read the
+    /// repair's inputs.
+    fn sent_here(&self, repair: &Repair, id: &str) -> bool {
+        self.record
+            .results
+            .iter()
+            .find(|result| {
+                !result.passed
+                    && result.step == repair.step
+                    && result.attempt == repair.attempt
+                    && result.inputs == repair.inputs
+            })
+            .is_none_or(|result| result.next == id)
     }
 
     /// Whether `repair` is about step `id`'s work on `inputs`. A step's own tasks count only on

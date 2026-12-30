@@ -296,6 +296,14 @@ const TESTS: &[harness::Test] = &[
         repair::repair_prompt_keeps_the_end_of_a_long_check_output,
     ),
     (
+        "repair_task_survives_an_earlier_attempt_that_went_elsewhere",
+        repair::repair_task_survives_an_earlier_attempt_that_went_elsewhere,
+    ),
+    (
+        "repair_task_survives_an_earlier_interrupted_attempt",
+        repair::repair_task_survives_an_earlier_interrupted_attempt,
+    ),
+    (
         "repair_prompt_carries_the_check_findings",
         repair::repair_prompt_carries_the_check_findings,
     ),
@@ -388,6 +396,14 @@ const TESTS: &[harness::Test] = &[
         shipped::reply_without_a_draft_check_still_fails_the_step_check,
     ),
     (
+        "evaluation_output_findings_retry_check_and_repair",
+        shipped::evaluation_output_findings_retry_check_and_repair,
+    ),
+    (
+        "build_defect_findings_still_route_to_the_build",
+        shipped::build_defect_findings_still_route_to_the_build,
+    ),
+    (
         "target_base_notes_do_not_repeat_the_crate_step",
         shipped::target_base_notes_do_not_repeat_the_crate_step,
     ),
@@ -398,6 +414,10 @@ const TESTS: &[harness::Test] = &[
     (
         "revalidate_sends_a_failing_step_to_repair",
         revalidate::revalidate_sends_a_failing_step_to_repair,
+    ),
+    (
+        "revalidate_takes_the_output_failure_step",
+        revalidate::revalidate_takes_the_output_failure_step,
     ),
     (
         "revalidate_step_limits_the_scope",
@@ -517,6 +537,11 @@ fn main() -> ExitCode {
         && mode == "listed"
     {
         return stand_in::listed(expected, actual);
+    }
+    if let [mode, expected, actual] = args.as_slice()
+        && mode == "graded"
+    {
+        return stand_in::graded(expected, actual);
     }
     if let [mode, expected, actual] = args.as_slice()
         && mode == "noisy"

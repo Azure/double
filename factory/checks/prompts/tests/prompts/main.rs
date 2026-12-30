@@ -447,6 +447,18 @@ const TESTS: &[harness::Test] = &[
         late::hollow_evaluation_is_named,
     ),
     (
+        "evaluation_output_findings_exit_4_from_contract_48",
+        late::evaluation_output_findings_exit_4_from_contract_48,
+    ),
+    (
+        "unreadable_evaluation_exits_4_from_contract_48",
+        late::unreadable_evaluation_exits_4_from_contract_48,
+    ),
+    (
+        "unreadable_verdicts_exit_4_from_contract_48",
+        late::unreadable_verdicts_exit_4_from_contract_48,
+    ),
+    (
         "evaluation_from_before_the_attempt_is_named",
         late::evaluation_from_before_the_attempt_is_named,
     ),

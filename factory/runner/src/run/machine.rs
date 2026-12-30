@@ -581,7 +581,7 @@ impl Run {
         };
         if result.passed && result.next == BLOCKED && result.route.is_none() {
             let bytes = bytes()?;
-            let (next, when, _, branch) = self.next_step(step, path, false, &bytes);
+            let (next, when, _, branch) = self.next_step(step, path, None, &bytes);
             if when.is_some() {
                 return Ok((next, None, when, None));
             }

@@ -10,10 +10,13 @@
 //!   status 0 prints ``step `ID` output passed its checks``. Exit status 1 prints one
 //!   `ID: CODE: DETAIL` line per defect on standard error. Exit status 3 prints the same lines
 //!   when a build's only defects come from an empty scenario list for committed work, as
-//!   described under contract 10. Exit status 2 is a usage or file error.
+//!   described under contract 10. Exit status 4 prints the same lines when, from contract 48, every
+//!   defect of a check-and-repair output is about the evaluation's own output: `output-not-json`,
+//!   `evidence-missing`, `schema-invalid`, `generated-value-seen`, `evaluation-file-missing`, or
+//!   `package-record-missing`. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 43` to every step, and the version-update and
+//!   The service-build workflow passes `--contract 48` to every step, and the version-update and
 //!   pr-review workflows `--contract 22`. A validation that passes none is checked under
 //!   contract 1, which holds a step to the base fields and rules and not to the fields and rules a
 //!   later contract adds.
@@ -241,6 +244,12 @@
 //!   defect names, and in its `expected_result` when an answer to that defect cites a source
 //!   (`expected-result-uncited`); any other change to a case, and a removed, added or renamed
 //!   case, fails as `driver-case-changed`.
+//!   From contract 48, a check-and-repair output whose every defect is one of the six exit-status-4 codes listed under `--output`
+//!   exits with status 4, and the runner checks the step again, spending its own attempts, instead
+//!   of sending the build back. Any other defect, `package-failed`, `scenario-failed`,
+//!   `scenario-unevaluated`, `unknown-scenario`, `evaluation-file-stale`, or
+//!   `package-record-stale`, keeps exit status 1 and the build.
+//!
 //!   From contract 42, write-service-docs reconciles the page with the guides, the Markdown files
 //!   directly under `docs/` other than `docs/services.md`. A claim names the service when it holds
 //!   a registry form of the service or its provider crate outside link targets and URLs. A guide
@@ -411,7 +420,31 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 /// check holds the official result's cases, reference answers, and exact numbers.
 pub(crate) const ROUTING: u8 = 22;
 
-/// The newest step contract this check knows, [`driver::FROM`]. Contract 19 adds
+/// The step contract from which a check-and-repair failure whose findings are all about the
+/// evaluation's own output exits with [`OWN_OUTPUT`], so the runner checks the step again instead
+/// of sending the build back.
+const OWN_OUTPUT_FROM: u8 = 48;
+
+/// The exit status that says every finding is about the output itself.
+const OWN_OUTPUT: u8 = 4;
+
+/// The findings of a check-and-repair output that are about the evaluation's own output: the
+/// output isn't JSON, doesn't match its schema or lacks a required property, reuses a value the
+/// scenarios hold, or cites a file the attempt didn't write or names no package record. Every
+/// other finding keeps the existing route to the build. `scenario-failed` and `package-failed`
+/// name defects in the build; the rest, such as a scenario the evaluation left out and a file
+/// from an earlier attempt, are outside the codes issue 1042 names and stay on that route until
+/// a run shows they need a retry.
+const OWN_OUTPUT_CODES: [&str; 6] = [
+    "output-not-json",
+    "evidence-missing",
+    "schema-invalid",
+    "generated-value-seen",
+    "evaluation-file-missing",
+    "package-record-missing",
+];
+
+/// The newest step contract this check knows, [`OWN_OUTPUT_FROM`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
@@ -420,9 +453,11 @@ pub(crate) const ROUTING: u8 = 22;
 /// [`scope::CLIENT_ROUTE`], routes a scope client that sends no requests from discovery back to
 /// scope, contract 38 fails a build that reads the process environment or holds a credential
 /// constant, contract 42, [`guides::FROM`], reconciles the service page with the
-/// repository's guides, and contract 43, [`driver::FROM`], routes a defect in the locked
-/// scenarios' comparison from the build back to the scenarios step.
-const CURRENT: u8 = driver::FROM;
+/// repository's guides, contract 43, [`driver::FROM`], routes a defect in the locked
+/// scenarios' comparison from the build back to the scenarios step, and contract 48,
+/// [`OWN_OUTPUT_FROM`], exits with [`OWN_OUTPUT`] for a check-and-repair failure that only
+/// names the evaluation's own output.
+const CURRENT: u8 = OWN_OUTPUT_FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -1388,11 +1423,22 @@ fn main() -> ExitCode {
                     skipped(&step, contract);
                 }
                 let kind = if draft { "draft" } else { "output" };
-                report(
+                let own_output = step == "check-and-repair"
+                    && contract >= OWN_OUTPUT_FROM
+                    && !defects.is_empty()
+                    && defects
+                        .iter()
+                        .all(|found| OWN_OUTPUT_CODES.contains(&found.code));
+                let status = report(
                     &step,
                     defects,
                     &format!("step `{step}` {kind} passed its checks"),
-                )
+                );
+                if own_output {
+                    ExitCode::from(OWN_OUTPUT)
+                } else {
+                    status
+                }
             },
         ),
         Mode::Acceptance {

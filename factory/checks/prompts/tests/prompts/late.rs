@@ -1,5 +1,5 @@
 //! Build, evaluation, acceptance, and published outputs: what the last four steps must show.
-use crate::support::{CONTRACT, Checked, Tree, fixture, scenario};
+use crate::support::{CONTRACT, Checked, Tree, WORKFLOW, fixture, scenario};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -82,6 +82,30 @@ pub(crate) fn hollow_evaluation_is_named() {
     check_in_run(&tree, &borrowed, &pending()).names(&format!(
         "check-and-repair: evaluation-file-missing: rg-delete: {other}"
     ));
+}
+
+/// From contract 48, findings that are all about the evaluation's own output exit with status 4,
+/// so the runner checks the step again; under contract 42 the same findings exit with status 1, and
+/// a finding that may name a defect in the build, a file from an earlier attempt, keeps status 1.
+pub(crate) fn evaluation_output_findings_exit_4_from_contract_48() {
+    let tree = Tree::new("own-output");
+    let mut hollow = fixture("check-and-repair");
+    hollow["package"].as_object_mut().unwrap().remove("record");
+    let own = check_in_run_under("48", &tree, &hollow, &pending());
+    assert_eq!(own.code, Some(4), "{}", own.stderr);
+    assert!(
+        own.stderr
+            .contains("check-and-repair: package-record-missing: "),
+        "{}",
+        own.stderr
+    );
+    let pinned = check_in_run_under("42", &tree, &hollow, &pending());
+    pinned.names("check-and-repair: evaluation-file-missing: ");
+
+    let stale = evaluated(&tree, BEFORE);
+    let build = check_in_run_under("48", &tree, &stale, &pending());
+    build.names("check-and-repair: evaluation-file-stale: ");
+    assert_eq!(build.code, Some(1), "{}", build.stderr);
 }
 
 /// Files written before the attempt began are from an earlier attempt or step.
@@ -700,4 +724,90 @@ pub(crate) fn rejected_acceptance_flags_a_gap() {
         &[("run-acceptance", &rejected)],
     )
     .names("publish-results: gap-unflagged: ");
+}
+
+/// A missing required property and output that isn't JSON are also about the evaluation's own
+/// output, so under contract 48 they exit with status 4 too.
+pub(crate) fn unreadable_evaluation_exits_4_from_contract_48() {
+    let tree = Tree::new("own-output-unreadable");
+    let mut bare = fixture("check-and-repair");
+    bare.as_object_mut().unwrap().remove("seed");
+    let missing = check_in_run_under("48", &tree, &bare, &pending());
+    assert_eq!(missing.code, Some(4), "{}", missing.stderr);
+    assert!(
+        missing
+            .stderr
+            .contains("check-and-repair: evidence-missing: "),
+        "{}",
+        missing.stderr
+    );
+    check_in_run_under("42", &tree, &bare, &pending())
+        .names("check-and-repair: evidence-missing: ");
+
+    let output = tree.root.join("files").join("check-and-repair.json");
+    fs::write(&output, "{ \"commit\": ").unwrap();
+    let unparsed = tree.prompts(&[
+        "--workflow",
+        WORKFLOW,
+        "--step",
+        "check-and-repair",
+        "--output",
+        output.to_str().unwrap(),
+        "--contract",
+        "48",
+    ]);
+    assert_eq!(unparsed.code, Some(4), "{}", unparsed.stderr);
+    assert!(
+        unparsed
+            .stderr
+            .contains("check-and-repair: output-not-json: "),
+        "{}",
+        unparsed.stderr
+    );
+}
+
+/// From contract 48 a missing or invalid verdict is left to the schema, so the findings are all
+/// about the evaluation's own output and exit 4. A valid verdict that isn't `passed`, even beside
+/// such a finding, names a defect in the build and exits 1; under contract 42 a missing verdict
+/// still fails as the build's.
+pub(crate) fn unreadable_verdicts_exit_4_from_contract_48() {
+    let tree = Tree::new("own-output-verdicts");
+    let evaluation = evaluated(&tree, DURING);
+    let with = |edit: &dyn Fn(&mut Value)| {
+        let mut changed = evaluation.clone();
+        edit(&mut changed);
+        changed
+    };
+    let own = [
+        with(&|value| {
+            value["package"].as_object_mut().unwrap().remove("result");
+        }),
+        with(&|value| value["package"]["result"] = json!("bogus")),
+        with(&|value| {
+            value["scenarios"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("result");
+        }),
+        with(&|value| value["scenarios"][0]["result"] = json!("bogus")),
+    ];
+    for changed in &own {
+        let checked = check_in_run_under("48", &tree, changed, &pending());
+        assert_eq!(checked.code, Some(4), "{changed}\n{}", checked.stderr);
+        assert!(!checked.stderr.contains("-failed: "), "{}", checked.stderr);
+    }
+
+    let mut skipped = with(&|value| value["scenarios"][0]["result"] = json!("skipped"));
+    skipped["seed"] = json!("not hexadecimal");
+    let mixed = check_in_run_under("48", &tree, &skipped, &pending());
+    mixed.names("check-and-repair: scenario-failed: ");
+    let mut failed = with(&|value| value["package"]["result"] = json!("failed"));
+    failed.as_object_mut().unwrap().remove("seed");
+    check_in_run_under("48", &tree, &failed, &pending())
+        .names("check-and-repair: package-failed: ");
+
+    check_in_run_under("42", &tree, &own[0], &pending())
+        .names("check-and-repair: package-failed: ");
+    check_in_run_under("42", &tree, &own[2], &pending())
+        .names("check-and-repair: scenario-failed: ");
 }
