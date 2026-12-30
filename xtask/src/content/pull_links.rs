@@ -185,8 +185,10 @@ fn bare_urls(prose: &str) -> impl Iterator<Item = &str> {
         .collect();
     starts.into_iter().map(move |at| {
         let start = prose[..at]
-            .rfind(|c: char| c.is_whitespace() || "<([".contains(c))
-            .map_or(0, |index| index + 1);
+            .char_indices()
+            .rev()
+            .find(|&(_, c)| c.is_whitespace() || "<([".contains(c))
+            .map_or(0, |(index, c)| index + c.len_utf8());
         let end = prose[at..]
             .find(|c: char| c.is_whitespace() || ")>]".contains(c))
             .map_or(prose.len(), |index| at + index);
