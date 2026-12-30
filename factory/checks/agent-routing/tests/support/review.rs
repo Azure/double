@@ -206,11 +206,13 @@ pub fn commit_change(profile: &Profile, mixed: bool) -> (String, String) {
         description.push_str(UNRELATED);
         let ci = fs::read_to_string(root.join(".github/workflows/ci-xtask.yml"))
             .expect("missing the CI workflow");
-        write(
-            root,
-            ".github/workflows/ci-xtask.yml",
-            &ci.replacen("  ci:\n", "  ci:\n    timeout-minutes: 90\n", 1),
+        let raised = ci.replacen(
+            "timeout-minutes: ${{ matrix.entry.timeout }}",
+            "timeout-minutes: 90",
+            1,
         );
+        assert_ne!(raised, ci, "the CI workflow has no job time limit to raise");
+        write(root, ".github/workflows/ci-xtask.yml", &raised);
         write(
             root,
             "portal/theme.css",

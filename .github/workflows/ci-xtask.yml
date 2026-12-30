@@ -11,17 +11,19 @@ jobs:
   ci:
     name: cargo xtask ${{ matrix.entry.command }}
     runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.entry.timeout }}
     strategy:
       fail-fast: false
       matrix:
+        # docs/continuous-integration.md says how to set each entry's timeout.
         entry:
           # The groups name the suite's steps that the job runs, so no two jobs run the same step.
           # Together the jobs run every group. The state store proof runs no group. Only the portal
           # group needs Node.js and the portal's packages.
-          - { task: ci, command: ci, groups: 'tests,portal' }
-          - { task: factory, command: ci --groups factory, groups: 'factory' }
-          - { task: lint, command: lint, groups: 'lint' }
-          - { task: verus, command: verus, groups: '' }
+          - { task: ci, timeout: 9, command: ci, groups: 'tests,portal' }
+          - { task: factory, timeout: 13, command: ci --groups factory, groups: 'factory' }
+          - { task: lint, timeout: 5, command: lint, groups: 'lint' }
+          - { task: verus, timeout: 16, command: verus, groups: '' }
     env:
       TASK: ${{ matrix.entry.task }}
       CI_GROUPS: ${{ matrix.entry.groups }}
