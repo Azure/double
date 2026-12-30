@@ -170,7 +170,7 @@ This part of the design builds on these parts of `main`:
 - The [Activity Log projection](../../crates/azure-double-monitor/src/activity_log.rs), which turns a role assignment write at subscription or resource group scope into an event ([Activity Log coverage](../providers/monitor/README.md)).
 - [Feature flags](feature-flags.md).
 
-`main` has no Azure RBAC: any caller with a valid token may run any operation that Azure RBAC would govern, and Key Vault's `grants` emulate its access-policy model ([Azure services](../services.md#not-emulated)).
+`main` has no Azure RBAC: any caller with a valid token may run any operation that Azure RBAC would govern, and Key Vault's `grants` emulate its access-policy model ([Limits Across Services](../services.md#limits-across-services)).
 
 ### Evidence
 
