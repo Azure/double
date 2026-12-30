@@ -29,7 +29,7 @@ pub(super) fn create(
     objects: &mut entra::Made,
     made: &mut Made,
 ) -> Result<Vec<Setting>, Box<dyn Error>> {
-    let tenant = entra::tenant(az, objects)?;
+    let (_, tenant) = entra::subscription_and_tenant(az, objects)?;
     objects.plan(Kind::ServicePrincipal, 1);
     objects.plan(Kind::Application, 1);
     let application = create_application(az, names, objects, &names.group)?;
@@ -76,24 +76,7 @@ pub(super) fn create_vault(
     let (scope, endpoint) = vault
         .split_once(' ')
         .ok_or("The Azure CLI didn't return the vault's ID and address.")?;
-    retry(
-        az,
-        &[
-            "role",
-            "assignment",
-            "create",
-            "--role",
-            ROLE,
-            "--assignee-object-id",
-            principal,
-            "--assignee-principal-type",
-            "ServicePrincipal",
-            "--scope",
-            scope,
-            "--output",
-            "none",
-        ],
-    )?;
+    entra::assign_role(az, ROLE, principal, scope)?;
     Ok(endpoint.to_owned())
 }
 

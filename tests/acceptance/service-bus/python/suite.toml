@@ -1,0 +1,33 @@
+name = "service-bus-python"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["localhost", "sbacceptance.service-bus.azure-double.localhost"]
+ready_seconds = 90
+required = [
+    "python-send-and-settle",
+    "python-topic-subscription",
+    "python-wrong-key-refused",
+    "python-missing-queue-refused",
+    "python-missing-deferred-refused",
+    "python-missing-scheduled-refused",
+]
+
+# The product starts as in the Service Bus suite.
+[product]
+ready = 5671
+args = ["start", "--service-bus-origin", "amqps://*.service-bus.azure-double.localhost:5671", "--output", "json"]
+
+[[client]]
+name = "python-service-bus"
+image = "localhost/service-bus-python-client"
+results = "/tmp/results-service-bus-python.json"
+args = ["--results", "/tmp/results-service-bus-python.json"]
+versions = { "azure-servicebus" = "7.15.0" }
+version_command = ["/locked/bin/python", "-c", '''
+from importlib.metadata import version
+import sys
+
+for name in sys.argv[1:]:
+    print(version(name))
+''']

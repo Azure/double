@@ -34,6 +34,14 @@
       "title": "Azure App Configuration"
     },
     {
+      "id": "service-bus",
+      "title": "Azure Service Bus"
+    },
+    {
+      "id": "event-hubs",
+      "title": "Azure Event Hubs"
+    },
+    {
       "id": "mail",
       "title": "Mail"
     },
@@ -2985,6 +2993,2128 @@
           "state": "discovered",
           "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
           "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
+    },
+    "service-bus": {
+      "schema": 1,
+      "service": "service-bus",
+      "title": "Azure Service Bus",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/service-bus/README.md",
+        "tests/acceptance/service-bus/suite.toml",
+        "tests/acceptance/service-bus/python/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 99,
+        "passedRecorded": 90,
+        "clients": [
+          "Azure.Identity 1.21.0",
+          "Azure.ResourceManager 1.14.0",
+          "Azure.ResourceManager.ServiceBus 1.2.0",
+          "Azure.Messaging.ServiceBus 7.21.0",
+          "Microsoft.Azure.Amqp 2.7.0",
+          "azure-servicebus 7.15.0"
+        ]
+      },
+      "entries": [
+        {
+          "service": "service-bus",
+          "id": "send-receive-peek-lock",
+          "name": "Send receive peek lock",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "complete-message",
+          "name": "Complete message",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "lock-exclusive",
+          "name": "Lock exclusive",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "lock-expiry",
+          "name": "Lock expiry",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "queue-recreate",
+          "name": "Queue recreate",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "send-missing-queue",
+          "name": "Send missing queue",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "wrong-key-refused",
+          "name": "Wrong key refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "namespace-recreate",
+          "name": "Namespace recreate",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "abandon-redelivers",
+          "name": "Abandon redelivers",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "abandon-with-a-lost-lock",
+          "name": "Abandon with a lost lock",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Azure.Amqp 2.7.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "max-delivery-count-dead-letters",
+          "name": "Max delivery count dead letters",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "max-delivery-count-by-lock-expiry",
+          "name": "Max delivery count by lock expiry",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "max-delivery-count-lowered",
+          "name": "Max delivery count lowered",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "queue-update-ends-locks",
+          "name": "Queue update ends locks",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "queue-update-ends-links",
+          "name": "Queue update ends links",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Azure.Amqp 2.7.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "dead-letter-explicit",
+          "name": "Dead letter explicit",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "dead-letter-complete-removes",
+          "name": "Dead letter complete removes",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "dead-letter-a-dead-letter",
+          "name": "Dead letter a dead letter",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "dead-letter-abandon",
+          "name": "Dead letter abandon",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "renew-lock",
+          "name": "Renew lock",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "settle-after-complete",
+          "name": "Settle after complete",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "settle-from-another-receiver",
+          "name": "Settle from another receiver",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "detached-link-late-settlement",
+          "name": "Detached link late settlement",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Azure.Amqp 2.7.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "management-replies-settled",
+          "name": "Management replies settled",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Azure.Amqp 2.7.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "management-link-queue-delete",
+          "name": "Management link queue delete",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Azure.Amqp 2.7.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "expiry-without-dead-lettering",
+          "name": "Expiry without dead lettering",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "expiry-with-dead-lettering",
+          "name": "Expiry with dead lettering",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "expiry-while-locked",
+          "name": "Expiry while locked",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "defer",
+          "name": "defer",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "receive-deferred-refused",
+          "name": "Receive deferred refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "receive-deferred-several",
+          "name": "Receive deferred several",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "duplicate-detection",
+          "name": "Duplicate detection",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "duplicate-detection-ignores-case",
+          "name": "Duplicate detection ignores case",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "peek",
+          "name": "peek",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "receive-and-delete",
+          "name": "Receive and delete",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "send-batch",
+          "name": "Send batch",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "message-too-large",
+          "name": "Message too large",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "redelivery-order",
+          "name": "Redelivery order",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "session-receiver-on-plain-queue",
+          "name": "Session receiver on plain queue",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "missing-queue-operations",
+          "name": "Missing queue operations",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "schedule-due",
+          "name": "Schedule due",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "schedule-by-property",
+          "name": "Schedule by property",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "schedule-order",
+          "name": "Schedule order",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "schedule-numbers",
+          "name": "Schedule numbers",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "schedule-time-to-live",
+          "name": "Schedule time to live",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "cancel-later",
+          "name": "Cancel later",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "cancel-scheduled",
+          "name": "Cancel scheduled",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "cancel-after-due",
+          "name": "Cancel after due",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "cancel-again-after-due",
+          "name": "Cancel again after due",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "cancel-several",
+          "name": "Cancel several",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "queue-messaging-regression",
+          "name": "Queue messaging regression",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "fan-out",
+          "name": "Fan out",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "subscription-messages",
+          "name": "Subscription messages",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "expiry",
+          "name": "expiry",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "subscription-receive-and-delete",
+          "name": "Subscription receive and delete",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "subscription-deferred-complete",
+          "name": "Subscription deferred complete",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "batch-and-size",
+          "name": "Batch and size",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "schedule",
+          "name": "schedule",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "topic-schedule-cancel",
+          "name": "Topic schedule cancel",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "topic-duplicate-detection",
+          "name": "Topic duplicate detection",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "correlation-filter",
+          "name": "Correlation filter",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "sql-system-properties",
+          "name": "Sql system properties",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "sql-missing-and-null",
+          "name": "Sql missing and null",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "sql-text",
+          "name": "Sql text",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "sql-arithmetic",
+          "name": "Sql arithmetic",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "sql-numbers-and-types",
+          "name": "Sql numbers and types",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "sql-logic",
+          "name": "Sql logic",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "rule-actions",
+          "name": "Rule actions",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "rule-manager",
+          "name": "Rule manager",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "rule-manager-operations",
+          "name": "Rule manager operations",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "rules-arm-to-client",
+          "name": "Rules arm to client",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "missing-entities",
+          "name": "Missing entities",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.ServiceBus 7.21.0"
+            ]
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "namespace-create-long-running",
+          "name": "Namespace create long running",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "authorization-rule-list-keys",
+          "name": "Authorization rule list keys",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "queue-create",
+          "name": "Queue create",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "queue-settings-round-trip",
+          "name": "Queue settings round trip",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "queue-read-list-delete",
+          "name": "Queue read list delete",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "namespace-lifecycle",
+          "name": "Namespace lifecycle",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "namespace-connection-string",
+          "name": "Namespace connection string",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "queue-resource-regression",
+          "name": "Queue resource regression",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "topic-resource",
+          "name": "Topic resource",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "topic-refused-settings",
+          "name": "Topic refused settings",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "subscription-resource",
+          "name": "Subscription resource",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "subscription-refused-settings",
+          "name": "Subscription refused settings",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "rule-resource",
+          "name": "Rule resource",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "default-rule",
+          "name": "Default rule",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "names-and-recreate",
+          "name": "Names and recreate",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "basic-tier",
+          "name": "Basic tier",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "sql-refused-filters",
+          "name": "Sql refused filters",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "sql-refused-actions",
+          "name": "Sql refused actions",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "token",
+          "name": "token over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "openid-configuration",
+          "name": "Openid configuration over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "subscriptions-list",
+          "name": "Subscriptions_List over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "resourcegroups-createorupdate",
+          "name": "ResourceGroups_CreateOrUpdate over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "whether-the-old-links-of-a-queue-topic-or-subscription-serve",
+          "name": "Whether the old links of a queue, topic, or subscription serve one that is created again at once with the same name.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Azure's rule is unresolved. In one run on 2026-12-27, Azure let the old links of a queue serve the new queue, and no source says when Azure ends them. No run recorded Azure's answer for a topic or a subscription. Azure Double always ends them, which is a known difference. The entity-recreate-old-links case checks only Azure Double's choice, so it isn't evidence of Azure's behavior.",
+          "source": "https://github.com/Azure/double/pull/1002",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "whether-a-new-link-can-rely-on-a-signature-that-its-connecti",
+          "name": "Whether a new link can rely on a signature that its connection gave for a namespace that was deleted and created again with the same name.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Azure's rule is unresolved. In one run on 2026-12-27, Azure accepted such a link, and no source says how long it does. Azure Double refuses it, which is a known difference. The namespace-recreate-old-signature case checks only Azure Double's choice, so it isn't evidence of Azure's behavior.",
+          "source": "https://github.com/Azure/double/pull/1002",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "out-of-slice-operation-refused",
+          "name": "Out of slice operation refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario is open: its validation records that no source shows the AMQP error condition or the operation for a client operation outside this slice, so under Support only proven behavior it stays unlocked and isn't built.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "subscription-update-in-use",
+          "name": "Subscription update in use",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "No run against Azure recorded what an update that changes a setting of a subscription does to its open receivers and locked messages. Azure Double answers 501 to that update. An update of a subscription that no receiver or lock uses works, and so does an update to the same settings. The subscription-update-in-use-refused case checks only Azure Double's choice, so it isn't evidence of Azure's behavior.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "service-bus",
+          "id": "sessions-transactions-a-queue-s-default-time-to-live-auto-fo",
+          "name": "Sessions, transactions, a queue's default time to live, auto-forwarding, send-via, other policies, updates of the other queue settings, runtime counts, batch deletion, Entra data authorization, WebSockets, the HTTP data API and ServiceBusAdministrationClient, partitioned and premium features, and other languages.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The use case names these later work outside this slice; they are refused, not faked. Support only proven behavior (docs/design/principles.md#p3-support-only-proven-behavior).",
+          "source": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-messaging-overview",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
+    },
+    "event-hubs": {
+      "schema": 1,
+      "service": "event-hubs",
+      "title": "Azure Event Hubs",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/event-hubs/README.md",
+        "tests/acceptance/event-hubs/suite.toml",
+        "tests/acceptance/event-hubs/python/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 45,
+        "passedRecorded": 39,
+        "clients": [
+          "Azure.Identity 1.21.0",
+          "Azure.ResourceManager 1.14.0",
+          "Azure.ResourceManager.EventHubs 1.3.0",
+          "Azure.Messaging.EventHubs 5.12.2",
+          "azure-eventhub 5.15.1"
+        ]
+      },
+      "entries": [
+        {
+          "service": "event-hubs",
+          "id": "amqp-native-listener-session",
+          "name": "Amqp native listener session",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "eventhub-properties-read",
+          "name": "Eventhub properties read",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "send-batch-read-partition-from-start",
+          "name": "Send batch read partition from start",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "read-is-non-destructive",
+          "name": "Read is non destructive",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "read-after-sequence-number",
+          "name": "Read after sequence number",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "read-from-latest-position",
+          "name": "Read from latest position",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "send-by-partition-key",
+          "name": "Send by partition key",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "send-without-partition",
+          "name": "Send without partition",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "partition-properties-after-send",
+          "name": "Partition properties after send",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "partition-properties-empty",
+          "name": "Partition properties empty",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "producer-missing-event-hub",
+          "name": "Producer missing event hub",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "consumer-missing-event-hub",
+          "name": "Consumer missing event hub",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "consumer-missing-consumer-group",
+          "name": "Consumer missing consumer group",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "wrong-key-refused",
+          "name": "Wrong key refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "read-from-other-positions",
+          "name": "Read from other positions",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "events-spread-across-partitions",
+          "name": "Events spread across partitions",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "partition-properties-match-events",
+          "name": "Partition properties match events",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "recreated-event-hub-is-empty",
+          "name": "Recreated event hub is empty",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "higher-owner-level-takes-over",
+          "name": "Higher owner level takes over",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "reader-without-owner-level-refused",
+          "name": "Reader without owner level refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "signature-for-another-event-hub-refused",
+          "name": "Signature for another event hub refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "expired-signature-refused",
+          "name": "Expired signature refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "event-too-large-refused",
+          "name": "Event too large refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "event-hubs-take-turns-separately",
+          "name": "Event hubs take turns separately",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "sixth-reader-refused",
+          "name": "Sixth reader refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "equal-owner-level-takes-over",
+          "name": "Equal owner level takes over",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "signature-expires-on-open-links",
+          "name": "Signature expires on open links",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "basic-event-too-large-refused",
+          "name": "Basic event too large refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Messaging.EventHubs 5.12.2"
+            ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "operation-outside-slice-refused",
+          "name": "Operation outside slice refused",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario's validation is open: Azure serves the operations that the use case sets aside, such as idempotent publishing, so no recorded source shows it refusing one, and no source gives the EventHubsException reason to expect. The listener refuses idempotent publishing with amqp:not-implemented, which the request tests check.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "namespace-create-and-get",
+          "name": "Namespace create and get",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "namespace-root-authorization-rule",
+          "name": "Namespace root authorization rule",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "namespace-list-keys",
+          "name": "Namespace list keys",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "eventhub-create",
+          "name": "Eventhub create",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "eventhub-get",
+          "name": "Eventhub get",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "eventhub-list-by-namespace",
+          "name": "Eventhub list by namespace",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "eventhub-delete",
+          "name": "Eventhub delete",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "consumer-group-create-and-list",
+          "name": "Consumer group create and list",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "basic-consumer-group-refused",
+          "name": "Basic consumer group refused",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "consumer-group-limit",
+          "name": "Consumer group limit",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "event-hub-limit",
+          "name": "Event hub limit",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "token",
+          "name": "token over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "openid-configuration",
+          "name": "Openid configuration over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "subscriptions-list",
+          "name": "Subscriptions_List over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "resourcegroups-createorupdate",
+          "name": "ResourceGroups_CreateOrUpdate over http",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "eventprocessorclient-with-blob-checkpoints-partitionreceiver",
+          "name": "EventProcessorClient with Blob checkpoints, PartitionReceiver, idempotent and buffered publishing, retention expiry, Capture, schema registry, Kafka, HTTP data API, WebSockets, Entra ID data authorization, geo-replication, throttling, dedicated clusters, and other languages.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The use case puts these outside this slice. The listener refuses idempotent publishing with an AMQP error, and Differences from Azure describes the others. Applies Support only proven behavior (docs/design/principles.md#p3-support-only-proven-behavior).",
+          "source": "https://learn.microsoft.com/azure/event-hubs/event-hubs-features",
           "acceptance": {
             "result": "none",
             "clients": []

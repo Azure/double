@@ -2,6 +2,7 @@
 //! A test in `xtask` compares each list with the files it lists, so a build that adds one without
 //! its entry fails that test.
 use crate::late::{git, text_at};
+use azure_double_markdown::between;
 use std::path::Path;
 
 /// The page whose crate table has a row for each crate that `cargo xtask pages` finds, and the
@@ -39,8 +40,7 @@ pub(crate) fn beside_crate_table(
     files: Vec<String>,
 ) -> Result<Vec<String>, String> {
     beside(root, base, commit, files, CRATES, |page| {
-        let (before, rest) = page.split_once(TABLE.0)?;
-        let (_, after) = rest.split_once(TABLE.1)?;
+        let [before, _, after] = between(page, TABLE.0, TABLE.1)?;
         Some(vec![before.to_owned(), after.to_owned()])
     })
 }

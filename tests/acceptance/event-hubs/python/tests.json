@@ -1,0 +1,8 @@
+{
+  "python-send-and-read": ["tests/acceptance/event-hubs/python/run.py::test_send_and_read"],
+  "python-event-over-receiver-limit": ["tests/acceptance/event-hubs/python/run.py::test_event_over_receiver_limit"],
+  "python-wrong-key-refused": ["tests/acceptance/event-hubs/python/run.py::test_wrong_key"],
+  "python-missing-event-hub-refused": ["tests/acceptance/event-hubs/python/run.py::test_missing_event_hub"],
+  "python-refused-event-reported": ["tests/acceptance/event-hubs/python/run.py::test_refused_event"],
+  "python-connection-error-reported": ["tests/acceptance/event-hubs/python/run.py::test_closed_connection"]
+}

@@ -11,13 +11,15 @@ use std::{collections::BTreeMap, fs, path::Path};
 pub(crate) const PATH: &str = "docs/services/services.yaml";
 
 /// One registered service: its short name, its display name, every form that refers to it,
-/// trimmed and lower case, and the path patterns its files occupy.
+/// trimmed and lower case, the path patterns its files occupy, and whether it has a valid
+/// `spec` pin.
 struct Service {
     short: String,
     name: String,
     forms: Vec<String>,
     paths: Vec<String>,
     provider_crate: Option<String>,
+    spec: bool,
 }
 
 /// The services the registry lists.
@@ -81,6 +83,9 @@ impl Registry {
                 forms,
                 paths,
                 provider_crate,
+                // The step that fills the pin may leave it incomplete. Such a pin doesn't count,
+                // and `cargo xtask coverage` reports what is wrong with it.
+                spec: matches!(azure_double_service_registry::spec(entry), Ok(Some(_))),
             });
         }
         let shared = azure_double_service_registry::shared(text)
@@ -178,6 +183,14 @@ impl Registry {
         self.services
             .iter()
             .filter_map(|service| service.provider_crate.as_deref())
+    }
+
+    /// Whether the registry gives the service `short` a valid `spec` pin, from which
+    /// `cargo xtask coverage` writes the operations table of the service's page.
+    pub(crate) fn pinned(&self, short: &str) -> bool {
+        self.services
+            .iter()
+            .any(|service| service.short == short && service.spec)
     }
 
     /// Whether `short` is a registered short name, exactly.

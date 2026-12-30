@@ -105,12 +105,14 @@ dependencies = [
  "arc-swap",
  "aws-lc-rs",
  "azure-double-ambient",
+ "azure-double-amqp",
  "azure-double-app-configuration",
  "azure-double-arm",
  "azure-double-bearer",
  "azure-double-devops",
  "azure-double-directory",
  "azure-double-entra",
+ "azure-double-event-hubs",
  "azure-double-flags",
  "azure-double-guid",
  "azure-double-keyvault",
@@ -119,6 +121,7 @@ dependencies = [
  "azure-double-markdown",
  "azure-double-monitor",
  "azure-double-provider",
+ "azure-double-service-bus",
  "azure-double-state",
  "azure-double-storage",
  "azure-double-tls",
@@ -152,7 +155,10 @@ dependencies = [
 name = "azure-double-amqp"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "fe2o3-amqp-types",
+ "percent-encoding",
+ "ring",
  "serde_amqp",
  "tokio",
 ]
@@ -247,6 +253,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "azure-double-event-hubs"
+version = "0.1.0"
+dependencies = [
+ "azure-double-ambient",
+ "azure-double-amqp",
+ "azure-double-provider",
+ "azure-double-state",
+ "base64 0.23.1",
+ "ring",
+ "serde_json",
+]
+
+[[package]]
 name = "azure-double-flags"
 version = "0.1.0"
 dependencies = [
@@ -335,6 +354,7 @@ dependencies = [
  "ring",
  "rustls",
  "serde_json",
+ "time",
  "tokio",
 ]
 
@@ -356,6 +376,22 @@ dependencies = [
  "rustls",
  "serde_json",
  "socket2",
+ "tokio",
+]
+
+[[package]]
+name = "azure-double-service-bus"
+version = "0.1.0"
+dependencies = [
+ "azure-double-ambient",
+ "azure-double-amqp",
+ "azure-double-guid",
+ "azure-double-provider",
+ "azure-double-state",
+ "base64 0.23.1",
+ "percent-encoding",
+ "ring",
+ "serde_json",
  "tokio",
 ]
 

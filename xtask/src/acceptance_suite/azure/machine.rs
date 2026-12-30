@@ -44,7 +44,7 @@ pub(super) fn create(
     made: &mut vault::Made,
 ) -> Result<Vec<Setting>, Box<dyn Error>> {
     private.keep_private(&names.password, "<password>");
-    let tenant = entra::tenant(az, private)?;
+    let (_, tenant) = entra::subscription_and_tenant(az, private)?;
     let (user_object, user_client) = create_identity(az, names)?;
     keep_id_private(private, &user_object)?;
     keep_id_private(private, &user_client)?;

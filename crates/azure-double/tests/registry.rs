@@ -48,12 +48,14 @@ fn with_no_selection_every_service_starts_and_each_is_served_as_before() {
             "clock",
             "devops",
             "directory",
+            "event-hubs",
             "faults",
             "graph",
             "key-vault",
             "mail",
             "managed-identity",
             "monitor",
+            "service-bus",
             "storage"
         ]
     );

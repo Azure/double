@@ -13,6 +13,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
+use std::iter;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -23,6 +24,7 @@ use crate::version;
 
 mod directory;
 mod entra;
+mod group_application;
 mod machine;
 mod vault;
 
@@ -34,9 +36,11 @@ const CLI_OPT_OUTS: [(&str, &str); 2] = [
 ];
 const REGION: &str = "eastus";
 /// How many seconds the test program may run, so a program that hangs doesn't keep the resource
-/// group. It waits up to 5 minutes for a storage account or 10 minutes for a vault or directory, and
-/// up to 2 minutes for each deadline.
-const TIME_LIMIT: &str = "1800";
+/// group. It waits up to 5 minutes for a storage account or a Service Bus namespace or 10 minutes
+/// for a vault, a directory, or a role, up to 5.5 minutes for a signature that expired, and up to
+/// 2 minutes for each other deadline. The `service-bus` suite's cases together can take more than
+/// 30 minutes.
+const TIME_LIMIT: &str = "3600";
 
 /// The tag that marks everything a run creates with that run. Azure reserves tag names that start
 /// with `azure`.
@@ -59,6 +63,8 @@ pub(super) struct Client {
     /// Each program reports its own cases, and together they report every case the suite requires.
     pub(super) programs: &'static [Program],
     pub(super) fixture: Fixture,
+    /// The cases the programs skip on Azure, for a suite that checks that they skip no other case.
+    pub(super) skips: Option<&'static [&'static str]>,
 }
 
 /// How a test program is built and started. It runs in the image that the suite's Containerfile
@@ -164,6 +170,10 @@ pub(super) enum Fixture {
     /// A virtual machine with managed identities, which the programs run on, and a key vault that
     /// one of the identities can use.
     Machine,
+    /// An application that can create Service Bus namespaces in the resource group.
+    ServiceBus,
+    /// An application that can create Event Hubs namespaces in the resource group.
+    EventHubs,
 }
 
 impl Fixture {
@@ -179,6 +189,8 @@ impl Fixture {
                 "Microsoft.ManagedIdentity",
                 "Microsoft.Network",
             ],
+            Self::ServiceBus => &["Microsoft.ServiceBus"],
+            Self::EventHubs => &["Microsoft.EventHub"],
         }
     }
 }
@@ -199,8 +211,10 @@ struct Names {
 }
 
 impl Names {
-    /// Storage account and key vault names are unique across Azure. An account's name has 3 to 24
-    /// lowercase letters and digits, and a vault's name can also be that.
+    /// The names of storage accounts, key vaults, and Service Bus and Event Hubs namespaces are
+    /// unique across Azure. An account's name has 3 to 24 lowercase letters and digits. A vault's
+    /// name can also be that, and so can a namespace's name when it starts with a letter and has at
+    /// least 6 characters.
     fn new(random: u64, run: u64, password: u64) -> Self {
         Self {
             group: format!("azure-double-acceptance-{random:016x}"),
@@ -229,6 +243,19 @@ impl Results {
             joined
         })
     }
+
+    /// The joined results without the run's private values, as the report and the output show them.
+    fn publish(
+        all: impl IntoIterator<Item = Self>,
+        names: &Names,
+        settings: &[Setting],
+    ) -> Option<Self> {
+        let mut results = Self::join(all)?;
+        for case in &mut results.cases {
+            case.hide(names, settings);
+        }
+        Some(results)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -240,7 +267,25 @@ struct Case {
     responses: Vec<String>,
 }
 
-/// What a run leaves behind. It holds no subscription, tenant, account, vault, key, or secret.
+impl Case {
+    /// Replaces the names of what the run created and the settings of its programs, which hold the
+    /// subscription, the tenant, and secrets. A failure's detail can quote an address that has them.
+    fn hide(&mut self, names: &Names, settings: &[Setting]) {
+        let names = [("group", &names.group), ("name", &names.account)];
+        let settings = settings.iter().map(|(name, value)| (*name, value));
+        for (name, value) in names.into_iter().chain(settings) {
+            if value == REGION {
+                continue;
+            }
+            for text in iter::once(&mut self.detail).chain(&mut self.responses) {
+                *text = text.replace(value.as_str(), &format!("<{name}>"));
+            }
+        }
+    }
+}
+
+/// What a run leaves behind. It holds no subscription, tenant, account, vault, namespace, key, or
+/// secret.
 #[derive(Serialize)]
 struct Report<'a> {
     suite: &'a str,
@@ -256,7 +301,8 @@ struct Report<'a> {
 }
 
 /// Runs the suite's test program against new resources in `subscription`. Succeeds when every case
-/// the suite requires passed or was skipped with a reason, and everything it created is deleted.
+/// the suite requires passed or was skipped with a reason, only the cases that `client.skips` names
+/// were skipped, and everything it created is deleted.
 pub(super) fn run(
     root: &Path,
     work: &Path,
@@ -298,7 +344,8 @@ pub(super) fn run(
                 test(folder, image, *program, settings)?
             });
         }
-        let results = Results::join(all).ok_or("the suite has no program for Azure")?;
+        let results =
+            Results::publish(all, &names, settings).ok_or("the suite has no program for Azure")?;
         let text = serde_json::to_string_pretty(&Report {
             suite: suite.name,
             commit: &commit,
@@ -309,7 +356,7 @@ pub(super) fn run(
             cases: &results.cases,
         })?;
         fs::write(report, text + "\n")?;
-        let problems = problems(&required, &results.cases);
+        let problems = problems(&required, client.skips, &results.cases);
         let mut out = io::stdout().lock();
         for case in &results.cases {
             writeln!(out, "{} {}: {}", case.outcome, case.id, case.detail)?;
@@ -398,9 +445,23 @@ fn required(suite: &str) -> Result<Vec<String>, Box<dyn Error>> {
 }
 
 /// Why the results don't confirm the suite: a required case that is missing, or neither passed
-/// nor was skipped, and results in which no case passed.
-fn problems(required: &[String], cases: &[Case]) -> Vec<String> {
+/// nor was skipped, a case that was skipped without a reason, skipped cases other than `skips`, and
+/// results in which no case passed.
+fn problems(required: &[String], skips: Option<&[&str]>, cases: &[Case]) -> Vec<String> {
     let mut problems = Vec::new();
+    for case in cases {
+        let skipped = case.outcome == "skipped";
+        if skipped && case.detail.is_empty() {
+            problems.push(format!("{} was skipped without a reason.", case.id));
+        }
+        if skips.is_some_and(|skips| skips.contains(&case.id.as_str()) != skipped) {
+            let was = if skipped { "was" } else { "wasn't" };
+            problems.push(format!(
+                "{} {was} skipped, unlike the suite's list.",
+                case.id
+            ));
+        }
+    }
     for id in required {
         match cases.iter().find(|case| case.id == *id) {
             None => problems.push(format!("The results have no case {id}.")),
@@ -636,6 +697,15 @@ fn announce(out: &mut impl Write, names: &Names, fixture: Fixture) -> io::Result
     if fixture == Fixture::Vault {
         writeln!(out, "{}", vault_announcement(names))?;
     }
+    if matches!(fixture, Fixture::EventHubs | Fixture::ServiceBus) {
+        writeln!(
+            out,
+            "The run also creates the application {group} in the subscription's Microsoft Entra \
+             tenant, tagged {tag}. If you stop the run, follow {CLEANUP}. Delete the application's \
+             app registration and service principal permanently, only after you check that each \
+             has exactly this tag."
+        )?;
+    }
     if fixture == Fixture::Machine {
         writeln!(
             out,
@@ -695,6 +765,14 @@ fn create(
         Fixture::Vault => vault::create(az, names, &mut made.objects, &mut made.vault),
         Fixture::Directory => directory::prepare(az, names, &mut made.objects),
         Fixture::Machine => machine::create(az, names, &mut made.objects, &mut made.vault),
+        Fixture::ServiceBus => {
+            let role = "Azure Service Bus Data Owner";
+            group_application::create(az, names, &mut made.objects, role)
+        }
+        Fixture::EventHubs => {
+            let role = "Azure Event Hubs Data Owner";
+            group_application::create(az, names, &mut made.objects, role)
+        }
     }
 }
 

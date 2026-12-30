@@ -110,11 +110,14 @@
 //!   harness the engine socket.
 //!
 //!   From contract 14, `cargo xtask coverage --check`, which the build-the-fake check runs for a
-//!   service with a `spec` pin and the write-service-docs check runs for a page with an operations
-//!   table, runs inside the same build image unless `DOUBLE_PROMPTS_HOST_CARGO=1` opts out. When a
-//!   finding's remedy refreshes the snapshot or writes the operations table, the check carries it
-//!   out in that image, and the finding tells the build to commit the changes it left. A run
-//!   on an earlier contract keeps the host's cargo and the task's own remedies, unless
+//!   service with a `spec` pin or a build that changes `docs/services.md`, and the
+//!   write-service-docs check runs when the service's page has an operations table or
+//!   `docs/services.md` has the coverage table, or the build's commit had either, runs inside the
+//!   same build image unless `DOUBLE_PROMPTS_HOST_CARGO=1` opts out. When a finding's remedy refreshes
+//!   the snapshot or writes the operations table, the check carries it out in that image, and the
+//!   finding tells the build to commit the changes it left. The task reads the image's clone of
+//!   the committed `HEAD`, so the finding stays until they are committed. A run on an earlier
+//!   contract keeps the host's cargo and the task's own remedies, unless
 //!   `DOUBLE_PROMPTS_BUILD_IMAGE=1` opts it in, which runs the task in the build image under any
 //!   contract, including a run with no `--contract`. Setting both variables is an error.
 //!
@@ -292,8 +295,8 @@
 //!   `DOUBLE_PROMPTS_HOST_CARGO=1` opts out, prints what it prints, and exits with its status.
 //!   Setting `DOUBLE_PROMPTS_BUILD_IMAGE=1` too is an error.
 //!   `--check` writes nothing and has no network; the write mode and `--refresh` may write only
-//!   `docs/services`, and only `--refresh`, which reads the pinned specifications, reaches the
-//!   network.
+//!   `docs/services` and `docs/services.md`, and only `--refresh`, which reads the pinned
+//!   specifications, reaches the network.
 //! - `prompts --service-links DIR` checks the service folders in `DIR`, normally
 //!   `docs/services` at the top of a published stack: the registry `DIR/services.yaml` names no
 //!   service twice, each folder is a registered service's and holds its root page `README.md`,
@@ -1115,6 +1118,9 @@ fn build_the_fake<'v>(
             },
             builds_package(output, contract, input, draft),
         ));
+        if registered {
+            defects.extend(late::services_page(output, &workflow::root(workflow)));
+        }
         if contract >= credentials::FROM {
             defects.extend(credentials::sourced(output, &workflow::root(workflow)));
         }
@@ -1261,7 +1267,7 @@ fn skipped(step: &str, contract: u8) {
         "write-service-docs" => &[
             (
                 "operations-check",
-                "`cargo xtask coverage --check` on the page's operations table needs the build image",
+                "`cargo xtask coverage --check` on the generated tables needs the build image",
             ),
             (
                 "content-lint",

@@ -8,10 +8,11 @@
 use crate::{
     Defect, defect,
     digest::sha256,
+    late::{commit_id, text_at},
     registry::Registry,
     scope::{items, text},
 };
-use azure_double_markdown::{anchors, decoded, names};
+use azure_double_markdown::{anchors, between, decoded, names};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -24,6 +25,12 @@ use std::{
 pub(crate) const START: &str = "<!-- coverage-matrix:start -->\n";
 /// The line after the generated coverage matrix in a service page.
 pub(crate) const END: &str = "<!-- coverage-matrix:end -->";
+/// The page that lists every service and holds the generated coverage table.
+pub(crate) const SERVICES: &str = "docs/services.md";
+/// The comment before the generated coverage table in the services page.
+const COUNTS_START: &str = "<!-- coverage:start -->";
+/// The comment after the generated coverage table in the services page.
+const COUNTS_END: &str = "<!-- coverage:end -->";
 
 /// The inputs the step and the matrix read, in the order `--coverage-matrix` names them.
 pub(crate) const INPUTS: [&str; 5] = [
@@ -574,7 +581,8 @@ pub(crate) fn check<'v>(
             let (generated, unregistered) = matrix(registry, inputs, &details, contract >= 16);
             defects.extend(unregistered);
             defects.extend(coverage(registry, docs, doc, &page, &generated, inputs));
-            defects.extend(scope_rules(&page, scope, discovery));
+            let pinned = root_page(doc).is_some_and(|short| registry.pinned(short));
+            defects.extend(scope_rules(&page, scope, discovery, pinned));
             defects.extend(differences(
                 &page,
                 &generated,
@@ -603,17 +611,62 @@ pub(crate) fn check<'v>(
     }
     defects.extend(screenshots(docs, root, doc, &page_links, inputs[0]));
     defects.extend(link_rules(docs, root, doc, &page_links, registry));
+    let services = read(root, SERVICES).unwrap_or_default();
     if let Some((place, lint)) = tasks {
-        defects.extend(crate::operations::page(root, &page, place, lint));
+        let build = inputs[3].map_or("", |build| text(build, "commit"));
+        let committed = lint && place == crate::operations::Place::Image;
+        let tables = [
+            (doc, page.as_str(), crate::operations::START),
+            (SERVICES, services.as_str(), COUNTS_START),
+        ]
+        .into_iter()
+        .any(|(path, worktree, start)| {
+            let checked = if committed {
+                held(root, "HEAD", path, start)
+            } else {
+                worktree.contains(start)
+            };
+            checked || (commit_id(build) && held(root, build, path, start))
+        });
+        defects.extend(crate::operations::page(root, tables, place, lint));
     }
-    let services = read(root, "docs/services.md").unwrap_or_default();
-    if !links(&services)
+    if !links(&without_counts(&services))
         .iter()
         .any(|link| resolve("docs", &link.target).as_deref() == Some(doc))
     {
         defects.push(defect("services-unlinked", doc));
     }
     defects
+}
+
+/// Whether the file at `path` holds `marker` at `commit`. The coverage task runs when the tree it
+/// reads has a table: the committed `HEAD` in the build image from contract 14, else the worktree.
+/// It also runs when the build's commit, where this step started, has one, so an edit that removes
+/// a table doesn't also remove its check. A commit the repository doesn't hold has nothing to read:
+/// the build's own check requires the build's commit, and the content lint fails without a `HEAD`.
+fn held(root: &Path, commit: &str, path: &str, marker: &str) -> bool {
+    text_at(root, commit, path)
+        .ok()
+        .flatten()
+        .is_some_and(|text| text.contains(marker))
+}
+
+/// The text around the coverage table in the services page `services`, with the markers, or `None`
+/// when the page doesn't hold exactly one start marker with exactly one end marker after it.
+pub(crate) fn around_counts(services: &str) -> Option<(&str, &str)> {
+    let [before, _, after] = between(services, COUNTS_START, COUNTS_END)?;
+    let once = |marker: &str| services.matches(marker).count() == 1;
+    (once(COUNTS_START) && once(COUNTS_END)).then_some((before, after))
+}
+
+/// The services page without the coverage table that `cargo xtask coverage` writes, whose rows
+/// link every pinned service's page whether or not the catalog has a row for the service. A page
+/// without both markers comes back unchanged, and `cargo xtask coverage --check` rejects it.
+fn without_counts(services: &str) -> String {
+    between(services, COUNTS_START, COUNTS_END).map_or_else(
+        || services.to_owned(),
+        |[before, _, after]| format!("{before}{after}"),
+    )
 }
 
 /// The page's matrix is the generated one, its hash is recorded, and each scenario and
@@ -800,7 +853,13 @@ fn specification(target: &str) -> Option<(&str, &str)> {
 /// commit the scope's `source.location` pins for it, and names each pinned client with its
 /// version beside a link to the client's documentation for the setting that reaches the
 /// emulator. When discovery lists the client's `documentation`, that link is one of them.
-fn scope_rules(page: &str, scope: &Value, discovery: &Value) -> Vec<Defect> {
+///
+/// With `generated`, `cargo xtask coverage` writes the page's operations table, which links each
+/// operation at the commit the service registry pins. The scope can lack that commit or differ
+/// from it, so only the links outside the table must match the scope's. A link in the table
+/// documents an operation when it matches. Without `generated`, a person wrote every row, so
+/// every link must match.
+fn scope_rules(page: &str, scope: &Value, discovery: &Value, generated: bool) -> Vec<Defect> {
     let mut defects = Vec::new();
     let external_links = |line: &str| -> Vec<String> {
         links(line)
@@ -809,24 +868,30 @@ fn scope_rules(page: &str, scope: &Value, discovery: &Value) -> Vec<Defect> {
             .filter(|target| target.starts_with("https://"))
             .collect()
     };
+    let naming = |part: &str, name: &str| -> Vec<String> {
+        part.lines()
+            .filter(|line| line.contains(name))
+            .flat_map(external_links)
+            .collect()
+    };
+    let written = if generated {
+        crate::operations::around_table(page)
+    } else {
+        [page, ""]
+    };
     for operation in items(scope, "operations") {
         let name = text(operation, "name");
-        let lines: Vec<Vec<String>> = page
-            .lines()
-            .filter(|line| line.contains(name))
-            .map(external_links)
-            .filter(|targets| !targets.is_empty())
-            .collect();
+        let targets = naming(page, name);
         let pinned = specification(text(&operation["source"], "location"));
-        let targets: Vec<&String> = lines.iter().flatten().collect();
-        let mismatched = targets
+        let mismatched = written
             .iter()
-            .any(|target| specification(target).is_some_and(|spec| Some(spec) != pinned));
+            .flat_map(|part| naming(part, name))
+            .any(|target| specification(&target).is_some_and(|spec| Some(spec) != pinned));
         let accepted = targets.iter().any(|target| {
             target.starts_with("https://learn.microsoft.com/")
                 || specification(target).is_some_and(|spec| Some(spec) == pinned)
         });
-        if lines.is_empty() {
+        if targets.is_empty() {
             defects.push(defect("operation-undocumented", name));
         } else if mismatched {
             defects.push(defect("operation-spec-mismatch", name));
@@ -1317,14 +1382,18 @@ fn link_rules(
     defects
 }
 
-/// Whether the repository-relative `path` is a registered service's root page,
+/// The `<short>` of the repository-relative `path` when it is a service's root page,
 /// `docs/services/<short>/README.md`.
-fn service_page(registry: &Registry, path: &str) -> bool {
+fn root_page(path: &str) -> Option<&str> {
     path.strip_prefix(PAGES)
         .and_then(|rest| rest.strip_prefix('/'))
         .and_then(|rest| rest.strip_suffix(ROOT_PAGE))
         .and_then(|folder| folder.strip_suffix('/'))
-        .is_some_and(|short| registry.has_short(short))
+}
+
+/// Whether the repository-relative `path` is a registered service's root page.
+fn service_page(registry: &Registry, path: &str) -> bool {
+    root_page(path).is_some_and(|short| registry.has_short(short))
 }
 /// The stack-top check of the service folders in `dir`, normally `docs/services`: the registry
 /// beside them names no service twice, each folder is a registered service's and holds its root

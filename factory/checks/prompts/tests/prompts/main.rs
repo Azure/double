@@ -1078,6 +1078,18 @@ const TESTS: &[harness::Test] = &[
         owned::build_may_change_only_its_own_spec_pin,
     ),
     (
+        "build_may_change_only_the_coverage_table",
+        owned::build_may_change_only_the_coverage_table,
+    ),
+    (
+        "build_without_a_pin_may_not_change_a_count",
+        owned::build_without_a_pin_may_not_change_a_count,
+    ),
+    (
+        "a_count_corrected_only_in_the_worktree_is_still_wrong",
+        owned::a_count_corrected_only_in_the_worktree_is_still_wrong,
+    ),
+    (
         "earlier_contract_skips_the_path_check",
         owned::earlier_contract_skips_the_path_check,
     ),
@@ -1180,6 +1192,30 @@ const TESTS: &[harness::Test] = &[
     (
         "matrix_covers_every_scenario",
         docs::matrix_covers_every_scenario,
+    ),
+    (
+        "operations_table_links_the_registry_commit",
+        docs::operations_table_links_the_registry_commit,
+    ),
+    (
+        "operations_comments_exempt_only_a_pinned_service",
+        docs::operations_comments_exempt_only_a_pinned_service,
+    ),
+    (
+        "coverage_table_must_be_current_without_an_operations_table",
+        docs::coverage_table_must_be_current_without_an_operations_table,
+    ),
+    (
+        "a_table_removed_since_the_build_is_still_checked",
+        docs::a_table_removed_since_the_build_is_still_checked,
+    ),
+    (
+        "a_table_only_in_the_docs_commit_is_still_checked",
+        docs::a_table_only_in_the_docs_commit_is_still_checked,
+    ),
+    (
+        "a_table_only_in_the_worktree_is_checked_on_the_host",
+        docs::a_table_only_in_the_worktree_is_checked_on_the_host,
     ),
     (
         "operations_table_must_be_current",

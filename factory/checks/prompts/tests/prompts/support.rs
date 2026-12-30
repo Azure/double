@@ -657,8 +657,11 @@ pub(crate) fn scenario<'a>(scenarios: &'a mut Value, id: &str) -> &'a mut Value 
         .unwrap()
 }
 
-/// The stand-in for `cargo xtask coverage`. With `--check` it prints the text of a `findings`
-/// file to standard error, or of a `findings-on-stdout` file to standard output, and then fails.
+/// The stand-in for `cargo xtask coverage`. With `--check` it prints the text of the worktree's
+/// `findings` file to standard error, or of its `findings-on-stdout` file to standard output, and
+/// then fails. It reads them from the worktree, `WORK`, also when it runs in a clone, so a test
+/// gives findings without a commit. It also reports a stale coverage table when the services page
+/// where it runs holds [`WRONG_COUNT`].
 /// Without it, or with `--refresh`, it writes its arguments to `docs/services/specs.json`. As
 /// `cargo xtask lint-content`, it prints the text of a `lint-findings` file and fails, and passes
 /// without one.
@@ -676,21 +679,32 @@ const COVERAGE_STAND_IN: &str = r#"fn main() {
         std::fs::write("docs/services/specs.json", format!("{args:?}\n")).unwrap();
         return;
     }
-    if let Ok(text) = std::fs::read_to_string("findings") {
+    if let Ok(text) = std::fs::read_to_string(std::path::Path::new(WORK).join("findings")) {
         eprint!("{text}");
         std::process::exit(1);
     }
-    if let Ok(text) = std::fs::read_to_string("findings-on-stdout") {
+    if let Ok(text) = std::fs::read_to_string(std::path::Path::new(WORK).join("findings-on-stdout")) {
         print!("{text}");
+        std::process::exit(1);
+    }
+    if std::fs::read_to_string("docs/services.md").is_ok_and(|page| page.contains(WRONG_COUNT)) {
+        eprintln!("docs/services.md has a stale coverage table. Run `cargo xtask coverage`.");
         std::process::exit(1);
     }
 }
 "#;
 
+/// A row of the services page that the stand-in for `cargo xtask coverage --check` reports.
+pub(crate) const WRONG_COUNT: &str = "a wrong count";
+
 /// Writes a small Cargo workspace into `work/xtask` whose `cargo xtask coverage --check` is the
 /// stand-in above, with a lockfile so that `--locked` passes. It is its own workspace, so a test
 /// that writes a root `Cargo.toml` of its own doesn't change it.
 pub(crate) fn coverage_stand_in(work: &Path) {
+    let root = work.to_str().expect("a UTF-8 path");
+    let source = format!(
+        "const WORK: &str = {root:?};\nconst WRONG_COUNT: &str = {WRONG_COUNT:?};\n\n{COVERAGE_STAND_IN}"
+    );
     for (path, text) in [
         (".gitignore", "target/\n"),
         (
@@ -705,7 +719,7 @@ pub(crate) fn coverage_stand_in(work: &Path) {
             "xtask/Cargo.lock",
             "version = 4\n\n[[package]]\nname = \"xtask\"\nversion = \"0.1.0\"\n",
         ),
-        ("xtask/src/main.rs", COVERAGE_STAND_IN),
+        ("xtask/src/main.rs", source.as_str()),
     ] {
         fs::create_dir_all(work.join(path).parent().unwrap()).unwrap();
         fs::write(work.join(path), text).unwrap();

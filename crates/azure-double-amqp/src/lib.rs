@@ -8,7 +8,12 @@
 //! empty frames often enough for the client's idle timeout. It also answers claims-based
 //! authorization on the `$cbs` node, the way the
 //! [Service Bus AMQP protocol guide](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-protocol-guide#claims-based-authorization)
-//! describes it, where a client puts a token after a SASL exchange without credentials.
+//! describes it, where a client puts a token after a SASL exchange without credentials. [`Claims`]
+//! checks the shared access signatures a client puts there. The connection also carries requests
+//! and responses on request-response nodes such as an entity's `$management` node, the way
+//! [AMQP request/response messaging](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response)
+//! describes them: the service answers each request, and the connection sends the response on the
+//! link that the request's reply-to names.
 //!
 //! The server does the TLS handshake before it gives a connection to a provider, so the stream
 //! carries the protocol from its first header. A client that asks for TLS inside the connection,
@@ -17,13 +22,17 @@
 //!
 //! What a service does is outside the protocol: the service implements [`Handler`], which decides
 //! whether to accept a connection, a token, or a link, stores the messages that clients send,
-//! chooses the messages and delivery tags it sends, and decides the outcome of each settlement.
+//! chooses the messages and delivery tags it sends, decides the outcome of each settlement, and
+//! answers the requests on request-response nodes.
 
 mod cbs;
+mod claims;
 mod connection;
 mod encoding;
 mod frame;
 mod message;
+mod request;
+mod values;
 
 use std::future::{pending, poll_fn};
 use std::pin::{Pin, pin};
@@ -39,8 +48,11 @@ use types::definitions::Error;
 use types::messaging::Outcome;
 
 pub use cbs::{PutToken, Status};
+pub use claims::{Claims, Grant, SigningRule, TOKEN_TYPES};
 pub use encoding::DecodeError;
 pub use message::{Message, Outgoing};
+pub use request::{Response, StatusNames};
+pub use values::{error, missing_entity, rejected, timestamp};
 
 use connection::Connection;
 use frame::Reader;
@@ -78,11 +90,20 @@ pub struct Link {
     /// tells the client that they apply, so a service refuses a link whose filters it doesn't
     /// apply.
     pub filters: Vec<String>,
+    /// The value of each filter that [`filters`](Self::filters) names, in the same order. A value
+    /// is usually described, such as a string described by `apache.org:selector-filter:string`,
+    /// which a service reads to choose where the link starts.
+    pub filter_values: Vec<serde_amqp::Value>,
+    /// The properties of the client's attach with their names, such as `com.microsoft:epoch`.
+    pub properties: Vec<(String, serde_amqp::Value)>,
+    /// The extension capabilities that the client's attach asks for. The reply offers none of
+    /// them, so a service refuses a link that can't work without one it lacks.
+    pub desired_capabilities: Vec<String>,
 }
 
 impl Link {
-    /// A link without a name or filters, whose deliveries the client settles, for a test that
-    /// calls a [`Handler`] without a connection.
+    /// A link without a name, filters, properties, or capabilities, whose deliveries the client
+    /// settles, for a test that calls a [`Handler`] without a connection.
     #[must_use]
     pub const fn new(
         channel: u16,
@@ -98,6 +119,9 @@ impl Link {
             address,
             settled_on_send: false,
             filters: Vec::new(),
+            filter_values: Vec::new(),
+            properties: Vec::new(),
+            desired_capabilities: Vec::new(),
         }
     }
 }
@@ -135,27 +159,87 @@ pub trait Handler: Send {
     fn put_token(&mut self, token: PutToken) -> Status;
 
     /// The client attached `link` to a node other than `$cbs`. An error refuses the link: the
-    /// connection detaches it with the error.
+    /// connection detaches it with the error. A link to or from a request-response node, whose
+    /// address is `$management` or ends with `/$management` in any letter case, with or without a
+    /// trailing slash, carries requests to
+    /// [`request`](Handler::request) or their responses, and is never given to
+    /// [`transfer`](Handler::transfer) or [`fetch`](Handler::fetch).
     ///
     /// # Errors
     ///
     /// The error to detach the link with.
     fn attach(&mut self, link: &Link) -> Result<(), Error>;
 
+    /// The most bytes that a message on `link`, which [`attach`](Self::attach) accepted, may have.
+    /// The attach reply states it, and a larger message from the client detaches the link. `Some(0)`
+    /// is no limit. `None` keeps the limit that [`Settings::with_max_message_size`] gives.
+    fn max_message_size(&self, _link: &Link) -> Option<u64> {
+        None
+    }
+
+    /// Whether `link`, which [`attach`](Self::attach) accepted, may stay open. The connection asks
+    /// about each link before it sends deliveries, at the times that [`fetch`](Self::fetch) lists.
+    /// An error detaches the link with it, which is how a service ends a link after the attach,
+    /// such as when its queue is deleted or its token expires.
+    ///
+    /// # Errors
+    ///
+    /// The error to detach the link with.
+    fn check(&mut self, _link: &Link) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// The client sent `message` on `link`. The outcome settles the delivery.
     fn transfer(&mut self, link: &Link, message: Message) -> Outcome;
 
+    /// Whether a request on `link`, a link to a request-response node, may have no body, for a
+    /// service whose requests carry everything in their application properties. By default the
+    /// connection rejects one with `amqp:decode-error`, as it does any message without a body.
+    fn takes_requests_without_a_body(&self, _link: &Link) -> bool {
+        false
+    }
+
+    /// The client sent `request` on `link`, a link to a request-response node. The response goes,
+    /// correlated by the request's message ID, to the client's link from the node whose target
+    /// address the request names as its reply-to, or, for a request that names none, to the only
+    /// link from the node in its session. That link always attaches with the sender settle mode
+    /// `settled`, whatever mode the client asks for, and the response is sent settled, so the client
+    /// never settles it. The connection rejects a request without such a link, and one whose link
+    /// has no room for another reply, before this call, so neither takes effect. It also rejects a
+    /// request without a body, unless
+    /// [`takes_requests_without_a_body`](Self::takes_requests_without_a_body) allows it. An error
+    /// rejects the request's delivery instead of answering it. A service that answers no requests
+    /// refuses the links in [`attach`](Handler::attach); without that, every request is rejected as
+    /// not implemented.
+    ///
+    /// # Errors
+    ///
+    /// The error to reject the request's delivery with.
+    fn request(&mut self, link: &Link, request: &Message) -> Result<Response, Error> {
+        let _ = request;
+        let description = format!(
+            "The node {} answers no requests.",
+            link.address.as_deref().unwrap_or_default()
+        );
+        Err(Error::new(
+            types::definitions::AmqpError::NotImplemented,
+            Some(description),
+            None,
+        ))
+    }
+
     /// The client has credit, and room in its session's window, for up to `credit` messages on
     /// `link`. The connection sends the deliveries returned, and calls again when the client gives
-    /// more of either, when the client sends anything, when the service's changes signal, or when
-    /// the recheck interval passes.
+    /// more of either, when the client sends anything, when the service's changes signal, when the
+    /// recheck interval passes, or when the last call returned the most that one call asks for.
     fn fetch(&mut self, link: &Link, credit: u32) -> Vec<Delivery>;
 
     /// The client settled the delivery with `tag` that the service sent unsettled on `link`,
     /// proposing `outcome`. The returned outcome is the one the service sends back.
     fn settle(&mut self, link: &Link, tag: &[u8], outcome: Outcome) -> Outcome;
 
-    /// `link` closed: the client detached it or ended its session, or the connection ended.
+    /// `link` closed: the client detached it or ended its session, the connection detached it with
+    /// an error, such as one from [`check`](Self::check), or the connection ended.
     fn detach(&mut self, link: &Link);
 }
 
@@ -186,7 +270,8 @@ impl Settings {
     /// States `bytes` as the max-message-size in the attach that answers each of the client's, the
     /// largest message the service accepts on the link. A link that gets a larger message from the
     /// client is detached with `amqp:link:message-size-exceeded`. Without it, the attach leaves the
-    /// field out. The AMQP 1.0 transport specification reads that, and 0, as no limit.
+    /// field out. The AMQP 1.0 transport specification reads that, and 0, as no limit. Both hold
+    /// unless [`Handler::max_message_size`] gives the link its own limit.
     ///
     /// Nothing limits what the service sends. The specification forbids a message larger than the
     /// max-message-size in the client's own attach, but Service Bus and Event Hubs in Azure send
@@ -258,6 +343,7 @@ where
     let mut connection = Connection::new(handler, container_id, mechanisms, max_message_size);
     let mut recheck = recheck.map(interval);
     let mut heartbeat: Option<Interval> = None;
+    let mut more = false;
     loop {
         let output = connection.take_output();
         if !output.is_empty()
@@ -294,6 +380,9 @@ where
                 {
                     return Poll::Ready(Event::Recheck);
                 }
+                if more {
+                    return Poll::Ready(Event::Recheck);
+                }
                 change.as_mut().poll(cx)
             })
             .await
@@ -309,6 +398,6 @@ where
             Event::Recheck => {}
             Event::ChangesClosed => changes = None,
         }
-        connection.pump();
+        more = connection.pump();
     }
 }

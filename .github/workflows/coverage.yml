@@ -46,9 +46,13 @@ jobs:
 
       # The trust store tests run at the same time as the client tests, because they run one by one
       # and leave most of the runner idle. The three runs enable the same features, so they share one
-      # azure-double, and no run replaces the program that another run's tests start. The Git
-      # scenarios also start a build with other features, which writes an example and not
       # azure-double.
+      #
+      # The run with the Git scenarios must stay the last build. Its test starts Cargo again, with
+      # the package variables that Cargo sets for a test, such as CARGO_MANIFEST_DIR. The build
+      # script of ring depends on them, so that build and the next one each compile ring and what
+      # depends on it again. The build in the test writes an example and not azure-double, but the
+      # next one would replace azure-double while the trust store tests start it.
       #
       # The trust store tests change the system trust store, so they run as root in a disposable
       # Azure Linux container without a network. The runner builds them, and Cargo starts the test
@@ -57,7 +61,7 @@ jobs:
       # the other runs.
       #
       # The client tests need the Azure CLI, Azure PowerShell, .NET, Node.js, Microsoft Edge, Git,
-      # and curl, which the runner image has. The second client run sets up curl, .NET, a browser
+      # and curl, which the runner image has. The first client run sets up curl, .NET, a browser
       # profile, the Azure CLI, and Azure PowerShell to use Azure Double.
       - name: Measure the Client and Trust Store Tests
         timeout-minutes: 30
@@ -75,10 +79,10 @@ jobs:
             sed --unbuffered 's/^/trust store: /' &
           trust_store=$!
           failed=0
-          measure --test main --test devops_node --test devops_git \
-            -- client::engine:: released_node_client_scenarios released_git_scenarios || failed=1
           measure --test certificate_env_curl --test certificate_env_dotnet \
             --test certificate_browser_profile --test cloud_register || failed=1
+          measure --test main --test devops_node --test devops_git \
+            -- client::engine:: released_node_client_scenarios released_git_scenarios || failed=1
           wait "$trust_store" || failed=1
           exit "$failed"
 

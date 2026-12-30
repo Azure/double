@@ -1,12 +1,12 @@
 //! Reads the REST specification pin of each service from the service registry.
 
-use yaml_rust2::Yaml;
-
 /// One service's pinned REST specification, from its `spec` entry in the registry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Pin {
     /// The service's short name, which also names its folder under `docs/services/`.
     pub(crate) short: String,
+    /// The service's name in the registry, such as `Azure Key Vault`.
+    pub(crate) service: String,
     /// The specification's name in the findings and on the page, such as `Key Vault secrets`.
     pub(crate) name: String,
     /// The full commit of Azure/azure-rest-api-specs that the pin reads.
@@ -41,95 +41,34 @@ pub(crate) fn read(registry: &str) -> Result<Vec<Pin>, String> {
         .map_err(|error| format!("The service registry {error}."))?;
     let mut pins = Vec::new();
     for service in &services {
-        let spec = &service["spec"];
-        if spec.is_badvalue() {
+        let Some(spec) = azure_double_service_registry::spec(service)? else {
             continue;
-        }
-        let short = text(service, "short", "a service")?;
-        let field = |key| text(spec, key, &short);
-        let commit = field("commit")?;
-        if commit.len() != 40 || !commit.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(format!(
-                "The spec pin of {short} gives the commit `{commit}`, which isn't a full commit hash."
-            ));
-        }
-        let files = list(spec, "files", &short)?;
-        if files.is_empty() {
-            return Err(format!(
-                "The spec pin of {short} lists no `files`. List each specification file it reads."
-            ));
-        }
-        let invalid = |error| format!("The registry entry of {short} is invalid: {error}.");
+        };
+        let invalid = |error| format!("The registry entry of {} is invalid: {error}.", spec.short);
         let mut owns = azure_double_service_registry::paths(service).map_err(invalid)?;
         if let Some(name) =
             azure_double_service_registry::provider_crate(service).map_err(invalid)?
         {
             owns.push(format!("crates/{name}/**"));
         }
+        let name = service["name"]
+            .as_str()
+            .ok_or("`name` must be a string".to_owned())
+            .map_err(invalid)?
+            .to_owned();
         pins.push(Pin {
-            name: field("name")?,
-            api_version: field("api_version")?,
-            optional_version: list(spec, "optional_version", &short)?,
-            endpoint_paths: endpoint_paths(spec, &short)?,
-            commit,
-            files,
+            service: name,
+            short: spec.short,
+            name: spec.name,
+            commit: spec.commit,
+            api_version: spec.api_version,
+            files: spec.files,
+            optional_version: spec.optional_version,
+            endpoint_paths: spec.endpoint_paths,
             owns,
-            short,
         });
     }
     Ok(pins)
-}
-
-/// The strings in the list at `key` in the `spec` entry of `short`, or none when it has no such
-/// list.
-fn list(spec: &Yaml, key: &str, short: &str) -> Result<Vec<String>, String> {
-    spec[key]
-        .as_vec()
-        .map_or(&[][..], Vec::as_slice)
-        .iter()
-        .map(|item| {
-            item.as_str().map(str::to_owned).ok_or_else(|| {
-                format!("The spec pin of {short} has an item in `{key}` that isn't a string.")
-            })
-        })
-        .collect()
-}
-
-/// The group and path of each item in the `endpoint_paths` mapping of the `spec` entry of `short`,
-/// or none when it has no such mapping.
-fn endpoint_paths(spec: &Yaml, short: &str) -> Result<Vec<(String, String)>, String> {
-    let value = &spec["endpoint_paths"];
-    if value.is_badvalue() {
-        return Ok(Vec::new());
-    }
-    let Some(mapping) = value.as_hash() else {
-        return Err(format!(
-            "The spec pin of {short} has an `endpoint_paths` that isn't a mapping. Map each operation group to its path."
-        ));
-    };
-    mapping
-        .iter()
-        .map(|(group, path)| {
-            let (Some(group), Some(path)) = (group.as_str(), path.as_str()) else {
-                return Err(format!(
-                    "The spec pin of {short} has an item in `endpoint_paths` that isn't an operation group and a path."
-                ));
-            };
-            if !path.starts_with('/') || path.ends_with('/') || path.contains('?') {
-                return Err(format!(
-                    "The spec pin of {short} gives {group} the endpoint path `{path}`. Write a path that starts with `/` and has no trailing `/` or query."
-                ));
-            }
-            Ok((group.to_owned(), path.to_owned()))
-        })
-        .collect()
-}
-
-/// The string at `key` in `entry`, or an error that names the field and its owner.
-fn text(entry: &Yaml, key: &str, owner: &str) -> Result<String, String> {
-    entry[key].as_str().map(str::to_owned).ok_or_else(|| {
-        format!("The registry entry of {owner} has no `{key}` string. Quote a value such as `7.5`.")
-    })
 }
 
 #[cfg(test)]
@@ -164,6 +103,7 @@ services:
 
         assert_eq!(pins.len(), 1);
         assert_eq!(pins[0].short, "vault");
+        assert_eq!(pins[0].service, "Vault");
         assert_eq!(pins[0].name, "Vault secrets");
         assert_eq!(pins[0].api_version, "7.5");
         assert_eq!(

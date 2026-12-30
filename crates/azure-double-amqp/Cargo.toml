@@ -12,9 +12,14 @@ publish.workspace = true
 protocol = "amqp"
 
 [dependencies]
+# A shared access signature on `$cbs` is base64 in percent-encoded text.
+base64 = { workspace = true }
 # The AMQP 1.0 types and performatives and their encoding. Writing the type system's encoder and
 # decoder and every performative here would be thousands of lines of protocol code.
 fe2o3-amqp-types = "0.18.0"
+percent-encoding = { workspace = true }
+# Checks the HMAC-SHA256 of a shared access signature.
+ring = { workspace = true }
 serde_amqp = "0.18.0"
 tokio = { workspace = true, features = ["io-util", "sync", "time"] }
 
