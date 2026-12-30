@@ -8,30 +8,19 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
-use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::http::StatusCode;
 use azure_double_provider::namespaces::{
     Namespace, Neutral, ROOT_RULE, Service, Write, check_name, date_time, invalid_content,
     is_properties, location_and_sku, not_found, not_implemented, publish, served_sku, unserved,
     unserved_settings,
 };
 use azure_double_provider::response::{self, error};
-use azure_double_provider::{Access, Call, Host, Origins, Response, Route};
+use azure_double_provider::{Access, Call, Origins, Response, routes};
 use azure_double_state::{Precondition, PutRefused, Snapshot};
 use serde_json::{Value, json};
 
 use crate::hubs::{DEFAULT_GROUP, EventHub, Group, Hubs, group_key, hub_key};
 use crate::retention;
-
-const NAMESPACE_PUT: &str = "event-hubs-namespace-put";
-const NAMESPACE_GET: &str = "event-hubs-namespace-get";
-const RULE_GET: &str = "event-hubs-rule-get";
-const KEYS_LIST: &str = "event-hubs-rule-keys";
-const HUB_PUT: &str = "event-hubs-event-hub-put";
-const HUB_GET: &str = "event-hubs-event-hub-get";
-const HUB_LIST: &str = "event-hubs-event-hub-list";
-const HUB_DELETE: &str = "event-hubs-event-hub-delete";
-const GROUP_PUT: &str = "event-hubs-consumer-group-put";
-const GROUP_LIST: &str = "event-hubs-consumer-group-list";
 
 /// The api-version that Azure.ResourceManager.EventHubs 1.3.0 sends.
 const API_VERSION: &str = "2026-01-01";
@@ -93,97 +82,57 @@ const NAMESPACE_FIELDS: [&str; 8] = [
     "type",
 ];
 
-/// The Resource Manager routes of Event Hubs.
-pub(crate) fn routes() -> Vec<Route> {
-    vec![
-        Route {
-            id: NAMESPACE_PUT,
-            host: Host::ResourceManager,
-            method: Method::PUT,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}",
-            operation: Some("Namespaces_CreateOrUpdate"),
-        },
-        Route {
-            id: NAMESPACE_GET,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}",
-            operation: Some("Namespaces_Get"),
-        },
-        Route {
-            id: RULE_GET,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules/{authorizationRuleName}",
-            operation: Some("Namespaces_GetAuthorizationRule"),
-        },
-        Route {
-            id: KEYS_LIST,
-            host: Host::ResourceManager,
-            method: Method::POST,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules/{authorizationRuleName}/listKeys",
-            operation: Some("Namespaces_ListKeys"),
-        },
-        Route {
-            id: HUB_PUT,
-            host: Host::ResourceManager,
-            method: Method::PUT,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}",
-            operation: Some("EventHubs_CreateOrUpdate"),
-        },
-        Route {
-            id: HUB_GET,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}",
-            operation: Some("EventHubs_Get"),
-        },
-        Route {
-            id: HUB_LIST,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs",
-            operation: Some("EventHubs_ListByNamespace"),
-        },
-        Route {
-            id: HUB_DELETE,
-            host: Host::ResourceManager,
-            method: Method::DELETE,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}",
-            operation: Some("EventHubs_Delete"),
-        },
-        Route {
-            id: GROUP_PUT,
-            host: Host::ResourceManager,
-            method: Method::PUT,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups/{consumerGroupName}",
-            operation: Some("ConsumerGroups_CreateOrUpdate"),
-        },
-        Route {
-            id: GROUP_LIST,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups",
-            operation: Some("ConsumerGroups_ListByEventHub"),
-        },
-    ]
+routes! {
+    /// Resource Manager requests for namespaces and their resources.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum NamespaceRoute<'a> on ResourceManager {
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}", operation = "Namespaces_CreateOrUpdate")]
+        PutNamespace { subscriptionId, resourceGroupName, namespaceName } = "event-hubs-namespace-put",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}", operation = "Namespaces_Get")]
+        GetNamespace { subscriptionId, resourceGroupName, namespaceName } = "event-hubs-namespace-get",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules/{authorizationRuleName}", operation = "Namespaces_GetAuthorizationRule")]
+        GetAuthorizationRule { subscriptionId, resourceGroupName, namespaceName, authorizationRuleName } = "event-hubs-rule-get",
+        #[route(POST, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules/{authorizationRuleName}/listKeys", operation = "Namespaces_ListKeys")]
+        ListKeys { subscriptionId, resourceGroupName, namespaceName, authorizationRuleName } = "event-hubs-rule-keys",
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}", operation = "EventHubs_CreateOrUpdate")]
+        PutHub { subscriptionId, resourceGroupName, namespaceName, eventHubName } = "event-hubs-event-hub-put",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}", operation = "EventHubs_Get")]
+        GetHub { subscriptionId, resourceGroupName, namespaceName, eventHubName } = "event-hubs-event-hub-get",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs", operation = "EventHubs_ListByNamespace")]
+        ListHubs { subscriptionId, resourceGroupName, namespaceName } = "event-hubs-event-hub-list",
+        #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}", operation = "EventHubs_Delete")]
+        DeleteHub { subscriptionId, resourceGroupName, namespaceName, eventHubName } = "event-hubs-event-hub-delete",
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups/{consumerGroupName}", operation = "ConsumerGroups_CreateOrUpdate")]
+        PutGroup { subscriptionId, resourceGroupName, namespaceName, eventHubName, consumerGroupName } = "event-hubs-consumer-group-put",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups", operation = "ConsumerGroups_ListByEventHub")]
+        ListGroups { subscriptionId, resourceGroupName, namespaceName, eventHubName } = "event-hubs-consumer-group-list",
+    }
 }
 
 /// The checks Resource Manager runs before [`handle`] answers `route`.
-pub(crate) fn access(route: &str) -> Option<Access> {
+pub(crate) fn access(route: NamespaceRoute<'_>) -> Access {
     let action = match route {
-        NAMESPACE_PUT => "Microsoft.EventHub/namespaces/write",
-        NAMESPACE_GET => "Microsoft.EventHub/namespaces/read",
-        RULE_GET => "Microsoft.EventHub/namespaces/authorizationRules/read",
-        KEYS_LIST => "Microsoft.EventHub/namespaces/authorizationRules/listkeys/action",
-        HUB_PUT => "Microsoft.EventHub/namespaces/eventhubs/write",
-        HUB_GET | HUB_LIST => "Microsoft.EventHub/namespaces/eventhubs/read",
-        HUB_DELETE => "Microsoft.EventHub/namespaces/eventhubs/delete",
-        GROUP_PUT => "Microsoft.EventHub/namespaces/eventhubs/consumergroups/write",
-        GROUP_LIST => "Microsoft.EventHub/namespaces/eventhubs/consumergroups/read",
-        _ => return None,
+        NamespaceRoute::PutNamespace { .. } => "Microsoft.EventHub/namespaces/write",
+        NamespaceRoute::GetNamespace { .. } => "Microsoft.EventHub/namespaces/read",
+        NamespaceRoute::GetAuthorizationRule { .. } => {
+            "Microsoft.EventHub/namespaces/authorizationRules/read"
+        }
+        NamespaceRoute::ListKeys { .. } => {
+            "Microsoft.EventHub/namespaces/authorizationRules/listkeys/action"
+        }
+        NamespaceRoute::PutHub { .. } => "Microsoft.EventHub/namespaces/eventhubs/write",
+        NamespaceRoute::GetHub { .. } | NamespaceRoute::ListHubs { .. } => {
+            "Microsoft.EventHub/namespaces/eventhubs/read"
+        }
+        NamespaceRoute::DeleteHub { .. } => "Microsoft.EventHub/namespaces/eventhubs/delete",
+        NamespaceRoute::PutGroup { .. } => {
+            "Microsoft.EventHub/namespaces/eventhubs/consumergroups/write"
+        }
+        NamespaceRoute::ListGroups { .. } => {
+            "Microsoft.EventHub/namespaces/eventhubs/consumergroups/read"
+        }
     };
-    Some(Access {
+    Access {
         action,
         api_versions: &[API_VERSION],
         unsupported_version: |_| {
@@ -195,15 +144,16 @@ pub(crate) fn access(route: &str) -> Option<Access> {
                 ),
             )
         },
-    })
+    }
 }
 
 /// Answers a request that passed the checks [`access`] declares.
-pub(crate) fn handle(hubs: &Hubs, call: &Call<'_>) -> Response {
-    let param = |name| call.param(name).unwrap_or_default();
+pub(crate) fn handle(hubs: &Hubs, call: &Call<'_>, route: NamespaceRoute<'_>) -> Response {
     let id = SERVICE.id(call);
-    let name = param("namespaceName");
-    if call.route == NAMESPACE_PUT {
+    let name = call
+        .param("namespaceName")
+        .expect("every route captures the namespace");
+    if let NamespaceRoute::PutNamespace { .. } = route {
         return create_namespace(hubs, &id, name, call.request.body(), call.origins);
     }
     let Some(namespace) = hubs
@@ -212,17 +162,25 @@ pub(crate) fn handle(hubs: &Hubs, call: &Call<'_>) -> Response {
     else {
         return not_found(&format!("{NAMESPACE_TYPE}/{name}"));
     };
-    let hub = param("eventHubName");
-    match call.route {
-        NAMESPACE_GET => {
+    match route {
+        NamespaceRoute::PutNamespace { .. } => {
+            unreachable!("creation precedes the namespace lookup")
+        }
+        NamespaceRoute::GetNamespace { .. } => {
             response::json(StatusCode::OK, &SERVICE.document(&namespace, call.origins))
         }
-        RULE_GET | KEYS_LIST => {
-            let rule = param("authorizationRuleName");
+        NamespaceRoute::GetAuthorizationRule {
+            authorizationRuleName: rule,
+            ..
+        }
+        | NamespaceRoute::ListKeys {
+            authorizationRuleName: rule,
+            ..
+        } => {
             if !rule.eq_ignore_ascii_case(ROOT_RULE) {
                 return not_found(&format!("{NAMESPACE_TYPE}/AuthorizationRules/{rule}"));
             }
-            if call.route == RULE_GET {
+            if matches!(route, NamespaceRoute::GetAuthorizationRule { .. }) {
                 response::json(StatusCode::OK, &SERVICE.rule_document(&namespace))
             } else {
                 response::json(
@@ -231,9 +189,13 @@ pub(crate) fn handle(hubs: &Hubs, call: &Call<'_>) -> Response {
                 )
             }
         }
-        HUB_PUT => put_event_hub(hubs, &namespace, hub, call.request.body()),
-        HUB_LIST => list_event_hubs(hubs, &namespace),
-        HUB_DELETE => {
+        NamespaceRoute::PutHub {
+            eventHubName: hub, ..
+        } => put_event_hub(hubs, &namespace, hub, call.request.body()),
+        NamespaceRoute::ListHubs { .. } => list_event_hubs(hubs, &namespace),
+        NamespaceRoute::DeleteHub {
+            eventHubName: hub, ..
+        } => {
             let mut answer = Response::default();
             *answer.status_mut() = if hubs.delete_event_hub(&namespace.name, hub) {
                 StatusCode::OK
@@ -242,22 +204,35 @@ pub(crate) fn handle(hubs: &Hubs, call: &Call<'_>) -> Response {
             };
             answer
         }
-        _ => {
-            let Some(event_hub) = hubs.event_hub(&namespace.name, hub) else {
-                return not_found(&format!("{NAMESPACE_TYPE}/EventHubs/{hub}"));
-            };
-            match call.route {
-                HUB_GET => response::json(StatusCode::OK, &hub_document(&event_hub)),
-                GROUP_PUT => put_group(
-                    hubs,
-                    &namespace,
-                    &event_hub,
-                    param("consumerGroupName"),
-                    call.request.body(),
-                ),
-                _ => list_groups(hubs, &event_hub),
-            }
-        }
+        NamespaceRoute::GetHub {
+            eventHubName: hub, ..
+        } => with_hub(hubs, &namespace, hub, |event_hub| {
+            response::json(StatusCode::OK, &hub_document(event_hub))
+        }),
+        NamespaceRoute::PutGroup {
+            eventHubName: hub,
+            consumerGroupName: group,
+            ..
+        } => with_hub(hubs, &namespace, hub, |event_hub| {
+            put_group(hubs, &namespace, event_hub, group, call.request.body())
+        }),
+        NamespaceRoute::ListGroups {
+            eventHubName: hub, ..
+        } => with_hub(hubs, &namespace, hub, |event_hub| {
+            list_groups(hubs, event_hub)
+        }),
+    }
+}
+
+fn with_hub(
+    hubs: &Hubs,
+    namespace: &Namespace,
+    name: &str,
+    answer: impl FnOnce(&EventHub) -> Response,
+) -> Response {
+    match hubs.event_hub(&namespace.name, name) {
+        Some(hub) => answer(&hub),
+        None => not_found(&format!("{NAMESPACE_TYPE}/EventHubs/{name}")),
     }
 }
 

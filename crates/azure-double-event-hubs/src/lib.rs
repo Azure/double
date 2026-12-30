@@ -26,6 +26,7 @@ mod readers;
 mod retention;
 
 use hubs::Hubs;
+use namespaces::NamespaceRoute;
 
 /// The service's short name in `docs/services/services.yaml`.
 const NAME: &str = "event-hubs";
@@ -75,15 +76,18 @@ struct EventHubs {
 
 impl Provider for EventHubs {
     fn routes(&self) -> Vec<Route> {
-        namespaces::routes()
+        NamespaceRoute::routes()
     }
 
     fn access(&self, call: &Call<'_>) -> Option<Access> {
-        namespaces::access(call.route)
+        NamespaceRoute::of(call).map(namespaces::access)
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        namespaces::handle(&self.hubs, call)
+        let Some(route) = NamespaceRoute::of(call) else {
+            return azure_double_provider::namespaces::not_implemented("Unknown Event Hubs route.");
+        };
+        namespaces::handle(&self.hubs, call, route)
     }
 
     fn stream_handler(&self, host: Host) -> Option<Arc<dyn StreamHandler>> {
