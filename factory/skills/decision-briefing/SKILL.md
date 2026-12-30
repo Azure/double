@@ -13,7 +13,7 @@ Use the triage report that the person names. Without one, produce it as the chec
 
 ## Set the limit
 
-The limit is the number the person gives, such as "I have time to make 3 decisions". Without a number, it's 3. Prepare at most that many briefs and start at most that many briefing agents, which caps what the briefing costs.
+There's no limit by default. When the person hasn't given one, such as "I have time to make 3 decisions", say how many decisions wait and ask once, before anything else, whether to limit how many you present this session. Take no limit as all of them. Apply the limit to the whole session: prepare at most that many briefs and start at most that many briefing agents.
 
 ## Order them
 
@@ -25,7 +25,7 @@ Before the first question, say how many decisions wait, how many you're preparin
 
 ## Prepare the briefs
 
-Start one sub-agent for each decision within the limit, and give it this section and [its brief format](references/brief.md). Its job:
+Start one sub-agent for each decision, at most three ahead of the question you're asking, so that a session the person ends early doesn't pay for briefs nobody reads. Give each this section and [its brief format](references/brief.md). Its job:
 
 1. Research the question behind the decision, not only the wording of the review.
 2. Check the checkout's values (`docs/design/values.md`), principles (`docs/design/principles.md`), design documents, and `.github/skills/contribution-review/references/maintainer-rulings.md`, and apply the test in `ask-a-person.md` beside it. When one of them settles the question, return that with the citation instead of a brief.
