@@ -1064,7 +1064,7 @@ fn check_step(
         }
         "build-the-fake" => {
             defects.extend(build_the_fake(
-                &output, workflow, contract, &input, shared, draft,
+                &output, retained, workflow, contract, &input, shared, draft,
             )?);
             if contract >= 10 {
                 let built = builds_package(&output, contract, &input, draft);
@@ -1292,11 +1292,51 @@ fn write_scenarios<'v>(
     Ok(defects)
 }
 
+/// The files the build may change beyond its service's own.
+fn shared_files<'v>(
+    output: &Value,
+    workflow: &Path,
+    registry: &Registry,
+    contract: u8,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+    shared: &[String],
+) -> Result<Vec<String>, String> {
+    // From contract 25 the shared files come from the registry, so a pinned workflow
+    // that still passes `--shared` can't widen or narrow them.
+    let registered = contract >= 25;
+    if registered && !shared.is_empty() {
+        return Err(
+            "`--shared` isn't accepted from contract 25; list shared files under `shared` \
+             in docs/services/services.yaml"
+                .to_owned(),
+        );
+    }
+    let mut allowed = if registered {
+        registry.shared()
+    } else {
+        shared
+    }
+    .to_vec();
+    if contract >= crates::REGISTERED
+        && let Some(short) = input("write-and-validate-scenarios")
+            .and_then(|scenarios| registry.serving(scope::text(scenarios, "service")))
+    {
+        allowed.extend(protocols::portal_module(
+            &workflow::root(workflow),
+            scope::text(output, "commit"),
+            input("build-protocol-crates"),
+            short,
+        ));
+    }
+    Ok(allowed)
+}
+
 /// The build's defects: its base against the protocol crates, its scenarios against discovery,
 /// from contract 4 the paths its commit changes, from contract 17 its listeners and the
 /// runners it names, and from contract 38 the startup credentials its added lines read.
 fn build_the_fake<'v>(
     output: &Value,
+    retained: &Path,
     workflow: &Path,
     contract: u8,
     input: &dyn Fn(&str) -> Option<&'v Value>,
@@ -1343,44 +1383,25 @@ fn build_the_fake<'v>(
                 ));
             }
         }
-        // From contract 25 the shared files come from the registry, so a pinned workflow
-        // that still passes `--shared` can't widen or narrow them.
         let registered = contract >= 25;
-        if registered && !shared.is_empty() {
-            return Err(
-                "`--shared` isn't accepted from contract 25; list shared files under `shared` \
-                 in docs/services/services.yaml"
-                    .to_owned(),
-            );
-        }
-        let mut allowed = if registered {
-            registry.shared()
-        } else {
-            shared
-        }
-        .to_vec();
-        if contract >= crates::REGISTERED
-            && let Some(short) = input("write-and-validate-scenarios")
-                .and_then(|scenarios| registry.serving(scope::text(scenarios, "service")))
-        {
-            allowed.extend(protocols::portal_module(
-                &root,
-                scope::text(output, "commit"),
-                input("build-protocol-crates"),
-                short,
-            ));
-        }
+        let allowed = shared_files(output, workflow, &registry, contract, input, shared)?;
+        let replayed = record::accepted(retained, &["replay-demonstrations"]);
+        let replayed = replayed.first().map(|(_, replayed)| replayed);
+        let documented = late::documented(output, &root, replayed);
         let builds = builds_package(output, contract, input, draft);
+        let package = builds.then(|| target_base(&root, contract, input));
         defects.extend(late::owned(
             output,
             input("write-and-validate-scenarios"),
             &registry,
             &root,
             &allowed,
-            (!draft).then(|| operations::place(contract)).transpose()?,
-            builds
-                .then(|| target_base(&root, contract, input))
-                .as_deref(),
+            documented.as_deref(),
+            if draft {
+                None
+            } else {
+                Some((operations::place(contract)?, package.as_deref()))
+            },
             builds && contract >= clients::CLIENT_TESTS,
         ));
         if registered {
@@ -1390,6 +1411,7 @@ fn build_the_fake<'v>(
                 &registry,
                 &root,
                 contract,
+                documented.as_deref(),
             ));
         }
         if contract >= credentials::FROM {

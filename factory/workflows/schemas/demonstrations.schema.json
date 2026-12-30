@@ -9,6 +9,11 @@
       "description": "The image the replay ran: the product the acceptance report accepted.",
       "$ref": "common.schema.json#/$defs/text"
     },
+    "head": {
+      "description": "The commit the replay ran at, which holds the docs step's commit. A later build-the-fake attempt keeps the guides and the services page as this commit holds them.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
     "images": {
       "description": "Each image reference the replay ran, with the image ID it resolved to.",
       "type": "object",

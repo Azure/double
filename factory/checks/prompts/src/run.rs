@@ -68,7 +68,7 @@ pub(crate) fn acceptance(evaluation: &Path, contract: u8) -> Result<ExitCode, St
         .args(["--image", &image, "--suite", &suite, "--report"])
         .arg(&report)
         .arg("--control");
-    finish(command, &report)
+    finish(command, &report, None)
 }
 
 /// Replays the demonstrations of the page the docs output names on the image the acceptance
@@ -109,7 +109,10 @@ pub(crate) fn replay(
         .arg(&plan)
         .args(["--image", &image, "--suite", &suite, "--report"])
         .arg(&report);
-    let finished = finish(command, &report);
+    let head = crate::late::git(Path::new("."), &["rev-parse", "--verify", "HEAD"])
+        .ok()
+        .map(|head| String::from_utf8_lossy(&head).trim().to_owned());
+    let finished = finish(command, &report, head.as_deref());
     let _ = fs::remove_file(&plan);
     finished
 }
@@ -140,14 +143,20 @@ fn scratch(purpose: &str) -> PathBuf {
 }
 
 /// Runs the `acceptance` command, prints the report it wrote to `report`, or its standard output
-/// when it wrote none, and returns its exit status.
-fn finish(mut command: Command, report: &Path) -> Result<ExitCode, String> {
+/// when it wrote none, and returns its exit status. A report gains `head` when given.
+fn finish(mut command: Command, report: &Path, head: Option<&str>) -> Result<ExitCode, String> {
     let ran = command
         .stderr(Stdio::inherit())
         .output()
         .map_err(|error| format!("cannot run `acceptance`: {error}"))?;
-    let written = fs::read(report).unwrap_or(ran.stdout);
+    let mut written = fs::read(report).unwrap_or(ran.stdout);
     let _ = fs::remove_file(report);
+    if let Some(head) = head
+        && let Ok(Value::Object(mut fields)) = serde_json::from_slice(&written)
+    {
+        fields.insert("head".to_owned(), head.into());
+        written = Value::Object(fields).to_string().into_bytes();
+    }
     let mut stdout = io::stdout().lock();
     stdout
         .write_all(&written)
