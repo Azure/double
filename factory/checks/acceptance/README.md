@@ -267,6 +267,7 @@ Each `client` table has these keys:
 | `args`, `env` | No | The command after the image's entry point, and environment variables. |
 | `versions` | No | A table of the released versions the client contains, such as `{ python = "3.12.16" }`. The check confirms them in the image with `version_command`, records them in the report, and matches them against each scenario's client release. |
 | `version_command` | When `versions` is set | The command that prints the installed versions, run in place of the image's entry point. The check adds each name in `versions`, in sorted order, as arguments, and reads one line per name: the version installed in the image. A failed command, a missing or extra line, or a different version is a reason, and no client runs. [pass.toml](tests/fixtures/pass.toml) reads Python's version and package versions with `importlib.metadata`. A client in another language reads the same facts from its own package metadata in the image. |
+| `exchanges` | No | `true` makes the check compare the runner's exchanges with Azure's, as [Exchanges](#exchanges) describes. The recording, `azure-exchanges.json`, and the rules, `exchange-rules.json`, are beside the suite file. The check reads both before it starts a container, and stops when it can't. |
 
 ## Specification pack
 
@@ -293,6 +294,32 @@ A runner writes a JSON object with a `cases` array. Each case has an `id`, an `o
 The report copies each case's `tests` into its scenario entry. The service-build workflow's `prompts` check uses them to confirm that the tests the build named for each implemented scenario ran and passed.
 
 A required scenario passes only when the runners report it once, as `passed`. The check adds a reason when a required scenario fails, is skipped, has an error, has no result, has more than one result, or has an unknown outcome. It also adds a reason for a result whose ID the suite doesn't declare. Results for excluded scenarios appear in the report with their reason and don't count.
+
+### Exchanges
+
+A runner can also write its exchanges: each request a scenario's client sent and the response to it. The check compares them with the exchanges that Azure gave the same client, when the runner's client entry sets `exchanges`. [Run acceptance suites against Azure](../../../docs/run-suites-against-azure.md#the-recording) describes how a recording is made.
+
+A case's `exchanges` is a list. Each entry has a `request` and a `response`:
+
+| Field | Holds |
+|---|---|
+| `request.method` | The HTTP method. |
+| `request.target` | The path and query after the service's address. |
+| `response.status` | The status code. |
+| `headers`, in both | The headers by name. A runner writes no value for `Authorization`. |
+| `body`, in both | The body as text, or `null` when it isn't UTF-8. |
+| `length`, in both | The body's length in bytes. |
+| `digest`, in both | The SHA-256 of a body that isn't UTF-8, in hexadecimal. Such a body is compared by its length and digest. |
+
+The results object's `replacements` names the values of the run that the exchanges hold, each by the placeholder that stands for it, such as `{"{account}": "blobacceptance"}`.
+
+The check makes each exchange comparable with the suite's `rules` file, in the same way that a run against Azure does before it writes the recording, in [factory/exchanges](../../exchanges/src/lib.rs). It replaces the run's values, longest first. It replaces the value of each header in `redact` with `{redacted}`, leaves out each header in `connection`, and replaces each match of a pattern in `patterns` with its placeholder. It writes the `Content-Length` of a text body as the body's length after these replacements, unless the header doesn't state the length of the body that was received.
+
+The rules also say what a recording may hold, because it is public. `headers` lists each header whose value it may hold, and `fixed` names each value that looks like a secret or an identifier but is the same in every run, with what it is. A run against Azure writes no recording that holds anything else, and a test checks each recording in the repository.
+
+The optional `known` list in the rules names each place where Azure Double answers something else than Azure on purpose, because Azure's answer would be false for it. Each entry has the `part`, which is `response.body` or a header such as `response.headers.etag`, the text that `azure` answers there, the text that `double` must answer in its place, and the `reason`. The recording keeps Azure's answer. A scenario fails when Azure Double answers as Azure does there, or in any third way.
+
+A passed scenario fails when its exchanges differ from the recorded ones. The check prints each difference, and the scenario's detail gives their number and the first. A difference is another number of exchanges, or a method, target, status, header, or body with another value. A scenario also fails when the recording has no exchanges for it and doesn't list it under `skipped`. It fails when the recording is of another release of a client than the entry's `versions` states, or when `versions` states none of the recording's clients. Only passed scenarios are compared, and a scenario under `skipped` isn't.
 
 ## Report
 

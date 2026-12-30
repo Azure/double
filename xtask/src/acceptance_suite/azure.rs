@@ -9,15 +9,17 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
 use std::iter;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, Stdio};
 
+use factory_exchanges::{RECORDING, RULES, Recording, Rules, Run, Search};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{DOTNET_SDK, ENGINE, ROOT, Suite, copy_tree, dotnet, mount, pinned_image, stream};
 use crate::version;
@@ -44,6 +46,11 @@ const REGION: &str = "westus3";
 /// 2 minutes for each other deadline. The `service-bus` suite's cases together can take more than
 /// 30 minutes.
 const TIME_LIMIT: &str = "3600";
+
+/// Starts the test program that its arguments name, with a file of its own for the results. The
+/// results go to the container's standard output, and what the program prints goes to standard
+/// error, so the two don't mix.
+const START: &str = r#"exec 3>&1 >&2; exec "$@" --results /dev/fd/3"#;
 
 /// The tag that marks everything a run creates with that run. Azure reserves tag names that start
 /// with `azure`.
@@ -235,10 +242,31 @@ impl Names {
 struct Results {
     started: String,
     versions: BTreeMap<String, String>,
+    /// The values of the program's run that its exchanges hold.
+    #[serde(flatten)]
+    run: Run,
     cases: Vec<Case>,
 }
 
 impl Results {
+    /// Makes each exchange comparable with the suite's rules, or drops the exchanges of a suite
+    /// without rules. `secrets` are values that no exchange may hold.
+    fn comparable(&mut self, rules: Option<&Rules>, secrets: Vec<String>) -> Result<(), String> {
+        self.run.secrets = secrets;
+        for case in &mut self.cases {
+            case.exchanges = match rules {
+                Some(rules) => case
+                    .exchanges
+                    .iter()
+                    .map(|raw| rules.exchange(raw, &self.run))
+                    .collect::<Result<_, _>>()
+                    .map_err(|error| format!("In an exchange of the case {}, {error}.", case.id))?,
+                None => Vec::new(),
+            };
+        }
+        Ok(())
+    }
+
     /// The results of a suite's programs as one, which started when the first program did.
     fn join(all: impl IntoIterator<Item = Self>) -> Option<Self> {
         all.into_iter().reduce(|mut joined, next| {
@@ -269,12 +297,17 @@ struct Case {
     detail: String,
     tests: Vec<String>,
     responses: Vec<String>,
+    /// Each request of the case and the response to it, from a program that records them.
+    /// [`Results::comparable`] replaces the secrets and the values that change from run to run.
+    #[serde(default, skip_serializing)]
+    exchanges: Vec<Value>,
 }
 
 impl Case {
     /// Replaces the names of what the run created and the settings of its programs, which hold the
     /// subscription, the tenant, and secrets. A failure's detail can quote an address that has them.
     fn hide(&mut self, names: &Names, settings: &[Setting]) {
+        let search = Search::new();
         let names = [("group", &names.group), ("name", &names.account)];
         let settings = settings.iter().map(|(name, value)| (*name, value));
         for (name, value) in names.into_iter().chain(settings) {
@@ -283,13 +316,53 @@ impl Case {
             }
             for text in iter::once(&mut self.detail).chain(&mut self.responses) {
                 *text = text.replace(value.as_str(), &format!("<{name}>"));
+                // A client can quote a value in another encoding, which has no text to replace.
+                if search.holds(text, value) {
+                    *text = format!("The text is left out, because it holds <{name}> encoded.");
+                }
             }
         }
     }
 }
 
-/// What a run leaves behind. It holds no subscription, tenant, account, vault, namespace, key, or
-/// secret.
+/// The text of the suite's recording, which the acceptance check compares Azure Double's
+/// exchanges with: the exchanges of each case that passed against Azure, and the reason of each
+/// case the run skipped. Nothing when no program recorded an exchange. Fails when `rules` don't
+/// allow a part of it or it holds one of the `private` values, so nothing writes such a recording.
+fn recording(
+    suite: &str,
+    results: &Results,
+    rules: &Rules,
+    private: &[String],
+) -> Result<Option<String>, Box<dyn Error>> {
+    let with = |outcome: &'static str| {
+        results
+            .cases
+            .iter()
+            .filter(move |case| case.outcome == outcome)
+    };
+    if with("passed").all(|case| case.exchanges.is_empty()) {
+        return Ok(None);
+    }
+    // A case that passed without a request is recorded too, with no exchanges.
+    let cases: BTreeMap<_, _> = with("passed")
+        .map(|case| (case.id.clone(), case.exchanges.clone()))
+        .collect();
+    let recording = Recording {
+        suite: suite.to_owned(),
+        region: REGION.to_owned(),
+        versions: results.versions.clone(),
+        skipped: with("skipped")
+            .map(|case| (case.id.clone(), case.detail.clone()))
+            .collect(),
+        cases,
+    };
+    recording.check(rules, private)?;
+    Ok(Some(serde_json::to_string_pretty(&recording)? + "\n"))
+}
+
+/// What a run leaves in `target`. It holds no subscription, tenant, account, vault, namespace, key,
+/// or secret.
 #[derive(Serialize)]
 struct Report<'a> {
     suite: &'a str,
@@ -323,6 +396,11 @@ pub(super) fn run(
     let copy = work.join("source");
     copy_tracked(root, &format!("{ROOT}/{}", suite.name), &copy)?;
     let containerfile = fs::read_to_string(source.join("Client.Containerfile"))?;
+    let rules = match fs::read_to_string(source.join(RULES)) {
+        Ok(text) => Some(Rules::parse(&text)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
     let mut programs = Vec::new();
     for (index, program) in client.programs.iter().enumerate() {
         let folder = work.join(format!("program-{index}"));
@@ -340,17 +418,23 @@ pub(super) fn run(
     in_test_tenant(&mut azure_cli, &names, account, fixture, |settings| {
         let mut all = Vec::new();
         for (program, folder, image) in &programs {
-            if fixture == Fixture::MachineAndApp {
+            let mut runs = if fixture == Fixture::MachineAndApp {
                 let mut cli = azure_cli;
                 let mut az = in_subscription(&mut cli, account.subscription);
+                let mut both = Vec::new();
                 for test in [machine::test, app::test] {
-                    all.push(test(
+                    both.push(test(
                         &mut az, &names, &copy, folder, image, *program, settings,
                     )?);
                 }
+                both
             } else {
-                all.push(test(folder, image, *program, settings)?);
+                vec![test(folder, image, *program, settings)?]
+            };
+            for results in &mut runs {
+                results.comparable(rules.as_ref(), secrets(settings))?;
             }
+            all.append(&mut runs);
         }
         let results =
             Results::publish(all, &names, settings).ok_or("the suite has no program for Azure")?;
@@ -373,6 +457,20 @@ pub(super) fn run(
             writeln!(out, "{problem}")?;
         }
         writeln!(out, "Report: {}", report.display())?;
+        // A run that doesn't confirm the suite leaves the recording as it was.
+        if problems.is_empty()
+            && let Some(rules) = &rules
+            && let Some(text) = recording(
+                suite.name,
+                &results,
+                rules,
+                &private(&names, account, settings),
+            )?
+        {
+            let file = source.join(RECORDING);
+            fs::write(&file, text)?;
+            writeln!(out, "Recording: {}", file.display())?;
+        }
         Ok(if problems.is_empty() {
             ExitCode::SUCCESS
         } else {
@@ -441,6 +539,40 @@ fn in_test_tenant<T>(
         return Err("the subscription isn't in the tenant that --test-tenant names".into());
     }
     with_fixture(az, names, subscription, fixture, work)
+}
+
+/// The values of the settings that hold a key or a secret, none of which an exchange may hold.
+fn secrets(settings: &[Setting]) -> Vec<String> {
+    settings
+        .iter()
+        .filter(|(name, _)| name.ends_with("_KEY") || name.ends_with("_SECRET"))
+        .map(|(_, value)| value.clone())
+        .collect()
+}
+
+/// What no recording may hold: each setting of the programs, and the names and IDs of what the run
+/// used. The region is public.
+fn private(names: &Names, account: &Account<'_>, settings: &[Setting]) -> Vec<String> {
+    let Names {
+        group,
+        account: name,
+        run,
+        password,
+    } = names;
+    let settings = settings.iter().map(|(_, value)| value.as_str());
+    [
+        group,
+        name,
+        run,
+        password,
+        account.subscription,
+        account.test_tenant,
+    ]
+    .into_iter()
+    .chain(settings)
+    .filter(|value| *value != REGION)
+    .map(str::to_owned)
+    .collect()
 }
 
 /// The cases a suite file requires.
@@ -892,30 +1024,45 @@ fn test(
     program: Program,
     settings: &[Setting],
 ) -> Result<Results, Box<dyn Error>> {
-    let output = folder.join("results");
-    fs::create_dir_all(&output)?;
-    stream(&mut test_command(
+    results(&mut test_command(
         &folder.join("built"),
-        &output,
         image,
         program,
         settings,
-    ))?;
-    Ok(serde_json::from_str(&fs::read_to_string(
-        output.join("results.json"),
-    )?)?)
+    ))
+}
+
+/// Runs `command`, and reads the results it writes to standard output. The exchanges in them can
+/// hold a key until [`Results::comparable`] checks them, so they stay in memory, and an error
+/// doesn't quote them.
+fn results(command: &mut Command) -> Result<Results, Box<dyn Error>> {
+    let program = command.get_program().display().to_string();
+    let output = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .and_then(Child::wait_with_output)
+        .map_err(|error| format!("could not run {program}: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("The test program failed with {}.", output.status).into());
+    }
+    serde_json::from_slice(&output.stdout).map_err(|error| {
+        format!(
+            "The test program's results can't be read, from line {} column {}.",
+            error.line(),
+            error.column()
+        )
+        .into()
+    })
 }
 
 /// The settings go through the environment, because other users of the machine can read arguments.
 /// `--init` lets the container exit when the program crashes, because a .NET program that is the
-/// container's first process hangs instead.
-fn test_command(
-    built: &Path,
-    output: &Path,
-    image: &str,
-    program: Program,
-    settings: &[Setting],
-) -> Command {
+/// container's first process hangs instead. The program writes its results to the container's
+/// standard output through [`START`], and the engine keeps no log of them, so no file holds an
+/// exchange that isn't checked yet.
+fn test_command(built: &Path, image: &str, program: Program, settings: &[Setting]) -> Command {
     let (start, name) = program.command();
     let mut file = OsString::from("/acceptance/");
     file.push(name);
@@ -923,16 +1070,17 @@ fn test_command(
     command
         .envs(settings.iter().map(|(name, value)| (name, value)))
         .args(["run", "--rm", "--init", "--timeout", TIME_LIMIT])
+        .args(["--log-driver", "none"])
         .args(settings.iter().flat_map(|(name, _)| ["--env", *name]))
         .arg("--volume")
         .arg(mount(built, "/acceptance:ro"))
-        .arg("--volume")
-        .arg(mount(output, "/results"))
         .arg(image)
-        .args([OsStr::new(start), &file])
-        .args(["--results", "/results/results.json"]);
+        .args(["sh", "-c", START, "sh", start])
+        .arg(file);
     command
 }
 
+#[cfg(all(test, unix, feature = "engine"))]
+mod engine_tests;
 #[cfg(test)]
 mod tests;

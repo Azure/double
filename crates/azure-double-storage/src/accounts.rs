@@ -91,6 +91,7 @@ pub(super) fn access(route: AccountRoute<'_>) -> Access {
 pub(super) struct Accounts {
     store: Arc<Store<Created>>,
     resources: Resources,
+    show_secrets: bool,
 }
 
 /// One storage account: its Resource Manager ID and location, its keys, and the incarnation of the
@@ -139,10 +140,15 @@ impl Holdings for Held {
 impl Accounts {
     /// No accounts, registered with the instance's resource index, so Resource Manager sees an
     /// account in a resource group it's asked to delete.
-    pub(super) fn new(resources: Resources) -> Self {
+    /// `show_secrets` turns off the redaction of secrets in a refused signature's answer.
+    pub(super) fn new(resources: Resources, show_secrets: bool) -> Self {
         let store = Arc::new(Store::new());
         resources.register("storage", Arc::new(Held(Arc::downgrade(&store))));
-        Self { store, resources }
+        Self {
+            store,
+            resources,
+            show_secrets,
+        }
     }
 
     /// Verifies the signature and returns the same account incarnation for the data request.
@@ -154,28 +160,23 @@ impl Accounts {
         account: &str,
         query: &Query,
     ) -> Result<Arc<Incarnation>, Response> {
-        let error = if host == super::table::HOST {
-            super::table::error
-        } else {
-            wire::error
-        };
-        let result = self
-            .store
-            .get(account)
-            .filter(|entry| {
-                self.resources
-                    .reachable(&entry.value.id, &entry.value.admission)
-                    && entry.value.incarnation.account.verifies(call.request, host, account, query)
-            })
+        let entry = self.store.get(account).filter(|entry| {
+            self.resources
+                .reachable(&entry.value.id, &entry.value.admission)
+        });
+        let result = entry
+            .as_ref()
+            .filter(|entry| entry.value.incarnation.account.verifies(call.request, host, account, query))
             .map(|entry| Arc::clone(&entry.value.incarnation))
             .ok_or_else(|| if call.request.headers().contains_key("authorization") {
-                error(
-                    StatusCode::FORBIDDEN,
-                    "AuthenticationFailed",
-                    "Server failed to authenticate the request. Make sure the Authorization header is formed correctly.",
-                )
+                // Without the account, no signature was compared.
+                let compared = entry
+                    .as_ref()
+                    .and_then(|_| wire::compared(call.request, host, account, query, self.show_secrets));
+                refused_signature(host, compared)
             } else {
-                error(
+                service_error(
+                    host,
                     StatusCode::UNAUTHORIZED,
                     "NoAuthenticationInformation",
                     "Server failed to authenticate the request. Sign it with Shared Key, the only authorization that Azure Double accepts for Storage.",
@@ -757,6 +758,39 @@ fn error(status: StatusCode, code: &str, message: &str) -> Response {
     )
 }
 
+/// An error in the form of the data service at `host`.
+fn service_error(host: Host, status: StatusCode, code: &'static str, message: &str) -> Response {
+    if host == super::table::HOST {
+        super::table::error(status, code, message)
+    } else {
+        wire::error(status, code, message)
+    }
+}
+
+/// Refuses a request whose `Authorization` header doesn't verify. `compared` is what
+/// [`wire::compared`] says of the comparison, if the listener made one. Blob Storage then answers
+/// with the message Azure sends, and with both texts, as the recorded answer in
+/// `tests/acceptance/storage/blob/azure-exchanges.json` shows.
+fn refused_signature(host: Host, compared: Option<String>) -> Response {
+    let (Host::Blob, Some(detail)) = (host, compared) else {
+        return service_error(
+            host,
+            StatusCode::FORBIDDEN,
+            "AuthenticationFailed",
+            "Server failed to authenticate the request. Make sure the Authorization header is formed correctly.",
+        );
+    };
+    let mut response = wire::error(
+        StatusCode::FORBIDDEN,
+        "AuthenticationFailed",
+        "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+    );
+    if let Some(failure) = response.extensions_mut().get_mut::<wire::Failure>() {
+        failure.detail = Some(detail);
+    }
+    response
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -800,7 +834,7 @@ mod tests {
     fn patch_retracts_its_version_when_the_group_refuses_confirmation() {
         let resources = Resources::default();
         resources.govern("arm", Arc::new(Group::default()));
-        let accounts = Accounts::new(resources);
+        let accounts = Accounts::new(resources, false);
         let name = "contosoqueues";
         let id = "/subscriptions/s/resourceGroups/g/providers/Microsoft.Storage/storageAccounts/contosoqueues";
         let created = accounts.create(

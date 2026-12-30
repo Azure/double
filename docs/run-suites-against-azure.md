@@ -70,7 +70,7 @@ Set up the subscription once:
    | `storage/blob` | `Azure.Storage.Blobs` for .NET | A resource group with one storage account |
    | `storage/javascript` | `@azure/storage-blob` and `@azure/storage-queue` for Node.js | A resource group with one storage account |
 
-4. Read the result. The task prints a line for each case and then the path of the report. This run is shortened, `<checkout>` replaces the path of the repository, and `<tag>` replaces the run's tag:
+4. Read the result. The task prints a line for each case, then the path of the report, and for `storage/blob` the path of [the recording](#the-recording). This run is shortened, `<checkout>` replaces the path of the repository, and `<tag>` replaces the run's tag:
 
    ```console
    ...
@@ -82,6 +82,7 @@ Set up the subscription once:
    ...
    passed common-shared-key-blob-flow: The released Blob client matched the expected result.
    Report: <checkout>/target/acceptance-suite/storage-blob/azure-report.json
+   Recording: <checkout>/tests/acceptance/storage/blob/azure-exchanges.json
    ```
 
 ## Read the result
@@ -109,6 +110,36 @@ The report is `target/acceptance-suite/<suite>/azure-report.json`, with a `/` in
 It leaves out the requests that wait for the account, the vault, or the directory objects, wait for the application's role, delete a case's event hubs, empty the vault between tests, wait for Azure to purge a secret, or read Azure's clock. For the .NET Key Vault cases, it also leaves out Azure's refusals to set or restore a secret whose name was just purged. For the `event-hubs` and `service-bus` suites, it includes the client's own requests that wait for a namespace. It doesn't hold the subscription, the tenant, the name of the account, vault, or namespace, or the key or secret.
 
 When a case fails, first find out which side is wrong. Azure's answer can show that the expected answer is wrong, and then Azure Double can have the same error.
+
+## The recording
+
+A `storage/blob` run in which every required case passes or is skipped with a reason also rewrites `tests/acceptance/storage/blob/azure-exchanges.json`, and prints its path after the report's. The file is the recording. It holds each exchange of a case that passed, and the reason of each case the run skipped. The comparison leaves a skipped case out. An exchange is one request that the Blob client sent and Azure's response to it, with the method, the path and query, the headers, and the body of both. A run of the suite against Azure Double [compares its own requests and responses with the recording](../factory/checks/acceptance/README.md#exchanges).
+
+The test program writes each exchange as the client saw it, without the value of `Authorization`, to a results file that is the container's standard output. What the program prints goes to standard error, so the two don't mix. The task keeps the results in memory, and the container engine keeps no log, so no file holds an exchange before the task has checked it. A [test with a container](local-checks.md#azure-runs-container-test) checks this, also for a run that is refused or interrupted. The task replaces these values before it writes the recording, by the rules in `exchange-rules.json` beside it:
+
+| Value | Replaced by |
+|---|---|
+| The `Authorization` header, and the copy source and encryption key headers | `{redacted}` |
+| The account's address and name | `{endpoint}` and `{account}` |
+| Dates, request IDs, and ETag values | `{date}`, `{time}`, `{guid}`, and `{etag}` |
+| The signature that Azure quotes when it refuses a request, and a shared access signature in an address | `{signature}` |
+| The client's `User-Agent` header | `{user-agent}` |
+| The account's name twice at the start of a path, as a path-style address is signed | The name once |
+| A body that isn't UTF-8 | Its length and SHA-256 |
+
+It doesn't record the `Transfer-Encoding` header, and it records the `Content-Length` of a text body as the body's length after these replacements. A `Content-Length` that doesn't state the length of the body that was received stays as it is. Each pattern matches the exact form that Azure sends, such as 15 digits for an ETag, so a value in another form stays as it is and shows as a difference.
+
+The recording is public, so the run fails and writes none when it can't show that a value is safe. The error names the place and doesn't repeat the value. Each of these stops the run:
+
+- An exchange that holds the account's key, also in a header or a request that the recording leaves out. The task looks before it replaces any value.
+- A subscription, tenant, resource group, account, or other name of the run, anywhere in the recording.
+- A header with a value that isn't in the rules' `headers`, unless the value is only a placeholder.
+- A value in one of these forms that isn't in the rules' `fixed`: a GUID, an IP or email address, a name with dots whose last part is letters, such as a host name, the host of a URL, and an encoded value. An encoded value is 12 or more hexadecimal digits with a decimal digit among them, 16 or more letters and digits with both cases, or Base64 with its padding.
+- An exchange that isn't one request and its response.
+
+The task looks for the key and the names in any case, and through percent-encoding, JSON and XML escapes, Base64, and hexadecimal, also one inside another or split by spaces, line breaks, or hyphens. An identifier that the task doesn't know and that has none of these forms, such as a computer's name without a dot, doesn't stop the run, so look for one when you read the changes. When a value is the same in every run and is no secret, such as the MD5 of a body or the name of a blob that the suite sends, add it to `fixed` with what it is, and run the suite again.
+
+Read the recording's changes before you commit them, and remove nothing by hand: add a rule and run the suite again. Commit the recording with the change that needs it. A change to the suite's client calls or client versions needs a new recording, because the run against Azure Double fails until the recording matches.
 
 ## What a run creates and deletes
 

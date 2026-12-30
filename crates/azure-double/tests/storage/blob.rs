@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 
 use azure_double_provider::resources;
@@ -666,5 +667,330 @@ fn shared_access_signatures_and_post_requests_are_not_implemented() {
         let answer = send(server.port("blob"), method, path, &[], b"");
         assert_error(&answer, 501, "NotImplemented");
         assert!(answer.header("x-ms-request-id").is_some());
+    }
+}
+
+/// Each answer has the headers and the body that Azure's answer has in
+/// `tests/acceptance/storage/blob/azure-exchanges.json`, which the acceptance suite compares in
+/// full. This test pins the parts of a blob's and an error's answers that the suite's patterns
+/// replace: the byte order mark, the request ID, and the time's form.
+#[test]
+fn answers_have_the_form_of_azures_recorded_answers() {
+    const SERVER: Option<&str> = Some("Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0");
+    const BOM: char = '\u{feff}';
+    let (server, key) = start();
+    let call = |method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]| {
+        request(&server, &key, (method, path), headers, body)
+    };
+    server.run_json(&["time", "set", "--instant", "2026-01-02T03:04:05Z"]);
+    let container = "/blobfixture/form?restype=container";
+    let created = call("PUT", container, &[], b"");
+    assert_eq!(created.status, 201, "{}", created.text());
+    assert_eq!(created.header("server"), SERVER);
+
+    let again = call("PUT", container, &[], b"");
+    let id = again.header("x-ms-request-id").expect("a request ID");
+    // The service clock runs on from the time set, so the test reads the time's form.
+    let text = String::from_utf8_lossy(&again.body);
+    let (start, rest) = text.split_once("Time:").expect("a time");
+    let (time, end) = rest.split_at(28);
+    assert_eq!(
+        start,
+        format!(
+            "{BOM}<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>ContainerAlreadyExists</Code>\
+             <Message>The specified container already exists.\nRequestId:{id}\n"
+        )
+    );
+    assert!(
+        time.starts_with("2026-01-02T03:04:") && time.ends_with('Z') && time.as_bytes()[19] == b'.',
+        "{time}"
+    );
+    assert_eq!(end, "</Message></Error>");
+    // Azure's recording holds 178, with placeholders for the 36-character ID and the 28-character
+    // time.
+    assert_eq!(again.header("content-length"), Some("230"));
+    assert_eq!(again.header("server"), SERVER);
+    let invalid = call(
+        "PUT",
+        "/blobfixture/Invalid_Name?restype=container",
+        &[],
+        b"",
+    );
+    assert!(
+        invalid
+            .text()
+            .contains("The specifed resource name contains invalid characters."),
+        "{}",
+        invalid.text()
+    );
+
+    let block = [("x-ms-blob-type", "BlockBlob")];
+    let blob = "/blobfixture/form/greeting.txt";
+    let uploaded = call("PUT", blob, &block, b"Hello, world!");
+    assert_eq!(uploaded.header("x-ms-content-crc64"), Some("ND0aAGlVeJ8="));
+    assert_eq!(
+        uploaded.header("x-ms-request-server-encrypted"),
+        Some("false")
+    );
+    for method in ["GET", "HEAD"] {
+        let read = call(method, blob, &[], b"");
+        for (name, value) in [
+            ("x-ms-access-tier", "Hot"),
+            ("x-ms-access-tier-inferred", "true"),
+            ("x-ms-lease-state", "available"),
+            ("x-ms-lease-status", "unlocked"),
+            ("x-ms-server-encrypted", "false"),
+            ("content-length", "13"),
+        ] {
+            assert_eq!(
+                read.header(name),
+                Some(value),
+                "{method} {name}: {}",
+                read.head
+            );
+        }
+    }
+
+    let deleted = call("DELETE", blob, &[], b"");
+    assert_eq!(deleted.header("x-ms-delete-type-permanent"), Some("true"));
+    let missing = call("HEAD", blob, &[], b"");
+    assert_error(&missing, 404, "BlobNotFound");
+    assert_eq!(missing.header("content-length"), None, "{}", missing.head);
+    assert!(missing.body.is_empty(), "{}", missing.text());
+}
+
+/// A list starts with a byte order mark, comes in chunks, and gives each container and blob the
+/// values of a new Azure account, as Azure's recorded lists do.
+#[test]
+fn lists_have_the_form_of_azures_recorded_lists() {
+    const BOM: char = '\u{feff}';
+    let (server, key) = start();
+    let call = |method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]| {
+        request(&server, &key, (method, path), headers, body)
+    };
+    let block = [("x-ms-blob-type", "BlockBlob")];
+    let none = call("GET", "/blobfixture?comp=list", &[], b"").text();
+    assert!(none.contains("<Containers />"), "{none}");
+    assert_eq!(
+        call("PUT", "/blobfixture/form?restype=container", &[], b"").status,
+        201
+    );
+    let none = call(
+        "GET",
+        "/blobfixture/form?restype=container&comp=list",
+        &[],
+        b"",
+    )
+    .text();
+    assert!(none.contains("<Blobs />"), "{none}");
+    let blob = "/blobfixture/form/greeting.txt";
+    assert_eq!(call("PUT", blob, &block, b"Hello, world!").status, 201);
+    let host = format!("127.0.0.1:{}", server.port("blob"));
+    let containers = call("GET", "/blobfixture?comp=list", &[], b"");
+    assert_eq!(containers.header("transfer-encoding"), Some("chunked"));
+    assert_eq!(
+        containers.header("content-length"),
+        None,
+        "{}",
+        containers.head
+    );
+    assert!(
+        containers.body.ends_with(b"\r\n0\r\n\r\n"),
+        "the last chunk"
+    );
+    let text = containers.text();
+    for part in [
+        format!(
+            "{BOM}<?xml version=\"1.0\" encoding=\"utf-8\"?>\
+             <EnumerationResults ServiceEndpoint=\"http://{host}/blobfixture/\">"
+        ),
+        "<Etag>\"0x".to_owned(),
+        "<LeaseStatus>unlocked</LeaseStatus><LeaseState>available</LeaseState>\
+         <DefaultEncryptionScope>$account-encryption-key</DefaultEncryptionScope>\
+         <DenyEncryptionScopeOverride>false</DenyEncryptionScopeOverride>\
+         <HasImmutabilityPolicy>false</HasImmutabilityPolicy><HasLegalHold>false</HasLegalHold>\
+         <ImmutableStorageWithVersioningEnabled>false</ImmutableStorageWithVersioningEnabled>\
+         </Properties>"
+            .to_owned(),
+        "</Containers><NextMarker /></EnumerationResults>".to_owned(),
+    ] {
+        assert!(text.contains(&part), "{part}: {text}");
+    }
+    let blobs = call(
+        "GET",
+        "/blobfixture/form?restype=container&comp=list",
+        &[],
+        b"",
+    );
+    assert_eq!(blobs.header("transfer-encoding"), Some("chunked"));
+    let text = blobs.text();
+    for part in [
+        "<Content-Type>application/octet-stream</Content-Type><Content-Encoding />\
+         <Content-Language /><Content-CRC64 /><Content-MD5>bNNVbesNpUvKBgtMOUeYOQ==</Content-MD5>\
+         <Cache-Control /><Content-Disposition /><BlobType>BlockBlob</BlobType>\
+         <AccessTier>Hot</AccessTier><AccessTierInferred>true</AccessTierInferred>\
+         <LeaseStatus>unlocked</LeaseStatus><LeaseState>available</LeaseState>\
+         <ServerEncrypted>false</ServerEncrypted></Properties><OrMetadata /></Blob>",
+        "<Etag>0x",
+        "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ",
+        "</Blobs><NextMarker /></EnumerationResults>",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+}
+
+/// A refusal says that the signature differs only when the listener compared it.
+#[test]
+fn a_refusal_without_a_comparison_does_not_blame_the_signature() {
+    let (server, key) = start();
+    let undated = format!("GET{}/{ACCOUNT}/{ACCOUNT}\ncomp:list", "\n".repeat(12));
+    let signature = STANDARD.encode(hmac::sign(&key, undated.as_bytes()));
+    let own = format!("SharedKey {ACCOUNT}:{signature}");
+    let other = format!("SharedKey anotheraccount:{signature}");
+    let date = ("x-ms-date", DATE);
+    for (account, headers) in [
+        (ACCOUNT, vec![("Authorization", own.as_str())]),
+        (ACCOUNT, vec![date, ("Authorization", &other)]),
+        ("anotheraccount", vec![date, ("Authorization", &other)]),
+    ] {
+        let path = format!("/{account}?comp=list");
+        let refused = send(server.port("blob"), "GET", &path, &headers, b"");
+        assert_error(&refused, 403, "AuthenticationFailed");
+        let text = refused.text();
+        assert!(!text.contains("AuthenticationErrorDetail"), "{text}");
+    }
+}
+
+/// The headers whose values a refused signature's answer redacts. The `sig` parameter is the other
+/// secret.
+const SECRET_HEADERS: [&str; 7] = [
+    "X-Ms-Copy-Source",
+    "x-ms-copy-source-authorization",
+    "x-ms-encryption-key",
+    "x-ms-file-rename-source",
+    "x-ms-previous-snapshot-url",
+    "x-ms-rename-source",
+    "x-ms-source-encryption-key",
+];
+const SECRET: &str = "c3ludGhldGljLWtleQ==";
+
+/// The answer to a request whose signature is refused, with [`SECRET`] in each secret header and in
+/// `Sig`.
+fn refused_with_secrets(server: &Instance) -> String {
+    let wrong = hmac::Key::new(hmac::HMAC_SHA256, &[7; 64]);
+    let headers = SECRET_HEADERS.map(|name| (name, SECRET));
+    let path = "/blobfixture/form/file.txt?Sig=c3ludGhldGljLWtleQ%3D%3D";
+    let refused = request(server, &wrong, ("PUT", path), &headers, b"");
+    assert_error(&refused, 403, "AuthenticationFailed");
+    assert!(!refused.head.contains(SECRET), "{}", refused.head);
+    refused.text()
+}
+
+/// A refused signature's answer redacts each value that is a secret, and says that it did, that the
+/// string isn't the signed one, and how to show the secrets.
+#[test]
+fn a_refused_signature_redacts_secrets_and_says_so() {
+    let (server, _) = start();
+    let text = refused_with_secrets(&server);
+    assert!(!text.contains(SECRET), "{text}");
+    for name in SECRET_HEADERS {
+        let line = format!("\n{}:{{redacted by Azure Double}}\n", name.to_lowercase());
+        assert!(text.contains(&line), "{line}: {text}");
+    }
+    assert!(
+        text.contains(
+            "\nsig:{redacted by Azure Double}'. Azure Double redacted the secrets in this string, \
+             so it isn't the string that was signed. To show them, start Azure Double with \
+             AZURE_DOUBLE_SHOW_SECRETS=1.</AuthenticationErrorDetail>"
+        ),
+        "{text}"
+    );
+}
+
+/// `AZURE_DOUBLE_SHOW_SECRETS=1` shows the whole string that was signed, as Azure does.
+#[test]
+fn show_secrets_turns_off_the_redaction() {
+    let server = Instance::start_with(
+        BIN,
+        &["--blob-port", "0"],
+        &[("AZURE_DOUBLE_SHOW_SECRETS", OsStr::new("1"))],
+    );
+    create_account(&server, ACCOUNT);
+    let text = refused_with_secrets(&server);
+    for name in SECRET_HEADERS {
+        let line = format!("\n{}:{SECRET}\n", name.to_lowercase());
+        assert!(text.contains(&line), "{line}: {text}");
+    }
+    let end = format!("\nsig:{SECRET}'.</AuthenticationErrorDetail>");
+    assert!(text.contains(&end), "{text}");
+    assert!(!text.contains("redacted"), "{text}");
+}
+
+/// A refused signature's answer shows every value that isn't a known secret, such as metadata and a
+/// key's hash, and then says nothing about redaction.
+#[test]
+fn a_refused_signature_shows_other_values() {
+    let (server, _) = start();
+    let wrong = hmac::Key::new(hmac::HMAC_SHA256, &[7; 64]);
+    let headers = [
+        ("x-ms-encryption-key-sha256", "aGFzaA=="),
+        ("x-ms-meta-note", "a note"),
+    ];
+    let path = "/blobfixture/form/file.txt?unknown=value";
+    let refused = request(&server, &wrong, ("PUT", path), &headers, b"");
+    assert_error(&refused, 403, "AuthenticationFailed");
+    let text = refused.text();
+    for part in [
+        "\nx-ms-encryption-key-sha256:aGFzaA==\nx-ms-meta-note:a note\n",
+        "\nunknown:value'.</AuthenticationErrorDetail>",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(!text.contains("redacted"), "{text}");
+}
+
+/// XML can't hold most control characters, so an error that quotes one still parses.
+#[test]
+fn an_error_that_quotes_a_control_character_is_valid_xml() {
+    let (server, _) = start();
+    let wrong = hmac::Key::new(hmac::HMAC_SHA256, &[7; 64]);
+    let path = "/blobfixture?comp=list&prefix=%01%1F%09%EF%BF%BF";
+    let refused = request(&server, &wrong, ("GET", path), &[], b"");
+    assert_error(&refused, 403, "AuthenticationFailed");
+    let text = refused.text();
+    assert!(
+        text.contains("prefix:\u{fffd}\u{fffd}\t\u{fffd}'"),
+        "{text}"
+    );
+}
+
+/// A refused signature gets Azure's recorded answer: no service version, no client request ID,
+/// and the signature and the string that the listener signed.
+#[test]
+fn a_refused_signature_has_the_form_of_azures_recorded_refusal() {
+    let (server, _) = start();
+    let wrong = hmac::Key::new(hmac::HMAC_SHA256, &[7; 64]);
+    let traced = [("x-ms-client-request-id", "trace-1")];
+    let refused = request(
+        &server,
+        &wrong,
+        ("GET", "/blobfixture?comp=list"),
+        &traced,
+        b"",
+    );
+    assert_error(&refused, 403, "AuthenticationFailed");
+    assert_eq!(refused.header("server"), Some("Microsoft-HTTPAPI/2.0"));
+    assert_eq!(refused.header("x-ms-version"), None, "{}", refused.head);
+    assert_eq!(refused.header("x-ms-client-request-id"), None);
+    let text = refused.text();
+    for part in [
+        "Make sure the value of Authorization header is formed correctly including the signature.\nRequestId:",
+        "<AuthenticationErrorDetail>The MAC signature found in the HTTP request '",
+        "' is not the same as any computed signature. Server used following string to sign: \
+         'GET\n\n\n\n\n\n\n\n\n\n\n\nx-ms-client-request-id:trace-1\n\
+         x-ms-date:Thu, 01 Jan 2026 00:00:00 GMT\nx-ms-version:2026-10-06\n\
+         /blobfixture/blobfixture\ncomp:list'.</AuthenticationErrorDetail></Error>",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
     }
 }

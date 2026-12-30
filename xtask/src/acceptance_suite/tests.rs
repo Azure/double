@@ -3,6 +3,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
 
+use factory_exchanges::{RECORDING, RULES, Recording, Rules};
 use yaml_rust2::YamlLoader;
 
 use crate::scratch::Scratch;
@@ -100,6 +101,50 @@ fn containerfiles_exist() {
             assert!(path.is_file(), "{}", path.display());
         }
     }
+}
+
+/// A program on a virtual machine or in an App Service app writes its results to a file there and
+/// prints them, and an error can quote them, so no such suite may record exchanges.
+#[test]
+fn no_suite_on_a_virtual_machine_records_exchanges() {
+    let mut machines = 0;
+    for suite in SUITES {
+        let on_a_machine = |client: &Client| client.fixture == Fixture::MachineAndApp;
+        if suite.azure.as_ref().is_some_and(on_a_machine) {
+            machines += 1;
+            let rules = workspace_root().join(ROOT).join(suite.name).join(RULES);
+            assert!(!rules.exists(), "{}", suite.name);
+        }
+    }
+    assert_ne!(machines, 0);
+}
+
+/// A recording in the repository is public, so each follows its rules, and the rules allow nothing
+/// that the recording doesn't hold.
+#[test]
+fn recordings_hold_only_what_their_rules_allow() {
+    let mut recordings = 0;
+    for suite in SUITES {
+        let folder = workspace_root().join(ROOT).join(suite.name);
+        let Ok(text) = fs::read_to_string(folder.join(RECORDING)) else {
+            continue;
+        };
+        recordings += 1;
+        let rules = fs::read_to_string(folder.join(RULES)).expect("the suite's rules");
+        let recording = Recording::parse(&text).expect("a recording");
+        let checked = recording.check(&Rules::parse(&rules).expect("rules"), &[]);
+        assert_eq!(checked, Ok(()), "{}", suite.name);
+
+        let rules: serde_json::Value = serde_json::from_str(&rules).expect("JSON");
+        for header in rules["headers"].as_array().expect("the listed headers") {
+            // The recording has the header's name in the same JSON form.
+            assert!(text.contains(&format!("{header}: ")), "{header}");
+        }
+        for value in rules["fixed"].as_object().expect("the fixed values").keys() {
+            assert!(text.contains(value), "{value}");
+        }
+    }
+    assert_ne!(recordings, 0);
 }
 
 /// The check gets the images the run built, so a name that another build takes can't change them.

@@ -454,6 +454,16 @@ $ echo "exit $?"
 exit 1
 ```
 
+## Show secrets in signature errors
+
+When Blob Storage refuses a Shared Key signature, the error quotes the string that was signed, as Azure's does, so you can compare it with the string your client signed. By default, Azure Double [redacts the secrets](services/storage/README.md#answers-in-azures-recorded-form) in that string, such as an encryption key, and the error says so. To show them while you debug a signature, set `AZURE_DOUBLE_SHOW_SECRETS` to `1`:
+
+```console
+$ AZURE_DOUBLE_SHOW_SECRETS=1 azure-double start
+```
+
+Any other value stops `start` before any listener starts, with status `1`.
+
 ## Register with the Azure CLI
 
 To [discover the local endpoints](services/arm/README.md), give the Azure CLI only the Resource Manager address, without its trailing slash. The command printed at startup instead supplies the endpoints explicitly and skips discovery. To register the running instance's cloud in the Azure CLI and Azure PowerShell in one command, and remove it again, run [`azure-double cloud register`](cli.md#register-azure-double-as-a-cloud). To print each client's settings instead, including the Azure CLI commands and SDK snippets, run [`azure-double cloud settings`](cli.md#print-client-settings).

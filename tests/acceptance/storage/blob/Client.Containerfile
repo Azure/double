@@ -9,7 +9,7 @@ ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 WORKDIR /src
 COPY tests/acceptance/storage/blob/BlobAcceptance.csproj tests/acceptance/storage/blob/packages.lock.json ./
 RUN dotnet restore --locked-mode
-COPY tests/acceptance/storage/blob/Program.cs ./
+COPY tests/acceptance/storage/blob/Program.cs tests/acceptance/storage/blob/Exchanges.cs ./
 RUN dotnet publish --no-restore -c Release -o /acceptance
 RUN dotnet /acceptance/BlobAcceptance.dll --check-paging
 

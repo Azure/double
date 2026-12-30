@@ -6,7 +6,9 @@
 //! Shared Key authentication for those accounts.
 
 use azure_double_provider::Access;
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint, Protocol};
+use azure_double_provider::registry::{
+    Built, CLOCK, Declaration, Endpoint, Protocol, SHOW_SECRETS,
+};
 use azure_double_provider::resources::RESOURCES;
 use azure_double_provider::{Call, Host, Provider, Response, Route};
 
@@ -36,7 +38,10 @@ pub fn declaration() -> Declaration {
             let clock = handles
                 .get(&CLOCK)
                 .ok_or("Azure Storage needs the service clock.")?;
-            let accounts = accounts::Accounts::new(handles.require(&RESOURCES)?);
+            let accounts = accounts::Accounts::new(
+                handles.require(&RESOURCES)?,
+                handles.require(&SHOW_SECRETS)?,
+            );
             Ok(Built::new().provider(Box::new(Storage {
                 blobs: blob::Blobs::new(clock.clone(), accounts.clone()),
                 queues: queue::Queues::new(clock.clone(), accounts.clone()),
@@ -76,6 +81,7 @@ pub fn declaration() -> Declaration {
     ])
     .needs(&CLOCK)
     .needs(&RESOURCES)
+    .needs(&SHOW_SECRETS)
 }
 
 struct Storage {
@@ -106,7 +112,8 @@ impl Provider for Storage {
         if let Some(route) = AccountRoute::of(call) {
             return self.accounts.handle(call, route);
         }
-        let (mut response, versions): (_, &[&str]) = if let Some(route) = BlobRoute::of(call) {
+        let blob = BlobRoute::of(call);
+        let (mut response, versions): (_, &[&str]) = if let Some(route) = blob {
             (self.blobs.handle(call, route), &[blob::API_VERSION])
         } else if let Some(route) = QueueRoute::of(call) {
             (self.queues.handle(call, route), &queue::API_VERSIONS)
@@ -116,6 +123,9 @@ impl Provider for Storage {
             return wire::not_modeled("Storage", call.request);
         };
         self.identify(call, versions, &mut response);
+        if blob.is_some() {
+            self.blobs.finish(call, &mut response);
+        }
         response
     }
 }
@@ -159,7 +169,7 @@ mod tests {
     #[test]
     fn a_call_to_an_undeclared_route_is_not_emulated() {
         let clock = ServiceClock::new();
-        let accounts = accounts::Accounts::new(Resources::default());
+        let accounts = accounts::Accounts::new(Resources::default(), false);
         let storage = Storage {
             blobs: blob::Blobs::new(clock.clone(), accounts.clone()),
             queues: queue::Queues::new(clock.clone(), accounts.clone()),

@@ -64,6 +64,9 @@ authority address, and the users who can sign in to it, and --output json lists 
 \"tenants\". Without the authority service, no one can sign in, so the banner gives no authority
 address and --output json gives it as null.
 
+Set AZURE_DOUBLE_SHOW_SECRETS=1 to debug a refused Blob Storage signature. The error quotes the
+string that was signed, and without the variable it redacts the secrets in it.
+
 An origin is https://<host> or https://<host>:<port>, with port 443 by default. Names are
 restricted to localhost, 127.0.0.1, and names under the name suffix, such as
 graph.azure-double.localhost. The Key Vault origin may also be a wildcard such as

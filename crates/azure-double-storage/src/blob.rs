@@ -14,7 +14,8 @@ use md5::{Digest as _, Md5};
 
 use super::accounts::Accounts;
 use super::wire::{
-    self, Metadata, Query, element, empty, error, set_header, set_metadata, valid_name, xml,
+    self, Failure, Metadata, Query, element, empty, error, set_header, set_metadata, text_element,
+    valid_name, xml,
 };
 
 pub(super) const API_VERSION: &str = "2026-10-06";
@@ -24,6 +25,31 @@ const PAGE_LIMIT: usize = 5000;
 /// [Put Blob](https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob#request-headers-all-blob-types)
 /// documents.
 const DEFAULT_CONTENT_TYPE: &str = "application/octet-stream";
+/// The `Server` header of an answer from Blob Storage.
+const SERVER: &str = "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0";
+/// The `Server` header of a refused signature, which Azure answers before the request reaches
+/// Blob Storage.
+const FRONT_END: &str = "Microsoft-HTTPAPI/2.0";
+/// What Azure answers for each container and blob of a new account. Azure Double emulates no
+/// lease, access tier, encryption scope, immutability policy, or legal hold, so none of them
+/// changes. `ServerEncrypted` is the exception: Azure answers true, and Azure Double keeps blobs in
+/// memory and doesn't encrypt them.
+const CONTAINER_DEFAULTS: [(&str, &str); 7] = [
+    ("LeaseStatus", "unlocked"),
+    ("LeaseState", "available"),
+    ("DefaultEncryptionScope", "$account-encryption-key"),
+    ("DenyEncryptionScopeOverride", "false"),
+    ("HasImmutabilityPolicy", "false"),
+    ("HasLegalHold", "false"),
+    ("ImmutableStorageWithVersioningEnabled", "false"),
+];
+const BLOB_DEFAULTS: [(&str, &str); 5] = [
+    ("AccessTier", "Hot"),
+    ("AccessTierInferred", "true"),
+    ("LeaseStatus", "unlocked"),
+    ("LeaseState", "available"),
+    ("ServerEncrypted", "false"),
+];
 /// Starts a marker that carries its name percent-encoded.
 const ENCODED_MARKER: &str = "encoded:";
 
@@ -220,6 +246,43 @@ impl Blobs {
         response
     }
 
+    /// Completes an answer as Azure sends it, after the response has its `x-ms-request-id`: the
+    /// `Server` header, and an error body with the request's ID and the service's time. A refused
+    /// Shared Key signature, the one failure with a detail, names no service version and doesn't
+    /// return the client's request ID. An error answer to HEAD has no body.
+    pub(super) fn finish(&self, call: &Call<'_>, response: &mut Response) {
+        let Some(failure) = response.extensions().get::<Failure>().cloned() else {
+            set_header(response, "server", SERVER);
+            return;
+        };
+        if failure.detail.is_some() {
+            set_header(response, "server", FRONT_END);
+            response.headers_mut().remove("x-ms-version");
+            response.headers_mut().remove("x-ms-client-request-id");
+        } else {
+            set_header(response, "server", SERVER);
+        }
+        // Azure answers HEAD with `Transfer-Encoding: chunked`, which the HTTP library doesn't
+        // write for a response without a body.
+        if call.request.method() == Method::HEAD {
+            return;
+        }
+        let id = wire::header(response.headers(), "x-ms-request-id").to_owned();
+        let mut body = "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?><Error>".to_owned();
+        element(&mut body, "Code", failure.code);
+        let message = format!(
+            "{}\nRequestId:{id}\nTime:{}",
+            failure.message,
+            timestamp(self.clock.now())
+        );
+        text_element(&mut body, "Message", &message);
+        if let Some(detail) = &failure.detail {
+            text_element(&mut body, "AuthenticationErrorDetail", detail);
+        }
+        body.push_str("</Error>");
+        *response.body_mut() = Bytes::from(body);
+    }
+
     fn answer(&self, call: &Call<'_>, route: BlobRoute<'_>) -> Response {
         let request = call.request;
         let Some(query) = wire::query(request) else {
@@ -283,7 +346,8 @@ impl Blobs {
             return error(
                 StatusCode::BAD_REQUEST,
                 "InvalidResourceName",
-                "The specified resource name contains invalid characters.",
+                // Azure spells it this way.
+                "The specifed resource name contains invalid characters.",
             );
         }
         let container = format!("{account}/{name}");
@@ -332,8 +396,9 @@ impl BlobRequest<'_> {
             service_endpoint(call, account)
         );
         let page = Page::new(query, entries, &mut body);
-        body.push_str("<Containers>");
+        let mut containers = String::new();
         for (name, entry) in page.items {
+            let mut body = String::new();
             body.push_str("<Container>");
             element(&mut body, "Name", name);
             body.push_str("<Properties>");
@@ -342,12 +407,16 @@ impl BlobRequest<'_> {
                 "Last-Modified",
                 &httpdate::fmt_http_date(entry.value.modified),
             );
-            element(&mut body, "Etag", &etag(entry.version));
+            text_element(&mut body, "Etag", &format!("\"{}\"", etag(entry.version)));
+            for (field, value) in CONTAINER_DEFAULTS {
+                element(&mut body, field, value);
+            }
             body.push_str("</Properties></Container>");
+            containers.push_str(&body);
         }
-        body.push_str("</Containers>");
+        body.push_str(&group("Containers", &containers));
         page.next.finish(&mut body);
-        xml(StatusCode::OK, body)
+        listing(&body)
     }
 
     fn list_blobs(&self, call: &Call<'_>, container: &str, query: &Query) -> Response {
@@ -365,12 +434,14 @@ impl BlobRequest<'_> {
             service_endpoint(call, account)
         );
         let page = Page::new(query, entries, &mut body);
-        body.push_str("<Blobs>");
+        let mut blobs = String::new();
         for (name, entry) in page.items {
             let blob = &entry.value;
+            let mut body = String::new();
             body.push_str("<Blob>");
             encodable_element(&mut body, "Name", name);
             body.push_str("<Properties>");
+            // An upload with one of the empty properties is refused, so no blob has one.
             for (field, value) in [
                 ("Creation-Time", httpdate::fmt_http_date(blob.created)),
                 ("Last-Modified", httpdate::fmt_http_date(blob.modified)),
@@ -380,16 +451,29 @@ impl BlobRequest<'_> {
                     "Content-Type",
                     blob.media_type.to_str().unwrap_or_default().to_owned(),
                 ),
+                ("Content-Encoding", String::new()),
+                ("Content-Language", String::new()),
+                ("Content-CRC64", String::new()),
                 ("Content-MD5", blob.content_md5.clone()),
+                ("Cache-Control", String::new()),
+                ("Content-Disposition", String::new()),
                 ("BlobType", "BlockBlob".to_owned()),
             ] {
-                element(&mut body, field, &value);
+                if value.is_empty() {
+                    let _ = write!(body, "<{field} />");
+                } else {
+                    element(&mut body, field, &value);
+                }
             }
-            body.push_str("</Properties></Blob>");
+            for (field, value) in BLOB_DEFAULTS {
+                element(&mut body, field, value);
+            }
+            body.push_str("</Properties><OrMetadata /></Blob>");
+            blobs.push_str(&body);
         }
-        body.push_str("</Blobs>");
+        body.push_str(&group("Blobs", &blobs));
         page.next.finish(&mut body);
-        xml(StatusCode::OK, body)
+        listing(&body)
     }
 
     fn blob(&self, call: &Call<'_>, action: &str, container: &str, name: &str) -> Response {
@@ -401,7 +485,12 @@ impl BlobRequest<'_> {
         match action {
             "upload" => self.upload(request, container, generation, name),
             "delete-blob" => match self.contents.blobs.delete(key, Precondition::Exists) {
-                Ok(_) => empty(StatusCode::ACCEPTED),
+                Ok(_) => {
+                    let mut response = empty(StatusCode::ACCEPTED);
+                    // Azure Double keeps no deleted blob, as an account without soft delete.
+                    set_header(&mut response, "x-ms-delete-type-permanent", "true");
+                    response
+                }
                 Err(_) => blob_missing(),
             },
             _ => {
@@ -467,7 +556,13 @@ impl BlobRequest<'_> {
                 let mut response = empty(StatusCode::CREATED);
                 set_version(&mut response, version, now);
                 set_header(&mut response, "content-md5", &content_md5);
-                // Azure Double keeps blobs in memory and doesn't encrypt them.
+                set_header(
+                    &mut response,
+                    "x-ms-content-crc64",
+                    &STANDARD.encode(crc64(request.body()).to_le_bytes()),
+                );
+                // Azure answers true for every blob. Azure Double keeps blobs in memory and
+                // doesn't encrypt them.
                 set_header(&mut response, "x-ms-request-server-encrypted", "false");
                 response
             }
@@ -705,13 +800,84 @@ fn read(blob: &Blob, version: Version, download: bool) -> Response {
     );
     set_header(&mut response, "content-md5", &blob.content_md5);
     set_header(&mut response, "accept-ranges", "bytes");
+    for (name, value) in [
+        ("x-ms-access-tier", "Hot"),
+        ("x-ms-access-tier-inferred", "true"),
+        ("x-ms-lease-state", "available"),
+        ("x-ms-lease-status", "unlocked"),
+        ("x-ms-server-encrypted", "false"),
+    ] {
+        set_header(&mut response, name, value);
+    }
     set_metadata(&mut response, &blob.metadata);
     response
 }
 
-/// The opaque entity tag of a stored version, unquoted as listings write it.
+/// A list, which Azure starts with a byte order mark and sends in chunks, without a length.
+fn listing(body: &str) -> Response {
+    let mut response = xml(StatusCode::OK, format!("\u{feff}{body}"));
+    set_header(&mut response, "transfer-encoding", "chunked");
+    response
+}
+
+/// A list's items inside `name`, or an empty `name` element as Azure writes a list without items.
+fn group(name: &str, items: &str) -> String {
+    if items.is_empty() {
+        format!("<{name} />")
+    } else {
+        format!("<{name}>{items}</{name}>")
+    }
+}
+
+/// The time as an error message gives it, such as `2026-01-02T03:04:05.0000000Z`.
+fn timestamp(time: SystemTime) -> String {
+    let time = time::OffsetDateTime::from(time);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:07}Z",
+        time.year(),
+        u8::from(time.month()),
+        time.day(),
+        time.hour(),
+        time.minute(),
+        time.second(),
+        time.nanosecond() / 100
+    )
+}
+
+/// The CRC64 that Blob Storage returns for an upload in `x-ms-content-crc64`: the reflected
+/// polynomial `0x9A6C9329AC4BC9B5`, with the register and the result inverted.
+fn crc64(content: &[u8]) -> u64 {
+    /// The register's change for each value of its low byte.
+    const TABLE: [u64; 256] = {
+        let mut table = [0; 256];
+        let mut index = 0;
+        while index < 256 {
+            let mut register = index as u64;
+            let mut bit = 0;
+            while bit < 8 {
+                register = if register & 1 == 1 {
+                    (register >> 1) ^ 0x9A6C_9329_AC4B_C9B5
+                } else {
+                    register >> 1
+                };
+                bit += 1;
+            }
+            table[index] = register;
+            index += 1;
+        }
+        table
+    };
+    let mut register = u64::MAX;
+    for byte in content {
+        register = TABLE[usize::from(register.to_le_bytes()[0] ^ byte)] ^ (register >> 8);
+    }
+    !register
+}
+
+/// The opaque entity tag of a stored version, unquoted as listings write it. It has the 15
+/// digits of Azure's.
 fn etag(version: Version) -> String {
-    format!("0x{:016X}", version.get())
+    format!("0x{:015X}", version.get())
 }
 
 fn set_version(response: &mut Response, version: Version, modified: SystemTime) {
@@ -723,14 +889,21 @@ fn set_version(response: &mut Response, version: Version, modified: SystemTime) 
     );
 }
 
-/// The account's address on the listener that received `call`, which a listing reports.
+/// The account's address as the client wrote it, which a listing reports: the listener's scheme
+/// and the authority of an absolute-form target, or else the request's `Host`. A request with
+/// neither gets the listener's own address.
 fn service_endpoint(call: &Call<'_>, account: &str) -> String {
-    let origin = call
-        .origins
-        .get(Host::Blob)
-        .map_or_else(String::new, str::to_owned);
+    let origin = call.origins.get(Host::Blob).unwrap_or_default();
+    let host = match call.request.uri().authority() {
+        Some(authority) => authority.as_str(),
+        None => wire::header(call.request.headers(), "host"),
+    };
+    let address = match origin.split_once("://") {
+        Some((scheme, _)) if !host.is_empty() => format!("{scheme}://{host}/"),
+        _ => origin.to_owned(),
+    };
     let mut text = String::new();
-    wire::escape(&mut text, &format!("{origin}{account}/"));
+    wire::escape(&mut text, &format!("{address}{account}/"));
     text
 }
 
