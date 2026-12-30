@@ -106,9 +106,9 @@ trait Backend {
     }
 
     /// Whether the agent program kept no record that its call started work, which only an agent
-    /// program that picks where it keeps such a record, and runs directly as `program`, can show.
+    /// program that picks where it keeps such a record, and runs without `--program`, so this program launched it itself, can show.
     /// A call that ended without a usage report and shows this spent nothing.
-    fn unstarted(&self, _program: &str) -> bool {
+    fn unstarted(&self, _program_given: bool) -> bool {
         false
     }
 
@@ -203,6 +203,8 @@ struct Options {
     name: &'static str,
     /// The executable to start.
     program: String,
+    /// Whether `--program` gave the executable, so this program didn't launch the default.
+    program_given: bool,
     plugin: PathBuf,
     /// The cents one unit of the runner's budget stands for.
     per_unit: u64,
@@ -320,16 +322,18 @@ fn main() -> ExitCode {
     if status.success() && failure.is_none() {
         failure = keep(&reply, written.as_deref(), &call.output, &call.routes).err();
     }
-    let spent =
-        if !status.success() && backend.spent().is_err() && backend.unstarted(&options.program) {
-            warn(&format!(
-                "{} started no session and exited with {status}, so the call is charged nothing",
-                backend.name()
-            ));
-            0
-        } else {
-            charged(backend.as_ref(), options.per_unit, call.reserved)
-        };
+    let spent = if !status.success()
+        && backend.spent().is_err()
+        && backend.unstarted(options.program_given)
+    {
+        warn(&format!(
+            "{} started no session and exited with {status}, so the call is charged nothing",
+            backend.name()
+        ));
+        0
+    } else {
+        charged(backend.as_ref(), options.per_unit, call.reserved)
+    };
     match &call.prompt {
         Some(prompt) => report(&json!({ "spent": spent, "prompt": prompt })),
         None => report(&json!({ "spent": spent })),
@@ -405,6 +409,7 @@ fn options(mut args: Vec<String>) -> Result<(Box<dyn Backend>, Options), String>
     let mut options = Options {
         name: backend.name(),
         program: backend.program().to_owned(),
+        program_given: false,
         plugin: PathBuf::from("factory"),
         per_unit: 10,
         models: BTreeMap::new(),
@@ -415,7 +420,10 @@ fn options(mut args: Vec<String>) -> Result<(Box<dyn Backend>, Options), String>
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--program" => options.program = value(&mut args, &arg)?,
+            "--program" => {
+                options.program = value(&mut args, &arg)?;
+                options.program_given = true;
+            }
             "--plugin-dir" => options.plugin = PathBuf::from(value(&mut args, &arg)?),
             "--cents-per-unit" => {
                 options.per_unit = value(&mut args, &arg)?
