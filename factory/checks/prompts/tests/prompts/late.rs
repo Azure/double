@@ -765,3 +765,49 @@ pub(crate) fn unreadable_evaluation_exits_4_from_contract_48() {
         unparsed.stderr
     );
 }
+
+/// From contract 48 a missing or invalid verdict is left to the schema, so the findings are all
+/// about the evaluation's own output and exit 4. A valid verdict that isn't `passed`, even beside
+/// such a finding, names a defect in the build and exits 1; under contract 42 a missing verdict
+/// still fails as the build's.
+pub(crate) fn unreadable_verdicts_exit_4_from_contract_48() {
+    let tree = Tree::new("own-output-verdicts");
+    let evaluation = evaluated(&tree, DURING);
+    let with = |edit: &dyn Fn(&mut Value)| {
+        let mut changed = evaluation.clone();
+        edit(&mut changed);
+        changed
+    };
+    let own = [
+        with(&|value| {
+            value["package"].as_object_mut().unwrap().remove("result");
+        }),
+        with(&|value| value["package"]["result"] = json!("bogus")),
+        with(&|value| {
+            value["scenarios"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("result");
+        }),
+        with(&|value| value["scenarios"][0]["result"] = json!("bogus")),
+    ];
+    for changed in &own {
+        let checked = check_in_run_under("48", &tree, changed, &pending());
+        assert_eq!(checked.code, Some(4), "{changed}\n{}", checked.stderr);
+        assert!(!checked.stderr.contains("-failed: "), "{}", checked.stderr);
+    }
+
+    let mut skipped = with(&|value| value["scenarios"][0]["result"] = json!("skipped"));
+    skipped["seed"] = json!("not hexadecimal");
+    let mixed = check_in_run_under("48", &tree, &skipped, &pending());
+    mixed.names("check-and-repair: scenario-failed: ");
+    let mut failed = with(&|value| value["package"]["result"] = json!("failed"));
+    failed.as_object_mut().unwrap().remove("seed");
+    check_in_run_under("48", &tree, &failed, &pending())
+        .names("check-and-repair: package-failed: ");
+
+    check_in_run_under("42", &tree, &own[0], &pending())
+        .names("check-and-repair: package-failed: ");
+    check_in_run_under("42", &tree, &own[2], &pending())
+        .names("check-and-repair: scenario-failed: ");
+}
