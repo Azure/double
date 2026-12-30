@@ -31,6 +31,7 @@ fn request_list_filters_by_a_declared_listener() {
         let rows = logged.as_array().expect("a list of requests");
         assert_eq!(rows.len(), 1, "{logged}");
         assert_eq!(rows[0]["host"], "example", "{logged}");
+        assert_eq!(rows[0]["answeredBy"], "route:listener", "{logged}");
         assert_eq!(rows[0]["path"], PATH, "{logged}");
         assert_eq!(rows[0]["status"], 200, "{logged}");
     }
