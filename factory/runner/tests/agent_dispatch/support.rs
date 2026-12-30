@@ -295,6 +295,22 @@ pub(crate) fn options() -> Vec<String> {
         .to_vec()
 }
 
+/// The options as [`options`] gives them, with the stand-in copied to a file named `copilot` in
+/// `dir`, which is how `agent-dispatch` knows the program is Copilot itself, not a wrapper.
+pub(crate) fn options_as_copilot(dir: &Path) -> Vec<String> {
+    let name = if cfg!(windows) {
+        "copilot.exe"
+    } else {
+        "copilot"
+    };
+    fs::create_dir_all(dir).unwrap();
+    let copy = dir.join(name);
+    fs::copy(env::current_exe().unwrap(), &copy).unwrap();
+    let mut options = options();
+    options[1] = copy.to_str().unwrap().to_owned();
+    options
+}
+
 /// Whether the environment variable `name` can hold a credential, or is one that Claude Code
 /// reads or sets.
 fn private(name: &str) -> bool {

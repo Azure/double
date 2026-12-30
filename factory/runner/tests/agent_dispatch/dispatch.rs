@@ -2,7 +2,7 @@
 //! spent.
 use crate::{
     stand_in::value,
-    support::{PLAN, PLUGIN, Scratch, options, same, started_then_spent, text},
+    support::{PLAN, PLUGIN, Scratch, options, options_as_copilot, same, started_then_spent, text},
 };
 use serde_json::{Value, json};
 use std::{
@@ -251,7 +251,8 @@ pub(crate) fn rejected_argument_charges_nothing_but_a_lost_report_charges_the_re
         "reply": "error: unexpected argument '--bogus' found",
         "exit": 1,
     }));
-    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options());
+    let direct = options_as_copilot(&scratch.root.join("bin"));
+    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &direct);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
     assert_eq!(text(&out.stdout), started_then_spent(0));
     assert!(

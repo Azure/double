@@ -148,11 +148,16 @@ impl Backend for Copilot {
     }
 
     /// Copilot starts no session when it rejects an argument, so no directory exists for the
-    /// session ID the call picked, and no poll of the call found one. Without a tally, because
-    /// the call picked its own session or something rewrote the record, nothing shows that no
-    /// session started.
-    fn unstarted(&self) -> bool {
-        self.tally.as_ref().is_some_and(Tally::unstarted)
+    /// session ID the call picked, and no poll of the call found one. That shows no session
+    /// started only when the child is the `copilot` program itself, which uses the home this
+    /// program watches; a `--program` wrapper may start Copilot with another home. Without a
+    /// tally, because the call picked its own session or something rewrote the record, nothing
+    /// shows it either.
+    fn unstarted(&self, program: &str) -> bool {
+        Path::new(program)
+            .file_stem()
+            .is_some_and(|name| name.eq_ignore_ascii_case("copilot"))
+            && self.tally.as_ref().is_some_and(Tally::unstarted)
     }
 
     /// Copilot reports AI credits in billionths, as `totalNanoAiu` in its usage report.
