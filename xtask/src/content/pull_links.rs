@@ -152,7 +152,9 @@ fn pull_segment(path: &str) -> bool {
     })
 }
 
-/// Whether `url` is a pull request on GitHub, in any repository.
+/// Whether `url` is a pull request on GitHub, in any repository: its path is the owner, the
+/// repository, `pull`, and a number, as in `https://github.com/Azure/double/pull/12`. A file
+/// whose path holds `/pull/12` is no pull request.
 fn github_pull_request(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     let path = ["https://", "http://", "//"]
@@ -162,13 +164,26 @@ fn github_pull_request(url: &str) -> bool {
             rest.strip_prefix("github.com/")
                 .or_else(|| rest.strip_prefix("www.github.com/"))
         });
-    path.is_some_and(pull_segment)
+    path.is_some_and(|path| {
+        let path = path.split(['#', '?']).next().unwrap_or_default();
+        let segments: Vec<&str> = path.split('/').collect();
+        segments.len() >= 4
+            && segments[2] == "pull"
+            && !segments[3].is_empty()
+            && segments[3].chars().all(|c| c.is_ascii_digit())
+    })
 }
 
 /// Each bare GitHub URL in a line of prose, such as an autolink or a URL in the text, without
-/// the punctuation that ends a sentence.
+/// the punctuation that ends a sentence. The host matches in any case.
 fn bare_urls(prose: &str) -> impl Iterator<Item = &str> {
-    prose.match_indices("github.com/").map(move |(at, _)| {
+    // Lowercasing keeps every byte offset, so the offsets found in `lower` slice `prose`.
+    let lower = prose.to_ascii_lowercase();
+    let starts: Vec<usize> = lower
+        .match_indices("github.com/")
+        .map(|(at, _)| at)
+        .collect();
+    starts.into_iter().map(move |at| {
         let start = prose[..at]
             .rfind(|c: char| c.is_whitespace() || "<([".contains(c))
             .map_or(0, |index| index + 1);
@@ -224,6 +239,14 @@ mod tests {
     fn code_and_another_host_s_pull_path_pass() {
         let text = "Run `curl https://github.com/Azure/double/pull/123` or read `/pull/123`.\n\n```\nhttps://github.com/Azure/double/pull/7\n```\n\nSee [the file](https://example.com/pull/123.json) and https://example.com/pull/5.\n";
         assert_eq!(messages("docs/start.md", text), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_mixed_case_host_fails_and_a_file_path_with_pull_passes() {
+        let text = "See <https://GITHUB.COM/Azure/double/pull/123>.\n\nRead [the file](https://github.com/Azure/double/blob/main/pull/123/notes.md).\n";
+        let found = messages("docs/start.md", text);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("docs/start.md:1:"), "{found:?}");
     }
 
     #[test]
