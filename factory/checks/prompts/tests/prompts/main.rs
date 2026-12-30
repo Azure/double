@@ -1727,12 +1727,20 @@ const TESTS: &[harness::Test] = &[
         review::report_that_disagrees_with_its_fields_fails,
     ),
     (
+        "result_agrees_with_the_maintainer_line",
+        review::result_agrees_with_the_maintainer_line,
+    ),
+    (
         "re_review_names_the_earlier_head",
         review::re_review_names_the_earlier_head,
     ),
     (
         "runner_runs_the_review_with_its_prompt",
         review::runner_runs_the_review_with_its_prompt,
+    ),
+    (
+        "runner_sends_back_a_review_without_the_maintainer_line",
+        review::runner_sends_back_a_review_without_the_maintainer_line,
     ),
     (
         "prompt_reads_the_rules_from_the_trusted_checkout",

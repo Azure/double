@@ -1,5 +1,6 @@
 //! Watches Azure Double for pull requests ready for review, reviews each head once with the
-//! pr-review workflow, and posts the report as a comment: docs/factory/pr-watch.md.
+//! pr-review workflow, posts the report as a comment, and labels the pull request when the report
+//! needs a maintainer: docs/factory/pr-watch.md.
 //!
 //! Several people can run a watcher at once. Before a review, a watcher posts a comment that
 //! claims the head, and it edits that comment into the review when the review is done. Another
@@ -9,6 +10,8 @@ mod claim;
 #[path = "../../checks/pr-dispatch/src/gh.rs"]
 mod gh;
 mod github;
+#[path = "../../checks/prompts/src/maintainer.rs"]
+mod maintainer;
 mod options;
 mod process;
 mod review;
@@ -302,8 +305,8 @@ impl Watcher {
         Ok(go?.then_some((setup, prepared)))
     }
 
-    /// Claims the head, runs the review, and edits the claim into it. In a dry run it claims
-    /// nothing and prints the review.
+    /// Claims the head, runs the review, edits the claim into it, and sets the label. In a dry run
+    /// it claims nothing, prints the review, and leaves the label alone.
     fn claim_and_run(
         &self,
         ready: &Ready,
@@ -366,7 +369,10 @@ impl Watcher {
             post.agent,
         );
         match claimed {
-            Some(id) => post.review(id, &text),
+            Some(id) => {
+                post.review(id, &text)?;
+                post.label(maintainer::needed(&review.report))
+            }
             None => say(&text),
         }
     }
@@ -441,6 +447,45 @@ impl Post<'_> {
                 ))
             }
         }
+    }
+
+    /// Adds the label to the pull request when its posted review needs a maintainer, as `needed`
+    /// says, and removes it otherwise. A label that is already right isn't written, and when the
+    /// pull request moved to another head, the label is left for that head's review.
+    fn label(&self, needed: bool) -> Result<(), String> {
+        let (number, name) = (self.number, github::LABEL);
+        let set = || {
+            if github::labeled(number)? == needed {
+                return Ok(());
+            }
+            // GitHub can't change a label only for a given head, so check the head last.
+            let live = github::pull(number)?.head_ref_oid;
+            if live != self.head {
+                log(&format!(
+                    "#{number}: left the `{name}` label alone, the pull request moved to {live}"
+                ));
+                return Ok(());
+            }
+            let done = if needed {
+                github::label(number)?;
+                "added"
+            } else {
+                github::unlabel(number)?;
+                "removed"
+            };
+            log(&format!("#{number}: {done} the `{name}` label"));
+            Ok(())
+        };
+        set().map_err(|error: String| {
+            let (verb, need) = if needed {
+                ("add", "needs")
+            } else {
+                ("remove", "doesn't need")
+            };
+            format!(
+                "posted the review, which {need} a maintainer, but cannot {verb} the `{name}` label: {error}"
+            )
+        })
     }
 
     /// Deletes the claim `id`, logging a failure, since the claim only delays other watchers.
