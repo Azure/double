@@ -8,8 +8,7 @@ Size alone doesn't block one coherent slice of a service that the factory built.
 
 ## Timing
 
-- A timing difference within measurement noise never needs a person.
-- An operation on the local machine that is slower than before, but still faster than real Azure over the network, doesn't block.
+A timing difference within measurement noise never needs a person. For example, a new service that adds 0.1 ms to the emulator's startup doesn't need a person.
 
 This ruling doesn't relax a budget that the repository states or the checks that enforce it.
 
