@@ -443,29 +443,16 @@ fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<
     let node = entries(&metadata["resolve"]["nodes"])
         .find(|node| node["id"] == package["id"])
         .ok_or("cargo metadata didn't resolve the production package")?;
-    let declared = || entries(&package["dependencies"]).filter(|entry| entry["kind"] != "dev");
+    let declared = entries(&package["dependencies"]).filter(|entry| {
+        entry["kind"] != "dev"
+            && entry["rename"].as_str().or(entry["name"].as_str()) == Some(dependency)
+    });
     let mut named = Vec::new();
-    for entry in declared() {
-        let rename = entry["rename"].as_str();
-        if rename.or(entry["name"].as_str()) != Some(dependency) {
-            continue;
-        }
-        // The resolve data names a renamed dependency with `_` for `-`, and any other dependency
-        // by its library.
-        let renamed: Vec<String> = declared()
-            .filter(|other| other["name"] == entry["name"])
-            .filter_map(|other| other["rename"].as_str())
-            .map(|other| other.replace('-', "_"))
-            .collect();
+    for entry in declared {
         for linked in entries(&node["deps"]) {
-            let name = linked["name"].as_str().unwrap_or_default();
-            let is_named = match rename {
-                Some(rename) => name == rename.replace('-', "_"),
-                None => !renamed.iter().any(|other| other == name),
-            };
-            let Some(found) = entries(&metadata["packages"]).find(|found| {
-                is_named && found["id"] == linked["pkg"] && found["name"] == entry["name"]
-            }) else {
+            let Some(found) = entries(&metadata["packages"])
+                .find(|found| found["id"] == linked["pkg"] && resolves_to(entry, linked, found))
+            else {
                 continue;
             };
             let version = found["version"].as_str().ok_or("missing package version")?;
@@ -481,6 +468,39 @@ fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<
         }
     }
     Ok(named)
+}
+
+/// Whether the manifest declaration `entry` resolved to `linked`, a dependency in the resolve
+/// data, whose package is `found`. The resolve data's name alone can't tell: it is a renamed
+/// dependency's alias and any other dependency's library name, which can be the same as another
+/// declaration's alias. So the declaration must agree on the extern name, on the kind and target,
+/// and on the package's name and its directory or source.
+fn resolves_to(entry: &Value, linked: &Value, found: &Value) -> bool {
+    let extern_name = entry["rename"].as_str().or_else(|| {
+        entries(&found["targets"])
+            .find(|target| {
+                entries(&target["kind"]).any(|kind| {
+                    ["lib", "rlib", "dylib", "proc-macro"]
+                        .iter()
+                        .any(|library| kind == library)
+                })
+            })
+            .and_then(|target| target["name"].as_str())
+    });
+    let same_source = if let Some(path) = entry["path"].as_str() {
+        let manifest = found["manifest_path"].as_str().map(Path::new);
+        manifest.and_then(Path::parent) == Some(Path::new(path))
+    } else {
+        // The source of a resolved git package ends with `#` and its commit.
+        let source = found["source"].as_str();
+        source.and_then(|source| source.split('#').next()) == entry["source"].as_str()
+    };
+    // Cargo allows one active dependency per extern name, kind and target: no version comparison.
+    extern_name.map(|name| name.replace('-', "_")).as_deref() == linked["name"].as_str()
+        && entries(&linked["dep_kinds"])
+            .any(|used| used["kind"] == entry["kind"] && used["target"] == entry["target"])
+        && found["name"] == entry["name"]
+        && same_source
 }
 
 /// The items of a JSON list, or none when `value` isn't one.
