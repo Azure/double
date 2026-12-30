@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 azure-double-ambient = { path = "../../crates/azure-double-ambient" }
+azure-double-markdown = { path = "../../crates/azure-double-markdown" }
 factory-schemas = { path = "../schemas" }
 serde = { workspace = true }
 serde_json = { workspace = true }

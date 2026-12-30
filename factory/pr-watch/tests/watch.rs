@@ -42,8 +42,15 @@ const OUTPUT: &str = "runs/stand-in/steps/review/1";
 /// The time the watcher's clock reads in every test.
 const NOW: u64 = 1_800_000_000;
 
+/// The time GitHub gives the watcher's review in every test.
+const POSTED: &str = "2027-01-15T08:00:00Z";
+
 /// The repository's own workflow, so a change to its layout that the watcher can't read fails.
 const WORKFLOW: &str = include_str!("../../workflows/pr-review.yaml");
+
+/// The calls that list the pull request's comments and its reviews.
+const COMMENTS: &str = "api --paginate --slurp repos/Azure/double/issues/7/comments";
+const REVIEWS: &str = "api --paginate --slurp repos/Azure/double/pulls/7/reviews";
 
 /// How old a claim is when another watcher takes it over.
 const STALE: u64 = 3 * 60 * 60;
@@ -108,6 +115,10 @@ const TESTS: &[harness::Test] = &[
     (
         "a_trusted_branch_without_the_workflow_is_skipped_before_a_claim",
         a_trusted_branch_without_the_workflow_is_skipped_before_a_claim,
+    ),
+    (
+        "a_workflow_that_cant_be_read_fails_before_a_claim",
+        a_workflow_that_cant_be_read_fails_before_a_claim,
     ),
     (
         "a_claim_three_hours_old_is_taken_over",
@@ -193,6 +204,10 @@ const TESTS: &[harness::Test] = &[
         "a_trusted_branch_with_an_older_contract_keeps_the_label",
         a_trusted_branch_with_an_older_contract_keeps_the_label,
     ),
+    (
+        "a_newer_review_of_the_same_head_keeps_its_label",
+        a_newer_review_of_the_same_head_keeps_its_label,
+    ),
 ];
 
 /// A stand-in's answer: the prefix of the calls it answers, its output, its exit code, and how
@@ -242,7 +257,8 @@ impl Case {
                     json!({ "data": { "viewer": { "login": "reviewer" } } }).to_string(),
                     0,
                 ),
-                ("api --paginate", case.read("comments"), 0),
+                (COMMENTS, case.read("comments"), 0),
+                (REVIEWS, "[[]]".to_owned(), 0),
                 (
                     "pr view 7",
                     json!({
@@ -263,7 +279,11 @@ impl Case {
                     0,
                 ),
                 ("api -X POST", json!({ "id": 55 }).to_string(), 0),
-                ("api -X PATCH", "{}".to_owned(), 0),
+                (
+                    "api -X PATCH",
+                    json!({ "updated_at": POSTED }).to_string(),
+                    0,
+                ),
                 ("api -X DELETE", String::new(), 0),
             ],
         );
@@ -351,7 +371,7 @@ impl Case {
         .unwrap();
         if self.answers().join("gh.json").exists() {
             let mut answers: Vec<Value> = serde_json::from_str(&self.read("gh.json")).unwrap();
-            answers[1] = json!(["api --paginate", self.read("comments"), 0, 0]);
+            answers[1] = json!([COMMENTS, self.read("comments"), 0, 0]);
             fs::write(
                 self.answers().join("gh.json"),
                 Value::Array(answers).to_string(),
@@ -615,34 +635,40 @@ fn a_pull_request_that_moves_during_the_review_keeps_its_label() {
     assert_eq!(case.label_changes(), Vec::<String>::new());
 }
 
-/// A label GitHub won't read, add, or remove fails the command and names the missing change. The
-/// posted review stays, and the head isn't counted as failed.
+/// A label GitHub won't read, add, or remove, or a lookup for a newer review that fails, fails the
+/// command and names the missing change. The posted review stays, and the head isn't counted as
+/// failed.
 fn a_label_that_cant_be_set_leaves_the_review_posted() {
-    for (refused, needed, labels, missing) in [
-        (
-            "api repos/Azure/double/issues/7/labels",
-            true,
-            &[][..],
-            "add",
-        ),
-        (
-            "api -X POST repos/Azure/double/issues/7/labels",
-            true,
-            &[][..],
-            "add",
-        ),
-        (
-            "api -X DELETE repos/Azure/double/issues/7/labels",
-            false,
-            &["needs human review"][..],
-            "remove",
-        ),
+    let labels = "api repos/Azure/double/issues/7/labels";
+    let add = "api -X POST repos/Azure/double/issues/7/labels";
+    let remove = "api -X DELETE repos/Azure/double/issues/7/labels";
+    let edit = "api -X PATCH";
+    for (call, answer, code, needed) in [
+        (labels, "", 1, true),
+        (COMMENTS, "", 1, true),
+        (REVIEWS, "", 1, true),
+        (add, "", 1, true),
+        (remove, "", 1, false),
+        // GitHub changed the comment, but its answer doesn't say when.
+        (edit, "", 0, true),
+        (edit, "{}", 0, false),
     ] {
         let case = Case::new("label-refused");
         case.reviewed("changes needed", needed);
-        case.labels(labels);
+        let (missing, present) = if needed {
+            ("add", &[][..])
+        } else {
+            ("remove", &["needs human review"][..])
+        };
+        case.labels(present);
         let mut answers = case.answers_of("gh");
-        answers.insert(0, (refused.to_owned(), String::new(), 1, 0));
+        let mut at = 0;
+        if call == COMMENTS {
+            // The three reads up to the claim succeed.
+            answers[1].3 = 3;
+            at = 2;
+        }
+        answers.insert(at, (call.to_owned(), answer.to_owned(), code, 0));
         case.answer_times("gh", &answers);
         let out = case.run(&["review", "7"]);
         assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
@@ -699,6 +725,74 @@ fn a_trusted_branch_with_an_older_contract_keeps_the_label() {
                 text(&out.stderr)
             );
         }
+    }
+}
+
+/// A newer report of the head keeps the label, as a comment, as another watcher's edited claim, and
+/// as a GitHub review. An older report that someone edits later doesn't, and neither does a review
+/// that only quotes a report. A review's `Reviewed head` line decides over the head it was
+/// submitted on, which counts without the line, and over a line that an HTML comment hides.
+fn a_newer_review_of_the_same_head_keeps_its_label() {
+    let (before, after) = ("2027-01-15T07:59:59Z", "2027-01-15T08:00:01Z");
+    let heading = "### Contribution review: no problems found\n\n";
+    let report = format!("{heading}Reviewed head `HEAD` against base `BASE`.");
+    let unnamed = format!("{heading}It adds a thing.");
+    let claim = format!(
+        "<!-- pr-watch {{\"head\":\"HEAD\",\"state\":\"reviewed\",\"at\":1}} -->\n{report}"
+    );
+    let quoted = format!("Use this format:\n\n```markdown\n{report}\n```");
+    let hidden = report.replacen("Reviewed", "<!--\nReviewed head `BASE`\n-->\n\nReviewed", 1);
+    let comment =
+        |created: &str, updated: &str| json!({ "created_at": created, "updated_at": updated });
+    let review = |at: &str, head: &str| json!({ "submitted_at": at, "commit_id": head });
+    for (list, body, fields, kept) in [
+        (COMMENTS, &report, comment(after, after), true),
+        (COMMENTS, &report, comment(before, before), false),
+        (COMMENTS, &report, comment(before, after), false),
+        (COMMENTS, &hidden, comment(after, after), true),
+        (COMMENTS, &claim, comment(before, after), true),
+        (COMMENTS, &claim, comment(before, before), false),
+        (REVIEWS, &report, review(after, "BASE"), true),
+        (REVIEWS, &report, review(before, "HEAD"), false),
+        (REVIEWS, &hidden, review(after, "BASE"), true),
+        (REVIEWS, &unnamed, review(after, "HEAD"), true),
+        (REVIEWS, &unnamed, review(before, "HEAD"), false),
+        (REVIEWS, &quoted, review(after, "HEAD"), false),
+    ] {
+        let case = Case::new("label-newer");
+        case.reviewed("ready for maintainer review", true);
+        let mut newer = member(56, body);
+        newer
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let newer = json!([[newer]])
+            .to_string()
+            .replace("HEAD", &case.head)
+            .replace("BASE", &case.base);
+        let mut answers = case.answers_of("gh");
+        let mut at = 0;
+        if list == COMMENTS {
+            // The three reads up to the claim don't have the comment yet.
+            answers[1].3 = 3;
+            at = 2;
+        }
+        answers.insert(at, (list.to_owned(), newer.clone(), 0, 0));
+        case.answer_times("gh", &answers);
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(case.bodies().len(), 2);
+        let expected = if kept { &[][..] } else { &[ADDS][..] };
+        assert_eq!(case.label_changes(), expected, "{newer}");
+        assert_eq!(
+            text(&out.stderr).contains(&format!(
+                "left the `needs human review` label alone, someone posted a newer review of {}",
+                case.head
+            )),
+            kept,
+            "{}",
+            text(&out.stderr)
+        );
     }
 }
 
@@ -1384,6 +1478,28 @@ fn a_trusted_branch_without_the_workflow_is_skipped_before_a_claim() {
     assert_eq!(case.bodies(), Vec::<String>::new());
     assert!(!case.called("runner"));
     assert!(!case.state().join("failed").exists());
+}
+
+fn a_workflow_that_cant_be_read_fails_before_a_claim() {
+    let case = Case::new("refused-workflow");
+    let source = case.dir.join("source");
+    fs::write(
+        source.join("factory/workflows/pr-review.yaml"),
+        format!("{WORKFLOW}name: twice\n"),
+    )
+    .unwrap();
+    git(&source, &["add", "factory"]);
+    commit(&source, "duplicate key");
+    let out = case.run(&["review", "7"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr)
+            .contains("can't read factory/workflows/pr-review.yaml on the trusted branch"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(case.bodies(), Vec::<String>::new());
+    assert!(!case.called("runner"));
 }
 
 /// A comment by a member of the repository, as GitHub returns it.
