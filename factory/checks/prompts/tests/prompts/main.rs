@@ -1082,6 +1082,10 @@ const TESTS: &[harness::Test] = &[
         owned::a_build_changes_only_its_own_suites_in_the_lists_of_suites,
     ),
     (
+        "a_build_changes_only_its_own_entry_in_the_service_catalog",
+        owned::a_build_changes_only_its_own_entry_in_the_service_catalog,
+    ),
+    (
         "a_build_cannot_change_the_shared_list",
         owned::a_build_cannot_change_the_shared_list,
     ),

@@ -158,7 +158,8 @@ steps:
   # docs/services/services.yaml (including its provider crate if declared at the build's base)
   # and the `shared` files the registry lists: files every service build may change. It may
   # also change its own `spec` pin in the registry, its own entry in docs/services/specs.json,
-  # the crate table in docs/architecture.md, and its own suites' entries in the lists of suites.
+  # the crate table in docs/architecture.md, its own suites' entries in the lists of suites, and
+  # its own entry and record in the portal's service catalog.
   - id: build-the-fake
     kind: agent
     agent: Rowan
