@@ -1,4 +1,4 @@
-//! Writes the operations table of a service page and the coverage table of every pinned service.
+//! Writes the operations block of a service page and the coverage table of every pinned service.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -17,11 +17,9 @@ pub(crate) const COVERAGE_START: &str = "<!-- coverage:start -->";
 /// The comment after the generated coverage table.
 pub(crate) const COVERAGE_END: &str = "<!-- coverage:end -->";
 /// The specs repository on GitHub.
-const SPECS: &str = "https://github.com/Azure/azure-rest-api-specs";
-/// The path from a service page to the workspace root.
-const ROOT: &str = "../../../";
+pub(super) const SPECS: &str = "https://github.com/Azure/azure-rest-api-specs";
 
-/// The text between the markers: the summary sentence and one row per operation of `spec`.
+/// The text between the markers: the summary sentence and the tables of the operations of `spec`.
 /// `named` holds the operations that the service's routes name, and `markers` the service's
 /// test markers. When the pinned files carry more than one API version, the sentence counts
 /// each file's operations at its own version and names the surface that serves them.
@@ -69,34 +67,8 @@ pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[
             spec.newest_stable
         );
     }
-    text.push_str(
-        "\n\n| Operation | Method and path | Status | Covering test |\n| --- | --- | --- | --- |\n",
-    );
-    for operation in &spec.operations {
-        let (status, tests) = if named.contains(operation.id.as_str()) {
-            let tests: BTreeSet<String> = markers
-                .iter()
-                .filter(|marker| marker.operation == operation.id)
-                .map(|marker| format!("[`{}`]({ROOT}{})", marker.test, marker.file))
-                .collect();
-            (
-                "Implemented",
-                tests.into_iter().collect::<Vec<_>>().join(", "),
-            )
-        } else {
-            ("Not implemented", "None".to_owned())
-        };
-        let _ = writeln!(
-            text,
-            "| [{id}]({SPECS}/blob/{commit}/{file}#L{line}) | `{method} {path}` | {status} | {tests} |",
-            id = operation.id,
-            commit = spec.commit,
-            file = operation.file,
-            line = operation.line,
-            method = operation.method,
-            path = operation.path,
-        );
-    }
+    text.push_str("\n\n");
+    text.push_str(&super::operations::tables(spec, named, markers));
     text
 }
 
@@ -152,14 +124,14 @@ pub(crate) fn coverage(rows: Vec<[String; 5]>) -> String {
 
 /// The surface that serves the operations of a specification file.
 #[derive(Clone, Copy)]
-enum Surface {
+pub(super) enum Surface {
     ResourceManager,
     DataPlane,
 }
 
 impl Surface {
     /// The surface of `file`, from its path, or none when the path names neither.
-    fn of(file: &str) -> Option<Self> {
+    pub(super) fn of(file: &str) -> Option<Self> {
         if file.contains("/resource-manager/") {
             Some(Self::ResourceManager)
         } else if file.contains("/data-plane/") {
@@ -257,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn the_table_lists_each_operation_with_its_status_and_tests() {
+    fn the_block_lists_each_operation_with_its_status_and_tests() {
         let named = BTreeSet::from(["SetSecret"]);
         let markers = [marker(
             "SetSecret",
@@ -271,10 +243,16 @@ mod tests {
             text,
             "Azure Double implements 1 of 2 operations of Vault secrets 7.5, from [azure-rest-api-specs at 0123456](https://github.com/Azure/azure-rest-api-specs/tree/0123456789abcdef0123456789abcdef01234567).\n\
              \n\
-             | Operation | Method and path | Status | Covering test |\n\
-             | --- | --- | --- | --- |\n\
-             | [SetSecret](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json#L5) | `PUT /secrets/{name}` | Implemented | [`sets_a_secret`](../../../crates/server/tests/vault.rs) |\n\
-             | [GetSecret](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json#L8) | `GET /secrets/{name}` | Not implemented | None |\n"
+             ✅ Implemented; the icon links to its test. ❌ Not implemented.\n\
+             \n\
+             ### Other Operations\n\
+             \n\
+             1 of 2 implemented.\n\
+             \n\
+             |  | Operation |\n\
+             |---|---|\n\
+             | [✅](../../../crates/server/tests/vault.rs \"sets_a_secret\") | [SetSecret](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json#L5)<br>`PUT /secrets/{name}` |\n\
+             | ❌ | [GetSecret](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json#L8)<br>`GET /secrets/{name}` |\n"
         );
     }
 

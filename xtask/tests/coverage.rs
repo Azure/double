@@ -136,11 +136,13 @@ fn the_task_writes_the_table_and_the_check_then_passes() {
         "{page}"
     );
     assert!(
-        page.contains("| `PUT /secrets/{name}` | Implemented | [`sets_a_secret`](../../../crates/server/tests/vault.rs) |\n"),
+        page.contains("| [✅](../../../crates/server/tests/vault.rs \"sets_a_secret\") | [SetSecret](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json#L5)<br>`PUT /secrets/{name}` |\n"),
         "{page}"
     );
     assert!(
-        page.contains("| `GET /secrets/{name}` | Not implemented | None |\n<!-- operations:end -->\n\nAfter.\n"),
+        page.contains(
+            "/secrets.json#L9)<br>`GET /secrets/{name}` |\n<!-- operations:end -->\n\nAfter.\n"
+        ),
         "{page}"
     );
 
@@ -172,7 +174,7 @@ fn a_preview_pin_names_no_older_stable_version_as_newer() {
         "{page}"
     );
     assert!(
-        page.contains("specification/vault/preview/2026-05-01-preview/secrets.json#L5) | `PUT /secrets/{name}` | Implemented |"),
+        page.contains("specification/vault/preview/2026-05-01-preview/secrets.json#L5)<br>`PUT /secrets/{name}` |\n"),
         "{page}"
     );
     let checked = scratch.coverage(&["--check"]);

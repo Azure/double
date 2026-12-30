@@ -1,0 +1,371 @@
+//! Writes the operations tables of a service page: one for each group of operations that share a
+//! surface and the start of their path.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
+
+use super::page::{SPECS, Surface};
+use super::snapshot::{Operation, Spec};
+use super::sources::Marker;
+
+/// The path from a service page to the workspace root.
+const ROOT: &str = "../../../";
+/// The most characters of a method and path that one line of a cell shows.
+const WIDTH: usize = 85;
+/// The start of a subscription's path in a Resource Manager specification.
+const SUBSCRIPTION: &str = "/subscriptions/{subscriptionId}";
+/// The rest of a resource group's path, after its subscription.
+const RESOURCE_GROUP: &str = "/resourceGroups/{resourceGroupName}";
+
+/// The operations that one table lists, in the order the page shows the tables. A group with a
+/// base path holds the start that all its paths share.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Section<'a> {
+    DataPlane,
+    InResourceGroup(&'a str),
+    InSubscription(&'a str),
+    ResourceManager,
+    Other,
+}
+
+impl<'a> Section<'a> {
+    fn of(operation: &'a Operation) -> Self {
+        match Surface::of(&operation.file) {
+            Some(Surface::DataPlane) => Self::DataPlane,
+            Some(Surface::ResourceManager) => Self::under_provider(&operation.path),
+            None => Self::Other,
+        }
+    }
+
+    /// The group of a Resource Manager path, from what comes before its resource provider's name.
+    fn under_provider(path: &'a str) -> Self {
+        let Some(scoped) = path.strip_prefix(SUBSCRIPTION) else {
+            return Self::ResourceManager;
+        };
+        let in_group = scoped.strip_prefix(RESOURCE_GROUP);
+        let Some((_, rest)) = in_group
+            .unwrap_or(scoped)
+            .strip_prefix("/providers/")
+            .and_then(|named| named.split_once('/'))
+        else {
+            return Self::ResourceManager;
+        };
+        let base = &path[..path.len() - rest.len() - 1];
+        if in_group.is_some() {
+            Self::InResourceGroup(base)
+        } else {
+            Self::InSubscription(base)
+        }
+    }
+
+    /// The start that the group's paths share, which its table shortens to `...`.
+    const fn base(&self) -> Option<&'a str> {
+        match self {
+            Self::InResourceGroup(base) | Self::InSubscription(base) => Some(base),
+            Self::DataPlane | Self::ResourceManager | Self::Other => None,
+        }
+    }
+
+    /// The group's heading. `shortened` tells whether another table of the page has a base path.
+    const fn title(&self, shortened: bool) -> &'static str {
+        match self {
+            Self::DataPlane => "Data Plane",
+            Self::InResourceGroup(_) => "In a Resource Group",
+            Self::InSubscription(_) => "In a Subscription",
+            Self::ResourceManager if shortened => "Other Resource Manager Operations",
+            Self::ResourceManager => "Resource Manager",
+            Self::Other => "Other Operations",
+        }
+    }
+}
+
+/// The legend and one table for each group of the operations of `spec`. `named` holds the
+/// operations that the service's routes name, and `markers` the service's test markers.
+pub(super) fn tables(spec: &Spec, named: &BTreeSet<&str>, markers: &[Marker]) -> String {
+    let groups = grouped(&spec.operations);
+    let shortened = groups.keys().any(|group| group.base().is_some());
+    let mut text = "✅ Implemented; the icon links to its test. ❌ Not implemented.\n".to_owned();
+    for (group, operations) in &groups {
+        let (done, missing): (Vec<&Operation>, Vec<&Operation>) = operations
+            .iter()
+            .partition(|operation| named.contains(operation.id.as_str()));
+        let _ = write!(
+            text,
+            "\n### {}\n\n{} of {} implemented.",
+            group.title(shortened),
+            done.len(),
+            operations.len()
+        );
+        if let Some(base) = group.base() {
+            let _ = write!(
+                text,
+                " In these routes, `...` stands for:\n\n```text\n{base}\n```"
+            );
+        }
+        let rows = done
+            .iter()
+            .map(|operation| [tests(operation, markers), described(spec, operation, group)])
+            .chain(
+                missing
+                    .iter()
+                    .map(|operation| ["❌".to_owned(), described(spec, operation, group)]),
+            );
+        text.push_str("\n\n");
+        text.push_str(&crate::pages::table(["", "Operation"], rows));
+    }
+    text
+}
+
+/// `operations` by group. A base path that only one operation has saves nothing, so that
+/// operation joins the Resource Manager operations with full paths.
+fn grouped(operations: &[Operation]) -> BTreeMap<Section<'_>, Vec<&Operation>> {
+    let mut sizes = BTreeMap::new();
+    for operation in operations {
+        *sizes.entry(Section::of(operation)).or_insert(0) += 1;
+    }
+    let mut groups: BTreeMap<Section<'_>, Vec<&Operation>> = BTreeMap::new();
+    for operation in operations {
+        let group = Section::of(operation);
+        let group = if group.base().is_some() && sizes[&group] < 2 {
+            Section::ResourceManager
+        } else {
+            group
+        };
+        groups.entry(group).or_default().push(operation);
+    }
+    groups
+}
+
+/// A check mark for each test of `operation`, linked to the test's file and titled with its name.
+fn tests(operation: &Operation, markers: &[Marker]) -> String {
+    let tests: BTreeSet<(&str, &str)> = markers
+        .iter()
+        .filter(|marker| marker.operation == operation.id)
+        .map(|marker| (marker.test.as_str(), marker.file.as_str()))
+        .collect();
+    if tests.is_empty() {
+        return "✅".to_owned();
+    }
+    let links: Vec<String> = tests
+        .iter()
+        .map(|(test, file)| format!("[✅]({ROOT}{file} \"{test}\")"))
+        .collect();
+    links.join(" ")
+}
+
+/// The operation's name, linked to its specification, above its method and path.
+fn described(spec: &Spec, operation: &Operation, group: &Section<'_>) -> String {
+    let route = group
+        .base()
+        .and_then(|base| operation.path.strip_prefix(base))
+        .map_or_else(|| operation.path.clone(), |rest| format!("...{rest}"));
+    let mut text = format!(
+        "[{}]({SPECS}/blob/{}/{}#L{})",
+        operation.id, spec.commit, operation.file, operation.line
+    );
+    for line in lines(&operation.method, &route) {
+        let _ = write!(text, "<br>`{line}`");
+    }
+    text
+}
+
+/// `method` and `route` on lines of at most [`WIDTH`] characters, broken before a `/`. A segment
+/// that is longer than a line stays whole.
+fn lines(method: &str, route: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = format!("{method} ");
+    let mut start = 0;
+    let ends = route
+        .match_indices('/')
+        .map(|(at, _)| at)
+        .skip_while(|at| *at == 0);
+    for end in ends.chain([route.len()]) {
+        let segment = &route[start..end];
+        if start > 0 && line.len() + segment.len() > WIDTH {
+            lines.push(std::mem::take(&mut line));
+        }
+        line.push_str(segment);
+        start = end;
+    }
+    lines.push(line);
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MANAGED: &str = "specification/vault/resource-manager/stable/7.5/vaults.json";
+    const IN_GROUP: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Vault";
+    const IN_SUBSCRIPTION: &str = "/subscriptions/{subscriptionId}/providers/Contoso.Vault";
+
+    fn spec(operations: &[(&str, &str, &str)]) -> Spec {
+        Spec {
+            short: "vault".to_owned(),
+            commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+            api_version: "7.5".to_owned(),
+            files: Vec::new(),
+            newest_stable: "7.5".to_owned(),
+            operations: operations
+                .iter()
+                .map(|(id, file, path)| Operation {
+                    id: (*id).to_owned(),
+                    method: "GET".to_owned(),
+                    path: (*path).to_owned(),
+                    file: (*file).to_owned(),
+                    line: 1,
+                })
+                .collect(),
+        }
+    }
+
+    /// The headings and base paths of `text`, in order.
+    fn outline(text: &str) -> Vec<&str> {
+        text.lines()
+            .filter(|line| line.starts_with("### ") || line.starts_with('/'))
+            .collect()
+    }
+
+    #[test]
+    fn operations_are_grouped_by_the_start_of_their_path() {
+        let spec = spec(&[
+            (
+                "Operations_List",
+                MANAGED,
+                "/providers/Contoso.Vault/operations",
+            ),
+            ("Vaults_List", MANAGED, &format!("{IN_SUBSCRIPTION}/vaults")),
+            ("Skus_List", MANAGED, &format!("{IN_SUBSCRIPTION}/skus")),
+            (
+                "Vaults_Get",
+                MANAGED,
+                &format!("{IN_GROUP}/vaults/{{name}}"),
+            ),
+            (
+                "Keys_Get",
+                MANAGED,
+                &format!("{IN_GROUP}/vaults/{{name}}/keys"),
+            ),
+            (
+                "GetSecret",
+                "specification/vault/data-plane/secrets.json",
+                "/secrets",
+            ),
+        ]);
+
+        let text = tables(&spec, &BTreeSet::new(), &[]);
+
+        assert_eq!(
+            outline(&text),
+            [
+                "### Data Plane",
+                "### In a Resource Group",
+                IN_GROUP,
+                "### In a Subscription",
+                IN_SUBSCRIPTION,
+                "### Other Resource Manager Operations",
+            ]
+        );
+        assert!(text.contains(&format!(
+            "0 of 2 implemented. In these routes, `...` stands for:\n\n```text\n{IN_GROUP}\n```\n\n|  | Operation |\n"
+        )), "{text}");
+        assert!(
+            text.contains("<br>`GET .../vaults/{name}/keys` |\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("<br>`GET /providers/Contoso.Vault/operations` |\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn each_provider_has_its_own_base_path() {
+        let other = "/subscriptions/{subscriptionId}/providers/Contoso.Lock";
+        let spec = spec(&[
+            ("Vaults_List", MANAGED, &format!("{IN_SUBSCRIPTION}/vaults")),
+            ("Skus_List", MANAGED, &format!("{IN_SUBSCRIPTION}/skus")),
+            ("Locks_List", MANAGED, &format!("{other}/locks")),
+            ("Keys_List", MANAGED, &format!("{other}/keys")),
+        ]);
+
+        assert_eq!(
+            outline(&tables(&spec, &BTreeSet::new(), &[])),
+            [
+                "### In a Subscription",
+                other,
+                "### In a Subscription",
+                IN_SUBSCRIPTION,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_base_path_with_one_operation_is_written_in_full() {
+        let path = format!("{IN_SUBSCRIPTION}/vaults");
+        let spec = spec(&[
+            ("Vaults_List", MANAGED, &path),
+            ("Subscriptions_Get", MANAGED, SUBSCRIPTION),
+        ]);
+
+        let text = tables(&spec, &BTreeSet::new(), &[]);
+
+        assert_eq!(outline(&text), ["### Resource Manager"]);
+        assert!(text.contains(&format!("<br>`GET {path}` |\n")), "{text}");
+        assert!(!text.contains("..."), "{text}");
+    }
+
+    #[test]
+    fn implemented_operations_come_first_with_a_link_for_each_test() {
+        let file = "specification/vault/data-plane/secrets.json";
+        let spec = spec(&[
+            ("A", file, "/a"),
+            ("B", file, "/b"),
+            ("C", file, "/c"),
+            ("D", file, "/d"),
+        ]);
+        let marker = |operation: &str, test: &str| Marker {
+            service: "vault".to_owned(),
+            operation: operation.to_owned(),
+            file: "crates/server/tests/vault.rs".to_owned(),
+            line: 1,
+            test: test.to_owned(),
+        };
+        let markers = [
+            marker("B", "reads"),
+            marker("B", "lists"),
+            marker("D", "deletes"),
+        ];
+
+        let text = tables(&spec, &BTreeSet::from(["B", "D"]), &markers);
+
+        let cells: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("<br>"))
+            .filter_map(|line| line.split("](https:").next())
+            .collect();
+        assert_eq!(
+            cells,
+            [
+                "| [✅](../../../crates/server/tests/vault.rs \"lists\") [✅](../../../crates/server/tests/vault.rs \"reads\") | [B",
+                "| [✅](../../../crates/server/tests/vault.rs \"deletes\") | [D",
+                "| ❌ | [A",
+                "| ❌ | [C",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_long_route_breaks_before_a_segment() {
+        let first = format!("/{}", "a".repeat(50));
+        let second = format!("/{}", "b".repeat(40));
+        assert_eq!(
+            lines("GET", &format!("{first}{second}/")),
+            [format!("GET {first}"), format!("{second}/")]
+        );
+        assert_eq!(lines("GET", "/"), ["GET /"]);
+        assert_eq!(lines("POST", "/zones/"), ["POST /zones/"]);
+        let whole = format!("/{}", "c".repeat(WIDTH));
+        assert_eq!(lines("GET", &whole), [format!("GET {whole}")]);
+    }
+}

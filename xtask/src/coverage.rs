@@ -14,6 +14,7 @@
 //! or the snapshot disagrees.
 
 mod check;
+mod operations;
 mod page;
 mod pins;
 mod snapshot;

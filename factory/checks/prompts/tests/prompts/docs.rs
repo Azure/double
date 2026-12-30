@@ -1539,6 +1539,55 @@ pub(crate) fn operations_table_links_the_registry_commit() {
     .names("write-service-docs: operation-link-unaccepted: ResourceGroups_List");
 }
 
+/// A scope written before operations had a method and path can name one by its route. The
+/// generated row that stands for that route documents the operation, although the row shortens the
+/// path's start and breaks the route across lines, and its specification link must match the scope's.
+pub(crate) fn a_generated_row_documents_a_route_in_the_name() {
+    const BASE: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Vault";
+    let check = |tree: &str, name: &str, link: &str| {
+        let mut scope = fixture("select-scope");
+        let operation = scope["operations"][2].as_object_mut().unwrap();
+        operation.remove("method");
+        operation.remove("path");
+        operation.insert("name".to_owned(), json!(name));
+        operation["source"]["location"] = json!(SPEC);
+        let tree = Tree::new(tree);
+        tree.install_engine();
+        pin_page_service(&tree, &PIN);
+        let mut docs = page_with(&tree, &[("select-scope", &scope)], &[]);
+        for command in docs["commands"].as_array_mut().unwrap() {
+            if command["operation"] == "ResourceGroups_List" {
+                command["operation"] = json!(name);
+            }
+        }
+        with_operations_table(&tree);
+        tree.edit(
+            DOC,
+            "<!-- operations:end -->",
+            &format!(
+                "### In a Resource Group\n\nIn these routes, `...` stands for:\n\n```text\n{BASE}\n```\n\n|  | Operation |\n|---|---|\n| ❌ | [Keys_List]({link})<br>`GET .../vaults/{{vaultName}}`<br>`/keys` |\n\n### Other Resource Manager Operations\n\n|  | Operation |\n|---|---|\n| ❌ | [Skus_List]({link})<br>`GET /providers/Contoso.Vault/skus` |\n<!-- operations:end -->"
+            ),
+        );
+        docs["links"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "target": link, "kind": "external" }));
+        tree.check_under(Some("14"), STEP, &docs, &[("select-scope", &scope)])
+    };
+    let route = format!("GET {BASE}/vaults/{{vaultName}}/keys");
+    check("docs-route", &route, SPEC).passes(STEP);
+    check("docs-route-full", "GET /providers/Contoso.Vault/skus", SPEC).passes(STEP);
+
+    let other = SPEC.replace("0123456789abcdef", "fedcba9876543210");
+    check("docs-route-commit", &route, &other).names(&format!(
+        "write-service-docs: operation-link-unaccepted: {route}"
+    ));
+    let shorter = format!("GET {BASE}/vaults/{{vaultName}}");
+    check("docs-route-shorter", &shorter, SPEC).names(&format!(
+        "write-service-docs: operation-undocumented: {shorter}"
+    ));
+}
+
 /// Only a service with a complete `spec` pin in the registry has a generated operations table. On
 /// the page of a service without one, a person wrote the rows between the comments, so a draft check
 /// still fails a specification link there that doesn't match the scope's, beside an accepted
