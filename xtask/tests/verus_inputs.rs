@@ -297,9 +297,10 @@ fn links_a_source_that_only_a_production_binary_compiles() {
     assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
 }
 
-#[test]
-fn a_binary_that_a_default_build_skips_is_not_production() {
-    let pair = Scratch::pair("binary-required-features");
+/// A pair whose listed source is a copy that only the binary `sample-tool` declares. The
+/// binary's required features are `required`, a TOML array.
+fn listing_a_tool_copy(name: &str, required: &str) -> Scratch {
+    let pair = Scratch::pair(name);
     pair.write("crates/proof-sample/src/copy.rs", &pair.read(SAMPLE));
     pair.write(
         "crates/proof-sample/src/main.rs",
@@ -318,22 +319,30 @@ fn a_binary_that_a_default_build_skips_is_not_production() {
             .read(SAMPLE_PROOF)
             .replace("../src/lib.rs", "../src/copy.rs"),
     );
-    // Cargo lists the binary, but a default build skips it: no default feature enables `tool`.
     let manifest = "crates/proof-sample/Cargo.toml";
-    let features = "[features]\ntool = []\n";
     pair.write(
         manifest,
         &format!(
-            "{}\n{features}\n[[bin]]\nname = \"sample-tool\"\npath = \"src/main.rs\"\nrequired-features = [\"tool\"]\n",
+            "{}\n[[bin]]\nname = \"sample-tool\"\npath = \"src/main.rs\"\nrequired-features = {required}\n",
             pair.read(manifest)
         ),
     );
+    pair
+}
+
+#[test]
+fn a_binary_that_a_default_build_skips_is_not_production() {
+    let pair = listing_a_tool_copy("binary-required-features", "[\"tool\"]");
+    // Cargo lists the binary, but a default build skips it: no default feature enables `tool`.
+    let manifest = "crates/proof-sample/Cargo.toml";
+    let features = "[features]\ntool = []\n";
+    pair.write(manifest, &format!("{}\n{features}", pair.read(manifest)));
     let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(
         stderr.contains(
-            "crates/proof-sample/src/copy.rs is a module of proof-sample only through binary sample-tool, whose required-features [\"tool\"] the default features don't name"
+            "crates/proof-sample/src/copy.rs is a module of proof-sample only through binary sample-tool, whose required-features [\"tool\"] a default build doesn't enable"
         ),
         "{stderr}"
     );
@@ -349,4 +358,94 @@ fn a_binary_that_a_default_build_skips_is_not_production() {
     let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
+}
+
+#[test]
+fn a_binary_requiring_what_a_default_dependency_entry_enables_is_production() {
+    let pair = listing_a_tool_copy("binary-dependency-features", "[\"support\"]");
+    pair.write(
+        "crates/proof-sample/support/Cargo.toml",
+        "[package]\nname = \"support\"\nversion = \"0.1.0\"\nedition.workspace = true\n\
+         license.workspace = true\npublish.workspace = true\n\n[features]\nextra = []\n",
+    );
+    pair.write("crates/proof-sample/support/src/lib.rs", "//! Support.\n");
+    pair.write(
+        "Cargo.lock",
+        &format!(
+            "{}\n[[package]]\nname = \"support\"\nversion = \"0.1.0\"\n",
+            pair.read("Cargo.lock").replace(
+                "name = \"proof-sample\"\nversion = \"0.1.0\"\n",
+                "name = \"proof-sample\"\nversion = \"0.1.0\"\ndependencies = [\n \"support\",\n]\n",
+            )
+        ),
+    );
+    let manifest = "crates/proof-sample/Cargo.toml";
+    let base = pair.read(manifest);
+    let dependency = "[dependencies]\nsupport = { path = \"support\", optional = true }\n\
+                      [features]\n";
+    let renamed = "[dependencies]\nalias = { package = \"support\", path = \"support\", optional = true }\n\
+                   [features]\n";
+    for (required, added) in [
+        (
+            "support",
+            format!("{dependency}default = [\"support/extra\"]\n"),
+        ),
+        (
+            "support/extra",
+            format!("{dependency}default = [\"support/extra\"]\n"),
+        ),
+        (
+            "alias/extra",
+            format!("{renamed}default = [\"alias/extra\"]\n"),
+        ),
+    ] {
+        pair.write(
+            manifest,
+            &format!(
+                "{}\n{added}",
+                base.replace("[\"support\"]", &format!("[\"{required}\"]"))
+            ),
+        );
+        let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("VERUS_Z3_PATH"), "{required}: {stderr}");
+    }
+    // A default build has the dependency without the feature that only its tests turn on.
+    pair.write(
+        manifest,
+        &format!(
+            "{}\n{dependency}default = [\"dep:support\"]\n\
+             [dev-dependencies]\nsupport = {{ path = \"support\", features = [\"extra\"] }}\n",
+            base.replace("[\"support\"]", "[\"support/extra\"]")
+        ),
+    );
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("whose required-features [\"support/extra\"]"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_skipped_binary_that_cannot_be_followed_does_not_count_as_reaching_the_source() {
+    let pair = listing_a_tool_copy("binary-lookup-error", "[\"tool\"]");
+    let manifest = "crates/proof-sample/Cargo.toml";
+    pair.write(
+        manifest,
+        &format!("{}\n[features]\ntool = []\n", pair.read(manifest)),
+    );
+    pair.write(
+        "crates/proof-sample/src/main.rs",
+        "//! Runs the sample.\n\n#[cfg(feature = \"tool\")]\nmod copy;\n\nfn main() {}\n",
+    );
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(!stderr.contains("only through binary"), "{stderr}");
+    assert!(
+        stderr.contains("couldn't follow binary sample-tool")
+            && stderr.contains("mod copy; is behind cfg(feature = \"tool\")"),
+        "{stderr}"
+    );
 }

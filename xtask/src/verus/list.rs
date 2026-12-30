@@ -207,7 +207,7 @@ pub(super) fn check(root: &Path, proof: &Proof) -> Result<(Vec<Target>, Inputs)>
         .into());
     }
     let production = package(root, "Cargo.toml", &proof.production)?;
-    let (built, skipped) = crates(&production, &proof.production)?;
+    let (built, skipped) = crates(root, &production, &proof.production)?;
     let mut prefixes = Vec::new();
     let mut links = Inputs::new();
     for (krate, from) in built {
@@ -222,19 +222,32 @@ pub(super) fn check(root: &Path, proof: &Proof) -> Result<(Vec<Target>, Inputs)>
         }
     }
     if prefixes.is_empty() {
-        if let Some((binary, required)) = skipped
-            .iter()
-            .find(|(_, from, _)| modules(root, from, &source).is_some())
-            .map(|(binary, _, required)| (binary, required))
-        {
-            return Err(format!(
-                "{} is a module of {} only through binary {binary}, whose required-features \
-                 {required:?} the default features don't name",
-                proof.source, proof.production
-            )
-            .into());
+        let mut unfollowed = None;
+        for (binary, from, required) in &skipped {
+            match modules(root, from, &source) {
+                Some(Ok(_)) => {
+                    return Err(format!(
+                        "{} is a module of {} only through binary {binary}, whose \
+                         required-features {required:?} a default build doesn't enable",
+                        proof.source, proof.production
+                    )
+                    .into());
+                }
+                Some(Err(error)) => {
+                    unfollowed.get_or_insert((binary, error));
+                }
+                None => {}
+            }
         }
-        return Err(format!("{} is not a module of {}", proof.source, proof.production).into());
+        let missing = format!("{} is not a module of {}", proof.source, proof.production);
+        return Err(match unfollowed {
+            Some((binary, error)) => format!(
+                "{missing} as far as the check can tell: it couldn't follow binary {binary}, \
+                 which a default build skips: {error}"
+            ),
+            None => missing,
+        }
+        .into());
     }
     let mut targets = Vec::new();
     for function in &proof.functions {
@@ -280,13 +293,13 @@ fn library(root: &Path, manifest: &str, name: &str) -> Result<(String, PathBuf, 
 type Crate = (String, PathBuf);
 
 /// A binary that doesn't count as production: its target name, canonical root source and the
-/// `required-features` that the default features don't all name.
+/// `required-features` that a default build doesn't all enable.
 type Skipped = (String, PathBuf, Vec<String>);
 
 /// The crates of a production package that a default build compiles, its library and the
-/// binaries whose required features the default features name, and the binaries left out.
-fn crates(package: &Value, name: &str) -> Result<(Vec<Crate>, Vec<Skipped>)> {
-    let enabled = default_features(package);
+/// binaries whose required features that build enables, and the binaries left out.
+fn crates(root: &Path, package: &Value, name: &str) -> Result<(Vec<Crate>, Vec<Skipped>)> {
+    let mut resolved = None;
     let mut built = Vec::new();
     let mut skipped = Vec::new();
     for target in package["targets"].as_array().into_iter().flatten() {
@@ -303,7 +316,16 @@ fn crates(package: &Value, name: &str) -> Result<(Vec<Crate>, Vec<Skipped>)> {
             .map(|feature| feature.as_str().map(str::to_owned))
             .collect::<Option<_>>()
             .ok_or("a required feature isn't a string")?;
-        if binary && !required.iter().all(|feature| enabled.contains(feature)) {
+        let mut skip = false;
+        if binary && !required.is_empty() {
+            if resolved.is_none() {
+                resolved = Some(DefaultBuild::resolve(root, name)?);
+            }
+            skip = !resolved
+                .as_ref()
+                .is_some_and(|build| required.iter().all(|f| build.enables(package, f)));
+        }
+        if skip {
             skipped.push((krate.to_owned(), source, required));
         } else {
             built.push((krate.replace('-', "_"), source));
@@ -312,28 +334,79 @@ fn crates(package: &Value, name: &str) -> Result<(Vec<Crate>, Vec<Skipped>)> {
     Ok((built, skipped))
 }
 
-/// The features that `default` names, directly or through the features it names in turn. The
-/// walk follows feature names only and skips dependency entries (`dep:name`, `name/feature` and
-/// `name?/feature`), so a feature that only such an entry turns on doesn't count.
-fn default_features(package: &Value) -> BTreeSet<String> {
-    let features = &package["features"];
-    let mut enabled = BTreeSet::new();
-    let mut pending = vec!["default".to_owned()];
-    while let Some(feature) = pending.pop() {
-        let Some(implied) = features[feature.as_str()].as_array() else {
-            continue;
+/// The features that Cargo resolves for a default build of a package, without dev-dependencies.
+struct DefaultBuild {
+    features: BTreeSet<String>,
+    /// Each direct dependency's package name and features.
+    dependencies: Vec<(String, BTreeSet<String>)>,
+}
+
+impl DefaultBuild {
+    /// Reads `cargo tree`, because the resolve data of `cargo metadata` also turns on the
+    /// features that dev-dependencies and other workspace members ask for.
+    fn resolve(root: &Path, name: &str) -> Result<Self> {
+        let tree = output(Command::new(cargo()).current_dir(root).args([
+            "tree",
+            "--locked",
+            "--offline",
+            "--manifest-path",
+            "Cargo.toml",
+            "--package",
+            name,
+            "--edges=normal,build",
+            "--depth=1",
+            "--prefix=depth",
+            "--format=|{p}|{f}",
+        ]))?;
+        let mut build = Self {
+            features: BTreeSet::new(),
+            dependencies: Vec::new(),
         };
-        if enabled.insert(feature) {
-            pending.extend(
-                implied
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .filter(|next| !next.contains(':') && !next.contains('/'))
-                    .map(str::to_owned),
-            );
+        for line in tree.lines() {
+            let Some((depth, (package, features))) = line
+                .split_once('|')
+                .and_then(|(depth, rest)| Some((depth, rest.rsplit_once('|')?)))
+            else {
+                continue;
+            };
+            // Cargo marks a repeated package with ` (*)`.
+            let features = features
+                .trim_end_matches(" (*)")
+                .split(',')
+                .map(str::to_owned)
+                .collect();
+            if depth == "0" {
+                build.features = features;
+            } else {
+                let package = package.split(' ').next().unwrap_or(package);
+                build.dependencies.push((package.to_owned(), features));
+            }
         }
+        Ok(build)
     }
-    enabled
+
+    /// Whether the build enables an entry of `required-features`: a feature of `package`, or
+    /// `dependency/feature`.
+    fn enables(&self, package: &Value, required: &str) -> bool {
+        let Some((dependency, feature)) = required.split_once('/') else {
+            return self.features.contains(required);
+        };
+        package["dependencies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry["kind"] != "dev")
+            .filter(|entry| entry["rename"].as_str().or(entry["name"].as_str()) == Some(dependency))
+            .any(|entry| {
+                let mut found = self
+                    .dependencies
+                    .iter()
+                    .filter(|(name, _)| entry["name"] == name.as_str())
+                    .peekable();
+                // Two versions of one package can't be told apart here, so both must have it.
+                found.peek().is_some() && found.all(|(_, features)| features.contains(feature))
+            })
+    }
 }
 
 /// The canonical root source file of a Cargo target.
