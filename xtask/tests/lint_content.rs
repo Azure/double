@@ -318,6 +318,35 @@ fn the_full_check_reports_a_committed_file_that_the_staged_check_skips() {
 }
 
 #[test]
+fn a_page_that_links_to_a_pull_request_fails_and_a_changelog_with_the_same_link_passes() {
+    let scratch = Scratch::new("pull-links");
+    scratch.with_page_sources();
+    let link = "Fixed in [#12](https://github.com/Azure/double/pull/12).\n";
+    scratch.stage("docs/CHANGELOG.md", &format!("# Changelog\n\n{link}"));
+    scratch.stage(
+        "docs/release-notes.md",
+        &format!("# Release notes\n\n{link}"),
+    );
+
+    let clean = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(clean.status.code(), Some(0), "{}", text(&clean));
+
+    scratch.stage("docs/guide.md", &format!("# Guide\n\n{link}"));
+
+    let found = scratch.xtask(&["lint-content"]);
+
+    let output = text(&found);
+    assert_eq!(found.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("docs/guide.md:3: This line links to a pull request."),
+        "{output}"
+    );
+    assert!(!output.contains("CHANGELOG"), "{output}");
+    assert!(!output.contains("release-notes"), "{output}");
+}
+
+#[test]
 fn without_an_editorconfig_no_final_newline_is_required() {
     let scratch = Scratch::new("no-editorconfig");
     scratch.stage("notes.md", "no newline");
