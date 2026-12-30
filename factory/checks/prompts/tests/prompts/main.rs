@@ -13,6 +13,7 @@
               tests and stand-in fail by panicking, as libtest tests do."
 )]
 mod adapter;
+mod branch;
 mod contract;
 mod coverage;
 #[path = "../../../../runner/src/run/digest.rs"]
@@ -58,6 +59,58 @@ use std::{env, process::ExitCode};
 
 /// Each test, by name.
 const TESTS: &[harness::Test] = &[
+    (
+        "a_later_change_outside_the_service_fails_the_branch",
+        branch::a_later_change_outside_the_service_fails_the_branch,
+    ),
+    (
+        "a_large_shared_branch_change_is_a_warning",
+        branch::a_large_shared_branch_change_is_a_warning,
+    ),
+    (
+        "a_dirty_branch_is_refused",
+        branch::a_dirty_branch_is_refused,
+    ),
+    (
+        "the_branch_holds_docs_to_their_row_and_guide_lines",
+        branch::the_branch_holds_docs_to_their_row_and_guide_lines,
+    ),
+    (
+        "a_new_services_registration_passes_the_branch",
+        branch::a_new_services_registration_passes_the_branch,
+    ),
+    (
+        "a_new_services_crate_row_passes_the_branch",
+        branch::a_new_services_crate_row_passes_the_branch,
+    ),
+    (
+        "a_new_protocol_crates_row_passes_the_branch",
+        branch::a_new_protocol_crates_row_passes_the_branch,
+    ),
+    (
+        "a_both_branch_is_compared_from_the_integration",
+        branch::a_both_branch_is_compared_from_the_integration,
+    ),
+    (
+        "the_branch_check_holds_the_output_to_the_branch",
+        branch::the_branch_check_holds_the_output_to_the_branch,
+    ),
+    (
+        "the_branch_check_needs_its_inputs_and_service",
+        branch::the_branch_check_needs_its_inputs_and_service,
+    ),
+    (
+        "the_branch_holds_registration_manifest_and_pins",
+        branch::the_branch_holds_registration_manifest_and_pins,
+    ),
+    (
+        "a_rebuild_after_a_failed_branch_check_passes",
+        owned::a_rebuild_after_a_failed_branch_check_passes,
+    ),
+    (
+        "integration_files_pass_the_branch_until_changed_again",
+        branch::integration_files_pass_the_branch_until_changed_again,
+    ),
     (
         "build_the_fake_runs_coverage_in_the_build_image",
         image::build_the_fake_runs_coverage_in_the_build_image,
