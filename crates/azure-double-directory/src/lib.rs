@@ -228,7 +228,8 @@ pub struct Problem {
     /// password or a client secret.
     pub message: String,
     /// The page that describes the field: the Microsoft Graph v1.0 reference for its property or
-    /// its resource type, or [`DOCUMENT_REFERENCE`] for the document's own keys.
+    /// its resource type, Azure's Subscription specification for a subscription, or
+    /// [`DOCUMENT_REFERENCE`] for the document's own keys.
     pub reference: &'static str,
 }
 
