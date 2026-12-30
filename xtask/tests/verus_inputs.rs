@@ -427,6 +427,88 @@ fn a_binary_requiring_what_a_default_dependency_entry_enables_is_production() {
     );
 }
 
+/// A pair whose sample depends on two versions of the package `support`, each with the feature
+/// `extra`, and whose binary `sample-tool` requires `required`. `dependencies` is the rest of the
+/// sample's manifest.
+fn aliasing_two_supports(name: &str, required: &str, dependencies: &str) -> Scratch {
+    let pair = listing_a_tool_copy(name, &format!("[\"{required}\"]"));
+    for (folder, version) in [("support", "0.1.0"), ("support-next", "0.2.0")] {
+        pair.write(
+            &format!("crates/proof-sample/{folder}/Cargo.toml"),
+            &format!(
+                "[package]\nname = \"support\"\nversion = \"{version}\"\nedition = \"2024\"\n\
+                 license = \"MIT\"\npublish = false\n\n[features]\nextra = []\n"
+            ),
+        );
+        pair.write(
+            &format!("crates/proof-sample/{folder}/src/lib.rs"),
+            "//! Support.\n",
+        );
+    }
+    // Cargo takes a path dependency inside the workspace as a member, and two members can't
+    // share a name.
+    pair.write(
+        "Cargo.toml",
+        &pair.read("Cargo.toml").replacen(
+            "exclude = [",
+            "exclude = [\"crates/proof-sample/support-next\", ",
+            1,
+        ),
+    );
+    pair.write(
+        "Cargo.lock",
+        &format!(
+            "{}\n[[package]]\nname = \"support\"\nversion = \"0.1.0\"\n\n\
+             [[package]]\nname = \"support\"\nversion = \"0.2.0\"\n",
+            pair.read("Cargo.lock").replace(
+                "name = \"proof-sample\"\nversion = \"0.1.0\"\n",
+                "name = \"proof-sample\"\nversion = \"0.1.0\"\n\
+                 dependencies = [\n \"support 0.1.0\",\n \"support 0.2.0\",\n]\n",
+            )
+        ),
+    );
+    let manifest = "crates/proof-sample/Cargo.toml";
+    pair.write(
+        manifest,
+        &format!("{}\n{dependencies}", pair.read(manifest)),
+    );
+    pair
+}
+
+#[test]
+fn a_required_dependency_feature_is_read_from_the_version_its_alias_names() {
+    let pair = aliasing_two_supports(
+        "binary-two-versions",
+        "primary-support/extra",
+        "[dependencies]\n\
+         primary-support = { package = \"support\", path = \"support\" }\n\
+         secondary = { package = \"support\", path = \"support-next\" }\n\
+         [features]\ndefault = [\"primary-support/extra\"]\n",
+    );
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
+}
+
+#[test]
+fn an_inactive_alias_does_not_borrow_another_versions_features() {
+    let pair = aliasing_two_supports(
+        "binary-inactive-alias",
+        "secondary/extra",
+        "[dependencies]\n\
+         primary = { package = \"support\", path = \"support\" }\n\
+         secondary = { package = \"support\", path = \"support-next\", optional = true }\n\
+         [features]\ndefault = [\"primary/extra\"]\n",
+    );
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("whose required-features [\"secondary/extra\"] a default build"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn a_skipped_binary_that_cannot_be_followed_does_not_count_as_reaching_the_source() {
     let pair = listing_a_tool_copy("binary-lookup-error", "[\"tool\"]");
