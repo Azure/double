@@ -129,6 +129,44 @@ fn every_job_uses_the_selected_commit_and_version() {
     assert_eq!(jobs["release"]["with"]["version"].as_str(), version);
 }
 
+/// Evaluates a condition for a run. It panics on a term it doesn't know, so a changed condition
+/// fails the test.
+fn holds(condition: &str, event: &str, dry_run: bool) -> bool {
+    condition.split(" && ").all(|term| match term {
+        "github.event_name == 'workflow_dispatch'" => event == "workflow_dispatch",
+        "!inputs.dry-run" => !dry_run,
+        _ => panic!("the test can't evaluate {term}"),
+    })
+}
+
+#[test]
+fn only_a_versioned_release_uses_the_environment_that_requires_approval() {
+    let jobs = jobs();
+    let (condition, versioned, other) = jobs["release"]["with"]["environment"]
+        .as_str()
+        .and_then(|expression| expression.strip_prefix("${{ "))
+        .and_then(|rest| rest.strip_suffix("' }}"))
+        .and_then(|rest| rest.split_once("' || '"))
+        .and_then(|(rest, other)| {
+            let (condition, versioned) = rest.rsplit_once(" && '")?;
+            Some((condition, versioned, other))
+        })
+        .expect("the environment depends on the run");
+    // A run from workflow_run has no dry-run input, and GitHub reads a missing input as false.
+    for (event, dry_run, expected) in [
+        ("workflow_dispatch", false, "versioned-release"),
+        ("workflow_dispatch", true, "release"),
+        ("workflow_run", false, "release"),
+    ] {
+        let environment = if holds(condition, event, dry_run) {
+            versioned
+        } else {
+            other
+        };
+        assert_eq!(environment, expected, "{event}, dry run: {dry_run}");
+    }
+}
+
 #[test]
 fn the_package_command_stops_unless_head_is_the_commit_of_the_files() {
     let config: toml::Table = source("rcr.toml").parse().expect("rcr.toml is TOML");

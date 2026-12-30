@@ -39,7 +39,7 @@ jobs:
       # The dispatched commit, or the commit that the CI run tested, which can be behind main.
       TESTED: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
       # The rust-crate-release revision that the release job's uses line and tool-ref pin.
-      RCR_REF: 79bece372e7c300fda4e6504ef87f68599c96d4a # v0.9.1
+      RCR_REF: db7c95c01b81001775ba77e587524f5b77e08519 # master after v0.9.1
     steps:
       - name: Check out the tested commit
         if: github.event_name == 'workflow_run'
@@ -349,9 +349,12 @@ jobs:
       # The release tool signs the attestations, before it publishes anything.
       attestations: write
       id-token: write
-    uses: dblock/rust-crate-release/.github/workflows/release.yml@79bece372e7c300fda4e6504ef87f68599c96d4a # v0.9.1
+    uses: dblock/rust-crate-release/.github/workflows/release.yml@db7c95c01b81001775ba77e587524f5b77e08519 # master after v0.9.1
     with:
-      tool-ref: 79bece372e7c300fda4e6504ef87f68599c96d4a # v0.9.1
+      tool-ref: db7c95c01b81001775ba77e587524f5b77e08519 # master after v0.9.1
+      # A versioned release waits here for the approval that the versioned-release environment
+      # requires. A dry run and a next pre-release use the other environment, so they don't wait.
+      environment: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry-run && 'versioned-release' || 'release' }}
       # The channel in rust-toolchain.toml, and the CI job's runner and image, the one in
       # xtask/ci/azure-linux-image. The release-files job reads both files.
       toolchain: ${{ needs.release-files.outputs.toolchain }}
