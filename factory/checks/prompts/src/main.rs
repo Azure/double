@@ -11,8 +11,9 @@
 //!   `ID: CODE: DETAIL` line per defect on standard error. Exit status 3 prints the same lines
 //!   when a build's only defects come from an empty scenario list for committed work, as
 //!   described under contract 10. Exit status 4 prints the same lines when, from contract 48, every
-//!   defect of a check-and-repair output is about the evaluation's own output: `schema-invalid`,
-//!   `generated-value-seen`, `evaluation-file-missing`, or `package-record-missing`. Exit status 2 is a usage or file error.
+//!   defect of a check-and-repair output is about the evaluation's own output: `output-not-json`,
+//!   `evidence-missing`, `schema-invalid`, `generated-value-seen`, `evaluation-file-missing`, or
+//!   `package-record-missing`. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
 //!   The service-build workflow passes `--contract 48` to every step, and the version-update and
@@ -429,11 +430,15 @@ const OWN_OUTPUT_FROM: u8 = 48;
 const OWN_OUTPUT: u8 = 4;
 
 /// The findings of a check-and-repair output that are about the evaluation's own output: the
-/// output doesn't match its schema, reuses a value the scenarios hold, or cites a file the
-/// attempt didn't write or names no package record. Every other finding, such as a failed
-/// scenario or package, a scenario the evaluation left out, or one the scenarios don't hold, may
-/// name a defect in the build, so it sends the build back.
-const OWN_OUTPUT_CODES: [&str; 4] = [
+/// output isn't JSON, doesn't match its schema or lacks a required property, reuses a value the
+/// scenarios hold, or cites a file the attempt didn't write or names no package record. Every
+/// other finding keeps the existing route to the build. `scenario-failed` and `package-failed`
+/// name defects in the build; the rest, such as a scenario the evaluation left out and a file
+/// from an earlier attempt, are outside the codes issue 1042 names and stay on that route until
+/// a run shows they need a retry.
+const OWN_OUTPUT_CODES: [&str; 6] = [
+    "output-not-json",
+    "evidence-missing",
     "schema-invalid",
     "generated-value-seen",
     "evaluation-file-missing",

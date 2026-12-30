@@ -33,13 +33,18 @@ impl Run {
     }
 
     /// Whether the failed attempt that `repair` records went on to step `id`: a step whose
-    /// failure transitions lead to different steps sends each failure to one of them.
+    /// failure transitions lead to different steps sends each failure to one of them. Attempts
+    /// count again from one when the inputs change, so the result is the one that read the
+    /// repair's inputs.
     fn sent_here(&self, repair: &Repair, id: &str) -> bool {
         self.record
             .results
             .iter()
             .find(|result| {
-                !result.passed && result.step == repair.step && result.attempt == repair.attempt
+                !result.passed
+                    && result.step == repair.step
+                    && result.attempt == repair.attempt
+                    && result.inputs == repair.inputs
             })
             .is_none_or(|result| result.next == id)
     }
