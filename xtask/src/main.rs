@@ -38,6 +38,7 @@ mod package;
 mod pages;
 mod portal_assets;
 mod release;
+mod release_notes;
 mod run;
 mod rust_files;
 mod rust_modules;
@@ -142,7 +143,7 @@ Tasks:
   lint [--staged]
                  Run the lint steps of ci, which build no executable and run
                  no test: fmt, clippy, doc, lint-fixtures, lint-map, content,
-                 coverage, and deny. --staged runs only the content rules,
+                 release-notes, coverage, and deny. --staged runs only the content rules,
                  on the files staged for the next commit
   lint-content [--staged]
                  Check that text files end with a newline, the wording of the
@@ -173,6 +174,12 @@ Tasks:
                  and each table that a service page takes from the YAML file
                  beside it. --check, and lint-content, fail on a page that
                  differs from what its sources give
+  release-notes check [<root>] | label --since <revision> [--until <revision>]
+                 [--repository <owner/name>] [--dry-run]
+                 check fails when .github/release.yml lacks a category for a
+                 registered service or area. label adds area labels to the
+                 pull requests merged after <revision>, with GitHub CLI, or
+                 with --dry-run only shows them
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way. It also
@@ -244,6 +251,7 @@ fn main() -> ExitCode {
         Some("notices") => notices::run(args),
         Some("package") => package::run(args),
         Some("pages") => pages::run(args),
+        Some("release-notes") => release_notes::run(args),
         Some("portal-assets") => match args.next().as_deref().and_then(|arg| arg.to_str()) {
             None => portal_assets::run(),
             Some("--check") => portal_assets::check(),

@@ -6,6 +6,40 @@ This is a **GitHub-only release**. It does not publish to crates.io, and the wor
 
 The [Next pre-release workflow](../.github/workflows/next-pre-release.yml) calls the same workflow to publish [next pre-releases](#next-pre-releases) of pushes to `main` that pass CI, with the same files and checks.
 
+## Release note headings
+
+GitHub groups the generated notes of releases and [next pre-releases](#next-pre-releases) by pull request labels, as [.github/release.yml](../.github/release.yml) says. A pull request appears once, under the first heading in this table that has one of its labels:
+
+| Heading | Label | Files |
+| --- | --- | --- |
+| Portal | `area: portal` | The [portal](portal.md), its command, and its extension host |
+| Azure platform | `area: azure-platform` | [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview), [Azure role-based access control](https://learn.microsoft.com/en-us/azure/role-based-access-control/overview), and [Azure Monitor](https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/overview) |
+| One heading for each service, such as Services: Key Vault | `service: <short>` | The service's `paths` and provider crate in the [service registry](services/services.yaml) |
+| Factory | `area: factory` | The [factory](factory/README.md) and its pages |
+| Housekeeping | Any other, or none | Everything else |
+
+The Label pull requests workflow adds the labels after a pull request merges, so no author or reviewer adds them. Each push to `main` starts it, and it runs [cargo xtask release-notes](xtask.md#cargo-xtask-release-notes) from `main`. A pull request gets the label of each area whose files it changes. A file in a service's registry entry counts only for that service, even when it is part of the portal, and the Resource Manager entry, `arm`, counts for the Azure platform. The portal's generated service catalog and notices don't count for the portal, because service and dependency changes rewrite them. The task creates a missing label, sets the color and description of one that exists, and removes no label from a pull request. A label that a person adds stays and counts.
+
+Labeling is best effort: no release waits for it. A next pre-release generates its notes after the push passes CI and its build jobs finish, while the labeling run can still be queued or can fail. A pull request that has no label when the notes are generated appears under Housekeeping. Before you dispatch a stable release, check that the latest runs of the labeling workflow passed, and run it for the previous release's tag when one didn't.
+
+To label pull requests that merged earlier, or that a failed run missed, give the tag or commit that they merged after. Run it from the workflow:
+
+```shell
+gh workflow run label-pull-requests.yml --repo Azure/double --ref main -f since=v0.2.0
+```
+
+Or run the task in a checkout of `main` with full history and a signed-in [GitHub CLI](https://cli.github.com/). `--dry-run` prints the labels and changes nothing:
+
+```shell
+git pull --tags
+cargo xtask release-notes label --since v0.2.0 --dry-run
+cargo xtask release-notes label --since v0.2.0
+```
+
+Running either again changes no pull request's labels. A release that already exists keeps its notes.
+
+A newly registered service needs a category in `.github/release.yml`. [cargo xtask release-notes check](xtask.md#cargo-xtask-release-notes), a step of [cargo xtask lint](xtask.md#cargo-xtask-lint) that CI runs, fails until it has one.
+
 ## Set up release access
 
 Start a stable release by dispatching the workflow from the repository's default branch. A [next pre-release](#next-pre-releases) starts after CI passes and pushes only a tag. Only `Azure/double` can publish a release. A fork can run a dry run on its own default branch, to rehearse a change to the workflow before it merges. A fork starts no next pre-release. Anyone with write access to the repository can dispatch the workflow. Merge the release workflow and configuration onto that branch before using the Actions page or `gh workflow run`. Neither a pull request nor a tag push starts a release.

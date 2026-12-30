@@ -74,7 +74,7 @@ struct Step {
 /// The packages that the `factory-test` step tests and the `test` step leaves out.
 const FACTORY: &str = "factory-*";
 
-const STEPS: [Step; 13] = [
+const STEPS: [Step; 14] = [
     Step {
         name: "fmt",
         args: &["fmt", "--all", "--", "--check"],
@@ -127,6 +127,11 @@ const STEPS: [Step; 13] = [
     Step {
         name: "content",
         args: &["xtask", "lint-content"],
+        group: Group::Lint,
+    },
+    Step {
+        name: "release-notes",
+        args: &["xtask", "release-notes", "check"],
         group: Group::Lint,
     },
     Step {
@@ -445,7 +450,7 @@ mod tests {
             assert_eq!(
                 error,
                 format!(
-                    "DOUBLE_TEST_CI_STEPS takes step names separated by commas, from fmt, build, test, factory-test, clippy, doc, lint-fixtures, lint-map, content, coverage, deny, portal-assets, notices; not '{unknown}'"
+                    "DOUBLE_TEST_CI_STEPS takes step names separated by commas, from fmt, build, test, factory-test, clippy, doc, lint-fixtures, lint-map, content, release-notes, coverage, deny, portal-assets, notices; not '{unknown}'"
                 )
             );
         }

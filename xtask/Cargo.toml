@@ -20,6 +20,11 @@ name = "hermetic_engine"
 path = "tests/hermetic_engine.rs"
 required-features = ["engine"]
 
+# A plain harness, so that the test binary can also play GitHub CLI.
+[[test]]
+name = "release_notes"
+harness = false
+
 [[test]]
 name = "bench"
 required-features = ["bench"]
