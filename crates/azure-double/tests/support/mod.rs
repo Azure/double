@@ -10,6 +10,7 @@ pub mod markdown_tables;
 #[cfg(unix)]
 #[path = "../../../../xtask/tests/support/pipe.rs"]
 pub mod pipe;
+pub mod ports;
 #[cfg(target_os = "linux")]
 pub mod root_certificate;
 pub mod shell;

@@ -334,18 +334,17 @@ fn refuses_an_unusable_root_certificate_before_creating_a_profile() {
 
 #[cfg(feature = "engine")]
 mod engine {
-    use std::net::TcpListener;
-
     use tokio_rustls::rustls::pki_types::CertificateDer;
     use tokio_rustls::rustls::pki_types::pem::PemObject as _;
 
     use super::*;
+    use crate::support::ports::free_port_outside_the_ephemeral_range;
 
-    fn origin() -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("a free loopback port");
+    /// Lanes 0 and 1 belong to the seed tests, so each origin here takes its own lane after them.
+    fn origin(lane: u16) -> String {
         format!(
             "https://localhost:{}",
-            listener.local_addr().expect("the bound address").port()
+            free_port_outside_the_ephemeral_range(lane)
         )
     }
 
@@ -406,7 +405,7 @@ mod engine {
         )
         .unwrap();
         let state = scenario.0.join("state");
-        let origins = [origin(), origin(), origin()];
+        let origins = [2, 3, 4].map(origin);
         let instance = start(&scenario, &state, &origins);
         accounts(&scenario, &instance, &state, &[]);
         accounts(&scenario, &instance, &state, &[]);
@@ -480,7 +479,7 @@ mod engine {
     #[test]
     fn released_client_lists_the_seeds_directory_and_checks_its_group() {
         let scenario = Scenario::new("directory");
-        let origins = [origin(), origin(), origin()];
+        let origins = [5, 6, 7].map(origin);
         let path = scenario.0.join("tenant.json");
         let seed = fs::read_to_string(&path).unwrap();
         assert_eq!(seed.matches("https://localhost:7403").count(), 2, "{seed}");
@@ -517,7 +516,7 @@ mod engine {
         )
         .unwrap();
         let state = scenario.0.join("state");
-        let origins = [origin(), origin(), origin()];
+        let origins = [8, 9, 10].map(origin);
         let instance = start(&scenario, &state, &origins);
         accounts(&scenario, &instance, &state, &[]);
         let empty = scenario.0.join("empty-path");
