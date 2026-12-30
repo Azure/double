@@ -53,15 +53,22 @@ impl Protocol {
         let Self::Stream { scheme } = self else {
             return None;
         };
-        let valid = scheme
+        (!Self::is_stream_scheme(scheme)).then_some(scheme)
+    }
+
+    /// Whether `scheme` follows the rule that [`Protocol::Stream`] states for a scheme: a
+    /// lowercase ASCII letter, then lowercase ASCII letters and digits, and neither `http` nor
+    /// `https`.
+    #[must_use]
+    pub fn is_stream_scheme(scheme: &str) -> bool {
+        scheme
             .as_bytes()
             .first()
             .is_some_and(u8::is_ascii_lowercase)
             && scheme
                 .bytes()
                 .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-            && !matches!(scheme, "http" | "https");
-        (!valid).then_some(scheme)
+            && !matches!(scheme, "http" | "https")
     }
 }
 
