@@ -6,6 +6,7 @@
 //! `<this binary> judge <expected> <actual>` is a check program that a test can replace.
 //! `<this binary> listed <expected> <actual>` is a check program that exits 3 for an empty list.
 //! `<this binary> noisy <expected> <actual>` is a check program that prints a long log on failure.
+//! `<this binary> needs <expected> <actual>` is a check program that exits 5 naming a run input.
 //! A plain test harness lets one binary play both parts.
 #![expect(
     clippy::unwrap_used,
@@ -20,6 +21,7 @@ mod executable;
 #[path = "../../../../xtask/tests/support/executable_copy.rs"]
 mod executable_copy;
 mod folder;
+mod halt;
 #[path = "../shared/harness.rs"]
 mod harness;
 mod harness_options;
@@ -500,6 +502,26 @@ const TESTS: &[harness::Test] = &[
         pins::check_found_after_start_is_pinned_when_needed,
     ),
     (
+        "input_only_finding_blocks_on_the_input",
+        halt::input_only_finding_blocks_on_the_input,
+    ),
+    (
+        "repeated_output_and_findings_stop_retrying",
+        halt::repeated_output_and_findings_stop_retrying,
+    ),
+    (
+        "repeated_own_output_failure_stops_retrying",
+        halt::repeated_own_output_failure_stops_retrying,
+    ),
+    (
+        "fixable_finding_still_retries",
+        halt::fixable_finding_still_retries,
+    ),
+    (
+        "blocked_reply_naming_an_input_blocks_on_it",
+        halt::blocked_reply_naming_an_input_blocks_on_it,
+    ),
+    (
         "worker_count_forms_select_the_same_tests",
         harness_options::worker_count_forms_select_the_same_tests,
     ),
@@ -555,6 +577,11 @@ fn main() -> ExitCode {
         && mode == "noisy"
     {
         return stand_in::noisy(expected, actual);
+    }
+    if let [mode, expected, actual] = args.as_slice()
+        && mode == "needs"
+    {
+        return stand_in::needs(expected, actual);
     }
     if let [mode, file] = args.as_slice()
         && mode == "heartbeat"

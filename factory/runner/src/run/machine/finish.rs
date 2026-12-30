@@ -16,11 +16,12 @@ use std::{
 
 impl Run {
     /// Settles spending, runs the validation command on the retained output, and takes the
-    /// success or failure transition. A failure also records a repair task. `failure` names the
-    /// step's own command and what went wrong when that command failed. When the check program
-    /// is no longer the pinned file, the result is kept unchecked with the reservation still
-    /// held, and the run blocks until `runner pin`. Otherwise the check starts from the pinned
-    /// program's file as it was read to compare it with the pin.
+    /// success or failure transition. A failure also records a repair task, and a failure that
+    /// another attempt can't fix stops the step instead of taking the transition. `failure`
+    /// names the step's own command and what went wrong when that command failed. When the
+    /// check program is no longer the pinned file, the result is kept unchecked with the
+    /// reservation still held, and the run blocks until `runner pin`. Otherwise the check starts
+    /// from the pinned program's file as it was read to compare it with the pin.
     pub(super) fn finish(
         &mut self,
         pending: &Pending,
@@ -59,22 +60,25 @@ impl Run {
             None => Vec::new(),
         };
         // When the step's own command failed, its validation doesn't run.
-        let (failure, status) = match (failure, &output) {
-            (Some(failure), _) => (Some(failure), None),
-            (None, None) => (
-                Some((validation.clone(), "no output was retained".to_owned())),
-                None,
-            ),
-            (None, Some(_)) => self.validate(step, &validation, &bytes, held)?,
-        };
+        let retained = output.is_some().then_some(bytes.as_slice());
+        let (failure, status, named) = self.outcome(step, &validation, retained, held, failure)?;
         let unlisted = status == Some(UNLISTED);
         let own_output = status == Some(OWN_OUTPUT);
         let asked = failure
             .as_ref()
             .and_then(|_| self.ask_again(pending, unlisted));
-        let (next, exhausted, route, holds) = match &asked {
-            Some(_) => (pending.step.clone(), None, None, None),
-            None => self.settled_move(step, &pending.step, failure.is_some(), own_output, &bytes),
+        let halt = match (&failure, &asked) {
+            (Some((_, detail)), None) => {
+                self.halt(step, pending, output.as_deref(), (status, detail), &named)
+            }
+            _ => None,
+        };
+        let (next, exhausted, route, holds) = match (&asked, &halt) {
+            (Some(_), _) => (pending.step.clone(), None, None, None),
+            (None, Some(_)) => (BLOCKED.to_owned(), None, None, None),
+            (None, None) => {
+                self.settled_move(step, &pending.step, failure.is_some(), own_output, &bytes)
+            }
         };
         if let Some((program, actual)) = &failure {
             let role = self.role(step, &next);
@@ -112,6 +116,9 @@ impl Run {
         if passed {
             let at = self.record.results.len() - 1;
             self.record.walked.insert(pending.step.clone(), at);
+        }
+        if let Some(halt) = halt {
+            return self.halted(&pending.step, halt);
         }
         if let Some(when) = exhausted {
             return self.limited(&pending.step, passed, false, when);

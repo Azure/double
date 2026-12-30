@@ -8,12 +8,14 @@
 //! output file, keeps the whole reply in `reply.md` beside the order, and reports on standard
 //! output, which carries nothing else: `{"started": true}` once the agent program is running,
 //! before it can spend, then `{"spending": UNITS}` each time the agent program shows more spent
-//! while it works, and then what the call cost as the step's spending. A run is unattended, so
-//! no one answers a reply that ends with a question, with or without a result before it. When
-//! the order lists route backs in `route_back`, the question routes back: the output is a
-//! question result that asks the step owning the answer, and the step runs again once that step
-//! answers. Otherwise the reply gives no output, and the call fails as `reply-asks-question`
-//! with the question. When the prompt went to a file, the report names the file as `prompt`.
+//! while it works, then `{"blocked": REASON}` when a line of the reply starts with `Blocked:`,
+//! with the rest of that line, and then what the call cost as the step's spending. A run is
+//! unattended, so no one answers a reply that ends with a question, with or without a result
+//! before it. When the order lists route backs in `route_back`, the question routes back: the
+//! output is a question result that asks the step owning the answer, and the step runs again
+//! once that step answers. Otherwise the reply gives no output, and the call fails as
+//! `reply-asks-question` with the question. When the prompt went to a file, the report names
+//! the file as `prompt`.
 //! An order it refuses before the agent program starts reports
 //! `{"started": false, "reason": ...}` instead, so the runner counts no attempt. Every option
 //! it doesn't know goes to the agent program unchanged. `--model-for <agent>=<model>` gives one
@@ -39,7 +41,7 @@ mod model;
 mod reply;
 
 use model::{model, without_model};
-use reply::{RouteBack, from_file, keep};
+use reply::{RouteBack, blocked, from_file, keep};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -322,6 +324,9 @@ fn main() -> ExitCode {
     if status.success() && failure.is_none() {
         failure = keep(&reply, written.as_deref(), &call.output, &call.routes).err();
     }
+    if status.success() {
+        report_blocked(&reply);
+    }
     let spent = if !status.success()
         && backend.spent().is_err()
         && backend.unstarted(options.program_given)
@@ -349,6 +354,13 @@ fn main() -> ExitCode {
         .code()
         .and_then(|code| u8::try_from(code).ok())
         .map_or(ExitCode::FAILURE, ExitCode::from)
+}
+
+/// Passes on why the reply says the agent is blocked, when it does.
+fn report_blocked(reply: &str) {
+    if let Some(reason) = blocked(reply) {
+        report(&json!({ "blocked": reason }));
+    }
 }
 
 /// What the call is charged, in the runner's units: what the backend says it spent, or the

@@ -69,6 +69,8 @@ Once the agent program is running, before it can spend, `agent-dispatch` prints 
 
 Nothing the agent writes reaches standard output, so an agent's reply can't change what the step spent or whether it started. Each message `agent-dispatch` writes to standard error starts with `agent-dispatch:`.
 
+When the reply says the agent is blocked, in a paragraph that starts with `Blocked:`, and the agent program succeeds, `agent-dispatch` prints `{"blocked": REASON}` before `spent` and keeps the result for the runner to check. The reason is the only part of the reply it passes on, and the runner blocks the run when the check fails and the reason names [a run input the step reads](../../factory/runner/README.md#run-a-workflow).
+
 `agent-dispatch` exits with 1 and writes `output-file-not-json` to standard error when the agent program succeeds and `result/result.json` exists but doesn't hold one JSON object. The message names the file and gives the parse error with its line, column, and byte offset in the file, and the reply is not used in its place. The step then fails at once, with the reason in its `stderr.log`.
 
 When the agent writes no file, `agent-dispatch` exits with 1 and writes `reply-not-json` to standard error when the agent program succeeds but the reply has no JSON object, or the JSON that ends the reply doesn't parse. The message gives the parse error, its line and column in `reply.md`, and the start of that line. The step then fails at once, with the reason in its `stderr.log`.
