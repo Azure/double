@@ -15,6 +15,7 @@
 //! The caller binds no listener until it succeeds. [`Running::resource_types`] says which service
 //! serves each resource type, read from the routes the services declare, and
 //! [`Running::manifests`] holds each service's manifest, which adds what those routes can't say.
+//! A service that needs [`MANIFESTS`] reads them, with the api-versions the routes declare.
 //!
 //! A [`Handle`] is a typed key defined once by the crate that owns the value, such as a
 //! `Mailbox` handle in the mail crate. The registry stores the value type-erased, so it knows no
@@ -62,7 +63,7 @@ mod manifest;
 mod resource_types;
 
 pub use endpoint::{Endpoint, Protocol};
-pub use manifest::{DefaultResource, Manifest, ManifestType};
+pub use manifest::{DefaultResource, MANIFESTS, Manifest, ManifestType, Manifests};
 pub use resource_types::{ResourceTypes, Scope, Served, Target};
 
 /// The instance's one service clock, offered by the clock service that every instance starts.
@@ -759,7 +760,7 @@ impl Registry {
     /// Starts the services named in `selection`, the core services, and what they need, or every
     /// service when `selection` is empty, in an order that builds each after what it needs and
     /// after each present service it integrates with. `platform` holds the values the platform
-    /// itself supplies.
+    /// itself supplies, to which the registry adds [`MANIFESTS`].
     ///
     /// # Errors
     ///
@@ -778,6 +779,8 @@ impl Registry {
         platform: Handles,
     ) -> Result<Running, RegistryError> {
         self.endpoints()?;
+        let published = Manifests::default();
+        let platform = platform.with(&MANIFESTS, published.clone());
         let offerers = self.offerers(&platform)?;
         let members = self.members(selection, &offerers)?;
         let order = self.order(&members, &offerers)?;
@@ -839,6 +842,7 @@ impl Registry {
         check_routes(&routes)?;
         let resource_types = ResourceTypes::new(&routes)?;
         manifest::check(&manifests, &resource_types)?;
+        published.publish(&manifests, &resource_types, &routes, &providers);
         Ok(Running {
             providers,
             services,

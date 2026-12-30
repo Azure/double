@@ -20,7 +20,7 @@ use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, DIRECTORY, Directory, Tenant};
 use azure_double_provider::cloud::PIPELINE_CLOUD_NAME;
 use azure_double_provider::http::{self, StatusCode};
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, MANIFESTS, Manifests};
 use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::{
     ADMISSION, Admission, Call, Host, Origins, Provider, Response, Route, routes,
@@ -30,8 +30,8 @@ use serde_json::{Map, Value, json};
 /// Declares the Resource Manager provider.
 ///
 /// It needs the tenant store, where it reads tenants and subscriptions, the service clock, which
-/// checks token lifetimes and times deletes, and the platform's resource index, which says
-/// whether a group still holds a resource.
+/// checks token lifetimes and times deletes, the platform's resource index, which says whether a
+/// group still holds a resource, and the platform's manifests of the running services.
 ///
 /// It offers Resource Manager's checks under [`ADMISSION`], which the server runs for a route that
 /// declares access.
@@ -44,7 +44,10 @@ pub fn declaration() -> Declaration {
             let directory = handles.require(&DIRECTORY)?;
             let clock = handles.require(&CLOCK)?;
             let resources = handles.require(&RESOURCES)?;
-            let manager = ResourceManager::new(directory, clock).with_resources(resources);
+            let manifests = handles.require(&MANIFESTS)?;
+            let manager = ResourceManager::new(directory, clock)
+                .with_resources(resources)
+                .with_manifests(manifests);
             Ok(Built::new()
                 .offer(&ADMISSION, manager.admission())
                 .provider(Box::new(manager)))
@@ -53,6 +56,7 @@ pub fn declaration() -> Declaration {
     .needs(&DIRECTORY)
     .needs(&CLOCK)
     .needs(&RESOURCES)
+    .needs(&MANIFESTS)
     .offers(&ADMISSION)
     .hosts(&[Host::ResourceManager])
 }
@@ -69,6 +73,7 @@ pub struct ResourceManager {
     groups: Arc<resource_groups::Groups>,
     resources: Resources,
     locations: locations::Locations,
+    manifests: Manifests,
 }
 
 impl ResourceManager {
@@ -81,7 +86,21 @@ impl ResourceManager {
             groups: Arc::default(),
             resources: Resources::default(),
             locations: locations::Locations::recorded(),
+            manifests: Manifests::default(),
         }
+    }
+
+    /// Reads the running services' manifests from `manifests`. Without it, there are none.
+    #[must_use]
+    pub fn with_manifests(self, manifests: Manifests) -> Self {
+        Self { manifests, ..self }
+    }
+
+    /// The running services' manifests, which are what Resource Manager knows of their resource
+    /// providers.
+    #[must_use]
+    pub fn manifests(&self) -> &Manifests {
+        &self.manifests
     }
 
     /// Reads which resources each provider holds from `resources`, so a group that still holds
