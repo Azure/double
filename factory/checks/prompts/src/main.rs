@@ -679,10 +679,7 @@ fn arguments() -> Result<Mode, String> {
             "--workflow" | "--step" | "--output" | "--contract" | "--evaluation"
             | "--service-links" | "--docs" | "--acceptance" | "--from" | "--to" | "--state"
             | "--run" | "--target" => {
-                let value = args.next().ok_or(format!("`{flag}` needs a value"))?;
-                if flags.insert(flag.clone(), value).is_some() {
-                    return Err(format!("`{flag}` is given twice"));
-                }
+                flag_value(&mut flags, &flag, &mut args)?;
             }
             other => return Err(format!("unknown argument `{other}`")),
         }
@@ -752,8 +749,7 @@ fn arguments() -> Result<Mode, String> {
             draft,
         }
     };
-    let unused = |flag: &String| Err(format!("`{flag}` doesn't apply here"));
-    flags.keys().next().map_or(Ok(mode), unused)
+    unused_flags(&flags, mode)
 }
 
 /// The path pattern after `--shared`.
@@ -761,6 +757,30 @@ fn shared_argument(args: &mut impl Iterator<Item = String>) -> Result<String, St
     let path = args.next().ok_or("`--shared` needs a path")?;
     registry::pattern(&path)?;
     Ok(path)
+}
+
+/// Records the value after a flag that takes one, once.
+fn flag_value(
+    flags: &mut std::collections::BTreeMap<String, String>,
+    flag: &str,
+    args: &mut impl Iterator<Item = String>,
+) -> Result<(), String> {
+    let value = args.next().ok_or(format!("`{flag}` needs a value"))?;
+    match flags.insert(flag.to_owned(), value) {
+        Some(_) => Err(format!("`{flag}` is given twice")),
+        None => Ok(()),
+    }
+}
+
+/// The mode, unless a flag was given that it doesn't use.
+fn unused_flags(
+    flags: &std::collections::BTreeMap<String, String>,
+    mode: Mode,
+) -> Result<Mode, String> {
+    match flags.keys().next() {
+        Some(flag) => Err(format!("`{flag}` doesn't apply here")),
+        None => Ok(mode),
+    }
 }
 
 /// The name and file after `--input`.
