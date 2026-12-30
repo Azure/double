@@ -3,8 +3,9 @@
 #
 #   system                   Installs the system packages and adds the dev user. Runs as root.
 #   packages <commit> <tree> Installs the tools and the locked packages. Runs as dev in /build.
-#                            Like crates, first gives each tracked file the mode its commit
-#                            records, which a copy from a host without file modes loses.
+#                            Like crates, first gives each committed file the executable bit
+#                            its commit records, which a copy from a host without file modes
+#                            loses.
 #   crates <commit> <tree>   Fetches the locked crates with the toolchain the image already has,
 #                            and downloads no tool. Fails when the image lacks the toolchain
 #                            RUSTUP_TOOLCHAIN names, or, without an input cache, when dev's
@@ -412,17 +413,24 @@ fresh_registry() {
     fi
 }
 
-# Gives each tracked file in the clone the mode its commit records. A copy from a host that keeps
-# no file modes, such as Windows, gives every file one mode, so a tracked script couldn't run and a
-# plain file would be executable.
+# Gives each file of the tree $1 in the clone the executable bit its commit records. A copy from a
+# host that keeps no file modes, such as Windows, gives every file one mode, so a tracked script
+# couldn't run and a plain file would be executable. A listing that fails stops provisioning.
 committed_modes() {
-    local entry executable=() plain=()
+    local entry listing executable=() plain=()
+    listing=$(mktemp)
+    if ! git ls-tree -r -z --full-tree "$1" > "$listing"; then
+        rm -f "$listing"
+        echo "Git couldn't list the files of the committed tree $1, so provisioning can't give them the executable bits the commit records." >&2
+        exit 1
+    fi
     while IFS= read -r -d '' entry; do
         case ${entry%% *} in
             100755) executable+=("${entry#*$'\t'}") ;;
             100644) plain+=("${entry#*$'\t'}") ;;
         esac
-    done < <(git ls-files --stage -z)
+    done < "$listing"
+    rm -f "$listing"
     if ((${#executable[@]})); then
         printf '%s\0' "${executable[@]}" | xargs -0 chmod +x --
     fi
@@ -436,7 +444,7 @@ committed_modes() {
 # settings name.
 provision_packages() {
     [[ $(git rev-parse HEAD) == "$1" && $(git rev-parse 'HEAD^{tree}') == "$2" ]]
-    committed_modes
+    committed_modes "$2"
     export PATH="$HOME/.cargo/bin:$PATH"
     if has_cache; then
         restore_crates

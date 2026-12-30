@@ -95,6 +95,7 @@ fn main() -> ExitCode {
         a_probe_or_cargo_container_left_by_an_engine_error_is_removed,
         settings_that_keep_crates_io_are_refused,
         the_crates_step_refuses_settings_that_keep_crates_io,
+        a_failed_listing_of_the_committed_files_stops_provisioning,
     ];
     tests.extend(unix_only());
     let mut failed = Vec::new();
@@ -811,6 +812,33 @@ fn provisioning_reaches_only_the_configured_sources(stand_ins: &StandIns) {
         );
     }
     checked.reached_the_harness();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// When Git can't list the committed tree, provisioning stops with that cause before it gives any
+/// file a mode, and the check commits no image and starts no cargo container.
+fn a_failed_listing_of_the_committed_files_stops_provisioning(stand_ins: &StandIns) {
+    let dir = scripted(stand_ins);
+    let settings = stand_ins.settings();
+    let checked = stand_ins.check_scripts(
+        &dir,
+        &[
+            ("DOUBLE_CARGO_CONFIG", settings.as_os_str()),
+            (engine::LISTING_FAILS, OsStr::new("1")),
+        ],
+    );
+    assert_ne!(checked.code, Some(0), "{}", checked.stderr);
+    for said in [
+        "fatal: stand-in listing failure",
+        "Git couldn't list the files of the committed tree",
+    ] {
+        assert!(checked.stderr.contains(said), "{}", checked.stderr);
+    }
+    assert!(
+        checked.starting(&["commit"]).is_empty() && checked.containers().is_empty(),
+        "{:?}",
+        checked.commands
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

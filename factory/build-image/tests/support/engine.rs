@@ -64,6 +64,8 @@ pub(crate) const ONE_MODE: &str = "BUILD_IMAGE_TEST_ONE_MODE";
 /// a file that isn't executable.
 #[cfg(unix)]
 pub(crate) const PROBED: [&str; 2] = [".githooks/pre-commit", "xtask/ci/provision.sh"];
+/// Set, `git ls-tree` fails in each provisioning step the stand-in runs, as [`STEP`] says.
+pub(crate) const LISTING_FAILS: &str = "BUILD_IMAGE_TEST_LISTING_FAILS";
 /// The bash that runs the provisioning steps.
 pub(crate) const BASH: &str = "BUILD_IMAGE_TEST_BASH";
 /// Where the stand-in engine keeps the labels of the resources the check created.
@@ -589,6 +591,9 @@ fn contained(words: &[&str]) -> ExitCode {
             "STAND_IN_CACHE",
             fs::read_to_string(dir.join("cache")).unwrap_or_default(),
         );
+    if env::var_os(LISTING_FAILS).is_some() {
+        command.env("STAND_IN_LISTING_FAILS", "1");
+    }
     for var in options(&vars, "--env") {
         let (name, value) = var.split_once('=').unwrap();
         if name != "HOME" {
@@ -602,13 +607,20 @@ fn contained(words: &[&str]) -> ExitCode {
 /// Runs a `provision.sh` step as the stand-in container would: `/build` is the copied clone,
 /// `$HOME` is dev's home in the container's folder, the input cache is the folder the check
 /// mounted at `/input-cache`, and the tool stand-ins come first on `PATH`. Paths convert to
-/// bash's own form where bash is Git's, on Windows.
+/// bash's own form where bash is Git's, on Windows. With [`LISTING_FAILS`] set, `git ls-tree`
+/// fails, as Git does when it can't read the copied clone, and every other Git command runs.
 pub(crate) const STEP: &str = r#"
 posix() { cygpath -u "$1" 2>/dev/null || printf '%s' "$1"; }
 export PATH="$(posix "$STUBS"):$PATH" SOURCES="$(posix "$SOURCES")"
 export STAND_IN_BUILD="$(posix "$STAND_IN_BUILD")" HOME="$(posix "$STAND_IN_HOME")"
 cd() { if [[ ${1:-} == /build ]]; then builtin cd "$STAND_IN_BUILD"; else builtin cd "$@"; fi; }
 export -f cd
+if [[ -n ${STAND_IN_LISTING_FAILS:-} ]]; then
+    git() {
+        if [[ ${1:-} == ls-tree ]]; then echo "fatal: stand-in listing failure" >&2; return 128; fi
+        command git "$@"
+    }
+fi
 source "$STAND_IN_BUILD/xtask/ci/provision.sh"
 if [[ -n $STAND_IN_CACHE ]]; then cache=$(posix "$STAND_IN_CACHE"); fi
 main "$@"
