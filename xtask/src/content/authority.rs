@@ -86,13 +86,18 @@ pub(super) const ALLOWED: &[Allowed] = &[
     ),
     allow(
         "docs/services/arm/README.md",
-        3,
+        4,
         "Gives the Azure CLI sign-in steps, records the setting as a client gap, and describes the tests that use it.",
     ),
     allow(
         "docs/services/arm/reference.yaml",
         2,
         "Holds the Resource Manager table row for the test-environment setting that the Azure CLI needs to sign in.",
+    ),
+    allow(
+        "docs/services/compute/README.md",
+        1,
+        "Gives the Python sign-in settings for the isolated local authority that the Compute client steps use.",
     ),
     allow(
         "docs/services/entra/README.md",
@@ -133,6 +138,11 @@ pub(super) const ALLOWED: &[Allowed] = &[
         "tests/acceptance/client-endpoints/python/probes.py",
         4,
         "Probes whether released Python clients accept a plain-HTTP endpoint with their authority checks off.",
+    ),
+    allow(
+        "tests/acceptance/compute/run.py",
+        1,
+        "Signs Azure Identity for Python in at the isolated local authority to manage scale sets.",
     ),
     allow(
         "tests/acceptance/event-hubs/Program.cs",
