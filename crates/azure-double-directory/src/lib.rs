@@ -227,9 +227,10 @@ pub struct Problem {
     /// What is wrong and how to fix it, as [`Directory::import`] reports it. It never repeats a
     /// password or a client secret.
     pub message: String,
-    /// The page that describes the field: the Microsoft Graph v1.0 reference for its property or
-    /// its resource type, Azure's Subscription specification for a subscription, or
-    /// [`DOCUMENT_REFERENCE`] for the document's own keys.
+    /// The page that describes the field: the Microsoft Graph v1.0 reference for a property the
+    /// path names, even inside a subscription; otherwise the reference for its resource type,
+    /// Azure's Subscription specification for a subscription, or [`DOCUMENT_REFERENCE`] for the
+    /// document's own keys.
     pub reference: &'static str,
 }
 

@@ -52,7 +52,7 @@ On success, the command writes one JSON object to standard output with `valid: t
 |---|---|
 | `path` | Where the problem is, such as `users[0].id`. `file` means the file couldn't be read, and `document` means a problem with the document as a whole: it isn't valid JSON, isn't a JSON object, or is too large for `tenant import` to send. |
 | `message` | The message `tenant import` gives for the same document, with how to fix it. |
-| `doc` | The page that describes the field: the Microsoft Graph reference for the resource or property, Azure's Subscription specification for a subscription, or [Tenants](management.md#tenants) for the document as a whole. |
+| `doc` | The page that describes the field. A path that names a Microsoft Graph property links to that property's reference, even inside a subscription, such as `subscriptions[0].tags.passwordProfile`. Otherwise it links to the Microsoft Graph reference for the resource, Azure's Subscription specification for a subscription, or [Tenants](management.md#tenants) for the document as a whole. |
 
 A message can name an ID or sign-in name from the document, as the import's does, but never a password or a client secret. For invalid JSON, it gives the line and column instead of the text. Unknown directory commands and missing or extra arguments exit with status `2` and show the command syntax.
 
