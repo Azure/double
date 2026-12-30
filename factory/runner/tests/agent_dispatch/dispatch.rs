@@ -239,6 +239,37 @@ pub(crate) fn failed_agent_program_still_reports_its_spending() {
     assert_eq!(scratch.calls().len(), 1);
 }
 
+/// Copilot that rejects an argument and exits before it starts the session the call picked did
+/// no work, so the call is charged nothing, however often it is repeated. A call whose session
+/// has a record that lost its usage report may have spent, so it is charged the whole
+/// reservation.
+pub(crate) fn rejected_argument_charges_nothing_but_a_lost_report_charges_the_reservation() {
+    let scratch = Scratch::new("rejected-argument");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    scratch.answer(&json!({
+        "reply": "error: unexpected argument '--bogus' found",
+        "exit": 1,
+    }));
+    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options());
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), started_then_spent(0));
+    assert!(
+        text(&out.stderr).contains("started no session"),
+        "{}",
+        text(&out.stderr)
+    );
+
+    let scratch = Scratch::new("lost-report");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    let started = format!("{}\n", json!({ "type": "session.start", "data": {} }));
+    scratch.answer(&json!({ "record": started, "exit": 1 }));
+    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options());
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), started_then_spent(30));
+}
+
 /// A reply without a JSON object gives the step no output. The dispatch program
 /// says so, still reports the call's spending, and exits with a failure.
 pub(crate) fn reply_without_json_fails() {

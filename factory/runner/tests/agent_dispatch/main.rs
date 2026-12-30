@@ -89,6 +89,7 @@ const COPILOT: &[harness::Test] = tests!["copilot":
     dispatch::spending_in_a_huge_unit_rounds_up_to_one,
     dispatch::limit_under_copilot_minimum_is_refused,
     dispatch::trust_folder_is_refused,
+    dispatch::rejected_argument_charges_nothing_but_a_lost_report_charges_the_reservation,
     streams::dropped_events_keep_no_output,
     streams::other_dropped_events_keep_the_reply,
     streams::earlier_drops_leave_a_later_reply,
