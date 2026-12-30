@@ -13,4 +13,11 @@
     <PackageReference Include="Azure.ResourceManager.ServiceBus" Version="[1.2.0]" />
     <PackageReference Include="Microsoft.Azure.Amqp" Version="[2.7.0]" />
   </ItemGroup>
+  <!-- Only the Test configuration defines AZURE_DOUBLE_TEST, which compiles the settings that turn off authority validation. A Release build with it fails. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Test'">
+    <DefineConstants>$(DefineConstants);AZURE_DOUBLE_TEST</DefineConstants>
+  </PropertyGroup>
+  <Target Name="RefuseTestSettingsInRelease" BeforeTargets="CoreCompile" Condition="'$(Configuration)' == 'Release' And '$(DefineConstants.Contains(`AZURE_DOUBLE_TEST`))' == 'True'">
+    <Error Text="AZURE_DOUBLE_TEST compiles settings that turn off authority validation, which production code must not hold. Build with -c Test." />
+  </Target>
 </Project>

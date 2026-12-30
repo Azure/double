@@ -408,7 +408,15 @@ static async Task<(string Tenant, Caller[] Callers)> ImportTenant(string name, p
         callers.Add(new Caller(objectId, new ClientSecretCredential(tenant, appId, secret, new ClientSecretCredentialOptions
         {
             AuthorityHost = new Uri(Authority()),
+#if AZURE_DOUBLE_TEST
+            // WARNING: Don't keep this setting in production code. It turns off authority
+            // validation, so the client doesn't confirm that its sign-in server is a genuine
+            // Microsoft one. It's off here only because the client can't validate Azure
+            // Double's authority:
+            // https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
+            // and https://github.com/Azure/double/issues/986
             DisableInstanceDiscovery = true,
+#endif
         })));
     }
     var document = new JsonObject

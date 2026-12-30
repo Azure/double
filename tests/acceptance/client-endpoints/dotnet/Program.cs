@@ -73,11 +73,22 @@ void Add(string name, Dictionary<string, string> environment, Func<string, Task<
 // MSAL.NET: authority and managed identity.
 Add("dotnet-msal.authority", none, async endpoint =>
 {
-    var app = ConfidentialClientApplicationBuilder.Create(clientId)
-        .WithClientSecret(ClientSecret)
+    var builder = ConfidentialClientApplicationBuilder.Create(clientId)
+        .WithClientSecret(ClientSecret);
+#if AZURE_DOUBLE_TEST
+    builder = builder
+        // WARNING: Don't keep this setting in production code. It turns off authority
+        // validation, so the client doesn't confirm that its sign-in server is a genuine
+        // Microsoft one. It's off here only because the client can't validate Azure
+        // Double's authority:
+        // https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
+        // and https://github.com/Azure/double/issues/986
         .WithAuthority($"{endpoint}/{tenantId}", validateAuthority: false)
-        .WithInstanceDiscovery(false)
-        .Build();
+        .WithInstanceDiscovery(false);
+#else
+    builder = builder.WithAuthority($"{endpoint}/{tenantId}");
+#endif
+    var app = builder.Build();
     return TokenDetail((await app.AcquireTokenForClient([ArmScope]).ExecuteAsync()).AccessToken);
 }, "loopback", "named");
 
@@ -105,7 +116,15 @@ Add("dotnet-azure-identity.authority", none, async endpoint =>
     var credential = new ClientSecretCredential(tenantId, clientId, ClientSecret, new ClientSecretCredentialOptions
     {
         AuthorityHost = new Uri(endpoint),
+#if AZURE_DOUBLE_TEST
+        // WARNING: Don't keep this setting in production code. It turns off authority
+        // validation, so the client doesn't confirm that its sign-in server is a genuine
+        // Microsoft one. It's off here only because the client can't validate Azure
+        // Double's authority:
+        // https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
+        // and https://github.com/Azure/double/issues/986
         DisableInstanceDiscovery = true,
+#endif
     });
     return TokenDetail((await credential.GetTokenAsync(new TokenRequestContext([ArmScope]), default)).Token);
 }, "loopback", "named");
@@ -114,7 +133,15 @@ Add("dotnet-azure-identity.authority-host-variable", authorityHost, async endpoi
 {
     var credential = new ClientSecretCredential(tenantId, clientId, ClientSecret, new ClientSecretCredentialOptions
     {
+#if AZURE_DOUBLE_TEST
+        // WARNING: Don't keep this setting in production code. It turns off authority
+        // validation, so the client doesn't confirm that its sign-in server is a genuine
+        // Microsoft one. It's off here only because the client can't validate Azure
+        // Double's authority:
+        // https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
+        // and https://github.com/Azure/double/issues/986
         DisableInstanceDiscovery = true,
+#endif
     });
     return TokenDetail((await credential.GetTokenAsync(new TokenRequestContext([ArmScope]), default)).Token);
 }, "loopback");

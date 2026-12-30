@@ -14,7 +14,7 @@ RUN if [ -n "$NUGET_SOURCE" ]; then \
  && dotnet restore --locked-mode \
  && rm -f nuget.config
 COPY Program.cs ./
-RUN dotnet publish --no-restore --configuration Release --output /probes
+RUN dotnet publish --no-restore --configuration Test --output /probes
 
 FROM mcr.microsoft.com/dotnet/runtime:10.0@sha256:3060a8127b75c80630db14cd7387cab7edab7dd8f51468baf37e03f7aceda7f8
 COPY --from=build /probes /probes

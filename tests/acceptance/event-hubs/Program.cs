@@ -1060,8 +1060,20 @@ static class Fixture
     {
         if (AzureTarget.Current is { } azure) return AzureGroup(azure, azure.Group);
         var created = await Tenant();
-        var credential = new ClientSecretCredential(created.Id, created.Application, created.Secret,
-            new ClientSecretCredentialOptions { AuthorityHost = new Uri(Authority), DisableInstanceDiscovery = true });
+        var credentialOptions = new ClientSecretCredentialOptions
+        {
+            AuthorityHost = new Uri(Authority),
+#if AZURE_DOUBLE_TEST
+            // WARNING: Don't keep this setting in production code. It turns off authority
+            // validation, so the client doesn't confirm that its sign-in server is a genuine
+            // Microsoft one. It's off here only because the client can't validate Azure
+            // Double's authority:
+            // https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
+            // and https://github.com/Azure/double/issues/986
+            DisableInstanceDiscovery = true,
+#endif
+        };
+        var credential = new ClientSecretCredential(created.Id, created.Application, created.Secret, credentialOptions);
         var options = new ArmClientOptions { Environment = new ArmEnvironment(new Uri(Arm), "https://management.azure.com/") };
         // The Resource Manager double serves resource groups at 2024-11-01.
         options.SetApiVersion(ResourceGroupResource.ResourceType, "2024-11-01");

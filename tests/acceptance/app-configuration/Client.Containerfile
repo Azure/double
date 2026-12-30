@@ -11,7 +11,7 @@ WORKDIR /src
 COPY tests/acceptance/app-configuration/dotnet/AppConfigurationAcceptance.csproj tests/acceptance/app-configuration/dotnet/packages.lock.json ./
 RUN dotnet restore --locked-mode
 COPY tests/acceptance/app-configuration/dotnet/Program.cs ./
-RUN dotnet publish --no-restore -c Release -o /acceptance
+RUN dotnet publish --no-restore -c Test -o /acceptance
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1

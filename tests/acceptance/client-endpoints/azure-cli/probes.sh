@@ -62,6 +62,12 @@ use_cloud() {
   AZURE_CONFIG_DIR="$(mktemp -d)"
   az cloud register --name StandIn --endpoint-resource-manager "$1" >/dev/null 2>&1 &&
     az cloud set --name StandIn >/dev/null 2>&1 &&
+    # WARNING: Don't keep this setting in production code. It turns off authority
+    # validation, so the client doesn't confirm that its sign-in server is a genuine
+    # Microsoft one. It's off here only because the client can't validate Azure
+    # Double's authority:
+    # https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
+    # and https://github.com/Azure/double/issues/986
     az config set core.instance_discovery=false >/dev/null 2>&1
 }
 
