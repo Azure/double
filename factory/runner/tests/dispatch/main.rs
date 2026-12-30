@@ -404,6 +404,10 @@ const TESTS: &[harness::Test] = &[
         shipped::build_defect_findings_still_route_to_the_build,
     ),
     (
+        "builder_repair_reaches_the_build_work_order",
+        shipped::builder_repair_reaches_the_build_work_order,
+    ),
+    (
         "target_base_notes_do_not_repeat_the_crate_step",
         shipped::target_base_notes_do_not_repeat_the_crate_step,
     ),

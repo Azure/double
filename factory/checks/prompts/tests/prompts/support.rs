@@ -46,7 +46,7 @@ const DOCS: &str = "factory/fixtures/prompts/service-build/docs";
 pub(crate) const ROUTING: &str = "22";
 
 /// The step contract the production workflow passes, as `--contract` takes it.
-pub(crate) const CONTRACT: &str = "43";
+pub(crate) const CONTRACT: &str = "51";
 
 /// The step contract from which discovery asks scope about a dependency library in scope that
 /// sends no requests, and scope may drop it.
@@ -128,6 +128,7 @@ pub(crate) fn inputs_of(step: &str) -> &'static [&'static str] {
         ],
         "replay-demonstrations" => &["write-service-docs", "run-acceptance"],
         "publish-results" => &[
+            "check-and-repair",
             "discover-behavior",
             "write-and-validate-scenarios",
             "run-acceptance",
@@ -146,7 +147,17 @@ pub(crate) struct Checked {
 impl Checked {
     /// Asserts the check failed with a defect line that starts with `prefix`.
     pub(crate) fn names(&self, prefix: &str) {
-        assert_eq!(self.code, Some(1), "expected defects: {}", self.stderr);
+        self.names_with(1, prefix);
+    }
+
+    /// Asserts that every defect is about the evaluation's own output, which exits with status 4,
+    /// and that one's line starts with `prefix`.
+    pub(crate) fn names_own_output(&self, prefix: &str) {
+        self.names_with(4, prefix);
+    }
+
+    fn names_with(&self, code: i32, prefix: &str) {
+        assert_eq!(self.code, Some(code), "expected defects: {}", self.stderr);
         assert!(
             self.stderr.lines().any(|line| line.starts_with(prefix)),
             "no defect starting `{prefix}` in:\n{}",

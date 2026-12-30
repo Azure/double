@@ -394,8 +394,8 @@ fn evaluation(result: &str, seed: &str) -> String {
 }
 
 /// Runs the flow with the production check-and-repair step against the answers the stand-in gives
-/// it, and returns each step the runner dispatched with its attempt number.
-fn evaluation_route(name: &str, answers: &[String]) -> Vec<(String, u64)> {
+/// it, and returns each work order the runner dispatched.
+fn evaluation_orders(name: &str, answers: &[String]) -> Vec<Value> {
     let scratch = Scratch::new(name);
     let work = scratch.work.clone();
     copy_inputs(&work);
@@ -435,8 +435,12 @@ fn evaluation_route(name: &str, answers: &[String]) -> Vec<(String, u64)> {
         "{}",
         text(&out.stderr)
     );
-    scratch
-        .dispatches()
+    scratch.dispatches()
+}
+
+/// The step and attempt number of each work order [`evaluation_orders`] returns.
+fn evaluation_route(name: &str, answers: &[String]) -> Vec<(String, u64)> {
+    evaluation_orders(name, answers)
         .iter()
         .map(|order| {
             (
@@ -471,6 +475,33 @@ pub(crate) fn build_defect_findings_still_route_to_the_build() {
     ];
     assert_eq!(steps[..2], expected);
 }
+
+/// A repair the evaluation records for the builder sends the run to the build, although every
+/// scenario passed and the evaluation's own files are missing, and the build's work order carries
+/// the repair's defect and evidence.
+pub(crate) fn builder_repair_reaches_the_build_work_order() {
+    let mut evaluation: Value =
+        serde_json::from_str(&evaluation("passed", "0123456789abcdef")).unwrap();
+    let defect = "the listener ignores its port setting";
+    let principle = "P7: Tests control every input";
+    let evidence = "runs/flow/listener.log";
+    evaluation["repairs"] = json!([{ "defect": defect, "principle": principle, "role": "Rowan", "evidence": evidence }]);
+    let orders = evaluation_orders("evaluation-builder-repair", &[evaluation.to_string()]);
+    let build = &orders[1];
+    assert_eq!(build["step"], "build-the-fake", "{build}");
+    assert_eq!(build["attempt"], 1, "{build}");
+    let repair =
+        format!("repair-open: Rowan: {defect} (breaks: {principle}; evidence: {evidence})");
+    assert!(
+        build["repairs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|task| task["actual"].as_str().unwrap().contains(&repair)),
+        "{repair:?} is not in the repairs of:\n{build}"
+    );
+}
+
 /// A `target-base` input that names the commit on its first line and goes on with notes for the
 /// agents reaches the shipped check through the production crate step's command. The correct
 /// all-HTTP result passes on the first attempt instead of failing `target-base-unresolved` until

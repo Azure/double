@@ -27,6 +27,7 @@ You are Sage. This step records the build's checked results for the caller. It r
    <!-- if input integrate-before-double -->
    Under the `both` outcome, copy `{input:integrate-before-double}` unchanged into `official`, so the caller reads the official side's coverage beside the double's. The counts, outcomes, and gaps above stay the double's. Without that input, leave `official` out.
    <!-- end if -->
+   - {contract:51}Copy each entry of `follow_ups` from `{input:check-and-repair}` into `follow_ups` unchanged: work the build can't do, such as a change to the scope or a benchmark on dedicated hardware. Add a follow-up for each of its `repairs` whose `role` isn't the builder's or that has no `principle`, with the repair's `defect` as the `item`, the role that would make it, or that it names no design principle or value, in the `reason`, and its `evidence` as the `source`, one follow-up for each repair. The builder's role is `Rowan`, `builder` or `build-the-fake`, in any case, or only those names together, such as `the builder (Rowan)`. A role that only mentions the builder, such as `scenario review after the builder`, is another role, so its repair needs a follow-up. The check fails a result that leaves one out.
 6. Write the pull request draft in `pull_request`: a `title` that says what the change adds, and a `body` that a reviewer can read without the run record:
    - What the change adds, and why the service needs it.
    - Each unfamiliar term, explained where it first appears.
@@ -37,6 +38,7 @@ You are Sage. This step records the build's checked results for the caller. It r
    - The exact verification commands with their results, including the acceptance counts from `{input:run-acceptance}`.
    - The base it builds on, `{input:target-base}`.
    - The service's documentation page and its Portal screenshots from `{input:write-service-docs}`, which the change includes. Link the page by its repository path.
+   - {contract:51}Every entry of `follow_ups` in the result you return, the ones you copy from `{input:check-and-repair}` and the ones you add for its repairs alike: the work the build can't do, why, and the source that asks for it, so a reviewer or maintainer can take it up.
 
    Don't add a workflow run section. When the run ends, the operator appends the output of `runner summary`: the exact command that started the run and each that resumed it, its terminal state, and each action taken after it ended, with its commit.
 

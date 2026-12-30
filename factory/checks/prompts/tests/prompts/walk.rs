@@ -9,7 +9,8 @@ use crate::{
     questions::{DECLINED, asked, declined_question},
     rerun::prior,
     support::{
-        Tree, WORKFLOW, authorized, both_scope, checked, fixture, official_scope, repo, scenario,
+        CONTRACT, Tree, WORKFLOW, authorized, both_scope, checked, fixture, official_scope, repo,
+        scenario,
     },
 };
 use serde_json::{Map, Value, json};
@@ -19,8 +20,10 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-/// The contract the shipped workflow pins; most tests check under an older one.
-const WORKFLOW_CONTRACT: &str = "48";
+/// What the evaluation prompt says, from contract 51, about follow-ups in a later evaluation.
+const LATER_FOLLOW_UPS: &str = "In a later evaluation, also record again a follow-up that still \
+    stands, because only the last evaluation is published. Raise no new follow-up in code that \
+    hasn't changed, unless a test, scenario, or acceptance run fails.";
 
 const AGENT_STEPS: &[&str] = &[
     "select-scope",
@@ -405,6 +408,13 @@ pub(crate) fn production_run_completes_without_a_reference() {
             .unwrap();
         fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap()
     };
+    let publish = prompt("publish-results");
+    assert!(
+        publish.contains("- Every entry of `follow_ups` in the result you return"),
+        "{publish}"
+    );
+    let evaluate = prompt("check-and-repair");
+    assert!(evaluate.contains(LATER_FOLLOW_UPS), "{evaluate}");
     let scope = prompt("select-scope");
     assert!(
         scope.contains(&format!("Check the result under contract {contract}.")),
@@ -507,7 +517,7 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     // The first workflow passed no contract and gave select-scope no use case or request to
     // check against.
     let pinned = current
-        .replace(&format!(", --contract, \"{WORKFLOW_CONTRACT}\""), "")
+        .replace(&format!(", --contract, \"{CONTRACT}\""), "")
         .replace(", --input, use-case, \"{input:use-case}\"", "")
         .replace(", --input, service, \"{input:service}\"", "");
     assert_ne!(pinned, current);
@@ -881,6 +891,48 @@ pub(crate) fn pinned_build_skips_listeners_and_runners() {
     assert!(prompt.contains("Return one JSON object"), "{prompt}");
 }
 
+/// A run pinned to the contract 48 workflow, whose publish-results check takes no
+/// `--input check-and-repair`, still publishes when the newer check judges it: contract 48
+/// neither reads the evaluation there nor asks the publish prompt for its follow-ups.
+pub(crate) fn pinned_48_publishes_without_the_evaluation() {
+    let walk = Walk::new("walk-contract-48", &fixture("references"), &[]);
+    let workflow = walk.tree.work().join(WORKFLOW);
+    let current = fs::read_to_string(&workflow).unwrap();
+    let evaluation =
+        "--input, check-and-repair, \"{input:check-and-repair}\", --input, discover-behavior";
+    assert_eq!(current.matches(evaluation).count(), 1, "{current}");
+    let pinned = pinned_to(&current, 48).replace(evaluation, "--input, discover-behavior");
+    fs::write(&workflow, &pinned).unwrap();
+    walk.start_builds_at(&commit_all(
+        &walk.tree.work(),
+        "Pin the contract 48 workflow",
+    ));
+    let out = checked(&walk.run("rg-48"));
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    let orders = walk.orders();
+    let publish = orders
+        .iter()
+        .find(|order| order["step"] == "publish-results")
+        .unwrap();
+    let prompt = fs::read_to_string(publish["prompt"].as_str().unwrap()).unwrap();
+    assert!(!prompt.contains("{contract"), "{prompt}");
+    assert!(!prompt.contains("follow_ups"), "{prompt}");
+    let evaluate = orders
+        .iter()
+        .find(|order| order["step"] == "check-and-repair")
+        .unwrap();
+    let prompt = fs::read_to_string(evaluate["prompt"].as_str().unwrap()).unwrap();
+    assert!(
+        prompt.contains("A wrong expectation goes to scenario review"),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("follow_ups"), "{prompt}");
+    assert!(
+        !prompt.contains("a follow-up that still stands"),
+        "{prompt}"
+    );
+}
+
 /// A run pinned to a workflow without the protocol crate step dispatches the newer build prompt
 /// with the instruction to start from the target base and record it, and without the
 /// instructions that need the protocol crates.
@@ -904,10 +956,7 @@ pub(crate) fn pinned_build_starts_from_the_target_base() {
             ", --input, register-service, \"{input:register-service}\"",
             "",
         )
-        .replace(
-            &format!("--contract, \"{WORKFLOW_CONTRACT}\""),
-            "--contract, \"19\"",
-        );
+        .replace(&format!("--contract, \"{CONTRACT}\""), "--contract, \"19\"");
     assert!(!pinned.contains("build-protocol-crates"), "{pinned}");
     assert!(!pinned.contains("register-service"), "{pinned}");
     fs::write(&workflow, &pinned).unwrap();

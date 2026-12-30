@@ -68,18 +68,18 @@ pub(crate) fn hollow_evaluation_is_named() {
     let mut hollow = fixture("check-and-repair");
     hollow["package"].as_object_mut().unwrap().remove("record");
     let refused = check_in_run(&tree, &hollow, &pending());
-    refused.names(
+    refused.names_own_output(
         "check-and-repair: evaluation-file-missing: rg-create-or-update: \
          runs/check/evaluation/rg-create-or-update.json",
     );
-    refused.names("check-and-repair: package-record-missing: ");
+    refused.names_own_output("check-and-repair: package-record-missing: ");
 
     // A file another run wrote is not this run's evaluation.
     let mut borrowed = evaluated(&tree, DURING);
     let other = "runs/r0/evidence/check-and-repair/rg-delete.json";
     retain(&tree, other, "{}", DURING);
     scenario(&mut borrowed, "rg-delete")["artifact"] = json!(other);
-    check_in_run(&tree, &borrowed, &pending()).names(&format!(
+    check_in_run(&tree, &borrowed, &pending()).names_own_output(&format!(
         "check-and-repair: evaluation-file-missing: rg-delete: {other}"
     ));
 }
@@ -336,7 +336,7 @@ pub(crate) fn evaluation_refuses_an_unlisted_field() {
     let mut listed = fixture("check-and-repair");
     listed["unlisted"] = json!({ "result": "failed" });
     let refused = tree.check("check-and-repair", &listed);
-    refused.names("check-and-repair: schema-invalid: /: ");
+    refused.names_own_output("check-and-repair: schema-invalid: /: ");
     assert!(refused.stderr.contains("unlisted"), "{}", refused.stderr);
 }
 
@@ -347,6 +347,191 @@ pub(crate) fn failed_scenario_fails_the_evaluation() {
     failed["scenarios"][0]["result"] = json!("failed");
     tree.check("check-and-repair", &failed)
         .names("check-and-repair: scenario-failed: rg-create-or-update");
+}
+
+/// From contract 51 an evaluation that records a repair for the builder fails, so the run returns
+/// to the build with it instead of passing to acceptance with a repair no step reads. Runs on
+/// contracts 28 and 48 keep their verdict.
+pub(crate) fn recorded_repair_fails_the_evaluation() {
+    let tree = Tree::new("repair-open");
+    let step = "check-and-repair";
+    let mut evaluation = fixture(step);
+    evaluation["repairs"] = json!([{
+        "defect": "the listener starts only when an environment variable is set",
+        "principle": "P5: No environment setup beyond install",
+        "role": "Rowan",
+        "evidence": "runs/check/evaluation/rg-create-or-update.json"
+    }]);
+    tree.check(step, &evaluation).names(
+        "check-and-repair: repair-open: Rowan: the listener starts only when an environment \
+         variable is set (breaks: P5: No environment setup beyond install; evidence: runs/check/evaluation/rg-create-or-update.json)",
+    );
+    for pinned in ["28", "48"] {
+        tree.check_under(Some(pinned), step, &evaluation, &[])
+            .passes(step);
+    }
+}
+
+/// From contract 51 only a repair for the builder, whom the runner sends an evaluation that fails
+/// with one, fails the evaluation, whether its role is the builder's agent, its step, or the
+/// builder. A repair for another role, even one that mentions the builder, would loop on a build
+/// that can't make it, so it passes, and the published result must carry it as its own follow-up,
+/// with the repair's defect as the item and its evidence as the source.
+pub(crate) fn repair_for_another_role_becomes_a_follow_up() {
+    let tree = Tree::new("repair-follow-up");
+    let step = "check-and-repair";
+    let mut evaluation = fixture(step);
+    let defect = "the expected status contradicts the cited specification";
+    evaluation["repairs"] = json!([{
+        "defect": defect,
+        "principle": "P13: Evidence decides",
+        "role": "scenario review",
+        "evidence": "runs/check/evaluation/rg-create-or-update.json"
+    }]);
+    tree.check(step, &evaluation).passes(step);
+
+    let publish = "publish-results";
+    let inputs = [(step, &evaluation)];
+    tree.check_with(publish, &fixture(publish), &inputs)
+        .names("publish-results: follow-up-dropped: the expected status contradicts");
+    tree.check_under(Some("48"), publish, &fixture(publish), &inputs)
+        .passes(publish);
+    let mut result = fixture(publish);
+    result["follow_ups"] = json!([{
+        "item": defect,
+        "reason": "Only scenario review changes a locked expected result.",
+        "source": "runs/check/evaluation/rg-create-or-update.json"
+    }]);
+    tree.check_with(publish, &result, &inputs).passes(publish);
+    result["follow_ups"][0]["source"] = json!("runs/check/evaluation/rg-delete.json");
+    tree.check_with(publish, &result, &inputs)
+        .names("publish-results: follow-up-dropped: the expected status contradicts");
+
+    let mut twice = evaluation.clone();
+    let mut second = twice["repairs"][0].clone();
+    second["evidence"] = json!("runs/check/evaluation/rg-delete.json");
+    twice["repairs"].as_array_mut().unwrap().push(second);
+    let inputs = [(step, &twice)];
+    result["follow_ups"][0]["source"] = json!("runs/check/evaluation/rg-create-or-update.json");
+    tree.check_with(publish, &result, &inputs)
+        .names("publish-results: follow-up-dropped: the expected status contradicts");
+    let mut other = result["follow_ups"][0].clone();
+    other["source"] = json!("runs/check/evaluation/rg-delete.json");
+    let mut both = result.clone();
+    both["follow_ups"].as_array_mut().unwrap().push(other);
+    tree.check_with(publish, &both, &inputs).passes(publish);
+
+    let mut same = evaluation.clone();
+    let repeated = same["repairs"][0].clone();
+    same["repairs"].as_array_mut().unwrap().push(repeated);
+    let inputs = [(step, &same)];
+    tree.check_with(publish, &result, &inputs)
+        .names("publish-results: follow-up-dropped: the expected status contradicts");
+    let mut copies = result.clone();
+    let copy = copies["follow_ups"][0].clone();
+    copies["follow_ups"].as_array_mut().unwrap().push(copy);
+    tree.check_with(publish, &copies, &inputs).passes(publish);
+
+    for role in ["scenario review after the builder", "build-the-fakes"] {
+        evaluation["repairs"][0]["role"] = json!(role);
+        tree.check(step, &evaluation).passes(step);
+        let inputs = [(step, &evaluation)];
+        tree.check_with(publish, &fixture(publish), &inputs)
+            .names("publish-results: follow-up-dropped: the expected status contradicts");
+    }
+
+    for role in [
+        "rowan",
+        "the builder",
+        "build-the-fake",
+        "The builder (Rowan)",
+    ] {
+        evaluation["repairs"][0]["role"] = json!(role);
+        tree.check(step, &evaluation).names(&format!(
+            "check-and-repair: repair-open: {role}: the expected status"
+        ));
+        let inputs = [(step, &evaluation)];
+        tree.check_with(publish, &fixture(publish), &inputs)
+            .passes(publish);
+    }
+}
+
+/// From contract 51 a repair for the builder that names no design principle or value it breaks
+/// doesn't fail the evaluation, and the published result must carry it as a follow-up. A blank
+/// name is refused.
+pub(crate) fn repair_without_a_principle_becomes_a_follow_up() {
+    let tree = Tree::new("repair-uncited");
+    let (step, publish) = ("check-and-repair", "publish-results");
+    let mut evaluation = fixture(step);
+    let defect = "the module could be split in two";
+    let evidence = "runs/check/evaluation/rg-create-or-update.json";
+    evaluation["repairs"] = json!([{ "defect": defect, "role": "Rowan", "evidence": evidence }]);
+    tree.check(step, &evaluation).passes(step);
+    let inputs = [(step, &evaluation)];
+    tree.check_with(publish, &fixture(publish), &inputs)
+        .names("publish-results: follow-up-dropped: the module could be split in two");
+    let mut result = fixture(publish);
+    result["follow_ups"] = json!([{
+        "item": defect,
+        "reason": "The repair names no design principle or value.",
+        "source": evidence
+    }]);
+    tree.check_with(publish, &result, &inputs).passes(publish);
+
+    evaluation["repairs"][0]["principle"] = json!("Consistency");
+    tree.check(step, &evaluation)
+        .names("check-and-repair: repair-open: Rowan: the module could be split in two");
+    evaluation["repairs"][0]["principle"] = json!(" ");
+    tree.check(step, &evaluation)
+        .names_own_output("check-and-repair: schema-invalid: /repairs/0/principle: ");
+}
+
+/// Work the build can't do is a follow-up: it doesn't fail the evaluation, and the
+/// published result carries it to the pull request. An earlier contract refuses the field.
+pub(crate) fn follow_up_reaches_the_published_result() {
+    let tree = Tree::new("follow-ups");
+    let follow_up = json!({
+        "item": "Compare startup with cargo xtask bench on an idle machine",
+        "reason": "No factory step runs on dedicated hardware.",
+        "source": ".github/instructions/code.instructions.md"
+    });
+    let mut evaluation = fixture("check-and-repair");
+    evaluation["follow_ups"] = json!([follow_up]);
+    tree.check("check-and-repair", &evaluation)
+        .passes("check-and-repair");
+
+    let step = "publish-results";
+    let inputs = [("check-and-repair", &evaluation)];
+    tree.check_with(step, &fixture(step), &inputs)
+        .names("publish-results: follow-up-dropped: Compare startup with cargo xtask bench");
+    let mut result = fixture(step);
+    result["follow_ups"] = json!([follow_up]);
+    tree.check_with(step, &result, &inputs).passes(step);
+    for pinned in ["28", "48"] {
+        let refused = tree.check_under(Some(pinned), step, &result, &inputs);
+        refused.names("publish-results: schema-invalid: /: ");
+        assert!(refused.stderr.contains("follow_ups"), "{}", refused.stderr);
+    }
+    let refused = tree.check_under(Some("48"), "check-and-repair", &evaluation, &[]);
+    refused.names_own_output("check-and-repair: schema-invalid: /: ");
+    assert!(refused.stderr.contains("follow_ups"), "{}", refused.stderr);
+    result["follow_ups"][0]["reason"] = json!("Not needed.");
+    tree.check_with(step, &result, &inputs)
+        .names("publish-results: follow-up-dropped: Compare startup with cargo xtask bench");
+    tree.check_under(Some("28"), step, &fixture(step), &inputs)
+        .passes(step);
+    for pinned in ["28", "48"] {
+        tree.check_lacking(
+            Some(pinned),
+            step,
+            &fixture(step),
+            &[],
+            &["check-and-repair"],
+        )
+        .passes(step);
+    }
+    tree.check_lacking(Some("51"), step, &fixture(step), &[], &["check-and-repair"])
+        .names("publish-results: input-missing: check-and-repair");
 }
 
 /// The evaluation runs the locked scenarios, and the suite excludes an open one, so a result
@@ -374,7 +559,7 @@ pub(crate) fn generated_value_in_scenarios_fails() {
     let mut evaluation = fixture("check-and-repair");
     evaluation["generated"][0]["value"] = json!("eastus");
     tree.check("check-and-repair", &evaluation)
-        .names("check-and-repair: generated-value-seen: eastus");
+        .names_own_output("check-and-repair: generated-value-seen: eastus");
 }
 
 /// A short generated value inside a longer identifier, here `18` in a GUID, isn't a copy of it.
@@ -412,7 +597,7 @@ pub(crate) fn generated_value_copied_into_a_scenario_fails() {
             &evaluation,
             &[("write-and-validate-scenarios", &scenarios)],
         )
-        .names("check-and-repair: generated-value-seen: 18");
+        .names_own_output("check-and-repair: generated-value-seen: 18");
     }
 }
 

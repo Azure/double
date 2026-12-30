@@ -55,6 +55,7 @@
       }
     },
     "repairs": {
+      "description": "Each defect the builder can fix within the build's allowed paths and tools, or can send back to the scenarios step, with the role that fixes it. From contract 51 a repair for the builder that names the principle it breaks fails the evaluation and the run returns to the build with it, so the role is the build step's agent. A repair for another role, or without a principle, doesn't fail the evaluation, and the published result carries it as a follow-up.",
       "type": "array",
       "items": {
         "type": "object",
@@ -62,10 +63,15 @@
         "required": ["defect", "role", "evidence"],
         "properties": {
           "defect": { "$ref": "common.schema.json#/$defs/text" },
+          "principle": {
+            "description": "The design principle or value the defect breaks, as docs/design/principles.md or docs/design/values.md names it, such as `P13: Evidence decides`.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
           "role": { "$ref": "common.schema.json#/$defs/text" },
           "evidence": { "$ref": "common.schema.json#/$defs/artifact" }
         }
       }
-    }
+    },
+    "follow_ups": { "$ref": "common.schema.json#/$defs/follow_ups" }
   }
 }
