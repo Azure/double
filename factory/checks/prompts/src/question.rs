@@ -20,12 +20,16 @@ pub(crate) const RECOVERY: u8 = 7;
 /// A failed scenarios check can certify just the evidence questions, without certifying the
 /// scenarios. Use their existing schema, and don't ask again about an answer or gap.
 pub(crate) fn recovery(
+    step: &str,
+    draft: bool,
     output: &Value,
     schema: &Path,
     contract: u8,
     defects: &[Defect],
 ) -> Result<Option<Value>, String> {
-    if contract < 9
+    if step != "write-and-validate-scenarios"
+        || draft
+        || contract < 9
         || defects.is_empty()
         || defects.iter().any(|found| found.code == QUESTION)
         || output.get("reply_question").is_some()

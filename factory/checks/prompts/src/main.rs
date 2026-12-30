@@ -1100,11 +1100,7 @@ fn check_step(
         "review" => defects.extend(review::check(&output, input("pull-request"), contract)),
         _ => {}
     }
-    let recovery = if step == "write-and-validate-scenarios" && !draft {
-        question::recovery(&output, &schema, contract, &defects)?
-    } else {
-        None
-    };
+    let recovery = question::recovery(step, draft, &output, &schema, contract, &defects)?;
     Ok((defects, recovery))
 }
 
