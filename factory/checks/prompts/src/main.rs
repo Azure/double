@@ -239,7 +239,8 @@
 //!   defect or record a gap, with located sources, as `question-unanswered` and `answer-unsourced`
 //!   say. A reply differs from the set it replaces only in the `comparison_rules` of a case a
 //!   defect names, and in its `expected_result` when an answer to that defect cites a source
-//!   (`expected-result-uncited`); any other change to a case fails as `driver-case-changed`.
+//!   (`expected-result-uncited`); any other change to a case, and a removed, added or renamed
+//!   case, fails as `driver-case-changed`.
 //!   From contract 42, write-service-docs reconciles the page with the guides, the Markdown files
 //!   directly under `docs/` other than `docs/services.md`. A claim names the service when it holds
 //!   a registry form of the service or its provider crate outside link targets and URLs. A guide

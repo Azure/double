@@ -363,6 +363,10 @@ const TESTS: &[harness::Test] = &[
         questions::scenarios_step_answers_a_driver_defect,
     ),
     (
+        "driver_defect_reply_keeps_every_case",
+        questions::driver_defect_reply_keeps_every_case,
+    ),
+    (
         "scope_answers_a_scenarios_question",
         questions::scope_answers_a_scenarios_question,
     ),
