@@ -11,7 +11,7 @@ DOUBLE_TEST_DEVCONTAINER_CLI="$PWD/xtask/tests/dev-container-cli/node_modules/.b
 
 A build without the arguments fails at once. The Containerfile repeats the rustup and cargo-deny pins in [xtask/ci/prepare.sh](../xtask/ci/prepare.sh), the script that prepares the CI and release containers. The [Contoso Expenses sample's Containerfile](../samples/contoso-dotnet/.devcontainer/Containerfile) and the [acceptance tools image's Containerfile](../factory/checks/acceptance/Containerfile) repeat the same pins except cargo-deny's. `cargo xtask dev-container-pins` fails, naming the pin, when a copy differs from its source. The workspace tests run it, so `cargo xtask ci` fails too. Change a pin and its copies in the same commit. `INSTALL_CARGO_DENY=false` builds the image without cargo-deny, as the CI portal check does, and `cargo deny` then isn't in the image. To download crates through a mirror of crates.io, set `CARGO_REGISTRY_MIRROR` to the mirror's sparse index URL, such as `sparse+https://example.com/index/`, before opening the container, or pass it with `--build-arg` as below.
 
-To build the image and run the checks from a terminal, run these commands from the repository root in Bash. The workspace runs from a volume that holds a clone of the repository, so build output stays out of your working tree.
+To build the image and run the checks from a terminal, run these commands from the repository root in Bash. A Git bundle carries the current commit into the container, even if the commit is unpushed or the current directory is a linked worktree. The container checks out that exact commit in a workspace volume, so build output stays out of your working tree.
 
 ```bash
 podman build --tag azure-double-dev --build-arg-file <(sh xtask/ci/build-args.sh) --build-arg "CARGO_REGISTRY_MIRROR=${CARGO_REGISTRY_MIRROR:-}" --file .devcontainer/Containerfile .devcontainer
@@ -19,13 +19,33 @@ podman run --rm --network none azure-double-dev sh -c 'grep -E "^(ID|VERSION_ID)
 podman volume create azure-double-workspace
 podman volume create azure-double-registry
 podman volume create azure-double-advisory-dbs
-podman run --rm --volume "$PWD:/source:ro" --volume azure-double-workspace:/workspaces/double azure-double-dev git -c safe.directory='*' clone --quiet /source /workspaces/double
+commit=$(git rev-parse HEAD)
+bundle_dir=$(mktemp -d)
+git bundle create "$bundle_dir/candidate.bundle" HEAD
+chmod a+r "$bundle_dir/candidate.bundle"
+podman run --rm --volume "$bundle_dir/candidate.bundle:/candidate.bundle:ro" --volume azure-double-workspace:/workspaces/double azure-double-dev sh -ec '
+  cd /workspaces/double
+  if test -d .git; then
+    test -z "$(git status --porcelain)"
+    git fetch --quiet /candidate.bundle HEAD
+  else
+    git clone --quiet --no-checkout /candidate.bundle .
+  fi
+  git checkout --quiet --detach "$1"
+  test "$(git rev-parse HEAD)" = "$1"
+' sh "$commit"
+rm "$bundle_dir/candidate.bundle"
+rmdir "$bundle_dir"
 set -- --volume azure-double-workspace:/workspaces/double --volume azure-double-registry:/home/dev/.cargo/registry --volume azure-double-advisory-dbs:/home/dev/.cargo/advisory-dbs --workdir /workspaces/double
 podman run --rm "$@" azure-double-dev sh -c 'cargo fetch --locked && cargo deny fetch db'
-podman run --rm --network none --env CARGO_NET_OFFLINE=true "$@" azure-double-dev cargo xtask ci
+podman run --rm --network none --env CARGO_NET_OFFLINE=true "$@" azure-double-dev sh -ec '
+  test "$(git rev-parse HEAD)" = "$1"
+  test -z "$(git status --porcelain)"
+  cargo xtask ci
+' sh "$commit"
 ```
 
-The second command prints `ID=azurelinux`, a `VERSION_ID` that starts with `4`, and `dev`. The last command runs every check with the network off and exits with status 0 when they pass. To remove what these commands created, run `podman volume rm azure-double-workspace azure-double-registry azure-double-advisory-dbs` and `podman image rm azure-double-dev`.
+The second command prints `ID=azurelinux`, a `VERSION_ID` that starts with `4`, and `dev`. The last command runs every check with the network off and exits with status 0 when they pass. For the [pull request hook exception](../.github/instructions/pull-requests.instructions.md), use `cargo xtask lint` in place of `cargo xtask ci` in the last command and record the command, commit and result in the pull request description. Repeat from `commit=$(git rev-parse HEAD)` after each change to the commit you mean to push. To remove what these commands created, run `podman volume rm azure-double-workspace azure-double-registry azure-double-advisory-dbs` and `podman image rm azure-double-dev`.
 
 ## Build the factory programs for Windows
 
