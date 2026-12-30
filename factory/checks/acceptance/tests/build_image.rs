@@ -74,6 +74,7 @@ fn main() -> ExitCode {
         a_client_never_removes_another_clients_resources,
         redirected_run_storage_is_rejected,
         the_committed_pins_are_checked_not_the_worktree,
+        the_build_image_gets_lf_even_when_the_host_uses_crlf,
         the_image_tag_follows_the_provisioning_inputs,
         an_unlabelled_image_with_the_pinned_facts_is_accepted,
         a_labelled_image_on_another_base_is_rejected,
@@ -968,6 +969,8 @@ fn scratch_repo(stand_ins: &StandIns, name: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&repo);
     fs::create_dir_all(repo.join("xtask/ci")).unwrap();
     let (base, channel) = stand_ins.pins.split_once('\t').unwrap();
+    fs::write(repo.join(".gitattributes"), "* text=auto\n").unwrap();
+    fs::write(repo.join("schema.json"), "{\n}\n").unwrap();
     fs::write(repo.join("xtask/ci/azure-linux-image"), format!("{base}\n")).unwrap();
     fs::write(
         repo.join("rust-toolchain.toml"),
@@ -987,6 +990,21 @@ fn scratch_repo(stand_ins: &StandIns, name: &str) -> PathBuf {
         assert!(command.status().unwrap().success());
     }
     repo
+}
+
+fn the_build_image_gets_lf_even_when_the_host_uses_crlf(stand_ins: &StandIns) {
+    let repo = scratch_repo(stand_ins, "line-endings");
+    let checked = stand_ins.check_in(
+        &repo,
+        &[
+            ("GIT_CONFIG_COUNT", OsStr::new("1")),
+            ("GIT_CONFIG_KEY_0", OsStr::new("core.eol")),
+            ("GIT_CONFIG_VALUE_0", OsStr::new("crlf")),
+        ],
+    );
+    assert_eq!(checked.starting(&["commit"]).len(), 1, "{}", checked.stderr);
+    let copied = stand_ins.dir.path("engine/record/schema");
+    assert_eq!(fs::read(copied).unwrap(), b"{\n}\n");
 }
 
 /// Makes `link` a symbolic link, or on Windows a junction, to the directory `to`.

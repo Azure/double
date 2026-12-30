@@ -136,6 +136,16 @@ fn record(args: &[String]) {
         .open(log)
         .unwrap();
     writeln!(file, "{}", serde_json::to_string(args).unwrap()).unwrap();
+    if let [command, source, target] = args
+        && command == "cp"
+        && target.ends_with(":/build")
+    {
+        fs::write(state("record", "build"), source).unwrap();
+        let schema = Path::new(source).join("schema.json");
+        if schema.is_file() {
+            fs::copy(schema, state("record", "schema")).unwrap();
+        }
+    }
 }
 
 /// The Cargo that built the tests, for a fixture workspace: it builds in the workspace's own
@@ -159,11 +169,6 @@ fn fixture_cargo() -> Command {
 fn podman(args: &[String]) -> ExitCode {
     record(args);
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    if let ["cp", source, target] = words.as_slice()
-        && target.ends_with(":/build")
-    {
-        fs::write(state("record", "build"), source).unwrap();
-    }
     match words.as_slice() {
         ["info", ..] => {
             let engine = env::var(ENGINE).unwrap();
