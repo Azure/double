@@ -1,7 +1,7 @@
 //! Reviews one pull request head with the pr-review workflow and returns the report.
 //!
 //! The watcher keeps a repository under its state directory. For each review it fetches the
-//! trusted branch, the target branch, and the pull request's head into the clone, writes the
+//! trusted branch (`main`), the target branch, and the pull request's head into the clone, writes the
 //! commits bundle and the `pull-request` input, makes the run's own repository from the trusted
 //! branch with `runner isolate`, and runs the workflow with `agent-dispatch`, as
 //! docs/factory/workflows/pr-review.md describes. The workflow, the prompt, the agent, and the
@@ -31,8 +31,6 @@ pub(crate) struct Request<'a> {
 pub(crate) struct Setup<'a> {
     pub(crate) state: &'a Path,
     pub(crate) source: &'a str,
-    /// The branch whose workflow, prompt, agent, and checks run, as review.rs's top says.
-    pub(crate) trusted: &'a str,
     pub(crate) agent: &'a [String],
 }
 
@@ -74,6 +72,10 @@ pub(crate) enum Preparation {
     Skip(String),
 }
 
+/// The branch whose workflow, prompt, agent, checks, and rules every review uses. No option changes
+/// it, because another branch can hold rules that nobody reviewed.
+const TRUSTED: &str = "main";
+
 /// The file in the trusted branch that the review runs.
 const WORKFLOW: &str = "factory/workflows/pr-review.yaml";
 
@@ -95,7 +97,7 @@ pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Pre
             "--no-tags",
             setup.source,
             &format!("+refs/heads/{branch}:refs/heads/{target}"),
-            &format!("+refs/heads/{}:refs/heads/{trusted}", setup.trusted),
+            &format!("+refs/heads/{TRUSTED}:refs/heads/{trusted}"),
             &format!("+refs/pull/{number}/head:refs/heads/{local}"),
         ],
     )?;
@@ -112,8 +114,7 @@ pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Pre
     )?;
     if listed.is_empty() {
         return Ok(Preparation::Skip(format!(
-            "the trusted branch `{}` has no {WORKFLOW}",
-            setup.trusted
+            "the trusted branch `{TRUSTED}` has no {WORKFLOW}"
         )));
     }
     let target = text("git", &["rev-parse", &target], Some(&repository))?;

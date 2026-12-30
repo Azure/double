@@ -22,15 +22,28 @@ The run takes two inputs. `pull-request` is a JSON file that [pull-request.schem
 
 `commits` is a [Git bundle](https://git-scm.com/docs/git-bundle) of the commits from where the head leaves the trusted branch to `head`, which are the pull request's commits and, for a pull request stacked on another branch, that branch's commits the trusted branch lacks, and for a re-review to the earlier head too, so the agent compares the commits the earlier head added on its base with those the head adds on `base`. A force push can remove the earlier head from GitHub; when it can't be fetched, run a first review instead.
 
-The run's working directory is a repository of a branch you trust that holds this workflow, normally `main`, so the workflow, the step's prompt, the agent's definition, and the checks come from that branch, never from the pull request or the branch it merges into. Those branches reach the agent only as data, through the bundle. The agent reads the rules, `AGENTS.md`, the contribution review skill, and the instruction files they link, from the working directory too, never at `base`, because a pull request stacked on a branch nobody reviewed could change that branch's rules to pass itself. Don't run the workflow from the target branch of a pull request stacked on a branch you haven't reviewed: that branch's workflow and checks run on your machine.
+The run's working directory is a repository of `main`, the trusted branch, so the workflow, the step's prompt, the agent's definition, and the checks come from that branch, never from the pull request or the branch it merges into. Those branches reach the agent only as data, through the bundle. The agent reads the rules, `AGENTS.md`, the contribution review skill, and the instruction files they link, from the working directory too, never at `base`, because a pull request stacked on a branch nobody reviewed could change that branch's rules to pass itself. Don't run the workflow from any other branch: its rules can differ from `main`, and its workflow and checks run on your machine. Nothing in the workflow checks this: the commands in [Run it](#run-it) do, and the run's output doesn't record the commit.
 
 ## Run it
 
-`TARGET_BRANCH` is the branch the pull request merges into: `main`, or the branch below it in a stack. `TRUSTED_BRANCH` is the branch the run's repository comes from, normally `main`.
+Do steps 1 to 4 on the host, before you start the container that [isolates the run](#run-untrusted-pull-requests-in-isolation). `CLONE` is a clone of `https://github.com/Azure/double`, `WORKDIR` is a path outside any Git repository where nothing exists, and `TARGET_BRANCH` is the branch the pull request merges into: `main`, or the branch below it in a stack.
 
-1. In a clone that holds the trusted branch, the target branch, and the pull request's head, such as one that ran `git fetch origin TRUSTED_BRANCH TARGET_BRANCH +pull/NUMBER/head:review-NUMBER`, whose `+` moves `review-NUMBER` after a force push, find the merge base, the input's `base`, with `git merge-base review-NUMBER origin/TARGET_BRANCH`.
-2. Write the bundle with `git bundle create commits.bundle review-NUMBER ^TRUSTED_BASE`, with `TRUSTED_BASE` the output of `git merge-base review-NUMBER origin/TRUSTED_BRANCH`. For a re-review, fetch the earlier head too, with `git fetch origin +EARLIER:earlier-NUMBER`, with `EARLIER` the full SHA of the head the earlier review read, and add `earlier-NUMBER` before `^TRUSTED_BASE`.
-3. Make the run's repository from the trusted branch with `runner isolate --source CLONE --base TRUSTED --branch review --dir WORKDIR`, as [Give a run its own repository](../../../factory/runner/README.md#give-a-run-its-own-repository) describes, with `TRUSTED` the full SHA of `origin/TRUSTED_BRANCH`.
+1. Make the run's repository from the official repository's current `main`:
+
+   ```bash
+   (
+     set -e
+     git -C CLONE fetch --quiet --no-tags https://github.com/Azure/double +refs/heads/main:refs/review/main
+     trusted=$(git -C CLONE rev-parse --verify 'refs/review/main^{commit}')
+     runner isolate --source CLONE --base "$trusted" --branch review --dir WORKDIR
+     test "$(git -C WORKDIR rev-parse HEAD)" = "$trusted"
+     echo "WORKDIR is main at $trusted"
+   )
+   ```
+
+   Go on only when the last line says `WORKDIR is main at` and a full commit ID. The commands stop before that line when the fetch fails, when `WORKDIR` already exists, or when it isn't at the commit that was fetched. Your own branches and changes in `CLONE` don't reach `WORKDIR`. [Give a run its own repository](../../../factory/runner/README.md#give-a-run-its-own-repository) describes `runner isolate`. `runner`, `agent-dispatch`, and `prompts` come from your `PATH`, not from `WORKDIR`, so build them from `main` too.
+2. In `CLONE`, fetch the target branch and the pull request's head with `git fetch https://github.com/Azure/double +refs/heads/TARGET_BRANCH:refs/review/target +pull/NUMBER/head:review-NUMBER`, whose `+` moves `review-NUMBER` after a force push. Find the merge base, the input's `base`, with `git merge-base review-NUMBER refs/review/target`.
+3. Write the bundle with `git bundle create commits.bundle review-NUMBER ^TRUSTED_BASE`, with `TRUSTED_BASE` the output of `git merge-base review-NUMBER refs/review/main`. For a re-review, fetch the earlier head too, with `git fetch https://github.com/Azure/double +EARLIER:earlier-NUMBER`, with `EARLIER` the full SHA of the head the earlier review read, and add `earlier-NUMBER` before `^TRUSTED_BASE`.
 4. Write the `pull-request` file with the fields above.
 5. Run the workflow with an agent program, as [Dispatch agent steps to an agent program](../agent-dispatch.md) describes, with the agent's tools limited as [Limit the agent's tools](#limit-the-agents-tools) says:
 
