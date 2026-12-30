@@ -186,6 +186,13 @@ impl Compute {
         if model["properties"]["orchestrationMode"] == "Flexible" {
             return unsupported("Azure Double doesn't support Flexible orchestrationMode.");
         }
+        if let Some(field) =
+            unsupported_profile_field(&model["properties"]["virtualMachineProfile"])
+        {
+            return unsupported(&format!(
+                "Azure Double doesn't support virtualMachineProfile.{field}."
+            ));
+        }
         if !supported(&model, name) {
             return unsupported(
                 "Azure Double supports Uniform scale sets in westus with a SKU, Manual upgrade policy and VM profile.",
@@ -285,8 +292,19 @@ fn supported(model: &Value, name: &str) -> bool {
         && supported_profile(&properties["virtualMachineProfile"])
 }
 
+/// The first `virtualMachineProfile` field other than the storage, OS and network profiles, such
+/// as `extensionProfile`, whose extensions Azure would install on each VM.
+fn unsupported_profile_field(profile: &Value) -> Option<&str> {
+    profile
+        .as_object()?
+        .keys()
+        .map(String::as_str)
+        .find(|key| !matches!(*key, "storageProfile" | "osProfile" | "networkProfile"))
+}
+
 fn supported_profile(profile: &Value) -> bool {
-    profile["storageProfile"]["imageReference"].is_object()
+    unsupported_profile_field(profile).is_none()
+        && profile["storageProfile"]["imageReference"].is_object()
         && profile["osProfile"]["adminUsername"].is_string()
         && profile["osProfile"].get("adminPassword").is_none()
         && profile["osProfile"]["linuxConfiguration"]["ssh"]["publicKeys"]

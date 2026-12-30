@@ -22,5 +22,11 @@
   ],
   "flexible-local-boundary": [
     "tests/acceptance/compute/run.py::test_flexible_local_boundary"
+  ],
+  "extension-local-boundary": [
+    "tests/acceptance/compute/run.py::test_extension_local_boundary"
+  ],
+  "group-delete-after-sets": [
+    "tests/acceptance/compute/run.py::test_group_delete_after_sets"
   ]
 }

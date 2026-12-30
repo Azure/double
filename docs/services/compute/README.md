@@ -13,12 +13,17 @@ The [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resou
 | `VirtualMachineScaleSets_List` | [GET](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json) |
 | `VirtualMachineScaleSets_Delete` | [DELETE](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json) |
 | `ResourceGroups_CreateOrUpdate` | [PUT](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json#L529) |
+| `ResourceGroups_Delete` | [DELETE](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json#L628) |
 | `OpenID Connect discovery` | [GET](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc#fetch-the-openid-configuration-document) |
 | `OAuth 2.0 client credentials token request` | [POST](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow#first-case-access-token-request-with-a-shared-secret) |
 | `OpenID Connect v1.0 discovery` | [GET](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens#v10-and-v20-access-tokens) |
 | `Fetch signing keys from the discovery document's jwks_uri` | [GET](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens#validate-the-signature) |
 
 Send the complete model again to replace the tags. A tag omitted from the new map disappears. Wait for `begin_create_or_update(...).result()` before reading the set with `get`. Iterate `list` to follow the group's `nextLink` pages. After `begin_delete(...).result()`, check that the set is absent from the list. A second delete returns HTTP 204.
+
+Delete every scale set in a resource group before you delete the group. Azure deletes a group's resources with it, but Azure Double's Resource Manager can't delete another service's resources. While the group holds a scale set, its delete fails with HTTP 501 `NotImplemented` and the group and the set stay. After the last set's delete completes, the group delete succeeds.
+
+A `virtualMachineProfile` holds only `storageProfile`, `osProfile` and `networkProfile`. Any other profile field, such as `extensionProfile`, fails with HTTP 501 `NotImplemented` before anything is saved, and the error message names the field, because Azure Double installs no extensions or other VM software.
 
 ### Full Compute operation reference
 
@@ -327,3 +332,5 @@ In the portal, open [Management](../../portal.md#management). Find `azure-double
 - `compute-claims-retry`: ordinary local requests do not trigger a claims challenge, so the client does not retry with extra claims.
 - `references-only`: Azure Double stores the supplied references without checking subnet existence or regional size availability.
 - "Run instances, verify infrastructure dependencies, use Flexible orchestration or manage capacity." Azure Double stores capacity as a number, starts no machines and rejects `Flexible` orchestration.
+- `extension-local-boundary`: Azure Double refuses `extensionProfile` and every other `virtualMachineProfile` field outside the storage, OS and network profiles. It installs nothing on VMs.
+- `group-delete-after-sets`: Azure deletes a group's scale sets with the group. Azure Double refuses the group delete until you delete the sets.

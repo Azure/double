@@ -131,6 +131,7 @@ class ScaleSets(unittest.TestCase):
                 credential_scopes=[SCOPE], transport=self.transport(self.observe), **options))
 
         groups = client(ResourceManagementClient, api_version="2024-11-01").resource_groups
+        self.groups = groups
         self.sets = client(ComputeManagementClient).virtual_machine_scale_sets
         for name in ("workers", "archive"):
             group = groups.create_or_update(name, {"location": "westus"})
@@ -267,6 +268,34 @@ class ScaleSets(unittest.TestCase):
             self.put({"location": "westus", "properties": {"orchestrationMode": "Flexible"}},
                      "flexpool")
         self.assertNotIn("flexpool", [item.name.lower() for item in self.sets.list("workers")])
+
+    def test_extension_local_boundary(self):
+        self.create_groups()
+        model = uniform(self.subscription)
+        model["properties"]["virtualMachineProfile"]["extensionProfile"] = {"extensions": [{
+            "name": "setup", "properties": {
+                "publisher": "Microsoft.Azure.Extensions", "type": "CustomScript",
+                "typeHandlerVersion": "2.1", "settings": {"commandToExecute": "true"}}}]}
+        before = [item.id.lower() for item in self.sets.list("workers")]
+        with self.assertRaises(HttpResponseError) as raised:
+            self.put(model, "extpool")
+        self.assertEqual((raised.exception.status_code, raised.exception.error.code),
+                         (501, "NotImplemented"))
+        self.assertIn("extensionProfile", raised.exception.error.message)
+        self.assertEqual([item.id.lower() for item in self.sets.list("workers")], before)
+
+    def test_group_delete_after_sets(self):
+        self.create_groups()
+        self.put(uniform(self.subscription))
+        with self.assertRaises(HttpResponseError) as raised:
+            self.groups.begin_delete("workers", polling_interval=1).result()
+        self.assertEqual((raised.exception.status_code, raised.exception.error.code),
+                         (501, "NotImplemented"))
+        self.assertTrue(self.groups.check_existence("workers"))
+        self.assertEqual(self.sets.get("workers", "pool").id.lower(), self.pool_id.lower())
+        self.assertIsNone(self.sets.begin_delete("workers", "pool").result())
+        self.assertIsNone(self.groups.begin_delete("workers", polling_interval=1).result())
+        self.assertFalse(self.groups.check_existence("workers"))
 
 
 if __name__ == "__main__":
