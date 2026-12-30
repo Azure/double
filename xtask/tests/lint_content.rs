@@ -2492,6 +2492,50 @@ fn a_production_file_beside_its_test_double_is_read() {
 }
 
 #[test]
+fn a_test_constant_does_not_replace_a_routes_path() {
+    let scratch = Scratch::new("boundary-test-constant");
+    scratch.stage("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+    member(
+        &scratch,
+        "azure-double-arm",
+        &format!(
+            "[dependencies]\n{}{}",
+            path_dependency("azure-double-gadgets"),
+            path_dependency("azure-double-widgets")
+        ),
+    );
+    member(&scratch, "azure-double-gadgets", "");
+    member(&scratch, "azure-double-widgets", "");
+    let path = "const PATH: &str = \"/subscriptions/{subscriptionId}/providers/Microsoft.Example/widgets/{name}\";\n";
+    let test_module = "#[cfg(test)]\nmod tests {\n    const PATH: &str = \"/healthz\";\n}\n";
+    scratch.stage(
+        "crates/azure-double-widgets/src/routes.rs",
+        &format!("{path}{}{test_module}", manager_route("GET", "PATH")),
+    );
+    scratch.stage("crates/azure-double-gadgets/src/paths.rs", path);
+    scratch.stage(
+        "crates/azure-double-gadgets/src/routes.rs",
+        &format!("use crate::paths::PATH;\n{}", manager_route("GET", "PATH")),
+    );
+    scratch.stage(
+        "crates/azure-double-gadgets/src/store.rs",
+        &format!("#[cfg(test)]\nconst PATH: &str = \"/healthz\";\n{test_module}"),
+    );
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for finding in [
+        "error: crates/azure-double-arm/Cargo.toml:6: azure-double-arm depends on azure-double-gadgets, whose route template at crates/azure-double-gadgets/src/routes.rs:4 declares a Resource Manager resource type.",
+        "error: crates/azure-double-arm/Cargo.toml:7: azure-double-arm depends on azure-double-widgets, whose route template at crates/azure-double-widgets/src/routes.rs:4 declares a Resource Manager resource type.",
+        "The tracked files break the content rules in 2 places.",
+    ] {
+        assert!(output.contains(finding), "{finding}\n{output}");
+    }
+}
+
+#[test]
 fn resource_manager_may_not_depend_on_a_providers_crate() {
     let scratch = Scratch::new("boundary-provider");
     scratch.stage("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
