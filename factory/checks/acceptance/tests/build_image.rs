@@ -1238,15 +1238,42 @@ fn the_provisioning_log_keeps_each_steps_output(stand_ins: &StandIns) {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// The standard library has Unix sockets only on Unix, so only there can a local engine's live
-/// socket be stood in. Elsewhere the remote engine's socket, which the first test reuses, is the
-/// reuse there is.
+/// The standard library has Unix sockets and file modes only on Unix, so only there can a local
+/// engine's live socket be stood in, or a copy lose its modes. Elsewhere the remote engine's
+/// socket, which the first test reuses, is the reuse there is.
 #[cfg(unix)]
 fn unix_only() -> Vec<Test> {
     tests![
         a_local_engine_serving_its_socket_is_reused,
         a_long_temporary_folder_still_gets_a_short_service_socket,
+        provisioning_restores_the_committed_file_modes,
     ]
+}
+
+/// A host that records no file modes, such as Windows, copies the clone in with one mode for every
+/// file. Provisioning gives each tracked file the mode its commit records, so a tracked script
+/// runs in the image and a tracked file that isn't executable stays so.
+#[cfg(unix)]
+fn provisioning_restores_the_committed_file_modes(stand_ins: &StandIns) {
+    for copied in ["644", "755"] {
+        let dir = scripted(stand_ins);
+        let settings = stand_ins.settings();
+        let checked = stand_ins.check_scripts(
+            &dir,
+            &[
+                ("DOUBLE_CARGO_CONFIG", settings.as_os_str()),
+                (engine::ONE_MODE, OsStr::new(copied)),
+            ],
+        );
+        let modes = fs::read_to_string(dir.join("modes"))
+            .unwrap_or_else(|_| panic!("no image was committed:\n{}", checked.stderr));
+        assert_eq!(
+            modes, ".githooks/pre-commit\t755\nxtask/ci/provision.sh\t644\n",
+            "copied with mode {copied}:\n{}",
+            checked.stderr
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(not(unix))]
