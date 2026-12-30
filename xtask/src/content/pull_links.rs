@@ -10,6 +10,9 @@ const FOLDERS: [&str; 3] = ["releases", "release-notes", "changelog"];
 /// The words in a file name that mark a changelog or release notes.
 const WORDS: [&str; 3] = ["changes", "releases", "changelog"];
 
+/// The names that mark a changelog only as a file's whole name, such as NEWS.md.
+const WHOLE: [&str; 2] = ["news", "history"];
+
 /// The names written as one word or as several, with their separators removed.
 const JOINED: [&str; 3] = ["changelog", "releasenotes", "whatsnew"];
 
@@ -26,6 +29,7 @@ fn is_changelog(path: &str) -> bool {
         .collect();
     let joined: String = words.concat();
     parts.iter().any(|part| FOLDERS.contains(part))
+        || WHOLE.contains(&stem)
         || words.iter().any(|word| WORDS.contains(word))
         || JOINED.iter().any(|name| joined.contains(name))
 }
@@ -117,6 +121,8 @@ mod tests {
             "docs/services/event-hubs/CHANGELOG.md",
             "docs/services/event-hubs/README-changelog.md",
             "docs/v2/whats-new/changelog/2026.md",
+            "NEWS.md",
+            "docs/HISTORY.md",
         ] {
             assert_eq!(messages(path, LINKS), Vec::<String>::new(), "{path}");
         }
@@ -128,6 +134,8 @@ mod tests {
             "docs/exchanges.md",
             "docs/release-process.md",
             "docs/README.md",
+            "docs/factory-history.md",
+            "docs/news-feed.md",
         ] {
             assert_eq!(messages(path, LINKS).len(), 2, "{path}");
         }
