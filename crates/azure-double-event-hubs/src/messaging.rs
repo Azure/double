@@ -71,10 +71,10 @@ struct Sender {
     path: String,
 }
 
-/// A link that receives the events of a partition through a consumer group.
+/// A link that receives the events of a partition through a consumer group. Like Azure, a receiver
+/// of a consumer group that doesn't exist reads the partition's events, and the group stays absent.
 struct Receiver {
     event_hub: Arc<EventHub>,
-    group: String,
     partition: u32,
     cursor: Cursor,
     /// The store key of the partition's receivers, and this one's number among them.
@@ -185,11 +185,6 @@ impl Session {
     ) -> Result<Role, Error> {
         let event_hub = self.open(hub, path)?;
         let namespace = &event_hub.namespace;
-        if !self.hubs.has_group(&event_hub, group) {
-            return Err(missing(&format!(
-                "{namespace}/{hub}/ConsumerGroups/{group}"
-            )));
-        }
         let partition = partition_of(id, event_hub.partitions)
             .ok_or_else(|| missing(&format!("{namespace}/{hub}/Partitions/{id}")))?;
         let position = position_of(link)?;
@@ -199,7 +194,6 @@ impl Session {
         let reader = readers::open(&self.hubs.readers, &readers, level)
             .map_err(|refused| not_admitted(&refused, path))?;
         Ok(Role::Receive(Receiver {
-            group: group.to_owned(),
             partition,
             cursor,
             readers,
@@ -227,9 +221,6 @@ impl Session {
         let Role::Receive(receiver) = role else {
             return Ok(());
         };
-        if !self.hubs.has_group(event_hub, &receiver.group) {
-            return Err(missing(&format!("{}/{path}", event_hub.namespace)));
-        }
         if readers::holds(&self.hubs.readers, &receiver.readers, receiver.reader) {
             Ok(())
         } else {

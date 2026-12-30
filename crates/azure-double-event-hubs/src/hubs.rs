@@ -127,12 +127,6 @@ impl Hubs {
             .is_some_and(|current| current.incarnation == event_hub.incarnation)
     }
 
-    /// Whether the event hub has the consumer group `group`: `$Default`, or one a request created.
-    pub(crate) fn has_group(&self, event_hub: &EventHub, group: &str) -> bool {
-        group.eq_ignore_ascii_case(DEFAULT_GROUP)
-            || self.groups.get(&group_key(event_hub, group)).is_some()
-    }
-
     /// Removes the event hub, its consumer groups, its events, and its receivers. Returns whether it
     /// existed.
     pub(crate) fn delete_event_hub(&self, namespace: &str, event_hub: &str) -> bool {
