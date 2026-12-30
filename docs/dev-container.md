@@ -34,7 +34,8 @@ chmod a+r "$bundle_dir/candidate.bundle"
 run_podman run --rm --mount "type=bind,source=$(host_path "$bundle_dir/candidate.bundle"),target=/candidate.bundle,readonly" --volume azure-double-workspace:/workspaces/double azure-double-dev sh -ec '
   cd /workspaces/double
   if test -d .git; then
-    test -z "$(git status --porcelain)"
+    status=$(git status --porcelain)
+    test -z "$status"
     git fetch --quiet /candidate.bundle HEAD
   else
     git clone --quiet --no-checkout /candidate.bundle .
@@ -48,7 +49,8 @@ set -- --volume azure-double-workspace:/workspaces/double --volume azure-double-
 run_podman run --rm "$@" azure-double-dev sh -c 'cargo fetch --locked && cargo deny fetch db'
 run_podman run --rm --network none --env CARGO_NET_OFFLINE=true "$@" azure-double-dev sh -ec '
   test "$(git rev-parse HEAD)" = "$1"
-  test -z "$(git status --porcelain)"
+  status=$(git status --porcelain)
+  test -z "$status"
   cargo xtask ci
 ' sh "$commit"
 ```
