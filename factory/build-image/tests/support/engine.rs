@@ -66,6 +66,8 @@ pub(crate) const ONE_MODE: &str = "BUILD_IMAGE_TEST_ONE_MODE";
 pub(crate) const PROBED: [&str; 2] = [".githooks/pre-commit", "xtask/ci/provision.sh"];
 /// Set, `git ls-tree` fails in each provisioning step the stand-in runs, as [`STEP`] says.
 pub(crate) const LISTING_FAILS: &str = "BUILD_IMAGE_TEST_LISTING_FAILS";
+/// A file creation mask, such as `077`, that each provisioning step the stand-in runs starts with.
+pub(crate) const UMASK: &str = "BUILD_IMAGE_TEST_UMASK";
 /// The bash that runs the provisioning steps.
 pub(crate) const BASH: &str = "BUILD_IMAGE_TEST_BASH";
 /// Where the stand-in engine keeps the labels of the resources the check created.
@@ -594,6 +596,9 @@ fn contained(words: &[&str]) -> ExitCode {
     if env::var_os(LISTING_FAILS).is_some() {
         command.env("STAND_IN_LISTING_FAILS", "1");
     }
+    if let Some(mask) = env::var_os(UMASK) {
+        command.env("STAND_IN_UMASK", mask);
+    }
     for var in options(&vars, "--env") {
         let (name, value) = var.split_once('=').unwrap();
         if name != "HOME" {
@@ -608,13 +613,15 @@ fn contained(words: &[&str]) -> ExitCode {
 /// `$HOME` is dev's home in the container's folder, the input cache is the folder the check
 /// mounted at `/input-cache`, and the tool stand-ins come first on `PATH`. Paths convert to
 /// bash's own form where bash is Git's, on Windows. With [`LISTING_FAILS`] set, `git ls-tree`
-/// fails, as Git does when it can't read the copied clone, and every other Git command runs.
+/// fails, as Git does when it can't read the copied clone, and every other Git command runs. With
+/// [`UMASK`] set, the step starts with that file creation mask.
 pub(crate) const STEP: &str = r#"
 posix() { cygpath -u "$1" 2>/dev/null || printf '%s' "$1"; }
 export PATH="$(posix "$STUBS"):$PATH" SOURCES="$(posix "$SOURCES")"
 export STAND_IN_BUILD="$(posix "$STAND_IN_BUILD")" HOME="$(posix "$STAND_IN_HOME")"
 cd() { if [[ ${1:-} == /build ]]; then builtin cd "$STAND_IN_BUILD"; else builtin cd "$@"; fi; }
 export -f cd
+if [[ -n ${STAND_IN_UMASK:-} ]]; then umask "$STAND_IN_UMASK"; fi
 if [[ -n ${STAND_IN_LISTING_FAILS:-} ]]; then
     git() {
         if [[ ${1:-} == ls-tree ]]; then echo "fatal: stand-in listing failure" >&2; return 128; fi

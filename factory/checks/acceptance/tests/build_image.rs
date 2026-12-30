@@ -1280,7 +1280,8 @@ fn unix_only() -> Vec<Test> {
 
 /// A host that records no file modes, such as Windows, copies the clone in with one mode for every
 /// file. Provisioning gives each tracked file the mode its commit records, so a tracked script
-/// runs in the image and a tracked file that isn't executable stays so.
+/// runs in the image and a tracked file that isn't executable stays so, whatever the file creation
+/// mask of the provisioning steps.
 #[cfg(unix)]
 fn provisioning_restores_the_committed_file_modes(stand_ins: &StandIns) {
     for copied in ["644", "755"] {
@@ -1291,6 +1292,7 @@ fn provisioning_restores_the_committed_file_modes(stand_ins: &StandIns) {
             &[
                 ("DOUBLE_CARGO_CONFIG", settings.as_os_str()),
                 (engine::ONE_MODE, OsStr::new(copied)),
+                (engine::UMASK, OsStr::new("077")),
             ],
         );
         let modes = fs::read_to_string(dir.join("modes"))
