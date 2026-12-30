@@ -432,10 +432,10 @@ committed_modes() {
     done < "$listing"
     rm -f "$listing"
     if ((${#executable[@]})); then
-        printf '%s\0' "${executable[@]}" | xargs -0 chmod +x --
+        printf '%s\0' "${executable[@]}" | xargs -0 chmod a+x --
     fi
     if ((${#plain[@]})); then
-        printf '%s\0' "${plain[@]}" | xargs -0 chmod -x --
+        printf '%s\0' "${plain[@]}" | xargs -0 chmod a-x --
     fi
 }
 
