@@ -26,6 +26,8 @@ mod sql;
 mod topics;
 
 use bus::Bus;
+use namespaces::NamespaceRoute;
+use topics::TopicRoute;
 
 /// The service's short name in `docs/services/services.yaml`.
 const NAME: &str = "service-bus";
@@ -74,11 +76,16 @@ struct ServiceBus {
 
 impl Provider for ServiceBus {
     fn routes(&self) -> Vec<Route> {
-        namespaces::routes()
+        let mut routes = NamespaceRoute::routes();
+        routes.extend(TopicRoute::routes());
+        routes
     }
 
     fn access(&self, call: &Call<'_>) -> Option<Access> {
-        namespaces::access(call.route)
+        let action = NamespaceRoute::of(call)
+            .map(namespaces::action)
+            .or_else(|| TopicRoute::of(call).map(topics::action))?;
+        Some(namespaces::access(action))
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {

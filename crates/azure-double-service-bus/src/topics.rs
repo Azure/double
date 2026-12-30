@@ -13,7 +13,7 @@ use azure_double_provider::http::StatusCode;
 use azure_double_provider::namespaces::{date_time, invalid_content, not_implemented, unserved};
 use azure_double_provider::resources::decode;
 use azure_double_provider::response::{self, error};
-use azure_double_provider::{Call, Origins, Response};
+use azure_double_provider::{Call, Origins, Response, routes};
 use azure_double_state::Precondition;
 use serde_json::{Value, json};
 
@@ -25,18 +25,36 @@ use crate::namespaces::{
 };
 use crate::rules::{self, DEFAULT_RULE, Rule};
 
-pub(crate) const TOPIC_PUT: &str = "service-bus-topic-put";
-pub(crate) const TOPIC_GET: &str = "service-bus-topic-get";
-pub(crate) const TOPIC_LIST: &str = "service-bus-topic-list";
-pub(crate) const TOPIC_DELETE: &str = "service-bus-topic-delete";
-pub(crate) const SUBSCRIPTION_PUT: &str = "service-bus-subscription-put";
-pub(crate) const SUBSCRIPTION_GET: &str = "service-bus-subscription-get";
-pub(crate) const SUBSCRIPTION_LIST: &str = "service-bus-subscription-list";
-pub(crate) const SUBSCRIPTION_DELETE: &str = "service-bus-subscription-delete";
-pub(crate) const RULE_PUT: &str = "service-bus-topic-rule-put";
-pub(crate) const RULE_GET: &str = "service-bus-topic-rule-get";
-pub(crate) const RULE_LIST: &str = "service-bus-topic-rule-list";
-pub(crate) const RULE_DELETE: &str = "service-bus-topic-rule-delete";
+routes! {
+    /// Resource Manager requests for topics, subscriptions, and rules.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum TopicRoute<'a> on ResourceManager {
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}", operation = "Topics_CreateOrUpdate")]
+        PutTopic { subscriptionId, resourceGroupName, namespaceName, topicName } = "service-bus-topic-put",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}", operation = "Topics_Get")]
+        GetTopic { subscriptionId, resourceGroupName, namespaceName, topicName } = "service-bus-topic-get",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics", operation = "Topics_ListByNamespace")]
+        ListTopics { subscriptionId, resourceGroupName, namespaceName } = "service-bus-topic-list",
+        #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}", operation = "Topics_Delete")]
+        DeleteTopic { subscriptionId, resourceGroupName, namespaceName, topicName } = "service-bus-topic-delete",
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}", operation = "Subscriptions_CreateOrUpdate")]
+        PutSubscription { subscriptionId, resourceGroupName, namespaceName, topicName, subscriptionName } = "service-bus-subscription-put",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}", operation = "Subscriptions_Get")]
+        GetSubscription { subscriptionId, resourceGroupName, namespaceName, topicName, subscriptionName } = "service-bus-subscription-get",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions", operation = "Subscriptions_ListByTopic")]
+        ListSubscriptions { subscriptionId, resourceGroupName, namespaceName, topicName } = "service-bus-subscription-list",
+        #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}", operation = "Subscriptions_Delete")]
+        DeleteSubscription { subscriptionId, resourceGroupName, namespaceName, topicName, subscriptionName } = "service-bus-subscription-delete",
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}/rules/{ruleName}", operation = "Rules_CreateOrUpdate")]
+        PutRule { subscriptionId, resourceGroupName, namespaceName, topicName, subscriptionName, ruleName } = "service-bus-topic-rule-put",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}/rules/{ruleName}", operation = "Rules_Get")]
+        GetRule { subscriptionId, resourceGroupName, namespaceName, topicName, subscriptionName, ruleName } = "service-bus-topic-rule-get",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}/rules", operation = "Rules_ListBySubscriptions")]
+        ListRules { subscriptionId, resourceGroupName, namespaceName, topicName, subscriptionName } = "service-bus-topic-rule-list",
+        #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}/rules/{ruleName}", operation = "Rules_Delete")]
+        DeleteRule { subscriptionId, resourceGroupName, namespaceName, topicName, subscriptionName, ruleName } = "service-bus-topic-rule-delete",
+    }
+}
 
 const TOPIC_TYPE: &str = "Microsoft.ServiceBus/namespaces/topics";
 const SUBSCRIPTION_TYPE: &str = "Microsoft.ServiceBus/namespaces/topics/subscriptions";
@@ -64,35 +82,151 @@ const READ_ONLY: [&str; 7] = [
     "updatedAt",
 ];
 
+/// The Azure role-based access control action that `route` requires.
+pub(crate) fn action(route: TopicRoute<'_>) -> &'static str {
+    match route {
+        TopicRoute::PutTopic { .. } => "Microsoft.ServiceBus/namespaces/topics/write",
+        TopicRoute::GetTopic { .. } | TopicRoute::ListTopics { .. } => {
+            "Microsoft.ServiceBus/namespaces/topics/read"
+        }
+        TopicRoute::DeleteTopic { .. } => "Microsoft.ServiceBus/namespaces/topics/delete",
+        TopicRoute::PutSubscription { .. } => {
+            "Microsoft.ServiceBus/namespaces/topics/subscriptions/write"
+        }
+        TopicRoute::GetSubscription { .. } | TopicRoute::ListSubscriptions { .. } => {
+            "Microsoft.ServiceBus/namespaces/topics/subscriptions/read"
+        }
+        TopicRoute::DeleteSubscription { .. } => {
+            "Microsoft.ServiceBus/namespaces/topics/subscriptions/delete"
+        }
+        TopicRoute::PutRule { .. } => {
+            "Microsoft.ServiceBus/namespaces/topics/subscriptions/rules/write"
+        }
+        TopicRoute::GetRule { .. } | TopicRoute::ListRules { .. } => {
+            "Microsoft.ServiceBus/namespaces/topics/subscriptions/rules/read"
+        }
+        TopicRoute::DeleteRule { .. } => {
+            "Microsoft.ServiceBus/namespaces/topics/subscriptions/rules/delete"
+        }
+    }
+}
+
+impl<'a> TopicRoute<'a> {
+    /// The namespace, topic, subscription, and rule that the path names, each empty when the path
+    /// doesn't name one. The topic, subscription, and rule are as the client escaped them.
+    const fn names(self) -> [&'a str; 4] {
+        match self {
+            Self::ListTopics {
+                namespaceName: namespace,
+                ..
+            } => [namespace, "", "", ""],
+            Self::PutTopic {
+                namespaceName: namespace,
+                topicName: topic,
+                ..
+            }
+            | Self::GetTopic {
+                namespaceName: namespace,
+                topicName: topic,
+                ..
+            }
+            | Self::DeleteTopic {
+                namespaceName: namespace,
+                topicName: topic,
+                ..
+            }
+            | Self::ListSubscriptions {
+                namespaceName: namespace,
+                topicName: topic,
+                ..
+            } => [namespace, topic, "", ""],
+            Self::PutSubscription {
+                namespaceName: namespace,
+                topicName: topic,
+                subscriptionName: subscription,
+                ..
+            }
+            | Self::GetSubscription {
+                namespaceName: namespace,
+                topicName: topic,
+                subscriptionName: subscription,
+                ..
+            }
+            | Self::DeleteSubscription {
+                namespaceName: namespace,
+                topicName: topic,
+                subscriptionName: subscription,
+                ..
+            }
+            | Self::ListRules {
+                namespaceName: namespace,
+                topicName: topic,
+                subscriptionName: subscription,
+                ..
+            } => [namespace, topic, subscription, ""],
+            Self::PutRule {
+                namespaceName: namespace,
+                topicName: topic,
+                subscriptionName: subscription,
+                ruleName: rule,
+                ..
+            }
+            | Self::GetRule {
+                namespaceName: namespace,
+                topicName: topic,
+                subscriptionName: subscription,
+                ruleName: rule,
+                ..
+            }
+            | Self::DeleteRule {
+                namespaceName: namespace,
+                topicName: topic,
+                subscriptionName: subscription,
+                ruleName: rule,
+                ..
+            } => [namespace, topic, subscription, rule],
+        }
+    }
+
+    /// The namespace that the path names.
+    pub(crate) const fn namespace(self) -> &'a str {
+        self.names()[0]
+    }
+}
+
 /// Answers a request on a topic, a subscription or a rule of `namespace`.
-pub(crate) fn handle(bus: &Bus, namespace: &Namespace, call: &Call<'_>) -> Response {
+pub(crate) fn handle(
+    bus: &Bus,
+    namespace: &Namespace,
+    call: &Call<'_>,
+    route: TopicRoute<'_>,
+) -> Response {
     // A client escapes a name in the path, as Azure.ResourceManager.ServiceBus sends `$Default` as
     // `%24Default`, and the entity is the name it escapes.
-    let param = |name| decode(call.param(name).unwrap_or_default());
+    let [_, topic, subscription, rule] = route.names().map(decode);
     let body = call.request.body();
-    let (topic, subscription, rule) = (
-        param("topicName"),
-        param("subscriptionName"),
-        param("ruleName"),
-    );
     let (topic, subscription, rule) = (topic.as_str(), subscription.as_str(), rule.as_str());
-    match call.route {
-        TOPIC_PUT => put_topic(bus, namespace, topic, body),
-        TOPIC_GET => get_topic(bus, namespace, topic),
-        TOPIC_LIST => list_topics(bus, namespace),
-        TOPIC_DELETE => deleted(bus.delete(&entity_key(namespace, topic), |entity| {
-            matches!(entity, Entity::Topic(_))
-        })),
-        SUBSCRIPTION_PUT => {
+    match route {
+        TopicRoute::PutTopic { .. } => put_topic(bus, namespace, topic, body),
+        TopicRoute::GetTopic { .. } => get_topic(bus, namespace, topic),
+        TopicRoute::ListTopics { .. } => list_topics(bus, namespace),
+        TopicRoute::DeleteTopic { .. } => {
+            deleted(bus.delete(&entity_key(namespace, topic), |entity| {
+                matches!(entity, Entity::Topic(_))
+            }))
+        }
+        TopicRoute::PutSubscription { .. } => {
             put_subscription(bus, namespace, topic, subscription, body, call.origins)
         }
-        SUBSCRIPTION_GET => get_subscription(bus, namespace, topic, subscription),
-        SUBSCRIPTION_LIST => list_subscriptions(bus, namespace, topic),
-        SUBSCRIPTION_DELETE => delete_subscription(bus, namespace, topic, subscription),
-        RULE_PUT => put_rule(bus, namespace, topic, subscription, rule, body),
-        RULE_GET => get_rule(bus, namespace, topic, subscription, rule),
-        RULE_LIST => list_rules(bus, namespace, topic, subscription),
-        _ => delete_rule(bus, namespace, topic, subscription, rule),
+        TopicRoute::GetSubscription { .. } => get_subscription(bus, namespace, topic, subscription),
+        TopicRoute::ListSubscriptions { .. } => list_subscriptions(bus, namespace, topic),
+        TopicRoute::DeleteSubscription { .. } => {
+            delete_subscription(bus, namespace, topic, subscription)
+        }
+        TopicRoute::PutRule { .. } => put_rule(bus, namespace, topic, subscription, rule, body),
+        TopicRoute::GetRule { .. } => get_rule(bus, namespace, topic, subscription, rule),
+        TopicRoute::ListRules { .. } => list_rules(bus, namespace, topic, subscription),
+        TopicRoute::DeleteRule { .. } => delete_rule(bus, namespace, topic, subscription, rule),
     }
 }
 
