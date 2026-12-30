@@ -22,16 +22,47 @@ const NAMES: [&str; 9] = [
 /// among others, such as `NEWS.md` but not `news-feed.md`.
 const WHOLE: [&str; 2] = ["news", "history"];
 
-/// The words of a file or folder name, split on anything but a letter or a digit.
-fn words(name: &str) -> Vec<&str> {
-    name.split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect()
+/// The lowercase words of a file or folder name. A name splits at anything but a letter or a
+/// digit, where a lowercase letter meets an uppercase one, and where a letter meets a digit, so
+/// `ReleaseNotes2026` and `CHANGELOGv2` give `release`, `notes`, `2026` and `changelog`, `v`,
+/// `2`.
+fn words(name: &str) -> Vec<String> {
+    let chars: Vec<char> = name.chars().collect();
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    for (index, &c) in chars.iter().enumerate() {
+        if !c.is_ascii_alphanumeric() {
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+            continue;
+        }
+        let split = index > 0 && !word.is_empty() && {
+            let before = chars[index - 1];
+            (before.is_ascii_lowercase() && c.is_ascii_uppercase())
+                || (before.is_ascii_alphabetic() && c.is_ascii_digit())
+                || (before.is_ascii_digit() && c.is_ascii_alphabetic())
+        };
+        if split {
+            // A version mark such as the `v` of `CHANGELOGv2` is its own word.
+            let mark = c.is_ascii_digit() && word.len() > 1 && word.ends_with(['v', 'V']);
+            let tail = if mark { word.pop() } else { None };
+            words.push(std::mem::take(&mut word));
+            if let Some(tail) = tail {
+                words.push(tail.to_string());
+            }
+        }
+        word.push(c);
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words.iter().map(|word| word.to_ascii_lowercase()).collect()
 }
 
 /// Whether a run of whole words in `words` spells one of the names, such as `release` and
 /// `notes`. A name that only spans parts of words, as in `exchange-login`, doesn't count.
-fn names_a_changelog(words: &[&str]) -> bool {
+fn names_a_changelog(words: &[String]) -> bool {
     (0..words.len()).any(|first| {
         (first + 1..=words.len()).any(|last| {
             let joined = words[first..last].concat();
@@ -42,7 +73,7 @@ fn names_a_changelog(words: &[&str]) -> bool {
 }
 
 /// Whether a file's words name one release, such as `release-1.2.0`.
-fn names_a_release(words: &[&str]) -> bool {
+fn names_a_release(words: &[String]) -> bool {
     words.len() > 1
         && words[0] == "release"
         && words[1..].iter().all(|word| {
@@ -55,8 +86,7 @@ fn names_a_release(words: &[&str]) -> bool {
 /// Whether `path` is a changelog or release notes, wherever it lives and however it is named. These
 /// link to pull requests on purpose.
 fn is_changelog(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    let mut parts: Vec<&str> = lower.split('/').collect();
+    let mut parts: Vec<&str> = path.split('/').collect();
     let name = parts.pop().unwrap_or_default();
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     let file = words(stem);
@@ -164,6 +194,12 @@ mod tests {
             "docs/release-note.md",
             "docs/release-1.2.0.md",
             "docs/release/v2.md",
+            "docs/ReleaseNotes2026.md",
+            "docs/ReleaseNotesV2.md",
+            "docs/EventHubsReleaseNotes.md",
+            "docs/CHANGELOG2026.md",
+            "docs/CHANGELOGv2.md",
+            "docs/WhatsNew2026.md",
             "docs/HISTORY.md",
         ] {
             assert_eq!(messages(path, LINKS), Vec::<String>::new(), "{path}");
