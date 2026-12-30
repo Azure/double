@@ -4,7 +4,7 @@
 //!
 //! A service hands its manifest to the registry with
 //! [`Declaration::manifest`](super::Declaration::manifest).
-//! [`Registry::start`](super::Registry::start) merges each running service's manifest with the
+//! [`Registry::start`](super::Registry::start) checks each running service's manifest against the
 //! [`ResourceTypes`] that the routes serve, and refuses one that disagrees with them.
 
 use http::Method;
@@ -17,7 +17,7 @@ pub struct Manifest {
     /// The namespace, such as `Microsoft.KeyVault`.
     pub namespace: &'static str,
     /// The namespace's resource types that the service serves.
-    pub resource_types: &'static [ResourceType],
+    pub resource_types: &'static [ManifestType],
     /// The resource for the default resource group, when the service supplies one.
     pub default_resource: Option<DefaultResource>,
 }
@@ -26,14 +26,14 @@ pub struct Manifest {
 /// [Providers - Get](https://learn.microsoft.com/rest/api/resources/providers/get) reports about
 /// one resource type that its routes can't say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ResourceType {
+pub struct ManifestType {
     /// The type below the namespace, such as `vaults` or `vaults/secrets`.
     pub name: &'static str,
     /// The locations where a resource of the type can be created, by display name, such as
     /// `East US`.
     pub locations: &'static [&'static str],
-    /// The `capabilities` string, such as `SupportsTags, SupportsLocation`, or `None` for a type
-    /// with none.
+    /// The `capabilities` string, such as `SupportsTags, SupportsLocation`, or the string `"None"`
+    /// for a type with no capabilities.
     pub capabilities: &'static str,
 }
 

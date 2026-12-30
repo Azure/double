@@ -50,7 +50,7 @@ use azure_double_provider::http::StatusCode;
 use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use azure_double_provider::portal_extension::{File, HeaderAction, PortalExtension};
 use azure_double_provider::registry::{
-    Built, CLOCK, Declaration, DefaultResource, Endpoint, Manifest, Protocol, ResourceType,
+    Built, CLOCK, Declaration, DefaultResource, Endpoint, Manifest, ManifestType, Protocol,
 };
 use azure_double_provider::stream::StreamHandler;
 use azure_double_provider::{
@@ -89,7 +89,7 @@ const HELP_COMMAND: &str = "azure-double example --help";
 /// The example's Resource Manager manifest, for the one resource type its routes serve.
 const MANIFEST: Manifest = Manifest {
     namespace: "Contoso.Example",
-    resource_types: &[ResourceType {
+    resource_types: &[ManifestType {
         name: "widgets",
         locations: &["East US", "West US"],
         capabilities: "SupportsTags, SupportsLocation",

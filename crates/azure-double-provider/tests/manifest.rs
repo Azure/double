@@ -1,8 +1,9 @@
-//! Provider manifests through the registry's public API: startup merges each running service's
-//! manifest with the resource types its routes serve, and refuses a manifest that disagrees.
+//! Provider manifests through the registry's public API: `Registry::start` checks each running
+//! service's manifest against the `ResourceTypes` that the routes serve, and refuses one that
+//! disagrees with them.
 
 use azure_double_provider::registry::{
-    Built, Declaration, DefaultResource, Handles, Manifest, Registry, RegistryError, ResourceType,
+    Built, Declaration, DefaultResource, Handles, Manifest, ManifestType, Registry, RegistryError,
     Running,
 };
 use azure_double_provider::{Call, Host, Provider, Response, Route};
@@ -13,8 +14,8 @@ const GADGET: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGr
 const SUBSCRIPTION_GADGET: &str =
     "/subscriptions/{subscriptionId}/providers/Contoso.Widgets/gadgets/{gadgetName}";
 
-const fn types(name: &'static str) -> ResourceType {
-    ResourceType {
+const fn types(name: &'static str) -> ManifestType {
+    ManifestType {
         name,
         locations: &["East US"],
         capabilities: "SupportsTags, SupportsLocation",
@@ -22,7 +23,7 @@ const fn types(name: &'static str) -> ResourceType {
 }
 
 const fn manifest(
-    resource_types: &'static [ResourceType],
+    resource_types: &'static [ManifestType],
     default_type: Option<&'static str>,
 ) -> Manifest {
     Manifest {

@@ -62,7 +62,7 @@ mod manifest;
 mod resource_types;
 
 pub use endpoint::{Endpoint, Protocol};
-pub use manifest::{DefaultResource, Manifest, ResourceType};
+pub use manifest::{DefaultResource, Manifest, ManifestType};
 pub use resource_types::{ResourceTypes, Scope, Served, Target};
 
 /// The instance's one service clock, offered by the clock service that every instance starts.
