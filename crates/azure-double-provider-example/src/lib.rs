@@ -12,7 +12,9 @@
 //! `/example/v1.0/stored/{name}` routes there create and read items in the store its management
 //! operations keep, so a test can change and read its data with calls that run at the same time,
 //! and its `/example/v1.0/stored/{name}/wait` route holds a call until the item exists, so a test
-//! can see a management operation finish while a call is held.
+//! can see a management operation finish while a call is held. It declares a Resource Manager
+//! manifest for the `Contoso.Example/widgets` resource type, with `example-widget` as its default
+//! resource, and answers a `PUT` or `GET` of a widget in a resource group with the widget's name.
 //! Also on the Resource
 //! Manager listener, it serves `/metadata/identity/oauth2/token`, the path of the managed-identity
 //! token endpoint of the Azure Instance Metadata Service (IMDS), and answers `example token`, so a
@@ -47,7 +49,9 @@ use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::StatusCode;
 use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use azure_double_provider::portal_extension::{File, HeaderAction, PortalExtension};
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint, Protocol};
+use azure_double_provider::registry::{
+    Built, CLOCK, Declaration, DefaultResource, Endpoint, Manifest, Protocol, ResourceType,
+};
 use azure_double_provider::stream::StreamHandler;
 use azure_double_provider::{
     BODY_LIMIT, Bytes, Call, CommandGroup, Host, Manage, ManagementError, Operation, Provider,
@@ -81,6 +85,20 @@ Prints a greeting. The command exists to test the provider contract.
 ";
 
 const HELP_COMMAND: &str = "azure-double example --help";
+
+/// The example's Resource Manager manifest, for the one resource type its routes serve.
+const MANIFEST: Manifest = Manifest {
+    namespace: "Contoso.Example",
+    resource_types: &[ResourceType {
+        name: "widgets",
+        locations: &["East US", "West US"],
+        capabilities: "SupportsTags, SupportsLocation",
+    }],
+    default_resource: Some(DefaultResource {
+        resource_type: "widgets",
+        name: "example-widget",
+    }),
+};
 
 /// The example provider. Its management operations keep their items in its own store, which
 /// starts empty.
@@ -133,6 +151,7 @@ impl Example {
             Host::Graph,
         ])
         .management(&["example"])
+        .manifest(MANIFEST)
     }
 
     /// Creates the provider with the instance's service clock, so the tokens it issues and the
@@ -190,6 +209,8 @@ impl Provider for Example {
                 ManagerRoute::StoredCreate { name } => stored::create(&self.items, name, call),
                 ManagerRoute::StoredRead { name } => stored::read(&self.items, name),
                 ManagerRoute::StoredWait { name } => stored::wait(&self.items, name),
+                ManagerRoute::WidgetPut { widgetName, .. }
+                | ManagerRoute::WidgetGet { widgetName, .. } => text(widgetName.to_owned()),
             };
         }
         if let Some(route) = IdentityRoute::of(call) {

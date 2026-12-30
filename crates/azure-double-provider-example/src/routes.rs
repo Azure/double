@@ -6,6 +6,7 @@ use azure_double_provider::{APP_SERVICE_TOKEN_PATH, IMDS_TOKEN_PATH, routes};
 const DISCOVERY: &str = "/{tenant}/discovery/instance";
 const RESOURCE_GROUP: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}";
 const STORED: &str = "/example/v1.0/stored/{name}";
+const WIDGET: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Example/widgets/{widgetName}";
 
 routes! {
     /// A request to the portal listener.
@@ -52,6 +53,12 @@ routes! {
         StoredRead { name } = "stored-read",
         #[route(POST, "/example/v1.0/stored/{name}/wait")]
         StoredWait { name } = "stored-wait",
+        // A resource type of the example's manifest, which startup checks against these routes.
+        // Both answer with the `widgetName` they captured.
+        #[route(PUT, WIDGET)]
+        WidgetPut { subscriptionId, resourceGroupName, widgetName } = "widget-put",
+        #[route(GET, WIDGET)]
+        WidgetGet { subscriptionId, resourceGroupName, widgetName } = "widget-get",
     }
 }
 

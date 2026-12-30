@@ -9,10 +9,12 @@
 //! [`Registry::start`] resolves the whole plan before anything runs, and returns an error that
 //! names the problem for an unknown service name, a needed handle that nothing offers, a handle
 //! offered twice, a cycle, a handle offered as one type and asked for as another, two services
-//! that serve overlapping routes on one host, and two services that serve one Resource Manager
-//! resource type, with any method, on a resource or the collection, at any scope. The caller binds
-//! no listener until it succeeds. [`Running::resource_types`] says
-//! which service serves each resource type, read from the routes the services declare.
+//! that serve overlapping routes on one host, two services that serve one Resource Manager
+//! resource type, with any method, on a resource or the collection, at any scope, and a
+//! [`Manifest`] that disagrees with its service's routes. The caller binds no listener until it
+//! succeeds. [`Running::resource_types`] says which service serves each resource type, read from
+//! the routes the services declare, and [`Running::manifests`] holds each service's manifest,
+//! which adds what those routes can't say.
 //!
 //! A [`Handle`] is a typed key defined once by the crate that owns the value, such as a
 //! `Mailbox` handle in the mail crate. The registry stores the value type-erased, so it knows no
@@ -765,9 +767,11 @@ impl Registry {
     /// service name is unknown, a needed handle has no offerer, two services offer one handle or
     /// one name, or the order has a cycle, and after building when a service fails, offers other
     /// than it declared, declares a stream listener without a handler, serves a route on a stream
-    /// listener, serves a route another service serves, or serves a Resource Manager resource type
+    /// listener, serves a route another service serves, serves a Resource Manager resource type
     /// that another service serves, with any method, on a resource or the collection, at any scope
-    /// ([`ResourceTypes::new`]).
+    /// ([`ResourceTypes::new`]), or declares a [`Manifest`] that lists a type none of its routes
+    /// serves or a default resource whose type none of its routes writes with `PUT` in a resource
+    /// group.
     pub fn start(
         mut self,
         selection: &[&str],
@@ -788,8 +792,12 @@ impl Registry {
         let mut streams = StreamHandlers::new();
         let mut services = Vec::new();
         let mut routes: Vec<(&'static str, Vec<Route>)> = Vec::new();
+        let mut manifests = Vec::new();
         for &index in &order {
             let declaration = &self.declarations[index];
+            if let Some(manifest) = declaration.manifest {
+                manifests.push((declaration.name, manifest));
+            }
             let construct = builds[index].take().ok_or_else(|| {
                 RegistryError::new(format!(
                     "The service '{}' was built twice.",
@@ -830,13 +838,14 @@ impl Registry {
         }
         check_routes(&routes)?;
         let resource_types = ResourceTypes::new(&routes)?;
+        manifest::check(&manifests, &resource_types)?;
         Ok(Running {
             providers,
             services,
             roster,
             handles,
             resource_types,
-            manifests: Vec::new(),
+            manifests,
             streams,
         })
     }

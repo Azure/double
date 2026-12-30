@@ -2,7 +2,14 @@
 //! can't say. Resource Manager reads each type's scope, methods and API versions from the routes
 //! and the access they declare, so a manifest repeats none of them.
 //!
-//! A service hands its manifest to the registry with [`Declaration::manifest`](super::Declaration::manifest).
+//! A service hands its manifest to the registry with
+//! [`Declaration::manifest`](super::Declaration::manifest).
+//! [`Registry::start`](super::Registry::start) merges each running service's manifest with the
+//! [`ResourceTypes`] that the routes serve, and refuses one that disagrees with them.
+
+use http::Method;
+
+use super::{RegistryError, ResourceTypes, Scope, Target};
 
 /// One resource provider namespace and the resource types a service serves in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,8 +18,7 @@ pub struct Manifest {
     pub namespace: &'static str,
     /// The namespace's resource types that the service serves.
     pub resource_types: &'static [ResourceType],
-    /// The resource that a fresh environment holds in the default resource group, when the
-    /// service supplies one.
+    /// The resource for the default resource group, when the service supplies one.
     pub default_resource: Option<DefaultResource>,
 }
 
@@ -31,11 +37,44 @@ pub struct ResourceType {
     pub capabilities: &'static str,
 }
 
-/// A resource in the default resource group.
+/// A resource for the default resource group. Startup checks that the service's routes can `PUT`
+/// it, and creates nothing from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DefaultResource {
     /// The resource's type below the manifest's namespace, such as `vaults`.
     pub resource_type: &'static str,
     /// The resource's name.
     pub name: &'static str,
+}
+
+/// Checks each service's manifest against the types its own routes serve.
+pub(super) fn check(
+    manifests: &[(&'static str, Manifest)],
+    types: &ResourceTypes,
+) -> Result<(), RegistryError> {
+    for &(service, manifest) in manifests {
+        let namespace = manifest.namespace;
+        for resource_type in manifest.resource_types {
+            let name = format!("{namespace}/{}", resource_type.name);
+            if !types.served().any(|entry| {
+                entry.service == service && entry.resource_type.eq_ignore_ascii_case(&name)
+            }) {
+                return Err(RegistryError::new(format!(
+                    "The service '{service}' lists the resource type '{name}' in its manifest, but none of its routes serves it. Add the type's routes or remove it from the manifest."
+                )));
+            }
+        }
+        if let Some(default) = manifest.default_resource {
+            let name = format!("{namespace}/{}", default.resource_type);
+            if types
+                .find(&name, Scope::ResourceGroup, Target::Resource, &Method::PUT)
+                .is_none_or(|entry| entry.service != service)
+            {
+                return Err(RegistryError::new(format!(
+                    "The service '{service}' declares a default resource of type '{name}', but none of its routes answers PUT on one in a resource group. Add the PUT route or remove the default resource."
+                )));
+            }
+        }
+    }
+    Ok(())
 }
