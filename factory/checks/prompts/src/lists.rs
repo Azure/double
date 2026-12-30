@@ -13,8 +13,9 @@ const TABLE: (&str, &str) = ("<!-- crates:start -->", "<!-- crates:end -->");
 
 /// The portal's service catalog, which `portal/extensions/catalog/generate.mjs` builds from the
 /// registry, the service pages, and the acceptance suites: a `services` list with an entry for
-/// each registered service, and a record under `records` for each service whose page has a
-/// coverage matrix.
+/// each registered service, and a record under `records` for each service with coverage, read from
+/// `docs/providers/<short>/coverage.json` when that file holds a valid record and otherwise from
+/// the service page's coverage matrix.
 const CATALOG: &str = "portal/extensions/modules/catalog/data/all.json";
 
 /// A list of the acceptance suites: its file, the lines that lead to its first entry, in order,
