@@ -4,17 +4,53 @@
 
 use super::Finding;
 
-/// The folders whose files are changelogs or release notes.
-const FOLDERS: [&str; 3] = ["releases", "release-notes", "changelog"];
+/// The names, with separators removed, of a changelog or release notes, as a file's name, a run
+/// of whole words in it, or a folder above it.
+const NAMES: [&str; 9] = [
+    "changelog",
+    "changelogs",
+    "changes",
+    "releases",
+    "releasenote",
+    "releasenotes",
+    "whatsnew",
+    "news",
+    "history",
+];
 
-/// The words in a file name that mark a changelog or release notes.
-const WORDS: [&str; 3] = ["changes", "releases", "changelog"];
-
-/// The names that mark a changelog only as a file's whole name, such as NEWS.md.
+/// The names that mark a changelog only as a file's whole name or a folder's, not as a word
+/// among others, such as `NEWS.md` but not `news-feed.md`.
 const WHOLE: [&str; 2] = ["news", "history"];
 
-/// The names written as one word or as several, with their separators removed.
-const JOINED: [&str; 3] = ["changelog", "releasenotes", "whatsnew"];
+/// The words of a file or folder name, split on anything but a letter or a digit.
+fn words(name: &str) -> Vec<&str> {
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+/// Whether a run of whole words in `words` spells one of the names, such as `release` and
+/// `notes`. A name that only spans parts of words, as in `exchange-login`, doesn't count.
+fn names_a_changelog(words: &[&str]) -> bool {
+    (0..words.len()).any(|first| {
+        (first + 1..=words.len()).any(|last| {
+            let joined = words[first..last].concat();
+            NAMES.contains(&joined.as_str())
+                && (!WHOLE.contains(&joined.as_str()) || words.len() == last - first)
+        })
+    })
+}
+
+/// Whether a file's words name one release, such as `release-1.2.0`.
+fn names_a_release(words: &[&str]) -> bool {
+    words.len() > 1
+        && words[0] == "release"
+        && words[1..].iter().all(|word| {
+            word.trim_start_matches('v')
+                .chars()
+                .all(|c| c.is_ascii_digit())
+        })
+}
 
 /// Whether `path` is a changelog or release notes, wherever it lives and however it is named. These
 /// link to pull requests on purpose.
@@ -23,15 +59,13 @@ fn is_changelog(path: &str) -> bool {
     let mut parts: Vec<&str> = lower.split('/').collect();
     let name = parts.pop().unwrap_or_default();
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    let words: Vec<&str> = stem
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect();
-    let joined: String = words.concat();
-    parts.iter().any(|part| FOLDERS.contains(part))
-        || WHOLE.contains(&stem)
-        || words.iter().any(|word| WORDS.contains(word))
-        || JOINED.iter().any(|name| joined.contains(name))
+    let file = words(stem);
+    names_a_changelog(&file)
+        || names_a_release(&file)
+        || parts.iter().any(|folder| {
+            let joined = words(folder).concat();
+            NAMES.contains(&joined.as_str()) || joined == "release"
+        })
 }
 
 /// What the rule reads of a tracked path.
@@ -122,6 +156,14 @@ mod tests {
             "docs/services/event-hubs/README-changelog.md",
             "docs/v2/whats-new/changelog/2026.md",
             "NEWS.md",
+            "docs/release_notes/1.md",
+            "docs/releasenotes/1.md",
+            "docs/whats-new/1.md",
+            "docs/changelogs/1.md",
+            "docs/change-log/1.md",
+            "docs/release-note.md",
+            "docs/release-1.2.0.md",
+            "docs/release/v2.md",
             "docs/HISTORY.md",
         ] {
             assert_eq!(messages(path, LINKS), Vec::<String>::new(), "{path}");
@@ -136,6 +178,8 @@ mod tests {
             "docs/README.md",
             "docs/factory-history.md",
             "docs/news-feed.md",
+            "docs/exchange-login.md",
+            "docs/exchange-logs.md",
         ] {
             assert_eq!(messages(path, LINKS).len(), 2, "{path}");
         }
