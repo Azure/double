@@ -7,10 +7,13 @@
 //! of a called workflow is `<call>/<step>`. Nothing else in the run's folder counts, so a copy of
 //! the run's state kept beside the real tree, such as `state-before-restore-<time>/dispatch`, is
 //! never counted twice.
-use crate::run::{
-    clock,
-    machine::{Progress, Run, check_id},
-    record::{Change, Status},
+use crate::{
+    run::{
+        clock,
+        machine::{Progress, Run, check_id},
+        record::{Change, Status},
+    },
+    validate::identifier,
 };
 use serde_json::{Value, json};
 use std::{
@@ -179,8 +182,10 @@ fn service(run: &str) -> String {
 /// no credits and no start.
 fn dispatches(run: &Path) -> Dispatches {
     let mut found = Dispatches::default();
-    for step in folders(&run.join("dispatch")) {
-        add_attempts(&step, &mut found);
+    for (name, step) in folders_named(&run.join("dispatch")) {
+        if identifier(&name) {
+            add_attempts(&step, &mut found);
+        }
     }
     found
 }
@@ -189,8 +194,9 @@ fn dispatches(run: &Path) -> Dispatches {
 fn add_attempts(step: &Path, found: &mut Dispatches) {
     for (name, folder) in folders_named(step) {
         if name.is_empty() || !name.bytes().all(|b| b.is_ascii_digit()) {
-            // A step id starts with a letter, so it is never mistaken for an attempt.
-            if check_id(&name).is_ok() {
+            // A step ID is lowercase ASCII letters, digits, and hyphens, starting with a
+            // letter, so it is never mistaken for an attempt.
+            if identifier(&name) {
                 add_attempts(&folder, found);
             }
             continue;
@@ -246,15 +252,8 @@ fn ledger(run: &Path) -> Vec<u64> {
         .collect()
 }
 
-/// The folders directly inside `dir`, in name order. A link counts as no folder, whether it is
-/// `dir` itself or an entry in it.
-fn folders(dir: &Path) -> Vec<PathBuf> {
-    folders_named(dir)
-        .into_iter()
-        .map(|(_, path)| path)
-        .collect()
-}
-
+/// The name and path of each folder directly inside `dir`, in name order. A link counts as no
+/// folder, whether it is `dir` itself or an entry in it.
 fn folders_named(dir: &Path) -> Vec<(String, PathBuf)> {
     if !fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) {
         return Vec::new();
