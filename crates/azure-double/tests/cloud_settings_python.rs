@@ -4,7 +4,9 @@
 //! the printed root trust line, with the printed environment, the Python entry's own environment,
 //! and the printed snippet, unchanged, with only the application's own service principal added,
 //! asks Microsoft's public cloud about the authority, the request fails, and the client lists
-//! nothing.
+//! nothing. It then shows that Python Requests, from the same pinned packages, connects to Azure
+//! Double with certificate checks on with the Python entry's own environment, and fails the
+//! certificate check without it.
 //!
 //! The test needs `sh` and Python 3 with pip on `PATH`, builds only with the `engine` feature, and
 //! fails when either is missing. It also needs a machine with no network: the test fails when any
@@ -36,7 +38,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use printed_settings::{DISCOVERY_HOST, printed_lines, text};
+use printed_settings::{DISCOVERY_HOST, TENANT, printed_lines, text};
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
@@ -139,4 +141,41 @@ fn the_printed_python_client_cannot_validate_the_authority_and_lists_nothing() {
         "as printed, the credential asks {DISCOVERY_HOST} about the authority, the request \
          fails, and the client lists nothing:\n{report}"
     );
+
+    // The client above stops before it connects to Azure Double, so this shows separately that
+    // Requests trusts Azure Double with the Python entry's environment, and not without it.
+    let authority = instance.endpoint("authority").trim_end_matches('/');
+    let url = format!("{authority}/{TENANT}/v2.0/.well-known/openid-configuration");
+    let without = probe(&client, &url, &Value::Null);
+    let error = text(&without.stderr);
+    assert_ne!(without.status.code(), Some(0), "{error}");
+    assert!(error.contains("CERTIFICATE_VERIFY_FAILED"), "{error}");
+    let with = probe(&client, &url, &python["environment"]);
+    assert_eq!(with.status.code(), Some(0), "{}", text(&with.stderr));
+    assert_eq!(text(&with.stdout).trim(), "200");
+}
+
+/// Gets `url` with the installed Requests, with certificate checks on, in an environment that
+/// holds `PATH`, the installed packages and the variables in `environment`, and nothing else.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the probe runs the Python that the machine has"
+)]
+fn probe(client: &Path, url: &str, environment: &Value) -> Output {
+    let mut command = Command::new("python3");
+    command
+        .args([
+            "-c",
+            "import requests, sys; print(requests.get(sys.argv[1], timeout=10).status_code)",
+            url,
+        ])
+        .current_dir(client)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").expect("PATH is set"))
+        .env("PYTHONPATH", "site")
+        .stdin(Stdio::null());
+    for (name, value) in environment.as_object().into_iter().flatten() {
+        command.env(name, value.as_str().expect("a variable's value"));
+    }
+    command.output().expect("python3 runs")
 }
