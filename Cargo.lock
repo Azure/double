@@ -935,6 +935,7 @@ version = "0.1.0"
 dependencies = [
  "azure-double-ambient",
  "boon",
+ "factory-schemas",
  "percent-encoding",
  "regex-syntax",
  "rustix",
@@ -958,6 +959,7 @@ dependencies = [
  "boon",
  "serde",
  "serde_json",
+ "yaml-rust2",
 ]
 
 [[package]]

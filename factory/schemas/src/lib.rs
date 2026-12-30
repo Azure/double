@@ -110,6 +110,7 @@ impl TryFrom<String> for Date {
 
 mod matrix;
 mod pack;
+pub mod yaml;
 
 use serde_json::Value;
 

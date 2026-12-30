@@ -96,7 +96,7 @@ The crate is separate from the shell, the server, and `main`. These lines in the
 4. The server answers `GET /extensions/{path}` with `PortalExtensions::file(path)`, using the decoded path, and sends the file's `content_type()`. It answers 404 when `file` returns `None`: a path outside every installed provider's files, a path that leaves a provider's folder, and a provider that isn't installed.
 5. The shell loads the browser host with one line in `<head>`: `<script src="./extensions/host.js" defer></script>`.
 
-The [example provider](../../crates/azure-double-provider-example/src/lib.rs) declares one header action this way, whose [module](../../crates/azure-double-provider-example/portal/header.js) announces that the provider is installed, so the example executable's portal shows a provider's addition. No provider of the `azure-double` executable declares one, so its portal shows no extension.
+The [example provider](../../crates/azure-double-provider-example/src/lib.rs) declares one header action this way, whose [module](../../crates/azure-double-provider-example/portal/header.js) announces that the provider is installed, so the example executable's portal shows a provider's addition. The portal of the `azure-double` executable shows an extension only when one of its providers declares one.
 
 The portal's built files are embedded in the executable from `portal/dist`. A provider crate embeds its own modules with `include_bytes!` in its `File` list, so its files exist in the executable only when the provider's crate is part of the build.
 

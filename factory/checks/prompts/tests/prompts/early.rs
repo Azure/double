@@ -62,10 +62,14 @@ pub(crate) fn every_step_fixture_passes() {
                 assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
                 assert_eq!(checked.stdout, "target-base\n");
             }
+            // Before contract 53 the step lists its protocols in `crates`.
+            let mut legacy = output.clone();
+            legacy["crates"] = legacy["protocols"].take();
+            legacy.as_object_mut().unwrap().remove("protocols");
             let checked = tree.check_lacking(
                 Some("12"),
                 step,
-                &output,
+                &legacy,
                 &[("target-base", &target)],
                 &["discover-behavior"],
             );

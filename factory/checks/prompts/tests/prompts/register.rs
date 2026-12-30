@@ -6,7 +6,7 @@
 use crate::{
     executable::write_executable,
     owned::{Based, UNBUILT, check_based, check_under, commit, git},
-    support::{Checked, Tree, WORKFLOW, fixture, repo},
+    support::{BEFORE_REGISTERED, Checked, REGISTERED, Tree, WORKFLOW, fixture, repo},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs};
@@ -21,6 +21,18 @@ const LINKED: &[&str] = &[
 ];
 
 const SERVICE: &str = "Azure Container Registry";
+
+/// A protocol registry with one protocol that runs in the server and one that runs in the browser.
+const PROTOCOLS: &str = "protocols:
+  - name: amqp
+    runtime: server
+    requires: [listener]
+    implementation: crates/azure-double-amqp
+  - name: xdm
+    runtime: browser
+    requires: []
+    implementation: portal/protocols/xdm.js
+";
 
 /// A Git repository with the workspace files registration edits, at the commit the protocol
 /// crates step returned.
@@ -237,6 +249,72 @@ pub(crate) fn new_service_build_passes_ownership_after_registration() {
         checked.stderr.trim(),
         format!("build-the-fake: path-not-owned: {unrelated}")
     );
+}
+
+/// From contract 53 the build of a new service that uses a protocol that runs in the browser
+/// changes its own portal module, the module's built files and the module's test. It changes no
+/// other file of the portal, and a service whose protocols run in the server changes none.
+pub(crate) fn browser_protocol_build_owns_its_portal_module() {
+    let step = "build-the-fake";
+    let (tree, _) = workspace("register-portal");
+    let work = tree.work();
+    write(&tree, "factory/protocols.yaml", PROTOCOLS);
+    let base = commit(&work, "Register the protocols");
+    let registration = registered(&register(&tree, SERVICE, &base));
+    let own = [
+        "portal/extensions/container-registry/module.json",
+        "portal/extensions/container-registry/page.js",
+        "portal/extensions/modules/container-registry/page.js",
+        "portal/extensions/tests/container-registry.test.mjs",
+    ];
+    let others = [
+        "portal/build.mjs",
+        "portal/dist/container-registry.js",
+        "portal/extensions/build.mjs",
+        "portal/extensions/catalog/catalog.js",
+        "portal/extensions/modules/catalog/data/all.json",
+        "portal/extensions/tests/host.test.mjs",
+        "portal/pages/container-registry.js",
+        "portal/protocols/xdm.js",
+    ];
+    for path in own.iter().chain(&others) {
+        write(&tree, path, "// Changed.\n");
+    }
+    let head = commit(&work, "Build the Container Registry page");
+    let mut build = fixture(step);
+    build["base"] = registration["commit"].clone();
+    build["commit"] = json!(head);
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenarios["service"] = json!(SERVICE);
+    let scope = scope(SERVICE);
+    let discovery = fixture("discover-behavior");
+    let refused = |contract: &str, protocol: &str| -> BTreeSet<String> {
+        let crates = json!({
+            "base": base,
+            "commit": base,
+            "protocols": [{ "protocol": protocol, "origin": "existing" }]
+        });
+        let inputs = [
+            ("select-scope", &scope),
+            ("write-and-validate-scenarios", &scenarios),
+            ("discover-behavior", &discovery),
+            ("build-protocol-crates", &crates),
+            ("register-service", &registration),
+        ];
+        tree.check_draft(contract, step, &build, &inputs)
+            .stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix("build-the-fake: path-not-owned: "))
+            .map(str::to_owned)
+            .collect()
+    };
+    let others: BTreeSet<String> = others.map(str::to_owned).into();
+    let mut every: BTreeSet<String> = own.map(str::to_owned).into();
+    every.extend(others.iter().cloned());
+
+    assert_eq!(refused(REGISTERED, "xdm"), others);
+    assert_eq!(refused(REGISTERED, "amqp"), every);
+    assert_eq!(refused(BEFORE_REGISTERED, "xdm"), every);
 }
 
 /// A second run for the service the first run registered writes nothing and prints the same
