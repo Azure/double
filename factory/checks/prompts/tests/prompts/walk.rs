@@ -8,6 +8,7 @@ use crate::{
     external::scope_with_arm_operations,
     questions::{DECLINED, asked, declined_question},
     rerun::prior,
+    stand_in::retain_evidence,
     support::{
         CONTRACT, Tree, WORKFLOW, authorized, both_scope, checked, fixture, official_scope, repo,
         scenario,
@@ -15,6 +16,7 @@ use crate::{
 };
 use serde_json::{Map, Value, json};
 use std::{
+    collections::BTreeSet,
     env, fs,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
@@ -112,23 +114,38 @@ impl Walk {
         script_acceptance(&tree, 0, &fixture("run-acceptance"));
         package_stand_in(&tree.work());
         let base = commit_all(&tree.work(), "Base");
+        let integration = integrated(&tree.work(), &base, answers);
+        let start = integration.as_deref().unwrap_or(&base);
         let runner = build_runner();
         let mut script = Map::new();
         for step in AGENT_STEPS {
             let given = answers.iter().find(|(name, _)| name == step);
             let mut outputs =
                 given.map_or_else(|| vec![fixture(step)], |(_, outputs)| outputs.clone());
-            if matches!(*step, "build-protocol-crates" | "build-the-fake") {
-                for output in outputs.iter_mut().filter(|output| output.is_object()) {
-                    output["commit"] = json!(base);
-                    output["base"] = json!(base);
+            for output in outputs.iter_mut().filter(|output| output.is_object()) {
+                if matches!(*step, "build-protocol-crates" | "build-the-fake") {
+                    output["commit"] = json!(start);
+                    output["base"] = json!(start);
+                } else if let (true, Some(integration), Some(official)) = (
+                    *step == "publish-results",
+                    &integration,
+                    output.get_mut("official"),
+                ) {
+                    committed_at(official, &base, integration);
                 }
             }
             script.insert((*step).to_owned(), Value::Array(outputs));
         }
         for (step, outputs) in answers {
             if !AGENT_STEPS.contains(step) {
-                script.insert((*step).to_owned(), Value::Array(outputs.clone()));
+                let mut outputs = outputs.clone();
+                if let (Some(integration), true) = (&integration, step.ends_with("/return-result"))
+                {
+                    for output in &mut outputs {
+                        committed_at(output, &base, integration);
+                    }
+                }
+                script.insert((*step).to_owned(), Value::Array(outputs));
             }
         }
         let script_path = tree.write("answers", &Value::Object(script));
@@ -330,9 +347,61 @@ fn package_stand_in(work: &Path) {
     }
 }
 
+/// When `answers` script an official integration, commits the files its returned result lists
+/// in `tests` and `documentation` and its controls list in `files` on `base`, as the
+/// integration's last step does, leaves the worktree at that commit with the target base `main`
+/// still at `base`, and returns the commit's full ID.
+fn integrated(work: &Path, base: &str, answers: &[(&str, Vec<Value>)]) -> Option<String> {
+    let (_, outputs) = answers
+        .iter()
+        .find(|(step, _)| step.ends_with("/return-result"))?;
+    let returned = outputs.iter().find(|output| output.is_object())?;
+    let controls = answers
+        .iter()
+        .filter(|(step, _)| step.ends_with("/expose-controls"))
+        .flat_map(|(_, outputs)| outputs)
+        .map(|output| &output["files"]);
+    let mut changed = BTreeSet::new();
+    for files in [&returned["tests"], &returned["documentation"]]
+        .into_iter()
+        .chain(controls)
+    {
+        changed.extend(
+            files
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|file| file.as_str().unwrap()),
+        );
+    }
+    git(work, &["checkout", "--quiet", "--detach", base]);
+    for file in changed {
+        let file = Path::new(file);
+        let path = work.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut text = fs::read_to_string(&path).unwrap_or_default();
+        // A comment under the page's title, so its sections and lists stay as the docs check
+        // reads them.
+        if file.extension().is_some_and(|extension| extension == "md") {
+            let at = text.find('\n').map_or(text.len(), |end| end + 1);
+            text.insert_str(at, "\n<!-- The official emulator's integration. -->\n");
+        } else {
+            text.push_str("\n// The official emulator's integration.\n");
+        }
+        fs::write(path, text).unwrap();
+    }
+    Some(commit_all(work, "Integrate the official emulator"))
+}
+
+/// Records `integration`, committed on `base`, as returned official result `result`'s commit.
+fn committed_at(result: &mut Value, base: &str, integration: &str) {
+    result["base"] = json!(base);
+    result["commit"] = json!(integration);
+}
+
 /// Commits everything in `dir`, making it a Git repository first if needed, and returns the
 /// commit's full ID. The identity is set here, so no Git configuration is read or written.
-fn commit_all(dir: &Path, message: &str) -> String {
+pub(crate) fn commit_all(dir: &Path, message: &str) -> String {
     if !dir.join(".git").exists() {
         git(dir, &["init", "--quiet"]);
     }
@@ -344,7 +413,7 @@ fn commit_all(dir: &Path, message: &str) -> String {
     git(dir, &["rev-parse", "HEAD"])
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args([
             "-c",
@@ -1063,10 +1132,129 @@ pub(crate) fn both_outcome_builds_the_double_after_the_emulator() {
     assert_eq!(walk.steps(), expected);
     for order in walk.orders() {
         let given = order["inputs"].get("integrate-before-double").is_some();
-        let reads = ["write-and-validate-scenarios", "publish-results"]
-            .contains(&order["step"].as_str().unwrap());
+        let reads = [
+            "write-and-validate-scenarios",
+            "build-protocol-crates",
+            "publish-results",
+        ]
+        .contains(&order["step"].as_str().unwrap());
         assert_eq!(given, reads, "{order}");
     }
+    let crates = walk
+        .orders()
+        .into_iter()
+        .find(|order| order["step"] == "build-protocol-crates")
+        .unwrap();
+    let prompt = fs::read_to_string(crates["prompt"].as_str().unwrap()).unwrap();
+    assert!(
+        prompt.contains("start instead from the `commit` in the official implementation's"),
+        "{prompt}"
+    );
+}
+
+/// A walk under the `both` outcome that ran as run `run` until `before` would begin.
+fn both_until(test: &str, run: &str, before: &str) -> Walk {
+    let called = official_answers(
+        "integrate-before-double",
+        &fixture("integrate-before-double"),
+    );
+    let given = [("select-scope", vec![both_scope()])];
+    let answers = answers(&given, &called);
+    let walk = Walk::requesting(test, BOTH, &fixture("references"), &answers);
+    walk.start(run, false);
+    let out = walk
+        .runner_command()
+        .args(["run", "--state", &walk.state(), "--run", run])
+        .args(["--stop-before", before, "--"])
+        .arg(env::current_exe().unwrap())
+        .arg("dispatch")
+        .arg(&walk.script)
+        .output()
+        .unwrap();
+    let out = checked(&out);
+    assert_eq!(out.code, Some(4), "{}{}", out.stdout, out.stderr);
+    walk
+}
+
+/// Once the run accepted the integration, the double's steps commit on it. Revalidating
+/// return-result and its call step then passes with the worktree at a later commit and work
+/// uncommitted, and still fails a result whose commit no longer holds: here, one whose target
+/// base moved.
+pub(crate) fn accepted_integration_revalidates_after_later_commits() {
+    let run = "rg-later";
+    let walk = both_until("walk-both-later", run, "build-the-fake");
+    let work = walk.tree.work();
+    let call = "integrate-before-double";
+    let integration = kept(&walk, run, call)["commit"].clone();
+    fs::write(work.join("src/lib.rs"), "//! The double.\n").unwrap();
+    let later = commit_all(&work, "Build the double");
+    assert_ne!(integration, later);
+    fs::write(work.join("src/lib.rs"), "//! Unfinished.\n").unwrap();
+    let last = format!("{call}/return-result");
+    for step in [last.as_str(), call] {
+        walk.runner(run, "revalidate", &["--step", step]);
+    }
+
+    git(&work, &["branch", "--force", "main", &later]);
+    let out = walk
+        .runner_command()
+        .args(["revalidate", "--state", &walk.state(), "--run", run])
+        .args(["--step", call])
+        .output()
+        .unwrap();
+    let out = checked(&out);
+    assert_ne!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    let status = walk.runner(run, "status", &[]);
+    assert!(status.contains("base-mismatch"), "{status}");
+    assert!(!status.contains("worktree-unchecked"), "{status}");
+}
+
+/// A result that return-result's agent didn't commit fails that step's own check, which runs the
+/// step again, so the call step, which has one attempt, takes only the committed result.
+pub(crate) fn return_step_retries_an_uncommitted_integration() {
+    let run = "rg-retry";
+    let call = "integrate-before-double";
+    let last = format!("{call}/return-result");
+    let walk = both_until("walk-both-retry", run, &last);
+    let work = walk.tree.work();
+    let base = git(&work, &["rev-parse", "main"]);
+    git(&work, &["reset", "--quiet", "--mixed", &base]);
+    let next = || -> Value { serde_json::from_str(&walk.runner(run, "next", &[])).unwrap() };
+    let submit = |commit: &str| {
+        let order = next();
+        assert_eq!(order["step"], last.as_str());
+        let mut result = fixture(call);
+        committed_at(&mut result, &base, commit);
+        retain_evidence(&order, &mut result);
+        let file = walk.tree.write("returned", &result).display().to_string();
+        let args = ["--step", &last, "--output", &file, "--spent", "1"];
+        walk.runner(run, "submit", &args);
+    };
+    submit(&base);
+    let status = walk.runner(run, "status", &[]);
+    assert!(status.contains("integration-uncommitted"), "{status}");
+
+    let integration = commit_all(&work, "Integrate the official emulator");
+    submit(&integration);
+    assert_eq!(next()["step"], "discover-behavior");
+    assert_eq!(kept(&walk, run, call)["commit"], integration);
+    let record: Value = serde_json::from_str(&walk.runner(run, "status", &[])).unwrap();
+    let results: Vec<(&str, bool)> = record["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| {
+            (
+                result["step"].as_str().unwrap(),
+                result["passed"].as_bool().unwrap(),
+            )
+        })
+        .filter(|(step, _)| [call, &last].contains(step))
+        .collect();
+    assert_eq!(
+        results,
+        [(last.as_str(), false), (&last, true), (call, true)]
+    );
 }
 
 /// When the double's scenarios leave out a required scenario the official emulator failed,

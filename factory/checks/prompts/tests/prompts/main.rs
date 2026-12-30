@@ -799,6 +799,10 @@ const TESTS: &[harness::Test] = &[
         protocols::protocol_crate_is_checked_before_cargo_runs,
     ),
     (
+        "protocol_crates_start_from_the_official_integration",
+        protocols::protocol_crates_start_from_the_official_integration,
+    ),
+    (
         "defective_protocol_crate_report_never_runs_cargo",
         protocols::defective_protocol_crate_report_never_runs_cargo,
     ),
@@ -1514,6 +1518,14 @@ const TESTS: &[harness::Test] = &[
         walk::pinned_run_gets_its_contract_instructions,
     ),
     (
+        "accepted_integration_revalidates_after_later_commits",
+        walk::accepted_integration_revalidates_after_later_commits,
+    ),
+    (
+        "return_step_retries_an_uncommitted_integration",
+        walk::return_step_retries_an_uncommitted_integration,
+    ),
+    (
         "both_outcome_builds_the_double_after_the_emulator",
         walk::both_outcome_builds_the_double_after_the_emulator,
     ),
@@ -1694,6 +1706,10 @@ const TESTS: &[harness::Test] = &[
         official::runner_dispatches_each_step_with_its_prompt,
     ),
     (
+        "contract_22_asks_the_return_step_for_no_commit",
+        official::contract_22_asks_the_return_step_for_no_commit,
+    ),
+    (
         "call_step_takes_the_returned_result",
         official::call_step_takes_the_returned_result,
     ),
@@ -1738,6 +1754,14 @@ const TESTS: &[harness::Test] = &[
     (
         "runner_blocks_a_malformed_input_before_the_agent",
         review::runner_blocks_a_malformed_input_before_the_agent,
+    ),
+    (
+        "call_step_takes_only_a_committed_integration",
+        official::call_step_takes_only_a_committed_integration,
+    ),
+    (
+        "return_step_returns_only_a_committed_integration",
+        official::return_step_returns_only_a_committed_integration,
     ),
     ("package_fixtures_pass", official::package_fixtures_pass),
     (

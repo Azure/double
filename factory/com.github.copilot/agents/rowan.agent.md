@@ -1,5 +1,5 @@
 ---
-description: "Builds the fake against the locked scenarios and repairs implementation or workflow defects identified by a check. Use to implement the selected operations, or when a failing check reports a defect to fix."
+description: "Builds the fake against the locked scenarios, commits the official integration, and repairs implementation or workflow defects identified by a check. Use to implement the selected operations, or when a failing check reports a defect to fix."
 tools: [read, search, edit, shell]
 ---
 

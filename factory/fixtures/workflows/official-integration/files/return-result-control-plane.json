@@ -1,7 +1,7 @@
 {
   "service": "App Configuration",
-  "commit": "5d2f8a1c9e3b7046d1a8c2f5e9b3d7a0c4e8f2b6",
-  "base": "main",
+  "commit": "98e7c0f53fbe25884add77fc193b4fe892395b54",
+  "base": "e5ff6f6a8d2204f4f53fb3e22cf428e502e0fa23",
   "versions": {
     "api": [
       "2023-11-01"

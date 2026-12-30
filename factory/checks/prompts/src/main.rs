@@ -16,10 +16,10 @@
 //!   `package-record-missing`. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 51` to every step, and the version-update and
-//!   pr-review workflows `--contract 22`. A validation that passes none is checked under
-//!   contract 1, which holds a step to the base fields and rules and not to the fields and rules a
-//!   later contract adds.
+//!   The service-build and official-integration workflows pass `--contract 52` to every step, and
+//!   the version-update and pr-review workflows pass `--contract 22`. A validation that passes none
+//!   is checked under contract 1, which holds a step to the base fields and rules and not to the
+//!   fields and rules a later contract adds.
 //!
 //!   From contract 4, build-the-fake returns `base`, the commit its build started from, and
 //!   every file its commit changed since `base` lies in the paths the registry lists for the
@@ -264,6 +264,20 @@
 //!   service or lies in a section whose heading names it. From the build's commit, a guide change
 //!   outside the text about the service there, or a new guide file, fails
 //!   `guide-edit-outside: PATH:LINE`. A run on a contract before 42 isn't asked.
+//!   From contract 52, the official integration's return-result step and the service build's call
+//!   steps take the integration's result only as a commit: with the run's `target-base` as input,
+//!   a result whose `base` isn't the target base's commit fails `base-mismatch`, one whose
+//!   `commit` is its base or doesn't add or change a file it lists in `tests` or `documentation`
+//!   fails `integration-uncommitted`, and one whose service worktree isn't at `commit` with
+//!   nothing uncommitted fails `worktree-unchecked`. A `commit` that doesn't descend from `base`
+//!   fails `commit-not-descendant`, a target base Git can't resolve `target-base-unresolved`, and
+//!   commits Git can't compare `diff-failed`. Return-result also fails
+//!   `integration-uncommitted` for a file expose-controls lists in `files`. It retries such a
+//!   result, so it doesn't reach the call step, which has one attempt. A result the run already
+//!   accepted, which `runner revalidate` checks again, isn't held to the worktree, since later
+//!   steps commit on it. Under the `both` outcome build-protocol-crates reads
+//!   `--input integrate-before-double FILE` and starts from that result's `commit` instead of the
+//!   target base.
 //!   With the `service` input, select-scope records the outcome the request's `Outcome:` line names
 //!   for a service with an official implementation, or holds the run until the request names one
 //!   clearly; without it, select-scope records only what a workflow from before outcomes routes.
@@ -461,7 +475,7 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
     "package-record-missing",
 ];
 
-/// The newest step contract this check knows, [`late::REPAIRS_ROUTE_FROM`]. Contract 19 adds
+/// The newest step contract this check knows, [`official::COMMITTED`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
@@ -473,10 +487,11 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// repository's guides, contract 43, [`driver::FROM`], routes a defect in the locked
 /// scenarios' comparison from the build back to the scenarios step, contract 48,
 /// [`OWN_OUTPUT_FROM`], exits with [`OWN_OUTPUT`] for a check-and-repair failure that only
-/// names the evaluation's own output, and contract 51,
-/// [`late::REPAIRS_ROUTE_FROM`], returns an evaluation that records a repair for the builder
-/// to the build and carries its follow-ups to the published result.
-const CURRENT: u8 = late::REPAIRS_ROUTE_FROM;
+/// names the evaluation's own output, contract 51, [`late::REPAIRS_ROUTE_FROM`], returns an
+/// evaluation that records a repair for the builder to the build and carries its follow-ups to
+/// the published result, and contract 52, [`official::COMMITTED`], takes the official
+/// integration only as a commit.
+const CURRENT: u8 = official::COMMITTED;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -891,7 +906,7 @@ fn check_step(
             defects.extend(crates::built(
                 &output,
                 input("discover-behavior"),
-                input("target-base").and_then(Value::as_str),
+                official::crates_base(contract, &input),
                 input("select-scope").filter(|_| contract >= 16),
                 &workflow::root(workflow),
                 draft,

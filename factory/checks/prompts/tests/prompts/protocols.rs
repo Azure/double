@@ -1328,7 +1328,7 @@ pub(crate) fn protocol_crate_report_matches_the_commit() {
     let elsewhere = json!({ "base": built, "commit": built, "crates": [] });
     let checked = tree.check_with(step, &elsewhere, &http_inputs);
     checked.names(&format!(
-        "{step}: base-mismatch: the step reports {built} as its start, but the target base is \
+        "{step}: base-mismatch: the step reports {built} as its start, but it must start from \
          {base}"
     ));
     assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
@@ -1593,6 +1593,40 @@ pub(crate) fn protocol_crate_keeps_the_workspace_members() {
     assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
 }
 
+/// From contract 52, under the `both` outcome the crates start from the commit the official
+/// integration returned, which holds the integration on the target base, so the double builds on
+/// it: a report that starts from the target base fails `base-mismatch`, as it passed before.
+pub(crate) fn protocol_crates_start_from_the_official_integration() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-integration");
+    let base = workspace(&tree, &[]);
+    let work = tree.work();
+    write(
+        &tree,
+        "docs/services/emulator.md",
+        "# The official emulator\n",
+    );
+    let integration = commit(&work, "Integrate the official emulator");
+    let target = json!(base);
+    let official = json!({ "base": base, "commit": integration });
+    let (_, mut http) = adding(&OPERATIONS[0]);
+    http["contract"]["operations"].as_array_mut().unwrap().pop();
+    let inputs = [
+        ("discover-behavior", &http),
+        ("target-base", &target),
+        ("integrate-before-double", &official),
+    ];
+    let from_target = json!({ "base": base, "commit": base, "crates": [] });
+    tree.check_under(Some("52"), step, &from_target, &inputs)
+        .names(&format!("{step}: base-mismatch: "));
+    let from_integration = json!({ "base": integration, "commit": integration, "crates": [] });
+    tree.check_under(Some("52"), step, &from_integration, &inputs)
+        .passes(step);
+    git(&work, &["checkout", "--quiet", &base]);
+    tree.check_under(Some("51"), step, &from_target, &inputs)
+        .passes(step);
+}
+
 /// Cargo runs only for a commit the check has already found in scope and checked out with
 /// nothing uncommitted, from the verified target base: a commit that also changes a file outside
 /// the listed crates, or a report that starts elsewhere, never reaches `cargo`. A changed or untracked file in the worktree fails on every path, the
@@ -1681,7 +1715,7 @@ pub(crate) fn protocol_crate_is_checked_before_cargo_runs() {
     let calls = stand_in::cargo_calls(&tree).len();
     let checked = tree.check_with(step, &moved, &inputs);
     checked.names(&format!(
-        "{step}: base-mismatch: the step reports {served} as its start, but the target base is \
+        "{step}: base-mismatch: the step reports {served} as its start, but it must start from \
          {base}"
     ));
     assert_eq!(
