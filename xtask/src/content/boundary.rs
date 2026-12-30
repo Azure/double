@@ -4,8 +4,9 @@
 //! - Only `azure-double`, the server, depends on `azure-double-arm`, Azure Resource Manager.
 //! - `azure-double-arm` depends on no provider's crate, directly or through another crate: a crate
 //!   whose routes declare a resource type on Resource Manager. The rule knows such a crate by a
-//!   string literal in the production code of its `src` folder that has the form of a resource
-//!   type's route template, which the resource type table of `azure-double-provider` reads.
+//!   Resource Manager route in the production code of its `src` folder whose path the resource type
+//!   table of `azure-double-provider` reads as a resource type's. It reads `Route` literals and
+//!   `routes!` declarations as the coverage check does.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::error::Error;
@@ -14,9 +15,10 @@ use std::path::Path;
 use proc_macro2::TokenStream;
 use toml::{Table, Value};
 
-use super::Finding;
 use super::layout::{self, Manifest};
-use crate::rust_modules::{Build, Item, module_folder, walk};
+use super::{Finding, cloud_names};
+use crate::coverage::sources;
+use crate::rust_modules::{Item, walk};
 
 const SERVER: &str = "azure-double";
 const ARM: &str = "azure-double-arm";
@@ -84,7 +86,7 @@ pub(super) fn check(
         if !seen.insert(package.clone()) {
             continue;
         }
-        if let Some((file, line)) = resource_type_template(&member.path, paths, &read)? {
+        if let Some((file, line)) = resource_type_route(member, paths, &read)? {
             let dependency = if package == first {
                 format!("{ARM} depends on {package}")
             } else {
@@ -149,84 +151,98 @@ fn dependencies(root: &Table, manifest: &Table) -> Vec<Dependency> {
     found
 }
 
-/// The file and line of a resource type's route template in the production code of the `src`
-/// folder beside the manifest at `manifest`.
-fn resource_type_template(
-    manifest: &str,
+/// The file and line of a Resource Manager resource type's route in the production code of the
+/// `src` folder beside `manifest`.
+fn resource_type_route(
+    manifest: &Manifest,
     paths: &[String],
     read: &impl Fn(&str) -> Result<Option<String>, Box<dyn Error>>,
 ) -> Result<Option<(String, usize)>, Box<dyn Error>> {
-    let Some(folder) = manifest.strip_suffix("Cargo.toml") else {
+    let Some(folder) = manifest.path.strip_suffix("Cargo.toml") else {
         return Ok(None);
     };
     let src = format!("{folder}src/");
-    let mut templates = Vec::new();
-    let mut tests = BTreeSet::new();
+    let mut files = BTreeMap::new();
     for path in paths {
-        let Some(name) = path.strip_prefix(&src) else {
-            continue;
-        };
-        if Path::new(name)
-            .extension()
-            .is_none_or(|extension| extension != "rs")
+        if path.starts_with(&src)
+            && Path::new(path)
+                .extension()
+                .is_some_and(|extension| extension == "rs")
+            && let Some(text) = read(path)?
         {
-            continue;
+            files.insert(path.clone(), text);
         }
-        let Some(text) = read(path)? else {
-            continue;
-        };
-        // The cloud name rule reports a file that isn't Rust tokens.
-        let Ok(tokens) = text.parse::<TokenStream>() else {
-            continue;
-        };
-        walk(tokens, &mut |item| match item {
-            Item::Literal(literal) => {
-                if syn::parse_str::<syn::LitStr>(&literal.to_string())
-                    .is_ok_and(|text| declares_resource_type(&text.value()))
-                {
-                    templates.push((path.clone(), literal.span().start().line));
-                }
-            }
-            Item::Module(module) if module.build == Build::Test => {
-                let crate_root = name == "lib.rs" || name == "main.rs";
-                let file = module_folder(Path::new(path), crate_root)
-                    .join(module.path.join("/"))
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                tests.insert(format!("{file}.rs"));
-                tests.insert(format!("{file}/mod.rs"));
-            }
-            Item::Module(_) => {}
-        });
     }
-    Ok(templates
-        .into_iter()
-        .find(|(file, _)| !tests.contains(file)))
+    let manifests = BTreeMap::from([(manifest.path.clone(), manifest.text.clone())]);
+    let tests = cloud_names::test_only(&files, &manifests);
+    // The cloud name rule reports a file that isn't Rust tokens.
+    let production: Vec<(&String, TokenStream)> = files
+        .iter()
+        .filter(|(path, _)| !tests.contains(*path))
+        .filter_map(|(path, text)| Some((path, text.parse().ok()?)))
+        .collect();
+    let mut constants = BTreeMap::new();
+    for (_, tokens) in &production {
+        sources::add_constants(tokens.clone(), &mut constants);
+    }
+    for (path, tokens) in production {
+        let mut test_lines = Vec::new();
+        walk(tokens.clone(), &mut |item| {
+            if let Item::Test(span) = item {
+                test_lines.push(span.start().line..=span.end().line);
+            }
+        });
+        // A file's own constant wins over another file's constant of the same name.
+        let mut constants = constants.clone();
+        sources::add_constants(tokens.clone(), &mut constants);
+        let route = sources::all_routes(path, tokens, &constants)
+            .into_iter()
+            .find(|route| {
+                route.resource_manager
+                    && !test_lines.iter().any(|lines| lines.contains(&route.line))
+                    && route
+                        .path
+                        .as_deref()
+                        .is_some_and(|path| declares_resource_type(path, route.method.as_deref()))
+            });
+        if let Some(route) = route {
+            return Ok(Some((route.file, route.line)));
+        }
+    }
+    Ok(None)
 }
 
-/// Whether `text` has the form of a route template that names a resource type: a tenant,
-/// subscription or resource group scope, then `providers`, a namespace, and type segments that
-/// alternate with name captures.
-fn declares_resource_type(text: &str) -> bool {
-    let Some(path) = text.strip_prefix('/') else {
+/// Whether `path` is the template of a Resource Manager resource type's route with `method`, as
+/// `Form::of` in the resource type table of `azure-double-provider` reads it. The lint keeps a copy,
+/// since depending on that crate would build its TLS, cryptography and async runtime crates for
+/// every `cargo xtask`.
+fn declares_resource_type(path: &str, method: Option<&str>) -> bool {
+    let Some(path) = path.strip_prefix('/') else {
         return false;
     };
-    let segments: Vec<&str> = path.strip_suffix('/').unwrap_or(path).split('/').collect();
+    let mut segments: Vec<&str> = path.split('/').collect();
+    if segments.len() > 1 && segments.last() == Some(&"") {
+        segments.pop();
+    }
     let is = |segment: &str, word: &str| segment.eq_ignore_ascii_case(word);
     let Some(providers) = segments.iter().position(|segment| is(segment, "providers")) else {
         return false;
     };
-    let capture =
-        |segment: &str| segment.len() > 2 && segment.starts_with('{') && segment.ends_with('}');
-    let literal = |segment: &str| !segment.is_empty() && !segment.contains(['{', '}']);
+    let whole = |segment: &str| {
+        segment
+            .strip_prefix('{')
+            .and_then(|rest| rest.strip_suffix('}'))
+            .is_some_and(|name| !name.is_empty() && !name.contains(['{', '}']))
+    };
+    let plain = |segment: &str| !segment.is_empty() && !segment.contains(['{', '}']);
     let scope = match segments[..providers] {
         [] => true,
-        [subscriptions, id] => is(subscriptions, "subscriptions") && capture(id),
-        [subscriptions, id, groups, group] => {
+        [subscriptions, id] => is(subscriptions, "subscriptions") && whole(id),
+        [subscriptions, id, groups, name] => {
             is(subscriptions, "subscriptions")
-                && capture(id)
+                && whole(id)
                 && is(groups, "resourceGroups")
-                && capture(group)
+                && whole(name)
         }
         _ => false,
     };
@@ -234,13 +250,15 @@ fn declares_resource_type(text: &str) -> bool {
         return false;
     };
     scope
-        && literal(namespace)
+        && plain(namespace)
         && !types.is_empty()
         && types.chunks(2).all(|pair| {
-            literal(pair[0])
+            plain(pair[0])
                 && !is(pair[0], "providers")
-                && pair.get(1).is_none_or(|name| capture(name))
+                && pair.get(1).is_none_or(|name| whole(name))
         })
+        // A collection is only listed, so a `POST` to one is an action.
+        && (types.len() % 2 == 0 || method.is_none_or(|method| method == "GET"))
 }
 
 #[cfg(test)]

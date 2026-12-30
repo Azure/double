@@ -1,5 +1,6 @@
 //! Finds the operations that routes name and the operations that tests mark as covered.
 
+use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
@@ -9,19 +10,40 @@ use crate::flags::literal_name;
 /// The comment that marks a test as covering one operation of one service.
 pub(crate) const MARKER: &str = "// covers:";
 
-/// A `Route { ... }` literal, or a `#[route]` in a `routes!` declaration, that names an operation.
+/// A `Route { ... }` literal, or a `#[route]` in a `routes!` declaration. `Operation` is
+/// `Option<String>` for any route and `String` for one that names its operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NamedRoute {
-    pub(crate) operation: String,
+pub(crate) struct SourceRoute<Operation = Option<String>> {
+    pub(crate) operation: Operation,
     /// The method's name, such as `GET`, when the source writes it out.
     pub(crate) method: Option<String>,
-    /// The path template, when the source writes it as a string.
+    /// The path template, when the source writes it as a string or as a known constant.
     pub(crate) path: Option<String>,
     /// Whether the route is on a host whose paths ignore ASCII case.
     pub(crate) any_case: bool,
+    /// Whether the route is on the Resource Manager host.
+    pub(crate) resource_manager: bool,
     /// The file, relative to the workspace, with `/` between folders.
     pub(crate) file: String,
     pub(crate) line: usize,
+}
+
+/// A route that names its operation.
+pub(crate) type NamedRoute = SourceRoute<String>;
+
+impl SourceRoute {
+    /// The route with its operation, when it names one.
+    fn named(self) -> Option<NamedRoute> {
+        Some(SourceRoute {
+            operation: self.operation.filter(|operation| !operation.is_empty())?,
+            method: self.method,
+            path: self.path,
+            any_case: self.any_case,
+            resource_manager: self.resource_manager,
+            file: self.file,
+            line: self.line,
+        })
+    }
 }
 
 /// A `#[route]` in a `routes!` declaration, with or without an operation.
@@ -36,21 +58,24 @@ pub(crate) struct DeclaredRoute {
     /// The file, relative to the workspace, with `/` between folders.
     pub(crate) file: String,
     pub(crate) line: usize,
+    /// Whether the route is on the Resource Manager host.
+    resource_manager: bool,
     /// The operation the route names.
     operation: Option<String>,
 }
 
 impl DeclaredRoute {
-    /// The route with the operation that it names, or `None` when it names none.
-    fn named(&self) -> Option<NamedRoute> {
-        Some(NamedRoute {
-            operation: self.operation.clone()?,
+    /// The declared route as one of all the routes.
+    fn route(&self) -> SourceRoute {
+        SourceRoute {
+            operation: self.operation.clone(),
             method: Some(self.method.clone()),
             path: self.path.clone(),
             any_case: self.any_case,
+            resource_manager: self.resource_manager,
             file: self.file.clone(),
             line: self.line,
-        })
+        }
     }
 }
 
@@ -88,9 +113,73 @@ pub(crate) fn routes_in(file: &str, source: &str) -> Result<Routes, String> {
             error.span().start().line
         )
     })?;
-    let mut found = Routes::default();
-    add_routes(file, tokens, false, &mut found);
-    Ok(found)
+    let mut found = Scan::default();
+    add_routes(file, tokens, false, &BTreeMap::new(), &mut found);
+    Ok(Routes {
+        named: found
+            .routes
+            .into_iter()
+            .filter_map(SourceRoute::named)
+            .collect(),
+        declared: found.declared,
+    })
+}
+
+/// What [`add_routes`] finds.
+#[derive(Default)]
+struct Scan {
+    /// Every route, in source order.
+    routes: Vec<SourceRoute>,
+    /// The routes among them that a `routes!` declaration holds.
+    declared: Vec<DeclaredRoute>,
+}
+
+/// Every route in `tokens`, in source order, whether or not it names an operation. A path written
+/// as a constant's name is read from `constants`, which [`add_constants`] fills.
+pub(crate) fn all_routes(
+    file: &str,
+    tokens: TokenStream,
+    constants: &BTreeMap<String, String>,
+) -> Vec<SourceRoute> {
+    let mut found = Scan::default();
+    add_routes(file, tokens, false, constants, &mut found);
+    found.routes
+}
+
+/// Adds each `const NAME: ... = "..."` string in `tokens` to `constants`, at any depth.
+pub(crate) fn add_constants(tokens: TokenStream, constants: &mut BTreeMap<String, String>) {
+    let tokens: Vec<TokenTree> = tokens.into_iter().collect();
+    for (index, token) in tokens.iter().enumerate() {
+        if let TokenTree::Group(group) = token {
+            add_constants(group.stream(), constants);
+        }
+        if !is_ident(Some(token), &["const"]) {
+            continue;
+        }
+        let item = tokens[index + 1..]
+            .split(|token| matches!(token, TokenTree::Punct(punct) if punct.as_char() == ';'))
+            .next()
+            .unwrap_or_default();
+        if let [
+            TokenTree::Ident(name),
+            ..,
+            TokenTree::Punct(equals),
+            value @ TokenTree::Literal(_),
+        ] = item
+            && equals.as_char() == '='
+            && let Some(value) = literal_name(value.clone().into())
+        {
+            constants.insert(name.to_string(), value);
+        }
+    }
+}
+
+/// The path that `value` writes as a string, or as the name of a constant in `constants`.
+fn path_of(value: &[TokenTree], constants: &BTreeMap<String, String>) -> Option<String> {
+    literal_name(value.iter().cloned().collect()).or_else(|| match value.last()? {
+        TokenTree::Ident(name) => constants.get(&name.to_string()).cloned(),
+        _ => None,
+    })
 }
 
 /// Whether the group at `index` holds a `routes!` declaration.
@@ -103,17 +192,23 @@ fn is_declaration(tokens: &[TokenTree], index: usize) -> bool {
 /// Adds the routes in `tokens` and in every group nested in them, in source order.
 /// Nothing inside a pattern is an expression, so a group in pattern position passes `in_pattern`
 /// down to the groups it holds.
-fn add_routes(file: &str, tokens: TokenStream, in_pattern: bool, found: &mut Routes) {
+fn add_routes(
+    file: &str,
+    tokens: TokenStream,
+    in_pattern: bool,
+    constants: &BTreeMap<String, String>,
+    found: &mut Scan,
+) {
     let tokens: Vec<TokenTree> = tokens.into_iter().collect();
     for (index, token) in tokens.iter().enumerate() {
         let TokenTree::Group(group) = token else {
             continue;
         };
         if is_declaration(&tokens, index) {
-            let declared = declared_routes(file, group.stream());
+            let declared = declared_routes(file, group.stream(), constants);
             found
-                .named
-                .extend(declared.iter().filter_map(DeclaredRoute::named));
+                .routes
+                .extend(declared.iter().map(DeclaredRoute::route));
             found.declared.extend(declared);
             continue;
         }
@@ -127,13 +222,12 @@ fn add_routes(file: &str, tokens: TokenStream, in_pattern: bool, found: &mut Rou
             && matches!(index.checked_sub(1).map(|before| &tokens[before]), Some(TokenTree::Ident(name)) if name == "Route");
         let rest = named_route && ends_in_rest(group.stream());
         let pattern = in_pattern || rest || pattern_position(&tokens, start, index);
-        add_routes(file, group.stream(), pattern, found);
-        if named_route
-            && !pattern
-            && let Some(route) =
-                route_literal(file, tokens[index - 1].span().start().line, group.stream())
-        {
-            found.named.push(route);
+        add_routes(file, group.stream(), pattern, constants, found);
+        if named_route && !pattern {
+            let line = tokens[index - 1].span().start().line;
+            found
+                .routes
+                .push(route_literal(file, line, group.stream(), constants));
         }
     }
 }
@@ -142,7 +236,11 @@ fn add_routes(file: &str, tokens: TokenStream, in_pattern: bool, found: &mut Rou
 /// the host, its name in parentheses when it is `Named("...")`, and the group with the enum's
 /// variants. A path is any expression, which can hold a
 /// comma, so the scan reads the operation from the attribute's end.
-fn declared_routes(file: &str, declaration: TokenStream) -> Vec<DeclaredRoute> {
+fn declared_routes(
+    file: &str,
+    declaration: TokenStream,
+    constants: &BTreeMap<String, String>,
+) -> Vec<DeclaredRoute> {
     let declaration: Vec<TokenTree> = declaration.into_iter().collect();
     let ([.., TokenTree::Ident(host), TokenTree::Group(variants)]
     | [
@@ -168,6 +266,9 @@ fn declared_routes(file: &str, declaration: TokenStream) -> Vec<DeclaredRoute> {
         else {
             continue;
         };
+        if name != "route" {
+            continue;
+        }
         let (path, operation) = match rest {
             [
                 path @ ..,
@@ -176,18 +277,17 @@ fn declared_routes(file: &str, declaration: TokenStream) -> Vec<DeclaredRoute> {
                 TokenTree::Punct(_),
                 operation @ TokenTree::Literal(_),
             ] => (path, literal_name(operation.clone().into())),
-            path => (path, None),
+            _ => (rest, None),
         };
-        if name == "route" {
-            found.push(DeclaredRoute {
-                method: method.to_string(),
-                path: literal_name(path.iter().cloned().collect()),
-                any_case: ignores_case(&host.to_string()),
-                file: file.to_owned(),
-                line: name.span().start().line,
-                operation,
-            });
-        }
+        found.push(DeclaredRoute {
+            method: method.to_string(),
+            path: path_of(path, constants),
+            any_case: ignores_case(&host.to_string()),
+            resource_manager: *host == "ResourceManager",
+            file: file.to_owned(),
+            line: name.span().start().line,
+            operation,
+        });
     }
     found
 }
@@ -277,13 +377,19 @@ fn method_name(value: &[TokenTree]) -> Option<String> {
     (method == "Method").then(|| name.clone())
 }
 
-/// The route that the fields of a `Route` literal describe, if it names an operation.
-fn route_literal(file: &str, line: usize, fields: TokenStream) -> Option<NamedRoute> {
-    let mut route = NamedRoute {
-        operation: String::new(),
+/// The route that the fields of a `Route` literal describe.
+fn route_literal(
+    file: &str,
+    line: usize,
+    fields: TokenStream,
+    constants: &BTreeMap<String, String>,
+) -> SourceRoute {
+    let mut route = SourceRoute {
+        operation: None,
         method: None,
         path: None,
         any_case: false,
+        resource_manager: false,
         file: file.to_owned(),
         line,
     };
@@ -306,21 +412,26 @@ fn route_literal(file: &str, line: usize, fields: TokenStream) -> Option<NamedRo
         };
         match name.to_string().as_str() {
             "operation" => {
-                let [TokenTree::Ident(some), TokenTree::Group(arguments)] = value else {
-                    return None;
+                route.operation = match value {
+                    [TokenTree::Ident(some), TokenTree::Group(arguments)]
+                        if *some == "Some" && arguments.delimiter() == Delimiter::Parenthesis =>
+                    {
+                        literal_name(arguments.stream())
+                    }
+                    _ => None,
                 };
-                if *some != "Some" || arguments.delimiter() != Delimiter::Parenthesis {
-                    return None;
-                }
-                route.operation = literal_name(arguments.stream())?;
             }
             "method" => route.method = method_name(value),
-            "host" => route.any_case = last_ident().as_deref().is_some_and(ignores_case),
-            "path" => route.path = literal_name(value.iter().cloned().collect()),
+            "host" => {
+                let host = last_ident();
+                route.any_case = host.as_deref().is_some_and(ignores_case);
+                route.resource_manager = host.as_deref() == Some("ResourceManager");
+            }
+            "path" => route.path = path_of(value, constants),
             _ => {}
         }
     }
-    (!route.operation.is_empty()).then_some(route)
+    route
 }
 
 /// Returns each `// covers: <service> <OperationId>` marker in the test source `source`, which
@@ -451,6 +562,7 @@ mod tests {
                 method: Some("GET".to_owned()),
                 path: Some("/subscriptions".to_owned()),
                 any_case: true,
+                resource_manager: true,
                 file: "crates/arm/src/lib.rs".to_owned(),
                 line: 7,
             }]
@@ -486,6 +598,7 @@ mod tests {
             method: Some(method.to_owned()),
             path: path.map(str::to_owned),
             any_case: true,
+            resource_manager: true,
             file: "crates/arm/src/lib.rs".to_owned(),
             line,
         };
@@ -500,6 +613,7 @@ mod tests {
                 route("Items_Create", "PUT", None, 12),
                 NamedRoute {
                     any_case: false,
+                    resource_manager: false,
                     ..route("GetKey", "GET", Some("/keys/{key}"), 18)
                 },
             ]
@@ -527,6 +641,7 @@ mod tests {
                 method: method.to_owned(),
                 path: path.map(str::to_owned),
                 any_case: false,
+                resource_manager: false,
                 file: "crates/entra/src/routes.rs".to_owned(),
                 line,
                 operation: operation.map(str::to_owned),

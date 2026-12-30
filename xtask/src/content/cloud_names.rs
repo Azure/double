@@ -28,7 +28,9 @@ use azure_double_cloud::{CloudProfile, MSAL_DISCOVERY_HOST};
 use proc_macro2::{Literal, TokenStream};
 
 use super::Finding;
-use crate::rust_modules::{Build, File, Item, Module, inline_folders, module_folder, walk};
+use crate::rust_modules::{
+    Build, File, Item, Module, inline_folders, module_folder, modules, walk,
+};
 
 /// The cloud profile crate, which writes the public cloud's names down.
 const PROFILES: &str = "crates/azure-double-cloud/";
@@ -98,6 +100,7 @@ pub(super) fn check(
                 findings.extend(finding(path, &hosts, &applications, literal));
             }
             Item::Module(module) => declarations.push((path.as_str(), module)),
+            Item::Test(_) => {}
         });
     }
     // Modules can leave `src` and come back, so the rule follows each declaration outside a
@@ -132,6 +135,23 @@ pub(super) fn check(
     let test = test_files(sources, outside, &roots, &untold, &declarations);
     findings.retain(|finding| !test.contains(&finding.path));
     findings
+}
+
+/// The files among `files`, one workspace member's Rust files by path, that only test code
+/// compiles, as this rule decides them. `manifests` maps the member's `Cargo.toml` to its text.
+pub(super) fn test_only(
+    files: &BTreeMap<String, String>,
+    manifests: &BTreeMap<String, String>,
+) -> BTreeSet<String> {
+    let (roots, untold) = targets(files, &BTreeMap::new(), manifests);
+    let mut declarations = Vec::new();
+    for (path, text) in files {
+        // A file that isn't Rust tokens declares no module.
+        for module in modules(text).unwrap_or_default() {
+            declarations.push((path.as_str(), module));
+        }
+    }
+    test_files(files, &BTreeMap::new(), &roots, &untold, &declarations)
 }
 
 /// Queues each file in `outside` that `module`, declared in `from` outside a test-only item, may
