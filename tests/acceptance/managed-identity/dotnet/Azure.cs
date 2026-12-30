@@ -11,28 +11,35 @@ using System.Text.RegularExpressions;
 // One request of a released client, and its answer. The query's client_id has no value.
 sealed record SentRequest(string Method, string Path, string Query, int Status, string? Code);
 
-// Runs the cases on an Azure virtual machine that has a system-assigned and a user-assigned identity.
-// Only the setup differs from a run against Azure Double.
+// Runs the cases on an Azure virtual machine that has a system-assigned and a user-assigned identity,
+// or in an App Service app that has a system-assigned one. Only the setup differs from a run against
+// Azure Double.
 static class AzureRun
 {
   const string Login = "https://login.microsoftonline.com";
   const string TenantSetting = "MANAGED_IDENTITY_AZURE_TENANT";
-  const string AppService = "The case needs an App Service app, and the Azure run has a virtual machine.";
 
-  // Every .NET case the suite requires. python/run_azure.py has the Python cases.
-  static readonly (string Id, string Test, Func<Task>? Run, string? Skipped)[] AzureCases =
+  // Every .NET case the suite requires, and whether it runs in the app or on the machine.
+  // python/run_azure.py has the Python cases.
+  static readonly (string Id, string Test, Func<Task> Run, bool InApp)[] AzureCases =
   [
-    ("imds-system-assigned", nameof(Cases.test_imds_system_assigned), Cases.test_imds_system_assigned, null),
-    ("imds-user-assigned-client-id", nameof(Cases.test_imds_user_assigned_client_id), Cases.test_imds_user_assigned_client_id, null),
-    ("imds-token-accepted-by-key-vault", nameof(Cases.test_imds_token_accepted_by_key_vault), Cases.test_imds_token_accepted_by_key_vault, null),
-    ("app-service-system-assigned", nameof(Cases.test_app_service_system_assigned), null, AppService),
-    ("app-service-wrong-header", nameof(Cases.test_app_service_wrong_header), null, AppService),
+    ("imds-system-assigned", nameof(Cases.test_imds_system_assigned), Cases.test_imds_system_assigned, false),
+    ("imds-user-assigned-client-id", nameof(Cases.test_imds_user_assigned_client_id), Cases.test_imds_user_assigned_client_id, false),
+    ("imds-token-accepted-by-key-vault", nameof(Cases.test_imds_token_accepted_by_key_vault), Cases.test_imds_token_accepted_by_key_vault, false),
+    ("app-service-system-assigned", nameof(Cases.test_app_service_system_assigned), Cases.test_app_service_system_assigned, true),
+    ("app-service-wrong-header", nameof(Cases.test_app_service_wrong_header), Cases.test_app_service_wrong_header, true),
   ];
+
+  static IEnumerable<(string Id, string Test, Func<Task> Run, bool InApp)> HostCases =>
+    AzureCases.Where(item => item.InApp == AppServiceEndpoint is not null);
 
   // What the clients of the current case sent. Azure has no request log to read.
   internal static readonly List<SentRequest> Requests = [];
 
   internal static bool Active => Environment.GetEnvironmentVariable(TenantSetting) is not null;
+
+  // App Service sets this in an app that has an identity, and a virtual machine has no such setting.
+  internal static string? AppServiceEndpoint => Active ? Environment.GetEnvironmentVariable("IDENTITY_ENDPOINT") : null;
 
   static string Setting(string name) =>
     Environment.GetEnvironmentVariable(name) ?? throw new InvalidOperationException($"Set {name}.");
@@ -41,15 +48,17 @@ static class AzureRun
   internal static Host Host()
   {
     var vault = new Uri(Setting("MANAGED_IDENTITY_AZURE_VAULT")).Host.Split('.', 2);
+    var system = AppServiceEndpoint is null ? "SYSTEM" : "APP";
     return new Host
     {
       Cloud = new Cloud(Login, vault[1], vault[0]),
       Instant = DateTimeOffset.UtcNow,
       Tenant = Setting(TenantSetting),
-      SystemObject = Setting("MANAGED_IDENTITY_AZURE_SYSTEM_OBJECT"),
-      SystemClient = Setting("MANAGED_IDENTITY_AZURE_SYSTEM_CLIENT"),
+      SystemObject = Setting($"MANAGED_IDENTITY_AZURE_{system}_OBJECT"),
+      SystemClient = Setting($"MANAGED_IDENTITY_AZURE_{system}_CLIENT"),
       UserObject = Setting("MANAGED_IDENTITY_AZURE_USER_OBJECT"),
       UserClient = Setting("MANAGED_IDENTITY_AZURE_USER_CLIENT"),
+      HeaderValue = AppServiceEndpoint is null ? "" : Setting("IDENTITY_HEADER"),
       Secret = "synthetic-" + Guid.NewGuid(),
     };
   }
@@ -152,13 +161,13 @@ static class AzureRun
     using var metadata = await global::Host.Http.GetAsync($"{Login}/{Setting(TenantSetting)}/.well-known/openid-configuration");
     var started = metadata.Headers.Date ?? throw new InvalidOperationException("Azure's response has no Date header.");
     var cases = new List<object>();
-    foreach (var (id, test, run, skipped) in AzureCases)
+    foreach (var (id, test, run, _) in HostCases)
     {
-      var (outcome, detail, responses) = run is null ? ("skipped", skipped!, []) : await Outcome(run);
+      var (outcome, detail, responses) = await Outcome(run);
       cases.Add(new
       {
         id, outcome, detail,
-        tests = run is null ? [] : new[] { $"tests/acceptance/managed-identity/dotnet/Program.cs::{test}" },
+        tests = new[] { $"tests/acceptance/managed-identity/dotnet/Program.cs::{test}" },
         responses,
       });
     }
@@ -185,6 +194,25 @@ static class AzureRun
     catch (Exception error) { problem = error is AssertionFailure ? error.Message : error.GetType().Name; }
     return (problem is null ? "passed" : "failed", problem ?? "The released .NET client matched the expected result.",
       Requests.Select(sent => $"{sent.Method} {sent.Status} {sent.Code}".TrimEnd()).ToArray());
+  }
+
+  // Checks that the machine and the app each run their own cases with their own identity.
+  static void TestHosts()
+  {
+    foreach (var name in new[] { "SYSTEM_OBJECT", "SYSTEM_CLIENT", "USER_OBJECT", "USER_CLIENT", "APP_OBJECT", "APP_CLIENT" })
+      Environment.SetEnvironmentVariable($"MANAGED_IDENTITY_AZURE_{name}", name);
+    Environment.SetEnvironmentVariable("MANAGED_IDENTITY_AZURE_VAULT", "https://vault.example/");
+    foreach (var (endpoint, header, system, prefix, count) in new[] { (null, "", "SYSTEM", "imds-", 3), ("http://app/token", "header", "APP", "app-service-", 2) })
+    {
+      Environment.SetEnvironmentVariable("IDENTITY_ENDPOINT", endpoint);
+      Environment.SetEnvironmentVariable("IDENTITY_HEADER", endpoint is null ? null : header);
+      var host = Host();
+      global::Host.Check((host.SystemObject, host.SystemClient, host.HeaderValue) == ($"{system}_OBJECT", $"{system}_CLIENT", header),
+        $"the {system} identity and its header");
+      var cases = HostCases.Select(item => item.Id).ToArray();
+      global::Host.Check(cases.Length == count && cases.All(id => id.StartsWith(prefix)), $"the {system} cases, not {string.Join(", ", cases)}");
+      global::Host.Check(endpoint is null || global::Host.AppServiceEndpoint == endpoint, "the app's own endpoint");
+    }
   }
 
   // Checks what a report holds, with a local server and no Azure.
@@ -229,6 +257,7 @@ static class AzureRun
     var (failed, detail, none) = await Outcome(() => throw new InvalidOperationException("private"));
     global::Host.Check((failed, detail, none.Length) == ("failed", nameof(InvalidOperationException), 0),
       "a failure holds no message, and no request of the case before");
+    TestHosts();
     Console.WriteLine("PASS test_azure_report");
     return 0;
   }

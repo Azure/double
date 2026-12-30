@@ -50,7 +50,7 @@ fn a_program_gets_an_application_with_one_role_on_the_group() {
         let expected = [
             ("ACCEPTANCE_AZURE_SUBSCRIPTION", "subscription-id"),
             ("ACCEPTANCE_AZURE_GROUP", GROUP),
-            ("ACCEPTANCE_AZURE_REGION", "eastus"),
+            ("ACCEPTANCE_AZURE_REGION", "westus3"),
             ("ACCEPTANCE_AZURE_NAMESPACE", "double00000000000000ab"),
             ("ACCEPTANCE_AZURE_TENANT", "tenant-id"),
             ("ACCEPTANCE_AZURE_CLIENT", "client-id"),

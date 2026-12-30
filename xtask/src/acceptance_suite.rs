@@ -210,7 +210,7 @@ const SUITES: &[Suite] = &[
                     script: "run_azure.py",
                 },
             ],
-            fixture: azure::Fixture::Machine,
+            fixture: azure::Fixture::MachineAndApp,
             skips: None,
         }),
     },

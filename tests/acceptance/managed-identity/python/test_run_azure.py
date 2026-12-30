@@ -70,6 +70,51 @@ class AzureReportTests(unittest.TestCase):
                 report = self.run_case(case)
                 self.assertEqual(("failed", detail), (report["outcome"], report["detail"]))
 
+    def test_each_host_runs_its_own_cases_with_its_own_identity(self):
+        names = ["TENANT", "SYSTEM_OBJECT", "SYSTEM_CLIENT", "USER_OBJECT", "USER_CLIENT", "APP_OBJECT", "APP_CLIENT"]
+        settings = {f"MANAGED_IDENTITY_AZURE_{name}": name for name in names}
+        date = {"Date": "Fri, 25 Dec 2026 21:14:34 GMT"}
+        for endpoint, cases, expected in [
+            (None, run_azure.MACHINE_RUNS, (run.APP_SERVICE_ENDPOINT, None, "SYSTEM_OBJECT", "SYSTEM_CLIENT")),
+            ("http://app/token", run_azure.APP_RUNS, ("http://app/token", "header", "APP_OBJECT", "APP_CLIENT")),
+        ]:
+            seen = []
+
+            def case():
+                host = run.Host("test", user_assigned=False)
+                seen.append((run.APP_SERVICE_ENDPOINT, host.header, host.system_object, host.system_client))
+
+            environment = settings | ({"IDENTITY_HEADER": "header"} if endpoint else {})
+            with self.subTest(endpoint), patch.dict("os.environ", environment, clear=True), \
+                    patch.multiple(run, Host=run.Host, PROGRAM=run.PROGRAM, run_child=run.run_child,
+                                   APP_SERVICE_ENDPOINT=run.APP_SERVICE_ENDPOINT,
+                                   call=lambda *_: (200, date, b""), TESTS=dict.fromkeys(cases.values(), case)), \
+                    patch.object(run_azure, "ENDPOINT", endpoint):
+                report = run_azure.report()
+                self.assertEqual(
+                    dict.fromkeys(cases, "passed"),
+                    {each["id"]: each["outcome"] for each in report["cases"]})
+                self.assertEqual([expected] * len(cases), seen)
+
+    def test_a_refused_header_needs_no_request_log(self):
+        for status, outcome in {403: "passed", 401: "failed"}.items():
+            def child(*_, header):
+                wrong = header.endswith("-wrong")
+                sent = {"method": "GET", "path": "/msi/token", "status": status if wrong else 200, "query": ""}
+                return {"ok": not wrong, "error": "JSONDecodeError", "token": None, "requests": [sent]}
+
+            with self.subTest(status), \
+                    patch.dict("os.environ", {"IDENTITY_HEADER": "header"}), \
+                    patch.object(run_azure, "ENDPOINT", "http://app/msi/token"), \
+                    patch.object(run_azure.AzureHost, "__init__", lambda host, *_, **__: vars(host).update(
+                        header="header", system_object="", system_client="")), \
+                    patch.object(run_azure.AzureHost, "validate", lambda *_: None), \
+                    patch.multiple(run, Host=run_azure.AzureHost, APP_SERVICE_ENDPOINT="http://app/msi/token",
+                                   run_child=run_azure.recording(child)):
+                report = run_azure.run_case("case", "test_python_app_service_wrong_header")
+                self.assertEqual((outcome, [f"GET {status}", "GET 200"][:2 if outcome == "passed" else 1]),
+                                 (report["outcome"], report["responses"]), report["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

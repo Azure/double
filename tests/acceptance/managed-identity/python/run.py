@@ -32,6 +32,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -196,6 +197,9 @@ class Host:
     def check_keys_address(self, address):
         check(address.startswith(("http://localhost:", "http://127.0.0.1:")), "the signing keys are published on loopback")
 
+    def check_answered_by(self, entry, name):
+        check(entry["answeredBy"] == name, f"{name} answered the request")
+
     def audience(self, resource):
         """The audience of a token for the resource. A v1.0 token can have the resource or its application ID:
         https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference"""
@@ -310,7 +314,7 @@ def test_python_app_service_system_assigned():
     result = run_child("app-service", "system", KEY_VAULT + "/.default", header=host.header)
     check(result["ok"], f"the credential returned a token ({result['error']})")
     host.validate(result["token"], host.system_object, host.system_client, KEY_VAULT)
-    entry = host.last_entry("/MSI/token")
+    entry = host.last_entry(urllib.parse.urlsplit(APP_SERVICE_ENDPOINT).path)
     check(entry["method"] == "GET", "the App Service request method is GET")
     check(entry["status"] == 200, "the App Service endpoint answered 200")
     check("api-version=2019-08-01" in entry["query"], "the request names api-version 2019-08-01")
@@ -325,9 +329,9 @@ def test_python_app_service_wrong_header():
     wrong = run_child("app-service", "system", KEY_VAULT + "/.default", header=host.header + "-wrong")
     check(not wrong["ok"], "the credential returned no token")
     check(wrong["error"] == "JSONDecodeError", f"the credential raised JSONDecodeError, not {wrong['error']}")
-    refused = host.last_entry("/MSI/token")
+    refused = host.last_entry(urllib.parse.urlsplit(APP_SERVICE_ENDPOINT).path)
     check(refused["status"] == 403, f"the endpoint answered 403, not {refused['status']}")
-    check(refused["answeredBy"] == "identity-header", "the header check answered")
+    host.check_answered_by(refused, "identity-header")
     right = run_child("app-service", "system", KEY_VAULT + "/.default", header=host.header)
     check(right["ok"], f"the same request with the host's IDENTITY_HEADER returned a token ({right['error']})")
     host.validate(right["token"], host.system_object, host.system_client, KEY_VAULT)
