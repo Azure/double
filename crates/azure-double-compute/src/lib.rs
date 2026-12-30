@@ -303,8 +303,7 @@ fn unsupported_profile_field(profile: &Value) -> Option<&str> {
 }
 
 fn supported_profile(profile: &Value) -> bool {
-    unsupported_profile_field(profile).is_none()
-        && profile["storageProfile"]["imageReference"].is_object()
+    profile["storageProfile"]["imageReference"].is_object()
         && profile["osProfile"]["adminUsername"].is_string()
         && profile["osProfile"].get("adminPassword").is_none()
         && profile["osProfile"]["linuxConfiguration"]["ssh"]["publicKeys"]
