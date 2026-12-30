@@ -38,7 +38,7 @@ Every provider plugs into the same control plane. The pieces they share live in 
 | A provider's resource types | Its own crate, such as Key Vault's vaults in [vaults.rs](../../crates/azure-double-keyvault/src/vaults.rs) and Storage accounts in [accounts.rs](../../crates/azure-double-storage/src/accounts.rs), each route with the `access` it declares. The crate also holds the provider's manifest and its [portal extension](portal-extensions.md), the pages a person uses to manage the service. |
 | The contract both sides compile against | `azure-double-provider`: `Provider`, `Route`, `Declaration`, `Access` and the manifest types. |
 
-`cargo xtask lint` refuses a dependency from `azure-double-arm` on any provider's crate, and from a provider's crate on `azure-double-arm`. The two reach each other only through the contract, so adding a provider changes no ARM code. The [boundary check](#how-to-check-the-boundary) exercises the rule.
+`cargo xtask lint` keeps ARM's crate and the providers' crates apart. Only the server, `azure-double`, may depend on `azure-double-arm`. `azure-double-arm` may depend on the contract and on shared crates such as `azure-double-directory`, but not on a provider's crate, one whose routes declare a resource type on the Resource Manager host. The two reach each other only through the contract, so adding a provider changes no ARM code. The [boundary check](#how-to-check-the-boundary) exercises the rule.
 
 ## The provider manifest
 
