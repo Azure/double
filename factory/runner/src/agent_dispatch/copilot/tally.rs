@@ -39,11 +39,6 @@ impl Tally {
         }
     }
 
-    /// The directory Copilot keeps the session in, which exists once the session starts.
-    pub(super) fn session(&self) -> Option<&std::path::Path> {
-        self.record.parent()
-    }
-
     /// Whether the session's directory never existed: it wasn't there when read, and no read
     /// found it. Copilot creates it when a session starts, so this shows no session started.
     pub(super) fn unstarted(&self) -> bool {

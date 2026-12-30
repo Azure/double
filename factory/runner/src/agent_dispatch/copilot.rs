@@ -148,13 +148,11 @@ impl Backend for Copilot {
     }
 
     /// Copilot starts no session when it rejects an argument, so no directory exists for the
-    /// session ID the call picked. Without a tally, because the call picked its own session or
-    /// something rewrote the record, nothing shows that no session started.
+    /// session ID the call picked, and no poll of the call found one. Without a tally, because
+    /// the call picked its own session or something rewrote the record, nothing shows that no
+    /// session started.
     fn unstarted(&self) -> bool {
-        self.tally
-            .as_ref()
-            .and_then(Tally::session)
-            .is_some_and(|session| matches!(session.try_exists(), Ok(false)))
+        self.tally.as_ref().is_some_and(Tally::unstarted)
     }
 
     /// Copilot reports AI credits in billionths, as `totalNanoAiu` in its usage report.
@@ -172,17 +170,20 @@ impl Backend for Copilot {
     }
 }
 
-/// Where Copilot keeps its records of sessions: the `COPILOT_HOME` Copilot inherits, or
-/// `.copilot` in the user's home.
+/// Where Copilot keeps its records of sessions: the `COPILOT_HOME` Copilot inherits, unless it
+/// is empty, which Copilot treats as unset, or `.copilot` in the user's home.
 #[expect(
     clippy::disallowed_methods,
     reason = "tooling reads its configuration from its own command line and environment"
 )]
 fn home() -> Option<PathBuf> {
-    env::var_os("COPILOT_HOME").map(PathBuf::from).or_else(|| {
-        env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-            .map(|home| PathBuf::from(home).join(".copilot"))
-    })
+    env::var_os("COPILOT_HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .map(|home| PathBuf::from(home).join(".copilot"))
+        })
 }
 
 /// The prompt to give Copilot as an argument: `prompt` itself, or, when it's longer than
