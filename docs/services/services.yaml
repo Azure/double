@@ -177,7 +177,7 @@ services:
       - portal/protocols/xdm.js
       - portal/dist/devops.js
       - tests/acceptance/azure-devops/**
-  # Azure Double serves Queue Storage and Blob Storage. Table Storage and Azure Files have no listener.
+  # Azure Double serves Blob, Queue, and Table Storage. Azure Files has no listener.
   - short: storage
     name: Azure Storage
     source: https://learn.microsoft.com/en-us/azure/storage/common/storage-introduction
@@ -241,3 +241,18 @@ services:
       api_version: "2026-01-01"
       files:
         - specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json
+  - short: compute
+    name: Azure Compute
+    aliases: []
+    provider_crate: azure-double-compute
+    paths:
+      - crates/azure-double/tests/compute.rs
+      - crates/azure-double/tests/compute/**
+      - docs/services/compute/**
+      - tests/acceptance/compute/**
+    spec:
+      name: Microsoft.Compute
+      commit: 3afe65f7239e0e1f26202c75d960266adddb1eeb
+      api_version: "2026-03-01"
+      files:
+        - specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json

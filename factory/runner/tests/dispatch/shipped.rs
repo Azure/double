@@ -430,6 +430,11 @@ fn scenarios_workflow(work: &Path, agent: &str, attempts: u32) -> String {
         assert!(validation.contains(&pair), "{validation}");
         validation = validation.replace(&pair, "");
     }
+    // The flow has no build step to route a comparison defect back, so its check gets no build
+    // result, as a production run whose build didn't route back gets it empty.
+    let routed = ", --input, build-the-fake, \"{input:build-the-fake}\"";
+    assert!(validation.contains(routed), "{validation}");
+    validation = validation.replace(routed, "");
     let inputs = production_inputs(work, "write-and-validate-scenarios");
     format!(
         "name: flow

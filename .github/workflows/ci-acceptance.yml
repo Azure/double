@@ -23,6 +23,7 @@ jobs:
           - { suite: event-hubs/python }
           - { suite: graph }
           - { suite: graph/python }
+          - { suite: compute }
           - { suite: key-vault }
           - { suite: service-bus }
           - { suite: service-bus/python }

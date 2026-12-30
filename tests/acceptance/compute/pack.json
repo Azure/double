@@ -1,0 +1,382 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "local-arm-sign-in",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/213c45ae6c142c67b527d18ffa34ab79aa9d5b95/sdk/identity/azure-identity/azure/identity/_internal/msal_credentials.py",
+          "version": "213c45ae6c142c67b527d18ffa34ab79aa9d5b95",
+          "license": "MIT"
+        },
+        "initial_state": "Start an isolated local tenant with a fictional subscription. Create and read the test application's credentials through the local management API after startup. Keep them in memory only.",
+        "action": "Run ClientSecretCredential.get_token for https://management.azure.com/.default on the same machine as Azure Double, offline, with network egress denied. No Azure subscription is used and no reference run against Azure is authorized.",
+        "expected_result": "The credential obtains an ARM access token with a future expiry from the local tenant. No call leaves the machine.",
+        "comparison_rules": "Compare expiry to current client time and endpoints to the local listeners. Never persist credential values or traffic. Ignore generated identifiers and precise lifetime.",
+        "conditions": "Empty in-memory cache, synchronized clocks, verified HTTPS and an explicitly trusted local tenant authority with instance discovery disabled in the isolated test environment. Keep tenant discovery and certificate validation enabled.",
+        "api_version": "omitted",
+        "client": {
+          "name": "azure-identity",
+          "version": "1.27.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "local-tenant-endpoints",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/58efb896bd5d332d0afc5c74230a1682187a4087/msal/application.py",
+          "version": "58efb896bd5d332d0afc5c74230a1682187a4087",
+          "license": "MIT"
+        },
+        "initial_state": "Fresh local-arm-sign-in fixture and empty MSAL cache.",
+        "action": "During cold ClientSecretCredential acquisition observe MSAL tenant discovery and acquire_token_for_client for the ARM default scope. Check request methods and local destinations without recording traffic.",
+        "expected_result": "MSAL reads tenant v2.0 OpenID configuration (200 JSON with authorization_endpoint and token_endpoint), posts the client_credentials grant to the advertised local token_endpoint and receives access_token and expires_in.",
+        "comparison_rules": "Match advertised and actual token endpoints with the runtime tenant and port. Check field presence and positive lifetime in seconds, never token values, dates or request IDs.",
+        "conditions": "Verified local HTTPS and offline authority as in local-arm-sign-in. The protocol version occurs in the path, with no api-version query.",
+        "api_version": "omitted",
+        "client": {
+          "name": "msal",
+          "version": "1.40.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "verify-local-arm-token",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/jpadilla/pyjwt/blob/7d5ef55e42ce42221f58dc49943e92ccad1fa66a/jwt/api_jwt.py",
+          "version": "7d5ef55e42ce42221f58dc49943e92ccad1fa66a",
+          "license": "MIT"
+        },
+        "initial_state": "Fresh v1 ARM access token from local-arm-sign-in in process memory.",
+        "action": "Have the caller read the local tenant's v1 OpenID metadata and its local jwks_uri. Match the header kid to one public key. Use PyJWK and jwt.decode restricted to RS256 with the tenant issuer, ARM audience and required iss, aud, iat, nbf and exp.",
+        "expected_result": "The metadata issuer matches https://sts.windows.net/{tenant}/. Exactly one key matches. Signature and claim checks succeed for audience https://management.azure.com and the expected tenant issuer.",
+        "comparison_rules": "Bind tenant and kid dynamically. Require iat and nbf no later than verification time and exp later. Compare no fixed timestamps, key material or token bytes. Retain only check outcomes.",
+        "conditions": "Offline caller, verified local HTTPS, synchronized clocks. Issuer and audience are identifiers, not destinations. PyJWT decode does not perform discovery.",
+        "api_version": "omitted",
+        "client": {
+          "name": "PyJWT",
+          "version": "2.15.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "offline-group-first",
+        "kind": "state-transition",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/39b88dfc36d00e03bb3f8637baa3fd9e2ac5377d/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/operations/_operations.py",
+          "version": "39b88dfc36d00e03bb3f8637baa3fd9e2ac5377d",
+          "license": "MIT"
+        },
+        "initial_state": "Use local-arm-sign-in and verify-local-arm-token with no groups in the fictional subscription.",
+        "action": "Run the clients and Azure Double on the same machine, offline, with network egress denied. No Azure subscription is used and no reference run against Azure is authorized. Use azure-mgmt-resource 26.0.0 ResourceManagementClient with local base_url and explicit api_version 2024-11-01. Call resource_groups.create_or_update for workers and archive with location westus (ResourceGroups_CreateOrUpdate) before the scale set. Check that no scenario creates a resource group or a scale set in another location.",
+        "expected_result": "Both group PUTs return 200 or 201 and ResourceGroup models identifying the requested groups in westus. All calls stay local.",
+        "comparison_rules": "Compare names and ARM IDs against the runtime subscription ignoring case, location and version exactly. Ignore dates and request IDs.",
+        "conditions": "Verified local ARM HTTPS, ClientSecretCredential with local tenant discovery and client credentials token request, no injected faults. Use this setup for all Compute fixtures.",
+        "api_version": "2024-11-01",
+        "client": {
+          "name": "azure-mgmt-resource",
+          "version": "26.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "uniform-create-read-replace",
+        "kind": "state-transition",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Run offline-group-first. No pool exists. Use the writable profile from VirtualMachineScaleSet_Create_WithSshAuthentication.json with Linux user dev, matching authorized_keys path, ephemeral public key in memory and a fictional subnet ARM ID in the local subscription.",
+        "action": "Use unmodified azure-mgmt-compute 38.2.0 on the Resource Manager listener. Call virtual_machine_scale_sets.begin_create_or_update('workers','pool',model) for Microsoft.Compute/virtualMachineScaleSets at api-version 2026-03-01 in a resource group that already exists. Send location westus, sku with name Standard_DS1_v2 and capacity 2, string tags phase=blue and old=yes, properties.orchestrationMode Uniform, upgradePolicy.mode Manual and virtualMachineProfile with storageProfile.imageReference (image reference), Linux OS profile with SSH public key and a primary network interface configuration referencing a subnet by ID. Await result(), then call virtual_machine_scale_sets.get('workers','pool') (VirtualMachineScaleSets_Get). Repeat VirtualMachineScaleSets_CreateOrUpdate with the full writable model and only phase=green for tags, wait for the operation to complete with result() and repeat GET. Compare both reads and local inventory.",
+        "expected_result": "VirtualMachineScaleSets_CreateOrUpdate starts with 201. The begin_create_or_update poller polls the operation as directed until a terminal state. result() returns the scale set with provisioningState Succeeded. GET 200 returns id /subscriptions/{subscriptionId}/resourceGroups/workers/providers/Microsoft.Compute/virtualMachineScaleSets/pool, name pool, type Microsoft.Compute/virtualMachineScaleSets, location westus, tags, sku, orchestrationMode, upgradePolicy, virtualMachineProfile and provisioningState Succeeded, matching the configuration the create sent. Update returns 200 and succeeds. Final GET has only phase=green and the rest of the configuration is unchanged for the supplied fields. No virtual machine runs. No virtual machine instance is provisioned. The sku.capacity is control-plane state only and nothing reports an instance that runs. Azure Double doesn't emulate or validate virtual networks, subnets, network interfaces, public IP addresses, load balancers and backend pools, network security groups, managed disks, storage accounts, VM images and image galleries, Key Vault secrets and certificates, proximity placement groups, capacity reservations or regional VM size and quota catalogs. It keeps the scale set's references to them as the request gives them and creates none of them.",
+        "comparison_rules": "Bind subscriptionId at runtime. Match ARM identity, type and success state ignoring case, tags as exact maps, capacity numerically and supplied profile values semantically including image fields, user, SSH path and public data in memory, NIC and subnet ID. Ignore unsent defaults, generated IDs, dates and request IDs. Require a follow-up create poll on verified local HTTPS. Follow response URLs without fixing monitor IDs, delays or counts. For Location-only creation require a terminal model. Only the scale set may be added to inventory.",
+        "conditions": "Offline local ComputeManagementClient base_url, default synchronous polling, successful asynchronous creation. No dependency availability checks or concurrent writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "group-pages",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Use offline-group-first and the westus Uniform fixture. Create pool and enough distinct peers in workers to exceed one local page. Create another pool in archive. Retain returned IDs.",
+        "action": "Exhaust virtual_machine_scale_sets.list('workers').by_page() (VirtualMachineScaleSets_List). Collect all items across more than one page and compare continuation requests with page links.",
+        "expected_result": "Each page returns 200 with a value array. The client follows each nonempty nextLink with its query until no continuation remains. The result includes every scale set in the resource group exactly once, including the one created, and no scale set from another resource group.",
+        "comparison_rules": "Require at least one followed local HTTPS nextLink at the scoped version. Treat continuation values as opaque. Compare full IDs as an unordered multiset ignoring case. Ignore page size, order, dates and request IDs.",
+        "conditions": "Verified offline ARM endpoint and valid authorization on every page. Stable collection.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "delete-and-confirm",
+        "kind": "state-transition",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers contains only pool and spare, successful Uniform sets in westus.",
+        "action": "Read pool with virtual_machine_scale_sets.get. Call virtual_machine_scale_sets.begin_delete('workers','pool') (VirtualMachineScaleSets_Delete) and wait for the long-running operation to complete via result(). Exhaust virtual_machine_scale_sets.list('workers'), GET spare and repeat begin_delete and result() for pool.",
+        "expected_result": "First GET returns pool. DELETE returns 202 with Location and the client polls to success with result() returning None. The list no longer returns it and includes only spare, whose GET succeeds. DELETE for a scale set that doesn't exist returns 204 No Content and result() returns None.",
+        "comparison_rules": "Require a response-directed local HTTPS poll for the accepted deletion. Match statuses, terminal success, return values and remaining resource identity against initial IDs ignoring ARM path case. Ignore opaque monitor IDs, poll counts, dates, delays and request IDs.",
+        "conditions": "Verified offline HTTPS, default synchronous polling, asynchronous deletion with Location only, no competing writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "flexible-local-boundary",
+        "kind": "negative",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers group without flexpool.",
+        "action": "Call virtual_machine_scale_sets.begin_create_or_update for workers/flexpool with location westus and properties.orchestrationMode Flexible. Await any poller and exhaust the group list.",
+        "expected_result": "Azure Double fails with an error that names what isn't supported: Flexible orchestrationMode. The list excludes flexpool. This checks the local Uniform-only boundary, not an Azure rejection of Flexible.",
+        "comparison_rules": "Require client-visible failure identifying Flexible and compare list membership by name. Do not fix status, code, wording, dates or request IDs.",
+        "conditions": "Verified local ARM HTTPS, valid authorization and no competing writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "extension-local-boundary",
+        "kind": "negative",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers group without extpool.",
+        "action": "Call virtual_machine_scale_sets.begin_create_or_update for workers/extpool with the supported Uniform model plus properties.virtualMachineProfile.extensionProfile.extensions holding one CustomScript extension. Exhaust the group list before and after.",
+        "expected_result": "Azure Double fails before saving with HTTP 501, error.code NotImplemented and a message that names extensionProfile, because it installs no extensions on VMs. The list is unchanged and excludes extpool. This checks the local boundary, not an Azure rejection of extensions.",
+        "comparison_rules": "Compare status, parsed code, whether the message names extensionProfile, and list membership by ID ignoring ARM path case. Ignore the rest of the message, dates and request IDs.",
+        "conditions": "Verified local ARM HTTPS, valid authorization and no competing writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "group-delete-after-sets",
+        "kind": "state-transition",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers contains only pool, a successful Uniform set in westus.",
+        "action": "Call resource_groups.begin_delete('workers').result(). Check resource_groups.check_existence('workers') and virtual_machine_scale_sets.get('workers','pool'). Await virtual_machine_scale_sets.begin_delete('workers','pool').result(), then resource_groups.begin_delete('workers').result() and check_existence again.",
+        "expected_result": "While pool exists, the group delete fails with HTTP 501 and error.code NotImplemented, because Azure Double's Resource Manager can't delete another provider's resources; the group still exists and pool is still readable. After pool's delete completes, the group delete polls to success with result() returning None and check_existence returns False. This checks the local boundary, not Azure, which deletes the group's resources with it.",
+        "comparison_rules": "Compare statuses, parsed code, existence results, return values and pool's ID ignoring ARM path case. Ignore messages, poll counts, delays, dates and request IDs.",
+        "conditions": "Verified local ARM HTTPS, valid authorization, default synchronous polling and no competing writes.",
+        "api_version": "2024-11-01",
+        "client": {
+          "name": "azure-mgmt-resource",
+          "version": "26.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deleted-set-get",
+        "kind": "negative",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers contains successful Uniform pool in westus.",
+        "action": "Await virtual_machine_scale_sets.begin_delete('workers','pool').result(). Determine whether virtual_machine_scale_sets.get('workers','pool') raises ResourceNotFoundError with HTTP 404 and error.code ResourceNotFound and virtual_machine_scale_sets.list no longer returns it.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "deleted-get-error"
+        },
+        "comparison_rules": "Compare status, parsed code, exception class and list membership separately. Ignore message, request IDs, timestamps and convergence time.",
+        "conditions": "Verified local ARM HTTPS, authorized caller and no recreation.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "never-created",
+        "kind": "negative",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/014fdea3cd4dcae6052019d6df55852b17e519c6/sdk/compute/azure-mgmt-compute/azure/mgmt/compute/operations/_operations.py",
+          "version": "014fdea3cd4dcae6052019d6df55852b17e519c6",
+          "license": "MIT"
+        },
+        "initial_state": "Run offline-group-first without any scale sets.",
+        "action": "Call virtual_machine_scale_sets.get('workers','unused') for a name never created in a resource group that exists. Determine whether the SDK raises ResourceNotFoundError with 404 and error.code ResourceNotFound.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "never-created-error"
+        },
+        "comparison_rules": "Inspect HTTP status, code and exception separately. Ignore language, dates and request IDs.",
+        "conditions": "Verified local HTTPS with valid ARM authorization and no faults.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "missing-parent",
+        "kind": "negative",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Local subscription with no group named absent.",
+        "action": "Call virtual_machine_scale_sets.begin_create_or_update('absent','pool',model) with the complete westus Uniform fixture in a resource group that doesn't exist. Await any poller. Determine whether the PUT returns 404 ResourceGroupNotFound and creates nothing.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "missing-parent-error"
+        },
+        "comparison_rules": "Inspect status, error.code, exception and group and set inventory before and after. Ignore dates, request IDs and prose.",
+        "conditions": "Offline verified HTTPS, valid bearer, no concurrent writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "invalid-uniform-inputs",
+        "kind": "negative",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Separate empty westus workers group for each input.",
+        "action": "Use begin_create_or_update with serialized Uniform JSON for pool without the required location. Independently send the full westus fixture with 'pool invalid' as a Linux scale set name that breaks the documented naming rules. Await any poller. Determine each documented HTTP status and error code and whether the attempt creates nothing by exhausting virtual_machine_scale_sets.list.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "invalid-input-errors"
+        },
+        "comparison_rules": "Distinguish client validation from actual PUT responses. Compare status, service code and list membership per input. Ignore timestamps, request IDs and localized text.",
+        "conditions": "Offline verified local HTTPS, valid bearer, replayable JSON bytes and no competing writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "version-omitted",
+        "kind": "negative",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Existing Uniform workers/pool in westus.",
+        "action": "Use ComputeManagementClient.send_request to GET the returned pool ARM ID at the local base URL. Verify the request sends no api-version and investigate the documented HTTP status and error code.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "missing-version-response"
+        },
+        "comparison_rules": "Check query absence and inspect response status and error.code directly. Ignore dates, request IDs and localized text.",
+        "conditions": "Offline verified ARM HTTPS with the SDK authorization pipeline, without the generated GET builder.",
+        "api_version": "omitted",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "version-not-served",
+        "kind": "negative",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Existing Uniform workers/pool in westus.",
+        "action": "Use ComputeManagementClient.send_request to GET the local pool ID with api-version=2024-11-01, which Azure Double doesn't serve for Microsoft.Compute/virtualMachineScaleSets. Investigate the documented HTTP status and error code for refusal.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "unserved-version-response"
+        },
+        "comparison_rules": "Inspect query, status and error.code directly. Ignore dates, request IDs and localized text.",
+        "conditions": "Offline verified local ARM HTTPS and valid bearer. Only the version changes.",
+        "api_version": "2024-11-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "expired-local-bearer",
+        "kind": "negative",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/014fdea3cd4dcae6052019d6df55852b17e519c6/sdk/compute/azure-mgmt-compute/azure/mgmt/compute/operations/_operations.py",
+          "version": "014fdea3cd4dcae6052019d6df55852b17e519c6",
+          "license": "MIT"
+        },
+        "initial_state": "Uniform workers/pool exists in westus. Warm the local Compute client's in-memory authorization cache with a successful GET.",
+        "action": "Advance only the isolated service clock past local token expiry while the client considers it fresh. Call virtual_machine_scale_sets.get('workers','pool') without a valid bearer token. Investigate HTTP 401, the documented error code and SDK exception. Restore service time even on failure.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "expired-bearer-response"
+        },
+        "comparison_rules": "Confirm the request reached ARM and distinguish renewal from rejection. Compare status, code and exception only. Exclude credential values, absolute expiry, jitter, request IDs and message text.",
+        "conditions": "Offline verified HTTPS with unmodified ClientSecretCredential, independent service time and no injected claims challenge.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    }
+  ]
+}

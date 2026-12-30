@@ -1,5 +1,5 @@
-//! Runs `azure-double start` and checks the Azure Storage listeners, Blob Storage and Queue
-//! Storage: each runs only when its port or origin option selects it, readiness lists it by its
+//! Runs `azure-double start` and checks the Blob, Queue and Table Storage listeners:
+//! each runs only when its port or origin option selects it, readiness lists it by its
 //! host name, and a request no route matches answers `501`.
 
 use crate::support::child;
@@ -11,21 +11,22 @@ use instance::{Instance, send};
 
 mod blob;
 mod queue;
+mod table;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 
-/// One Azure Storage listener: its host name, which also names its options, and the request that
-/// lists an account's resources there, which each service's reference documents as
-/// `GET /?comp=list`: List Containers
+/// One Azure Storage listener: its host name, which also names its options, and the account
+/// listing request without its account path: List Containers
 /// (<https://learn.microsoft.com/en-us/rest/api/storageservices/list-containers2>) and List Queues
-/// (<https://learn.microsoft.com/en-us/rest/api/storageservices/list-queues1>).
+/// (<https://learn.microsoft.com/en-us/rest/api/storageservices/list-queues1>), or Query Tables
+/// (<https://learn.microsoft.com/en-us/rest/api/storageservices/query-tables>).
 struct Listener {
     host: &'static str,
     label: &'static str,
     list: &'static str,
 }
 
-const LISTENERS: [Listener; 2] = [
+const LISTENERS: [Listener; 3] = [
     Listener {
         host: "blob",
         label: "Blob Storage",
@@ -35,6 +36,11 @@ const LISTENERS: [Listener; 2] = [
         host: "queue",
         label: "Queue Storage",
         list: "/?comp=list",
+    },
+    Listener {
+        host: "table",
+        label: "Table Storage",
+        list: "/Tables",
     },
 ];
 

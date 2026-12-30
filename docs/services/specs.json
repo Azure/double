@@ -2093,6 +2093,1382 @@
         }
       ],
       "short": "event-hubs"
+    },
+    {
+      "api_version": "2026-03-01",
+      "commit": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+      "files": [
+        "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json"
+      ],
+      "newest_stable": "2026-03-02",
+      "operations": [
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "Operations_List",
+          "line": 130,
+          "method": "GET",
+          "path": "/providers/Microsoft.Compute/operations"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "AvailabilitySets_ListBySubscription",
+          "line": 169,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/availabilitySets"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "CapacityReservationGroups_ListBySubscription",
+          "line": 215,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/capacityReservationGroups"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "DedicatedHostGroups_ListBySubscription",
+          "line": 312,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/hostGroups"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "Images_List",
+          "line": 354,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/images"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "InterconnectBlocks_ListBySubscription",
+          "line": 393,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/interconnectBlocks"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineImagesEdgeZone_ListPublishers",
+          "line": 432,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/edgeZones/{edgeZone}/publishers"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineImagesEdgeZone_ListOffers",
+          "line": 484,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/edgeZones/{edgeZone}/publishers/{publisherName}/artifacttypes/vmimage/offers"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineImagesEdgeZone_ListSkus",
+          "line": 543,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/edgeZones/{edgeZone}/publishers/{publisherName}/artifacttypes/vmimage/offers/{offer}/skus"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineImagesEdgeZone_List",
+          "line": 609,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/edgeZones/{edgeZone}/publishers/{publisherName}/artifacttypes/vmimage/offers/{offer}/skus/{skus}/versions"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineImagesEdgeZone_Get",
+          "line": 704,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/edgeZones/{edgeZone}/publishers/{publisherName}/artifacttypes/vmimage/offers/{offer}/skus/{skus}/versions/{version}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineImages_ListByEdgeZone",
+          "line": 781,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/edgeZones/{edgeZone}/vmimages"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "LogAnalytics_ExportRequestRateByInterval",
+          "line": 830,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/logAnalytics/apiAccess/getRequestRateByInterval"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "LogAnalytics_ExportThrottledRequests",
+          "line": 897,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/logAnalytics/apiAccess/getThrottledRequests"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineImages_ListPublishers",
+          "line": 964,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/publishers"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineExtensionImages_ListTypes",
+          "line": 1009,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/publishers/{publisherName}/artifacttypes/vmextension/types"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineExtensionImages_ListVersions",
+          "line": 1060,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/publishers/{publisherName}/artifacttypes/vmextension/types/{type}/versions"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineExtensionImages_Get",
+          "line": 1138,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/publishers/{publisherName}/artifacttypes/vmextension/types/{type}/versions/{version}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineImages_ListOffers",
+          "line": 1199,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/publishers/{publisherName}/artifacttypes/vmimage/offers"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineImages_ListSkus",
+          "line": 1251,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/publishers/{publisherName}/artifacttypes/vmimage/offers/{offer}/skus"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineImages_List",
+          "line": 1310,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/publishers/{publisherName}/artifacttypes/vmimage/offers/{offer}/skus/{skus}/versions"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineImages_Get",
+          "line": 1396,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/publishers/{publisherName}/artifacttypes/vmimage/offers/{offer}/skus/{skus}/versions/{version}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineRunCommands_List",
+          "line": 1466,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/runCommands"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineRunCommands_Get",
+          "line": 1508,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/runCommands/{commandId}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "Usage_List",
+          "line": 1554,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/usages"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_ListByLocation",
+          "line": 1599,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/virtualMachineScaleSets"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_ListByLocation",
+          "line": 1641,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/virtualMachines"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineSizes_List",
+          "line": 1683,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/vmSizes"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "ProximityPlacementGroups_ListBySubscription",
+          "line": 1728,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/proximityPlacementGroups"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "RestorePointCollections_ListAll",
+          "line": 1767,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/restorePointCollections"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "SshPublicKeys_ListBySubscription",
+          "line": 1806,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/sshPublicKeys"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_ListAll",
+          "line": 1848,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/virtualMachineScaleSets"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_ListAll",
+          "line": 1890,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/virtualMachines"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "AvailabilitySets_List",
+          "line": 1966,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/availabilitySets"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "AvailabilitySets_Get",
+          "line": 2011,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/availabilitySets/{availabilitySetName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "AvailabilitySets_CreateOrUpdate",
+          "line": 2058,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/availabilitySets/{availabilitySetName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "AvailabilitySets_Update",
+          "line": 2114,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/availabilitySets/{availabilitySetName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "AvailabilitySets_Delete",
+          "line": 2170,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/availabilitySets/{availabilitySetName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "AvailabilitySets_CancelMigrationToVirtualMachineScaleSet",
+          "line": 2219,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/availabilitySets/{availabilitySetName}/cancelMigrationToVirtualMachineScaleSet"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "AvailabilitySets_ConvertToVirtualMachineScaleSet",
+          "line": 2262,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/availabilitySets/{availabilitySetName}/convertToVirtualMachineScaleSet"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "AvailabilitySets_StartMigrationToVirtualMachineScaleSet",
+          "line": 2329,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/availabilitySets/{availabilitySetName}/startMigrationToVirtualMachineScaleSet"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "AvailabilitySets_ValidateMigrationToVirtualMachineScaleSet",
+          "line": 2381,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/availabilitySets/{availabilitySetName}/validateMigrationToVirtualMachineScaleSet"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "AvailabilitySets_ListAvailableSizes",
+          "line": 2433,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/availabilitySets/{availabilitySetName}/vmSizes"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "CapacityReservationGroups_ListByResourceGroup",
+          "line": 2485,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/capacityReservationGroups"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "CapacityReservationGroups_Get",
+          "line": 2552,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/capacityReservationGroups/{capacityReservationGroupName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "CapacityReservationGroups_CreateOrUpdate",
+          "line": 2622,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/capacityReservationGroups/{capacityReservationGroupName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "CapacityReservationGroups_Update",
+          "line": 2687,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/capacityReservationGroups/{capacityReservationGroupName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "CapacityReservationGroups_Delete",
+          "line": 2743,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/capacityReservationGroups/{capacityReservationGroupName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "CapacityReservations_ListByCapacityReservationGroup",
+          "line": 2792,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/capacityReservationGroups/{capacityReservationGroupName}/capacityReservations"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "CapacityReservations_Get",
+          "line": 2872,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/capacityReservationGroups/{capacityReservationGroupName}/capacityReservations/{capacityReservationName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "CapacityReservations_CreateOrUpdate",
+          "line": 2949,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/capacityReservationGroups/{capacityReservationGroupName}/capacityReservations/{capacityReservationName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "CapacityReservations_Update",
+          "line": 3037,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/capacityReservationGroups/{capacityReservationGroupName}/capacityReservations/{capacityReservationName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "CapacityReservations_Delete",
+          "line": 3119,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/capacityReservationGroups/{capacityReservationGroupName}/capacityReservations/{capacityReservationName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "DedicatedHostGroups_ListByResourceGroup",
+          "line": 3193,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/hostGroups"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "DedicatedHostGroups_Get",
+          "line": 3238,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/hostGroups/{hostGroupName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "DedicatedHostGroups_CreateOrUpdate",
+          "line": 3301,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/hostGroups/{hostGroupName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "DedicatedHostGroups_Update",
+          "line": 3363,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/hostGroups/{hostGroupName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "DedicatedHostGroups_Delete",
+          "line": 3419,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/hostGroups/{hostGroupName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "DedicatedHosts_ListByHostGroup",
+          "line": 3468,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/hostGroups/{hostGroupName}/hosts"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "DedicatedHosts_Get",
+          "line": 3520,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/hostGroups/{hostGroupName}/hosts/{hostName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "DedicatedHosts_CreateOrUpdate",
+          "line": 3587,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/hostGroups/{hostGroupName}/hosts/{hostName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "DedicatedHosts_Update",
+          "line": 3669,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/hostGroups/{hostGroupName}/hosts/{hostName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "DedicatedHosts_Delete",
+          "line": 3751,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/hostGroups/{hostGroupName}/hosts/{hostName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "DedicatedHosts_ListAvailableSizes",
+          "line": 3825,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/hostGroups/{hostGroupName}/hosts/{hostName}/hostSizes"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "DedicatedHosts_Redeploy",
+          "line": 3881,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/hostGroups/{hostGroupName}/hosts/{hostName}/redeploy"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "DedicatedHosts_Restart",
+          "line": 3946,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/hostGroups/{hostGroupName}/hosts/{hostName}/restart"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "Images_ListByResourceGroup",
+          "line": 4011,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/images"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "Images_Get",
+          "line": 4053,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/images/{imageName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "Images_CreateOrUpdate",
+          "line": 4104,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/images/{imageName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "Images_Update",
+          "line": 4206,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/images/{imageName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "Images_Delete",
+          "line": 4281,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/images/{imageName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "InterconnectBlocks_ListByResourceGroup",
+          "line": 4348,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/interconnectBlocks"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "InterconnectBlocks_Get",
+          "line": 4390,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/interconnectBlocks/{interconnectBlockName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "InterconnectBlocks_CreateOrUpdate",
+          "line": 4458,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/interconnectBlocks/{interconnectBlockName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "InterconnectBlocks_Update",
+          "line": 4536,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/interconnectBlocks/{interconnectBlockName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "InterconnectBlocks_Delete",
+          "line": 4608,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/interconnectBlocks/{interconnectBlockName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "ProximityPlacementGroups_ListByResourceGroup",
+          "line": 4672,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/proximityPlacementGroups"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "ProximityPlacementGroups_Get",
+          "line": 4714,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/proximityPlacementGroups/{proximityPlacementGroupName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "ProximityPlacementGroups_CreateOrUpdate",
+          "line": 4765,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/proximityPlacementGroups/{proximityPlacementGroupName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "ProximityPlacementGroups_Update",
+          "line": 4824,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/proximityPlacementGroups/{proximityPlacementGroupName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "ProximityPlacementGroups_Delete",
+          "line": 4877,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/proximityPlacementGroups/{proximityPlacementGroupName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "RestorePointCollections_List",
+          "line": 4920,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/restorePointCollections"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "RestorePointCollections_Get",
+          "line": 4962,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/restorePointCollections/{restorePointCollectionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "RestorePointCollections_CreateOrUpdate",
+          "line": 5029,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/restorePointCollections/{restorePointCollectionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "RestorePointCollections_Update",
+          "line": 5091,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/restorePointCollections/{restorePointCollectionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "RestorePointCollections_Delete",
+          "line": 5147,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/restorePointCollections/{restorePointCollectionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "RestorePoints_Get",
+          "line": 5214,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/restorePointCollections/{restorePointCollectionName}/restorePoints/{restorePointName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "RestorePoints_Create",
+          "line": 5285,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/restorePointCollections/{restorePointCollectionName}/restorePoints/{restorePointName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "RestorePoints_Delete",
+          "line": 5361,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/restorePointCollections/{restorePointCollectionName}/restorePoints/{restorePointName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "SshPublicKeys_ListByResourceGroup",
+          "line": 5432,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/sshPublicKeys"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "SshPublicKeys_Get",
+          "line": 5477,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/sshPublicKeys/{sshPublicKeyName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "SshPublicKeys_Create",
+          "line": 5521,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/sshPublicKeys/{sshPublicKeyName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "SshPublicKeys_Update",
+          "line": 5580,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/sshPublicKeys/{sshPublicKeyName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "SshPublicKeys_Delete",
+          "line": 5636,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/sshPublicKeys/{sshPublicKeyName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "SshPublicKeys_GenerateKeyPair",
+          "line": 5685,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/sshPublicKeys/{sshPublicKeyName}/generateKeyPair"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_List",
+          "line": 5746,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_Get",
+          "line": 5791,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_CreateOrUpdate",
+          "line": 5864,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_Update",
+          "line": 6132,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_Delete",
+          "line": 6220,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_ApproveRollingUpgrade",
+          "line": 6291,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/approveRollingUpgrade"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_ConvertToSinglePlacementGroup",
+          "line": 6358,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/convertToSinglePlacementGroup"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_Deallocate",
+          "line": 6413,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/deallocate"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_DeleteInstances",
+          "line": 6493,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/delete"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetRollingUpgrades_StartExtensionUpgrade",
+          "line": 6573,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/extensionRollingUpgrade"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetExtensions_List",
+          "line": 6634,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/extensions"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetExtensions_Get",
+          "line": 6686,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/extensions/{vmssExtensionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetExtensions_CreateOrUpdate",
+          "line": 6747,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/extensions/{vmssExtensionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetExtensions_Update",
+          "line": 6832,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/extensions/{vmssExtensionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetExtensions_Delete",
+          "line": 6917,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/extensions/{vmssExtensionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_ForceRecoveryServiceFabricPlatformUpdateDomainWalk",
+          "line": 6991,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/forceRecoveryServiceFabricPlatformUpdateDomainWalk"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_GetInstanceView",
+          "line": 7062,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/instanceView"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetLifeCycleHookEvents_List",
+          "line": 7111,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/lifecycleHookEvents"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetLifeCycleHookEvents_Get",
+          "line": 7160,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/lifecycleHookEvents/{lifecycleHookEventName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetLifeCycleHookEvents_Update",
+          "line": 7211,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/lifecycleHookEvents/{lifecycleHookEventName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_UpdateInstances",
+          "line": 7273,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/manualupgrade"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetRollingUpgrades_StartOSUpgrade",
+          "line": 7346,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/osRollingUpgrade"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_GetOSUpgradeHistory",
+          "line": 7410,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/osUpgradeHistory"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_PerformMaintenance",
+          "line": 7462,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/performMaintenance"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_PowerOff",
+          "line": 7535,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/poweroff"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_Reapply",
+          "line": 7615,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/reapply"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_Redeploy",
+          "line": 7679,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/redeploy"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_Reimage",
+          "line": 7752,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/reimage"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_ReimageAll",
+          "line": 7825,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/reimageall"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_Restart",
+          "line": 7898,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/restart"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetRollingUpgrades_Cancel",
+          "line": 7971,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/rollingUpgrades/cancel"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetRollingUpgrades_GetLatest",
+          "line": 8035,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/rollingUpgrades/latest"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_ScaleOut",
+          "line": 8084,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/scaleOut"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_SetOrchestrationServiceState",
+          "line": 8154,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/setOrchestrationServiceState"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_ListSkus",
+          "line": 8227,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/skus"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSets_Start",
+          "line": 8279,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/start"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_List",
+          "line": 8352,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{virtualMachineScaleSetName}/virtualMachines"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_Get",
+          "line": 8431,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_Update",
+          "line": 8510,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_Delete",
+          "line": 8611,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_ApproveRollingUpgrade",
+          "line": 8689,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/approveRollingUpgrade"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_AttachDetachDataDisks",
+          "line": 8754,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/attachDetachDataDisks"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_Deallocate",
+          "line": 8838,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/deallocate"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMExtensions_List",
+          "line": 8909,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/extensions"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMExtensions_Get",
+          "line": 8969,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/extensions/{vmExtensionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMExtensions_CreateOrUpdate",
+          "line": 9034,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/extensions/{vmExtensionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMExtensions_Update",
+          "line": 9123,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/extensions/{vmExtensionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMExtensions_Delete",
+          "line": 9206,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/extensions/{vmExtensionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_GetInstanceView",
+          "line": 9284,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/instanceView"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_PerformMaintenance",
+          "line": 9337,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/performMaintenance"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_PowerOff",
+          "line": 9408,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/powerOff"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_Redeploy",
+          "line": 9486,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/redeploy"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_Reimage",
+          "line": 9557,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/reimage"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_ReimageAll",
+          "line": 9637,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/reimageall"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_Restart",
+          "line": 9708,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/restart"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_RetrieveBootDiagnosticsData",
+          "line": 9779,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/retrieveBootDiagnosticsData"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_RunCommand",
+          "line": 9840,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/runCommand"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMRunCommands_List",
+          "line": 9921,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/runCommands"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMRunCommands_Get",
+          "line": 9984,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/runCommands/{runCommandName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMRunCommands_CreateOrUpdate",
+          "line": 10049,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/runCommands/{runCommandName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMRunCommands_Update",
+          "line": 10138,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/runCommands/{runCommandName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMRunCommands_Delete",
+          "line": 10221,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/runCommands/{runCommandName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_SimulateEviction",
+          "line": 10299,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/simulateEviction"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineScaleSetVMs_Start",
+          "line": 10349,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/virtualMachines/{instanceId}/start"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_List",
+          "line": 10420,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_Get",
+          "line": 10492,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_CreateOrUpdate",
+          "line": 10561,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_Update",
+          "line": 10811,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_Delete",
+          "line": 10899,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_AssessPatches",
+          "line": 10970,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/assessPatches"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_AttachDetachDataDisks",
+          "line": 11035,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/attachDetachDataDisks"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_Capture",
+          "line": 11112,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/capture"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_ConvertToManagedDisks",
+          "line": 11189,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/convertToManagedDisks"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_Deallocate",
+          "line": 11253,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/deallocate"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineExtensions_List",
+          "line": 11334,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/extensions"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineExtensions_Get",
+          "line": 11390,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/extensions/{vmExtensionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineExtensions_CreateOrUpdate",
+          "line": 11451,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/extensions/{vmExtensionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineExtensions_Update",
+          "line": 11536,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/extensions/{vmExtensionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineExtensions_Delete",
+          "line": 11612,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/extensions/{vmExtensionName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_Generalize",
+          "line": 11686,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/generalize"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_InstallPatches",
+          "line": 11729,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/installPatches"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_InstanceView",
+          "line": 11803,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/instanceView"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_migrateToVMScaleSet",
+          "line": 11855,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/migrateToVirtualMachineScaleSet"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_PerformMaintenance",
+          "line": 11922,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/performMaintenance"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_PowerOff",
+          "line": 11986,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/powerOff"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_Reapply",
+          "line": 12057,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/reapply"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_Redeploy",
+          "line": 12118,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/redeploy"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_Reimage",
+          "line": 12182,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/reimage"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_Restart",
+          "line": 12255,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/restart"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_RetrieveBootDiagnosticsData",
+          "line": 12319,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/retrieveBootDiagnosticsData"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_RunCommand",
+          "line": 12373,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/runCommand"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineRunCommands_ListByVirtualMachine",
+          "line": 12447,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/runCommands"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineRunCommands_GetByVirtualMachine",
+          "line": 12503,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/runCommands/{runCommandName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineRunCommands_CreateOrUpdate",
+          "line": 12561,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/runCommands/{runCommandName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineRunCommands_Update",
+          "line": 12643,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/runCommands/{runCommandName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineRunCommands_Delete",
+          "line": 12719,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/runCommands/{runCommandName}"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_SimulateEviction",
+          "line": 12790,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/simulateEviction"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_Start",
+          "line": 12833,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/start"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachines_ListAvailableSizes",
+          "line": 12897,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/vmSizes"
+        },
+        {
+          "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "id": "VirtualMachineImages_ListWithProperties",
+          "line": 12948,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/publishers/{publisherName}/artifacttypes/vmimage/offers/{offer}/skus/{skus}/versions?$expand=Properties"
+        }
+      ],
+      "short": "compute"
     }
   ]
 }

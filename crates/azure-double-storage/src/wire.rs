@@ -1,11 +1,11 @@
-//! The Blob Storage and Queue Storage XML wire format and Shared Key request verification.
+//! Storage wire helpers and Shared Key request verification.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::ops::RangeInclusive;
 
 use azure_double_provider::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
-use azure_double_provider::{Bytes, Request, Response, resources};
+use azure_double_provider::{Bytes, Host, Request, Response, resources};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ring::hmac;
@@ -25,9 +25,21 @@ impl Account {
             signing_keys: keys.map(|key| hmac::Key::new(hmac::HMAC_SHA256, key)),
         }
     }
-    pub(super) fn verifies(&self, request: &Request, path_account: &str, query: &Query) -> bool {
+    pub(super) fn verifies(
+        &self,
+        request: &Request,
+        host: Host,
+        path_account: &str,
+        query: &Query,
+    ) -> bool {
+        let table = host == super::table::HOST;
+        let scheme = if table {
+            "SharedKeyLite "
+        } else {
+            "SharedKey "
+        };
         let Some((name, signature)) = header(request.headers(), "authorization")
-            .strip_prefix("SharedKey ")
+            .strip_prefix(scheme)
             .and_then(|value| value.split_once(':'))
         else {
             return false;
@@ -40,7 +52,16 @@ impl Account {
         if httpdate::parse_http_date(header(request.headers(), "x-ms-date")).is_err() {
             return false;
         }
-        let canonical = canonical(request, name, query);
+        let canonical = if table {
+            // https://learn.microsoft.com/rest/api/storageservices/authorize-with-shared-key#shared-key-lite-and-table-service-format-for-2009-09-19-and-later
+            format!(
+                "{}\n/{name}{}",
+                header(request.headers(), "x-ms-date"),
+                request.uri().path()
+            )
+        } else {
+            canonical(request, name, query)
+        };
         STANDARD.decode(signature).is_ok_and(|signature| {
             self.signing_keys
                 .iter()

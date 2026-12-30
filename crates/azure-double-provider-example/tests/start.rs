@@ -353,6 +353,74 @@ fn the_test_issuer_answers_imds_in_the_documented_shape() {
     assert_imds_token(status, &head, &body);
 }
 
+/// The managed identity listener refuses an App Service token request whose `X-IDENTITY-HEADER`
+/// isn't the secret before the provider sees it. The request still matched the provider's route,
+/// so its entry names the provider's service beside the refusal.
+#[test]
+fn an_app_service_request_refused_for_its_secret_names_the_service() {
+    let server = start_with_managed_identity();
+    let managed_identity = port_of(&server.ready["endpoints"]["managedIdentity"]);
+    let query = "/MSI/token?api-version=2019-08-01&resource=https%3A%2F%2Fvault.azure.net";
+    let (status, head, _) =
+        request_with(managed_identity, query, &[("X-IDENTITY-HEADER", "guess")]);
+    assert_eq!(status, 403, "{head}");
+
+    let entry = only_entry(&server, "/MSI/token");
+    assert_eq!(entry["status"], 403, "{entry}");
+    assert_eq!(entry["answeredBy"], "identity-header", "{entry}");
+    assert_eq!(entry["service"], "example", "{entry}");
+}
+
+/// The managed identity listener refuses an IMDS token request without `Metadata: true` before the
+/// provider sees it. The request still matched the provider's route, so its entry names the
+/// provider's service beside the refusal.
+#[test]
+fn an_imds_request_refused_for_its_metadata_header_names_the_service() {
+    let server = start_with_managed_identity();
+    let managed_identity = port_of(&server.ready["endpoints"]["managedIdentity"]);
+    let query = "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.azure.net";
+    let (status, head, _) = request_with(managed_identity, query, &[]);
+    assert_eq!(status, 400, "{head}");
+
+    let entry = only_entry(&server, "/metadata/identity/oauth2/token");
+    assert_eq!(entry["status"], 400, "{entry}");
+    assert_eq!(entry["answeredBy"], "metadata-header", "{entry}");
+    assert_eq!(entry["service"], "example", "{entry}");
+}
+
+/// A method that no route on the path accepts gets `405`. No route matches the request's method,
+/// so its entry names no service.
+#[test]
+fn a_405_for_a_method_the_route_refuses_names_no_service() {
+    let server = start_with_managed_identity();
+    let resource_manager = port_of(&server.ready["endpoints"]["resourceManager"]);
+    let (status, head, _) = request(resource_manager, "DELETE", "/example/v1.0/origins");
+    assert_eq!(status, 405, "{head}");
+
+    let entry = only_entry(&server, "/example/v1.0/origins");
+    assert_eq!(entry["method"], "DELETE", "{entry}");
+    assert_eq!(entry["status"], 405, "{entry}");
+    assert_eq!(entry["answeredBy"], "unrouted", "{entry}");
+    assert!(entry.get("service").is_none(), "{entry}");
+}
+
+/// The one entry that `after=0` lists for `path`.
+fn only_entry(server: &Server, path: &str) -> Value {
+    let portal = port_of(&server.ready["endpoints"]["portal"]);
+    let (status, head, body) = request(portal, "GET", "/api/management/requests?after=0");
+    assert_eq!(status, 200, "{head}");
+    let entries: Value = serde_json::from_slice(&body).expect("the entries are JSON");
+    let mut matching: Vec<Value> = entries
+        .as_array()
+        .expect("an array")
+        .iter()
+        .filter(|entry| entry["path"] == path)
+        .cloned()
+        .collect();
+    assert_eq!(matching.len(), 1, "{entries}");
+    matching.remove(0)
+}
+
 /// Starts every listener on a free port, with the managed identity listener on loopback and the
 /// App Service secret `synthetic-secret`.
 fn start_with_managed_identity() -> Server {
@@ -529,6 +597,101 @@ fn a_resource_manager_route_answers_its_path_in_any_case() {
         "/EXAMPLE/v1.0/echo/hi",
     );
     assert_eq!(status, 404, "{head}");
+}
+
+/// The portal lists what the installed providers add to it and serves their files with the
+/// extension host's: the example provider's header action, its module, and the host that mounts
+/// it, each as the build wrote it. A path that leaves a provider's folder, a provider that isn't
+/// installed, and a file no provider lists get 404.
+#[test]
+fn the_portal_lists_and_serves_the_example_header_action() {
+    let server = Server::start(&[
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-port",
+        "0",
+        "--authority-port",
+        "0",
+        "--graph-port",
+        "0",
+        "--key-vault-port",
+        "0",
+        "--output",
+        "json",
+    ]);
+    let portal = port_of(&server.ready["endpoints"]["portal"]);
+
+    let (status, head, page) = request(portal, "GET", "/");
+    assert_eq!(status, 200, "{head}");
+    let page = String::from_utf8(page).expect("the shell is UTF-8");
+    assert_eq!(
+        page.matches(r#"<script src="./extensions/host.js" defer></script>"#)
+            .count(),
+        1,
+        "the shell loads the extension host once: {page}"
+    );
+
+    let (status, head, body) = request(portal, "GET", "/api/portal/extensions");
+    assert_eq!(status, 200, "{head}");
+    assert!(head.contains("content-type: application/json"), "{head}");
+    assert!(head.contains("cache-control: no-store"), "{head}");
+    let listing: Value = serde_json::from_slice(&body).expect("the descriptor is JSON");
+    assert_eq!(listing["refused"], serde_json::json!([]), "{listing}");
+    let extensions = listing["extensions"].as_array().expect("a list");
+    assert_eq!(extensions.len(), 1, "{listing}");
+    assert_eq!(extensions[0]["provider"], "example", "{listing}");
+    assert_eq!(
+        extensions[0]["headerAction"],
+        serde_json::json!({
+            "id": "about",
+            "label": "Example provider",
+            "module": "./extensions/example/header.js"
+        }),
+        "{listing}"
+    );
+
+    let built = |path: &str| {
+        let file = format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read(&file).unwrap_or_else(|error| panic!("{file}: {error}"))
+    };
+    for (path, file, script) in [
+        (
+            "/extensions/host.js",
+            "portal/extensions/dist/host.js",
+            true,
+        ),
+        (
+            "/extensions/host.css",
+            "portal/extensions/dist/host.css",
+            false,
+        ),
+        (
+            "/extensions/example/header.js",
+            "crates/azure-double-provider-example/portal/header.js",
+            true,
+        ),
+    ] {
+        let (status, head, body) = request(portal, "GET", path);
+        assert_eq!(status, 200, "{path}: {head}");
+        assert!(head.contains("x-content-type-options: nosniff"), "{head}");
+        assert_eq!(
+            head.contains("content-type: text/javascript; charset=utf-8"),
+            script,
+            "{path}: {head}"
+        );
+        assert_eq!(body, built(file), "{path} is the built file");
+    }
+    for path in [
+        "/extensions/example/../host.js",
+        "/extensions/example/%2e%2e/host.js",
+        "/extensions/example/missing.js",
+        "/extensions/sample/inbox.js",
+        "/extensions/",
+    ] {
+        let (status, head, _) = request(portal, "GET", path);
+        assert_eq!(status, 404, "{path}: {head}");
+    }
 }
 
 /// A server started by a test, with the JSON object from its first line. Dropping it kills and

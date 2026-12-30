@@ -7,8 +7,9 @@ use hyper::Method;
 
 use crate::router::{Match, Router};
 
-/// A route and the provider that declares it.
-type Entry = (Route, Arc<dyn Provider>);
+/// A route, the provider that declares it, and the name of that provider's service, if it
+/// belongs to one.
+type Entry = (Route, Arc<dyn Provider>, Option<&'static str>);
 
 /// Every provider's routes, read once when the server starts.
 pub(super) struct Routes {
@@ -29,6 +30,8 @@ pub(super) enum Found<'a> {
     /// A route matched; its provider answers the request.
     Route {
         provider: Arc<dyn Provider>,
+        /// The name of the provider's service, if it belongs to one.
+        service: Option<&'static str>,
         id: &'static str,
         /// The route's path template, from which Resource Manager builds a resource ID.
         template: &'static str,
@@ -41,17 +44,22 @@ pub(super) enum Found<'a> {
 }
 
 impl Routes {
-    /// Reads each provider's routes.
+    /// Reads each provider's routes. `services` names the service of each of the first
+    /// providers, in order; a provider past its end belongs to no service.
     ///
     /// # Errors
     ///
     /// Returns a message that names a route whose path the server can't match.
-    pub(super) fn new(providers: &[Arc<dyn Provider>]) -> Result<Self, String> {
+    pub(super) fn new(
+        providers: &[Arc<dyn Provider>],
+        services: &[&'static str],
+    ) -> Result<Self, String> {
         let mut hosts: Vec<(Host, Vec<Entry>)> = Vec::new();
-        for provider in providers {
+        for (index, provider) in providers.iter().enumerate() {
+            let service = services.get(index).copied();
             for route in provider.routes() {
                 let host = route.host;
-                let entry = (route, Arc::clone(provider));
+                let entry = (route, Arc::clone(provider), service);
                 match hosts.iter_mut().find(|(known, _)| *known == host) {
                     Some((_, entries)) => entries.push(entry),
                     None => hosts.push((host, vec![entry])),
@@ -63,6 +71,15 @@ impl Routes {
             .map(|(host, entries)| HostRoutes::new(host, entries))
             .collect::<Result<_, _>>()?;
         Ok(Self { hosts })
+    }
+
+    /// The service whose route [`find`](Self::find) picks for `host`, `method` and `path`, if a
+    /// route matches and its provider belongs to a service.
+    pub(super) fn service(&self, host: Host, method: &Method, path: &str) -> Option<&'static str> {
+        match self.find(host, method, path) {
+            Found::Route { service, .. } => service,
+            Found::OtherMethods(_) | Found::Nothing => None,
+        }
     }
 
     /// Finds the first route on `host` whose path template and method match.
@@ -81,7 +98,7 @@ impl HostRoutes {
         let any_case = matches!(host, Host::ResourceManager | Host::DevOps);
         let templates = entries
             .iter()
-            .map(|(route, _)| (route.method.clone(), route.path));
+            .map(|(route, ..)| (route.method.clone(), route.path));
         let router = Router::new(templates, any_case).map_err(|problem| {
             format!(
                 "Azure Double can't serve the routes on the {} host: {problem}",
@@ -98,9 +115,10 @@ impl HostRoutes {
     fn find(&self, method: &Method, path: &str) -> Found<'_> {
         match self.router.find(method, path) {
             Match::Template { index, captured } => {
-                let (route, provider) = &self.entries[index];
+                let (route, provider, service) = &self.entries[index];
                 Found::Route {
                     provider: Arc::clone(provider),
+                    service: *service,
                     id: route.id,
                     template: route.path,
                     params: captured
@@ -154,7 +172,7 @@ mod tests {
         path: &str,
     ) -> Option<Vec<(&'static str, String)>> {
         let providers: [Arc<dyn Provider>; 1] = [Arc::new(Declares(host, template))];
-        let routes = Routes::new(&providers).expect("the router takes the path");
+        let routes = Routes::new(&providers, &[]).expect("the router takes the path");
         match routes.find(host, &Method::GET, path) {
             Found::Route { params, .. } => Some(params),
             Found::OtherMethods(_) | Found::Nothing => None,

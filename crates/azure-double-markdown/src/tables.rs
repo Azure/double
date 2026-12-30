@@ -1,7 +1,8 @@
-//! The tables of a Markdown page: the number of cells each row has as written, and the text each
-//! cell shows a reader.
+//! The tables of a Markdown page: each row's cell count and each cell's source and rendered text.
 
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use std::ops::Range;
+
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
 use crate::{options, parser};
 
@@ -14,6 +15,10 @@ pub struct Table {
     pub columns: usize,
     /// The line of each body row, counted from 1, and its number of cells as written.
     pub rows: Vec<(usize, usize)>,
+    /// Whether the table is inside a block quote, directly or through other containers.
+    pub in_block_quote: bool,
+    /// Lines of the header, delimiter, or body rows that start without a pipe.
+    pub missing_leading_pipes: Vec<usize>,
 }
 
 /// Returns each table of `text`, read as `CommonMark` with GitHub's tables, so a table ends
@@ -25,29 +30,64 @@ pub struct Table {
 /// inline code.
 #[must_use]
 pub fn tables(text: &str) -> Vec<Table> {
-    let breaks: Vec<usize> = text.match_indices('\n').map(|(at, _)| at).collect();
-    let line = |offset: usize| breaks.partition_point(|&at| at < offset) + 1;
+    let breaks = line_breaks(text);
     let row = |offset: usize| {
-        let rest = &text[offset..];
-        cells(rest.lines().next().unwrap_or(rest))
+        text[offset..]
+            .split(['\r', '\n'])
+            .next()
+            .unwrap_or_default()
     };
     let mut tables = Vec::new();
+    let mut quotes = 0;
     for (event, range) in parser(text).into_offset_iter() {
         match event {
-            Event::Start(Tag::TableHead) => tables.push(Table {
-                header: line(range.start),
-                columns: row(range.start),
-                rows: Vec::new(),
-            }),
+            Event::Start(Tag::BlockQuote(_)) => quotes += 1,
+            Event::End(TagEnd::BlockQuote(_)) => quotes -= 1,
+            Event::Start(Tag::TableHead) => {
+                let header = line_at(&breaks, range.start);
+                let source = row(range.start).trim_start_matches([' ', '\t']);
+                let delimiter = row(breaks[header - 1] + 1).trim_start_matches([' ', '\t', '>']);
+                let missing_leading_pipes = [(header, source), (header + 1, delimiter)]
+                    .into_iter()
+                    .filter_map(|(number, source)| (!source.starts_with('|')).then_some(number))
+                    .collect();
+                tables.push(Table {
+                    header,
+                    columns: cells(source),
+                    rows: Vec::new(),
+                    in_block_quote: quotes != 0,
+                    missing_leading_pipes,
+                });
+            }
             Event::Start(Tag::TableRow) => {
                 if let Some(table) = tables.last_mut() {
-                    table.rows.push((line(range.start), row(range.start)));
+                    let number = line_at(&breaks, range.start);
+                    let source = row(range.start).trim_start_matches([' ', '\t']);
+                    table.rows.push((number, cells(source)));
+                    if !source.starts_with('|') {
+                        table.missing_leading_pipes.push(number);
+                    }
                 }
             }
             _ => {}
         }
     }
     tables
+}
+
+fn line_breaks(text: &str) -> Vec<usize> {
+    let bytes = text.as_bytes();
+    bytes
+        .iter()
+        .enumerate()
+        .filter_map(|(at, &byte)| {
+            (byte == b'\n' || (byte == b'\r' && bytes.get(at + 1) != Some(&b'\n'))).then_some(at)
+        })
+        .collect()
+}
+
+fn line_at(breaks: &[usize], offset: usize) -> usize {
+    breaks.partition_point(|&at| at < offset) + 1
 }
 
 /// Returns the line, counted from 1, and the text of each table cell of `text`, header cells
@@ -58,17 +98,54 @@ pub fn tables(text: &str) -> Vec<Table> {
 /// footnote reference add nothing. A cell that GitHub drops from a row isn't listed.
 #[must_use]
 pub fn cell_texts(text: &str) -> Vec<(usize, String)> {
-    let breaks: Vec<usize> = text.match_indices('\n').map(|(at, _)| at).collect();
+    read_cell_texts(text, cell_events(text))
+}
+
+/// Returns each table header cell's line and rendered label, with autolinks replaced by spaces.
+#[must_use]
+pub fn header_cell_labels(text: &str) -> Vec<(usize, String)> {
+    let mut header = false;
+    let mut autolink = false;
+    let labels = cell_events(text).filter_map(|(event, range)| {
+        match event {
+            Event::Start(Tag::TableHead) => header = true,
+            Event::End(TagEnd::TableHead) => header = false,
+            Event::Start(Tag::Link {
+                link_type: LinkType::Autolink | LinkType::Email,
+                ..
+            }) if header => {
+                autolink = true;
+                return Some((Event::Text(" ".into()), range));
+            }
+            Event::End(TagEnd::Link) => autolink = false,
+            _ => {}
+        }
+        (header && !autolink).then_some((event, range))
+    });
+    read_cell_texts(text, labels)
+}
+
+fn cell_events(text: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
+    // Struck-through text shows without its `~~`.
+    Parser::new_ext(text, options() | Options::ENABLE_STRIKETHROUGH).into_offset_iter()
+}
+
+fn read_cell_texts<'a>(
+    text: &str,
+    events: impl Iterator<Item = (Event<'a>, Range<usize>)>,
+) -> Vec<(usize, String)> {
+    let breaks = line_breaks(text);
     let mut cells: Vec<(usize, String)> = Vec::new();
+    let mut row_line = 1;
     let mut inside = false;
     let mut images = 0_usize;
-    // Struck-through text shows without its `~~`.
-    let shown = Parser::new_ext(text, options() | Options::ENABLE_STRIKETHROUGH);
-    for (event, range) in shown.into_offset_iter() {
+    for (event, range) in events {
         match event {
+            Event::Start(Tag::TableHead | Tag::TableRow) => {
+                row_line = line_at(&breaks, range.start);
+            }
             Event::Start(Tag::TableCell) => {
-                let line = breaks.partition_point(|&at| at < range.start) + 1;
-                cells.push((line, String::new()));
+                cells.push((row_line, String::new()));
                 inside = true;
             }
             Event::End(TagEnd::TableCell) => inside = false,
@@ -85,11 +162,60 @@ pub fn cell_texts(text: &str) -> Vec<(usize, String)> {
     cells
 }
 
+/// One parsed table row with its cells as written.
+#[derive(Debug)]
+pub struct SourceRow<'a> {
+    /// The row's line, counted from 1.
+    pub line: usize,
+    /// Whether this row is the table's header.
+    pub is_header: bool,
+    /// The row's source cells, including cells beyond the table's width.
+    pub cells: Vec<&'a str>,
+}
+
+/// Returns the header and body rows of each parsed table, in source order.
+#[must_use]
+pub fn source_rows(text: &str) -> Vec<SourceRow<'_>> {
+    let breaks = line_breaks(text);
+    parser(text)
+        .into_offset_iter()
+        .filter_map(|(event, range)| match event {
+            Event::Start(tag @ (Tag::TableHead | Tag::TableRow)) => Some(SourceRow {
+                line: line_at(&breaks, range.start),
+                is_header: matches!(tag, Tag::TableHead),
+                cells: row_cells(&text[range]),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+fn row_cells(row: &str) -> Vec<&str> {
+    let row = row.trim_ascii();
+    let columns = cells(row);
+    let header = format!("{}|\n{}|\n", "|x".repeat(columns), "|---".repeat(columns));
+    let start = header.len();
+    let table = format!("{header}{row}\n");
+    let mut inside = false;
+    let mut found = Vec::new();
+    for (event, range) in parser(&table).into_offset_iter() {
+        match event {
+            Event::Start(Tag::TableRow) => inside = true,
+            Event::End(TagEnd::TableRow) => inside = false,
+            Event::Start(Tag::TableCell) if inside => {
+                found.push(&row[range.start - start..range.end - start]);
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 /// Counts the cells of a row: one more than its `|` without a backslash right before them,
 /// without the `|` that opens the row and the one that closes it. As on GitHub, a `|` after any
 /// backslash, even an escaped one, is text.
 fn cells(row: &str) -> usize {
-    let row = row.trim();
+    let row = row.trim_ascii();
     let pipes = row
         .match_indices('|')
         .filter(|&(at, _)| !row[..at].ends_with('\\'))
@@ -101,7 +227,52 @@ fn cells(row: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Table, cell_texts, header_cell_labels, tables};
+
+    #[test]
+    fn table_readers_agree_on_lines_with_mixed_endings() {
+        let text = "Intro.\r\r| Settings | Value |\r\n|---|---|\n| A | B |\r| C | D |\n";
+        let table = &tables(text)[0];
+        let row_lines = [table.header, table.rows[0].0, table.rows[1].0];
+        assert_eq!(row_lines, [3, 5, 6]);
+        assert_eq!(
+            crate::source_rows(text)
+                .iter()
+                .map(|row| row.line)
+                .collect::<Vec<_>>(),
+            row_lines,
+        );
+        assert_eq!(
+            header_cell_labels(text)
+                .into_iter()
+                .map(|(line, _)| line)
+                .collect::<Vec<_>>(),
+            [3, 3],
+        );
+        assert_eq!(
+            cell_texts(text)
+                .into_iter()
+                .map(|(line, _)| line)
+                .collect::<Vec<_>>(),
+            [3, 3, 5, 5, 6, 6],
+        );
+    }
+
+    #[test]
+    fn a_padded_cell_keeps_its_rows_line_before_a_bare_cr() {
+        let text = "| A | B |\n|---|---|\n| x |\r| y | z |\n";
+        assert_eq!(
+            cell_texts(text),
+            [
+                (1, "A".to_owned()),
+                (1, "B".to_owned()),
+                (3, "x".to_owned()),
+                (3, String::new()),
+                (4, "y".to_owned()),
+                (4, "z".to_owned()),
+            ],
+        );
+    }
 
     #[test]
     fn a_table_has_its_header_columns_and_rows_as_written() {
@@ -114,11 +285,15 @@ mod tests {
                     header: 3,
                     columns: 2,
                     rows: vec![(5, 2), (6, 3)],
+                    in_block_quote: false,
+                    missing_leading_pipes: vec![],
                 },
                 Table {
                     header: 8,
                     columns: 2,
                     rows: vec![(10, 1)],
+                    in_block_quote: false,
+                    missing_leading_pipes: vec![8, 9],
                 },
             ]
         );
@@ -171,6 +346,123 @@ mod tests {
                 (3, "a|b & ".to_owned()),
                 (4, "old".to_owned()),
                 (4, "new".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn source_rows_keep_escaped_pipes_and_code_delimiters() {
+        let text = "# Notes\n\n| Topic | Recommendation |\n|---|---|\n| Provider \\| Azure Resource Manager | Call `/groups`. |\n";
+        let source: Vec<_> = crate::source_rows(text)
+            .into_iter()
+            .map(|row| {
+                (
+                    row.line,
+                    row.cells.into_iter().map(str::trim).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            source,
+            [
+                (3, vec!["Topic", "Recommendation"]),
+                (
+                    5,
+                    vec!["Provider \\| Azure Resource Manager", "Call `/groups`."]
+                ),
+            ]
+        );
+        assert_eq!(
+            cell_texts(text),
+            [
+                (3, "Topic".to_owned()),
+                (3, "Recommendation".to_owned()),
+                (5, "Provider | Azure Resource Manager".to_owned()),
+                (5, "Call /groups.".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn source_rows_follow_nested_rows_and_ignore_fences() {
+        let text = "Notes.\r\n\r\n> | Subject | Detail |\r\n> |---|---|\r\n\
+                    > | café \\| tea | `a\\|b` |\r\n> | short |\r\n\
+                    > | extra | kept | dropped |\r\n\r\n\
+                    ```text\r\n| ignored | cells |\r\n|---|---|\r\n```\r\n";
+        let source: Vec<_> = crate::source_rows(text)
+            .into_iter()
+            .map(|row| {
+                (
+                    row.line,
+                    row.cells.into_iter().map(str::trim).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            source,
+            [
+                (3, vec!["Subject", "Detail"]),
+                (5, vec!["café \\| tea", "`a\\|b`"]),
+                (6, vec!["short"]),
+                (7, vec!["extra", "kept", "dropped"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn source_rows_include_extra_cells_in_nested_tables() {
+        let text = "Topic | Detail\n--- | ---\n\
+                    Other | fine | café \\| tea\n\n\
+                    > | Topic | Detail |\n> | --- | --- |\n\
+                    > | Other | fine | `a\\|b` |\n";
+        let rows: Vec<_> = crate::source_rows(text)
+            .into_iter()
+            .map(|row| {
+                (
+                    row.line,
+                    row.is_header,
+                    row.cells.into_iter().map(str::trim).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            rows,
+            [
+                (1, true, vec!["Topic", "Detail"]),
+                (3, false, vec!["Other", "fine", "café \\| tea"]),
+                (5, true, vec!["Topic", "Detail"]),
+                (7, false, vec!["Other", "fine", "`a\\|b`"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn source_rows_preserve_extra_cells_and_source_markup() {
+        let text = "| A | B |\n|---|---|\n | café \\| tea | `a\\|b` | | extra | ";
+        let rows = crate::source_rows(text);
+        let cells: Vec<_> = rows[1].cells.iter().map(|cell| cell.trim()).collect();
+
+        assert_eq!(cells, ["café \\| tea", "`a\\|b`", "", "extra"]);
+    }
+
+    #[test]
+    fn source_rows_keep_empty_and_single_cell_rows() {
+        let text = "| A | B |\n|---|---|\n| | value ||\n| only one |\n| x \\\\| y | value";
+        let found: Vec<Vec<_>> = crate::source_rows(text)
+            .into_iter()
+            .skip(1)
+            .map(|row| row.cells.into_iter().map(str::trim).collect())
+            .collect();
+
+        assert_eq!(
+            found,
+            [
+                vec!["", "value", ""],
+                vec!["only one"],
+                vec!["x \\\\| y", "value"],
             ]
         );
     }

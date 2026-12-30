@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
 azure-double-cloud = { version = "0.1.0", path = "../azure-double-cloud" }
+azure-double-portal-extension = { version = "0.1.0", path = "../azure-double-portal-extension" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
 azure-double-tls = { version = "0.1.0", path = "../azure-double-tls" }
 base64 = { workspace = true }

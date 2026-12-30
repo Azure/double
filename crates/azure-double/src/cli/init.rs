@@ -118,15 +118,16 @@ fn write(directory: &std::path::Path, seed: &Value) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-/// The seed, with the Resource Manager and Microsoft Graph service principals named for each
-/// audience the service accepts in `cloud`, with and without its final `/`, as the Azure CLI may
-/// ask for either. The Azure CLI asks for a Graph token for the address its cloud registers, so
-/// Graph's is also named for the address `start` serves it at by default. The application may read
-/// the seed's users and groups, the first of whom is the group's one member.
+/// The seed, with Resource Manager's service principal under `cloud`'s Resource Manager
+/// application ID and the Microsoft Graph service principal, named for each audience the service
+/// accepts in `cloud`, with and without its final `/`, as the Azure CLI may ask for either. The
+/// Azure CLI asks for a Graph token for the address its cloud registers, so Graph's is also named
+/// for the address `start` serves it at by default. The application may read the seed's users and
+/// groups, the first of whom is the group's one member.
 fn seed(cloud: &CloudProfile) -> Value {
     let client = "33333333-3333-4333-8333-333333333333";
     let client_principal = "77777777-7777-4777-8777-777777777777";
-    let arm = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+    let arm = cloud.resource_manager_app_id;
     let mut names = vec![arm];
     names.extend(cloud.accepted_resource_manager_audiences());
     let graph = cloud.graph_app_id;

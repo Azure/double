@@ -356,6 +356,94 @@ fn disputed_expectation_holds_for_scenario_review() {
     );
 }
 
+/// A build that finds a defect in a locked scenario's comparison routes back to the scenarios step,
+/// which corrects the case's comparison rules and passes. The build then runs again on its first
+/// attempt, the steps between them don't run again, and the run completes.
+#[test]
+fn driver_defect_routes_back_to_the_scenarios() {
+    let walk = Walk::new("service-build", "service-driver", &[], SERVICE_INPUTS);
+    let agents = agent_outputs();
+    walk.dispatches(&agents[..4]);
+    let first = walk.next();
+    assert_eq!(first["step"], "build-the-fake", "{first}");
+    assert_eq!(first["attempt"], 1, "{first}");
+    let defect = json!({
+        "scenario_review": false,
+        "needs_evidence": { "write-and-validate-scenarios": [{ "question": "driver defect" }] }
+    });
+    walk.submit("build-the-fake", &defect, true);
+    let fixing = walk.next();
+    assert_eq!(fixing["step"], "write-and-validate-scenarios", "{fixing}");
+    walk.submit("write-and-validate-scenarios", &agents[2].1, true);
+    let again = walk.next();
+    assert_eq!(again["step"], "build-the-fake", "{again}");
+    assert_eq!(again["attempt"], 1, "{again}");
+    walk.dispatches(&[("build-the-fake", agents[4].1.clone())]);
+    walk.dispatches(&agents[5..]);
+    walk.dispatches(&[("publish-results", json!({ "published": true }))]);
+    assert_eq!(walk.next(), Value::String("run `walk` is complete".into()));
+    let transitions = walk.transitions();
+    assert!(
+        transitions.contains(&edge(
+            "build-the-fake",
+            "write-and-validate-scenarios",
+            true,
+            false
+        )),
+        "{transitions:?}"
+    );
+    for between in ["build-protocol-crates", "register-service"] {
+        let ran = transitions.iter().filter(|(from, ..)| from == between);
+        assert_eq!(ran.count(), 1, "{between} ran again: {transitions:?}");
+    }
+}
+
+/// A driver defect counts toward the same three route backs as a question to discovery: after a
+/// defect, a question, and a second defect, a fourth defect blocks the run with the build's
+/// questions named, and the build's own attempts are never used.
+#[test]
+fn driver_defects_share_the_route_back_limit() {
+    let walk = Walk::new("service-build", "service-driver-limit", &[], SERVICE_INPUTS);
+    let agents = agent_outputs();
+    walk.dispatches(&agents[..4]);
+    let defect = |step: &str, question: &str| {
+        json!({
+            "scenario_review": false,
+            "needs_evidence": { step: [{ "question": question }] }
+        })
+    };
+    let routed = [
+        ("write-and-validate-scenarios", &agents[2].1),
+        ("discover-behavior", &agents[1].1),
+        ("write-and-validate-scenarios", &agents[2].1),
+    ];
+    for (round, (owner, answer)) in routed.iter().enumerate() {
+        let build = walk.next();
+        assert_eq!(build["step"], "build-the-fake", "{build}");
+        assert_eq!(build["attempt"], 1, "{build}");
+        walk.submit(
+            "build-the-fake",
+            &defect(owner, &format!("question {round}")),
+            true,
+        );
+        let target = walk.next();
+        assert_eq!(target["step"], *owner, "{target}");
+        walk.submit(owner, answer, true);
+    }
+    let build = walk.next();
+    assert_eq!(build["step"], "build-the-fake", "{build}");
+    assert_eq!(build["attempt"], 1, "{build}");
+    walk.submit(
+        "build-the-fake",
+        &defect("write-and-validate-scenarios", "question 3"),
+        true,
+    );
+    let blocked = walk.next();
+    assert_eq!(blocked["blocked"]["step"], "build-the-fake", "{blocked}");
+    assert!(blocked.to_string().contains("question 3"), "{blocked}");
+    assert_eq!(walk.status()["status"], "blocked");
+}
+
 /// Answers each step of the official integration that call step `call` runs, the last with
 /// `returned`, which also passes the call step's check. Returns each step's path and agent.
 fn integrate(walk: &Walk, call: &str, returned: &Value) -> Vec<(String, String)> {

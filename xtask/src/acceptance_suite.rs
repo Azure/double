@@ -158,6 +158,13 @@ const SUITES: &[Suite] = &[
         azure: None,
     },
     Suite {
+        name: "compute",
+        product: "arm/Product.Containerfile",
+        clients: &[client("localhost/compute-sdk", "Client.Containerfile")],
+        input: None,
+        azure: None,
+    },
+    Suite {
         name: "key-vault",
         product: "key-vault/Product.Containerfile",
         clients: &[client("localhost/key-vault-client", "Client.Containerfile")],

@@ -154,7 +154,7 @@ fn terminal(record: &Record, ended: Ending, running: Option<&str>) -> String {
             block.resume_when
         ),
         (_, Ending::Interrupted, Some(step)) => format!(
-            "Terminal state: interrupted at step `{step}`. The runner stopped before the run completed or was blocked."
+            "Terminal state: interrupted at step `{step}`. The runner stopped with that step's work pending, and the run continues from that step when the runner runs it again."
         ),
         (_, Ending::NotFinished, Some(step)) => format!(
             "Terminal state: not finished at step `{step}`. No work is pending, and the run continues when the runner runs it again."

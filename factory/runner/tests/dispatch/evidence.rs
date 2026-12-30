@@ -169,7 +169,8 @@ fn flags<'a>(pairs: &[(&'a str, &'a str)]) -> Vec<&'a str> {
 }
 
 /// The summary names the state a run ended in: interrupted when the runner stopped before the
-/// run completed or was blocked, stopped over budget, or blocked.
+/// run completed or was blocked, stopped over budget, or blocked. An interrupted run says that
+/// running the runner again continues it, which the next `run` then does.
 pub(crate) fn summary_names_each_terminal_state() {
     let scratch = Scratch::new("states");
     scratch.answers(&json!({
@@ -178,7 +179,9 @@ pub(crate) fn summary_names_each_terminal_state() {
     }));
     kill_during_build(&scratch, "states", "10");
     let summary = scratch.ok("states", "summary", &[]);
-    let interrupted = "Terminal state: interrupted at step `build`.";
+    let interrupted = "Terminal state: interrupted at step `build`. The runner stopped with \
+                       that step's work pending, and the run continues from that step when the \
+                       runner runs it again.";
     assert!(summary.contains(interrupted), "{summary}");
     assert!(
         summary.contains("Actions after the run ended: none."),

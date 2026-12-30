@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use crate::{cargo, package};
 
-const USAGE: &str = "Usage: cargo xtask bench [--exe <path>] [--samples <count>]";
+const USAGE: &str = "Usage: cargo xtask bench [--exe <path>] [--samples <count>] [--table]";
 const DEFAULT_SAMPLES: usize = 100;
 /// The measurements the store benchmark takes, in the order it prints them in each sample.
 const STORE_ROWS: [&str; 5] = [
@@ -82,6 +82,7 @@ struct Summary {
 struct Options {
     executable: Option<PathBuf>,
     samples: usize,
+    table: bool,
 }
 
 /// Runs every benchmark and prints the summary table.
@@ -100,6 +101,9 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     server::requests(&executable, options.samples, &mut measurements)?;
     server::first_keys(&executable, options.samples, &mut measurements)?;
     server::signed_in(&executable, options.samples, &mut measurements)?;
+    if options.table {
+        server::table_requests(&executable, options.samples, &mut measurements)?;
+    }
     store(&cargo(), options.samples, &mut measurements)?;
     let mut out = io::stdout().lock();
     out.write_all(table(&measurements).as_bytes())?;
@@ -110,14 +114,18 @@ fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, Box<dyn 
     let mut options = Options {
         executable: None,
         samples: DEFAULT_SAMPLES,
+        table: false,
     };
     while let Some(arg) = args.next() {
-        match (arg.to_str(), args.next()) {
-            (Some("--exe"), Some(path)) if options.executable.is_none() => {
-                options.executable = Some(path.into());
+        match arg.to_str() {
+            Some("--table") if !options.table => options.table = true,
+            Some("--exe") if options.executable.is_none() => {
+                options.executable = Some(args.next().ok_or(USAGE)?.into());
             }
-            (Some("--samples"), Some(count)) => {
-                options.samples = count
+            Some("--samples") => {
+                options.samples = args
+                    .next()
+                    .ok_or(USAGE)?
                     .to_str()
                     .and_then(|count| count.parse::<usize>().ok())
                     // The task expects one row per measurement per sample, so a count whose

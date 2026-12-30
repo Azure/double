@@ -8,15 +8,18 @@
 //! by a registry form of the service or its provider crate, outside link targets and URLs, or a
 //! claim names a request path of the scope's operations. A claim is a sentence of prose, or, in a
 //! table row, a sentence of a cell led by the row's first cell. The setting rule also reads the
-//! guide sections the page links.
+//! guide sections the page links. Stale recommendations use physical line numbers, counting LF,
+//! CRLF, and bare CR each as one line break.
 use crate::{
     Defect, defect,
-    docs::{Link, directory, external, names_client, read, resolve},
+    docs::{Link, directory, external, names_client, resolve},
     late::{commit_id, git},
     registry::Registry,
     scope::{items, text},
 };
-use azure_double_markdown::{Heading, headings, names, outside_code};
+use azure_double_markdown::{
+    Heading, header_cell_labels, headings, names, outside_code, source_rows,
+};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
@@ -67,24 +70,84 @@ struct Guide {
     lines: Vec<(usize, String)>,
     raw: Vec<String>,
     headings: Vec<Heading>,
+    rows: BTreeMap<usize, GuideRow>,
     end: usize,
+}
+
+struct GuideRow {
+    settings_header: Option<bool>,
+    cells: Vec<String>,
 }
 
 impl Guide {
     fn parse(text: &str) -> Self {
-        let lines = outside_code(text)
+        let normalized;
+        let text = if text.contains('\r') {
+            normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+            &normalized
+        } else {
+            text
+        };
+        let lines: Vec<(usize, String)> = outside_code(text)
             .into_iter()
             .map(|(number, line)| (number, line.to_owned()))
             .collect();
         let raw: Vec<String> = text.split('\n').map(str::to_owned).collect();
         let mut headings = headings(text);
         headings.sort_by_key(|heading| heading.line);
+        let settings_headers: BTreeSet<_> = header_cell_labels(text)
+            .into_iter()
+            .filter_map(|(number, label)| {
+                let label = label.to_lowercase();
+                SETTING
+                    .iter()
+                    .any(|setting| word(&label, setting, '_'))
+                    .then_some(number)
+            })
+            .collect();
+        let rows = source_rows(text)
+            .into_iter()
+            .map(|row| {
+                (
+                    row.line,
+                    GuideRow {
+                        settings_header: row
+                            .is_header
+                            .then(|| settings_headers.contains(&row.line)),
+                        cells: row
+                            .cells
+                            .into_iter()
+                            .map(|cell| cell.trim().to_owned())
+                            .collect(),
+                    },
+                )
+            })
+            .collect();
         Self {
             lines,
             end: raw.len() + 1,
             raw,
             headings,
+            rows,
         }
+    }
+
+    /// The sentences on a line. A table row uses its first cell as the subject.
+    fn claims(&self, number: usize, line: &str) -> Vec<String> {
+        if let Some(row) = self.rows.get(&number)
+            && let Some((subject, cells)) = row.cells.split_first()
+        {
+            let claims: Vec<String> = cells
+                .iter()
+                .flat_map(|cell| sentences(cell))
+                .map(|sentence| format!("{subject} {sentence}"))
+                .collect();
+            if !claims.is_empty() {
+                return claims;
+            }
+            return sentences(subject).into_iter().map(str::to_owned).collect();
+        }
+        sentences(line).into_iter().map(str::to_owned).collect()
     }
 
     /// The lines from the heading at `index` to the next heading that `stops` ends it at.
@@ -224,7 +287,7 @@ impl Service {
             .iter()
             .filter(|(number, line)| {
                 let inside = within(&titled, *number);
-                claims(line).iter().any(|claim| {
+                guide.claims(*number, line).iter().any(|claim| {
                     unserved(claim)
                         && if paths(claim).is_empty() {
                             inside || self.named(claim)
@@ -248,8 +311,9 @@ impl Service {
                 guide
                     .lines
                     .iter()
-                    .filter(|(_, line)| {
-                        claims(line)
+                    .filter(|(number, line)| {
+                        guide
+                            .claims(*number, line)
                             .iter()
                             .any(|claim| self.named(claim) || self.names_route(claim))
                     })
@@ -257,30 +321,6 @@ impl Service {
             )
             .collect()
     }
-}
-
-/// The claims of a prose line: in a table row, each sentence of a cell after the first, led by
-/// the first cell, which names what the row is about; in other text, each sentence.
-fn claims(line: &str) -> Vec<String> {
-    let trimmed = line.trim();
-    if trimmed.starts_with('|') {
-        let cells: Vec<&str> = trimmed
-            .trim_matches('|')
-            .split('|')
-            .map(str::trim)
-            .collect();
-        let subject = cells[0];
-        let claims: Vec<String> = cells[1..]
-            .iter()
-            .copied()
-            .flat_map(sentences)
-            .map(|sentence| format!("{subject} {sentence}"))
-            .collect();
-        if !claims.is_empty() {
-            return claims;
-        }
-    }
-    sentences(line).into_iter().map(str::to_owned).collect()
 }
 
 /// The sentences of `text`, split after `.`, `?`, or `!` and a space, outside code.
@@ -427,18 +467,16 @@ fn left_unset(claim: &str) -> BTreeSet<usize> {
 /// still are.
 fn settings(guide: &Guide, range: (usize, usize)) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
-    let mut table = false;
-    let mut previous = false;
-    for (_, line) in guide.lines_in(range) {
-        let row = line.trim_start().starts_with('|');
-        if row && !previous {
-            let header = line.to_lowercase();
-            table = SETTING.iter().any(|setting| word(&header, setting, '_'));
+    let mut settings_table = false;
+    for (number, line) in guide.lines_in(range) {
+        let row = guide.rows.get(number);
+        if let Some(header) = row.and_then(|row| row.settings_header) {
+            settings_table = header;
         }
-        previous = row;
-        for claim in claims(line) {
+        for claim in guide.claims(*number, line) {
             let lower = prose(&claim);
-            let shown = (row && table) || SETTING.iter().any(|setting| word(&lower, setting, '_'));
+            let shown = (row.is_some() && settings_table)
+                || SETTING.iter().any(|setting| word(&lower, setting, '_'));
             let unset = left_unset(&claim);
             for (_, span) in claim
                 .split('`')
@@ -517,7 +555,7 @@ pub(crate) fn check(
     let mut defects = Vec::new();
     let mut reported = BTreeSet::new();
     for path in guides(root) {
-        let Some(body) = read(root, &path) else {
+        let Ok(body) = fs::read_to_string(root.join(&path)) else {
             continue;
         };
         let guide = Guide::parse(&body);
@@ -605,8 +643,8 @@ fn edits(root: &Path, service: &Service, build: &Value, served: bool) -> Vec<Def
                     return BTreeSet::new();
                 }
                 let shown = git(root, &["show", &format!("{commit}:{old}")]).unwrap_or_default();
-                let body = String::from_utf8_lossy(&shown).replace("\r\n", "\n");
-                service.about(&Guide::parse(&body))
+                let body = String::from_utf8_lossy(&shown);
+                git_lines(&body, &service.about(&Guide::parse(&body)))
             });
             // A hunk that removes no line adds its lines after line `from`, so they belong to the
             // text around that place.
@@ -639,6 +677,21 @@ fn edits(root: &Path, service: &Service, build: &Value, served: bool) -> Vec<Def
         }
     }
     defects
+}
+
+/// A Git hunk counts LF only. A Git line belongs to the service only if every physical
+/// line it contains does.
+fn git_lines(text: &str, about: &BTreeSet<usize>) -> BTreeSet<usize> {
+    let mut start = 1;
+    text.split_terminator('\n')
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let end = start + line.strip_suffix('\r').unwrap_or(line).split('\r').count();
+            let allowed = (start..end).all(|number| about.contains(&number));
+            start = end;
+            allowed.then_some(index + 1)
+        })
+        .collect()
 }
 
 /// The old and new start and length of a hunk header after its `@@ -`.

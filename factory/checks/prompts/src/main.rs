@@ -13,7 +13,7 @@
 //!   described under contract 10. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 42` to every step, and the version-update and
+//!   The service-build workflow passes `--contract 43` to every step, and the version-update and
 //!   pr-review workflows `--contract 22`. A validation that passes none is checked under
 //!   contract 1, which holds a step to the base fields and rules and not to the fields and rules a
 //!   later contract adds.
@@ -231,6 +231,16 @@
 //!   fails as `credential-uncited` without one. A file in a `tests` folder, named `tests.rs`, or
 //!   marked `#![cfg(test)]`, and an inline item a `#[cfg(test)]` marks, belong to tests. A run on
 //!   a contract before 38 isn't asked.
+//!   From contract 43, build-the-fake may route a defect in a locked scenario's comparison back to
+//!   write-and-validate-scenarios at `/needs_evidence/write-and-validate-scenarios`, naming the
+//!   scenarios, the assertion, the actual and expected values, and the sources; a run on an
+//!   earlier contract fails such a result as `driver-defect-unrouted`. The scenarios step's check
+//!   reads the build as `--input build-the-fake FILE`, and its `evidence_answers` answer each
+//!   defect or record a gap, with located sources, as `question-unanswered` and `answer-unsourced`
+//!   say. A reply differs from the set it replaces only in the `comparison_rules` of a case a
+//!   defect names, and in its `expected_result` when an answer to that defect cites a source
+//!   (`expected-result-uncited`); any other change to a case, and a removed, added or renamed
+//!   case, fails as `driver-case-changed`.
 //!   From contract 42, write-service-docs reconciles the page with the guides, the Markdown files
 //!   directly under `docs/` other than `docs/services.md`. A claim names the service when it holds
 //!   a registry form of the service or its provider crate outside link targets and URLs. A guide
@@ -320,6 +330,7 @@ mod credentials;
 #[path = "../../../runner/src/run/digest.rs"]
 mod digest;
 mod docs;
+mod driver;
 mod external;
 mod forms;
 mod guides;
@@ -400,7 +411,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 /// check holds the official result's cases, reference answers, and exact numbers.
 pub(crate) const ROUTING: u8 = 22;
 
-/// The newest step contract this check knows, [`guides::FROM`]. Contract 19 adds
+/// The newest step contract this check knows, [`driver::FROM`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
@@ -408,9 +419,10 @@ pub(crate) const ROUTING: u8 = 22;
 /// check build the package and run its tests itself, contract 28,
 /// [`scope::CLIENT_ROUTE`], routes a scope client that sends no requests from discovery back to
 /// scope, contract 38 fails a build that reads the process environment or holds a credential
-/// constant, and contract 42, [`guides::FROM`], reconciles the service page with the
-/// repository's guides.
-const CURRENT: u8 = guides::FROM;
+/// constant, contract 42, [`guides::FROM`], reconciles the service page with the
+/// repository's guides, and contract 43, [`driver::FROM`], routes a defect in the locked
+/// scenarios' comparison from the build back to the scenarios step.
+const CURRENT: u8 = driver::FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -998,6 +1010,13 @@ fn write_scenarios<'v>(
     if contract >= 7 && input("select-scope").is_none() {
         defects.push(defect("input-missing", "select-scope"));
     }
+    if contract >= driver::FROM {
+        defects.extend(driver::answered(
+            output,
+            input("build-the-fake"),
+            input("write-and-validate-scenarios"),
+        ));
+    }
     if contract >= 5 {
         defects.extend(scenarios::pack(output));
         defects.extend(forms::covered(output, input("discover-behavior")));
@@ -1066,6 +1085,7 @@ fn build_the_fake<'v>(
         defects.push(defect("input-missing", from));
     }
     let checked = contract >= operations::PACKAGE_BUILD;
+    defects.extend(driver::unrouted(output, contract));
     defects.extend(late::build(
         output,
         input("write-and-validate-scenarios"),

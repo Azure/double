@@ -2,7 +2,7 @@
 //!
 //! The crate declares the `storage` service on [`Host::Blob`], [`Host::Queue`] and
 //! [`Host::ResourceManager`]. Resource Manager creates, reads, updates and deletes accounts and
-//! lists their keys. The Blob Storage and Queue Storage listeners serve path-style requests with
+//! lists their keys. The Blob, Queue and Table Storage listeners serve path-style requests with
 //! Shared Key authentication for those accounts.
 
 use azure_double_provider::Access;
@@ -18,10 +18,12 @@ use azure_double_provider::http::HeaderValue;
 use accounts::AccountRoute;
 use blob::BlobRoute;
 use queue::QueueRoute;
+use table::TableRoute;
 
 mod accounts;
 mod blob;
 mod queue;
+mod table;
 mod wire;
 
 /// Declares the Storage listeners and the storage account operations on Resource Manager.
@@ -29,7 +31,7 @@ mod wire;
 pub fn declaration() -> Declaration {
     Declaration::new(
         "storage",
-        "Serves Blob Storage and Queue Storage for storage accounts created through Resource Manager.",
+        "Serves Blob, Queue and Table Storage for storage accounts created through Resource Manager.",
         |handles| {
             let clock = handles
                 .get(&CLOCK)
@@ -37,7 +39,8 @@ pub fn declaration() -> Declaration {
             let accounts = accounts::Accounts::new(handles.require(&RESOURCES)?);
             Ok(Built::new().provider(Box::new(Storage {
                 blobs: blob::Blobs::new(clock.clone(), accounts.clone()),
-                queues: queue::Queues::new(clock, accounts.clone()),
+                queues: queue::Queues::new(clock.clone(), accounts.clone()),
+                tables: table::TableService::new(clock, accounts.clone()),
                 accounts,
                 request_seed: Randomness::new().seed(),
                 requests: AtomicU64::new(0),
@@ -62,6 +65,14 @@ pub fn declaration() -> Declaration {
             port_option: "--queue-port",
             origin_option: "--queue-origin",
         },
+        Endpoint {
+            host: table::HOST,
+            label: "Azure Table Storage",
+            listener: "Table Storage",
+            protocol: Protocol::Http,
+            port_option: "--table-port",
+            origin_option: "--table-origin",
+        },
     ])
     .needs(&CLOCK)
     .needs(&RESOURCES)
@@ -71,6 +82,7 @@ struct Storage {
     accounts: accounts::Accounts,
     blobs: blob::Blobs,
     queues: queue::Queues,
+    tables: table::TableService,
     request_seed: u64,
     requests: AtomicU64,
 }
@@ -80,6 +92,7 @@ impl Provider for Storage {
         [
             QueueRoute::routes(),
             BlobRoute::routes(),
+            TableRoute::routes(),
             AccountRoute::routes(),
         ]
         .concat()
@@ -97,6 +110,8 @@ impl Provider for Storage {
             (self.blobs.handle(call, route), &[blob::API_VERSION])
         } else if let Some(route) = QueueRoute::of(call) {
             (self.queues.handle(call, route), &queue::API_VERSIONS)
+        } else if let Some(route) = TableRoute::of(call) {
+            (self.tables.handle(call, route), &[table::API_VERSION])
         } else {
             return wire::not_modeled("Storage", call.request);
         };
@@ -147,7 +162,8 @@ mod tests {
         let accounts = accounts::Accounts::new(Resources::default());
         let storage = Storage {
             blobs: blob::Blobs::new(clock.clone(), accounts.clone()),
-            queues: queue::Queues::new(clock, accounts.clone()),
+            queues: queue::Queues::new(clock.clone(), accounts.clone()),
+            tables: table::TableService::new(clock, accounts.clone()),
             accounts,
             request_seed: 0,
             requests: AtomicU64::new(0),

@@ -109,6 +109,7 @@ dependencies = [
  "azure-double-app-configuration",
  "azure-double-arm",
  "azure-double-bearer",
+ "azure-double-compute",
  "azure-double-devops",
  "azure-double-directory",
  "azure-double-entra",
@@ -199,6 +200,14 @@ dependencies = [
 [[package]]
 name = "azure-double-cloud"
 version = "0.1.0"
+
+[[package]]
+name = "azure-double-compute"
+version = "0.1.0"
+dependencies = [
+ "azure-double-provider",
+ "azure-double-state",
+]
 
 [[package]]
 name = "azure-double-devops"
@@ -344,6 +353,7 @@ version = "0.1.0"
 dependencies = [
  "azure-double-ambient",
  "azure-double-cloud",
+ "azure-double-portal-extension",
  "azure-double-state",
  "azure-double-tls",
  "base64 0.23.1",
@@ -425,6 +435,7 @@ dependencies = [
  "ring",
  "roxmltree",
  "serde_json",
+ "time",
 ]
 
 [[package]]
@@ -2701,9 +2712,11 @@ dependencies = [
  "azure-double-guid",
  "azure-double-markdown",
  "azure-double-service-registry",
+ "base64 0.23.1",
  "flate2",
  "proc-macro2",
  "regex",
+ "ring",
  "roxmltree",
  "rustix",
  "serde",

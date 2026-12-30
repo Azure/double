@@ -4,10 +4,12 @@
 //! Every listener records each request it answers in a ring of the last [`RING_SIZE`] entries,
 //! held in memory. An entry has the time the request arrived, the listener's host, the method,
 //! the path, the query with every value but `api-version` replaced by `REDACTED`, the status, how
-//! long the answer took, and what answered it. An entry never holds a header, a body, or any
-//! other part of a request, so tokens and credentials never reach it. The one value taken from a
-//! header is a GUID in the answer's `x-ms-correlation-request-id`, kept as a parsed `Guid`, which
-//! the monitor reads and a list with `after` shows.
+//! long the answer took, and what answered it. An entry never holds a request body or the
+//! `Authorization` header. The values taken from a header are a GUID in the answer's
+//! `x-ms-correlation-request-id`, kept as a parsed `Guid`, which the monitor reads, and the client:
+//! one of a fixed set of labels for the tool or Azure SDK language that the first product token of
+//! the request's `User-Agent` names, so nothing a client chose reaches the log. A list with `after`
+//! shows both, and the service whose route the request matches.
 //!
 //! `azure-double request list` and the `/api/management/requests` route list the ring, and the
 //! management listing declares the operations for any generated page. With `after`, the list reads
@@ -150,6 +152,18 @@ const ENTRY: &[Field] = &[
         summary: "What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, identity-header when the managed identity listener refuses an App Service request without its secret, metadata-header when it refuses an IMDS request without the Metadata: true header, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request.",
     },
     Field {
+        name: "service",
+        kind: Kind::Text,
+        required: false,
+        summary: "The running service whose route matches the request's listener, method and path, such as key-vault, also when a fault rule answered in front of that route or the managed identity listener refused the request. Present with after and in request show, when a running service's route matches; absent for a misdirected request, which the listener refuses before it looks up a route.",
+    },
+    Field {
+        name: "client",
+        kind: Kind::Text,
+        required: false,
+        summary: "The client that the first product token of the request's User-Agent header names, as one of a fixed set of labels: AZURECLI, Mozilla, curl or python-requests, or azsdk-<language> for an Azure SDK, such as azsdk-net. Present with after and in request show, when that token names one of them.",
+    },
+    Field {
         name: "correlationId",
         kind: Kind::Text,
         required: false,
@@ -206,6 +220,8 @@ pub(crate) struct Arrival {
     pub(crate) path: String,
     /// The raw query string, if any. [`Requests::record`] redacts it.
     pub(crate) query: Option<String>,
+    /// The client, as [`client`] reads it from the `User-Agent` header.
+    pub(crate) client: Option<String>,
     /// The host's clocks when it arrived.
     pub(crate) at: HostTime,
 }
@@ -227,6 +243,9 @@ struct Entry {
     status: StatusCode,
     duration_ms: u64,
     answered_by: String,
+    /// The service whose route the request matches, if any.
+    service: Option<&'static str>,
+    client: Option<String>,
     /// The GUID in the answer's correlation header, if it had one.
     correlation_id: Option<Guid>,
 }
@@ -250,11 +269,18 @@ impl Entry {
         ])
     }
 
-    /// The fields, with the entry's number and, when the answer carried one, its correlation ID,
-    /// which a reader that follows the log or names one request needs.
+    /// The fields, with the entry's number and, when the entry has them, its service, its client
+    /// and its answer's correlation ID, which a reader that follows the log or names one request
+    /// needs.
     fn numbered_fields(&self) -> Map<String, Value> {
         let mut fields = self.fields();
         fields.insert("sequence".to_owned(), json!(self.number()));
+        if let Some(service) = self.service {
+            fields.insert("service".to_owned(), json!(service));
+        }
+        if let Some(client) = &self.client {
+            fields.insert("client".to_owned(), json!(client));
+        }
         if let Some(id) = self.correlation_id {
             fields.insert("correlationId".to_owned(), json!(id.to_string()));
         }
@@ -271,6 +297,9 @@ pub(crate) struct Ending {
     pub(crate) service_time: SystemTime,
     /// The GUID in the answer's correlation header, if it had one.
     pub(crate) correlation_id: Option<Guid>,
+    /// The service whose route the request matches, which answered it or in front of which a
+    /// fault rule or another interceptor answered, if any.
+    pub(crate) service: Option<&'static str>,
 }
 
 /// The request log of one instance.
@@ -376,6 +405,8 @@ impl Requests {
             status,
             duration_ms,
             answered_by: by.to_string(),
+            service: ending.service,
+            client: arrival.client,
             correlation_id: ending.correlation_id,
         });
         if let Some(file) = self.file.load().as_deref() {
@@ -603,6 +634,37 @@ fn plain(text: &str, extra: &[u8]) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || extra.contains(&byte))
 }
 
+/// The tools the log names, each by the first product token of its `User-Agent`, which is also the
+/// label the log writes.
+const TOOLS: &[&str] = &["AZURECLI", "Mozilla", "curl", "python-requests"];
+
+/// The Azure SDK languages the log names. An Azure SDK's first product token starts
+/// `azsdk-<language>-` and goes on with the package's name, and the log writes `azsdk-<language>`.
+const SDK_LANGUAGES: &[&str] = &["cpp", "go", "java", "js", "net", "python", "rust"];
+
+/// The client a `User-Agent` value names, as one of a fixed set of labels. The value's first
+/// product token (RFC 9110, section 10.1.5), the text before the first `/` or whitespace, names a
+/// client when it is one of [`TOOLS`], or `azsdk-<language>-` and a package name for one of
+/// [`SDK_LANGUAGES`]. Any other value names no client, so nothing a client chose reaches the log,
+/// a secret sent as the whole header included.
+pub(crate) fn client(user_agent: &[u8]) -> Option<String> {
+    let token = user_agent
+        .split(|byte| *byte == b'/' || byte.is_ascii_whitespace())
+        .next()?;
+    if let Some(tool) = TOOLS.iter().find(|tool| tool.as_bytes() == token) {
+        return Some((*tool).to_owned());
+    }
+    let rest = token.strip_prefix(b"azsdk-")?;
+    SDK_LANGUAGES
+        .iter()
+        .find(|language| {
+            rest.strip_prefix(language.as_bytes())
+                .and_then(|rest| rest.strip_prefix(b"-"))
+                .is_some_and(|package| !package.is_empty())
+        })
+        .map(|language| format!("azsdk-{language}"))
+}
+
 /// The header whose value ties an answer to the rest of one operation.
 pub(crate) const CORRELATION_ID: &str = "x-ms-correlation-request-id";
 
@@ -698,6 +760,7 @@ mod tests {
             done,
             service_time: done.system,
             correlation_id: None,
+            service: None,
         }
     }
 
@@ -707,6 +770,7 @@ mod tests {
             method: Method::GET,
             path: path.to_owned(),
             query: None,
+            client: None,
             at: at(millis),
         }
     }
@@ -809,6 +873,7 @@ mod tests {
                 done: at(9),
                 service_time,
                 correlation_id: "9b2d6c52-0000-4000-8000-000000000042".parse().ok(),
+                service: None,
             },
             StatusCode::OK,
             &Answerer::Route("example"),
@@ -1103,6 +1168,7 @@ mod tests {
                     done: at(1),
                     service_time,
                     correlation_id: "9b2d6c52-0000-4000-8000-000000000042".parse().ok(),
+                    service: None,
                 },
                 status,
                 &by,
