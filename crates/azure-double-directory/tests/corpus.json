@@ -50,6 +50,11 @@
       "value": [{ "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905" }]
     },
     {
+      "case": "a subscription whose registeredProviders is null",
+      "pointer": "/subscriptions",
+      "value": [{ "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "registeredProviders": null }]
+    },
+    {
       "case": "a user whose password profile is null",
       "pointer": "/users/0/passwordProfile",
       "value": null
@@ -648,7 +653,34 @@
       ],
       "path": "subscriptions[0]",
       "doc": "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
-      "starts": "subscriptions[0] has location, which isn't a property of an ARM subscription."
+      "starts": "subscriptions[0] has location, which a subscription in a tenant document doesn't take."
+    },
+    {
+      "pointer": "/subscriptions",
+      "value": [
+        { "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "registeredProviders": "Microsoft.KeyVault" }
+      ],
+      "path": "subscriptions[0].registeredProviders",
+      "doc": "https://github.com/Azure/double/blob/main/docs/management.md#tenants",
+      "starts": "subscriptions[0].registeredProviders of subscription 3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905 is \"Microsoft.KeyVault\". List the namespaces as an array of text"
+    },
+    {
+      "pointer": "/subscriptions",
+      "value": [
+        { "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "registeredProviders": ["Microsoft.KeyVault", 7] }
+      ],
+      "path": "subscriptions[0].registeredProviders[1]",
+      "doc": "https://github.com/Azure/double/blob/main/docs/management.md#tenants",
+      "starts": "subscriptions[0].registeredProviders[1] of subscription 3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905 is 7, which isn't text."
+    },
+    {
+      "pointer": "/subscriptions",
+      "value": [
+        { "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "registeredProviders": ["Microsoft.KeyVault", "microsoft.keyvault"] }
+      ],
+      "path": "subscriptions[0].registeredProviders[1]",
+      "doc": "https://github.com/Azure/double/blob/main/docs/management.md#tenants",
+      "starts": "subscriptions[0].registeredProviders[1] of subscription 3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905 is \"microsoft.keyvault\", which subscriptions[0].registeredProviders[0] already lists."
     },
     {
       "pointer": "/subscriptions",

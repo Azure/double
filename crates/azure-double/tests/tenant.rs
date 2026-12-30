@@ -3,6 +3,7 @@
 //! through the commands and over HTTP, changes it at the version it read, and checks that every
 //! refusal says what to do.
 
+use crate::support::authority::form;
 use crate::support::instance;
 use std::path::PathBuf;
 use std::process::Command;
@@ -336,12 +337,27 @@ fn seeded_subscriptions_read_back_the_same_through_the_api_and_the_commands() {
 fn a_subscriptions_registered_providers_are_stored_and_returned_unchanged() {
     const LISTED: &str = "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905";
     const UNLISTED: &str = "5c1e7f20-9a3b-4e6d-8f12-7b4c0d9e2a61";
+    // The seed's client gets a secret, and the tenant gets Resource Manager's service principal,
+    // so the client can read the subscription from Resource Manager.
+    const CLIENT: &str = "b3c8a1a1-2c5b-48a4-9964-acb43a12405f";
+    const SECRET: &str = "Client-Secret-1!";
+    const RESOURCE_MANAGER_APPLICATION: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
     let namespaces = json!(["Microsoft.KeyVault", "contoso.example"]);
     let mut document = read_seed();
     document["subscriptions"] = json!([
         {"subscriptionId": LISTED, "registeredProviders": namespaces},
         {"subscriptionId": UNLISTED}
     ]);
+    document["applications"][0]["passwordCredentials"] =
+        json!([{"keyId": "5d0bb6a1-3c0e-4c8f-9a61-2f1e0b7d4c93", "secretText": SECRET}]);
+    document["servicePrincipals"]
+        .as_array_mut()
+        .expect("service principals")
+        .push(json!({
+            "id": "88888888-8888-4888-8888-888888888888",
+            "appId": RESOURCE_MANAGER_APPLICATION,
+            "servicePrincipalNames": [RESOURCE_MANAGER_APPLICATION, "https://management.azure.com"],
+        }));
     let file = DocumentFile::new("registered-providers", &document);
     let server = Instance::start(BIN, &[]);
     let imported = server.run_json(&["tenant", "import", "--document", file.path()]);
@@ -368,6 +384,35 @@ fn a_subscriptions_registered_providers_are_stored_and_returned_unchanged() {
         assert_eq!(read["document"].get("registeredProviders"), expected);
         assert_eq!(read["resource"].get("registeredProviders"), None, "{read}");
     }
+
+    let issued = send(
+        server.port("authority"),
+        "POST",
+        &format!("/{TENANT}/oauth2/v2.0/token"),
+        &[("Content-Type", "application/x-www-form-urlencoded")],
+        form(&[
+            ("grant_type", "client_credentials"),
+            ("client_id", CLIENT),
+            ("client_secret", SECRET),
+            ("scope", "https://management.azure.com/.default"),
+        ])
+        .as_bytes(),
+    );
+    assert_eq!(issued.status, 200, "{}", issued.text());
+    let token = issued.json()["access_token"]
+        .as_str()
+        .expect("an access token")
+        .to_owned();
+    let read = server.send(
+        "resourceManager",
+        "GET",
+        &format!("/subscriptions/{LISTED}?api-version=2022-12-01"),
+        &[("Authorization", &format!("Bearer {token}"))],
+    );
+    assert_eq!(read.status, 200, "{}", read.text());
+    let read = read.json();
+    assert_eq!(read["subscriptionId"], LISTED, "{read}");
+    assert_eq!(read.get("registeredProviders"), None, "{read}");
 
     // A change to the subscription stores the new list.
     let path = format!("/api/management/tenants/{TENANT}/subscriptions/{LISTED}");
@@ -430,6 +475,11 @@ fn a_malformed_registered_providers_list_is_refused_naming_the_subscription() {
         let report: Value = serde_json::from_slice(&checked.stderr).expect("JSON");
         assert_eq!(report["errors"][0]["path"], field, "{report}");
         assert_eq!(report["errors"][0]["message"], message, "{report}");
+        assert_eq!(
+            report["errors"][0]["doc"],
+            "https://github.com/Azure/double/blob/main/docs/management.md#tenants",
+            "{report}"
+        );
 
         // The version the valid tenant has, so the import reaches the document's own checks.
         let imported = server.run(&[

@@ -10,15 +10,28 @@ use std::net::TcpListener;
 use std::process::Stdio;
 
 use azure_double_ambient::ServiceClock;
-use azure_double_provider::registry::{
-    CLOCK, Handles, MANIFESTS, Manifest, ManifestType, Registry,
-};
+use azure_double_provider::registry::{CLOCK, Handles, MANIFESTS, Registry};
 use azure_double_provider::resources::{RESOURCES, Resources};
 use child::{Child, HANG_LIMIT};
 use instance::{Instance, send};
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
+
+/// The locations of `vaults` in the recorded Providers - Get answer that Key Vault's
+/// declaration cites, in its order.
+const VAULT_LOCATIONS: &str = "North Central US, East US, North Europe, West Europe, East Asia, \
+    Southeast Asia, East US 2, Central US, South Central US, West US, Japan East, Japan West, \
+    Australia East, Australia Southeast, Brazil South, Central India, South India, West India, \
+    Canada Central, Canada East, UK South, UK West, West Central US, West US 2, East US 2 EUAP, \
+    Central US EUAP, Korea Central, Korea South, France Central, France South, Australia Central, \
+    Australia Central 2, UAE Central, UAE North, South Africa North, South Africa West, \
+    Switzerland North, Switzerland West, Germany North, Germany West Central, Norway East, \
+    Norway West, Brazil Southeast, West US 3, Jio India Central, Jio India West, Sweden Central, \
+    Qatar Central, Poland Central, Malaysia South, Taiwan North, Italy North, Israel Central, \
+    Mexico Central, Spain Central, New Zealand North, Malaysia West, Indonesia Central, \
+    Chile Central, Israel Northwest, Austria East, Belgium Central, Denmark East, \
+    India South Central";
 
 /// Key Vault declares its Resource Manager manifest, and the platform gives Resource Manager a
 /// handle to it, with the api-version its vault routes serve.
@@ -41,18 +54,18 @@ fn key_vaults_manifest_starts_with_the_vault_type() {
         .handles()
         .get(&MANIFESTS)
         .expect("the platform supplies the manifests");
-    assert_eq!(
-        manifests.list(),
-        [Manifest {
-            namespace: "Microsoft.KeyVault",
-            resource_types: &[ManifestType {
-                name: "vaults",
-                locations: &["East US"],
-                capabilities: "SupportsTags, SupportsLocation",
-            }],
-            default_resource: None,
-        }]
-    );
+    let listed = manifests.list();
+    let [manifest] = listed.as_slice() else {
+        panic!("one manifest: {listed:?}");
+    };
+    assert_eq!(manifest.namespace, "Microsoft.KeyVault");
+    assert_eq!(manifest.default_resource, None);
+    let [vaults] = manifest.resource_types else {
+        panic!("one resource type: {manifest:?}");
+    };
+    assert_eq!(vaults.name, "vaults");
+    assert_eq!(vaults.locations.join(", "), VAULT_LOCATIONS);
+    assert_eq!(vaults.capabilities, "SupportsTags, SupportsLocation");
     assert_eq!(
         manifests.api_versions("Microsoft.KeyVault", "vaults"),
         ["2026-05-15"]
