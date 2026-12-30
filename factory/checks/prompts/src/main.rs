@@ -16,7 +16,7 @@
 //!   `package-record-missing`. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 48` to every step, and the version-update and
+//!   The service-build workflow passes `--contract 51` to every step, and the version-update and
 //!   pr-review workflows `--contract 22`. A validation that passes none is checked under
 //!   contract 1, which holds a step to the base fields and rules and not to the fields and rules a
 //!   later contract adds.
@@ -247,8 +247,8 @@
 //!   From contract 48, a check-and-repair output whose every defect is one of the six exit-status-4 codes listed under `--output`
 //!   exits with status 4, and the runner checks the step again, spending its own attempts, instead
 //!   of sending the build back. Any other defect, `package-failed`, `scenario-failed`,
-//!   `scenario-unevaluated`, `unknown-scenario`, `evaluation-file-stale`, or
-//!   `package-record-stale`, keeps exit status 1 and the build.
+//!   `scenario-unevaluated`, `unknown-scenario`, `evaluation-file-stale`,
+//!   `package-record-stale`, or, from contract 51, `repair-open`, keeps exit status 1 and the build.
 //!
 //!   From contract 42, write-service-docs reconciles the page with the guides, the Markdown files
 //!   directly under `docs/` other than `docs/services.md`. A claim names the service when it holds
@@ -269,6 +269,23 @@
 //!   clearly; without it, select-scope records only what a workflow from before outcomes routes.
 //!   With the `integrate-before-double` input, the scenarios take over each required scenario the
 //!   official implementation didn't pass, and publish-results reports that result as `official`.
+//!   From contract 51, an evaluation that records a repair for the builder fails as `repair-open`,
+//!   one line for each such repair with its role, defect, the design principle or value it breaks,
+//!   and evidence, so the run returns to the build with them instead of reaching acceptance. A
+//!   repair with no `principle` passes. The runner returns an evaluation only for
+//!   defects in its own output and gives every other failure to the agent of the step its failure
+//!   transition names, the builder, so only a repair for the builder fails; one for any other role
+//!   passes rather than loop on a build that can't make it. A comparison stricter than its
+//!   expected result needs is a repair for the builder too, which sends it back to the scenarios
+//!   step. What the build can't do, such as a change to the scope, a benchmark on dedicated
+//!   hardware, or a maintainer's decision, goes in the evaluation's `follow_ups`, which doesn't
+//!   fail it, and the publish-results check reads the evaluation as `--input check-and-repair
+//!   FILE` and fails each follow-up its result leaves out of `follow_ups` or changes, and each
+//!   repair for another role, or with no `principle`, without a follow-up of its own whose `item`
+//!   is its `defect` and whose `source` is its `evidence`, as `follow-up-dropped`. A run on a
+//!   contract before 51 passes an evaluation whatever repairs it records, and its publish-results
+//!   check reads no evaluation, so a workflow pinned to 48 that passes no `--input
+//!   check-and-repair` still publishes.
 //! - `prompts --run-acceptance --evaluation FILE [--contract N]` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
 //! - `prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE
@@ -444,7 +461,7 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
     "package-record-missing",
 ];
 
-/// The newest step contract this check knows, [`OWN_OUTPUT_FROM`]. Contract 19 adds
+/// The newest step contract this check knows, [`late::REPAIRS_ROUTE_FROM`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
@@ -454,10 +471,12 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// scope, contract 38 fails a build that reads the process environment or holds a credential
 /// constant, contract 42, [`guides::FROM`], reconciles the service page with the
 /// repository's guides, contract 43, [`driver::FROM`], routes a defect in the locked
-/// scenarios' comparison from the build back to the scenarios step, and contract 48,
+/// scenarios' comparison from the build back to the scenarios step, contract 48,
 /// [`OWN_OUTPUT_FROM`], exits with [`OWN_OUTPUT`] for a check-and-repair failure that only
-/// names the evaluation's own output.
-const CURRENT: u8 = OWN_OUTPUT_FROM;
+/// names the evaluation's own output, and contract 51,
+/// [`late::REPAIRS_ROUTE_FROM`], returns an evaluation that records a repair for the builder
+/// to the build and carries its follow-ups to the published result.
+const CURRENT: u8 = late::REPAIRS_ROUTE_FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -745,6 +764,14 @@ fn read_inputs(
     Ok(read)
 }
 
+/// The schema defects of a step that isn't routed. A contract before
+/// [`late::REPAIRS_ROUTE_FROM`] refuses `follow_ups`, because its publish-results check wouldn't
+/// hold the published result to them.
+fn judge_schema(schema: &Path, output: &Value, contract: u8) -> Result<Vec<Defect>, String> {
+    let omitted = (contract < late::REPAIRS_ROUTE_FROM).then_some("follow_ups");
+    schema::validate_without(schema, output, contract, omitted)
+}
+
 /// A routed step's output under its schema and content checks. A reply to a route back keeps
 /// its earlier result, so a defect that result has too, under a check that changed after it
 /// passed, stays with it.
@@ -832,7 +859,7 @@ fn check_step(
         return Ok(defects);
     }
     if !ROUTED.contains(&step) {
-        defects.extend(schema::validate(&schema, &output, contract)?);
+        defects.extend(judge_schema(&schema, &output, contract)?);
     }
     defects.extend(question::repeated(
         &output, step, workflow, contract, &input,
@@ -882,7 +909,7 @@ fn check_step(
                 defects.extend(late::unlisted(&output, workflow, &defects, built));
             }
         }
-        "check-and-repair" => defects.extend(check_and_repair(&output, retained, &input, contract)),
+        "check-and-repair" => defects.extend(judge(&output, retained, workflow, &input, contract)?),
         "run-acceptance" => defects.extend(run_acceptance(&output, retained, &input)),
         "replay-demonstrations" => defects.extend(replay(&output, &input, workflow, contract)),
         step if version::STEPS.contains(&step) => {
@@ -908,7 +935,7 @@ fn check_step(
             ));
             defects.extend(docs::setup(&output, workflow, contract));
         }
-        "publish-results" => defects.extend(publish_results(&output, &input, contract)),
+        "publish-results" => defects.extend(publish_results(&output, workflow, &input, contract)?),
         "review" => defects.extend(review::check(&output, input("pull-request"))),
         _ => {}
     }
@@ -916,13 +943,14 @@ fn check_step(
 }
 
 /// The `publish-results` rules: the result reports what acceptance and the scenarios show, from
-/// contract 15 the transports discovery recorded, and, under `both`, the official result
-/// unchanged.
+/// contract 15 the transports discovery recorded, under `both` the official result unchanged,
+/// and from contract 51 each follow-up the evaluation recorded.
 fn publish_results<'v>(
     output: &Value,
+    workflow: &Path,
     input: &dyn Fn(&str) -> Option<&'v Value>,
     contract: u8,
-) -> Vec<Defect> {
+) -> Result<Vec<Defect>, String> {
     let mut defects = late::publish(
         output,
         input("write-and-validate-scenarios"),
@@ -931,7 +959,11 @@ fn publish_results<'v>(
     let discovery = input("discover-behavior");
     defects.extend(transports::published(contract, output, discovery));
     defects.extend(outcome::published(output, input("integrate-before-double")));
-    defects
+    if contract >= late::REPAIRS_ROUTE_FROM {
+        let evaluation = input("check-and-repair");
+        defects.extend(late::follow_ups(output, evaluation, &builder(workflow)?));
+    }
+    Ok(defects)
 }
 
 /// The `replay-demonstrations` rules from contract 6: the replay ran the accepted image under the
@@ -1186,16 +1218,30 @@ fn build_the_fake<'v>(
     Ok(defects)
 }
 
-/// Holds an evaluation to its scenarios and to the files its own attempt wrote.
-fn check_and_repair<'v>(
+/// Holds an evaluation to its scenarios and to the files its own attempt wrote, and from
+/// contract [`late::REPAIRS_ROUTE_FROM`] fails each repair it records for the agent of the step
+/// its failure transition leads to.
+fn judge<'v>(
     output: &Value,
     retained: &Path,
+    workflow: &Path,
     input: &dyn Fn(&str) -> Option<&'v Value>,
     contract: u8,
-) -> Vec<Defect> {
+) -> Result<Vec<Defect>, String> {
     let attempt = record::attempt(retained, "check-and-repair");
     let scenarios = input("write-and-validate-scenarios");
-    late::evaluate(output, scenarios, attempt.as_ref(), contract)
+    let mut defects = late::evaluate(output, scenarios, attempt.as_ref(), contract);
+    if contract >= late::REPAIRS_ROUTE_FROM {
+        defects.extend(late::repairs(output, &builder(workflow)?));
+    }
+    Ok(defects)
+}
+
+/// The names a repair's role can use for the builder, for the evaluation and the published result
+/// alike: the agent of the step a failed evaluation leads to, that step, and `builder`.
+fn builder(workflow: &Path) -> Result<[String; 3], String> {
+    let (step, agent) = workflow::failure_target(workflow, "check-and-repair")?;
+    Ok([agent, step, "builder".to_owned()])
 }
 
 /// Whether the build-the-fake check builds the package and runs its tests itself: from contract
