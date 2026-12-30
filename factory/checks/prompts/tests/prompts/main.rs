@@ -887,6 +887,30 @@ const TESTS: &[harness::Test] = &[
         protocols::listener_serves_each_protocol,
     ),
     (
+        "listener_follows_the_protocol_registry",
+        protocols::listener_follows_the_protocol_registry,
+    ),
+    (
+        "protocol_registry_records_each_implementation",
+        protocols::protocol_registry_records_each_implementation,
+    ),
+    (
+        "new_protocol_brings_new_implementation",
+        protocols::new_protocol_brings_new_implementation,
+    ),
+    (
+        "http_only_report_needs_a_valid_registry",
+        protocols::http_only_report_needs_a_valid_registry,
+    ),
+    (
+        "new_protocol_changes_only_its_own",
+        protocols::new_protocol_changes_only_its_own,
+    ),
+    (
+        "repository_protocol_registry_is_valid",
+        protocols::repository_protocol_registry_is_valid,
+    ),
+    (
         "listener_follows_the_scope_operation",
         protocols::listener_follows_the_scope_operation,
     ),
@@ -1045,6 +1069,10 @@ const TESTS: &[harness::Test] = &[
     (
         "new_service_build_passes_ownership_after_registration",
         register::new_service_build_passes_ownership_after_registration,
+    ),
+    (
+        "browser_protocol_build_owns_its_portal_module",
+        register::browser_protocol_build_owns_its_portal_module,
     ),
     (
         "registration_is_idempotent",

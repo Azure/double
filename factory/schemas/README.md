@@ -2,6 +2,8 @@
 
 A specification pack describes what a scenario tests and identifies the records supporting it. The checker reads one pack from standard input. It either writes a checked JSON matrix or renders the same rows as a Markdown table. If any scenario is invalid, neither command writes rows; the diagnostic goes to standard error and the process exits unsuccessfully. The factory's step checks call the same checks through the crate's [`check`](src/lib.rs) function, so a step refuses a pack with the message acceptance would print.
 
+The crate also holds [yaml::parse](src/yaml.rs), the strict YAML reader the factory runner uses for workflows and the prompts check uses for the [protocol registry](../protocols.yaml).
+
 From the workspace root, check the [fictional inventory](examples/inventory.json), which cites a [versioned source](examples/widget-contract.md):
 
 ```sh

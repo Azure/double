@@ -505,7 +505,7 @@ pub(crate) fn production_run_completes_without_a_reference() {
     );
     let build = prompt("build-the-fake");
     for line in [
-        "Choose a served transport for each non-HTTP protocol an implemented scenario uses.",
+        "Choose a served transport for each protocol other than HTTP that an implemented scenario uses and whose entry in `factory/protocols.yaml` `requires` a `listener`.",
         "Record its protocol, one listed port, and the service hostname.",
         "Record each listener under `listeners`, with the fields `protocol`, `port`, `host` and `tls`.",
         "Record the runner that has them in the scenario's `runner`",
@@ -1158,6 +1158,15 @@ pub(crate) fn pinned_publication_skips_the_inventory() {
     assert!(prompt.contains("Copy the required count"), "{prompt}");
 }
 
+/// The crate step's answer for a run pinned before contract 53, which lists its protocols in
+/// `crates`.
+fn crates_before_registry() -> (&'static str, Vec<Value>) {
+    let mut output = fixture("build-protocol-crates");
+    output["crates"] = output["protocols"].take();
+    output.as_object_mut().unwrap().remove("protocols");
+    ("build-protocol-crates", vec![output])
+}
+
 /// `workflow` with every step's validation passing `contract`.
 fn pinned_to(workflow: &str, contract: u32) -> String {
     let flag = "--contract, \"";
@@ -1180,7 +1189,11 @@ fn pinned_to(workflow: &str, contract: u32) -> String {
 /// working copy's workflow passes, and scope and discovery aren't asked for what contract 16
 /// checks.
 pub(crate) fn pinned_run_gets_its_contract_instructions() {
-    let walk = Walk::new("walk-contract-15", &fixture("references"), &[]);
+    let walk = Walk::new(
+        "walk-contract-15",
+        &fixture("references"),
+        &[crates_before_registry()],
+    );
     let workflow = walk.tree.work().join(WORKFLOW);
     let current = fs::read_to_string(&workflow).unwrap();
     let pinned = pinned_to(&current, 15);
@@ -1221,7 +1234,11 @@ pub(crate) fn pinned_run_gets_its_contract_instructions() {
 /// listener, privileged-test, and listener and runner output instructions its check doesn't
 /// apply, and with the rest of the build instructions.
 pub(crate) fn pinned_build_skips_listeners_and_runners() {
-    let walk = Walk::new("walk-contract-16", &fixture("references"), &[]);
+    let walk = Walk::new(
+        "walk-contract-16",
+        &fixture("references"),
+        &[crates_before_registry()],
+    );
     let workflow = walk.tree.work().join(WORKFLOW);
     let current = fs::read_to_string(&workflow).unwrap();
     let pinned = pinned_to(&current, 16);
@@ -1250,7 +1267,11 @@ pub(crate) fn pinned_build_skips_listeners_and_runners() {
 /// `--input check-and-repair`, still publishes when the newer check judges it: contract 48
 /// neither reads the evaluation there nor asks the publish prompt for its follow-ups.
 pub(crate) fn pinned_48_publishes_without_the_evaluation() {
-    let walk = Walk::new("walk-contract-48", &fixture("references"), &[]);
+    let walk = Walk::new(
+        "walk-contract-48",
+        &fixture("references"),
+        &[crates_before_registry()],
+    );
     let workflow = walk.tree.work().join(WORKFLOW);
     let current = fs::read_to_string(&workflow).unwrap();
     let evaluation =
@@ -1295,7 +1316,7 @@ pub(crate) fn pinned_build_starts_from_the_target_base() {
     let walk = Walk::new("walk-build-6", &fixture("references"), &[]);
     let workflow = walk.tree.work().join(WORKFLOW);
     let current = fs::read_to_string(&workflow).unwrap();
-    let start = current.find("  # 4. Build the shared crate").unwrap();
+    let start = current.find("  # 4. Build protocol crates").unwrap();
     let end = current.find("  # 6. Build the fake").unwrap();
     let pinned = format!("{}{}", &current[..start], &current[end..])
         .replace("success: build-protocol-crates", "success: build-the-fake")

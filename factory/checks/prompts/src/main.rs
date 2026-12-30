@@ -19,10 +19,11 @@
 //!   usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build and official-integration workflows pass `--contract 52` to every step, the
-//!   version-update workflow `--contract 22`, and the pr-review workflow `--contract 44`. A
-//!   validation that passes none is checked under contract 1, which holds a step to the base fields
-//!   and rules and not to the fields and rules a later contract adds.
+//!   The service-build workflow passes `--contract 53` to every step, the official-integration
+//!   workflow `--contract 52`, the version-update workflow `--contract 22`, and the pr-review
+//!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
+//!   holds a step to the base fields and rules and not to the fields and rules a later contract
+//!   adds.
 //!
 //!   From contract 4, build-the-fake returns `base`, the commit its build started from, and
 //!   every file its commit changed since `base` lies in the paths the registry lists for the
@@ -143,9 +144,9 @@
 //!
 //!   From contract 17, build-the-fake lists a listener for each protocol other than HTTP that an
 //!   implemented scenario speaks, and names the runner for each scenario over a mounted file
-//!   system or a block device. A protocol whose every operation the service answers sets
-//!   `served_in` needs no listener. A run that started under contract 16 or earlier is not asked
-//!   for them.
+//!   system or a block device. From contract 17 until contract 53, a protocol whose every
+//!   operation the service answers sets `served_in` needs no listener. A run that started under
+//!   contract 16 or earlier is not asked for them.
 //!
 //!   From contract 18, build-the-fake fails `commit-trailers-split` for each non-merge commit
 //!   from `base` to `commit` whose message names a co-author in a `Co-authored-by` line that
@@ -198,6 +199,25 @@
 //!   with the host's cargo in the worktree instead. A run that started under contract 26 or
 //!   earlier fails `package-failed` when the build records a failed package, under the same
 //!   exceptions. `--draft` leaves the package build out and lists it as skipped.
+//!
+//!   From contract 53, build-protocol-crates names the protocols it implemented or reused in
+//!   `protocols` instead of listing crates in `crates`, and the protocol registry,
+//!   `factory/protocols.yaml`, records each protocol's `runtime`, what it `requires`, and its
+//!   `implementation` path. The check reads the registry at the step's `base` and `commit`: each
+//!   needed protocol has an entry at `commit` whose implementation exists there and lies where its
+//!   runtime puts it, under `crates/` for `server` and `portal/protocols/` for `browser`, and a
+//!   `new` server protocol's is a crate directory `crates/<name>`; the step keeps every entry
+//!   `base` has and adds only the protocols it lists as `new`. It changes only those
+//!   implementations, the registry, the workspace files and the crate table of
+//!   `docs/architecture.md`, and Cargo checks only the crates among them. build-the-fake needs a
+//!   listener for each spoken protocol whose entry requires a `listener`, read from the registry
+//!   at its `commit`, and fails `listener-not-required` for one whose entry doesn't. When a listed
+//!   protocol runs in the browser, the build may also change its service's own portal module,
+//!   `portal/extensions/<short>/`, its built files in `portal/extensions/modules/<short>/`, and
+//!   its test, `portal/extensions/tests/<short>.test.mjs`. select-scope rejects `served_in`.
+//!   A run that started under contract 52 or earlier keeps `crates`, a crate for every protocol
+//!   other than HTTP, and a listener for every one with a default port, except, from contract 16,
+//!   a protocol whose every answered operation sets `served_in`.
 //!
 //!   A test-client-view output a run retains cites, as each scenario's `artifact`, only files
 //!   that attempt wrote in the run's `client-view` folder, failing `client-file-missing` or
@@ -397,6 +417,7 @@ mod operations;
 mod outcome;
 mod pins;
 mod proof;
+mod protocols;
 mod provided;
 mod question;
 mod record;
@@ -490,7 +511,7 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
     "package-record-missing",
 ];
 
-/// The newest step contract this check knows, [`official::COMMITTED`]. Contract 19 adds
+/// The newest step contract this check knows, [`crates::REGISTERED`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
@@ -505,9 +526,10 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// [`OWN_OUTPUT_FROM`], exits with [`OWN_OUTPUT`] for a check-and-repair failure that only
 /// names the evaluation's own output, contract 51, [`late::REPAIRS_ROUTE_FROM`], returns an
 /// evaluation that records a repair for the builder to the build and carries its follow-ups to
-/// the published result, and contract 52, [`official::COMMITTED`], takes the official
-/// integration only as a commit.
-const CURRENT: u8 = official::COMMITTED;
+/// the published result, contract 52, [`official::COMMITTED`], takes the official
+/// integration only as a commit, and contract 53, [`crates::REGISTERED`], records where each
+/// protocol is implemented in the protocol registry.
+const CURRENT: u8 = crates::REGISTERED;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
@@ -874,6 +896,38 @@ fn answer_clients<'v>(
     defects
 }
 
+/// The build-protocol-crates rules for `output`, after the `defects` the step's earlier checks
+/// found. The crate check reads Git and runs Cargo, so it runs only for a well-formed report with
+/// well-formed inputs. From contract 16 the crates follow the public contracts the scope gives,
+/// so the scope is a required input.
+fn protocol_crates<'v>(
+    mut defects: Vec<Defect>,
+    output: &Value,
+    workflow: &Path,
+    contract: u8,
+    input: &impl Fn(&str) -> Option<&'v Value>,
+    draft: bool,
+) -> Vec<Defect> {
+    if contract >= 16 && input("select-scope").is_none() {
+        defects.push(defect("input-missing", "select-scope"));
+        return defects;
+    }
+    let registered = contract >= crates::REGISTERED;
+    defects.extend(crates::shaped(output, registered));
+    if defects.is_empty() {
+        defects.extend(crates::built(
+            output,
+            input("discover-behavior"),
+            official::crates_base(contract, input),
+            input("select-scope").filter(|_| contract >= 16),
+            &workflow::root(workflow),
+            draft,
+            registered,
+        ));
+    }
+    defects
+}
+
 /// Checks one step's output under `contract`; the defects, or an error that stops the check.
 fn check_step(
     workflow: &Path,
@@ -928,22 +982,8 @@ fn check_step(
                 &output, workflow, contract, current, &input,
             )?);
         }
-        // The crate check reads Git and runs Cargo, so it runs only for a well-formed report
-        // with well-formed inputs.
-        // From contract 16 the crates follow the public contracts the scope gives, so the scope
-        // is a required input.
-        "build-protocol-crates" if contract >= 16 && input("select-scope").is_none() => {
-            defects.push(defect("input-missing", "select-scope"));
-        }
-        "build-protocol-crates" if defects.is_empty() => {
-            defects.extend(crates::built(
-                &output,
-                input("discover-behavior"),
-                official::crates_base(contract, &input),
-                input("select-scope").filter(|_| contract >= 16),
-                &workflow::root(workflow),
-                draft,
-            ));
+        "build-protocol-crates" => {
+            defects = protocol_crates(defects, &output, workflow, contract, &input, draft);
         }
         "register-service" => {
             defects.extend(register::check(&output, &workflow::root(workflow), &input));
@@ -1070,6 +1110,9 @@ fn routed<'v>(
         defects.extend(usecase::account(value, use_case, contract >= 3));
         if contract >= 16 {
             defects.extend(transports::contracted(value));
+        }
+        if contract >= crates::REGISTERED {
+            defects.extend(crates::retired(value));
         }
     } else {
         let conditions = workflow::ambient_conditions(workflow)?;
@@ -1217,12 +1260,15 @@ fn build_the_fake<'v>(
                 }
             }
             if let (Some(scope), Some(_)) = (input("select-scope"), input("discover-behavior")) {
+                let root = workflow::root(workflow);
                 defects.extend(listeners::addressed(
                     output,
                     input("write-and-validate-scenarios"),
                     scope,
                     input("discover-behavior"),
                     &registry,
+                    (contract >= crates::REGISTERED)
+                        .then(|| (root.as_path(), scope::text(output, "commit"))),
                 ));
             }
         }
@@ -1236,16 +1282,29 @@ fn build_the_fake<'v>(
                     .to_owned(),
             );
         }
+        let mut allowed = if registered {
+            registry.shared()
+        } else {
+            shared
+        }
+        .to_vec();
+        if contract >= crates::REGISTERED
+            && let Some(short) = input("write-and-validate-scenarios")
+                .and_then(|scenarios| registry.serving(scope::text(scenarios, "service")))
+        {
+            allowed.extend(protocols::portal_module(
+                &workflow::root(workflow),
+                scope::text(output, "commit"),
+                input("build-protocol-crates"),
+                short,
+            ));
+        }
         defects.extend(late::owned(
             output,
             input("write-and-validate-scenarios"),
             &registry,
             &workflow::root(workflow),
-            if registered {
-                registry.shared()
-            } else {
-                shared
-            },
+            &allowed,
             if draft {
                 None
             } else {
