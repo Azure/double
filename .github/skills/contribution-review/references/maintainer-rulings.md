@@ -1,6 +1,6 @@
 # Maintainer rulings
 
-Maintainers decided these questions once, so that nobody asks them again. Each is a general rule. A review or a triage that relies on one cites this page. A ruling doesn't override the [design principles](../../../../docs/design/principles.md), and it never waives a security, data-loss, legal, or licensing finding, a required test, or a required check. Only a maintainer adds or changes a ruling.
+Maintainers decided these questions once, so that nobody asks them again. Each is a general rule. A review or a triage that relies on one cites this page. A ruling doesn't override the [design principles](../../../../docs/design/principles.md), and it never waives a security, data-loss, legal, or licensing finding, or a required test or check that runs without real Azure. Only a maintainer adds or changes a ruling.
 
 ## Size
 
@@ -15,8 +15,15 @@ This ruling doesn't relax a budget that the repository states or the checks that
 
 ## Azure behavior
 
-- Where no source settles what Azure's rule is, a change can ship when it documents the difference and links a follow-up issue that states precisely what is unknown and how to find out.
-- Where a maintainer observed a behavior on real Azure, model what they observed. This settles which behavior to choose, not the [evidence](../../../instructions/evidence.md#emulator-behavior) that a pull request records for it.
+The bar is what the released clients need and what Microsoft's published specifications and documentation claim.
+
+- Checking a behavior against real Azure is never guaranteed, so a missing check doesn't block.
+- A recorded Azure answer counts as a source.
+- An unchecked case ships when the change says that it's unchecked and links a follow-up issue that states precisely what is unknown and how to find out. No maintainer signs off each case.
+- A reported difference is settled by finding which is wrong: Azure Double, Azure, or the documentation.
+- Where a maintainer observed a behavior on real Azure, model what they observed.
+
+These rulings decide which behavior to choose and what blocks. A pull request still names the source of each behavior, as [emulator behavior](../../../instructions/evidence.md#emulator-behavior) requires, and where an instruction file asks for a run on real Azure or rejects a recording as a source, the ruling decides and the file needs a fix.
 
 ## Comparisons with Azure
 
