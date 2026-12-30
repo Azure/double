@@ -294,7 +294,7 @@ pub(crate) fn repair_prompt_quotes_check_output_as_data() {
 }
 
 /// One build step with two attempts whose check, `noisy`, prints `check-stderr.txt` from the
-/// working directory on standard error when it rejects the output.
+/// working directory on standard error.
 const NOISY: &str = r#"
 name: flow
 inputs: [scope]
@@ -331,10 +331,9 @@ fn setup_lines() -> String {
     lines
 }
 
-/// Runs `NOISY` with a check whose standard error is `stderr`, and whose first build attempt it
-/// rejects. Returns the bytes of the prompt the second attempt received and the first attempt's
-/// repair task.
-fn second_prompt_after(test: &str, stderr: &str) -> (Vec<u8>, Value) {
+/// Runs `NOISY` with a check whose standard error is `stderr`. It rejects the first build attempt
+/// and accepts the second.
+fn noisy_run(test: &str, stderr: &str) -> Scratch {
     let scratch = Scratch::new(test);
     fs::write(scratch.work.join("flow.yaml"), NOISY).unwrap();
     fs::write(scratch.work.join("check-stderr.txt"), stderr).unwrap();
@@ -350,6 +349,13 @@ fn second_prompt_after(test: &str, stderr: &str) -> (Vec<u8>, Value) {
     let out = scratch.start(test, "20");
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(scratch.dispatched_steps(), ["build", "build"]);
+    scratch
+}
+
+/// Runs `noisy_run`. Returns the bytes of the prompt the second attempt received and the first
+/// attempt's repair task.
+fn second_prompt_after(test: &str, stderr: &str) -> (Vec<u8>, Value) {
+    let scratch = noisy_run(test, stderr);
     let orders = scratch.dispatches();
     let prompt = fs::read(orders[1]["prompt"].as_str().unwrap()).unwrap();
     let repair = scratch.status(test)["repairs"][0].clone();
@@ -1073,4 +1079,31 @@ pub(crate) fn repair_task_survives_an_earlier_interrupted_attempt() {
     let out = scratch.resume("repair-after-interruption");
     assert!(out.status.success(), "{}", text(&out.stderr));
     third_build_is_told(&scratch, "beta");
+}
+
+/// What a check reports on a line of standard error that starts with `report: ` is in the run's
+/// record and summary, whether the check passed or failed. Its other lines aren't. `revalidate`
+/// adds only a report the result doesn't have yet.
+pub(crate) fn a_checks_reports_are_in_the_summary() {
+    let test = "check-reports";
+    let scratch = noisy_run(test, "setup\nreport: `late` failed once\nnot a report: x\n");
+    for result in scratch.status(test)["results"].as_array().unwrap() {
+        assert_eq!(result["reports"], json!(["`late` failed once"]), "{result}");
+    }
+    let summary = scratch.ok(test, "summary", &[]);
+    assert!(
+        summary.contains(
+            "\n\nReported by the run's checks:\n\n\
+             - `build`, attempt 1: `late` failed once\n\
+             - `build`, attempt 2: `late` failed once\n\n"
+        ),
+        "{summary}"
+    );
+    let stderr = "report: `late` failed once\nreport: `slow` failed once\n";
+    fs::write(scratch.work.join("check-stderr.txt"), stderr).unwrap();
+    scratch.ok(test, "revalidate", &[]);
+    let results = &scratch.status(test)["results"];
+    assert_eq!(results[0]["reports"], json!(["`late` failed once"]));
+    let both = json!(["`late` failed once", "`slow` failed once"]);
+    assert_eq!(results[1]["reports"], both);
 }

@@ -4,12 +4,14 @@
 
 use crate::git;
 use factory_runner::evidence::{Action, Evidence, NO_ACTIONS};
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use std::ops;
 
 /// Something the description is missing, or a reason the run's evidence can't pass.
 #[derive(Debug)]
 pub(crate) struct Problem {
-    /// What the problem is about: `heading`, `command`, `terminal`, `action`, or `commit`.
+    /// What the problem is about: `heading`, `command`, `terminal`, `report`, `action`, or
+    /// `commit`.
     pub(crate) kind: &'static str,
     /// Which one, such as `command 4`.
     pub(crate) subject: String,
@@ -97,7 +99,7 @@ pub(crate) fn problems(
     };
     let (run, version) = (&evidence.run, evidence.version);
     let heading = &evidence.heading;
-    let section = section(body, heading).unwrap_or_else(|| {
+    let place = section(body, heading).unwrap_or_else(|| {
         problem(
             "heading",
             "heading",
@@ -105,8 +107,9 @@ pub(crate) fn problems(
                 "the description has no heading for run `{run}` that reads:\n{heading}\nThe run's evidence goes under that heading, as `runner summary` prints it."
             ),
         );
-        body
+        0..body.len()
     });
+    let section = &body[place.clone()];
     let commands = &evidence.commands;
     if commands.is_empty() {
         problem(
@@ -153,6 +156,16 @@ pub(crate) fn problems(
                 ),
             );
         }
+    }
+    let (hidden, html) = hidden(body, &place, &evidence.reports);
+    for (number, report) in hidden {
+        problem(
+            "report",
+            &format!("report {}", number + 1),
+            format!(
+                "the description doesn't show what a check of run `{run}` reported. Under the run's heading, outside any comment or `<details>` element, it needs:\n{report}{html}"
+            ),
+        );
     }
     let mut findings = actions(evidence, section, range, stack, other)?;
     problems.append(&mut findings.problems);
@@ -378,7 +391,7 @@ fn place(
 /// The section ends at the next heading of level 1 to 3, however it's written. It also ends at
 /// any line that would be a level 1 to 3 heading whose title starts like `heading`'s, up to its
 /// first backtick, even where that line isn't a heading, so another run's evidence never counts.
-fn section<'a>(body: &'a str, heading: &str) -> Option<&'a str> {
+fn section(body: &str, heading: &str) -> Option<ops::Range<usize>> {
     let headings = headings(body);
     let start = headings
         .iter()
@@ -398,13 +411,12 @@ fn section<'a>(body: &'a str, heading: &str) -> Option<&'a str> {
             atx(line(body, at)).is_some_and(|(level, title)| level <= 3 && title.starts_with(label))
         })
         .unwrap_or(end);
-    Some(&body[after..end])
+    Some(after..end)
 }
 
 /// Each heading in `body`, in order: where its first line starts, and its level.
 fn headings(body: &str) -> Vec<(usize, HeadingLevel)> {
-    Parser::new_ext(body, Options::ENABLE_TABLES | Options::ENABLE_FOOTNOTES)
-        .into_offset_iter()
+    parsed(body)
         .filter_map(|(event, range)| match event {
             Event::Start(Tag::Heading { level, .. }) => Some((
                 body[..range.start].rfind('\n').map_or(0, |at| at + 1),
@@ -413,6 +425,168 @@ fn headings(body: &str) -> Vec<(usize, HeadingLevel)> {
             _ => None,
         })
         .collect()
+}
+
+/// The events of `body`'s Markdown, each with the part of `body` it comes from.
+fn parsed(body: &str) -> impl Iterator<Item = (Event<'_>, ops::Range<usize>)> {
+    Parser::new_ext(body, Options::ENABLE_TABLES | Options::ENABLE_FOOTNOTES).into_offset_iter()
+}
+
+/// Each of `reports`, with its index, that the `section` of `body` doesn't show to a reader, and
+/// what to say about the text that kept the check from looking further.
+fn hidden<'a>(
+    body: &str,
+    section: &ops::Range<usize>,
+    reports: &'a [String],
+) -> (Vec<(usize, &'a String)>, String) {
+    let (items, unknown) = items(body);
+    let unknown = unknown.into_iter().chain(misread(body)).min();
+    let shown: Vec<&str> = items
+        .into_iter()
+        .filter(|at| section.contains(at) && unknown.is_none_or(|html| *at < html))
+        .map(|at| line(body, at))
+        .collect();
+    let hidden = reports
+        .iter()
+        .enumerate()
+        .filter(|(_, report)| !shown.contains(&report.as_str()))
+        .collect();
+    let html = unknown
+        .filter(|&at| at < section.end)
+        .map(|at| {
+            format!(
+                "\nNo report counts after text that might hide it. Change line {}, or move it below the reports:\n{}",
+                body[..at].matches('\n').count() + 1,
+                line(body, at)
+            )
+        })
+        .unwrap_or_default();
+    (hidden, html)
+}
+
+/// Where each item of a list in `body` that a reader sees starts, and where the first HTML that
+/// [`details`] doesn't know starts. No item after that HTML counts. An item inside anything else,
+/// such as a quote, another list's item, a footnote, or a `<details>` element, doesn't count. A
+/// list in an HTML comment or a code block isn't a list.
+fn items(body: &str) -> (Vec<usize>, Option<usize>) {
+    let mut items = Vec::new();
+    let (mut depth, mut open) = (0_usize, 0_usize);
+    for (event, range) in parsed(body) {
+        let html = match event {
+            Event::Start(tag) => {
+                if matches!(tag, Tag::Item) && depth == 1 && open == 0 {
+                    items.push(range.start);
+                }
+                depth += 1;
+                false
+            }
+            Event::End(tag) => {
+                depth -= 1;
+                tag == TagEnd::HtmlBlock
+            }
+            Event::InlineHtml(_) => true,
+            _ => false,
+        };
+        if html {
+            let start = range.start;
+            match details(&body[range], open, depth == 0) {
+                Ok(after) => open = after,
+                Err(at) => return (items, Some(start + at)),
+            }
+        }
+    }
+    (items, None)
+}
+
+/// Where the first text in `body` starts that GitHub is known to read differently from the parser,
+/// so HTML after it can hide what the parser shows:
+///
+/// - Code with a URL ahead of it and no space between them. GitHub can read the code's first
+///   backtick as part of the URL.
+/// - A line of text or of a table that starts with a tag and ends with `>`, or that starts with a
+///   `<source>` tag. GitHub can end a table at the first and starts HTML at the second.
+/// - A table's second line in what the parser reads as a paragraph.
+fn misread(body: &str) -> Option<usize> {
+    let mut found = None;
+    let (mut blocks, mut tables) = (Vec::new(), Vec::new());
+    for (event, range) in parsed(body) {
+        match event {
+            Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock) => blocks.push(range),
+            Event::Start(Tag::Table(_)) => tables.push(range),
+            Event::Code(_) if found.is_none() => {
+                let ahead = body[..range.start]
+                    .rsplit(char::is_whitespace)
+                    .next()
+                    .unwrap_or_default();
+                if ahead.contains("://") || ahead.contains("www.") {
+                    found = Some(range.start);
+                }
+            }
+            _ => {}
+        }
+    }
+    let within = |ranges: &[ops::Range<usize>], at| ranges.iter().any(|range| range.contains(&at));
+    starts(body)
+        .map(|at| at + body[at..].len() - body[at..].trim_start_matches([' ', '\t', '>']).len())
+        .filter(|&at| {
+            let line = line(body, at);
+            (starts_html(line) || (divides(line) && !within(&tables, at))) && !within(&blocks, at)
+        })
+        .chain(found)
+        .min()
+}
+
+/// Whether `line` starts with a tag and ends with `>`, or starts with a `<source>` tag, even an
+/// unfinished one.
+fn starts_html(line: &str) -> bool {
+    let Some(tag) = line.strip_prefix('<') else {
+        return false;
+    };
+    let tag = tag.strip_prefix('/').unwrap_or(tag);
+    let rest = tag.trim_start_matches(|next: char| next.is_ascii_alphanumeric() || next == '-');
+    let name = &tag[..tag.len() - rest.len()];
+    name.eq_ignore_ascii_case("source")
+        || (!name.is_empty()
+            && rest.starts_with([' ', '\t', '/', '>'])
+            && line.trim_end().ends_with('>'))
+}
+
+/// Whether `line` can divide a table's header from its rows.
+fn divides(line: &str) -> bool {
+    line.contains('-')
+        && line.contains(['|', ':'])
+        && line.trim_matches([' ', '\t', '|', ':', '-']).is_empty()
+}
+
+/// How many `<details>` elements are open after `html` when `open` were before it, or where in
+/// `html` the first thing other than a finished comment or one of a few tags without attributes
+/// starts. Without attributes, the text of a tag is all of the tag, so a browser reads the same
+/// tags. A `<details>` element may open and close only at the `top` of the description, because
+/// a browser ignores its closing tag in a table's cell and GitHub moves footnotes.
+fn details(html: &str, mut open: usize, top: bool) -> Result<usize, usize> {
+    let mut rest = html;
+    while let Some((_, markup)) = rest.split_once('<') {
+        let at = html.len() - markup.len() - 1;
+        if let Some(comment) = markup.strip_prefix("!--") {
+            let (text, after) = comment.split_once("-->").ok_or(at)?;
+            // A browser also ends a comment at these.
+            if text.starts_with('>') || text.starts_with("->") || text.contains("--!>") {
+                return Err(at);
+            }
+            rest = after;
+            continue;
+        }
+        let (tag, after) = markup.split_once('>').ok_or(at)?;
+        match tag {
+            "br" | "br/" | "br /" | "code" | "/code" => {}
+            "summary" | "/summary" if top => {}
+            "details" if top => open += 1,
+            "/details" if top => open = open.saturating_sub(1),
+            _ => return Err(at),
+        }
+        rest = after;
+    }
+    Ok(open)
 }
 
 /// Where a section shows one of a list of pieces.
@@ -483,7 +657,11 @@ fn atx(line: &str) -> Option<(usize, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Placed, find, placed, section, shows};
+    use super::{Placed, details, find, misread, placed, shows};
+
+    fn section<'a>(body: &'a str, heading: &str) -> Option<&'a str> {
+        super::section(body, heading).map(|range| &body[range])
+    }
 
     /// A piece counts only where it starts and ends a line.
     #[test]
@@ -584,6 +762,60 @@ mod tests {
             .map(|&(body, _)| (body, section(body, run)))
             .collect();
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Only finished comments and a few tags without attributes are known. The rest is refused, so
+    /// it can't hide what follows it.
+    #[test]
+    fn only_simple_html_is_known() {
+        for (html, expected) in [
+            (
+                "<details>\n<summary>The <code>a</code> log</summary>\n",
+                Ok(1),
+            ),
+            ("<details><details></details>", Ok(1)),
+            ("</details>", Ok(0)),
+            ("<details><!-- </details> --></details><br>", Ok(0)),
+            ("<!---->", Ok(0)),
+            ("<!-- one --><!-- two", Err(12)),
+            ("<!--> <details> -->", Err(0)),
+            ("<!---> <details> -->", Err(0)),
+            ("<!-- --!> <details> -->", Err(0)),
+            ("<details open>", Err(0)),
+            ("<a title=\"</details>\">", Err(0)),
+            ("<div", Err(0)),
+            ("<template>", Err(0)),
+            ("<details>\n<summary><b>Log</b></summary>", Err(19)),
+        ] {
+            assert_eq!(details(html, 0, true), expected, "{html}");
+        }
+        assert_eq!(details("</details>", 1, false), Err(0));
+        assert_eq!(details("<code><br></code>", 1, false), Ok(1));
+    }
+
+    /// Each text that GitHub reads differently is found, and similar text that it doesn't isn't.
+    #[test]
+    fn misread_text_is_found() {
+        for (body, expected) in [
+            ("a\n<br>\nb", Some(2)),
+            ("> a\n>  </code> \n", Some(7)),
+            ("a `b\n<x-y z=\"1\">\nc`", Some(5)),
+            ("- a\n  <br />", Some(6)),
+            ("| a |\n|---|\n<br>", Some(12)),
+            ("a\n<https://example.com>\n<br> b\n<", None),
+            ("<br>\n<code>\n\n```\n<br>\n```", None),
+            ("a\n<Source", Some(2)),
+            ("a\n</source x", Some(2)),
+            ("a <source", None),
+            ("https://a.b/c`<details>`", Some(13)),
+            ("a www.b.c`d`", Some(9)),
+            ("`https://a.b/c` `<details>`", None),
+            ("A\nb | c\n---|---\nd | e", Some(8)),
+            ("A\n\nb | c\n---|---\nd | e", None),
+            ("A\n\n---\n\n```\n-|-\n```", None),
+        ] {
+            assert_eq!(misread(body), expected, "{body}");
+        }
     }
 
     /// Each piece is found after the one ahead of it.

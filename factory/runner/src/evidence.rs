@@ -1,8 +1,8 @@
 //! A run's evidence for a reviewer, in the parts `runner summary` prints.
 //!
 //! The parts are the heading, each command that started, resumed, or changed the run, the state
-//! it ended in, and each action taken after it ended with the commit that action produced and
-//! any earlier commits it replaced.
+//! it ended in, each report a step's check made, and each action taken after it ended with the
+//! commit that action produced and any earlier commits it replaced.
 use crate::{
     run::{
         machine::{check_id, ending},
@@ -48,6 +48,9 @@ pub struct Evidence {
     pub commands: Vec<String>,
     /// The line that states the run's terminal state.
     pub terminal: String,
+    /// Each report a step's check made for the pull request, such as a test that failed once and
+    /// passed when run again, as its list item: the step, the attempt, and the report.
+    pub reports: Vec<String>,
     /// Each action taken after the run ended, in the order it was taken.
     pub actions: Vec<Action>,
 }
@@ -102,6 +105,20 @@ impl Evidence {
                 .collect(),
             terminal: terminal(record, ended, running.as_deref()),
             running,
+            reports: record
+                .results
+                .iter()
+                .flat_map(|result| {
+                    result.reports.iter().map(|report| {
+                        format!(
+                            "- `{}`, attempt {}: {}",
+                            result.step,
+                            result.attempt,
+                            flat(report)
+                        )
+                    })
+                })
+                .collect(),
             actions: record
                 .actions
                 .iter()
@@ -130,6 +147,13 @@ impl Evidence {
             text.push('\n');
         }
         let _ = write!(text, "{}\n\n", self.terminal);
+        if !self.reports.is_empty() {
+            text.push_str("Reported by the run's checks:\n\n");
+            for report in &self.reports {
+                let _ = writeln!(text, "{report}");
+            }
+            text.push('\n');
+        }
         if self.actions.is_empty() {
             text.push_str(NO_ACTIONS);
             return text;

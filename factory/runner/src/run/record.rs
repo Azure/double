@@ -332,6 +332,9 @@ pub(crate) struct StepResult {
     /// isn't asked about that commit again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) asked_about: Option<String>,
+    /// What the step's check reported for the pull request, whether it passed or failed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) reports: Vec<String>,
     /// Set when `revalidate` turned this passing result into a failing one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) revalidated: Option<Revalidated>,

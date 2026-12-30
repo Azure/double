@@ -283,6 +283,19 @@ fn wait(
     Ok(Ended::Exited(status, stdout, stderr))
 }
 
+/// What a check reports for the pull request: each line of its standard error that starts with
+/// `report: `, without those words, whatever status the check exited with.
+pub(super) fn reports(ended: &Result<Ended, String>) -> Vec<String> {
+    match ended {
+        Ok(Ended::Exited(_, _, stderr)) => String::from_utf8_lossy(stderr)
+            .lines()
+            .filter_map(|line| line.strip_prefix("report: "))
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// A program's standard output and, unless it exited with status 0, a bounded description of
 /// how it ended for the repair task, with the `ending` of each output stream.
 pub(super) fn outcome(argv: &[String], ended: Result<Ended, String>) -> (Vec<u8>, Option<String>) {

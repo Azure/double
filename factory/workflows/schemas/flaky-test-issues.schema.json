@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A draft issue for each flaky test the build's checks reported",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["issues"],
+  "properties": {
+    "issues": {
+      "description": "One draft for each flaky test. The run files none of them. Empty when no check reported a flaky test.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "body"],
+        "properties": {
+          "title": {
+            "description": "The test's name and the files that may define it, as the build's check reported them.",
+            "type": "string",
+            "pattern": "^Flaky test: `[A-Za-z0-9_:]+` in `[A-Za-z0-9_.-][A-Za-z0-9_./-]*`( or `[A-Za-z0-9_.-][A-Za-z0-9_./-]*`)*$"
+          },
+          "body": { "description": "What happened, as Markdown.", "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

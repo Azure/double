@@ -5,7 +5,7 @@
 //! `<this binary> heartbeat <file>` is a grandchild process the stand-in can start.
 //! `<this binary> judge <expected> <actual>` is a check program that a test can replace.
 //! `<this binary> listed <expected> <actual>` is a check program that exits 3 for an empty list.
-//! `<this binary> noisy <expected> <actual>` is a check program that prints a long log on failure.
+//! `<this binary> noisy <expected> <actual>` is a check program that prints a long log.
 //! `<this binary> needs <expected> <actual>` is a check program that exits 5 naming a run input.
 //! A plain test harness lets one binary play both parts.
 #![expect(
@@ -300,6 +300,10 @@ const TESTS: &[harness::Test] = &[
     (
         "repair_prompt_keeps_the_end_of_a_long_check_output",
         repair::repair_prompt_keeps_the_end_of_a_long_check_output,
+    ),
+    (
+        "a_checks_reports_are_in_the_summary",
+        repair::a_checks_reports_are_in_the_summary,
     ),
     (
         "repair_task_survives_an_earlier_attempt_that_went_elsewhere",

@@ -4,8 +4,8 @@
 //! This test binary also plays the programs around `prompts`. Linked onto `PATH` as
 //! `acceptance`, it answers the acceptance check from a script beside the suite instead of
 //! running containers; started as `<this binary> dispatch <script> <order>`, it is the runner's
-//! dispatch program and answers each agent step from a script. A plain test harness lets one
-//! binary play every part.
+//! dispatch program and answers each agent step from a script; linked onto `PATH` as `gh`, it
+//! records that it ran. A plain test harness lets one binary play every part.
 #![expect(
     clippy::unwrap_used,
     clippy::print_stdout,
@@ -29,6 +29,7 @@ mod engine;
 #[path = "../../../../../xtask/tests/support/executable.rs"]
 mod executable;
 mod external;
+mod flaky;
 mod forms;
 mod guides;
 #[path = "../../../../runner/tests/shared/harness.rs"]
@@ -150,6 +151,55 @@ const TESTS: &[harness::Test] = &[
         image::a_claimed_pass_on_a_tree_whose_test_fails_fails,
     ),
     (
+        "a_tree_whose_unchanged_test_fails_once_passes_and_reports_the_test",
+        image::a_tree_whose_unchanged_test_fails_once_passes_and_reports_the_test,
+    ),
+    (
+        "a_changed_test_that_fails_once_fails_without_a_second_run",
+        image::a_changed_test_that_fails_once_fails_without_a_second_run,
+    ),
+    (
+        "a_test_an_earlier_step_added_fails_without_a_second_run",
+        image::a_test_an_earlier_step_added_fails_without_a_second_run,
+    ),
+    (
+        "a_test_the_integration_added_or_changed_fails_without_a_second_run",
+        image::a_test_the_integration_added_or_changed_fails_without_a_second_run,
+    ),
+    (
+        "a_package_the_engine_cannot_start_fails_without_a_second_run",
+        image::a_package_the_engine_cannot_start_fails_without_a_second_run,
+    ),
+    (
+        "a_second_run_the_engine_cannot_start_reports_the_first_failure",
+        image::a_second_run_the_engine_cannot_start_reports_the_first_failure,
+    ),
+    (
+        "a_second_run_that_fails_another_test_reports_the_first_failure",
+        image::a_second_run_that_fails_another_test_reports_the_first_failure,
+    ),
+    (
+        "a_changed_test_that_lists_another_test_fails_without_a_second_run",
+        image::a_changed_test_that_lists_another_test_fails_without_a_second_run,
+    ),
+    (
+        "drafts_an_issue_for_each_flaky_test_and_files_none",
+        flaky::drafts_an_issue_for_each_flaky_test_and_files_none,
+    ),
+    (
+        "drafts_nothing_without_a_flaky_test",
+        flaky::drafts_nothing_without_a_flaky_test,
+    ),
+    (
+        "drafts_a_flaky_test_that_a_revalidation_reported",
+        flaky::drafts_a_flaky_test_that_a_revalidation_reported,
+    ),
+    (
+        "drafts_a_flaky_test_of_a_called_build",
+        flaky::drafts_a_flaky_test_of_a_called_build,
+    ),
+    ("needs_the_run_s_record", flaky::needs_the_run_s_record),
+    (
         "a_tree_whose_test_process_aborts_keeps_the_cause_at_the_end",
         image::a_tree_whose_test_process_aborts_keeps_the_cause_at_the_end,
     ),
@@ -184,6 +234,14 @@ const TESTS: &[harness::Test] = &[
     (
         "the_run_from_an_empty_build_cache_decides",
         image::the_run_from_an_empty_build_cache_decides,
+    ),
+    (
+        "a_failure_from_an_empty_build_cache_is_not_run_again_after_an_earlier_one",
+        image::a_failure_from_an_empty_build_cache_is_not_run_again_after_an_earlier_one,
+    ),
+    (
+        "a_first_failure_from_an_empty_build_cache_runs_again_once",
+        image::a_first_failure_from_an_empty_build_cache_runs_again_once,
     ),
     (
         "xtask_coverage_exits_with_the_status_from_an_empty_build_cache",
@@ -1971,6 +2029,9 @@ const TESTS: &[harness::Test] = &[
 fn main() -> ExitCode {
     if stand_in::started_as_git() {
         return stand_in::git();
+    }
+    if flaky::started_as_gh() {
+        return flaky::gh();
     }
     if stand_in::started_as_cargo() {
         return stand_in::cargo();

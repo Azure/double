@@ -27,7 +27,8 @@
       "validation": [],
       "passed": true,
       "next": "build-the-fake",
-      "spent": 25
+      "spent": 25,
+      "reports": ["`cargo test` failed once and passed when run again"]
     }
   ],
   "transitions": [

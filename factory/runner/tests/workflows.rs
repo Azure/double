@@ -109,7 +109,7 @@ fn service_build_validates() {
     assert!(out.status.success(), "validate failed: {stderr}");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "workflow `service-build` is valid: 13 steps\n"
+        "workflow `service-build` is valid: 14 steps\n"
     );
 
     // The passing walk follows the numbered steps, replays the page's demonstrations after the
@@ -139,6 +139,7 @@ fn service_build_validates() {
             "build-protocol-crates",
             "register-service",
             "build-the-fake",
+            "draft-flaky-test-issues",
             "check-and-repair",
             "run-acceptance",
             "write-service-docs",
@@ -640,12 +641,13 @@ fn revalidate_resets_the_call_step_of_a_rejected_called_step() {
 
 /// The steps that build the double after scope selection, or after the official integration
 /// under `both`: the service is registered after its protocol crates and before its build.
-const DOUBLE_BUILD: [&str; 10] = [
+const DOUBLE_BUILD: [&str; 11] = [
     "discover-behavior",
     "write-and-validate-scenarios",
     "build-protocol-crates",
     "register-service",
     "build-the-fake",
+    "draft-flaky-test-issues",
     "check-and-repair",
     "run-acceptance",
     "write-service-docs",

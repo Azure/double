@@ -117,3 +117,23 @@ pub(crate) fn accepted(output: &Path, steps: &[&str]) -> Vec<(String, Value)> {
         })
         .collect()
 }
+
+/// The report lines of every attempt of `step` in the record of the run that retains `output`, in
+/// the order the run made them, or `None` when no run retains `output`. A step that a call step
+/// runs is recorded as `<call>/<step>`, and counts too.
+pub(crate) fn reports(output: &Path, step: &str) -> Option<Vec<String>> {
+    let (_, _, record) = newest(output)?;
+    let results = record["results"].as_array()?;
+    Some(
+        results
+            .iter()
+            .filter(|result| {
+                let path = result["step"].as_str().unwrap_or_default();
+                path.rsplit('/').next() == Some(step)
+            })
+            .filter_map(|result| result["reports"].as_array())
+            .flatten()
+            .filter_map(|line| line.as_str().map(str::to_owned))
+            .collect(),
+    )
+}
