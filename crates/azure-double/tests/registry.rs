@@ -9,11 +9,47 @@ use std::ffi::OsStr;
 use std::net::TcpListener;
 use std::process::Stdio;
 
+use azure_double_ambient::ServiceClock;
+use azure_double_provider::registry::{CLOCK, Handles, Manifest, ManifestType, Registry};
+use azure_double_provider::resources::{RESOURCES, Resources};
 use child::{Child, HANG_LIMIT};
 use instance::{Instance, send};
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
+
+/// Key Vault declares its Resource Manager manifest, so the services an instance starts hold it.
+#[test]
+fn key_vaults_manifest_starts_with_the_vault_type() {
+    let running = Registry::new(vec![
+        azure_double_directory::declaration(),
+        azure_double_arm::declaration(),
+        azure_double_keyvault::declaration(),
+    ])
+    .start(
+        &["key-vault"],
+        Handles::new()
+            .with(&CLOCK, ServiceClock::new())
+            .with(&RESOURCES, Resources::default()),
+    )
+    .expect("Key Vault's manifest agrees with its routes");
+
+    assert_eq!(
+        running.manifests(),
+        [(
+            "key-vault",
+            Manifest {
+                namespace: "Microsoft.KeyVault",
+                resource_types: &[ManifestType {
+                    name: "vaults",
+                    locations: &["East US"],
+                    capabilities: "SupportsTags, SupportsLocation",
+                }],
+                default_resource: None,
+            }
+        )]
+    );
+}
 
 /// The names of the running services, in start order.
 fn running(server: &Instance) -> Vec<String> {
