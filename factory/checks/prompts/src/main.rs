@@ -244,7 +244,7 @@
 //!   defect names, and in its `expected_result` when an answer to that defect cites a source
 //!   (`expected-result-uncited`); any other change to a case, and a removed, added or renamed
 //!   case, fails as `driver-case-changed`.
-//!   From contract 48, a check-and-repair output whose every defect is one of the four codes above
+//!   From contract 48, a check-and-repair output whose every defect is one of the six exit-status-4 codes listed under `--output`
 //!   exits with status 4, and the runner checks the step again, spending its own attempts, instead
 //!   of sending the build back. Any other defect, `package-failed`, `scenario-failed`,
 //!   `scenario-unevaluated`, `unknown-scenario`, `evaluation-file-stale`, or
@@ -420,7 +420,6 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 /// check holds the official result's cases, reference answers, and exact numbers.
 pub(crate) const ROUTING: u8 = 22;
 
-<<<<<<< HEAD
 /// The step contract from which a check-and-repair failure whose findings are all about the
 /// evaluation's own output exits with [`OWN_OUTPUT`], so the runner checks the step again instead
 /// of sending the build back.

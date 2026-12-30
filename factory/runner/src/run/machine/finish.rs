@@ -163,10 +163,12 @@ impl Run {
         bytes: &[u8],
     ) -> (String, Option<String>, Option<Route>, Option<&'a Branch>) {
         if let Some(own_output) = failed {
-            let rules = &step.transitions;
-            let output = rules.output_failure.as_deref().filter(|_| own_output);
-            let next = output.or(rules.failure.as_deref()).unwrap_or(BLOCKED);
-            return (beside(id, next), None, None, None);
+            return (
+                beside(id, failure_target(step, own_output)),
+                None,
+                None,
+                None,
+            );
         }
         if let Some(caller) = self.called_by(id) {
             let (next, route) = self.answered(id, caller);
@@ -426,6 +428,15 @@ impl Run {
             .map(|check| format!("`{check}`"))
             .collect())
     }
+}
+
+/// Where a failed check sends `step`, before the destination is resolved beside the step: its
+/// `output_failure` transition when the check found only the output itself wrong and the step has
+/// one, otherwise its `failure` transition, or `blocked` when it has neither.
+pub(super) fn failure_target(step: &Step, own_output: bool) -> &str {
+    let rules = &step.transitions;
+    let output = rules.output_failure.as_deref().filter(|_| own_output);
+    output.or(rules.failure.as_deref()).unwrap_or(BLOCKED)
 }
 
 /// Where a passing result goes outside a route back, with the branch it takes: the first chosen

@@ -244,6 +244,11 @@ fn unresolved(build: &Value, cases: &BTreeMap<&str, &Value>) -> Vec<Defect> {
 /// From this contract, an evaluation names the record its own package run left.
 pub(crate) const PACKAGE_RECORD_FROM: u8 = 26;
 
+/// From this contract, a missing or invalid `package.result` or scenario `result` is left to the
+/// schema, which reports the evaluation's own output, and `package-failed` and `scenario-failed`
+/// name only a valid verdict that isn't `passed`.
+pub(crate) const VERDICTS_FROM: u8 = 48;
+
 /// The files the evaluation cites are ones its attempt wrote: each scenario's `artifact` and,
 /// from [`PACKAGE_RECORD_FROM`], `package.record`. An output no run retains has no attempt to
 /// hold them to.
@@ -284,7 +289,12 @@ pub(crate) fn evaluate(
     contract: u8,
 ) -> Vec<Defect> {
     let mut defects = attempt.map_or_else(Vec::new, |attempt| cited(evaluation, attempt, contract));
-    if text(&evaluation["package"], "result") != "passed" {
+    let package = text(&evaluation["package"], "result");
+    if if contract >= VERDICTS_FROM {
+        package == "failed"
+    } else {
+        package != "passed"
+    } {
         defects.push(defect(
             "package-failed",
             text(&evaluation["package"], "command"),
@@ -298,7 +308,13 @@ pub(crate) fn evaluate(
         if scenarios.is_some() && !cases.contains_key(id) {
             defects.push(defect("unknown-scenario", id));
         }
-        if judged(id) && text(entry, "result") != "passed" {
+        let result = text(entry, "result");
+        let not_passed = if contract >= VERDICTS_FROM {
+            ["failed", "skipped", "error"].contains(&result)
+        } else {
+            result != "passed"
+        };
+        if judged(id) && not_passed {
             defects.push(defect(
                 "scenario-failed",
                 format!("{id}: {}", text(entry, "result")),

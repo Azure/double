@@ -3,16 +3,14 @@
 use super::{
     Run,
     calls::{beside, caller},
+    finish::failure_target,
     pins::Started,
     process::{checked, limit, locate},
     reask::{OWN_OUTPUT, exit_status},
 };
-use crate::{
-    run::{
-        digest,
-        record::{Change, Check, Recheck, Repair, Revalidated, Status},
-    },
-    schema::workflow::BLOCKED,
+use crate::run::{
+    digest,
+    record::{Change, Check, Recheck, Repair, Revalidated, Status},
 };
 use std::{collections::BTreeSet, fs};
 
@@ -86,14 +84,9 @@ impl Run {
             };
             let own_output = exit_status(&ended) == Some(OWN_OUTPUT);
             let failure = checked(&step.id, &argv, ended).1;
-            let next = failure.as_ref().map(|_| {
-                let rules = &step.transitions;
-                let output = rules.output_failure.as_deref().filter(|_| own_output);
-                output.or(rules.failure.as_deref()).map_or_else(
-                    || BLOCKED.to_owned(),
-                    |failure| beside(&result.step, failure),
-                )
-            });
+            let next = failure
+                .as_ref()
+                .map(|_| beside(&result.step, failure_target(step, own_output)));
             steps.push(Recheck {
                 step: result.step.clone(),
                 attempt: result.attempt,
