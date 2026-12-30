@@ -705,16 +705,46 @@ fn an_address_that_is_not_ipv4_stops_the_task_before_it_builds() {
 }
 
 #[test]
-fn without_sh_on_path_the_task_stops_before_it_builds() {
-    let (mut command, calls, _) = prepare("no-sh", &[]);
-    // Only the stand-in `podman` is on `PATH`; it starts through `/bin/sh` by its full path.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness reads its own PATH to find the tools the stand-in needs"
+)]
+fn without_sh_on_path_the_task_runs_the_probes_and_removes_the_pod_itself() {
+    let (mut command, calls, directory) = prepare("no-sh", &[]);
+    // `PATH` holds the stand-in `podman`, which starts through `/bin/sh` by its full path, and the
+    // tools it runs, but no `sh`, so the task has no cleanup watcher.
     let bin = calls.with_file_name("bin");
+    let path = std::env::var_os("PATH").unwrap();
+    for tool in ["cat", "rm"] {
+        let found = std::env::split_paths(&path)
+            .map(|folder| folder.join(tool))
+            .find(|candidate| candidate.is_file())
+            .unwrap();
+        std::os::unix::fs::symlink(found, bin.join(tool)).unwrap();
+    }
+    assert!(!bin.join("sh").exists());
     let output = command.env("PATH", &bin).output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.starts_with("could not start the pod's cleanup watcher: "),
-        "{stderr}"
+    let run = Run {
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        calls: fs::read_to_string(calls).unwrap_or_default(),
+        output,
+        directory,
+    };
+    assert_eq!(
+        run.output.status.code(),
+        Some(0),
+        "{}{}",
+        run.stdout,
+        run.stderr
     );
-    assert_eq!(fs::read_to_string(calls).unwrap(), "--version\n");
+    for suite in ["python", "dotnet", "azure-cli"] {
+        let line = format!("Running {suite} probes");
+        assert!(
+            run.stdout.lines().any(|out| out == line),
+            "{line}\n{}",
+            run.stdout
+        );
+    }
+    assert_pod_removed(&run);
 }
