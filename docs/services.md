@@ -8,6 +8,7 @@ Each row names an emulated service, its status, the listener that receives its r
 
 |  | Service | Status | Listener | Operations |
 |---|---|---|---|---|
+| 🟡 | [Azure App Configuration](services/app-configuration/README.md) | Key-values with labels, locks and revisions | App Configuration, off unless selected | [Operations](services/app-configuration/README.md#operations) |
 | 🟡 | [Azure Compute](services/compute/README.md) | Create, replace, read, list and delete Uniform virtual machine scale sets | Resource Manager | [Operation coverage](services/compute/README.md#coverage) |
 | 🟡 | [Azure DevOps](services/azure-devops/README.md) | Local client compatibility only; not reference-validated | Azure DevOps, off unless selected | [Operation coverage](services/azure-devops/operations.md) |
 | 🟡 | [Azure Event Hubs](services/event-hubs/README.md) | Publishing events and reading them by partition over AMQP 1.0, and the namespaces, event hubs and consumer groups that hold them | Resource Manager; Event Hubs, off unless `--event-hubs-port` or `--event-hubs-origin` selects it | [Coverage](services/event-hubs/README.md#coverage) |
@@ -18,7 +19,6 @@ Each row names an emulated service, its status, the listener that receives its r
 | 🟡 | [Microsoft Graph](services/graph/README.md) | v1.0 directory reads and membership checks | Microsoft Graph | [Coverage](services/graph/README.md#coverage) |
 | 🟡 | [Azure Resource Manager](services/arm/README.md) | Cloud discovery, subscriptions and their locations, tenants, resource groups, [scale sets](services/compute/README.md), [Key Vault vaults](services/key-vault/vaults.md), [storage accounts](services/storage/README.md#storage-accounts), and [Event Hubs](services/event-hubs/README.md) and [Service Bus](services/service-bus/README.md) namespaces. Other resource operations return `501` | Resource Manager | [Coverage](services/arm/README.md#coverage) |
 | 🟡 | Azure Monitor Activity Log | Records served Resource Manager writes | `azure-double monitor activity-log list` and the management API | [Operation coverage](providers/monitor/README.md#operation-coverage) |
-| ❌ | [Azure App Configuration](services/app-configuration/README.md) | The listener answers `501` | App Configuration, off unless selected | None |
 | ❌ | [Managed identities](services/managed-identity/README.md) | The listener checks request headers but issues no tokens | Managed identity, off unless `--managed-identity-origin` names its origin | None |
 
 ## API Coverage
@@ -33,6 +33,7 @@ The table counts the REST operations that Azure Double implements in each API it
 | ✅ | [Azure Key Vault](services/key-vault/README.md) | [Secrets](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json) | Data plane | 2026-04-01 | 12 of 12 |
 | 🟡 | [Azure Storage](services/storage/README.md) | [Queue Storage](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json) | Data plane | 2026-04-06 | 11 of 17 |
 | 🟡 | [Azure Resource Manager](services/arm/README.md) | [Subscriptions](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json) | Resource Manager | 2022-12-01 | 4 of 7 |
+| 🟡 | [Azure App Configuration](services/app-configuration/README.md) | [App Configuration](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json) | Data plane | 2026-04-01 | 7 of 21 |
 | 🟡 | [Azure Service Bus](services/service-bus/README.md) | [Service Bus](https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json) | Resource Manager | 2026-01-01 | 22 of 70 |
 | 🟡 | [Azure Event Hubs](services/event-hubs/README.md) | [Eventhub](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json) | Resource Manager | 2026-01-01 | 10 of 68 |
 | 🟡 | [Azure Storage](services/storage/README.md) | [Blob Storage](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json) | Data plane | 2026-04-06 | 8 of 69 |
@@ -46,5 +47,5 @@ A service without a pinned specification has no row, and an operation that Azure
 
 These Azure features don't work in any emulated service:
 
-- **[Azure role-based access control (RBAC)](https://learn.microsoft.com/en-us/azure/role-based-access-control/overview):** Azure Double doesn't check Azure role assignments, so you can't test that a caller without an Azure role is refused. Key Vault uses [access policies](services/key-vault/vaults.md) instead. A vault that uses Azure RBAC, which is the default for a new vault, refuses every secret request.
+- **[Azure role-based access control (RBAC)](https://learn.microsoft.com/en-us/azure/role-based-access-control/overview):** Azure Double doesn't check Azure role assignments, so you can't test that a caller without an Azure role is refused. Key Vault uses [access policies](services/key-vault/vaults.md) instead. A vault that uses Azure RBAC, which is the default for a new vault, refuses every secret request. An App Configuration store's `grants` give the two built-in data roles on that store alone.
 - **Regions and availability zones:** you can [list Azure's public regions](services/arm/README.md#list-locations), but no service has regional endpoints or zonal resources.

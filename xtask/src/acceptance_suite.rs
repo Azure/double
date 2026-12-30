@@ -339,6 +339,24 @@ const SUITES: &[Suite] = &[
             skips: None,
         }),
     },
+    Suite {
+        name: "app-configuration",
+        product: "app-configuration/Product.Containerfile",
+        clients: &[
+            Client {
+                image: "localhost/app-configuration-client",
+                containerfile: "Client.Containerfile",
+                from_product: true,
+            },
+            Client {
+                image: "localhost/app-configuration-java-client",
+                containerfile: "java/Client.Containerfile",
+                from_product: true,
+            },
+        ],
+        input: None,
+        azure: None,
+    },
 ];
 
 /// What a run tests.
