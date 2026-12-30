@@ -4,10 +4,10 @@ use crate::support::graph::{CLIENT, Graph};
 use crate::support::instance::send;
 use serde_json::{Value, json};
 
-// covers: compute-microsoft-compute VirtualMachineScaleSets_CreateOrUpdate
-// covers: compute-microsoft-compute VirtualMachineScaleSets_Get
-// covers: compute-microsoft-compute VirtualMachineScaleSets_List
-// covers: compute-microsoft-compute VirtualMachineScaleSets_Delete
+// covers: compute VirtualMachineScaleSets_CreateOrUpdate
+// covers: compute VirtualMachineScaleSets_Get
+// covers: compute VirtualMachineScaleSets_List
+// covers: compute VirtualMachineScaleSets_Delete
 #[test]
 fn scale_sets_share_group_scope_and_follow_local_operation_links() {
     let subscription = "aaaaaaaa-0000-4000-8000-000000000001";

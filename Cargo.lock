@@ -109,7 +109,7 @@ dependencies = [
  "azure-double-app-configuration",
  "azure-double-arm",
  "azure-double-bearer",
- "azure-double-compute-microsoft-compute",
+ "azure-double-compute",
  "azure-double-devops",
  "azure-double-directory",
  "azure-double-entra",
@@ -202,7 +202,7 @@ name = "azure-double-cloud"
 version = "0.1.0"
 
 [[package]]
-name = "azure-double-compute-microsoft-compute"
+name = "azure-double-compute"
 version = "0.1.0"
 dependencies = [
  "azure-double-provider",

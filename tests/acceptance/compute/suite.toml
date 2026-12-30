@@ -1,4 +1,4 @@
-name = "compute-microsoft-compute"
+name = "compute"
 version = "1"
 pack = "pack.json"
 tools = "localhost/acceptance-check-tools"
@@ -30,7 +30,7 @@ args = []
 
 [[client]]
 name = "compute-sdk"
-image = "localhost/compute-microsoft-compute-sdk"
+image = "localhost/compute-sdk"
 results = "/tmp/results.json"
 args = ["--results", "/tmp/results.json"]
 versions = { "azure-mgmt-resource" = "26.0.0", "azure-mgmt-compute" = "38.2.0", "azure-identity" = "1.27.1", "msal" = "1.40.0", "PyJWT" = "2.15.1" }

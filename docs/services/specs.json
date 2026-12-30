@@ -3468,7 +3468,7 @@
           "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/publishers/{publisherName}/artifacttypes/vmimage/offers/{offer}/skus/{skus}/versions?$expand=Properties"
         }
       ],
-      "short": "compute-microsoft-compute"
+      "short": "compute"
     }
   ]
 }
