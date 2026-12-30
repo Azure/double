@@ -175,26 +175,30 @@ fn resource_type_route(
     }
     let manifests = BTreeMap::from([(manifest.path.clone(), manifest.text.clone())]);
     let tests = cloud_names::test_only(&files, &manifests);
-    // The cloud name rule reports a file that isn't Rust tokens.
-    let production: Vec<(&String, TokenStream)> = files
+    // Each production file with its tokens and the lines of its test code. The cloud name rule
+    // reports a file that isn't Rust tokens.
+    let production: Vec<_> = files
         .iter()
         .filter(|(path, _)| !tests.contains(*path))
-        .filter_map(|(path, text)| Some((path, text.parse().ok()?)))
+        .filter_map(|(path, text)| {
+            let tokens: TokenStream = text.parse().ok()?;
+            let mut test_lines = Vec::new();
+            walk(tokens.clone(), &mut |item| {
+                if let Item::Test(span) = item {
+                    test_lines.push(span.start().line..=span.end().line);
+                }
+            });
+            Some((path, tokens, test_lines))
+        })
         .collect();
     let mut constants = BTreeMap::new();
-    for (_, tokens) in &production {
-        sources::add_constants(tokens.clone(), &mut constants);
+    for (_, tokens, test_lines) in &production {
+        sources::add_constants(tokens.clone(), test_lines, &mut constants);
     }
-    for (path, tokens) in production {
-        let mut test_lines = Vec::new();
-        walk(tokens.clone(), &mut |item| {
-            if let Item::Test(span) = item {
-                test_lines.push(span.start().line..=span.end().line);
-            }
-        });
+    for (path, tokens, test_lines) in production {
         // A file's own constant wins over another file's constant of the same name.
         let mut constants = constants.clone();
-        sources::add_constants(tokens.clone(), &mut constants);
+        sources::add_constants(tokens.clone(), &test_lines, &mut constants);
         let route = sources::all_routes(path, tokens, &constants)
             .into_iter()
             .find(|route| {

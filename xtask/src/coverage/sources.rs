@@ -1,6 +1,7 @@
 //! Finds the operations that routes name and the operations that tests mark as covered.
 
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 use std::str::FromStr;
 
 use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
@@ -146,12 +147,17 @@ pub(crate) fn all_routes(
     found.routes
 }
 
-/// Adds each `const NAME: ... = "..."` string in `tokens` to `constants`, at any depth.
-pub(crate) fn add_constants(tokens: TokenStream, constants: &mut BTreeMap<String, String>) {
+/// Adds each `const NAME: ... = "..."` string in `tokens` to `constants`, at any depth, unless the
+/// string is on one of the lines in `skip`.
+pub(crate) fn add_constants(
+    tokens: TokenStream,
+    skip: &[RangeInclusive<usize>],
+    constants: &mut BTreeMap<String, String>,
+) {
     let tokens: Vec<TokenTree> = tokens.into_iter().collect();
     for (index, token) in tokens.iter().enumerate() {
         if let TokenTree::Group(group) = token {
-            add_constants(group.stream(), constants);
+            add_constants(group.stream(), skip, constants);
         }
         if !is_ident(Some(token), &["const"]) {
             continue;
@@ -167,6 +173,9 @@ pub(crate) fn add_constants(tokens: TokenStream, constants: &mut BTreeMap<String
             value @ TokenTree::Literal(_),
         ] = item
             && equals.as_char() == '='
+            && !skip
+                .iter()
+                .any(|lines| lines.contains(&value.span().start().line))
             && let Some(value) = literal_name(value.clone().into())
         {
             constants.insert(name.to_string(), value);

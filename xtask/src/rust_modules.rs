@@ -114,7 +114,8 @@ pub(crate) enum Item<'t> {
     Literal(&'t Literal),
     /// A `mod name;` declaration.
     Module(Module),
-    /// A group of test code, such as the body of a `#[cfg(test)]` module.
+    /// A group of test code, such as the body of a `#[cfg(test)]` module, or the `;` that ends a
+    /// test item.
     Test(Span),
 }
 
@@ -249,6 +250,9 @@ fn items(
             }
             TokenTree::Punct(punct) => {
                 if punct.as_char() == ';' {
+                    if outer.and(&item) == Build::Test {
+                        visit(Item::Test(punct.span()));
+                    }
                     if let Some((name, line)) = module.take() {
                         let mut path: Vec<String> =
                             inline.iter().map(|(name, _)| name.clone()).collect();
