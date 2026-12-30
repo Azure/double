@@ -44,7 +44,7 @@
 //! finds has an implementation, in the server or in the portal.
 use crate::{
     Defect, defect,
-    late::{changed, commit_id, git, manifest_at},
+    late::{changed, commit_id, descends, git, manifest_at},
     lists::beside_crate_table,
     protocols::{PATH, Protocols, Runtime},
     run::on_path,
@@ -253,7 +253,7 @@ pub(crate) fn started(root: &Path, target: &str, base: &str, commit: &str) -> Ve
         )),
         Err(error) => defects.push(defect("target-base-unresolved", error)),
     }
-    if git(root, &["merge-base", "--is-ancestor", base, commit]).is_err() {
+    if !matches!(descends(root, base, commit), Ok(true)) {
         defects.push(defect(
             "commit-not-descendant",
             format!("{commit} doesn't descend from {base}"),
@@ -1403,10 +1403,7 @@ pub(crate) fn based(
         ));
     }
     let commit = text(build, "commit");
-    if in_repository
-        && commit_id(commit)
-        && git(root, &["merge-base", "--is-ancestor", holding, commit]).is_err()
-    {
+    if in_repository && commit_id(commit) && !matches!(descends(root, holding, commit), Ok(true)) {
         defects.push(defect(
             "protocol-crates-dropped",
             format!("{commit} doesn't contain the {from} commit {holding}"),

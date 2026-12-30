@@ -16,7 +16,7 @@
 //! the run's record shows that block, and lists the paths the update changes for the operator to
 //! review. It doesn't judge them.
 
-use crate::{Defect, crates, defect, late, read_json, run};
+use crate::{Defect, crates, defect, late, late::descends, read_json, run};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -111,27 +111,6 @@ fn first_line(text: &str) -> &str {
 fn full_id(name: &str) -> bool {
     let hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
     matches!(name.len(), 40 | 64) && name.bytes().all(hex)
-}
-
-/// Whether `from` is an ancestor of `to`, or the same commit: Git's `merge-base --is-ancestor`
-/// exits 1 for a commit that isn't, and any other failure is an error.
-fn descends(root: &Path, from: &str, to: &str) -> Result<bool, String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["merge-base", "--is-ancestor", from, to])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("cannot run git: {error}"))?;
-    match output.status.code() {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
-        _ => Err(format!(
-            "git merge-base --is-ancestor {from} {to} exited with {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        )),
-    }
 }
 
 /// Defects in the working directory at `root` of a run that says it has committed no work above

@@ -548,9 +548,7 @@ pub(crate) fn check(
     scope: &Value,
     build: &Value,
 ) -> Vec<Defect> {
-    let served = items(build, "scenarios")
-        .iter()
-        .any(|scenario| text(scenario, "status") == "implemented");
+    let served = serves(build);
     let service = Service::new(registry, scope, doc, page_links, served);
     let mut defects = Vec::new();
     let mut reported = BTreeSet::new();
@@ -589,16 +587,22 @@ pub(crate) fn check(
             }
         }
     }
-    defects.extend(edits(root, &service, build, served));
+    defects.extend(edits(root, &service, text(build, "commit"), served));
     defects
 }
 
-/// From the build's commit, each guide change in the working tree, committed or not, outside the
+/// Whether the build serves any scenario.
+fn serves(build: &Value) -> bool {
+    items(build, "scenarios")
+        .iter()
+        .any(|scenario| text(scenario, "status") == "implemented")
+}
+
+/// From `commit`, each guide change in the working tree, committed or not, outside the
 /// guide text about the service there, by its path and its line at that commit or, for added
-/// lines, in the working tree. A build that serves nothing changes no guide. A build commit the
+/// lines, in the working tree. A build that serves nothing changes no guide. A commit the
 /// repository doesn't hold has nothing to compare with; the build's own check requires it.
-fn edits(root: &Path, service: &Service, build: &Value, served: bool) -> Vec<Defect> {
-    let commit = text(build, "commit");
+fn edits(root: &Path, service: &Service, commit: &str, served: bool) -> Vec<Defect> {
     if !commit_id(commit)
         || git(root, &["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_err()
     {

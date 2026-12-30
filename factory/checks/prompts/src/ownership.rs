@@ -9,17 +9,36 @@ use crate::{Defect, defect};
 use azure_double_service_registry::not_emulated::without;
 use std::path::Path;
 
+/// What one service build may change.
+pub(crate) struct Lane<'a> {
+    pub(crate) registry: &'a Registry,
+    pub(crate) short: &'a str,
+    /// Files every service build may change.
+    pub(crate) shared: &'a [String],
+    /// The commit that holds the service's registration: its provider crate must be declared
+    /// there, and its pin and snapshot entry are compared from there.
+    pub(crate) registered: &'a str,
+    /// Other files an earlier step of this run may change.
+    pub(crate) granted: &'a dyn Fn(&str) -> bool,
+}
+
 /// The files `commit` changes since `base` besides the crate table, suite entries, and catalog
-/// entry, and a defect for each the service `short` may not change. It may change its registered
-/// paths, its declared provider crate, the `shared` files, and its own pin and snapshot entry.
+/// entry, and a defect for each that `lane` doesn't hold: the service's registered paths, its
+/// declared provider crate, the shared files, its own pin and snapshot entry, and what `lane`
+/// grants.
 pub(crate) fn not_owned(
     root: &Path,
     base: &str,
     commit: &str,
-    registry: &Registry,
-    short: &str,
-    shared: &[String],
+    lane: &Lane<'_>,
 ) -> Result<(Vec<String>, Vec<Defect>), Defect> {
+    let Lane {
+        registry,
+        short,
+        shared,
+        registered,
+        granted,
+    } = *lane;
     let occupied = registry.paths(short);
     let files = changed(root, base, commit)
         .and_then(|files| beside_crate_table(root, base, commit, files))
@@ -32,13 +51,13 @@ pub(crate) fn not_owned(
             })
         })
         .map_err(|error| defect("diff-failed", format!("{base}...{commit}: {error}")))?;
-    let mut defects = pin_changes(root, base, commit, short, &files);
+    let mut defects = pin_changes(root, registered, commit, short, &files);
     let provider = registry.provider_crate(short).and_then(|directory| {
         let pattern = format!("crates/{directory}/**");
         if !files.iter().any(|file| registry::matches(&pattern, file)) {
             return None;
         }
-        match declared_crate(root, base, directory) {
+        match declared_crate(root, registered, directory) {
             Ok(true) => Some(pattern),
             Ok(false) => None,
             Err(error) => {
@@ -58,6 +77,7 @@ pub(crate) fn not_owned(
                         .chain(provider.iter())
                         .chain(shared)
                         .any(|pattern| registry::matches(pattern, file))
+                    && !granted(file)
             })
             .map(|file| defect("path-not-owned", file.clone())),
     );
@@ -111,16 +131,17 @@ fn pin_changes(
 }
 
 /// A defect when `commit` changes the services page since `base` outside the coverage table,
-/// which is read by its markers, other than, when `removes`, to remove the service named `own`
-/// from the table of services that aren't emulated. Every service shares the page.
-/// `cargo xtask coverage` writes only the coverage table, and its check fails while a registered
-/// service is listed as not emulated.
+/// which is read by its markers, and the rows of the services list `own` accepts. When `removes`,
+/// the change may also remove `service` from the table of services that aren't emulated. Every
+/// service shares the page. `cargo xtask coverage` writes only the coverage table, and its check
+/// fails while a registered service is listed as not emulated.
 pub(crate) fn services_page(
     root: &Path,
     base: &str,
     commit: &str,
     removes: bool,
-    own: Option<&str>,
+    service: Option<&str>,
+    own: &dyn Fn(&str) -> bool,
 ) -> Option<Defect> {
     // `not_owned` reports a comparison that fails.
     let Ok(files) = changed(root, base, commit) else {
@@ -135,14 +156,14 @@ pub(crate) fn services_page(
         Err(error) => error,
         Ok((before, after)) => {
             let around = |page: &Option<String>| {
-                page.as_deref()
-                    .and_then(crate::docs::around_counts)
+                let page = without_rows(page.as_deref()?, own);
+                crate::docs::around_counts(&page)
                     .map(|(before, after)| (before.to_owned(), after.to_owned()))
             };
             match (around(&before), around(&after)) {
                 (Some(before), Some(after))
                     if before == after
-                        || own.is_some_and(|own| emulates(&before, own) == after) =>
+                        || service.is_some_and(|name| emulates(&before, name) == after) =>
                 {
                     return None;
                 }
@@ -162,4 +183,17 @@ pub(crate) fn services_page(
 /// The services page around its coverage table once `service` isn't listed as not emulated.
 fn emulates((before, after): &(String, String), service: &str) -> (String, String) {
     (without(before, service), without(after, service))
+}
+
+/// `page` without the rows of its "Emulated Services" table that `own` accepts.
+fn without_rows(page: &str, own: &dyn Fn(&str) -> bool) -> String {
+    let mut listed = false;
+    page.split_inclusive('\n')
+        .filter(|line| {
+            if line.starts_with("## ") {
+                listed = line.trim_end() == "## Emulated Services";
+            }
+            !(listed && line.starts_with('|') && own(line))
+        })
+        .collect()
 }

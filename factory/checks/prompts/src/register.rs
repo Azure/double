@@ -784,7 +784,7 @@ pub(crate) fn check<'v>(
     if !late::commit_id(base) || !late::commit_id(commit) {
         return defects;
     }
-    if late::git(root, &["merge-base", "--is-ancestor", base, commit]).is_err() {
+    if !matches!(late::descends(root, base, commit), Ok(true)) {
         defects.push(defect(
             "registration-unrooted",
             format!("{commit} doesn't descend from {base}"),

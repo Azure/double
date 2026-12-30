@@ -1,7 +1,7 @@
 //! Rules for the build, evaluation, acceptance, and published outputs against the locked scenarios.
 use crate::docs::SERVICES;
 use crate::operations::Place;
-use crate::ownership;
+use crate::ownership::{self, Lane};
 use crate::pins;
 use crate::record::Attempt;
 use crate::registry::Registry;
@@ -730,6 +730,27 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     Ok(output.stdout)
 }
 
+/// Whether `from` is an ancestor of `to`, or the same commit: Git's `merge-base --is-ancestor`
+/// exits 1 for a commit that isn't, and any other failure is an error.
+pub(crate) fn descends(root: &Path, from: &str, to: &str) -> Result<bool, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["merge-base", "--is-ancestor", from, to])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(format!(
+            "git merge-base --is-ancestor {from} {to} exited with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )),
+    }
+}
+
 /// From contract 10, `scenarios-unlisted` when the build's only defects come from an empty
 /// `scenarios` list: its commit is the `HEAD` of the repository that holds `workflow` and its
 /// package passed, so the work stands and only the list that describes it is missing. The check
@@ -909,11 +930,11 @@ pub(crate) fn services_page(
     }
     // `owned` reports missing scenarios and an unregistered service.
     let removes = contract >= NOT_EMULATED;
-    let own = scenarios
+    let service = scenarios
         .filter(|_| removes)
         .and_then(|scenarios| registry.serving(text(scenarios, "service")))
         .and_then(|short| registry.name(short));
-    ownership::services_page(root, base, commit, removes, own)
+    ownership::services_page(root, base, commit, removes, service, &|_| false)
         .into_iter()
         .collect()
 }
@@ -952,11 +973,17 @@ pub(crate) fn owned(
     let Some(short) = registry.serving(service) else {
         return vec![defect("service-unregistered", service)];
     };
-    let (files, mut defects) =
-        match ownership::not_owned(root, base, commit, registry, short, shared) {
-            Ok(found) => found,
-            Err(found) => return vec![found],
-        };
+    let lane = Lane {
+        registry,
+        short,
+        shared,
+        registered: base,
+        granted: &|_| false,
+    };
+    let (files, mut defects) = match ownership::not_owned(root, base, commit, &lane) {
+        Ok(found) => found,
+        Err(found) => return vec![found],
+    };
     let page = files.iter().any(|file| file == SERVICES);
     if let Some(place) = place {
         let waiting: Vec<(String, String)> = waiting_operations(build, scenarios)
