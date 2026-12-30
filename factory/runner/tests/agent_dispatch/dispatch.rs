@@ -7,8 +7,9 @@ use crate::{
 use serde_json::{Value, json};
 use std::{
     fs,
+    io::{BufRead, BufReader},
     path::Path,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
 };
 
 /// The sentences the dispatch program adds after the prompt to say how to return the result, for
@@ -287,7 +288,8 @@ pub(crate) fn wrapper_with_another_home_charges_the_reservation() {
 }
 
 /// A failed call whose session directory vanished after the dispatch program read spending from
-/// it may have spent, so it is charged the whole reservation, not nothing.
+/// it may have spent, so it is charged the whole reservation, not nothing. The stand-in removes
+/// the directory only once the dispatch program has reported positive spending.
 pub(crate) fn vanished_session_that_recorded_spending_charges_the_reservation() {
     let scratch = Scratch::new("vanished-session");
     let prompt = scratch.root.join("prompt.md");
@@ -296,17 +298,44 @@ pub(crate) fn vanished_session_that_recorded_spending_charges_the_reservation() 
         "type": "session.usage_record",
         "data": { "usage": { "copilotUsage": { "totalNanoAiu": 15_000_000_000_u64 } } },
     });
-    scratch.answer(&json!({ "record": format!("{spent}\n"), "remove": 1_500, "exit": 1 }));
-    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options());
+    let go = scratch.root.join("remove-now");
+    scratch.answer(&json!({ "record": format!("{spent}\n"), "remove_after": go, "exit": 1 }));
+    let direct = options_as_copilot(&scratch.root.join("bin"));
+    let mut dispatch = scratch
+        .dispatcher(&scratch.order(Some(&prompt)), &direct)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(dispatch.stdout.take().unwrap()).lines();
+    let mut reported = Vec::new();
+    // The stand-in gives up waiting after a minute, which ends the dispatch and this loop.
+    for line in lines.by_ref() {
+        let line = line.unwrap();
+        let seen = serde_json::from_str::<Value>(&line)
+            .is_ok_and(|report| report["spending"].as_u64().is_some_and(|units| units > 0));
+        reported.push(line);
+        if seen {
+            break;
+        }
+    }
+    fs::write(&go, "").unwrap();
+    reported.extend(lines.map(Result::unwrap));
+    let out = dispatch.wait_with_output().unwrap();
+    let stdout = reported.join("\n");
+    assert!(
+        stdout.contains("\"spending\":2"),
+        "{stdout}\n{}",
+        text(&out.stderr)
+    );
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
     assert_eq!(
-        text(&out.stdout).lines().last(),
+        stdout.lines().last(),
         Some(json!({ "spent": 30 }).to_string().as_str()),
         "{}",
         text(&out.stderr)
     );
 }
-
 /// An empty `COPILOT_HOME` is unset, as Copilot treats it, so the records are under `.copilot`
 /// in the user's home, and a failed call whose session exists there is charged the reservation.
 pub(crate) fn empty_copilot_home_finds_the_session_in_the_user_home() {

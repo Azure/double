@@ -13,8 +13,8 @@
 //!   `COPILOT_HOME`, as a wrapper that starts Copilot with a home of its own would.
 //! - `shrink`, when present, is how many milliseconds after writing its `record` the stand-in
 //!   empties it, as something rewriting the record would.
-//! - `remove`, when present, is how many milliseconds after writing its `record` the stand-in
-//!   deletes the session's directory.
+//! - `remove_after`, when present, is a file the stand-in waits for, after writing its `record`,
+//!   before it deletes the session's directory.
 //! - `hold`, when present, is how many milliseconds the stand-in works, after it writes its
 //!   `record`, before it writes its usage and replies.
 //! - `nano` is written as `totalNanoAiu` to the `--usage-output-file` file.
@@ -78,8 +78,8 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
             thread::sleep(Duration::from_millis(shrink));
             fs::write(session.join("events.jsonl"), "").unwrap();
         }
-        if let Some(remove) = answer["remove"].as_u64() {
-            thread::sleep(Duration::from_millis(remove));
+        if let Some(release) = answer["remove_after"].as_str() {
+            wait_for(Path::new(release));
             fs::remove_dir_all(&session).unwrap();
         }
     }
@@ -109,6 +109,17 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
     stdout.flush().unwrap();
     let code = answer["exit"].as_u64().unwrap_or(0);
     ExitCode::from(u8::try_from(code).unwrap())
+}
+
+/// Waits until `file` exists, for at most a minute.
+fn wait_for(file: &Path) {
+    for _ in 0..600 {
+        if file.exists() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    panic!("`{}` never appeared", file.display());
 }
 
 /// Where Copilot keeps its records: a non-empty `COPILOT_HOME`, or `.copilot` in the user's home.
