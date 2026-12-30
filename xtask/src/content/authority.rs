@@ -95,11 +95,6 @@ pub(super) const ALLOWED: &[Allowed] = &[
         "Holds the Resource Manager table row for the test-environment setting that the Azure CLI needs to sign in.",
     ),
     allow(
-        "docs/services/compute/README.md",
-        1,
-        "Gives the Python sign-in settings for the isolated local authority that the Compute client steps use.",
-    ),
-    allow(
         "docs/services/entra/README.md",
         9,
         "Records which released clients can't validate the local authority and the setting each one documents.",
