@@ -90,6 +90,7 @@ const COPILOT: &[harness::Test] = tests!["copilot":
     dispatch::limit_under_copilot_minimum_is_refused,
     dispatch::trust_folder_is_refused,
     dispatch::rejected_argument_charges_nothing_but_a_lost_report_charges_the_reservation,
+    dispatch::wrapper_with_another_home_charges_the_reservation,
     dispatch::vanished_session_that_recorded_spending_charges_the_reservation,
     dispatch::empty_copilot_home_finds_the_session_in_the_user_home,
     dispatch::failed_call_in_a_chosen_session_charges_the_reservation,

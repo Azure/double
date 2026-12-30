@@ -9,6 +9,8 @@
 //! - `record`, when present, is the record of the session's events that Copilot keeps as it
 //!   works, written to `session-state/ID/events.jsonl` under `COPILOT_HOME` for the ID given
 //!   with `--session-id`, before anything else the stand-in does.
+//! - `home`, when present, is the Copilot home to write the `record` under, in place of
+//!   `COPILOT_HOME`, as a wrapper that starts Copilot with a home of its own would.
 //! - `shrink`, when present, is how many milliseconds after writing its `record` the stand-in
 //!   empties it, as something rewriting the record would.
 //! - `remove`, when present, is how many milliseconds after writing its `record` the stand-in
@@ -65,7 +67,11 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
         .position(|arg| arg == "--session-id")
         .map(|at| &args[at + 1]);
     if let (Some(record), Some(id)) = (answer["record"].as_str(), id) {
-        let session = home().join("session-state").join(id);
+        let session = answer["home"]
+            .as_str()
+            .map_or_else(home, PathBuf::from)
+            .join("session-state")
+            .join(id);
         fs::create_dir_all(&session).unwrap();
         fs::write(session.join("events.jsonl"), record).unwrap();
         if let Some(shrink) = answer["shrink"].as_u64() {

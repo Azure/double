@@ -270,6 +270,21 @@ pub(crate) fn rejected_argument_charges_nothing_but_a_lost_report_charges_the_re
     assert_eq!(text(&out.stdout), started_then_spent(30));
 }
 
+/// A `--program` wrapper may start Copilot with a Copilot home of its own, where the dispatch
+/// program doesn't look, so a failed call without a usage report is charged the reservation.
+pub(crate) fn wrapper_with_another_home_charges_the_reservation() {
+    let scratch = Scratch::new("wrapper-home");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    let started = format!("{}\n", json!({ "type": "session.start", "data": {} }));
+    let other = scratch.root.join("other-home");
+    scratch.answer(&json!({ "record": started, "home": other, "exit": 1 }));
+    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options());
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(other.join("session-state").is_dir());
+    assert_eq!(text(&out.stdout), started_then_spent(30));
+}
+
 /// A failed call whose session directory vanished after the dispatch program read spending from
 /// it may have spent, so it is charged the whole reservation, not nothing.
 pub(crate) fn vanished_session_that_recorded_spending_charges_the_reservation() {
