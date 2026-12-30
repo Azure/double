@@ -245,7 +245,7 @@ fn move_client_runs(value: &mut Value, run: &str) {
 
 /// The evaluating agent's and the client test's part: writes, under the order's run, each file
 /// the scripted evaluation or client test cites, and cites it there.
-fn retain_evidence(order: &Value, output: &mut Value) {
+pub(crate) fn retain_evidence(order: &Value, output: &mut Value) {
     let (Some(output_path), Some(run)) = (order["output"].as_str(), order["run"].as_str()) else {
         return;
     };

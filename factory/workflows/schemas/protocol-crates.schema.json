@@ -6,7 +6,7 @@
   "required": ["base", "commit", "crates"],
   "properties": {
     "base": {
-      "description": "The commit this step started from: the commit the target base names.",
+      "description": "The commit this step started from: the commit the target base names or, from contract 52 under the both outcome, the official integration's commit.",
       "$ref": "common.schema.json#/$defs/sha"
     },
     "commit": {
