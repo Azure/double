@@ -299,7 +299,7 @@ The test's README also describes `--output-directory` and the task's exit status
 
 ## cargo xtask coverage
 
-This task writes the operations table of each service whose entry in the [service registry](services/services.yaml) has a `spec` pin: a commit of [azure-rest-api-specs](https://github.com/Azure/azure-rest-api-specs), the API version Azure Double emulates, and the specification files. When a provider emulates several API versions, the pin names the newest one. The Key Vault pin names `2026-04-01`, and the provider also serves `7.4` and `7.5`. The pin's files include the Key Vault resource-manager file at `2026-05-15`, whose `Vaults_CreateOrUpdate`, `Vaults_Get` and `Vaults_Delete` the Resource Manager listener answers. The table lists each operation of the pinned files, its method and path, whether Azure Double implements it, and the tests that cover it. A sentence above the table gives the count, such as `Azure Double implements 2 of 7 operations`, and names the newest stable version when the pinned specifications publish one newer than the pin's version beside the files at that version. When the pinned files sit in folders of different versions, the sentence also gives each file's count at that file's own version and names the surface that serves it, data plane or Resource Manager, from the file's path. The task writes the table into `docs/services/<short>/README.md` between the `<!-- operations:start -->` and `<!-- operations:end -->` comments and changes nothing else on the page. [xtask/src/coverage.rs](../xtask/src/coverage.rs) holds the task. The factory's check steps run it in the pinned build image instead of with the host's cargo, and a maintainer runs it the same way as `prompts --xtask-coverage [--check | --refresh]` from the repository root, as the [factory's acceptance environment](factory/README.md#acceptance-environment) describes.
+This task writes the operations table of each service whose entry in the [service registry](services/services.yaml) has a `spec` pin: a commit of [azure-rest-api-specs](https://github.com/Azure/azure-rest-api-specs), the API version Azure Double emulates, and the specification files. When a provider emulates several API versions, the pin names the newest one. The Key Vault pin names `2026-04-01`, and the provider also serves `7.4` and `7.5`. The pin's files include the Key Vault resource-manager file at `2026-05-15`, whose `Vaults_CreateOrUpdate`, `Vaults_Get` and `Vaults_Delete` the Resource Manager listener answers. The table lists each operation of the pinned files, its method and path, whether Azure Double implements it, and the tests that cover it. A sentence above the table gives the count, such as `Azure Double implements 2 of 7 operations`, and names the newest stable version when the pinned specifications publish one newer than the pin's version beside the files at that version. When the pinned files sit in folders of different versions, the sentence also gives each file's count at that file's own version and names the surface that serves it, data plane or Resource Manager, from the file's path. The task writes the table into `docs/services/<short>/README.md` between the `<!-- operations:start -->` and `<!-- operations:end -->` comments and changes nothing else on the page. It also writes the table in [API Coverage](services.md#api-coverage) between the `<!-- coverage:start -->` and `<!-- coverage:end -->` comments. Each pinned file has one row, with its service, API, surface, and version, and the count of its operations that Azure Double implements. The API's name comes from the folder that holds the file's `stable` or `preview` folder, so `Microsoft.BlobStorage` becomes `Blob Storage`. [xtask/src/coverage.rs](../xtask/src/coverage.rs) holds the task. The factory's check steps run it in the pinned build image instead of with the host's cargo, and a maintainer runs it the same way as `prompts --xtask-coverage [--check | --refresh]` from the repository root, as the [factory's acceptance environment](factory/README.md#acceptance-environment) describes.
 
 An operation counts as implemented when a route names it and a test covers it. A route names the operation it answers in the `operation` field of a [`Route`](../crates/azure-double-provider/src/lib.rs) expression, as `operation: Some("GetSecret")`, or in the `operation` argument of a `#[route]` in a [`routes!`](../crates/azure-double-provider/src/routes.rs) declaration, as `operation = "GetSecret"`. The task reads both, including a path such as `provider::Route { ... }`, from the Rust sources under each `src` folder in `crates`. It skips every file under a `tests` folder, and it does read `#[cfg(test)]` modules in a `src` file, so a unit test that writes a `Route` with an operation counts as a route. It reads tokens, so a comment, a string, another struct's field, or a `Route { ... }` pattern doesn't count, including one nested in a tuple or an `Option` in a `match` arm, a `let`, an `if let`, a `for` loop, or a function parameter. A route belongs to the service whose `provider_crate` or `paths` contain its file, which the task reads with the factory's rules from [azure-double-service-registry](../crates/azure-double-service-registry/src/lib.rs).
 
@@ -311,7 +311,7 @@ The operations of each pinned file live in [docs/services/specs.json](services/s
 
 With `--check`, the task writes nothing and fails with one line for each finding. A finding is one of these:
 
-- A table is stale, a pinned service has no page, or its page lacks the two comments.
+- A table is stale, a pinned service has no page, `docs/services.md` doesn't exist, or a page lacks the two comments around its table.
 - A page has an operations table, but its service has no pin.
 - The snapshot has no entry for a pin, or more than one.
 - The snapshot's entry was read at another commit, API version, or set of files than its pin.
@@ -321,6 +321,7 @@ With `--check`, the task writes nothing and fails with one line for each finding
 - A pin's `endpoint_paths` names a group that no operation ID in the pinned files starts with.
 - A route names an operation that the pinned files don't define, or answers another method or path than the operation, or its template holds a query.
 - A route names an operation, but its path isn't a string literal, or the method of its `Route` expression isn't written as `Method::<NAME>`.
+- A route names an operation that more than one of the service's pinned files define, so the task can't tell which one it answers. Set `operation: None` in that `Route` expression, or leave `operation` out of the `#[route]`.
 - A route outside every pinned service names an operation, or the files of more than one pinned service contain the route's file.
 - A named operation has no `// covers:` comment for its service.
 - A `// covers:` comment names a service without a pin or an operation that none of the service's routes name, no `#[test]` function follows it, the test it marks is ignored, or it sits outside a `tests` folder.
@@ -331,16 +332,16 @@ With `--check`, the task writes nothing and fails with one line for each finding
 $ cargo xtask coverage --check
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
      Running `target/debug/xtask coverage --check`
-The operations tables of 2 services are current.
+The operations tables of 3 services and the API coverage table are current.
 ```
 
 This run follows a change that removes the `// covers: arm Subscriptions_Get` comment from the subscription tests:
 
 ```console
 $ cargo xtask coverage --check
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
      Running `target/debug/xtask coverage --check`
-crates/azure-double-arm/src/lib.rs:391 names the operation Subscriptions_Get, but no test has a `// covers: arm Subscriptions_Get` marker. Mark the HTTP test that sends it.
+crates/azure-double-arm/src/lib.rs:633 names the operation Subscriptions_Get, but no test has a `// covers: arm Subscriptions_Get` marker. Mark the HTTP test that sends it.
 docs/services/arm/README.md has a stale operations table. Run `cargo xtask coverage`.
 $ echo "exit $?"
 exit 1

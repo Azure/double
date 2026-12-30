@@ -749,7 +749,7 @@ fn resource_manager_lines_pass() {
 }
 
 /// The full ID of the commit at `HEAD` in the tree's copy.
-fn head(tree: &Tree) -> String {
+pub(crate) fn head(tree: &Tree) -> String {
     git(tree, &["rev-parse", "HEAD"])
 }
 

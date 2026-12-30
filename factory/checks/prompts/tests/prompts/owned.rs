@@ -2,7 +2,7 @@
 //! them, and the shared files the registry's `shared` list gives from contract 25. The
 //! output a real Microsoft Graph build returned is replayed against a Git repository whose
 //! commit changes the same paths that build's commit changed.
-use crate::support::{CONTRACT, Checked, Tree, WORKFLOW, repo};
+use crate::support::{CONTRACT, Checked, Tree, WORKFLOW, WRONG_COUNT, repo};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -38,7 +38,6 @@ const NOT_OWNED: &[&str] = &[
     "crates/azure-double/src/server/respond.rs",
     "crates/azure-double/src/server/routes.rs",
     "docs/architecture.md",
-    "docs/services.md",
 ];
 
 /// The build-the-fake output the Graph run returned, with the container paths in its test notes
@@ -112,15 +111,25 @@ fn history(tree: &Tree, paths: &[&str]) -> (String, String) {
     for path in CHANGED {
         let file = work.join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, "before\n").unwrap();
+        fs::write(file, content(path, "before")).unwrap();
     }
     let base = commit(&work, "Base");
     for path in paths {
         let file = work.join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, "after\n").unwrap();
+        fs::write(file, content(path, "after")).unwrap();
     }
     (base, commit(&work, "Build"))
+}
+
+/// What `history` writes in the file `path`: `word`, which on the services page is the row of the
+/// coverage table, the only part of that page a build may change.
+fn content(path: &str, word: &str) -> String {
+    if path == SERVICES {
+        format!("# Services\n\n{COUNTS_START}\n{word}\n{COUNTS_END}\n\n## Not emulated\n")
+    } else {
+        format!("{word}\n")
+    }
 }
 
 /// The arguments of the workflow's build-the-fake validation command, after the program.
@@ -774,6 +783,7 @@ pub(crate) fn split_trailers_fail() {
         "Cargo.lock",
         "crates/azure-double/Cargo.toml",
         "crates/azure-double/src/main.rs",
+        "docs/services.md",
     ];
     validate_shared(&tree, &build, &build, "17", "graph", &[], &pinned).passes("build-the-fake");
 }
@@ -991,15 +1001,18 @@ pub(crate) fn build_within_its_service_files_passes() {
 
 /// A provider that declares a management operation changes the routes `azure-double management`
 /// lists, so its build updates the route list the management test asserts and the reference page
-/// generated from it, and the workflow's check accepts both.
+/// generated from it, and the workflow's check accepts both. A build that implements a pinned
+/// operation changes the count on the services page, which the check accepts too.
 pub(crate) fn build_may_change_the_management_reference() {
     let tree = Tree::new("owned-management");
+    tree.install_engine();
     let (base, head) = history(
         &tree,
         &[
             "crates/azure-double/src/graph.rs",
             "crates/azure-double/tests/management.rs",
             "docs/management-reference.md",
+            "docs/services.md",
         ],
     );
     let mut build = recorded();
@@ -1085,6 +1098,130 @@ pub(crate) fn build_may_change_only_its_own_spec_pin() {
     );
 }
 
+/// A build may change the services page only between the coverage table's markers, from the
+/// contract that shares the page. A change before or after the table fails, and so does a page
+/// that loses a marker, repeats one, or moves the table over other text.
+pub(crate) fn build_may_change_only_the_coverage_table() {
+    let tree = Tree::new("owned-services-page");
+    tree.install_engine();
+    let (base, table) = history(&tree, &["crates/azure-double/src/graph.rs", SERVICES]);
+    let page = content(SERVICES, "after");
+    let outside = "docs/services.md: the build changes more than the coverage table";
+    let markers = "docs/services.md doesn't hold one coverage table between its markers";
+    let mut build = recorded();
+    build["base"] = json!(base);
+    build["commit"] = json!(table);
+    validate(&tree, &build, UNBUILT, "graph").passes("build-the-fake");
+
+    for (change, text, expected) in [
+        (
+            "before the table",
+            page.replace("# Services\n", "# Services\n\nGraph works.\n"),
+            outside,
+        ),
+        (
+            "after the table",
+            page.replace("## Not emulated\n", ""),
+            outside,
+        ),
+        (
+            "table moved below the heading",
+            format!("# Services\n\n## Not emulated\n\n{COUNTS_START}\nafter\n{COUNTS_END}\n"),
+            outside,
+        ),
+        ("no start marker", page.replace(COUNTS_START, ""), markers),
+        ("no end marker", page.replace(COUNTS_END, ""), markers),
+        (
+            "second table",
+            format!("{page}{COUNTS_START}\n{COUNTS_END}\n"),
+            markers,
+        ),
+        (
+            "text kept between two start markers",
+            page.replace(COUNTS_START, &format!("{COUNTS_START}\n{COUNTS_START}")),
+            markers,
+        ),
+    ] {
+        write(&tree, SERVICES, &text);
+        build["commit"] = json!(commit(&tree.work(), change));
+        let result = validate(&tree, &build, UNBUILT, "graph");
+        assert_eq!(result.code, Some(1), "{change}: {}", result.stderr);
+        assert_eq!(
+            defects(&result),
+            format!("build-the-fake: table-not-owned: {expected}"),
+            "{change}"
+        );
+    }
+
+    fs::remove_file(tree.work().join(SERVICES)).unwrap();
+    build["commit"] = json!(commit(&tree.work(), "page removed"));
+    validate(&tree, &build, UNBUILT, "graph")
+        .names(&format!("build-the-fake: table-not-owned: {markers}"));
+}
+
+/// Writes `count` as the services page's coverage table and commits only that page, not what the
+/// check left in the worktree. Returns the commit.
+fn commit_count(tree: &Tree, count: &str) -> String {
+    let work = tree.work();
+    write(tree, SERVICES, &content(SERVICES, count));
+    let message = "Change a count";
+    git(&work, &["add", SERVICES]);
+    git(
+        &work,
+        &["commit", "--quiet", "--no-verify", "--message", message],
+    );
+    git(&work, &["rev-parse", "HEAD"])
+}
+
+/// The coverage table counts every pinned service, so a build that changes the services page passes
+/// `cargo xtask coverage --check` even when its own service has no `spec` pin. A build that leaves
+/// the page alone and has no pin doesn't run it.
+pub(crate) fn build_without_a_pin_may_not_change_a_count() {
+    let tree = Tree::new("owned-services-count");
+    tree.install_engine();
+    let (base, code) = history(&tree, &["crates/azure-double/src/graph.rs"]);
+    let findings = tree.work().join("findings");
+    fs::write(
+        &findings,
+        "docs/services.md has a stale coverage table. Run `cargo xtask coverage`.\n",
+    )
+    .unwrap();
+    check(&tree, &base, &code, "graph").passes("build-the-fake");
+
+    let count = commit_count(&tree, "another count");
+    let result = check(&tree, &base, &count, "graph");
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    let found = defects(&result);
+    assert!(
+        found.starts_with(
+            "build-the-fake: operations-check: docs/services.md has a stale coverage table."
+        ),
+        "{found}"
+    );
+    fs::remove_file(&findings).unwrap();
+    check(&tree, &base, &count, "graph").passes("build-the-fake");
+}
+
+/// The check reads the committed services page, so a wrong count that is corrected only in the
+/// worktree stays a finding until the correction is committed.
+pub(crate) fn a_count_corrected_only_in_the_worktree_is_still_wrong() {
+    let tree = Tree::new("owned-services-uncommitted");
+    tree.install_engine();
+    let (base, _) = history(&tree, &["crates/azure-double/src/graph.rs"]);
+    let wrong = commit_count(&tree, WRONG_COUNT);
+    let stale = "build-the-fake: operations-check: docs/services.md has a stale coverage table.";
+    let result = check(&tree, &base, &wrong, "graph");
+    assert!(defects(&result).starts_with(stale), "{}", result.stderr);
+
+    write(&tree, SERVICES, &content(SERVICES, "the right count"));
+    let result = check(&tree, &base, &wrong, "graph");
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert!(defects(&result).starts_with(stale), "{}", result.stderr);
+
+    let right = commit_count(&tree, "the right count");
+    check(&tree, &base, &right, "graph").passes("build-the-fake");
+}
+
 /// The check's defect lines, without the lines that report the build image it provisioned.
 fn defects(result: &Checked) -> String {
     result
@@ -1102,6 +1239,10 @@ fn defects(result: &Checked) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+const SERVICES: &str = "docs/services.md";
+const COUNTS_START: &str = "<!-- coverage:start -->";
+const COUNTS_END: &str = "<!-- coverage:end -->";
 const REGISTRY: &str = "docs/services/services.yaml";
 const SNAPSHOT: &str = "docs/services/specs.json";
 
