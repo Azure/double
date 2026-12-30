@@ -31,6 +31,45 @@ The run's input is `waiting`, the saved file. The last step's output holds the r
 
 The agents run on your machine under your account. Limit their tools as [agent dispatch](../agent-dispatch.md) describes, because pull request text is untrusted.
 
+## Get briefed on the decisions
+
+After triage, the [decision briefing](../../../factory/skills/decision-briefing/SKILL.md) takes you through the decisions left to you. It shows one question, waits for your answer, and then shows the next. You can ask follow-up questions or skip. A separate agent prepares each [brief](../../../factory/skills/decision-briefing/references/brief.md): the question and why it arose, what happens now with links to the evidence, the options, each option's risks, a recommendation with its reason, and the question. A decision that the values, principles, design documents, or rulings already settle drops out instead.
+
+Say how many decisions you have time for. The briefing prepares at most that many, so the number also caps how many briefing agents run and what they cost. Without a number it's 3. Decisions that customers ask for come first, then those that block the most work. It says how many are left.
+
+Your answers are recorded in your words. Nothing is posted on a pull request until you say so, and nothing is approved or merged without that.
+
+Both ways below need [GitHub Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli), GitHub CLI signed in, and a clone of `Azure/double`. Name a saved triage report to skip running triage again.
+
+### With a clone only
+
+Start an agent in the root of the clone and say:
+
+```text
+Read factory/skills/decision-briefing/SKILL.md and follow it. I have time to make 3 decisions. The triage report is ../triage-report.md.
+```
+
+With Copilot CLI, this command loads the plugin from the clone, without installing it, and starts the briefing:
+
+```bash
+copilot --plugin-dir factory -i "Use the decision-briefing skill. I have time to make 3 decisions. The triage report is ../triage-report.md."
+```
+
+### With the factory plugin installed
+
+Install the plugin once, from the root of the clone, as [install from a checkout](../../../factory/README.md#install-from-a-checkout) describes:
+
+```bash
+copilot plugin marketplace add .
+copilot plugin install azure-double@azure-double
+```
+
+Then start `copilot` in the clone and say:
+
+```text
+Use the decision-briefing skill. I have time to make 3 decisions. The triage report is ../triage-report.md.
+```
+
 ## Accept the report
 
 Read the decisions first. To accept the rest, approve the report as a whole or name the items you reject. Then do the actions yourself or tell an agent to: answer on each pull request, file the follow-up issues, and send fixes to the authors. Accepting the report doesn't approve any pull request, and the [merge conditions](../../../CONTRIBUTING.md#how-a-pull-request-merges) still hold. Each item names the head it was sorted at, so sort again when that head changed.
