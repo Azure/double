@@ -388,6 +388,14 @@ const TESTS: &[harness::Test] = &[
         shipped::reply_without_a_draft_check_still_fails_the_step_check,
     ),
     (
+        "evaluation_output_findings_retry_check_and_repair",
+        shipped::evaluation_output_findings_retry_check_and_repair,
+    ),
+    (
+        "build_defect_findings_still_route_to_the_build",
+        shipped::build_defect_findings_still_route_to_the_build,
+    ),
+    (
         "target_base_notes_do_not_repeat_the_crate_step",
         shipped::target_base_notes_do_not_repeat_the_crate_step,
     ),

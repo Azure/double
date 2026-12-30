@@ -322,6 +322,155 @@ fn asks_for_the_commit(dispatch: &Value, commit: &str) {
     }
 }
 
+/// The production check-and-repair step and its production failure routing in a flow whose
+/// success ends the run and whose other step is a stand-in for build-the-fake. The step has two
+/// attempts, so a run that keeps failing it blocks.
+fn evaluation_workflow(work: &Path) -> String {
+    let production = fs::read_to_string(work.join("factory/workflows/service-build.yaml")).unwrap();
+    let validation = production
+        .lines()
+        .find(|line| line.contains("--step, check-and-repair,"))
+        .unwrap()
+        .trim();
+    let step = production
+        .split("  - id: check-and-repair\n")
+        .nth(1)
+        .unwrap();
+    let step = step.split("\n  - id: ").next().unwrap();
+    let transitions = step
+        .lines()
+        .find(|line| line.trim_start().starts_with("transitions:"))
+        .unwrap()
+        .trim()
+        .replace("run-acceptance", "complete");
+    format!(
+        "name: flow
+inputs: [write-and-validate-scenarios]
+required_checks: [package]
+start: check-and-repair
+steps:
+  - id: check-and-repair
+    kind: agent
+    agent: Ellis
+    inputs: [write-and-validate-scenarios]
+    output_schema: result.schema.json
+    {validation}
+    checks: [package]
+    {transitions}
+    limits: {{ attempts: 2, minutes: 5, spending: 5 }}
+    after_interruption: {{ mode: rerun }}
+  - id: build-the-fake
+    kind: agent
+    agent: Rowan
+    inputs: [write-and-validate-scenarios]
+    output_schema: result.schema.json
+    validation: [git, hash-object, \"{{output}}\"]
+    transitions: {{ success: check-and-repair, failure: build-the-fake }}
+    limits: {{ attempts: 4, minutes: 5, spending: 5 }}
+    after_interruption: {{ mode: rerun }}
+"
+    )
+}
+
+/// An evaluation of one locked scenario that matches the evaluation schema. A `result` of
+/// `failed` is a defect in the build; the files it cites don't exist, which is a defect in the
+/// evaluation's own output.
+fn evaluation(result: &str, seed: &str) -> String {
+    json!({
+        "commit": "0".repeat(40),
+        "package": {
+            "command": "cargo test",
+            "result": "passed",
+            "image": "1".repeat(64),
+            "suite": "tests/acceptance/suite.yaml",
+            "record": "runs/flow/package.log"
+        },
+        "seed": seed,
+        "generated": [{ "scenario": "s1", "field": "name", "value": "fresh-value" }],
+        "scenarios": [{ "id": "s1", "result": result, "artifact": "runs/flow/s1.log" }],
+        "repairs": []
+    })
+    .to_string()
+}
+
+/// Runs the flow with the production check-and-repair step against the answers the stand-in gives
+/// it, and returns each step the runner dispatched with its attempt number.
+fn evaluation_route(name: &str, answers: &[String]) -> Vec<(String, u64)> {
+    let scratch = Scratch::new(name);
+    let work = scratch.work.clone();
+    copy_inputs(&work);
+    fs::write(work.join("flow.yaml"), evaluation_workflow(&work)).unwrap();
+    let scenarios = scratch.root.join("scenarios.json");
+    let locked = json!({
+        "service": "graph",
+        "awaiting_reference": false,
+        "unsupported": [],
+        "scenarios": [{ "case": { "id": "s1", "expected_result": "ok" }, "locked": true, "required": true }]
+    });
+    fs::write(&scenarios, locked.to_string()).unwrap();
+    let prompts = prompts_binary();
+    scratch.use_checks(prompts.parent().unwrap());
+    let evaluations: Vec<Value> = answers
+        .iter()
+        .map(|output| json!({ "output": output, "spent": 1 }))
+        .collect();
+    scratch.answers(&json!({
+        "check-and-repair": evaluations,
+        "build-the-fake": [{ "output": "{}", "spent": 1 }],
+    }));
+    let input = format!("write-and-validate-scenarios={}", scenarios.display());
+    let out = scratch.launch(
+        name,
+        &[
+            "--workflow",
+            "flow.yaml",
+            "--budget",
+            "20",
+            "--input",
+            &input,
+        ],
+    );
+    assert!(
+        !text(&out.stderr).contains("error"),
+        "{}",
+        text(&out.stderr)
+    );
+    scratch
+        .dispatches()
+        .iter()
+        .map(|order| {
+            (
+                order["step"].as_str().unwrap().to_owned(),
+                order["attempt"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// A check-and-repair output whose only findings are about the evaluation's own output, a seed
+/// that isn't 16 hexadecimal digits, is checked again by the same step, which spends its own
+/// attempts, and never goes to the build.
+pub(crate) fn evaluation_output_findings_retry_check_and_repair() {
+    let bad = evaluation("passed", "2026-12-30");
+    let steps = evaluation_route("evaluation-output", &[bad.clone(), bad]);
+    let expected = [
+        ("check-and-repair".to_owned(), 1),
+        ("check-and-repair".to_owned(), 2),
+    ];
+    assert_eq!(steps, expected);
+}
+
+/// A finding that names a defect in the build, a failed scenario, sends the run to the build even
+/// when the evaluation's own files are also missing.
+pub(crate) fn build_defect_findings_still_route_to_the_build() {
+    let failed = evaluation("failed", "0123456789abcdef");
+    let steps = evaluation_route("evaluation-build-defect", &[failed]);
+    let expected = [
+        ("check-and-repair".to_owned(), 1),
+        ("build-the-fake".to_owned(), 1),
+    ];
+    assert_eq!(steps[..2], expected);
+}
 /// A `target-base` input that names the commit on its first line and goes on with notes for the
 /// agents reaches the shipped check through the production crate step's command. The correct
 /// all-HTTP result passes on the first attempt instead of failing `target-base-unresolved` until
