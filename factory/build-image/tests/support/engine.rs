@@ -9,7 +9,8 @@
 //! that directory's own `target` folder, as [`fixture_cargo`] says. The run
 //! harness's `cargo xtask run` fails with [`REFUSED`], which ends a check before any product
 //! starts. With [`SCRIPTS`] set, it runs each `provision.sh` step it is given with bash in a
-//! stand-in container. It keeps the label of each container, image, and volume the check
+//! stand-in container, and with [`ONE_MODE`] set too, it copies the clone in as a host that
+//! records no file modes would. It keeps the label of each container, image, and volume the check
 //! creates in the folder [`STATE`] names, and answers `exists`, `inspect`, and `rm` from it,
 //! with the owner [`OWNER`] names in place of each label when that is set. Its `image inspect`
 //! fails for [`ABSENT`], reports the layers [`LAYERS`] names, and the labels [`LABELS`] names,
@@ -54,6 +55,19 @@ pub(crate) const STAND_IN_IMAGE: &str = "localhost/stand-in-toolchain:1";
 pub(crate) const ABSENT: &str = "localhost/absent-toolchain:1";
 /// The stand-in container's folder, where the provisioning steps run.
 pub(crate) const SCRIPTS: &str = "BUILD_IMAGE_TEST_SCRIPTS";
+/// `644` or `755`: the stand-in copies the clone in at `/build` as a host that records no file
+/// modes, such as Windows, would, giving every file that mode, and when it commits the image it
+/// writes the mode of each of [`PROBED`] to the stand-in container's `modes` file, one
+/// `PATH\tMODE` line each.
+pub(crate) const ONE_MODE: &str = "BUILD_IMAGE_TEST_ONE_MODE";
+/// The tracked files whose modes the stand-in reports with [`ONE_MODE`]: an executable script and
+/// a file that isn't executable.
+#[cfg(unix)]
+pub(crate) const PROBED: [&str; 2] = [".githooks/pre-commit", "xtask/ci/provision.sh"];
+/// Set, `git ls-tree` fails in each provisioning step the stand-in runs, as [`STEP`] says.
+pub(crate) const LISTING_FAILS: &str = "BUILD_IMAGE_TEST_LISTING_FAILS";
+/// A file creation mask, such as `077`, that each provisioning step the stand-in runs starts with.
+pub(crate) const UMASK: &str = "BUILD_IMAGE_TEST_UMASK";
 /// The bash that runs the provisioning steps.
 pub(crate) const BASH: &str = "BUILD_IMAGE_TEST_BASH";
 /// Where the stand-in engine keeps the labels of the resources the check created.
@@ -235,6 +249,7 @@ fn podman(args: &[String]) -> ExitCode {
         }
         ["commit", "--change", change, _, tag] => {
             created("image", tag, change.strip_prefix("LABEL ").unwrap());
+            report_modes();
             say(&mut io::stdout(), PROVISIONED);
             break_logs("commit");
             ExitCode::SUCCESS
@@ -486,11 +501,19 @@ fn container() -> PathBuf {
 }
 
 /// Copies `source` where the stand-in container keeps `target`'s path.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn copy_in(source: &str, target: &str) {
     let path = target.split_once(':').unwrap().1;
     let dir = container();
     if path == "/build" {
         fs::write(dir.join("build"), source).unwrap();
+        if let Some(mode) = env::var_os(ONE_MODE) {
+            let mode = u32::from_str_radix(&mode.to_string_lossy(), 8).unwrap();
+            one_mode(Path::new(source), mode);
+        }
     } else {
         let home = path.strip_prefix("/home/dev/").unwrap();
         let to = dir.join("home").join(home);
@@ -498,6 +521,53 @@ fn copy_in(source: &str, target: &str) {
         fs::copy(source, to).unwrap();
     }
 }
+
+/// Gives every file under `dir`, outside `.git`, the permission bits `mode`.
+#[cfg(unix)]
+fn one_mode(dir: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    for entry in fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() && entry.file_name() != ".git" {
+            one_mode(&entry.path(), mode);
+        } else if kind.is_file() {
+            fs::set_permissions(entry.path(), fs::Permissions::from_mode(mode)).unwrap();
+        }
+    }
+}
+
+/// A host without file modes has none to lose.
+#[cfg(not(unix))]
+fn one_mode(_: &Path, _: u32) {}
+
+/// With [`SCRIPTS`] and [`ONE_MODE`] set, writes the permission bits of each of [`PROBED`] in the
+/// clone at `/build` to the container's `modes` file.
+#[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn report_modes() {
+    use std::os::unix::fs::PermissionsExt;
+    if env::var_os(SCRIPTS).is_none() || env::var_os(ONE_MODE).is_none() {
+        return;
+    }
+    let dir = container();
+    let build = PathBuf::from(fs::read_to_string(dir.join("build")).unwrap());
+    let lines: Vec<String> = PROBED
+        .iter()
+        .map(|path| {
+            let mode = fs::metadata(build.join(path)).unwrap().permissions().mode() & 0o777;
+            format!("{path}\t{mode:o}")
+        })
+        .collect();
+    fs::write(dir.join("modes"), lines.join("\n") + "\n").unwrap();
+}
+
+/// A host without file modes has none to report.
+#[cfg(not(unix))]
+fn report_modes() {}
 
 /// Runs a command `exec` gives the stand-in container: a `provision.sh` step runs with bash and
 /// the tool stand-ins ahead on `PATH`, with `/build` as the clone and dev's home in the folder.
@@ -528,6 +598,12 @@ fn contained(words: &[&str]) -> ExitCode {
             "STAND_IN_CACHE",
             fs::read_to_string(dir.join("cache")).unwrap_or_default(),
         );
+    if env::var_os(LISTING_FAILS).is_some() {
+        command.env("STAND_IN_LISTING_FAILS", "1");
+    }
+    if let Some(mask) = env::var_os(UMASK) {
+        command.env("STAND_IN_UMASK", mask);
+    }
     for var in options(&vars, "--env") {
         let (name, value) = var.split_once('=').unwrap();
         if name != "HOME" {
@@ -541,13 +617,22 @@ fn contained(words: &[&str]) -> ExitCode {
 /// Runs a `provision.sh` step as the stand-in container would: `/build` is the copied clone,
 /// `$HOME` is dev's home in the container's folder, the input cache is the folder the check
 /// mounted at `/input-cache`, and the tool stand-ins come first on `PATH`. Paths convert to
-/// bash's own form where bash is Git's, on Windows.
+/// bash's own form where bash is Git's, on Windows. With [`LISTING_FAILS`] set, `git ls-tree`
+/// fails, as Git does when it can't read the copied clone, and every other Git command runs. With
+/// [`UMASK`] set, the step starts with that file creation mask.
 pub(crate) const STEP: &str = r#"
 posix() { cygpath -u "$1" 2>/dev/null || printf '%s' "$1"; }
 export PATH="$(posix "$STUBS"):$PATH" SOURCES="$(posix "$SOURCES")"
 export STAND_IN_BUILD="$(posix "$STAND_IN_BUILD")" HOME="$(posix "$STAND_IN_HOME")"
 cd() { if [[ ${1:-} == /build ]]; then builtin cd "$STAND_IN_BUILD"; else builtin cd "$@"; fi; }
 export -f cd
+if [[ -n ${STAND_IN_UMASK:-} ]]; then umask "$STAND_IN_UMASK"; fi
+if [[ -n ${STAND_IN_LISTING_FAILS:-} ]]; then
+    git() {
+        if [[ ${1:-} == ls-tree ]]; then echo "fatal: stand-in listing failure" >&2; return 128; fi
+        command git "$@"
+    }
+fi
 source "$STAND_IN_BUILD/xtask/ci/provision.sh"
 if [[ -n $STAND_IN_CACHE ]]; then cache=$(posix "$STAND_IN_CACHE"); fi
 main "$@"
