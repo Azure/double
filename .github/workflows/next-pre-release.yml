@@ -24,9 +24,10 @@ jobs:
       && github.event.workflow_run.head_branch == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: read
     outputs:
-      builds: ${{ steps.compare.outputs.builds }}
+      builds: ${{ steps.compare.outputs.builds == 'true' && steps.newest.outputs.builds == 'true' }}
     steps:
       - name: Check out this workflow's commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,6 +49,38 @@ jobs:
           else
             echo "builds=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Skipping $TESTED. Its release.yml differs from the one that this run uses."
+          fi
+
+      # CI runs of different pushes overlap, so an older push can pass after a newer one. A build of it
+      # would take a higher version than the newer code, or replace the newer build while that waits.
+      - name: Check that no newer push has passed CI
+        id: newest
+        if: steps.compare.outputs.builds == 'true'
+        env:
+          TESTED: ${{ github.event.workflow_run.head_sha }}
+          RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          response=$(curl --fail --silent --show-error --get --retry 5 --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" --header "Accept: application/vnd.github+json" \
+            --data-urlencode "branch=$DEFAULT_BRANCH" --data-urlencode "event=push" \
+            --data-urlencode "status=success" --data-urlencode "per_page=20" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs")
+          if [[ -z $response ]]; then
+            echo "::error::GitHub returned an empty response for the list of CI runs. Rerun this job."
+            exit 1
+          fi
+          newer=$(jq --raw-output --argjson number "$RUN_NUMBER" --arg repository "$GITHUB_REPOSITORY" '
+            [.workflow_runs[] | select(
+              .run_number > $number and .head_repository.full_name == $repository
+            )] | max_by(.run_number) | .head_sha // empty' <<< "$response")
+          if [[ -z $newer ]]; then
+            echo "builds=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "builds=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping $TESTED. The newer commit $newer has already passed CI."
           fi
 
   build:
