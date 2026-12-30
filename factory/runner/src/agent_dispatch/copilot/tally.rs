@@ -17,6 +17,8 @@ use std::{
 /// Copilot's record of one session, read so far.
 pub(super) struct Tally {
     record: PathBuf,
+    /// Whether the session's directory was seen to exist.
+    seen: bool,
     /// How many bytes of the record have been read.
     read: u64,
     /// The start of a line Copilot hasn't finished writing.
@@ -30,6 +32,7 @@ impl Tally {
     pub(super) const fn new(record: PathBuf) -> Self {
         Self {
             record,
+            seen: false,
             read: 0,
             partial: Vec::new(),
             nano: 0,
@@ -41,11 +44,24 @@ impl Tally {
         self.record.parent()
     }
 
+    /// Whether the session's directory never existed: it wasn't there when read, and no read
+    /// found it. Copilot creates it when a session starts, so this shows no session started.
+    pub(super) fn unstarted(&self) -> bool {
+        !self.seen && self.gone()
+    }
+
+    fn gone(&self) -> bool {
+        self.record
+            .parent()
+            .is_some_and(|session| matches!(session.try_exists(), Ok(false)))
+    }
+
     /// The AI credits, in billionths, of every whole line in the record now. A line counts once
     /// Copilot ends it, and a line that isn't a JSON event counts nothing. `None` once the
     /// record is shorter than what was read, or gone after it was read: something rewrote it,
     /// so what was read no longer says what the session spent.
     pub(super) fn nano(&mut self) -> Option<u64> {
+        self.seen |= !self.gone();
         let mut added = Vec::new();
         let read = File::open(&self.record).and_then(|mut file| {
             if file.metadata()?.len() < self.read {

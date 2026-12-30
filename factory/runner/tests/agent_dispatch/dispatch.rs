@@ -270,6 +270,65 @@ pub(crate) fn rejected_argument_charges_nothing_but_a_lost_report_charges_the_re
     assert_eq!(text(&out.stdout), started_then_spent(30));
 }
 
+/// A failed call whose session directory vanished after the dispatch program read spending from
+/// it may have spent, so it is charged the whole reservation, not nothing.
+pub(crate) fn vanished_session_that_recorded_spending_charges_the_reservation() {
+    let scratch = Scratch::new("vanished-session");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    let spent = json!({
+        "type": "session.usage_record",
+        "data": { "usage": { "copilotUsage": { "totalNanoAiu": 15_000_000_000_u64 } } },
+    });
+    scratch.answer(&json!({ "record": format!("{spent}\n"), "remove": 1_500, "exit": 1 }));
+    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options());
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout).lines().last(),
+        Some(json!({ "spent": 30 }).to_string().as_str()),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+/// An empty `COPILOT_HOME` is unset, as Copilot treats it, so the records are under `.copilot`
+/// in the user's home, and a failed call whose session exists there is charged the reservation.
+pub(crate) fn empty_copilot_home_finds_the_session_in_the_user_home() {
+    let scratch = Scratch::new("empty-copilot-home");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    let spent = json!({
+        "type": "session.usage_record",
+        "data": { "usage": { "copilotUsage": { "totalNanoAiu": 15_000_000_000_u64 } } },
+    });
+    scratch.answer(&json!({ "record": format!("{spent}\n"), "exit": 1 }));
+    let user = scratch.root.join("user");
+    fs::create_dir_all(&user).unwrap();
+    let out = scratch
+        .dispatcher(&scratch.order(Some(&prompt)), &options())
+        .env("COPILOT_HOME", "")
+        .env("USERPROFILE", &user)
+        .env("HOME", &user)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), started_then_spent(30));
+}
+
+/// A failed call without a usage report whose arguments pick the session is charged the whole
+/// reservation, because nothing shows where its record would be.
+pub(crate) fn failed_call_in_a_chosen_session_charges_the_reservation() {
+    let scratch = Scratch::new("chosen-session-failure");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    scratch.answer(&json!({ "reply": "error", "exit": 1 }));
+    let mut options = options();
+    options.push("--resume".to_owned());
+    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), started_then_spent(30));
+}
+
 /// A reply without a JSON object gives the step no output. The dispatch program
 /// says so, still reports the call's spending, and exits with a failure.
 pub(crate) fn reply_without_json_fails() {

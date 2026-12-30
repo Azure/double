@@ -11,6 +11,8 @@
 //!   with `--session-id`, before anything else the stand-in does.
 //! - `shrink`, when present, is how many milliseconds after writing its `record` the stand-in
 //!   empties it, as something rewriting the record would.
+//! - `remove`, when present, is how many milliseconds after writing its `record` the stand-in
+//!   deletes the session's directory.
 //! - `hold`, when present, is how many milliseconds the stand-in works, after it writes its
 //!   `record`, before it writes its usage and replies.
 //! - `nano` is written as `totalNanoAiu` to the `--usage-output-file` file.
@@ -31,7 +33,7 @@ use serde_json::{Value, json};
 use std::{
     env, fs,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
     thread,
     time::Duration,
@@ -63,13 +65,16 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
         .position(|arg| arg == "--session-id")
         .map(|at| &args[at + 1]);
     if let (Some(record), Some(id)) = (answer["record"].as_str(), id) {
-        let home = env::var_os("COPILOT_HOME").unwrap();
-        let session = Path::new(&home).join("session-state").join(id);
+        let session = home().join("session-state").join(id);
         fs::create_dir_all(&session).unwrap();
         fs::write(session.join("events.jsonl"), record).unwrap();
         if let Some(shrink) = answer["shrink"].as_u64() {
             thread::sleep(Duration::from_millis(shrink));
             fs::write(session.join("events.jsonl"), "").unwrap();
+        }
+        if let Some(remove) = answer["remove"].as_u64() {
+            thread::sleep(Duration::from_millis(remove));
+            fs::remove_dir_all(&session).unwrap();
         }
     }
     if let Some(hold) = answer["hold"].as_u64() {
@@ -98,6 +103,23 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
     stdout.flush().unwrap();
     let code = answer["exit"].as_u64().unwrap_or(0);
     ExitCode::from(u8::try_from(code).unwrap())
+}
+
+/// Where Copilot keeps its records: a non-empty `COPILOT_HOME`, or `.copilot` in the user's home.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn home() -> PathBuf {
+    env::var_os("COPILOT_HOME")
+        .filter(|home| !home.is_empty())
+        .map_or_else(
+            || {
+                let user = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+                PathBuf::from(user.unwrap()).join(".copilot")
+            },
+            PathBuf::from,
+        )
 }
 
 /// Writes what `answer` gives as `file` or `file_bytes` to the file `prompt` asks for.
