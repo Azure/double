@@ -606,36 +606,135 @@ fn in_test_directory(path: &str) -> bool {
 }
 
 /// Whether the lines before a C# setting leave it inside an `#if` of the test
-/// symbol, and not in its `#else` or `#elif` branch.
+/// symbol, and not in its `#else` or `#elif` branch. Only a real directive
+/// counts: one that starts its line outside a block comment and a multiline
+/// string.
 fn in_symbol_block(before: &[&str]) -> bool {
     let mut open: Vec<bool> = Vec::new();
+    let mut state = CSharp::Code;
     for line in before {
-        let line = line.trim_start();
-        let directive = |name: &str| {
-            line.strip_prefix(name)
-                .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-        };
-        if let Some(condition) = directive("#if") {
-            let condition = condition.split("//").next().unwrap_or_default().trim();
-            open.push(condition == SYMBOL);
-        } else if directive("#elif").is_some() || directive("#else").is_some() {
-            if let Some(branch) = open.last_mut() {
-                *branch = false;
+        if state == CSharp::Code {
+            let directive_text = line.trim_start();
+            let directive = |name: &str| {
+                directive_text
+                    .strip_prefix(name)
+                    .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+            };
+            if let Some(condition) = directive("#if") {
+                let condition = condition.split("//").next().unwrap_or_default().trim();
+                open.push(condition == SYMBOL);
+                continue;
+            } else if directive("#elif").is_some() || directive("#else").is_some() {
+                if let Some(branch) = open.last_mut() {
+                    *branch = false;
+                }
+                continue;
+            } else if directive("#endif").is_some() {
+                open.pop();
+                continue;
+            } else if directive_text.starts_with('#') {
+                continue;
             }
-        } else if directive("#endif").is_some() {
-            open.pop();
         }
+        state = csharp_after(state, line);
     }
     open.contains(&true)
 }
 
+/// What a C# line can leave open for the next line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CSharp {
+    Code,
+    BlockComment,
+    /// A verbatim string, `@"..."`, in which `""` is a quote.
+    Verbatim,
+    /// A raw string that the given number of quotes closes.
+    Raw(usize),
+}
+
+/// The state that the C# `line` leaves open, starting in `state`.
+fn csharp_after(mut state: CSharp, line: &str) -> CSharp {
+    let chars: Vec<char> = line.chars().collect();
+    let quotes = |from: usize| chars[from..].iter().take_while(|c| **c == '"').count();
+    let mut i = 0;
+    while i < chars.len() {
+        let next = chars.get(i + 1).copied();
+        match state {
+            CSharp::Code => match chars[i] {
+                '/' if next == Some('/') => break,
+                '/' if next == Some('*') => {
+                    state = CSharp::BlockComment;
+                    i += 1;
+                }
+                '"' => {
+                    let run = quotes(i);
+                    let verbatim = chars[..i]
+                        .iter()
+                        .rev()
+                        .take_while(|c| matches!(c, '@' | '$'))
+                        .any(|c| *c == '@');
+                    if verbatim {
+                        state = CSharp::Verbatim;
+                    } else if run >= 3 {
+                        state = CSharp::Raw(run);
+                        i += run - 1;
+                    } else {
+                        i = skip_quoted(&chars, i, '"');
+                    }
+                }
+                '\'' => i = skip_quoted(&chars, i, '\''),
+                _ => {}
+            },
+            CSharp::BlockComment => {
+                if chars[i] == '*' && next == Some('/') {
+                    state = CSharp::Code;
+                    i += 1;
+                }
+            }
+            CSharp::Verbatim => {
+                if chars[i] == '"' {
+                    if next == Some('"') {
+                        i += 1;
+                    } else {
+                        state = CSharp::Code;
+                    }
+                }
+            }
+            CSharp::Raw(closing) => {
+                if chars[i] == '"' && quotes(i) >= closing {
+                    state = CSharp::Code;
+                    i += quotes(i) - 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    state
+}
+
+/// The index of the quote that closes the literal opened at `start`, with
+/// backslash escapes, or the last index when the line ends first.
+fn skip_quoted(chars: &[char], start: usize, quote: char) -> usize {
+    let mut i = start + 1;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => i += 1,
+            c if c == quote => return i,
+            _ => {}
+        }
+        i += 1;
+    }
+    chars.len()
+}
+
 /// Whether the lines before a Rust setting leave it inside a module that
-/// `#[cfg(test)]` marks, written in the same file.
+/// `#[cfg(test)]` marks, written in the same file. Braces count only in code,
+/// not in comments or literals.
 fn in_test_module(before: &[&str]) -> bool {
     let mut marked = false;
     // The depth of braces inside the open test module, when one is open.
     let mut depth: Option<usize> = None;
-    for line in before {
+    for line in rust_code(before) {
         let line = line.trim();
         if let Some(inside) = depth.as_mut() {
             for c in line.chars() {
@@ -650,15 +749,99 @@ fn in_test_module(before: &[&str]) -> bool {
             }
         } else if line == "#[cfg(test)]" {
             marked = true;
-        } else if marked && line.starts_with("#[") {
         } else if marked && line.starts_with("mod ") && line.ends_with('{') {
             depth = Some(1);
             marked = false;
-        } else {
+        } else if !(marked && line.starts_with("#[")) {
             marked = false;
         }
     }
     depth.is_some()
+}
+
+/// What Rust text can leave open at the end of a line.
+#[derive(Clone, Copy)]
+enum Rust {
+    Code,
+    /// A block comment, nested to the given depth.
+    BlockComment(usize),
+    String,
+    /// A raw string that a quote and the given number of `#` close.
+    Raw(usize),
+}
+
+/// The Rust lines with each comment and each string and character literal
+/// blanked, so that only code remains.
+fn rust_code(lines: &[&str]) -> Vec<String> {
+    let mut state = Rust::Code;
+    let mut code = Vec::new();
+    for line in lines {
+        let chars: Vec<char> = line.chars().collect();
+        let mut kept = String::new();
+        let mut i = 0;
+        while i < chars.len() {
+            let next = chars.get(i + 1).copied();
+            match state {
+                Rust::Code => {
+                    let identifier = |at: usize| {
+                        at < chars.len() && (chars[at].is_alphanumeric() || chars[at] == '_')
+                    };
+                    let hashes = chars[i + 1..].iter().take_while(|c| **c == '#').count();
+                    let raw_start = chars[i] == 'r'
+                        && chars.get(i + 1 + hashes) == Some(&'"')
+                        && (i == 0
+                            || !identifier(i - 1)
+                            || chars[i - 1] == 'b' && (i == 1 || !identifier(i - 2)));
+                    match chars[i] {
+                        '/' if next == Some('/') => i = chars.len() - 1,
+                        '/' if next == Some('*') => {
+                            state = Rust::BlockComment(1);
+                            i += 1;
+                        }
+                        _ if raw_start => {
+                            state = Rust::Raw(hashes);
+                            i += hashes + 1;
+                        }
+                        '"' => state = Rust::String,
+                        '\'' if next == Some('\\') => {
+                            i = skip_quoted(&chars, i, '\'');
+                        }
+                        '\'' if chars.get(i + 2) == Some(&'\'') => i += 2,
+                        c => kept.push(c),
+                    }
+                }
+                Rust::BlockComment(depth) => {
+                    if chars[i] == '/' && next == Some('*') {
+                        state = Rust::BlockComment(depth + 1);
+                        i += 1;
+                    } else if chars[i] == '*' && next == Some('/') {
+                        state = if depth == 1 {
+                            Rust::Code
+                        } else {
+                            Rust::BlockComment(depth - 1)
+                        };
+                        i += 1;
+                    }
+                }
+                Rust::String => match chars[i] {
+                    '\\' => i += 1,
+                    '"' => state = Rust::Code,
+                    _ => {}
+                },
+                Rust::Raw(closing) => {
+                    if chars[i] == '"'
+                        && chars[i + 1..].iter().take_while(|c| **c == '#').count() >= closing
+                    {
+                        state = Rust::Code;
+                        i += closing;
+                    }
+                }
+            }
+            i += 1;
+        }
+        code.push(kept);
+    }
+    code
 }
 
 /// The C# projects beside each listed C# test, which define the test symbol.
@@ -1033,6 +1216,10 @@ mod tests {
                 "#endif\n",
             ),
             (format!("#if {SYMBOL}\n#if NET10_0\n"), "#endif\n#endif\n"),
+            (
+                format!("/* A note.\n   Still a note. */\nvar s = \"/*\";\n#if {SYMBOL}\n"),
+                "#endif\n",
+            ),
         ] {
             let text = format!("{before}{setting}{after}");
             assert_eq!(messages(&check(path, &text, &allowed)), [""; 0], "{text}");
@@ -1044,6 +1231,11 @@ mod tests {
             (format!("#if {SYMBOL}\n#else\n"), "#endif\n"),
             (format!("#if !{SYMBOL}\n"), "#endif\n"),
             (format!("#if {SYMBOL}X\n"), "#endif\n"),
+            (format!("/*\n#if {SYMBOL}\n*/\n"), "/*\n#endif\n*/\n"),
+            (format!("/* #if {SYMBOL} */\n"), "/* #endif */\n"),
+            (format!("var s = @\"\n#if {SYMBOL}\n\";\n"), ""),
+            (format!("var s = @\"\"\"\n#if {SYMBOL}\n\";\n"), ""),
+            (format!("var s = $\"\"\"\n#if {SYMBOL}\n\"\"\";\n"), ""),
         ] {
             let text = format!("{before}{setting}{after}");
             let findings = messages(&check(path, &text, &allowed));
@@ -1077,13 +1269,28 @@ mod tests {
             warning("        ", "//")
         );
         let module = |text: &str| format!("fn f() {{}}\n\n#[cfg(test)]\nmod tests {{\n{text}}}\n");
+        let braces = "    // }\n    /* } /* } */ } */\n    const S: &str = \"}\";\n    \
+                      const C: char = '}';\n    const R: &str = r#\"}\"#;\n";
         for (path, text, passes) in [
             ("crates/c/tests/sign_in.rs", rust.clone(), true),
             ("crates/c/src/lib.rs", module(&rust), true),
+            (
+                "crates/c/src/lib.rs",
+                module(&format!("{braces}{rust}")),
+                true,
+            ),
             ("crates/c/src/lib.rs", rust.clone(), false),
             (
                 "crates/c/src/lib.rs",
                 format!("#[cfg(test)]\nmod tests {{\n}}\n{rust}"),
+                false,
+            ),
+            (
+                "crates/c/src/lib.rs",
+                format!(
+                    "#[cfg(test)]\nmod tests {{\n{}}}\n{rust}",
+                    braces.replace('}', "{")
+                ),
                 false,
             ),
             (
