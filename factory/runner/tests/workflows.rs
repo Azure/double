@@ -146,62 +146,83 @@ fn service_build_validates() {
     );
 }
 
-/// Each publication attempt may spend 25 units, 250 AI credits at the default rate. A
-/// dispatch stand-in finishes only when the shipped work order reserves the 25 it charges,
-/// and a run with less than that reservation left blocks before it dispatches anything.
+/// Walks a service build of 1000 units to agent step `step` with `left` of them unspent, then
+/// runs a dispatch stand-in that finishes only when the shipped work order reserves the 25 units
+/// it charges. Returns the run record and whether anything was dispatched.
 #[cfg(unix)]
-#[test]
-fn service_build_publication_has_enough_spending() {
-    // Each run has 1000 units. `left` is how many remain when publication starts.
-    for (test, left) in [("publish-funded", 25), ("publish-short", 24)] {
-        let walk = Walk::budgeted("service-build", test, &[], SERVICE_INPUTS, Some("1000"));
-        let mut outputs = agent_outputs();
-        let (docs, output) = outputs.pop().unwrap();
-        walk.dispatches(&outputs);
-        assert_eq!(walk.next()["step"], docs);
-        walk.pass(docs, &output);
-        let file = walk.root.join("docs-output.json");
-        fs::write(&file, output.to_string()).unwrap();
-        walk.ok(
-            "submit",
-            &[
-                "--step",
-                docs,
-                "--output",
-                file.to_str().unwrap(),
-                "--spent",
-                &(1000 - left).to_string(),
-            ],
-        );
-        walk.pass("publish-results", &json!({ "published": true }));
-        let dispatched = walk.root.join("dispatched");
-        let stand_in = walk.root.join("publisher.sh");
-        fs::write(
-            &stand_in,
-            format!(
-                r#"touch '{}'
+fn run_with_units_left(step: &str, test: &str, left: u32) -> (Value, bool) {
+    let walk = Walk::budgeted("service-build", test, &[], SERVICE_INPUTS, Some("1000"));
+    let mut outputs = agent_outputs();
+    outputs.push(("publish-results", json!({ "published": true })));
+    let at = outputs.iter().position(|(id, _)| *id == step).unwrap();
+    walk.dispatches(&outputs[..at - 1]);
+    let (before, output) = &outputs[at - 1];
+    assert_eq!(walk.next()["step"], *before);
+    walk.pass(before, output);
+    let file = walk.root.join("before-output.json");
+    fs::write(&file, output.to_string()).unwrap();
+    walk.ok(
+        "submit",
+        &[
+            "--step",
+            before,
+            "--output",
+            file.to_str().unwrap(),
+            "--spent",
+            &(1000 - left).to_string(),
+        ],
+    );
+    let output = &outputs[at].1;
+    walk.pass(step, output);
+    let dispatched = walk.root.join("dispatched");
+    let stand_in = walk.root.join("stand-in.sh");
+    fs::write(
+        &stand_in,
+        format!(
+            r#"touch '{}'
 reserved=$(sed -n 's/.*"reserved": *\([0-9]*\).*/\1/p' "$1")
 output=$(sed -n 's/.*"output": *"\(.*\)".*/\1/p' "$1")
 echo '{{"started": true}}'
 if [ "$reserved" -lt 25 ]; then echo "{{\"spent\": $reserved}}"; exit 1; fi
-printf '{{"published":true}}' > "$output"
+printf '%s' '{output}' > "$output"
 echo '{{"spent": 25}}'
 "#,
-                dispatched.display()
-            ),
-        )
-        .unwrap();
-        walk.invoke("run", &["--", "sh", stand_in.to_str().unwrap()]);
-        let status = walk.status();
-        if left == 25 {
-            assert_eq!(status["status"], "complete", "{status}");
-            assert_eq!(status["budget"]["spent"], 1000 - left + 25);
-        } else {
-            assert!(!dispatched.exists(), "publication was dispatched: {status}");
-            assert_eq!(status["blocked"]["step"], "publish-results", "{status}");
-            assert_eq!(status["budget"]["spent"], 1000 - left);
-        }
-    }
+            dispatched.display()
+        ),
+    )
+    .unwrap();
+    walk.invoke("run", &["--", "sh", stand_in.to_str().unwrap()]);
+    (walk.status(), dispatched.exists())
+}
+
+/// Each publication attempt may spend 25 units, 250 AI credits at the default rate, and a run
+/// with less than that reservation left blocks before it dispatches anything.
+#[cfg(unix)]
+#[test]
+fn service_build_publication_has_enough_spending() {
+    let (status, _) = run_with_units_left("publish-results", "publish-funded", 25);
+    assert_eq!(status["status"], "complete", "{status}");
+    assert_eq!(status["budget"]["spent"], 1000);
+
+    let (status, dispatched) = run_with_units_left("publish-results", "publish-short", 24);
+    assert!(!dispatched, "publication was dispatched: {status}");
+    assert_eq!(status["blocked"]["step"], "publish-results", "{status}");
+    assert_eq!(status["budget"]["spent"], 976);
+}
+
+/// Each docs attempt may spend 25 units too. A funded one passes and leaves nothing for
+/// publication, where the run then blocks.
+#[cfg(unix)]
+#[test]
+fn service_build_docs_step_has_enough_spending() {
+    let (status, _) = run_with_units_left("write-service-docs", "docs-funded", 25);
+    assert_eq!(status["blocked"]["step"], "publish-results", "{status}");
+    assert_eq!(status["budget"]["spent"], 1000);
+
+    let (status, dispatched) = run_with_units_left("write-service-docs", "docs-short", 24);
+    assert!(!dispatched, "the docs step was dispatched: {status}");
+    assert_eq!(status["blocked"]["step"], "write-service-docs", "{status}");
+    assert_eq!(status["budget"]["spent"], 976);
 }
 
 /// A service build started without `--budget` is authorized 200 units, which is 2,000 AI
