@@ -25,6 +25,7 @@ required = [
     "partition-properties-empty",
     "producer-missing-event-hub",
     "consumer-missing-event-hub",
+    "consumer-missing-consumer-group",
     "wrong-key-refused",
     "read-from-other-positions",
     "events-spread-across-partitions",
@@ -46,7 +47,6 @@ required = [
 ]
 
 [excluded]
-"consumer-missing-consumer-group" = "Azure has no refusal to compare: measured, a reader of a consumer group that doesn't exist got the partition's events, though Azure.Messaging.EventHubs 5.12.2 has a reason, ResourceNotFound, for a missing consumer group. The crate's tests check that Azure Double refuses the link with amqp:not-found."
 "operation-outside-slice-refused" = "Open: Azure serves the operations outside the slice, such as idempotent publishing, so no source shows it refusing one, or the EventHubsException reason Azure.Messaging.EventHubs 5.12.2 would report, and the scenario isn't locked. The crate's tests and the request tests check that Azure Double refuses idempotent publishing with amqp:not-implemented."
 
 [product]

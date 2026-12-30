@@ -423,6 +423,27 @@
     },
     {
       "case": {
+        "id": "consumer-missing-consumer-group",
+        "kind": "state-transition",
+        "initial_state": "eventhub-create created {eventHubName}. The event hub has no consumer group named {missingConsumerGroupName}. The test sends the event \"before\" to {partitionId}.",
+        "action": "The test opens a consumer on the consumer group that does not exist: EventHubConsumerClient({missingConsumerGroupName}, connectionString, {eventHubName}) calls ReadEventsFromPartitionAsync({partitionId}, EventPosition.Earliest). The client attaches a receiver to /{eventHubName}/ConsumerGroups/{missingConsumerGroupName}/Partitions/{partitionId}. After it reads the first event, the test sends the event \"after\" to {partitionId} and reads on. Then GetAllAsync() reads the list of the event hub's consumer groups with GET .../consumergroups?api-version=2026-01-01.",
+        "expected_result": "The read gets \"before\", then \"after\", and throws nothing. The list of the event hub's consumer groups doesn't include {missingConsumerGroupName}.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-hubs/event-hubs-features#consumer-groups",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-30",
+          "content": "\"A consumer group is an independent view of the event stream.\" In the table under it: \"Every event hub has a default consumer group ($Default)\"."
+        },
+        "comparison_rules": "Compare the bodies read, in order, and whether the list names {missingConsumerGroupName}. The page doesn't say what a reader of a missing consumer group gets; that the read succeeds and creates no group was measured in Azure on 2026-12-26.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults. Default EventHubsRetryOptions.",
+        "client": {
+          "name": "Azure.Messaging.EventHubs",
+          "version": "5.12.2"
+        }
+      }
+    },    {
+      "case": {
         "id": "wrong-key-refused",
         "kind": "negative",
         "initial_state": "eventhub-create created {eventHubName}. The test derives a connection string with a wrong key from the namespace-list-keys connection string by replacing its SharedAccessKey with a different, freshly generated base64 value. The test records {partitionId}'s last sequence number.",

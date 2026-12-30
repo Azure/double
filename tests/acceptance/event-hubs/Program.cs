@@ -48,6 +48,7 @@ var tests = new Dictionary<string, Func<Task>>
     ["partition-properties-empty"] = test_partition_properties_empty,
     ["producer-missing-event-hub"] = test_producer_missing_event_hub,
     ["consumer-missing-event-hub"] = test_consumer_missing_event_hub,
+    ["consumer-missing-consumer-group"] = test_consumer_missing_consumer_group,
     ["wrong-key-refused"] = test_wrong_key_refused,
     ["read-from-other-positions"] = test_read_from_other_positions,
     ["events-spread-across-partitions"] = test_events_spread_across_partitions,
@@ -485,6 +486,38 @@ static async Task test_consumer_missing_event_hub()
 {
     await using var consumer = await Fixture.Consumer(Fixture.Unique("missing-"));
     await ExpectNotFound(() => Fixture.First(consumer, "0"));
+}
+
+// Azure gives a reader of a consumer group that doesn't exist the partition's events and doesn't create the group.
+static async Task test_consumer_missing_consumer_group()
+{
+    var hub = await Fixture.EventHub(4);
+    var partition = "0";
+    var group = Fixture.Unique("missing-group-");
+    await using var producer = await Fixture.Producer(hub);
+    await producer.SendAsync(new[] { new EventData("before") }, new SendEventOptions { PartitionId = partition });
+    await using var consumer = await Fixture.Consumer(hub, group);
+    var read = new List<string>();
+    var empties = 0;
+    using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+    await foreach (var item in consumer.ReadEventsFromPartitionAsync(partition, EventPosition.Earliest,
+        new ReadEventOptions { MaximumWaitTime = Fixture.Wait }, cancel.Token))
+    {
+        if (item.Data == null)
+        {
+            if (++empties > 5) break;
+            continue;
+        }
+        read.Add(item.Data.EventBody.ToString());
+        if (read.Count == 1)
+            await producer.SendAsync(new[] { new EventData("after") }, new SendEventOptions { PartitionId = partition });
+        if (read.Count == 2) break;
+    }
+    Check(read.SequenceEqual(new[] { "before", "after" }), $"The reader of the missing consumer group read {string.Join(", ", read)}.");
+    var names = new List<string>();
+    await foreach (var listed in (await (await Fixture.Namespace()).GetEventHubAsync(hub)).Value.GetEventHubsConsumerGroups().GetAllAsync())
+        names.Add(listed.Data.Name);
+    Check(!names.Contains(group), $"The consumer groups are {string.Join(", ", names)}, which includes the one the reader named.");
 }
 
 static async Task test_wrong_key_refused()
