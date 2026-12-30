@@ -38,7 +38,7 @@ cases:
     items:
       - request: A subscription in the token's tenant
         summary: '`200` with the stored subscription; fewer properties at `2016-06-01`.'
-        answer: '`200` with `id`, `subscriptionId`, `tenantId`, `state` and any other stored properties, such as `displayName` and `subscriptionPolicies`. At `2016-06-01`, without `tenantId`, `managedByTenants` and `tags`'
+        answer: '`200` with `id`, `subscriptionId`, `tenantId`, `state` and any other stored properties of Azure''s `Subscription` model, such as `displayName` and `subscriptionPolicies`. At `2016-06-01`, without `tenantId`, `managedByTenants` and `tags`'
       - request: A subscription that no tenant holds
         summary: '`404 SubscriptionNotFound`.'
         answer: '`404 SubscriptionNotFound`'
