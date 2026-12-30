@@ -144,7 +144,7 @@ fn the_manifests_handle_gives_each_manifest_and_the_api_versions_of_its_routes()
     // Built before the service whose manifest it reads.
     let reader = Declaration::new("reader", "", |handles| {
         let manifests = handles.require(&MANIFESTS)?;
-        assert!(manifests.list().is_empty(), "filled only after the checks");
+        assert_eq!(manifests.list(), [], "filled only after the checks");
         Ok(Built::new().offer(&COPY, manifests))
     })
     .needs(&MANIFESTS)
@@ -163,10 +163,9 @@ fn the_manifests_handle_gives_each_manifest_and_the_api_versions_of_its_routes()
         manifests.api_versions("contoso.widgets", "WIDGETS"),
         ["2026-01-01", "2025-01-01"]
     );
-    assert!(
-        manifests
-            .api_versions("Contoso.Widgets", "gadgets")
-            .is_empty()
+    assert_eq!(
+        manifests.api_versions("Contoso.Widgets", "gadgets"),
+        Vec::<&str>::new()
     );
 }
 
