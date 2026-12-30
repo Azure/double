@@ -62,7 +62,7 @@ pub(super) fn create_vault(
         "--location",
         REGION,
         "--retention-days",
-        "7",
+        "90",
         "--enable-rbac-authorization",
         "true",
         "--tags",

@@ -474,6 +474,46 @@ fn a_vault_created_through_resource_manager_serves_secrets_at_its_uri_until_dele
     assert_a_new_vault_with_the_name_starts_empty(&server);
 }
 
+/// A created vault's secrets answers name the vault's own location as their region, in the short
+/// form also when the location is a display name, and Resource Manager's answers about the vault
+/// carry none of the secrets service's headers.
+#[test]
+fn a_created_vault_answers_from_its_own_region() {
+    let server = Server::start();
+    let mut vault = properties(TENANT, &all_secrets());
+    vault["location"] = json!("West US 2");
+    let (status, body) = server.arm("PUT", "sample-group", "regional-vault", &vault);
+    assert_eq!(status, 201, "{body}");
+
+    let (status, headers, body) = server.secrets(
+        "regional-vault",
+        "GET",
+        "/secrets",
+        &Value::Null,
+        Some(&server.vault_token),
+    );
+    assert_eq!(status, 200, "{body}");
+    let headers = headers.to_ascii_lowercase();
+    assert!(
+        headers.contains("x-ms-keyvault-region: westus2"),
+        "{headers}"
+    );
+
+    let (status, headers, body) = exchange(
+        &server.resource_manager,
+        &server.resource_manager,
+        "GET",
+        &Server::vault_path("sample-group", "regional-vault"),
+        &Value::Null,
+        Some(&server.arm_token),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        !headers.to_ascii_lowercase().contains("x-ms-keyvault-"),
+        "{headers}"
+    );
+}
+
 /// Pins each Resource Manager answer to a vault create, read, update and delete: the status, the
 /// content type and the whole body. The registry reads the vault routes into its resource type
 /// table when the services start, and these answers stay as they are.
@@ -581,7 +621,7 @@ fn a_created_vault_refuses_an_unserved_api_version_before_the_request_runs() {
         ("?api-version=7.1", "doesn't serve api-version 7.1"),
         ("", "has no api-version"),
     ] {
-        let (status, _, body) = exchange(
+        let (status, headers, body) = exchange(
             &server.vaults,
             &host,
             "PUT",
@@ -596,6 +636,13 @@ fn a_created_vault_refuses_an_unserved_api_version_before_the_request_runs() {
                 .as_str()
                 .is_some_and(|message| message.contains(named)),
             "{query}: {body}"
+        );
+        // A grant allowed the request, so the answer names it.
+        assert!(
+            headers
+                .to_ascii_lowercase()
+                .contains("x-ms-keyvault-rbac-assignment-id: "),
+            "{query}: {headers}"
         );
     }
     let (status, _, body) = server.secrets(

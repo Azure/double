@@ -149,7 +149,7 @@ Pass `properties.vaultUri` to the client as the vault URL. The first request wit
 
 ```http
 HTTP/1.1 401 Unauthorized
-WWW-Authenticate: Bearer authorization="https://localhost:7402/11111111-1111-4111-8111-111111111111", resource="https://vault.azure-double.localhost:7404", scope="https://vault.azure-double.localhost:7404/.default"
+WWW-Authenticate: Bearer authorization="https://localhost:7402/11111111-1111-4111-8111-111111111111", resource="https://vault.azure-double.localhost:7404"
 ```
 
 The client then gets a token for `https://vault.azure-double.localhost:7404/.default` and repeats the request. Secret operations work as they do on the [configured vault](README.md#what-it-emulates), including the `400 BadParameter` answer to an authorized request at a data-plane api-version the vault doesn't serve, or without one, before the request runs. Each identifier starts with the vault's own address, for example `https://sample-vault.vault.azure-double.localhost:7404/secrets/sample-secret/99d5ce0269034a1d8b22e2d06180d4dc`.

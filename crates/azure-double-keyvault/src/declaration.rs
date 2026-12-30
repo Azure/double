@@ -3,14 +3,17 @@
 //! checks for its vault routes.
 
 use azure_double_directory::DIRECTORY;
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, SPACE};
 use azure_double_provider::resources::RESOURCES;
 use azure_double_provider::{ADMISSION, Host};
 
 use crate::KeyVault;
 
-/// Key Vault's declaration: the service `key-vault`, which needs the tenant store and the service
-/// clock, serves the Key Vault listener, and serves the `/key-vault` management operations.
+/// Key Vault's declaration: the service `key-vault`, which serves the Key Vault listener and the
+/// `/key-vault` management operations.
+///
+/// It needs the tenant store, the service clock, and the environment's `Space`, whose network
+/// address its answers report.
 ///
 /// It also serves the vault operations on the Resource Manager listener, and registers its vaults
 /// with the platform's [`RESOURCES`] index, so the Resource Manager sees a vault in a group. The
@@ -23,12 +26,16 @@ pub fn declaration() -> Declaration {
         let directory = handles.require(&DIRECTORY)?;
         let clock = handles.require(&CLOCK)?;
         let resources = handles.require(&RESOURCES)?;
-        let vault = KeyVault::with_clock(directory, clock).with_resources(resources);
+        let space = handles.require(&SPACE)?;
+        let vault = KeyVault::with_clock(directory, clock)
+            .with_resources(resources)
+            .with_space(space);
         Ok(Built::new().provider(Box::new(vault)))
     })
     .needs(&DIRECTORY)
     .needs(&CLOCK)
     .needs(&RESOURCES)
+    .needs(&SPACE)
     .needs(&ADMISSION)
     .hosts(&[Host::KeyVault, Host::ResourceManager])
     .management(&["key-vault"])

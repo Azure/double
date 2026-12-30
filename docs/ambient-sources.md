@@ -83,6 +83,8 @@ The caller of `location(host)` passes the host's configured location each time i
 
 For one request, such as a sign-in attempt, the caller passes the address set for that request as `request`. The request's address wins over the environment's override, and the override wins over the connection's address. Reading the address doesn't change the environment. Service code that reports a caller's address, such as in a token's `ipaddr` claim, reads it from `network_address`.
 
+The running server offers its one `Space` to services as the `SPACE` platform handle, defined in [registry.rs](../crates/azure-double-provider/src/registry.rs). `azure-double start` reads the environment's address from [`AZURE_DOUBLE_NETWORK_ADDRESS`](start-azure-double.md#choose-the-callers-address-that-services-report). [Key Vault's declaration](../crates/azure-double-keyvault/src/declaration.rs) requires the handle and reports the address in `x-ms-keyvault-network-info`.
+
 These steps test location-dependent behavior without changing host settings.
 
 1. Create the environment's `Space` with `Space::default()`.

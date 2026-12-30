@@ -18,7 +18,7 @@ use azure_double_provider::portal_extension::PortalExtensions;
 use azure_double_provider::registry::StreamHandlers;
 use azure_double_provider::resources::Resources;
 use azure_double_provider::stream::{Connection, StreamHandler};
-use azure_double_provider::{Admission, Authorizer, Host, Origins, Provider};
+use azure_double_provider::{Admission, Authorizer, Host, Origins, Peer, Provider};
 use hyper::Request;
 use hyper::body::Incoming;
 use hyper::rt::{Read, Write};
@@ -332,11 +332,12 @@ struct Bound {
 }
 
 impl Bound {
-    /// Starts serving a connection this listener accepted. `watcher` lets an HTTP connection drain
-    /// when the server stops.
+    /// Starts serving a connection this listener accepted from `peer`. `watcher` lets an HTTP
+    /// connection drain when the server stops.
     fn spawn(
         &self,
         stream: TcpStream,
+        peer: SocketAddr,
         served: &Arc<Served>,
         origins: &Arc<Origins>,
         watcher: Watcher,
@@ -345,6 +346,7 @@ impl Bound {
             (Serves::Requests(hosts), None) => {
                 tokio::spawn(serve_connection(
                     TokioIo::new(stream),
+                    peer,
                     Arc::clone(hosts),
                     None,
                     Arc::clone(served),
@@ -355,6 +357,7 @@ impl Bound {
                 tokio::spawn(serve_tls(
                     tls.clone(),
                     stream,
+                    peer,
                     Arc::clone(hosts),
                     Arc::clone(served),
                     watcher,
@@ -494,11 +497,11 @@ async fn serve(
             break;
         };
         first = (first + 1) % bound.len();
-        let Ok((stream, _)) = accepted else {
+        let Ok((stream, peer)) = accepted else {
             time::sleep(ACCEPT_RETRY).await;
             continue;
         };
-        bound[index].spawn(stream, &served, &origins, connections.watcher());
+        bound[index].spawn(stream, peer, &served, &origins, connections.watcher());
     }
 
     // Closing the listeners first releases the ports while open HTTP connections drain. The
@@ -664,12 +667,21 @@ fn origin(scheme: &str, name: &str, port: u16) -> String {
 async fn serve_tls(
     tls: TlsAcceptor,
     stream: TcpStream,
+    peer: SocketAddr,
     hosts: Hosts,
     served: Arc<Served>,
     watcher: Watcher,
 ) {
     if let Some((stream, server_name)) = handshake(&tls, stream).await {
-        serve_connection(TokioIo::new(stream), hosts, server_name, served, watcher).await;
+        serve_connection(
+            TokioIo::new(stream),
+            peer,
+            hosts,
+            server_name,
+            served,
+            watcher,
+        )
+        .await;
     }
 }
 
@@ -714,9 +726,10 @@ async fn serve_stream(
 ///
 /// The connection is any byte stream, so a listener that adds TLS hands over the stream its
 /// handshake produces, with the server name the client sent, and requests are answered the same
-/// way on every listener.
+/// way on every listener. Each request carries `peer`, the address the connection comes from.
 async fn serve_connection<I>(
     io: I,
+    peer: SocketAddr,
     hosts: Hosts,
     server_name: Option<String>,
     served: Arc<Served>,
@@ -724,7 +737,8 @@ async fn serve_connection<I>(
 ) where
     I: Read + Write + Unpin + Send + 'static,
 {
-    let service = service_fn(move |request: Request<Incoming>| {
+    let service = service_fn(move |mut request: Request<Incoming>| {
+        request.extensions_mut().insert(Peer(peer));
         let served = Arc::clone(&served);
         let target = target_name(&request);
         let host = choose(&hosts, server_name.as_deref(), target.as_deref())

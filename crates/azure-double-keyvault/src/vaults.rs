@@ -553,6 +553,7 @@ fn child(parent: &KeyVault, request: &Request<'_>) -> KeyVault {
         configuration: Store::new(),
         authority_cache: Store::new(),
         clock: parent.clock.clone(),
+        space: parent.space.clone(),
         seed: Randomness::new().seed(),
         identifiers: AtomicU64::new(0),
         request_ids: AtomicU64::new(0),
@@ -781,6 +782,7 @@ fn document(
         "tenant": vault_tenant,
         "grants": grants,
         "purgeProtection": purge_protection,
+        "location": location,
     });
     Ok((resource, settings))
 }

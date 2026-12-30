@@ -246,20 +246,20 @@ A released client reaches the emulator through its vault URL, the Key Vault list
 <!-- table:point-a-client-at-the-emulator:start -->
 | Client | Summary | Details |
 | --- | --- | --- |
-| Azure.Security.KeyVault.Secrets 4.12.0 | The `SecretClient` constructor's `vaultUri` argument. | [Details](reference.yaml#L665) |
-| Azure.Identity 1.21.0 | The credential's `AuthorityHost` option. | [Details](reference.yaml#L668) |
-| Azure.Core 1.64.0 | No endpoint setting of its own; it carries the requests of clients built on it. | [Details](reference.yaml#L671) |
-| Azure.ResourceManager 1.14.0 | An `ArmEnvironment` with the local Resource Manager origin. | [Details](reference.yaml#L674) |
-| Azure.ResourceManager.KeyVault 1.5.0 | Through the `ArmClient`, creates, reads and deletes vaults. | [Details](reference.yaml#L677) |
-| azure-keyvault-secrets 4.12.0 | The `SecretClient` argument `vault_url`. | [Details](reference.yaml#L680) |
-| azure-identity 1.27.1 | The credential's `authority` keyword. | [Details](reference.yaml#L683) |
-| azure-core 1.41.0 | No endpoint setting of its own; it carries the requests of clients built on it. | [Details](reference.yaml#L686) |
-| azure-core 1.39.0 | No endpoint setting of its own; it carries the requests of clients built on it. | [Details](reference.yaml#L689) |
-| azure-cli 2.94.1 | No documented setting is verified against the vault routes. | [Details](reference.yaml#L692) |
-| azure-mgmt-keyvault 14.1.0 | No documented setting is verified against the vault routes. | [Details](reference.yaml#L695) |
-| azure-mgmt-resource 24.0.0 | No documented setting is verified against the vault routes. | [Details](reference.yaml#L698) |
-| azure-mgmt-core 1.6.0 | No documented setting is verified against the vault routes. | [Details](reference.yaml#L701) |
-| msal 1.39.0 | No endpoint setting; it requests tokens from an authority. | [Details](reference.yaml#L704) |
+| Azure.Security.KeyVault.Secrets 4.12.0 | The `SecretClient` constructor's `vaultUri` argument. | [Details](reference.yaml#L700) |
+| Azure.Identity 1.21.0 | The credential's `AuthorityHost` option. | [Details](reference.yaml#L703) |
+| Azure.Core 1.64.0 | No endpoint setting of its own; it carries the requests of clients built on it. | [Details](reference.yaml#L706) |
+| Azure.ResourceManager 1.14.0 | An `ArmEnvironment` with the local Resource Manager origin. | [Details](reference.yaml#L709) |
+| Azure.ResourceManager.KeyVault 1.5.0 | Through the `ArmClient`, creates, reads and deletes vaults. | [Details](reference.yaml#L712) |
+| azure-keyvault-secrets 4.12.0 | The `SecretClient` argument `vault_url`. | [Details](reference.yaml#L715) |
+| azure-identity 1.27.1 | The credential's `authority` keyword. | [Details](reference.yaml#L718) |
+| azure-core 1.41.0 | No endpoint setting of its own; it carries the requests of clients built on it. | [Details](reference.yaml#L721) |
+| azure-core 1.39.0 | No endpoint setting of its own; it carries the requests of clients built on it. | [Details](reference.yaml#L724) |
+| azure-cli 2.94.1 | No documented setting is verified against the vault routes. | [Details](reference.yaml#L727) |
+| azure-mgmt-keyvault 14.1.0 | No documented setting is verified against the vault routes. | [Details](reference.yaml#L730) |
+| azure-mgmt-resource 24.0.0 | No documented setting is verified against the vault routes. | [Details](reference.yaml#L733) |
+| azure-mgmt-core 1.6.0 | No documented setting is verified against the vault routes. | [Details](reference.yaml#L736) |
+| msal 1.39.0 | No endpoint setting; it requests tokens from an authority. | [Details](reference.yaml#L739) |
 <!-- table:point-a-client-at-the-emulator:end -->
 
 ## Coverage
@@ -307,29 +307,36 @@ The vault keeps each secret name's versions and its active or deleted state in o
 | `python-wildcard-vault-name` | The Python client reaches a vault under a wildcard origin. | Supported | [Details](reference.yaml#L475) |
 | `python-unconfigured-vault-name` | The Python client at an unconfigured vault name gets a `421`. | Supported | [Details](reference.yaml#L480) |
 | `authority-key-selection-and-audience-alias` | Key Vault's own v1 metadata selection isn't documented. | Not implemented | [Details](reference.yaml#L485) |
-| Vaults_CreateOrUpdate | Checked at api-version `2026-05-15`. | Supported | [Details](reference.yaml#L490) |
-| Vaults_Get | Checked at api-version `2026-05-15`. | Supported | [Details](reference.yaml#L495) |
-| Vaults_ListByResourceGroup | The Resource Manager listener answers `501`. | Unsupported | [Details](reference.yaml#L500) |
-| Vaults_ListBySubscription | The Resource Manager listener answers `501`. | Unsupported | [Details](reference.yaml#L505) |
-| Vaults_Delete | Checked at api-version `2026-05-15`. | Supported | [Details](reference.yaml#L510) |
-| Vaults_GetDeleted | The Resource Manager listener answers `501`. | Unsupported | [Details](reference.yaml#L515) |
-| Vaults_PurgeDeleted | The Resource Manager listener answers `501`. | Unsupported | [Details](reference.yaml#L520) |
-| Vaults_UpdateAccessPolicy | The Resource Manager listener answers `501`. | Unsupported | [Details](reference.yaml#L525) |
-| List vaults; inspect or purge deleted vaults; update access policies. | The Resource Manager listener answers `501` to these operations. | Unsupported | [Details](reference.yaml#L530) |
-| Register a cloud, sign in, and manage groups, vaults and secrets with az. | The Azure CLI isn't a supported client of this provider. | Unsupported | [Details](reference.yaml#L535) |
-| Sign in through the identity emulator and read group membership from Graph. | The vault doesn't call Microsoft Graph or issue tokens. | Unsupported | [Details](reference.yaml#L541) |
-| Inspect the same vault and secret state through the portal, CLI and API. | Secrets are visible only through the data-plane API. | Unsupported | [Details](reference.yaml#L547) |
-| Manage cryptographic keys or certificates. | The provider serves no keys or certificates routes. | Unsupported | [Details](reference.yaml#L552) |
-| `Vaults_List` | The Resource Manager listener answers `501`. | Unsupported | [Details](reference.yaml#L557) |
-| `Resources_List` | The Resource Manager listener answers `501`. | Unsupported | [Details](reference.yaml#L562) |
-| `POST /{tenant}/oauth2/v2.0/token` | Microsoft Entra ID serves this operation. | Entra ID | [Details](reference.yaml#L567) |
-| `GET /{tenant}/v2.0/.well-known/openid-configuration` | Microsoft Entra ID serves this operation. | Entra ID | [Details](reference.yaml#L572) |
-| `GET /{tenant}/.well-known/openid-configuration` | Microsoft Entra ID serves this operation. | Entra ID | [Details](reference.yaml#L577) |
-| `GET /metadata/endpoints` | Azure Resource Manager serves this operation. | Resource Manager | [Details](reference.yaml#L582) |
-| `ResourceGroups_CreateOrUpdate` | Azure Resource Manager serves this operation. | Resource Manager | [Details](reference.yaml#L587) |
-| `ResourceGroups_Get` | Azure Resource Manager serves this operation. | Resource Manager | [Details](reference.yaml#L592) |
-| `Subscriptions_List` | Azure Resource Manager serves this operation. | Resource Manager | [Details](reference.yaml#L597) |
-| `Tenants_List` | Azure Resource Manager serves this operation. | Resource Manager | [Details](reference.yaml#L602) |
+| Answer headers and body form | Answers with the headers and member order that Azure's recorded answers have. | Supported | [Details](reference.yaml#L490) |
+| Recorded error messages | Refuses with Azure's recorded error messages. | Supported | [Details](reference.yaml#L495) |
+| Bearer challenge without a scope | The `401` challenge names an authority and a resource, and no `scope`. | Supported | [Details](reference.yaml#L500) |
+| Vault region in an answer | `x-ms-keyvault-region` is `eastus` for the configured vault, as recorded. | Supported | [Details](reference.yaml#L505) |
+| Region of a vault whose location is a display name | A local choice. `West US 2` becomes `westus2`, without confirmed Azure parity. | Supported | [Details](reference.yaml#L510) |
+| Client request ID returned without being asked for | Unresolved. No recorded request leaves out `x-ms-return-client-request-id`. | Not implemented | [Details](reference.yaml#L515) |
+| Network description of an IPv6 caller | `x-ms-keyvault-network-info` is left out for an IPv6 caller. | Unsupported | [Details](reference.yaml#L520) |
+| Vaults_CreateOrUpdate | Checked at api-version `2026-05-15`. | Supported | [Details](reference.yaml#L525) |
+| Vaults_Get | Checked at api-version `2026-05-15`. | Supported | [Details](reference.yaml#L530) |
+| Vaults_ListByResourceGroup | The Resource Manager listener answers `501`. | Unsupported | [Details](reference.yaml#L535) |
+| Vaults_ListBySubscription | The Resource Manager listener answers `501`. | Unsupported | [Details](reference.yaml#L540) |
+| Vaults_Delete | Checked at api-version `2026-05-15`. | Supported | [Details](reference.yaml#L545) |
+| Vaults_GetDeleted | The Resource Manager listener answers `501`. | Unsupported | [Details](reference.yaml#L550) |
+| Vaults_PurgeDeleted | The Resource Manager listener answers `501`. | Unsupported | [Details](reference.yaml#L555) |
+| Vaults_UpdateAccessPolicy | The Resource Manager listener answers `501`. | Unsupported | [Details](reference.yaml#L560) |
+| List vaults; inspect or purge deleted vaults; update access policies. | The Resource Manager listener answers `501` to these operations. | Unsupported | [Details](reference.yaml#L565) |
+| Register a cloud, sign in, and manage groups, vaults and secrets with az. | The Azure CLI isn't a supported client of this provider. | Unsupported | [Details](reference.yaml#L570) |
+| Sign in through the identity emulator and read group membership from Graph. | The vault doesn't call Microsoft Graph or issue tokens. | Unsupported | [Details](reference.yaml#L576) |
+| Inspect the same vault and secret state through the portal, CLI and API. | Secrets are visible only through the data-plane API. | Unsupported | [Details](reference.yaml#L582) |
+| Manage cryptographic keys or certificates. | The provider serves no keys or certificates routes. | Unsupported | [Details](reference.yaml#L587) |
+| `Vaults_List` | The Resource Manager listener answers `501`. | Unsupported | [Details](reference.yaml#L592) |
+| `Resources_List` | The Resource Manager listener answers `501`. | Unsupported | [Details](reference.yaml#L597) |
+| `POST /{tenant}/oauth2/v2.0/token` | Microsoft Entra ID serves this operation. | Entra ID | [Details](reference.yaml#L602) |
+| `GET /{tenant}/v2.0/.well-known/openid-configuration` | Microsoft Entra ID serves this operation. | Entra ID | [Details](reference.yaml#L607) |
+| `GET /{tenant}/.well-known/openid-configuration` | Microsoft Entra ID serves this operation. | Entra ID | [Details](reference.yaml#L612) |
+| `GET /metadata/endpoints` | Azure Resource Manager serves this operation. | Resource Manager | [Details](reference.yaml#L617) |
+| `ResourceGroups_CreateOrUpdate` | Azure Resource Manager serves this operation. | Resource Manager | [Details](reference.yaml#L622) |
+| `ResourceGroups_Get` | Azure Resource Manager serves this operation. | Resource Manager | [Details](reference.yaml#L627) |
+| `Subscriptions_List` | Azure Resource Manager serves this operation. | Resource Manager | [Details](reference.yaml#L632) |
+| `Tenants_List` | Azure Resource Manager serves this operation. | Resource Manager | [Details](reference.yaml#L637) |
 
 <details>
 <summary>The coverage matrix that the portal catalog reads</summary>
@@ -367,6 +374,13 @@ The vault keeps each secret name's versions and its active or deleted state in o
 | `python-wildcard-vault-name` | Supported | Required. Acceptance: not run. [Details](#coverage-details) |
 | `python-unconfigured-vault-name` | Supported | Required. Acceptance: not run. [Details](#coverage-details) |
 | `authority-key-selection-and-audience-alias` | Not implemented | General Microsoft token-validation guidance does not establish Azure Key Vault's own metadata-selection algorithm for v1 tokens, so the vault validates tokens against the configured authority's discovery metadata and signing keys instead of reproducing it. Acceptance of the listener-derived audience and the application ID alias `cfa8b339-82a2-471a-a3c9-0fc0be7a4093` is tested in `key-vault-audience-alias`. |
+| Answer headers and body form | Supported | Source: the [recording from Azure](../../../tests/acceptance/key-vault/azure-exchanges.json), made with `Azure.Security.KeyVault.Secrets` 4.12.0. The suite compares every exchange of the .NET client with it, and the [HTTP test](../../../crates/azure-double/tests/key_vault_authorization.rs) `an_answer_has_the_form_of_azures_recorded_answer` checks the headers and the order. See [Secret state and client checks](secrets.md). |
+| Recorded error messages | Supported | Source: the [recording from Azure](../../../tests/acceptance/key-vault/azure-exchanges.json), made with `Azure.Security.KeyVault.Secrets` 4.12.0. The suite compares every exchange of the .NET client with it, and the [HTTP test](../../../crates/azure-double/tests/key_vault_authorization.rs) `a_refusal_has_the_message_of_azures_recorded_refusal` checks the messages, `a_disabled_version_is_refused_as_azure_refuses_it` checks a disabled version's, and the [backup test](../../../crates/azure-double/tests/key_vault_backup.rs) `malformed_backup_does_not_create_a_secret` checks a malformed backup's. See [Secret state and client checks](secrets.md). |
+| Bearer challenge without a scope | Supported | Source: the [recording from Azure](../../../tests/acceptance/key-vault/azure-exchanges.json), made with `Azure.Security.KeyVault.Secrets` 4.12.0. The suite compares every exchange of the .NET client with it, and the [HTTP test](../../../crates/azure-double/tests/key_vault_authorization.rs) `a_request_without_a_valid_token_gets_the_documented_401_and_challenge` checks the whole challenge. |
+| Vault region in an answer | Supported | Source: the [recording from Azure](../../../tests/acceptance/key-vault/azure-exchanges.json), whose vault is in East US and whose answers all have `x-ms-keyvault-region: eastus`. The suite compares every exchange of the .NET client with it. |
+| Region of a vault whose location is a display name | Supported | A local choice without confirmed Azure parity: Azure Double puts the vault's location in lowercase and leaves out its spaces. The recording shows `eastus` only, and no published Key Vault contract describes the header. The [HTTP test](../../../crates/azure-double/tests/key_vault_endpoint.rs) `a_created_vault_answers_from_its_own_region` checks Azure Double's conversion, not Azure's answer. |
+| Client request ID returned without being asked for | Not implemented | Unresolved: every recorded request has `x-ms-return-client-request-id: true`, and Azure returns `x-ms-client-request-id` in each answer. No published Key Vault contract states the answer to a request without it. Azure Double leaves the header out. |
+| Network description of an IPv6 caller | Unsupported | The recording shows only the IPv4 form of `x-ms-keyvault-network-info`, so the answer to an IPv6 caller leaves the header out. The [provider test](../../../crates/azure-double-keyvault/tests/gate.rs) `an_answer_to_an_ipv6_caller_has_no_network_description` checks it. |
 | Vaults_CreateOrUpdate | Supported | Checked at api-version `2026-05-15` by the [HTTP tests](../../../crates/azure-double/tests/key_vault_endpoint.rs) and the [released-client check](../../../tests/acceptance/key-vault-endpoint/README.md). See [Vaults created through Resource Manager](vaults.md). Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json |
 | Vaults_Get | Supported | Checked at api-version `2026-05-15` by the [HTTP tests](../../../crates/azure-double/tests/key_vault_endpoint.rs) and the [released-client check](../../../tests/acceptance/key-vault-endpoint/README.md). See [Vaults created through Resource Manager](vaults.md). Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json |
 | Vaults_ListByResourceGroup | Unsupported | The Resource Manager listener serves only [creating, reading and deleting vaults](vaults.md); it answers `501` to this operation. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
@@ -402,23 +416,23 @@ Each row here adds what the matrix row that links it leaves out.
 <!-- table:coverage-details:start -->
 | Behavior | Summary | Details |
 | --- | --- | --- |
-| `dotnet-refuses-http-authentication` | Sends no authenticated request to the portal's plain-HTTP listener. | [Details](reference.yaml#L610) |
-| `api-version-rejection-details` | An HTTP regression test checks the `400`; Azure's answer is unknown. | [Details](reference.yaml#L613) |
-| `unsupported-api-version-error` | Azure Double's own `400` `BadParameter`; the write stores nothing. | [Details](reference.yaml#L616) |
-| `python-unsupported-api-version-error` | Azure Double's own `400` `BadParameter`; the write stores nothing. | [Details](reference.yaml#L619) |
-| `python-wildcard-vault-name` | Covers the Python challenge policy's resource check. | [Details](reference.yaml#L622) |
-| `python-unconfigured-vault-name` | Azure Double's own `421` naming both hosts; the write stores nothing. | [Details](reference.yaml#L625) |
-| `certificate-client-credentials` | Signs in at Azure Double's own HTTPS authority; cloud validation is unproven. | [Details](reference.yaml#L628) |
-| `unregistered-certificate-refused` | HTTP 401 with `invalid_client` and code `700027`. | [Details](reference.yaml#L631) |
-| `python-certificate-needs-instance-discovery` | Stops during discovery, before it requests a token. | [Details](reference.yaml#L634) |
-| `POST /{tenant}/oauth2/v2.0/token` | The authority listener serves it; the Key Vault listener doesn't. | [Details](reference.yaml#L637) |
-| `GET /{tenant}/v2.0/.well-known/openid-configuration` | The authority listener serves it; the Key Vault listener doesn't. | [Details](reference.yaml#L640) |
-| `GET /{tenant}/.well-known/openid-configuration` | The authority listener serves it; the Key Vault listener doesn't. | [Details](reference.yaml#L643) |
-| `GET /metadata/endpoints` | The Resource Manager listener serves it at `api-version=2022-09-01`. | [Details](reference.yaml#L646) |
-| `ResourceGroups_CreateOrUpdate` | The Resource Manager listener serves it at three api-versions. | [Details](reference.yaml#L649) |
-| `ResourceGroups_Get` | The Resource Manager listener serves it at three api-versions. | [Details](reference.yaml#L652) |
-| `Subscriptions_List` | The Resource Manager listener serves it at three api-versions. | [Details](reference.yaml#L655) |
-| `Tenants_List` | The Resource Manager listener serves it at three api-versions. | [Details](reference.yaml#L658) |
+| `dotnet-refuses-http-authentication` | Sends no authenticated request to the portal's plain-HTTP listener. | [Details](reference.yaml#L645) |
+| `api-version-rejection-details` | An HTTP regression test checks the `400`; Azure's answer is unknown. | [Details](reference.yaml#L648) |
+| `unsupported-api-version-error` | Azure Double's own `400` `BadParameter`; the write stores nothing. | [Details](reference.yaml#L651) |
+| `python-unsupported-api-version-error` | Azure Double's own `400` `BadParameter`; the write stores nothing. | [Details](reference.yaml#L654) |
+| `python-wildcard-vault-name` | Covers the Python challenge policy's resource check. | [Details](reference.yaml#L657) |
+| `python-unconfigured-vault-name` | Azure Double's own `421` naming both hosts; the write stores nothing. | [Details](reference.yaml#L660) |
+| `certificate-client-credentials` | Signs in at Azure Double's own HTTPS authority; cloud validation is unproven. | [Details](reference.yaml#L663) |
+| `unregistered-certificate-refused` | HTTP 401 with `invalid_client` and code `700027`. | [Details](reference.yaml#L666) |
+| `python-certificate-needs-instance-discovery` | Stops during discovery, before it requests a token. | [Details](reference.yaml#L669) |
+| `POST /{tenant}/oauth2/v2.0/token` | The authority listener serves it; the Key Vault listener doesn't. | [Details](reference.yaml#L672) |
+| `GET /{tenant}/v2.0/.well-known/openid-configuration` | The authority listener serves it; the Key Vault listener doesn't. | [Details](reference.yaml#L675) |
+| `GET /{tenant}/.well-known/openid-configuration` | The authority listener serves it; the Key Vault listener doesn't. | [Details](reference.yaml#L678) |
+| `GET /metadata/endpoints` | The Resource Manager listener serves it at `api-version=2022-09-01`. | [Details](reference.yaml#L681) |
+| `ResourceGroups_CreateOrUpdate` | The Resource Manager listener serves it at three api-versions. | [Details](reference.yaml#L684) |
+| `ResourceGroups_Get` | The Resource Manager listener serves it at three api-versions. | [Details](reference.yaml#L687) |
+| `Subscriptions_List` | The Resource Manager listener serves it at three api-versions. | [Details](reference.yaml#L690) |
+| `Tenants_List` | The Resource Manager listener serves it at three api-versions. | [Details](reference.yaml#L693) |
 <!-- table:coverage-details:end -->
 
 ## Seed and inspect data
@@ -452,8 +466,8 @@ The `created` and `updated` times come from the instance's [service time](../../
 - The vault uses the [configured authority](configure.md) to fetch discovery metadata and signing keys. It doesn't select a discovery endpoint from the token's issuer.
 - Deleted secrets keep a fixed 90-day retention: `scheduledPurgeDate` is 90 days after deletion and `recoverableDays` is 90 whatever the vault's configuration. The provider never purges a deleted secret automatically; only the purge operation removes it.
 - The error for a purge that purge protection refuses carries `code` `Forbidden` and a message but no `innererror.code`, because that specific code isn't established; the disabled-secret error carries the real `Forbidden` code and message. A conflict with a recoverable deleted secret carries `innererror.code` `ObjectIsDeletedButRecoverable`. A Restore or Recover that conflicts with a live secret of the same name carries `code` `Conflict` and a message but no `innererror.code`, because no secret-specific code is established.
-- `SecretNotFound` and `InvalidRequest` errors carry a `message` in the provider's own words that identifies the operation. The pinned specification's `Error` definition includes `message` but gives no fixed text, so the wording isn't Azure's. Compare `code` and status instead of message text.
-- The provider sends only `x-ms-request-id` on responses, as a seeded GUID. It doesn't send `x-ms-keyvault-region`, `x-ms-keyvault-service-version` or `x-ms-keyvault-network-info`, because it has no region concept.
+- The errors that [Secret state and client checks](secrets.md) lists have Azure's recorded messages. Every other error has a `message` in the provider's own words. The pinned specification's `Error` definition includes `message` but gives no fixed text, so for those errors compare `code` and status instead of message text.
+- The provider sends `x-ms-request-id` on responses, as a seeded GUID. [Secret state and client checks](secrets.md) lists the other headers of a secrets answer and where their values come from.
 - The resource that the vault's `401` bearer challenge names comes from the Key Vault listener's origin instead of Azure Key Vault's `https://vault.azure.net`. For a vault whose name is under the name suffix it's the vault's name without its first label, with the vault's port: a vault at `contoso.vault.azure-double.localhost:7404` gets `https://vault.azure-double.localhost:7404`, as a public vault at `<vault>.vault.azure.net` challenges for `https://vault.azure.net`. Under a wildcard origin every vault shares the origin without its `*.` label, the same value for `https://*.vault.azure-double.localhost:7404`. That is the Key Vault DNS suffix a client registers for a wildcard origin. A `vault.azure-double.localhost` origin gets `https://azure-double.localhost:7404`. For any other origin it's the origin's scheme and host, such as `https://localhost`. [Client settings](configure.md#client-settings) lists which origins pass released clients' default challenge-resource verification.
 - The vault accepts a token whose audience is its challenge resource, the Key Vault audience of the cloud Azure Double serves, or the Key Vault application ID `cfa8b339-82a2-471a-a3c9-0fc0be7a4093`. It rejects any other audience. The cloud's Key Vault audience has no port: `https://vault.azure.net` by default, and `https://vault.<suffix>` with `--addressing named`. So a client that asks for a Key Vault token without a challenge, such as `az account get-access-token --resource https://vault.azure.net` by default, gets a token that every vault accepts. With `--addressing named` the vault rejects `https://vault.azure.net`. [`each_clouds_vaults_accept_its_key_vault_audience_only`](../../../crates/azure-double/tests/addressing.rs) checks both setups.
 - The vault serves only API versions `7.4`, `7.5` and `2026-04-01`. The released clients also list versions such as `7.0` to `7.3`, `7.6` and `2016-10-01` ([Python `ApiVersion`](https://github.com/Azure/azure-sdk-for-python/blob/9030ffbf15e91548d736952546a2d881a77f2e36/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_shared/client_base.py)), and Azure serves some of them. Azure Double's behavior at those versions isn't proven, so it answers a request at one of them, or without `api-version`, with its own `400` `BadParameter` error, which names the requested version and the versions it serves. The [pinned Secrets specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json) marks `api-version` required and gives no error for either case, so the status, code and message are Azure Double's, not Azure's.

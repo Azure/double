@@ -255,11 +255,8 @@ impl Results {
         self.run.secrets = secrets;
         for case in &mut self.cases {
             case.exchanges = match rules {
-                Some(rules) => case
-                    .exchanges
-                    .iter()
-                    .map(|raw| rules.exchange(raw, &self.run))
-                    .collect::<Result<_, _>>()
+                Some(rules) => rules
+                    .case(&case.exchanges, &self.run)
                     .map_err(|error| format!("In an exchange of the case {}, {error}.", case.id))?,
                 None => Vec::new(),
             };

@@ -64,6 +64,10 @@ authority address, and the users who can sign in to it, and --output json lists 
 \"tenants\". Without the authority service, no one can sign in, so the banner gives no authority
 address and --output json gives it as null.
 
+Set AZURE_DOUBLE_NETWORK_ADDRESS to an IP address to choose the address that services report as
+each caller's, as Key Vault does in x-ms-keyvault-network-info. Without it, they report the
+address each connection comes from. It changes no listener and no connection.
+
 Set AZURE_DOUBLE_SHOW_SECRETS=1 to debug a refused Blob Storage signature. The error quotes the
 string that was signed, and without the variable it redacts the secrets in it.
 

@@ -9,8 +9,10 @@ evidence stay in each suite's test programs and judge.
 
 from collections import namedtuple
 import json
+import os
 from pathlib import Path
 import subprocess
+import tempfile
 
 # One named test's process: `code` is its exit status, or None when it ran past the timeout.
 Run = namedtuple("Run", "test method code stdout stderr")
@@ -31,15 +33,31 @@ def selected(names, case_id, suffix):
     return [test for test in names.get(case_id, []) if test.split("::")[0].endswith(suffix)]
 
 
-def run_test(root, test, command, timeout):
-    """Runs one named test in its own process from the suite's folder."""
+def run_test(root, test, command, timeout, exchanges=None):
+    """Runs one named test in its own process from the suite's folder.
+
+    The test finds the file `exchanges` in `ACCEPTANCE_EXCHANGES`, and can write its exchanges there.
+    """
     method = test.split("::")[1]
+    environment = dict(os.environ, ACCEPTANCE_EXCHANGES=str(exchanges)) if exchanges else None
     try:
         finished = subprocess.run(command(method), cwd=root, capture_output=True, text=True,
-                                  timeout=timeout, check=False)
+                                  timeout=timeout, check=False, env=environment)
     except subprocess.TimeoutExpired as error:
         return Run(test, method, None, text(error.stdout), text(error.stderr))
     return Run(test, method, finished.returncode, text(finished.stdout), text(finished.stderr))
+
+
+def recorded(file, replacements):
+    """The exchanges a test wrote to `file`, if any. Adds the values of its run they hold to `replacements`."""
+    if not file.exists():
+        return []
+    written = json.loads(file.read_text())
+    for placeholder, value in written["replacements"].items():
+        if replacements.setdefault(placeholder, value) != value:
+            raise ValueError(f"Two tests of one case give {placeholder} different values, "
+                             "so the case's exchanges can't be compared.")
+    return written["exchanges"]
 
 
 def run_suite(root, results, suffix, command, judge, timeout, skip=None):
@@ -63,9 +81,22 @@ def run_suite(root, results, suffix, command, judge, timeout, skip=None):
         if reason:
             cases.append({"id": case["id"], "outcome": "error", "tests": [], "detail": reason})
             continue
-        runs = [run_test(root, test, command, timeout) for test in tests]
+        runs, exchanges, replacements, unusable = [], [], {}, None
+        for test in tests:
+            # A folder of its own, so that no test can read or replace what another test wrote.
+            with tempfile.TemporaryDirectory() as folder:
+                file = Path(folder) / "exchanges.json"
+                runs.append(run_test(root, test, command, timeout, file))
+                try:
+                    exchanges += recorded(file, replacements)
+                except ValueError as error:
+                    unusable = str(error)
         failures, detail = judge(case, runs)
-        cases.append({"id": case["id"], "outcome": "failed" if failures else "passed",
-                      "detail": detail, "tests": tests})
+        outcome = "failed" if failures else "passed"
+        if unusable:
+            outcome, detail, exchanges = "error", unusable, []
+        cases.append({"id": case["id"], "outcome": outcome,
+                      "detail": detail, "tests": tests, "exchanges": exchanges,
+                      "replacements": replacements})
     Path(results).write_text(json.dumps({"cases": cases}, indent=2))
     return 0

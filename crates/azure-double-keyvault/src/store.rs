@@ -95,6 +95,15 @@ fn find<'a>(secret: &'a Secret, version: Option<&str>) -> Option<&'a SecretVersi
     }
 }
 
+/// Answers that the vault has no secret with `identifier`, a name or a name and a version, in the
+/// words Azure answers a read and a purge of such a secret in.
+fn missing(vault: &KeyVault, identifier: &str) -> Response {
+    vault.response(
+        StatusCode::NOT_FOUND,
+        &json!({"error":{"code":"SecretNotFound","message":format!("A secret with (name/id) {identifier} was not found in this key vault. If you recently deleted this secret you may be able to recover it using the correct recovery command. For help resolving this issue, please see https://go.microsoft.com/fwlink/?linkid=2125182")}}),
+    )
+}
+
 pub(crate) fn get(
     vault: &KeyVault,
     call: &Call<'_>,
@@ -102,22 +111,17 @@ pub(crate) fn get(
     name: &str,
     version: Option<&str>,
 ) -> Response {
+    let identifier = version.map_or_else(|| name.to_owned(), |version| format!("{name}/{version}"));
     let Some(secret) = vault.secret(name) else {
-        return vault.response(
-            StatusCode::NOT_FOUND,
-            &json!({"error":{"code":"SecretNotFound","message":"GetSecret: The requested secret was not found."}}),
-        );
+        return missing(vault, &identifier);
     };
     let Some(version) = find(&secret, version) else {
-        return vault.response(
-            StatusCode::NOT_FOUND,
-            &json!({"error":{"code":"SecretNotFound","message":"GetSecret: The requested secret version was not found."}}),
-        );
+        return missing(vault, &identifier);
     };
     if !version.enabled {
         return vault.response(
             StatusCode::FORBIDDEN,
-            &json!({"error":{"code":"Forbidden","message":"Operation get is not allowed on a disabled secret."}}),
+            &json!({"error":{"code":"Forbidden","message":"Operation get is not allowed on a disabled secret.","innererror":{"code":"SecretDisabled"}}}),
         );
     }
     vault.response(
@@ -325,7 +329,7 @@ pub(crate) fn deleted(
                 || {
                     vault.response(
                         StatusCode::NOT_FOUND,
-                        &json!({"error":{"code":"SecretNotFound","message":format!("GetDeletedSecret: deleted secret '{name}' was not found.")}}),
+                        &json!({"error":{"code":"SecretNotFound","message":format!("Deleted Secret not found: {name}")}}),
                     )
                 },
                 |entry| {
@@ -415,10 +419,7 @@ pub(crate) fn purge(vault: &KeyVault, configuration: &Value, name: &str) -> Resp
             .get(name)
             .filter(|entry| matches!(&*entry.value, SecretState::Deleted(_)))
         else {
-            return vault.response(
-                StatusCode::NOT_FOUND,
-                &json!({"error":{"code":"SecretNotFound","message":format!("PurgeDeletedSecret: deleted secret '{name}' was not found.")}}),
-            );
+            return missing(vault, name);
         };
         if vault
             .secrets

@@ -287,6 +287,222 @@ fn a_recording_compares_a_recorded_case_and_passes_one_that_azure_skipped() {
 }
 
 #[test]
+fn only_the_last_answer_to_a_request_asked_again_is_kept_when_the_rules_say_so() {
+    let read = |target: &str, status: u16, body: &str| {
+        let mut read = raw("Azure", body);
+        read["request"]["method"] = json!("GET");
+        read["request"]["target"] = json!(target);
+        read["response"]["status"] = json!(status);
+        read
+    };
+    let polled = [
+        read("/box", 404, "wait"),
+        read("/box", 404, "wait"),
+        read("/box", 200, "done"),
+    ];
+    let all = Rules::parse(RULES).unwrap();
+    assert_eq!(all.case(&polled, &Run::default()).unwrap().len(), 3);
+
+    let last =
+        Rules::parse(&RULES.replace("\"redact\"", "\"repeats\": \"last\", \"redact\"")).unwrap();
+    let write = |status: u16, body: &str| {
+        let mut write = raw("Azure", body);
+        write["response"]["status"] = json!(status);
+        write
+    };
+    let mut exchanges = polled.to_vec();
+    // Two reads that differ only in a value a pattern replaces are two requests.
+    exchanges.push(read("/box/2026-01-02", 200, "one day"));
+    exchanges.push(read("/box/2026-03-04", 200, "another day"));
+    // A request without a token and the same request with one are two requests.
+    let mut challenged = read("/box/2026-03-04", 401, "challenge");
+    challenged["request"]["headers"] = json!({"x-ms-date": "2026-01-02"});
+    exchanges.insert(4, challenged);
+    // A write asked again counts only after an answer that says to try again.
+    exchanges.push(write(503, "busy"));
+    exchanges.push(write(201, "made"));
+    exchanges.push(write(201, "made again"));
+    let kept = last.case(&exchanges, &Run::default()).unwrap();
+    let bodies: Vec<_> = kept.iter().map(|kept| &kept["response"]["body"]).collect();
+    assert_eq!(
+        bodies,
+        [
+            "done",
+            "one day",
+            "challenge",
+            "another day",
+            "made",
+            "made again"
+        ]
+    );
+
+    // An answer that isn't kept is checked for secrets too.
+    exchanges[0]["response"]["headers"]["x-ms-trace"] = json!("key2026-01-02");
+    let error = last.case(&exchanges, &run("http://a", "a")).unwrap_err();
+    assert_eq!(
+        error,
+        "the response header x-ms-trace holds a secret of the run"
+    );
+}
+
+#[test]
+fn the_pages_of_one_list_are_one_exchange_when_the_rules_name_them() {
+    let page = |target: &str, body: &str| {
+        let mut page = raw("Azure", body);
+        page["request"]["target"] = json!(target);
+        page
+    };
+    let pages = [
+        page(
+            "/items",
+            r#"{"value":[{"b":1,"a":2}],"nextLink":"https://service/items?skip=1"}"#,
+        ),
+        page(
+            "/items?skip=1",
+            r#"{"value":[],"nextLink":"https://service/items?skip=2"}"#,
+        ),
+        page(
+            "/items?skip=2",
+            r#"{"value":[{"c":"2026-01-02"}],"nextLink":null}"#,
+        ),
+        page("/items", r#"{"value":[],"nextLink":null}"#),
+        page(
+            "/other",
+            r#"{"value":[{"d":4}],"nextLink":null,"more":true}"#,
+        ),
+    ];
+    // The pages are joined before a pattern replaces the date, which leaves a body that isn't JSON.
+    let whole = r#"{"value":[{"b":1,"a":2},{"c":"{day}"}],"nextLink":null}"#;
+
+    let apart = Rules::parse(RULES).unwrap();
+    assert_eq!(apart.case(&pages, &Run::default()).unwrap().len(), 5);
+
+    let named = r#""pages": {"items": "value", "next": "nextLink"}, "redact""#;
+    let joined = Rules::parse(&RULES.replace("\"redact\"", named)).unwrap();
+    let kept = joined.case(&pages, &Run::default()).unwrap();
+    let bodies: Vec<_> = kept.iter().map(|kept| &kept["response"]["body"]).collect();
+    assert_eq!(
+        bodies,
+        [
+            whole,
+            pages[3]["response"]["body"].as_str().unwrap(),
+            pages[4]["response"]["body"].as_str().unwrap()
+        ]
+    );
+    assert_eq!(kept[0]["request"]["target"], "/items");
+    assert_eq!(
+        kept[0]["response"]["headers"]["content-length"],
+        whole.len().to_string()
+    );
+}
+
+/// A `429` between two pages is dropped before the pages are joined, and a whole list that the
+/// client reads again is dropped after. Both are still checked for secrets.
+#[test]
+fn a_page_asked_again_does_not_split_its_list() {
+    let read = |target: &str, status: u16, body: &str| {
+        let mut read = raw("Azure", body);
+        read["request"]["method"] = json!("GET");
+        read["request"]["target"] = json!(target);
+        read["response"]["status"] = json!(status);
+        read
+    };
+    let first = || {
+        read(
+            "/items",
+            200,
+            r#"{"value":[1],"nextLink":"https://s/items?skip=1"}"#,
+        )
+    };
+    let second = |body: &str| read("/items?skip=1", 200, body);
+    let mut exchanges = [
+        first(),
+        read("/items?skip=1", 429, "busy"),
+        second(r#"{"value":[2],"nextLink":null}"#),
+        first(),
+        second(r#"{"value":[3],"nextLink":null}"#),
+    ];
+    let named = r#""pages": {"items": "value", "next": "nextLink"}, "redact""#;
+    let every = RULES.replace("\"redact\"", named);
+    let last = every.replace("\"redact\"", "\"repeats\": \"last\", \"redact\"");
+    let run = run("http://account-q", "account-q");
+    let bodies = |rules: &str| -> Vec<_> {
+        let kept = Rules::parse(rules).unwrap().case(&exchanges, &run).unwrap();
+        kept.iter()
+            .map(|kept| kept["response"]["body"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(bodies(&last), [r#"{"value":[1,3],"nextLink":null}"#]);
+    // Rules that keep every answer keep the refusal, which splits the list.
+    assert_eq!(bodies(&every).len(), 4);
+
+    exchanges[1]["response"]["headers"]["x-ms-trace"] = json!("key2026-01-02");
+    let error = Rules::parse(&last)
+        .unwrap()
+        .case(&exchanges, &run)
+        .unwrap_err();
+    assert!(error.ends_with(" holds a secret of the run"), "{error}");
+}
+
+#[test]
+fn a_secret_in_a_page_that_joining_drops_is_refused() {
+    let named = r#""pages": {"items": "value", "next": "nextLink"}, "redact""#;
+    let rules = Rules::parse(&RULES.replace("\"redact\"", named)).unwrap();
+    let mut pages = [
+        (
+            "/items",
+            r#"{"value":[],"nextLink":"https://s/items?skip=1"}"#,
+        ),
+        (
+            "/items?skip=1",
+            r#"{"value":[],"nextLink":"https://s/items?skip=2"}"#,
+        ),
+        ("/items?skip=2", r#"{"value":[],"nextLink":null}"#),
+    ]
+    .map(|(target, body)| {
+        let mut page = raw("Azure", body);
+        page["request"]["target"] = json!(target);
+        page
+    });
+    let run = run("http://a", "a");
+    assert_eq!(rules.case(&pages, &run).unwrap().len(), 1);
+
+    pages[1]["response"]["headers"]["x-ms-trace"] = json!("key2026-01-02");
+    let error = rules.case(&pages, &run).unwrap_err();
+    assert!(error.ends_with(" holds a secret of the run"), "{error}");
+}
+
+#[test]
+fn the_items_of_an_unordered_list_are_compared_in_the_order_of_their_comparable_text() {
+    let list = |target: &str, body: &str| {
+        let mut list = raw("Azure", body);
+        list["request"]["target"] = json!(target);
+        list
+    };
+    // The service lists versions by identifiers it makes up, which the pattern replaces.
+    let one = r#"{"value":[{"id":"2026-01-02","kind":"b"},{"id":"2026-03-04","kind":"a"}],"nextLink":null}"#;
+    let other = r#"{"value":[{"id":"2026-05-06","kind":"a"},{"id":"2026-07-08","kind":"b"}],"nextLink":null}"#;
+    let named =
+        r#""pages": {"items": "value", "next": "nextLink", "unordered": ["/versions$"]}, "redact""#;
+    let rules = Rules::parse(&RULES.replace("\"redact\"", named)).unwrap();
+    let body = |target: &str, body: &str| {
+        rules.case(&[list(target, body)], &Run::default()).unwrap()[0]["response"]["body"].clone()
+    };
+    let sorted =
+        r#"{"value":[{"id":"{day}","kind":"a"},{"id":"{day}","kind":"b"}],"nextLink":null}"#;
+    assert_eq!(body("/box/versions", one), sorted);
+    assert_eq!(body("/box/versions", other), sorted);
+    assert_ne!(body("/box", one), body("/box", other));
+
+    let bad = named.replace("/versions$", "(");
+    assert!(
+        Rules::parse(&RULES.replace("\"redact\"", &bad))
+            .unwrap_err()
+            .starts_with("invalid rules")
+    );
+}
+
+#[test]
 fn a_rules_file_with_an_unknown_field_or_a_bad_pattern_is_refused() {
     let unknown = RULES.replace("\"redact\"", "\"exceptions\": [], \"redact\"");
     assert!(

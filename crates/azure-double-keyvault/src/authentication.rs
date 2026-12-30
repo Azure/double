@@ -20,12 +20,21 @@ pub(crate) fn challenge(vault: &KeyVault, call: &Call<'_>, configuration: &Value
         .unwrap_or("http://localhost/");
     let tenant = configuration["tenant"].as_str().unwrap_or("common");
     let resource = vault.audience(call);
+    let message = if call
+        .request
+        .headers()
+        .contains_key(azure_double_provider::http::header::AUTHORIZATION)
+    {
+        "The bearer token was not accepted."
+    } else {
+        "AKV10000: Request is missing a Bearer, PoP, or MTLS_POP token."
+    };
     let mut response = vault.response(
         StatusCode::UNAUTHORIZED,
-        &json!({"error":{"code":"Unauthorized","message":"The bearer token was not accepted."}}),
+        &json!({"error":{"code":"Unauthorized","message":message}}),
     );
     let challenge = format!(
-        "Bearer authorization=\"{}{tenant}\", resource=\"{resource}\", scope=\"{resource}/.default\"",
+        "Bearer authorization=\"{}{tenant}\", resource=\"{resource}\"",
         origin.trim_end_matches('/').to_owned() + "/"
     );
     response.headers_mut().insert(
@@ -40,39 +49,43 @@ pub(crate) fn challenge(vault: &KeyVault, call: &Call<'_>, configuration: &Value
 /// Key Vault's own checks of a request: the bearer token first, then whether the caller's grants
 /// hold the route's permission.
 ///
-/// It returns the action it judged, which is the permission's name, and what the checks concluded
-/// as a [`Verdict`]. The caller answers as the authorization point decides.
+/// It returns the action it judged, which is the permission's name, what the checks concluded as a
+/// [`Verdict`], and the object ID of the grant that allowed the request, when one did. The caller
+/// answers as the authorization point decides.
 pub(crate) fn judge(
     vault: &KeyVault,
     call: &Call<'_>,
     route: SecretRoute<'_>,
     configuration: &Value,
     now: i64,
-) -> (&'static str, Verdict) {
+) -> (&'static str, Verdict, Option<String>) {
     let action = permission_for(route);
     let Some(caller) = validate(vault, call, configuration, now) else {
         let response = challenge(vault, call, configuration);
         return (
             action,
             refused(configuration, response, Stage::Authentication),
+            None,
         );
     };
     // Object IDs are GUIDs, so a grant matches the caller's object ID in any letter case.
-    let allowed = configuration["grants"].as_object().is_some_and(|grants| {
-        caller.principals.iter().any(|id| {
-            grants.iter().any(|(granted, permissions)| {
-                granted.eq_ignore_ascii_case(id)
-                    && permissions.as_array().is_some_and(|permissions| {
-                        permissions
-                            .iter()
-                            .any(|value| value.as_str() == Some(action))
-                    })
-            })
+    let grant = configuration["grants"].as_object().and_then(|grants| {
+        grants.iter().find_map(|(granted, permissions)| {
+            let held = caller
+                .principals
+                .iter()
+                .any(|id| granted.eq_ignore_ascii_case(id));
+            let permitted = permissions.as_array().is_some_and(|permissions| {
+                permissions
+                    .iter()
+                    .any(|value| value.as_str() == Some(action))
+            });
+            (held && permitted).then(|| granted.clone())
         })
     });
-    if allowed {
+    if grant.is_some() {
         let principal = Principal::verified(caller.object_id, Some(caller.tenant_id));
-        return (action, Verdict::Accepted(principal));
+        return (action, Verdict::Accepted(principal), grant);
     }
     let response = vault.response(
         StatusCode::FORBIDDEN,
@@ -81,6 +94,7 @@ pub(crate) fn judge(
     (
         action,
         refused(configuration, response, Stage::Authorization),
+        None,
     )
 }
 

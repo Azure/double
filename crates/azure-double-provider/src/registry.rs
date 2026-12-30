@@ -49,7 +49,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use azure_double_ambient::ServiceClock;
+use azure_double_ambient::{ServiceClock, Space};
 use serde_json::{Value, json};
 
 use crate::stream::StreamHandler;
@@ -63,6 +63,11 @@ pub use resource_types::{ResourceTypes, Scope, Served, Target};
 
 /// The instance's one service clock, offered by the clock service that every instance starts.
 pub const CLOCK: Handle<ServiceClock> = Handle::new("clock.service");
+
+/// Where the instance's environment and its callers are, which the platform supplies from what
+/// `start` is told. A service that reports the caller's address reads it from
+/// [`Space::network_address`].
+pub const SPACE: Handle<Space> = Handle::new("platform.space");
 
 /// Whether errors show the secrets that a service otherwise redacts, which the platform supplies
 /// from what `start` is told.

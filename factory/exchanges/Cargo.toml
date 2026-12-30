@@ -15,7 +15,7 @@ percent-encoding = { workspace = true }
 # A suite's rules name the values that change from run to run by pattern. xtask already builds it.
 regex = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 
 [lints]
 workspace = true

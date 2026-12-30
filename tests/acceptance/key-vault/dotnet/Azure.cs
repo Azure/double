@@ -78,6 +78,7 @@ static partial class Tests
         Setting("KEY_VAULT_AZURE_CLIENT"), Setting("KEY_VAULT_AZURE_SECRET"));
     azureVault = clients.Vault;
     var started = await clients.WaitForAccess();
+    RecordVault(clients.Vault, Setting("KEY_VAULT_AZURE_TENANT"));
     var cases = new List<object>();
     foreach (var item in AzureCases)
     {
@@ -88,12 +89,14 @@ static partial class Tests
         outcome,
         detail,
         tests = item.Test.Length == 0 ? [] : new[] { $"tests/acceptance/key-vault/dotnet/{item.Test}" },
-        responses = item.Run is null ? [] : Answers.ToArray()
+        responses = item.Run is null ? [] : Answers.ToArray(),
+        exchanges = outcome == "passed" ? Exchanges.ToArray() : []
       });
     }
     await File.WriteAllTextAsync(results, JsonSerializer.Serialize(new
     {
       started,
+      replacements = Replacements,
       versions = new[] { "Azure.Security.KeyVault.Secrets", "Azure.Identity", "Azure.Core" }
           .ToDictionary(name => name, Version),
       cases
@@ -109,8 +112,10 @@ static partial class Tests
     {
       // The report holds a case's own answers, also when its reset fails.
       Answers.Clear();
+      Exchanges.Clear();
       if (reset is not null) await Unreported(reset);
       foreach (var list in new System.Collections.IList[] { Requests, Responses, TokenRequests }) list.Clear();
+      ForgetChallenge();
       await run(clients);
       return ("passed", "The released .NET client matched the expected result.");
     }
@@ -130,6 +135,17 @@ static partial class Tests
     {
       Console.Error.WriteLine($"A case ended after {timer.Elapsed.TotalSeconds:F0} seconds.");
     }
+  }
+
+  // The client keeps the vault's challenge for the life of the process. A test against Azure Double
+  // runs in a process of its own and starts with the challenge, so each case here starts with it too.
+  static void ForgetChallenge()
+  {
+    var policy = typeof(SecretClient).Assembly.GetTypes()
+        .FirstOrDefault(type => type.Name == "ChallengeBasedAuthenticationPolicy");
+    var clear = policy?.GetMethod("ClearCache", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
+        ?? throw new InvalidOperationException("This Azure.Security.KeyVault.Secrets release has no way to forget a vault's challenge.");
+    clear.Invoke(null, null);
   }
 
   // Checks what a report holds, without a vault.
@@ -217,9 +233,13 @@ static partial class Tests
   // Runs setup, and leaves its responses out of the report, which holds only those to the case's own calls.
   static async Task Unreported(Func<Task> setup)
   {
-    var before = Answers.Count;
+    var (before, recorded) = (Answers.Count, Exchanges.Count);
     try { await setup(); }
-    finally { Answers.RemoveRange(before, Answers.Count - before); }
+    finally
+    {
+      Answers.RemoveRange(before, Answers.Count - before);
+      Exchanges.RemoveRange(recorded, Exchanges.Count - recorded);
+    }
   }
 
   // Azure purges a secret after it answers the request. Azure Double purges it at once.

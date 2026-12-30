@@ -21,8 +21,8 @@ pub(crate) fn query(call: &Call<'_>, name: &str) -> Option<String> {
 }
 
 /// Pages `items` by the request's `continuation` offset and `maxresults` count (clamped to the
-/// REST spec's bound of 1 to 25, rejected with `BadParameter` outside that range), and adds a
-/// `nextLink` when more items remain.
+/// REST spec's bound of 1 to 25, rejected with `BadParameter` outside that range), and names the
+/// next page in `nextLink`, which is `null` on the last page.
 pub(crate) fn page(vault: &KeyVault, call: &Call<'_>, items: Vec<Value>) -> Response {
     let offset = query(call, "continuation")
         .and_then(|value| value.parse::<usize>().ok())
@@ -45,7 +45,7 @@ pub(crate) fn page(vault: &KeyVault, call: &Call<'_>, items: Vec<Value>) -> Resp
     let total = items.len();
     let page = items.into_iter().skip(offset).take(max).collect::<Vec<_>>();
     let has_next = offset.saturating_add(page.len()) < total;
-    let mut body = json!({"value": page});
+    let mut body = json!({"value": page, "nextLink": null});
     if has_next {
         let page_size = query(call, "maxresults")
             .map_or_else(String::new, |size| format!("&maxresults={size}"));

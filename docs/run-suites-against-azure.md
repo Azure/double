@@ -113,9 +113,9 @@ When a case fails, first find out which side is wrong. Azure's answer can show t
 
 ## The recording
 
-A `storage/blob` run in which every required case passes or is skipped with a reason also rewrites `tests/acceptance/storage/blob/azure-exchanges.json`, and prints its path after the report's. The file is the recording. It holds each exchange of a case that passed, and the reason of each case the run skipped. The comparison leaves a skipped case out. An exchange is one request that the Blob client sent and Azure's response to it, with the method, the path and query, the headers, and the body of both. A run of the suite against Azure Double [compares its own requests and responses with the recording](../factory/checks/acceptance/README.md#exchanges).
+A `storage/blob` or `key-vault` run in which every required case passes or is skipped with a reason also rewrites `azure-exchanges.json` in the suite's directory, and prints its path after the report's. The file is the recording. It holds each exchange of a case that passed, and the reason of each case the run skipped. The comparison leaves a skipped case out. An exchange is one request that the suite's .NET client sent and Azure's response to it, with the method, the path and query, the headers, and the body of both. A run of the suite against Azure Double [compares its own requests and responses with the recording](../factory/checks/acceptance/README.md#exchanges).
 
-The test program writes each exchange as the client saw it, without the value of `Authorization`, to a results file that is the container's standard output. What the program prints goes to standard error, so the two don't mix. The task keeps the results in memory, and the container engine keeps no log, so no file holds an exchange before the task has checked it. A [test with a container](local-checks.md#azure-runs-container-test) checks this, also for a run that is refused or interrupted. The task replaces these values before it writes the recording, by the rules in `exchange-rules.json` beside it:
+The test program writes each exchange as the client saw it, without the value of `Authorization`, to a results file that is the container's standard output. What the program prints goes to standard error, so the two don't mix. The task keeps the results in memory, and the container engine keeps no log, so no file holds an exchange before the task has checked it. A [test with a container](local-checks.md#azure-runs-container-test) checks this, also for a run that is refused or interrupted. The task replaces these values before it writes the recording, by the rules in `exchange-rules.json` beside it. For `storage/blob`:
 
 | Value | Replaced by |
 |---|---|
@@ -129,9 +129,23 @@ The test program writes each exchange as the client saw it, without the value of
 
 It doesn't record the `Transfer-Encoding` header, and it records the `Content-Length` of a text body as the body's length after these replacements. A `Content-Length` that doesn't state the length of the body that was received stays as it is. Each pattern matches the exact form that Azure sends, such as 15 digits for an ETag, so a value in another form stays as it is and shows as a difference.
 
+For `key-vault`:
+
+| Value | Replaced by |
+|---|---|
+| The `Authorization` header | `{redacted}` |
+| The vault's address and host, and the tenant | `{endpoint}`, `{vault}`, and `{tenant}` |
+| Dates, request IDs, version IDs, and times in seconds | `{date}`, `{guid}`, `{id}`, and `{seconds}` |
+| A backup's content | `{backup}` |
+| The caller's address, which Azure names in each answer | `{address}` |
+| The authority and the resource of a challenge, and the service's version | `{authority}`, `{resource}`, and `{service-version}` |
+| The client's `User-Agent` header | `{user-agent}` |
+
+The Key Vault client asks again while a deletion or a recovery completes, and Azure chooses where a page of a list ends. So the `key-vault` rules keep only the last answer to a request that the client asks again, and join the pages of one list into one exchange with every item. Azure lists a secret's versions by their identifiers, which it makes up, so the items of that list are compared in the order of their text. Azure Double lists them oldest first, and this rule keeps that difference out of the comparison. The [acceptance check](../factory/checks/acceptance/README.md#exchanges) describes these rules.
+
 The recording is public, so the run fails and writes none when it can't show that a value is safe. The error names the place and doesn't repeat the value. Each of these stops the run:
 
-- An exchange that holds the account's key, also in a header or a request that the recording leaves out. The task looks before it replaces any value.
+- An exchange that holds the account's key or the application's secret, also in a header or a request that the recording leaves out. The task looks before it replaces any value.
 - A subscription, tenant, resource group, account, or other name of the run, anywhere in the recording.
 - A header with a value that isn't in the rules' `headers`, unless the value is only a placeholder.
 - A value in one of these forms that isn't in the rules' `fixed`: a GUID, an IP or email address, a name with dots whose last part is letters, such as a host name, the host of a URL, and an encoded value. An encoded value is 12 or more hexadecimal digits with a decimal digit among them, 16 or more letters and digits with both cases, or Base64 with its padding.

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
-use azure_double_ambient::{Randomness, ServiceClock};
+use azure_double_ambient::{Randomness, ServiceClock, Space};
 use azure_double_directory::Directory;
 use azure_double_provider::resources::Resources;
 use azure_double_provider::{
@@ -30,6 +30,7 @@ mod routing;
 mod store;
 mod vault_origin;
 mod vaults;
+mod wire;
 
 pub use declaration::declaration;
 pub use vaults::vault_host;
@@ -88,6 +89,8 @@ pub struct KeyVault {
     /// per this codebase's no-locks rule: a cache has no reason to be the one exception.
     authority_cache: Store<(Value, i64)>,
     clock: ServiceClock,
+    /// Where the environment's callers are, which an answer reports.
+    space: Space,
     seed: u64,
     identifiers: AtomicU64,
     request_ids: AtomicU64,
@@ -145,6 +148,7 @@ impl KeyVault {
             configuration: Store::new(),
             authority_cache: Store::new(),
             clock,
+            space: Space::default(),
             seed: Randomness::new().seed(),
             identifiers: AtomicU64::new(0),
             request_ids: AtomicU64::new(0),
@@ -152,6 +156,13 @@ impl KeyVault {
             home: None,
             resources: Resources::default(),
         }
+    }
+
+    /// This provider in the environment's `space`, whose network address its answers report as the
+    /// caller's. Without this, they report the address of each request's connection.
+    #[must_use]
+    pub fn with_space(self, space: Space) -> Self {
+        Self { space, ..self }
     }
 
     /// This provider, registering its vaults with the instance's resource index `resources` and
@@ -238,7 +249,14 @@ impl KeyVault {
     }
 
     fn response(&self, status: StatusCode, body: &Value) -> Response {
-        let mut response = azure_double_provider::response::json(status, body);
+        let mut response = Response::new(Bytes::from(wire::text(body)));
+        *response.status_mut() = status;
+        response.headers_mut().insert(
+            azure_double_provider::http::header::CONTENT_TYPE,
+            azure_double_provider::http::HeaderValue::from_static(
+                "application/json; charset=utf-8",
+            ),
+        );
         response.headers_mut().insert(
             "x-ms-request-id",
             self.request_id()
