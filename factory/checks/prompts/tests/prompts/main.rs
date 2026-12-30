@@ -1234,6 +1234,10 @@ const TESTS: &[harness::Test] = &[
         docs::operations_table_links_the_registry_commit,
     ),
     (
+        "a_generated_row_documents_a_route_in_the_name",
+        docs::a_generated_row_documents_a_route_in_the_name,
+    ),
+    (
         "operations_comments_exempt_only_a_pinned_service",
         docs::operations_comments_exempt_only_a_pinned_service,
     ),

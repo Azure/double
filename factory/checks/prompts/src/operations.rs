@@ -70,6 +70,29 @@ pub(crate) fn around_table(page: &str) -> [&str; 2] {
         .map_or([page, ""], |[before, _, after]| [before, after])
 }
 
+/// Each row of the operations table in `page`, with the method and full path it stands for.
+/// `cargo xtask coverage` shortens the path start that a group shares to `...`, shows that start
+/// once above the group's rows, and breaks a long route across lines.
+pub(crate) fn rows(page: &str) -> Vec<(&str, String)> {
+    let table = azure_double_markdown::between(page, START, END).map_or("", |[_, table, _]| table);
+    let mut base = "";
+    let mut rows = Vec::new();
+    for line in table.lines() {
+        if line.starts_with("### ") {
+            base = "";
+        } else if line.starts_with('/') {
+            base = line;
+        } else if let Some(route) = line
+            .split_once("<br>`")
+            .and_then(|(_, route)| route.strip_suffix("` |"))
+        {
+            let route = route.replace("`<br>`", "");
+            rows.push((line, route.replacen(" ...", &format!(" {base}"), 1)));
+        }
+    }
+    rows
+}
+
 /// Where a check under `contract` runs the task: in the build image from [`BUILD_IMAGE`], or
 /// under any contract when `DOUBLE_PROMPTS_BUILD_IMAGE=1` opts in, unless
 /// `DOUBLE_PROMPTS_HOST_CARGO=1` opts out. Setting both is an error.
