@@ -534,6 +534,55 @@ pub(crate) fn a_claimed_pass_on_a_tree_that_does_not_compile_fails() {
     );
 }
 
+/// A driver defect the build routes back to the scenarios step excuses a failed package only
+/// while it names a scenario the build leaves not implemented: then the check doesn't build the
+/// package, and a defect that names only implemented scenarios still fails `package-failed`.
+pub(crate) fn driver_defect_excuses_a_failed_package_only_for_a_waiting_scenario() {
+    let tree = Tree::new("package-driver-defect");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, BROKEN);
+    let routed = |waits: bool| {
+        move |output: &mut serde_json::Value| {
+            let entry = output["scenarios"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|entry| entry["status"] == "implemented")
+                .unwrap();
+            let id = entry["id"].clone();
+            if waits {
+                entry["status"] = json!("not-implemented");
+                entry["tests"] = json!([]);
+                entry["reason"] = json!("The driver compares the message text whole.");
+                entry["sources"] = json!(["docs/design/principles.md"]);
+            }
+            output["needs_evidence"] = json!({ "write-and-validate-scenarios": [{
+                "question": "The driver compares the message text whole.",
+                "scenarios": [id],
+                "assertion": "tests/drivers/groups.rs::create",
+                "actual": "message ends with a tracking ID",
+                "expected": "message equals the recorded text",
+                "sources": ["docs/design/principles.md"]
+            }] });
+        }
+    };
+    let waiting = check_claim_with(&tree, (&base, &own), "failed", &[], routed(true));
+    assert!(
+        !waiting.stderr.contains("package-failed"),
+        "{}",
+        waiting.stderr
+    );
+    assert_eq!(tree.engine_commands(), Vec::<Vec<String>>::new());
+    let implemented = check_claim_with(&tree, (&base, &own), "failed", &[], routed(false));
+    assert!(
+        implemented
+            .stderr
+            .contains("build-the-fake: package-failed: "),
+        "{}",
+        implemented.stderr
+    );
+}
+
 /// A build whose committed tree compiles but fails a test fails `package-failed` with the failing
 /// test's output, even though the build records that its package passed.
 pub(crate) fn a_claimed_pass_on_a_tree_whose_test_fails_fails() {

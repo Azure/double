@@ -359,6 +359,10 @@ const TESTS: &[harness::Test] = &[
         walk::only_steps_that_route_back_are_told_questions_route_back,
     ),
     (
+        "scenarios_step_answers_a_driver_defect",
+        questions::scenarios_step_answers_a_driver_defect,
+    ),
+    (
         "scope_answers_a_scenarios_question",
         questions::scope_answers_a_scenarios_question,
     ),
@@ -1104,6 +1108,10 @@ const TESTS: &[harness::Test] = &[
     (
         "unlisted_build_with_another_defect_fails",
         owned::unlisted_build_with_another_defect_fails,
+    ),
+    (
+        "driver_defect_excuses_a_failed_package_only_for_a_waiting_scenario",
+        image::driver_defect_excuses_a_failed_package_only_for_a_waiting_scenario,
     ),
     (
         "unlisted_build_with_failed_package_fails",
