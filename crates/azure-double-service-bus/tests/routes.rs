@@ -1,20 +1,26 @@
-//! The Resource Manager checks on Service Bus routes.
+//! The Resource Manager checks on Service Bus routes, and the answer to a route Service Bus
+//! doesn't declare.
 
 use azure_double_ambient::ServiceClock;
-use azure_double_provider::registry::{CLOCK, Handles, Registry};
+use azure_double_provider::registry::{CLOCK, Handles, Registry, Running};
 use azure_double_provider::resources::{RESOURCES, Resources};
-use azure_double_provider::{Bytes, Call, Gate, Origins, Request};
+use azure_double_provider::serde_json::{self, Value};
+use azure_double_provider::{Bytes, Call, Gate, Origins, Request, http::StatusCode};
 
 const NAMESPACES: &str = "Microsoft.ServiceBus/namespaces";
 
-#[test]
-fn each_route_requires_its_own_action() {
+fn start() -> Running {
     let handles = Handles::new()
         .with(&CLOCK, ServiceClock::new())
         .with(&RESOURCES, Resources::default());
-    let running = Registry::new(vec![azure_double_service_bus::declaration()])
+    Registry::new(vec![azure_double_service_bus::declaration()])
         .start(&["service-bus"], handles)
-        .expect("start Service Bus");
+        .expect("start Service Bus")
+}
+
+#[test]
+fn each_route_requires_its_own_action() {
+    let running = start();
     let provider = &running.providers()[0];
     // Each route reads only the captures of its own path.
     let params = [
@@ -89,4 +95,24 @@ fn each_route_requires_its_own_action() {
             .unwrap_or_else(|| panic!("checks for {id}"));
         assert_eq!(access.action, format!("{NAMESPACES}/{action}"), "{id}");
     }
+}
+
+/// The server passes the provider only route IDs it matched, so a route ID that neither
+/// `NamespaceRoute` nor `TopicRoute` declares gets 501 instead of another route's answer.
+#[test]
+fn an_unknown_route_is_not_implemented() {
+    let running = start();
+    let provider = &running.providers()[0];
+    let request = Request::new(Bytes::new());
+    let (origins, gate) = (Origins::new(Vec::new()), Gate::standard());
+    let params = [
+        ("subscriptionId", "sub".to_owned()),
+        ("resourceGroupName", "group".to_owned()),
+        ("namespaceName", "orders".to_owned()),
+    ];
+    let call = Call::new("service-bus-unknown", &params, &request, &origins, &gate);
+    let response = provider.handle(&call);
+    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    let body: Value = serde_json::from_slice(response.body()).expect("JSON");
+    assert_eq!(body["error"]["code"], "NotImplemented");
 }
