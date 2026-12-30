@@ -105,11 +105,11 @@ pub(super) fn applies(path: &str) -> bool {
     super::wording::applies(path) && !is_changelog(path)
 }
 
-/// The finding on a line that links to a pull request.
-const MESSAGE: &str = "This line links to a pull request. State the fact the pull request stood for, such as what was run, when, and the result. Only a changelog or release notes link to pull requests.";
+/// The finding on a line that links to a pull request of this repository.
+const MESSAGE: &str = "This line links to a pull request of this repository. State the fact the pull request stood for, such as what was run, when, and the result. Only a changelog or release notes link to this repository's pull requests; a pull request in another repository can be cited as a source.";
 
-/// A finding for each line of the Markdown file `text` that links to a pull request, in this or
-/// another repository, by an absolute or a relative link. The rule reads lines as the link rule
+/// A finding for each line of the Markdown file `text` that links to a pull request of this
+/// repository, by an absolute or a relative link. The rule reads lines as the link rule
 /// does, so code blocks, inline code, and HTML comments hold no link.
 pub(super) fn check(path: &str, text: &str) -> Vec<Finding> {
     let mut comment = false;

@@ -339,7 +339,7 @@ fn a_page_that_links_to_a_pull_request_fails_and_a_changelog_with_the_same_link_
     let output = text(&found);
     assert_eq!(found.status.code(), Some(1), "{output}");
     assert!(
-        output.contains("docs/guide.md:3: This line links to a pull request."),
+        output.contains("docs/guide.md:3: This line links to a pull request of this repository."),
         "{output}"
     );
     assert!(!output.contains("CHANGELOG"), "{output}");
@@ -360,15 +360,15 @@ fn a_relative_pull_request_link_fails_and_code_or_another_host_passes() {
     let output = text(&found);
     assert_eq!(found.status.code(), Some(1), "{output}");
     assert!(
-        output.contains("docs/guide.md:7: This line links to a pull request."),
+        output.contains("docs/guide.md:7: This line links to a pull request of this repository."),
         "{output}"
     );
     assert!(
-        output.contains("docs/guide.md:9: This line links to a pull request."),
+        output.contains("docs/guide.md:9: This line links to a pull request of this repository."),
         "{output}"
     );
     assert!(
-        output.contains("docs/guide.md:11: This line links to a pull request."),
+        output.contains("docs/guide.md:11: This line links to a pull request of this repository."),
         "{output}"
     );
     assert!(!output.contains("docs/guide.md:3:"), "{output}");
