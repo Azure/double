@@ -307,7 +307,7 @@ pub(crate) fn options_as_copilot(dir: &Path) -> Vec<String> {
     let copy = dir.join(name);
     fs::copy(env::current_exe().unwrap(), &copy).unwrap();
     let mut options = options();
-    options[1] = copy.to_str().unwrap().to_owned();
+    copy.to_str().unwrap().clone_into(&mut options[1]);
     options
 }
 
