@@ -17,6 +17,7 @@ mod links;
 mod owners;
 mod pins;
 mod pipes;
+mod pull_links;
 mod registries;
 mod scripts;
 mod tables;
@@ -221,6 +222,7 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         let shebang = scripts::needs_contents(path);
         let linked = scope == Scope::Tree && (links::applies(path) || operations::applies(path));
         let source = pins::applies(path) || pipes::applies(path);
+        let pulls = pull_links::applies(path);
         // The cloud name rule finds a test module's file from the file that
         // declares it, which the staged check may not see.
         let product = scope == Scope::Tree && cloud_names::applies(path);
@@ -235,7 +237,8 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
             || registry
             || tabled
             || version
-            || validated;
+            || validated
+            || pulls;
         if !newline && !shebang && !textual {
             continue;
         }
@@ -264,6 +267,9 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         }
         if source {
             findings.extend(source_rules(path, &text));
+        }
+        if pulls {
+            findings.extend(pull_links::check(path, &text));
         }
         if tabled {
             findings.extend(tables::check(path, &text));
