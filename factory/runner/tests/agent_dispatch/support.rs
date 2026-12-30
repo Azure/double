@@ -53,6 +53,16 @@ pub(crate) fn program() -> &'static str {
     PROGRAM.get()
 }
 
+/// Tests run at once in one process, so two that ask for the same name must not share a folder.
+pub(crate) fn scratch_folders_of_the_same_name_are_separate() {
+    let first = Scratch::new("same-name");
+    let second = Scratch::new("same-name");
+    assert_ne!(first.root, second.root);
+    assert!(first.root.is_dir() && second.root.is_dir());
+    drop(first);
+    assert!(second.root.is_dir());
+}
+
 /// A run's private directories under the system temporary directory, outside every repository.
 pub(crate) struct Scratch {
     pub(crate) root: PathBuf,
