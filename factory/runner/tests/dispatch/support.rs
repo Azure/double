@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-#[expect(dead_code, reason = "these tests use only the folder and its removal")]
+#[expect(dead_code, reason = "these tests let the guard remove its folder")]
 #[path = "../../../../xtask/tests/support/scratch.rs"]
 mod scratch;
 
