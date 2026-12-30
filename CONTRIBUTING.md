@@ -103,7 +103,7 @@ Some changes need a step that the suite doesn't take for you:
 
 ## Check each commit
 
-The pre-commit hook in [.githooks/pre-commit](.githooks/pre-commit) runs rustfmt, Clippy, and the content rules on the staged files and stops the commit when a check fails. Git doesn't run hooks from a fresh clone, so run `cargo xtask hooks` once for each clone, before your first commit, unless yours is a [documentation-only contribution](#submitting-a-pull-request). [Pre-commit hook](docs/local-checks.md#pre-commit-hook) describes what it does when you already use hooks of your own.
+The pre-commit hook in [.githooks/pre-commit](.githooks/pre-commit) runs rustfmt, Clippy, and the content rules on the staged files and stops the commit when a check fails. Git doesn't run hooks from a fresh clone, so set up the [pre-commit hook](docs/local-checks.md#pre-commit-hook) before your first commit unless an exception in the [pull request instructions](.github/instructions/pull-requests.instructions.md) applies.
 
 ## Releases
 
@@ -114,7 +114,7 @@ Maintainers use the [release workflow](docs/releases.md) to validate the source,
 1. Fork the repository and create a branch for your change. If you have [push access](https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-repository-roles/repository-roles-for-an-organization) to `Azure/double`, create the branch there instead of in a fork.
 2. Give the change one purpose, follow the [pull request instructions](.github/instructions/pull-requests.instructions.md) on size, and update related documentation.
 3. Check spelling, Markdown rendering, and any links you add or change. Preview issue forms on GitHub when changing them.
-4. Run `cargo xtask hooks` and then [cargo xtask lint](docs/xtask.md#cargo-xtask-lint) on your committed change, and fix what they report, before you open the pull request and before each later push.
+4. Follow the [hook setup and lint rules](.github/instructions/pull-requests.instructions.md) before you open the pull request and before each later push.
 5. [Review your change with the contribution review agent](#review-your-change-with-the-contribution-review-agent), as the pull request instructions require.
 6. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/factory/README.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. If you work from a fork, target `main` and say in each description which pull request is below it; maintainers retarget stacked pull requests. Don't run `gh stack link` from a fork, because [stacked pull requests](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests) need every branch in the same repository. With push access, stack your branches in `Azure/double` and link them with `gh stack link`. When the pull request below yours merges, retarget yours to `main` and rebase. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
 7. Write a descriptive pull request title. The release workflow generates notes from merged pull requests; no separate changelog entry or follow-up push is required.
