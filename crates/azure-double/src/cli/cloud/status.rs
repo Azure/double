@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use azure_double_keyvault::vault_host;
 use azure_double_provider::cloud::CloudProfile;
+use azure_double_provider::registry::Protocol;
 use azure_double_provider::{Host, origin_parts};
 use azure_double_tls::{InstallationRoot, host_matches, verify_served_chain};
 use serde_json::{Value, json};
@@ -294,8 +295,9 @@ pub(super) fn run(
             .as_ref()
             .is_some_and(|report| has_unfamiliar_scheme(&report.endpoints, streams));
         let detail = if unfamiliar {
-            "No endpoint whose scheme this azure-double knows uses TLS, so none of those needs \
-             clients to trust the installation root."
+            "No endpoint whose scheme this azure-double can identify uses TLS, so none of those \
+             needs clients to trust the installation root. It can't tell whether a listener with \
+             an unfamiliar scheme uses TLS."
         } else {
             "No endpoint the instance serves uses TLS, so no client needs to trust the \
              installation root."
@@ -344,8 +346,9 @@ pub(super) fn run(
 
 /// Whether an origin of `host` with `scheme` uses TLS, or `None` when the host doesn't have such an
 /// origin. `streams` gives the host and the scheme without TLS of each stream listener that a
-/// provider declares, because one listener's TLS scheme can be another's plain one. A host with no
-/// such listener, which a newer Azure Double can report, can use HTTP or any of the schemes.
+/// provider declares, because one listener's TLS scheme can be another's plain one. For a host with
+/// no such listener, only HTTP and HTTPS say whether it uses TLS: another listener's scheme can
+/// mean something else on a host that a newer Azure Double reports.
 fn uses_tls(host: &str, scheme: &str, streams: &[(Host, &str)]) -> Option<bool> {
     let speaks = |plain: &str| {
         if scheme == plain {
@@ -357,7 +360,7 @@ fn uses_tls(host: &str, scheme: &str, streams: &[(Host, &str)]) -> Option<bool> 
     if let Some((_, plain)) = streams.iter().find(|(stream, _)| stream.name() == host) {
         return speaks(plain);
     }
-    speaks("http").or_else(|| streams.iter().find_map(|(_, plain)| speaks(plain)))
+    speaks("http")
 }
 
 /// Whether any of `endpoints`, the running hosts' origins from `/api/status`, uses TLS.
@@ -807,12 +810,15 @@ fn is_origin(host: &str, origin: &str, streams: &[(Host, &str)]) -> bool {
             || (default == Some(port) && bare == format!("{scheme}://{name}")))
 }
 
-/// Whether `origin` is a scheme, a name, a port, and an optional trailing slash, whatever the
-/// scheme, as a stream listener that this `azure-double` doesn't know can report.
+/// Whether `origin` is a scheme, a name, a port, and an optional trailing slash, as a stream
+/// listener that this `azure-double` doesn't know can report. The scheme follows the rule a
+/// provider's stream scheme follows.
 fn is_listener_origin(origin: &str) -> bool {
     let (scheme, name, port) = origin_parts(origin);
     let bare = origin.strip_suffix('/').unwrap_or(origin);
-    !scheme.is_empty() && !name.is_empty() && bare == format!("{scheme}://{name}:{port}")
+    Protocol::is_stream_scheme(scheme)
+        && !name.is_empty()
+        && bare == format!("{scheme}://{name}:{port}")
 }
 
 /// An unknown check for each host in `endpoints` that this `azure-double` doesn't know, as a
@@ -2487,6 +2493,33 @@ mod tests {
     }
 
     #[test]
+    fn an_unfamiliar_listener_needs_a_well_formed_scheme() {
+        let with = |origin: &str| {
+            json!({"status": "ready", "addressing": "localhost",
+                   "endpoints": {"portal": "http://127.0.0.1:7400/", "futureCache": origin}})
+        };
+        for origin in [
+            "redis://localhost:6379/",
+            "rediss://localhost:6380",
+            "amqp2://localhost:1/",
+        ] {
+            assert!(readiness(&with(origin), Host::ALL, &[]).is_ok(), "{origin}");
+        }
+        for origin in [
+            "not a scheme://localhost:6379/",
+            "Redis://localhost:6379/",
+            "2redis://localhost:6379/",
+            "redis-tls://localhost:6379/",
+            "redis://localhost/",
+        ] {
+            assert!(
+                readiness(&with(origin), Host::ALL, &[]).is_err(),
+                "{origin}"
+            );
+        }
+    }
+
+    #[test]
     fn an_origin_is_a_scheme_a_name_and_a_port() {
         for origin in [
             "http://127.0.0.1:7400/",
@@ -2547,6 +2580,8 @@ mod tests {
             ("other", "redisss://localhost:6379/", Some(true)),
             ("redis", "https://localhost:6379/", None),
             ("portal", "https://localhost:6379/", Some(true)),
+            ("future", "rediss://localhost:6379/", None),
+            ("future", "redis://localhost:6379/", None),
         ] {
             let mut declared = OVERLAPPING;
             for _ in 0..declared.len() {

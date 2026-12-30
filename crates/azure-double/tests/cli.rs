@@ -330,25 +330,37 @@ fn status_needs_a_readiness_report_not_just_json() {
 }
 
 /// A listener that another executable declares can have a scheme this one doesn't know. Only
-/// that listener is unknown, and the rest of the instance is still checked.
+/// that listener is unknown, and the rest of the instance is still checked. A scheme that one of
+/// this executable's own listeners declares, here Service Bus's `amqp`, says nothing about whether
+/// a listener on another host uses TLS, so the root trust check doesn't vouch for it either.
 #[test]
 fn status_reports_only_a_listener_with_an_unfamiliar_scheme_as_unknown() {
-    let server = answering_json(
-        r#"{"status":"ready","addressing":"localhost","endpoints":{"portal":"http://127.0.0.1:7400/","futureCache":"redis://localhost:6379/"}}"#,
-    );
-    let output = run(&["status", "--portal", &server.url(), "--output", "json"]);
-    assert_eq!(output.status.code(), Some(1));
-    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("a JSON report");
-    let checks = report["checks"].as_array().expect("checks");
-    let state = |name: &str| {
-        &checks
-            .iter()
-            .find(|check| check["name"] == name)
-            .unwrap_or_else(|| panic!("{report} has a check named {name}"))["state"]
-    };
-    assert_eq!(state("instance"), "ready", "{report}");
-    assert_eq!(state("root trust"), "not needed", "{report}");
-    assert_eq!(state("futureCache"), "unknown", "{report}");
+    for origin in ["redis://localhost:6379/", "amqp://localhost:5672/"] {
+        let server = answering_json(&format!(
+            r#"{{"status":"ready","addressing":"localhost","endpoints":{{"portal":"http://127.0.0.1:7400/","futureCache":"{origin}"}}}}"#,
+        ));
+        let output = run(&["status", "--portal", &server.url(), "--output", "json"]);
+        assert_eq!(output.status.code(), Some(1));
+        let report: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("a JSON report");
+        let checks = report["checks"].as_array().expect("checks");
+        let check = |name: &str| {
+            checks
+                .iter()
+                .find(|check| check["name"] == name)
+                .unwrap_or_else(|| panic!("{report} has a check named {name}"))
+        };
+        assert_eq!(check("instance")["state"], "ready", "{report}");
+        assert_eq!(check("root trust")["state"], "not needed", "{report}");
+        assert!(
+            check("root trust")["detail"]
+                .as_str()
+                .is_some_and(|detail| detail
+                    .contains("can't tell whether a listener with an unfamiliar scheme uses TLS")),
+            "{report}"
+        );
+        assert_eq!(check("futureCache")["state"], "unknown", "{report}");
+    }
 }
 
 /// When another program uses the portal's port, `azure-double start` can't listen there, so status
