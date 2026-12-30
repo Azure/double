@@ -60,7 +60,7 @@ The product includes the fault rules as a platform service. Azure DevOps is a se
 $ azure-double start --service mail
 ```
 
-These plans fail before any listener binds, with a message that says what to change: a name that isn't a service, a need that no service offers, two services that offer one handle name, a cycle among needs, two services that serve one route, and a manifest that disagrees with its service's routes.
+These plans fail before any listener binds, with a message that says what to change: a name that isn't a service, a need that no service offers, two services that offer one handle name, a cycle among needs, two services that serve one route, and a manifest that disagrees with its service's routes or leaves out its default resource's type.
 
 A request for a service that isn't running gets `503` with an error that names the option that starts it: a management path of the service, and a request on a host that only that service serves. The command line gives the same message.
 

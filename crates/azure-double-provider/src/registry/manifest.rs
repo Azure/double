@@ -41,7 +41,8 @@ pub struct ResourceType {
 /// it, and creates nothing from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DefaultResource {
-    /// The resource's type below the manifest's namespace, such as `vaults`.
+    /// The resource's type below the manifest's namespace, one of its `resource_types`, such as
+    /// `vaults`.
     pub resource_type: &'static str,
     /// The resource's name.
     pub name: &'static str,
@@ -66,6 +67,15 @@ pub(super) fn check(
         }
         if let Some(default) = manifest.default_resource {
             let name = format!("{namespace}/{}", default.resource_type);
+            if !manifest
+                .resource_types
+                .iter()
+                .any(|listed| listed.name.eq_ignore_ascii_case(default.resource_type))
+            {
+                return Err(RegistryError::new(format!(
+                    "The service '{service}' declares a default resource of type '{name}', but its manifest doesn't list that type. Add the type to the manifest or remove the default resource."
+                )));
+            }
             if types
                 .find(&name, Scope::ResourceGroup, Target::Resource, &Method::PUT)
                 .is_none_or(|entry| entry.service != service)

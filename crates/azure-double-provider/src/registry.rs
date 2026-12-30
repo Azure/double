@@ -770,8 +770,8 @@ impl Registry {
     /// listener, serves a route another service serves, serves a Resource Manager resource type
     /// that another service serves, with any method, on a resource or the collection, at any scope
     /// ([`ResourceTypes::new`]), or declares a [`Manifest`] that lists a type none of its routes
-    /// serves or a default resource whose type none of its routes writes with `PUT` in a resource
-    /// group.
+    /// serves or a default resource whose type it doesn't list or none of its routes writes with
+    /// `PUT` in a resource group.
     pub fn start(
         mut self,
         selection: &[&str],
