@@ -231,7 +231,7 @@ Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, fro
 
 ## Point a client at the emulator
 
-Use the local HTTPS origins and the certificate root for the running instance. The [Python example](../../../tests/acceptance/compute/run.py) configures both management clients with `credential_scopes=["https://management.azure.com/.default"]`. This value identifies the audience. The requests go to the local addresses below.
+Use the local HTTPS origins and the certificate root for the running instance. The [acceptance harness](../../../tests/acceptance/compute/run.py), which isn't an example to copy into an application, configures both management clients with `credential_scopes=["https://management.azure.com/.default"]`. This value identifies the audience. The requests go to the local addresses below.
 
 - `azure-mgmt-compute` 38.2.0: pass `base_url="https://localhost:7401"` to [ComputeManagementClient](https://learn.microsoft.com/en-us/python/api/azure-mgmt-compute/azure.mgmt.compute.computemanagementclient). Use `virtual_machine_scale_sets` for the four Compute operations.
 - `azure-mgmt-resource` 26.0.0: pass `base_url="https://localhost:7401"` and `api_version="2024-11-01"` to [ResourceManagementClient](https://learn.microsoft.com/en-us/python/api/azure-mgmt-resource/azure.mgmt.resource.resources.resourcemanagementclient) for `resource_groups.create_or_update`.
