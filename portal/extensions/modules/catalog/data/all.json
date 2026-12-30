@@ -4464,8 +4464,8 @@
         "tests/acceptance/event-hubs/python/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 44,
-        "passedRecorded": 38,
+        "requiredScenarios": 45,
+        "passedRecorded": 39,
         "clients": [
           "Azure.Identity 1.21.0",
           "Azure.ResourceManager 1.14.0",
@@ -4653,6 +4653,19 @@
             "clients": [
               "Azure.Messaging.EventHubs 5.12.2"
             ]
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "consumer-missing-consumer-group",
+          "name": "Consumer missing consumer group",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
           }
         },
         {
@@ -4878,20 +4891,6 @@
             "clients": [
               "Azure.Messaging.EventHubs 5.12.2"
             ]
-          }
-        },
-        {
-          "service": "event-hubs",
-          "id": "consumer-missing-consumer-group",
-          "name": "Consumer missing consumer group",
-          "apiVersion": null,
-          "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Azure, when measured, gave a reader of a consumer group that doesn't exist the partition's events, so the scenario has no refusal to compare. Azure Double refuses the reader with amqp:not-found, which the crate's tests check.",
-          "source": null,
-          "acceptance": {
-            "result": "none",
-            "clients": []
           }
         },
         {

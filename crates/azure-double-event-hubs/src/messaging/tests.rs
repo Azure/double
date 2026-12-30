@@ -512,16 +512,28 @@ fn a_signature_covers_only_its_own_resource() {
     refused(&mut hub, &sender(2, "telemetry2"));
 }
 
+/// Azure, measured, gave a receiver of a consumer group that doesn't exist the partition's events,
+/// and didn't create the group.
 #[test]
-fn a_receiver_of_a_missing_consumer_group_is_refused() {
+fn a_receiver_of_a_missing_consumer_group_reads_without_creating_it() {
     let hubs = hubs("Standard");
-    event_hub(&hubs, "telemetry", 1);
+    let hub = event_hub(&hubs, "telemetry", 1);
     let mut session = session(&hubs, "telemetry");
-    let address = "telemetry/ConsumerGroups/missing/Partitions/0";
-    let refused = session
-        .attach(&receiver(0, address, EARLIEST, None))
-        .unwrap_err();
-    assert!(is(&refused, AmqpError::NotFound), "{refused:?}");
+    let sender = sender(0, "telemetry/Partitions/0");
+    session.attach(&sender).expect("the sender attaches");
+    assert_eq!(refusal(session.transfer(&sender, event("earlier"))), None);
+
+    let missing = receiver(
+        1,
+        "telemetry/ConsumerGroups/missing/Partitions/0",
+        EARLIEST,
+        None,
+    );
+    session.attach(&missing).expect("the receiver attaches");
+    assert_eq!(refusal(session.transfer(&sender, event("later"))), None);
+    assert_eq!(bodies(&mut session, &missing), ["earlier", "later"]);
+    session.check(&missing).unwrap();
+    assert!(hubs.groups.get(&group_key(&hub, "missing")).is_none());
 }
 
 #[test]
