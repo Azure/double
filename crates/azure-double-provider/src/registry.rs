@@ -56,9 +56,11 @@ use crate::stream::StreamHandler;
 use crate::{Host, Provider, Route};
 
 mod endpoint;
+mod manifest;
 mod resource_types;
 
 pub use endpoint::{Endpoint, Protocol};
+pub use manifest::{DefaultResource, Manifest, ResourceType};
 pub use resource_types::{ResourceTypes, Scope, Served, Target};
 
 /// The instance's one service clock, offered by the clock service that every instance starts.
@@ -251,6 +253,7 @@ pub struct Declaration {
     hosts: &'static [Host],
     endpoints: &'static [Endpoint],
     management: &'static [&'static str],
+    manifest: Option<Manifest>,
     needs: Vec<Key>,
     integrates: Vec<Key>,
     offers: Vec<Key>,
@@ -274,6 +277,7 @@ impl Declaration {
             hosts: &[],
             endpoints: &[],
             management: &[],
+            manifest: None,
             needs: Vec::new(),
             integrates: Vec::new(),
             offers: Vec::new(),
@@ -323,6 +327,13 @@ impl Declaration {
     #[must_use]
     pub fn management(mut self, roots: &'static [&'static str]) -> Self {
         self.management = roots;
+        self
+    }
+
+    /// What the service's Resource Manager routes can't say about its control plane.
+    #[must_use]
+    pub fn manifest(mut self, manifest: Manifest) -> Self {
+        self.manifest = Some(manifest);
         self
     }
 
@@ -571,6 +582,7 @@ pub struct Running {
     roster: Roster,
     handles: Handles,
     resource_types: ResourceTypes,
+    manifests: Vec<(&'static str, Manifest)>,
     streams: StreamHandlers,
 }
 
@@ -603,6 +615,13 @@ impl Running {
     #[must_use]
     pub fn resource_types(&self) -> &ResourceTypes {
         &self.resource_types
+    }
+
+    /// Each running service's manifest, with the service's name, in build order. Each type a
+    /// manifest names is served by that service's routes.
+    #[must_use]
+    pub fn manifests(&self) -> &[(&'static str, Manifest)] {
+        &self.manifests
     }
 
     /// The handler of each stream listener that a running service declares, from the provider of
@@ -817,6 +836,7 @@ impl Registry {
             roster,
             handles,
             resource_types,
+            manifests: Vec::new(),
             streams,
         })
     }
