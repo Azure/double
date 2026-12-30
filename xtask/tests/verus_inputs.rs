@@ -652,6 +652,21 @@ fn a_patched_dependency_is_read_from_the_package_that_replaces_it() {
 }
 
 #[test]
+fn a_pre_release_dependency_without_a_version_requirement_is_found() {
+    let pair = listing_a_tool_copy("binary-pre-release", "[\"support/extra\"]");
+    write_support(&pair, "crates/proof-sample/support", "0.1.0-alpha");
+    lock_supports(&pair, &["0.1.0-alpha"], "");
+    add_to_sample_manifest(
+        &pair,
+        "[dependencies]\nsupport = { path = \"support\" }\n\
+         [features]\ndefault = [\"support/extra\"]\n",
+    );
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
+}
+
+#[test]
 fn a_skipped_binary_that_cannot_be_followed_does_not_count_as_reaching_the_source() {
     let pair = listing_a_tool_copy("binary-lookup-error", "[\"tool\"]");
     let manifest = "crates/proof-sample/Cargo.toml";

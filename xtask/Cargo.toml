@@ -74,6 +74,9 @@ regex = "1.13.2"
 ring = { workspace = true }
 # The package registry rule parses NuGet configuration, and finds a lockfile source's line from its raw JSON.
 roxmltree = { workspace = true }
+# A required feature of a dependency is read from the version that the manifest's requirement
+# allows. Cargo matches versions with this crate, so pre-releases are matched as Cargo does.
+semver = { workspace = true }
 # Reads each entry of a page's YAML file into the type that is its schema.
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }

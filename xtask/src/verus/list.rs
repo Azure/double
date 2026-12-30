@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+use semver::{Version, VersionReq};
 use serde_json::{Value, json};
 
 use super::{Inputs, PINS, Result, output};
@@ -443,39 +444,72 @@ fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<
     let node = entries(&metadata["resolve"]["nodes"])
         .find(|node| node["id"] == package["id"])
         .ok_or("cargo metadata didn't resolve the production package")?;
-    let declared = entries(&package["dependencies"]).filter(|entry| {
-        entry["kind"] != "dev"
-            && entry["rename"].as_str().or(entry["name"].as_str()) == Some(dependency)
-    });
+    let declared: Vec<&Value> = entries(&package["dependencies"])
+        .filter(|entry| entry["kind"] != "dev")
+        .collect();
     let mut named = Vec::new();
-    for entry in declared {
-        for linked in entries(&node["deps"]) {
-            let Some(found) = entries(&metadata["packages"])
-                .find(|found| found["id"] == linked["pkg"] && resolves_to(entry, linked, found))
-            else {
-                continue;
-            };
-            let version = found["version"].as_str().ok_or("missing package version")?;
-            let directory = found["manifest_path"]
-                .as_str()
-                .filter(|_| found["source"].is_null())
-                .and_then(|manifest| Path::new(manifest).parent())
-                .map(|directory| directory.display().to_string());
-            named.push(Resolved {
-                release: format!("{} v{version}", found["name"].as_str().unwrap_or_default()),
-                directory,
-            });
+    for linked in entries(&node["deps"]) {
+        let Some(found) = entries(&metadata["packages"]).find(|found| found["id"] == linked["pkg"])
+        else {
+            continue;
+        };
+        let version = found["version"].as_str().ok_or("missing package version")?;
+        if !claimants(&declared, linked, found)?
+            .iter()
+            .any(|entry| entry["rename"].as_str().or(entry["name"].as_str()) == Some(dependency))
+        {
+            continue;
         }
+        let directory = found["manifest_path"]
+            .as_str()
+            .filter(|_| found["source"].is_null())
+            .and_then(|manifest| Path::new(manifest).parent())
+            .map(|directory| directory.display().to_string());
+        named.push(Resolved {
+            release: format!("{} v{version}", found["name"].as_str().unwrap_or_default()),
+            directory,
+        });
     }
     Ok(named)
 }
 
-/// Whether the manifest declaration `entry` resolved to `linked`, a dependency in the resolve
-/// data, whose package is `found`. The resolve data's name alone can't tell: it is a renamed
+/// The declarations among `declared` that resolved to `linked`, a dependency in the resolve data,
+/// whose package is `found`. The resolve data's name alone can't tell: it is a renamed
 /// dependency's alias and any other dependency's library name, which can be the same as another
-/// declaration's alias. So the declaration must agree on the extern name, on the kind and target,
-/// and on the package's name and its directory or source.
-fn resolves_to(entry: &Value, linked: &Value, found: &Value) -> bool {
+/// declaration's alias. A declaration matches loosely when the extern name, the kind and target
+/// and the package name agree and the version satisfies its requirement, and strictly when the
+/// directory or source agrees too. When any declaration matches strictly, only the strict ones
+/// claim the dependency. Otherwise every loose one does, because a `[patch]` or `[replace]`
+/// replaced the source, and Cargo requires the replacement to satisfy the requirement. A patch
+/// doesn't apply to a path declaration, which claims only strictly.
+fn claimants<'a>(declared: &[&'a Value], linked: &Value, found: &Value) -> Result<Vec<&'a Value>> {
+    let version = Version::parse(found["version"].as_str().ok_or("missing package version")?)?;
+    let mut loose = Vec::new();
+    for &entry in declared {
+        let required = entry["req"].as_str().ok_or("missing version requirement")?;
+        // `*` is also what a dependency without a version has, and that one takes a pre-release.
+        if matches_names(entry, linked, found)
+            && (required == "*" || VersionReq::parse(required)?.matches(&version))
+        {
+            loose.push(entry);
+        }
+    }
+    let strict: Vec<_> = loose
+        .iter()
+        .copied()
+        .filter(|entry| matches_source(entry, found))
+        .collect();
+    if strict.is_empty() {
+        loose.retain(|entry| entry["path"].is_null());
+        Ok(loose)
+    } else {
+        Ok(strict)
+    }
+}
+
+/// Whether the declaration `entry` agrees with a resolved dependency on the extern name, the
+/// kind and target, and the package name.
+fn matches_names(entry: &Value, linked: &Value, found: &Value) -> bool {
     let extern_name = entry["rename"].as_str().or_else(|| {
         entries(&found["targets"])
             .find(|target| {
@@ -487,20 +521,22 @@ fn resolves_to(entry: &Value, linked: &Value, found: &Value) -> bool {
             })
             .and_then(|target| target["name"].as_str())
     });
-    let same_source = if let Some(path) = entry["path"].as_str() {
+    extern_name.map(|name| name.replace('-', "_")).as_deref() == linked["name"].as_str()
+        && entries(&linked["dep_kinds"])
+            .any(|used| used["kind"] == entry["kind"] && used["target"] == entry["target"])
+        && found["name"] == entry["name"]
+}
+
+/// Whether the package `found` comes from where the declaration `entry` says.
+fn matches_source(entry: &Value, found: &Value) -> bool {
+    if let Some(path) = entry["path"].as_str() {
         let manifest = found["manifest_path"].as_str().map(Path::new);
         manifest.and_then(Path::parent) == Some(Path::new(path))
     } else {
         // The source of a resolved git package ends with `#` and its commit.
         let source = found["source"].as_str();
         source.and_then(|source| source.split('#').next()) == entry["source"].as_str()
-    };
-    // Cargo allows one active dependency per extern name, kind and target: no version comparison.
-    extern_name.map(|name| name.replace('-', "_")).as_deref() == linked["name"].as_str()
-        && entries(&linked["dep_kinds"])
-            .any(|used| used["kind"] == entry["kind"] && used["target"] == entry["target"])
-        && found["name"] == entry["name"]
-        && same_source
+    }
 }
 
 /// The items of a JSON list, or none when `value` isn't one.
