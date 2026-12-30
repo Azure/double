@@ -1,5 +1,5 @@
 //! Build, evaluation, acceptance, and published outputs: what the last four steps must show.
-use crate::support::{CONTRACT, Checked, Tree, fixture, scenario};
+use crate::support::{CONTRACT, Checked, Tree, WORKFLOW, fixture, scenario};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -724,4 +724,44 @@ pub(crate) fn rejected_acceptance_flags_a_gap() {
         &[("run-acceptance", &rejected)],
     )
     .names("publish-results: gap-unflagged: ");
+}
+
+/// A missing required property and output that isn't JSON are also about the evaluation's own
+/// output, so under contract 48 they exit with status 4 too.
+pub(crate) fn unreadable_evaluation_exits_4_from_contract_48() {
+    let tree = Tree::new("own-output-unreadable");
+    let mut bare = fixture("check-and-repair");
+    bare.as_object_mut().unwrap().remove("seed");
+    let missing = check_in_run_under("48", &tree, &bare, &pending());
+    assert_eq!(missing.code, Some(4), "{}", missing.stderr);
+    assert!(
+        missing
+            .stderr
+            .contains("check-and-repair: evidence-missing: "),
+        "{}",
+        missing.stderr
+    );
+    check_in_run_under("42", &tree, &bare, &pending())
+        .names("check-and-repair: evidence-missing: ");
+
+    let output = tree.root.join("files").join("check-and-repair.json");
+    fs::write(&output, "{ \"commit\": ").unwrap();
+    let unparsed = tree.prompts(&[
+        "--workflow",
+        WORKFLOW,
+        "--step",
+        "check-and-repair",
+        "--output",
+        output.to_str().unwrap(),
+        "--contract",
+        "48",
+    ]);
+    assert_eq!(unparsed.code, Some(4), "{}", unparsed.stderr);
+    assert!(
+        unparsed
+            .stderr
+            .contains("check-and-repair: output-not-json: "),
+        "{}",
+        unparsed.stderr
+    );
 }

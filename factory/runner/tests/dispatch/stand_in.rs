@@ -312,11 +312,34 @@ pub(crate) fn judge(expected: &str, actual: &str) -> ExitCode {
         println!("the newer check rejects `{expected}`");
         return ExitCode::FAILURE;
     }
+    let own = this.with_file_name("own-output");
+    if fs::read_to_string(own).is_ok_and(|named| named.trim() == expected) {
+        println!("the newer check finds only the output itself wrong in `{expected}`");
+        return ExitCode::from(4);
+    }
     if fs::read(expected).unwrap() == fs::read(actual).unwrap() {
         ExitCode::SUCCESS
     } else {
         println!("`{actual}` differs from `{expected}`");
         ExitCode::FAILURE
+    }
+}
+
+/// A check program, run as `graded graded <expected> <actual>`: reads the `verdict` of the JSON file
+/// `actual`. `ok` exits 0, `own` exits 4 as a check that finds only the output itself wrong, and
+/// anything else prints `defect` and the file's `note` and exits 1.
+pub(crate) fn graded(_expected: &str, actual: &str) -> ExitCode {
+    let value: Value = serde_json::from_slice(&fs::read(actual).unwrap()).unwrap_or_default();
+    match value["verdict"].as_str() {
+        Some("ok") => ExitCode::SUCCESS,
+        Some("own") => {
+            println!("the output itself is wrong");
+            ExitCode::from(4)
+        }
+        _ => {
+            println!("defect {}", value["note"].as_str().unwrap_or_default());
+            ExitCode::FAILURE
+        }
     }
 }
 

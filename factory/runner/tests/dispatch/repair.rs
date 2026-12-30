@@ -934,3 +934,115 @@ pub(crate) fn interrupted_answer_is_not_asked_again() {
         [true, false, false]
     );
 }
+
+/// A build step and an evaluation step whose check, `graded`, reads the verdict in the output.
+/// The evaluation's failure goes back to the build; `{extra}` is added to its transitions.
+const GRADED: &str = r#"
+name: flow
+inputs: [scope]
+required_checks: [scenarios]
+start: build
+steps:
+  - id: build
+    kind: agent
+    agent: Rowan
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: evaluate, failure: build }
+    limits: { attempts: 4, minutes: 5, spending: 5 }
+    after_interruption: { mode: rerun }
+  - id: evaluate
+    kind: agent
+    agent: Ellis
+    inputs: [build, scope]
+    output_schema: result.schema.json
+    validation: [graded, graded, evaluate.json, "{output}"]
+    checks: [scenarios]
+    transitions: { success: complete, failure: build{extra} }
+    limits: { attempts: 4, minutes: 5, spending: 5 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// A scratch run of `GRADED` with `extra` in the evaluation's transitions, and a copy of this
+/// binary as the check program `graded`. The build's outputs differ, so each build gives the
+/// evaluation new inputs and its attempts count from one again.
+fn graded(test: &str, extra: &str, evaluations: &[Value]) -> Scratch {
+    let scratch = Scratch::new(test);
+    fs::write(
+        scratch.work.join("flow.yaml"),
+        GRADED.replace("{extra}", extra),
+    )
+    .unwrap();
+    let dir = scratch.root.join("checks");
+    fs::create_dir_all(&dir).unwrap();
+    let name = format!("graded{}", std::env::consts::EXE_SUFFIX);
+    copy_executable(&std::env::current_exe().unwrap(), &dir.join(name));
+    scratch.use_checks(&dir);
+    let builds: Vec<Value> = (1..=3)
+        .map(|n| json!({ "output": format!("{{\"build\": {n}}}\n"), "spent": 1 }))
+        .collect();
+    scratch.answers(&json!({ "build": builds, "evaluate": evaluations }));
+    scratch
+}
+
+fn verdict(verdict: &str, note: &str) -> Value {
+    let output = json!({ "verdict": verdict, "note": note }).to_string();
+    json!({ "output": output, "spent": 1 })
+}
+
+/// Asserts that the third build was told about the defect `note`.
+fn third_build_is_told(scratch: &Scratch, note: &str) {
+    let orders = scratch.dispatches();
+    let builds: Vec<&Value> = orders
+        .iter()
+        .filter(|order| order["step"] == "build")
+        .collect();
+    assert_eq!(builds.len(), 3, "{:?}", scratch.dispatched_steps());
+    let told: Vec<&str> = builds[2]["repairs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|repair| repair["actual"].as_str().unwrap())
+        .collect();
+    assert!(
+        told.iter().any(|actual| actual.contains(note)),
+        "the third build was not told `{note}`: {told:?}"
+    );
+}
+
+/// A check that exits 4 sends the evaluation to itself, and the attempt it records is not about
+/// the build. When the build changes, the evaluation's attempts count from one again, and its
+/// next failure, a defect in the build, still reaches the build as a repair task.
+pub(crate) fn repair_task_survives_an_earlier_attempt_that_went_elsewhere() {
+    let evaluations = [
+        verdict("own", ""),
+        verdict("defect", "alpha"),
+        verdict("defect", "beta"),
+        verdict("ok", ""),
+    ];
+    let scratch = graded(
+        "repair-after-own-output",
+        ", output_failure: evaluate",
+        &evaluations,
+    );
+    let out = scratch.start("repair-after-own-output", "30");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    third_build_is_told(&scratch, "beta");
+}
+
+/// The same when the evaluation's first attempt was interrupted, so its result records the step
+/// itself as the next step, in a workflow with no `output_failure`.
+pub(crate) fn repair_task_survives_an_earlier_interrupted_attempt() {
+    let evaluations = [
+        json!({ "hang": true }),
+        verdict("defect", "alpha"),
+        verdict("defect", "beta"),
+        verdict("ok", ""),
+    ];
+    let scratch = graded("repair-after-interruption", "", &evaluations);
+    interrupt_build(&scratch, scratch.spawn("repair-after-interruption", "30"));
+    let out = scratch.resume("repair-after-interruption");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    third_build_is_told(&scratch, "beta");
+}
