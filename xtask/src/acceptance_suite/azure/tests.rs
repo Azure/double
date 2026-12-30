@@ -73,28 +73,78 @@ fn working(command: &str) -> Result<&'static str, &'static str> {
 
 /// Other users of the machine can read a command's arguments.
 #[test]
-fn a_graph_request_gets_the_subscriptions_token_on_standard_input() {
-    let mut calls = Vec::new();
-    let args = ["rest", "--url", "https://example", "--subscription", "Test"];
-    let answer = with_token(&args, |args, input| {
-        calls.push((args.join(" "), input.to_owned()));
-        let token = args.contains(&"get-access-token");
-        Ok(if token {
-            "Authorization=Bearer the-token"
-        } else {
-            "done"
-        }
-        .to_owned())
+fn a_request_gets_the_subscriptions_token_for_its_service_on_standard_input() {
+    for (url, resource) in [
+        (
+            "https://graph.microsoft.com/v1.0/users",
+            "--resource-type ms-graph",
+        ),
+        (
+            "https://double.scm.azurewebsites.net/api/vfs/site/a",
+            "--resource https://management.azure.com/",
+        ),
+    ] {
+        let mut calls = Vec::new();
+        let args = ["rest", "--url", url, "--subscription", "Test"];
+        let answer = with_token(&args, |args, input| {
+            calls.push((args.join(" "), input.to_owned()));
+            let token = args.contains(&"get-access-token");
+            Ok(if token {
+                "Authorization=Bearer the-token"
+            } else {
+                "done"
+            }
+            .to_owned())
+        });
+        assert_eq!(answer.as_deref(), Ok("done"));
+        let [(token, nothing), (request, header)] = calls.as_slice() else {
+            panic!("two commands, not {calls:?}");
+        };
+        let start = format!("account get-access-token {resource} ");
+        assert!(token.starts_with(&start), "{token}");
+        assert!(token.ends_with("--subscription Test"), "{token}");
+        assert_eq!(nothing, "");
+        assert_eq!(request, &format!("{} --headers @-", args.join(" ")));
+        assert_eq!(header, "Authorization=Bearer the-token");
+    }
+}
+
+/// The Azure CLI uses only the last of two `--headers` options.
+#[test]
+fn a_requests_own_header_stays_next_to_its_token() {
+    let mut last = String::new();
+    let args = [
+        "rest",
+        "--url",
+        "https://double.scm.azurewebsites.net/api/vfs/site/a",
+        "--headers",
+        "If-Match=*",
+        "--subscription",
+        "Test",
+    ];
+    let answer = with_token(&args, |args, _| {
+        last = args.join(" ");
+        Ok(String::new())
     });
-    assert_eq!(answer.as_deref(), Ok("done"));
-    let [(token, nothing), (request, header)] = calls.as_slice() else {
-        panic!("two commands, not {calls:?}");
-    };
-    assert!(token.starts_with("account get-access-token --resource-type ms-graph"));
-    assert!(token.ends_with("--subscription Test"), "{token}");
-    assert_eq!(nothing, "");
-    assert_eq!(request, &format!("{} --headers @-", args.join(" ")));
-    assert_eq!(header, "Authorization=Bearer the-token");
+    assert_eq!(answer, Ok(String::new()));
+    assert!(last.contains(" --headers @- If-Match=* "), "{last}");
+    assert_eq!(last.matches("--headers").count(), 1, "{last}");
+}
+
+#[test]
+fn another_service_gets_no_token() {
+    let args = [
+        "rest",
+        "--url",
+        "https://example/",
+        "--subscription",
+        "Test",
+    ];
+    let answer = with_token(&args, |args, _| panic!("no command, not {args:?}"));
+    assert_eq!(
+        answer.expect_err("refused"),
+        "az rest has no token for https://example/"
+    );
 }
 
 #[test]
@@ -205,7 +255,7 @@ fn a_case_loses_the_run_s_private_values() {
     case.hide(&Names::new(0xab, 0xcd, 0xef), &settings);
     assert_eq!(
         case.detail,
-        "/subscriptions/<ACCEPTANCE_AZURE_SUBSCRIPTION>/resourceGroups/<group> in eastus"
+        "/subscriptions/<ACCEPTANCE_AZURE_SUBSCRIPTION>/resourceGroups/<group> in westus3"
     );
     assert_eq!(case.responses, ["PUT <name>basic"]);
 }
@@ -457,7 +507,7 @@ fn every_run_says_its_names_and_tag_before_it_creates_anything() {
         (Fixture::BlobAndQueue, &[group]),
         (Fixture::BlobAccount, &[group]),
         (Fixture::Vault, &[group, vault, principal]),
-        (Fixture::Machine, &[group, vault]),
+        (Fixture::MachineAndApp, &[group, vault]),
         (Fixture::EventHubs, &[group, application]),
         (Fixture::ServiceBus, &[group, application]),
         (Fixture::Directory, &[directory]),

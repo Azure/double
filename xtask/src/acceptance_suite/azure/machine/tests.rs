@@ -16,6 +16,7 @@ fn working(command: &str) -> &'static str {
         ("account show", "subscription-id tenant-id"),
         ("identity create", "user-object user-client"),
         ("vm identity show", SYSTEM),
+        ("webapp identity show", "app-object"),
         ("rest --method get", "system-client"),
         (
             "keyvault create",
@@ -41,9 +42,13 @@ fn run(
         answer
     };
     let names = Names::new(0xab, 0xcd, 0xef);
-    let result = with_fixture(&mut az, &names, "Test", Fixture::Machine, |settings| {
-        Ok(settings.to_vec())
-    });
+    let result = with_fixture(
+        &mut az,
+        &names,
+        "Test",
+        Fixture::MachineAndApp,
+        |settings| Ok(settings.to_vec()),
+    );
     (result.map_err(|error| error.to_string()), commands)
 }
 
@@ -64,12 +69,14 @@ fn a_program_gets_the_vault_and_the_identities() {
         ("MANAGED_IDENTITY_AZURE_SYSTEM_CLIENT", "system-client"),
         ("MANAGED_IDENTITY_AZURE_USER_OBJECT", "user-object"),
         ("MANAGED_IDENTITY_AZURE_USER_CLIENT", "user-client"),
+        ("MANAGED_IDENTITY_AZURE_APP_OBJECT", "app-object"),
+        ("MANAGED_IDENTITY_AZURE_APP_CLIENT", "system-client"),
     ];
     assert_eq!(
         result.expect("a run"),
         expected.map(|(name, value)| (name, value.to_owned()))
     );
-    assert_eq!(starting(&commands, "provider show").len(), 4);
+    assert_eq!(starting(&commands, "provider show").len(), 5);
     assert_eq!(starting(&commands, "group delete").len(), 1);
     assert_eq!(starting(&commands, "keyvault purge").len(), 1);
 }
@@ -113,6 +120,46 @@ fn a_machine_that_was_not_created_leaves_no_group() {
     );
     assert_eq!(starting(&commands, "group delete").len(), 1);
     assert!(starting(&commands, "keyvault").is_empty(), "{commands:?}");
+}
+
+/// The app comes after the machine and the vault, and the run deletes those too.
+#[test]
+fn an_app_that_was_not_created_leaves_no_group_and_no_vault() {
+    for failing in ["appservice plan create", "webapp create"] {
+        let (result, commands) = run(|command| {
+            if command.starts_with(failing) {
+                return Err("no quota".to_owned());
+            }
+            Ok(working(command).to_owned())
+        });
+        assert_eq!(result.expect_err("a failure"), "no quota");
+        assert_eq!(starting(&commands, "group delete").len(), 1);
+        assert_eq!(starting(&commands, "keyvault purge").len(), 1);
+    }
+}
+
+/// A failed program's log can name the identity that it checked.
+#[test]
+fn a_failed_program_leaves_nothing_and_its_log_has_no_identity() {
+    let mut commands = Vec::new();
+    let mut az = |args: &[&str]| {
+        let command = args.join(" ");
+        let answer = working(&command).to_owned();
+        commands.push(command);
+        Ok(answer)
+    };
+    let error = with_fixture(
+        &mut az,
+        &Names::new(0xab, 0xcd, 0xef),
+        "Test",
+        Fixture::MachineAndApp,
+        |_| Err::<(), _>("The log: app-object and system-client".into()),
+    )
+    .expect_err("a failure")
+    .to_string();
+    assert_eq!(error, "The log: <identity> and <identity>");
+    assert_eq!(starting(&commands, "group delete").len(), 1);
+    assert_eq!(starting(&commands, "keyvault purge").len(), 1);
 }
 
 #[test]
