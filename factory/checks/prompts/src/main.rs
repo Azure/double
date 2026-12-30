@@ -445,6 +445,13 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 ];
 
 /// The newest step contract this check knows, [`OWN_OUTPUT_FROM`]. Contract 19 adds
+/// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
+/// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
+/// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
+/// the evaluation to name the record of its own package run, contract 27 has the build-the-fake
+/// check build the package and run its tests itself, contract 28,
+/// [`scope::CLIENT_ROUTE`], routes a scope client that sends no requests from discovery back to
+/// scope, contract 38 fails a build that reads the process environment or holds a credential
 /// constant, contract 42, [`guides::FROM`], reconciles the service page with the
 /// repository's guides, contract 43, [`driver::FROM`], routes a defect in the locked
 /// scenarios' comparison from the build back to the scenarios step, and contract 48,
