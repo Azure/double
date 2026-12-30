@@ -125,6 +125,8 @@ impl Provider for Storage {
         self.identify(call, versions, &mut response);
         if blob.is_some() {
             self.blobs.finish(call, &mut response);
+        } else if QueueRoute::of(call).is_some() {
+            self.queues.finish(call, &mut response);
         }
         response
     }

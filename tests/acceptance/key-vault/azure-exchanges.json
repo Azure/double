@@ -19883,8 +19883,1234 @@
         }
       }
     ],
-    "python-enumerate-secret-pages": [],
-    "python-latest-property-update": [],
+    "python-enumerate-secret-pages": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "content-length": "0",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/active-0?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"error\":{\"code\":\"Unauthorized\",\"message\":\"AKV10000: Request is missing a Bearer, PoP, or MTLS_POP token.\"}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "108",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "www-authenticate": "Bearer authorization=\"{authority}/{tenant}\", resource=\"{resource}\"",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 401
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-active-0\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "31",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/active-0?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-active-0\",\"id\":\"{endpoint}/secrets/active-0/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "201",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-version-0\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "32",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/versioned-secret?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-version-0\",\"id\":\"{endpoint}/secrets/versioned-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "210",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-deleted-0\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "32",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/deleted-0?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-deleted-0\",\"id\":\"{endpoint}/secrets/deleted-0/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "203",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "DELETE",
+          "target": "/secrets/deleted-0?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"recoveryId\":\"{endpoint}/deletedsecrets/deleted-0\",\"deletedDate\":{seconds},\"scheduledPurgeDate\":{seconds},\"id\":\"{endpoint}/secrets/deleted-0/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "279",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "GET",
+          "target": "/deletedsecrets/deleted-0?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"recoveryId\":\"{endpoint}/deletedsecrets/deleted-0\",\"deletedDate\":{seconds},\"scheduledPurgeDate\":{seconds},\"id\":\"{endpoint}/secrets/deleted-0/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "279",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-active-1\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "31",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/active-1?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-active-1\",\"id\":\"{endpoint}/secrets/active-1/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "201",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-version-1\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "32",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/versioned-secret?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-version-1\",\"id\":\"{endpoint}/secrets/versioned-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "210",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-deleted-1\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "32",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/deleted-1?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-deleted-1\",\"id\":\"{endpoint}/secrets/deleted-1/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "203",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "DELETE",
+          "target": "/secrets/deleted-1?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"recoveryId\":\"{endpoint}/deletedsecrets/deleted-1\",\"deletedDate\":{seconds},\"scheduledPurgeDate\":{seconds},\"id\":\"{endpoint}/secrets/deleted-1/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "279",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "GET",
+          "target": "/deletedsecrets/deleted-1?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"recoveryId\":\"{endpoint}/deletedsecrets/deleted-1\",\"deletedDate\":{seconds},\"scheduledPurgeDate\":{seconds},\"id\":\"{endpoint}/secrets/deleted-1/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "279",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-active-2\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "31",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/active-2?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-active-2\",\"id\":\"{endpoint}/secrets/active-2/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "201",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-version-2\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "32",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/versioned-secret?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-version-2\",\"id\":\"{endpoint}/secrets/versioned-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "210",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-deleted-2\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "32",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/deleted-2?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-deleted-2\",\"id\":\"{endpoint}/secrets/deleted-2/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "203",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "DELETE",
+          "target": "/secrets/deleted-2?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"recoveryId\":\"{endpoint}/deletedsecrets/deleted-2\",\"deletedDate\":{seconds},\"scheduledPurgeDate\":{seconds},\"id\":\"{endpoint}/secrets/deleted-2/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "279",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "GET",
+          "target": "/deletedsecrets/deleted-2?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"recoveryId\":\"{endpoint}/deletedsecrets/deleted-2\",\"deletedDate\":{seconds},\"scheduledPurgeDate\":{seconds},\"id\":\"{endpoint}/secrets/deleted-2/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "279",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-active-3\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "31",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/active-3?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-active-3\",\"id\":\"{endpoint}/secrets/active-3/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "201",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-version-3\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "32",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/versioned-secret?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-version-3\",\"id\":\"{endpoint}/secrets/versioned-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "210",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-deleted-3\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "32",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/deleted-3?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-deleted-3\",\"id\":\"{endpoint}/secrets/deleted-3/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "203",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "DELETE",
+          "target": "/secrets/deleted-3?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"recoveryId\":\"{endpoint}/deletedsecrets/deleted-3\",\"deletedDate\":{seconds},\"scheduledPurgeDate\":{seconds},\"id\":\"{endpoint}/secrets/deleted-3/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "279",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "GET",
+          "target": "/deletedsecrets/deleted-3?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"recoveryId\":\"{endpoint}/deletedsecrets/deleted-3\",\"deletedDate\":{seconds},\"scheduledPurgeDate\":{seconds},\"id\":\"{endpoint}/secrets/deleted-3/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "279",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-version-4\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "32",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/versioned-secret?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-version-4\",\"id\":\"{endpoint}/secrets/versioned-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "210",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-deleted-4\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "32",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/deleted-4?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-deleted-4\",\"id\":\"{endpoint}/secrets/deleted-4/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "203",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "DELETE",
+          "target": "/secrets/deleted-4?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"recoveryId\":\"{endpoint}/deletedsecrets/deleted-4\",\"deletedDate\":{seconds},\"scheduledPurgeDate\":{seconds},\"id\":\"{endpoint}/secrets/deleted-4/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "279",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "GET",
+          "target": "/deletedsecrets/deleted-4?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"recoveryId\":\"{endpoint}/deletedsecrets/deleted-4\",\"deletedDate\":{seconds},\"scheduledPurgeDate\":{seconds},\"id\":\"{endpoint}/secrets/deleted-4/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "279",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "GET",
+          "target": "/secrets?api-version=2026-04-01&maxresults=2"
+        },
+        "response": {
+          "body": "{\"value\":[{\"id\":\"{endpoint}/secrets/active-0\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}},{\"id\":\"{endpoint}/secrets/active-1\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}},{\"id\":\"{endpoint}/secrets/active-2\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}},{\"id\":\"{endpoint}/secrets/active-3\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}},{\"id\":\"{endpoint}/secrets/versioned-secret\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}],\"nextLink\":null}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "875",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "GET",
+          "target": "/secrets/versioned-secret/versions?api-version=2026-04-01&maxresults=2"
+        },
+        "response": {
+          "body": "{\"value\":[{\"id\":\"{endpoint}/secrets/versioned-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}},{\"id\":\"{endpoint}/secrets/versioned-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}},{\"id\":\"{endpoint}/secrets/versioned-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}},{\"id\":\"{endpoint}/secrets/versioned-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}},{\"id\":\"{endpoint}/secrets/versioned-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}],\"nextLink\":null}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "932",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "GET",
+          "target": "/deletedsecrets?api-version=2026-04-01&maxresults=2"
+        },
+        "response": {
+          "body": "{\"value\":[{\"recoveryId\":\"{endpoint}/deletedsecrets/deleted-0\",\"deletedDate\":{seconds},\"scheduledPurgeDate\":{seconds},\"id\":\"{endpoint}/secrets/deleted-0\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}},{\"recoveryId\":\"{endpoint}/deletedsecrets/deleted-1\",\"deletedDate\":{seconds},\"scheduledPurgeDate\":{seconds},\"id\":\"{endpoint}/secrets/deleted-1\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}},{\"recoveryId\":\"{endpoint}/deletedsecrets/deleted-2\",\"deletedDate\":{seconds},\"scheduledPurgeDate\":{seconds},\"id\":\"{endpoint}/secrets/deleted-2\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}},{\"recoveryId\":\"{endpoint}/deletedsecrets/deleted-3\",\"deletedDate\":{seconds},\"scheduledPurgeDate\":{seconds},\"id\":\"{endpoint}/secrets/deleted-3\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}},{\"recoveryId\":\"{endpoint}/deletedsecrets/deleted-4\",\"deletedDate\":{seconds},\"scheduledPurgeDate\":{seconds},\"id\":\"{endpoint}/secrets/deleted-4\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90}}],\"nextLink\":null}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "1402",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "python-latest-property-update": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "content-length": "0",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/sample-secret?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"error\":{\"code\":\"Unauthorized\",\"message\":\"AKV10000: Request is missing a Bearer, PoP, or MTLS_POP token.\"}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "108",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "www-authenticate": "Bearer authorization=\"{authority}/{tenant}\", resource=\"{resource}\"",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 401
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-first\", \"tags\": {\"purpose\": \"test\"}, \"contentType\": \"text/plain\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "86",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/sample-secret?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-first\",\"contentType\":\"text/plain\",\"id\":\"{endpoint}/secrets/sample-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90},\"tags\":{\"purpose\":\"test\"}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "256",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "{\"value\": \"synthetic-second\", \"tags\": {\"purpose\": \"test\"}, \"contentType\": \"text/plain\"}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "87",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PUT",
+          "target": "/secrets/sample-secret?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-second\",\"contentType\":\"text/plain\",\"id\":\"{endpoint}/secrets/sample-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90},\"tags\":{\"purpose\":\"test\"}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "257",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "GET",
+          "target": "/secrets/sample-secret/?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-second\",\"contentType\":\"text/plain\",\"id\":\"{endpoint}/secrets/sample-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90},\"tags\":{\"purpose\":\"test\"}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "257",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "{\"tags\": {\"purpose\": \"changed\"}}",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "content-length": "32",
+            "content-type": "application/json",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "PATCH",
+          "target": "/secrets/sample-secret/?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"contentType\":\"text/plain\",\"id\":\"{endpoint}/secrets/sample-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90},\"tags\":{\"purpose\":\"changed\"}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "233",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "GET",
+          "target": "/secrets/sample-secret/?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-second\",\"contentType\":\"text/plain\",\"id\":\"{endpoint}/secrets/sample-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90},\"tags\":{\"purpose\":\"changed\"}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "260",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "GET",
+          "target": "/secrets/sample-secret/{id}?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":\"synthetic-first\",\"contentType\":\"text/plain\",\"id\":\"{endpoint}/secrets/sample-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90},\"tags\":{\"purpose\":\"test\"}}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "256",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/json",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}"
+          },
+          "method": "GET",
+          "target": "/secrets/sample-secret/versions?api-version=2026-04-01"
+        },
+        "response": {
+          "body": "{\"value\":[{\"contentType\":\"text/plain\",\"id\":\"{endpoint}/secrets/sample-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90},\"tags\":{\"purpose\":\"changed\"}},{\"contentType\":\"text/plain\",\"id\":\"{endpoint}/secrets/sample-secret/{id}\",\"attributes\":{\"enabled\":true,\"created\":{seconds},\"updated\":{seconds},\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90},\"tags\":{\"purpose\":\"test\"}}],\"nextLink\":null}",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "492",
+            "content-type": "application/json; charset=utf-8",
+            "date": "{date}",
+            "expires": "-1",
+            "pragma": "no-cache",
+            "strict-transport-security": "max-age=31536000;includeSubDomains",
+            "x-content-type-options": "nosniff",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-keyvault-network-info": "conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;",
+            "x-ms-keyvault-rbac-assignment-id": "{id}",
+            "x-ms-keyvault-region": "eastus",
+            "x-ms-keyvault-service-version": "{service-version}",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 200
+        }
+      }
+    ],
     "read-outside-validity-window": [
       {
         "request": {

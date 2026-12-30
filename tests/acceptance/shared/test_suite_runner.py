@@ -1,10 +1,12 @@
 """Tests of the shared client runner loop, with real child processes and no SDK or product."""
 
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from suite_runner import run_suite  # noqa: E402
@@ -13,7 +15,9 @@ from suite_runner import run_suite  # noqa: E402
 CLIENT = """
 import json, os, sys, time
 method = sys.argv[1]
-if method.startswith("test_recorded"):
+if method == "test_unreadable":
+    open(os.environ["ACCEPTANCE_EXCHANGES"], "w").close()
+if method.startswith("test_recorded") and "ACCEPTANCE_EXCHANGES" in os.environ:
     with open(os.environ["ACCEPTANCE_EXCHANGES"], "w") as file:
         endpoint = "elsewhere" if method == "test_recorded_elsewhere" else "here"
         json.dump({"replacements": {"{endpoint}": endpoint}, "exchanges": [method]}, file)
@@ -46,7 +50,7 @@ class RunSuiteTests(unittest.TestCase):
         (self.root / "client.py").write_text(CLIENT)
         self.runs = {}
 
-    def suite(self, names, skip=None):
+    def suite(self, names, skip=None, unrecorded=()):
         """Writes a pack with one scenario per case in `names`, runs the loop, and returns the
         reported cases by ID."""
         (self.root / "tests.json").write_text(json.dumps(names))
@@ -60,7 +64,8 @@ class RunSuiteTests(unittest.TestCase):
             return failures, "\n".join(failures) or "ran"
 
         code = run_suite(self.root, results, ".py",
-                         lambda method: [sys.executable, "client.py", method], judge, 5, skip)
+                         lambda method: [sys.executable, "client.py", method], judge, 5, skip,
+                         unrecorded)
         self.assertEqual(code, 0)
         return {case["id"]: case for case in json.loads(results.read_text())["cases"]}
 
@@ -96,7 +101,7 @@ class RunSuiteTests(unittest.TestCase):
             "timed-out": ["client.py::test_left_slow"],
             "after-timed-out": ["client.py::test_silent_two"],
         })
-        self.assertEqual(cases["failed"]["outcome"], "error")
+        self.assertEqual(cases["failed"]["outcome"], "failed")
         self.assertEqual(cases["timed-out"]["exchanges"], ["left"])
         for silent in ("after-failed", "after-timed-out"):
             self.assertEqual(cases[silent]["outcome"], "passed")
@@ -114,6 +119,24 @@ class RunSuiteTests(unittest.TestCase):
         self.assertIn("{endpoint}", cases["moved"]["detail"])
         self.assertEqual(cases["moved"]["exchanges"], [])
         self.assertEqual(cases["after"]["outcome"], "passed")
+
+    def test_exchanges_that_cannot_be_read_are_an_error_of_their_own_case(self):
+        cases = self.suite({
+            "unreadable": ["client.py::test_unreadable"],
+            "after": ["client.py::test_one"],
+        })
+        self.assertEqual(cases["unreadable"]["outcome"], "error")
+        self.assertEqual(cases["after"]["outcome"], "passed")
+
+    def test_a_case_named_as_unrecorded_passes_without_exchanges(self):
+        with mock.patch.dict(os.environ, ACCEPTANCE_EXCHANGES=str(self.root / "inherited")):
+            cases = self.suite({
+                "moved": ["client.py::test_recorded_one", "client.py::test_recorded_elsewhere"],
+            }, unrecorded={"moved"})
+        self.assertEqual(cases["moved"]["outcome"], "passed")
+        self.assertEqual(cases["moved"]["exchanges"], [])
+        self.assertEqual(cases["moved"]["replacements"], {})
+        self.assertFalse((self.root / "inherited").exists())
 
     def test_the_judge_decides_each_outcome_from_every_named_test(self):
         cases = self.suite({

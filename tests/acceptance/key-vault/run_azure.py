@@ -15,7 +15,9 @@ import requests
 from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
 from azure.identity import ClientSecretCredential
 
-from run import Cases, Observe
+from azure.keyvault.secrets._shared import HttpChallengeCache
+
+from run import EXCHANGES, Cases, Observe
 
 RUNS = {
     "python-latest-property-update": "test_python_latest_property_update",
@@ -76,6 +78,7 @@ class AzureCases(Cases):
 
     def setUp(self):
         self.vault = setting("KEY_VAULT_ENDPOINT")
+        EXCHANGES.record_vault(self.vault, setting("KEY_VAULT_AZURE_TENANT"))
         self.trust = True
         self.credential = ClientSecretCredential(
             setting("KEY_VAULT_AZURE_TENANT"), setting("KEY_VAULT_AZURE_CLIENT"),
@@ -90,6 +93,10 @@ class AzureCases(Cases):
             # The report holds a case's own answers, also when emptying the vault fails.
             self.observer.calls.clear()
             self.observer.answers.clear()
+            EXCHANGES.exchanges.clear()
+            # Each test against Azure Double is a new process, whose first request gets the vault's
+            # challenge. The client forgets the challenge here, so each case gets it from Azure too.
+            HttpChallengeCache.clear()
 
     def empty_vault(self):
         """Every case uses the same vault, so this deletes and purges the secrets of the one before."""
@@ -161,6 +168,7 @@ def run_case(identifier, method):
                    else result.problem or "The test didn't run."),
         "tests": [f"tests/acceptance/key-vault/run.py::{method}"],
         "responses": observer.answers if observer else [],
+        "exchanges": list(EXCHANGES.exchanges),
     }
 
 
@@ -177,7 +185,8 @@ def main():
     names = ["azure-keyvault-secrets", "azure-identity", "azure-core"]
     # The run's report has the time at which the .NET program started, because that one runs first.
     results.write_text(json.dumps({
-        "started": "", "versions": {name: version(name) for name in names}, "cases": cases,
+        "started": "", "versions": {name: version(name) for name in names},
+        "replacements": EXCHANGES.replacements, "cases": cases,
     }), encoding="utf-8")
 
 

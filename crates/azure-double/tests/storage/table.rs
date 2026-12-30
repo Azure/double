@@ -145,6 +145,24 @@ fn table_checks_explicit_odata_types_before_storing_an_entity() {
     }
 }
 
+#[test]
+fn table_answers_do_not_name_another_storage_service() {
+    let (server, signed) = start();
+    let version = [("x-ms-version", "2019-02-02")];
+    let port = server.port("table");
+    let unsigned = send(port, "GET", "/orchardfixture/Tables", &version, &[]);
+
+    for (answer, status) in [
+        (signed("GET", "/Tables", &[], &[]), 200),
+        (unsigned, 401),
+        (signed("GET", "/Tables?$top=1", &[], &[]), 501),
+    ] {
+        assert_eq!(answer.status, status, "{}", answer.text());
+        assert_eq!(answer.header("server"), None, "{status}");
+        assert_eq!(answer.header("cache-control"), None, "{status}");
+    }
+}
+
 type TableRequest = dyn Fn(&str, &str, &[(&str, &str)], &[u8]) -> Answer;
 
 fn start() -> (Instance, Box<TableRequest>) {

@@ -106,18 +106,20 @@ impl Program {
         }
     }
 
-    /// Builds the program from `source` into `output`, and returns the image to run it in.
+    /// Builds the program from `staged` into `output`, and returns the image to run it in.
     fn build(
         self,
-        source: &Path,
+        staged: &Staged,
         output: &Path,
         containerfile: &str,
     ) -> Result<String, Box<dyn Error>> {
+        let source = &staged.source();
         let image = match self {
             Self::Dotnet { folder, .. } => {
                 dotnet(
                     source,
-                    &source.join(folder),
+                    &staged.tree,
+                    &staged.project(folder),
                     output,
                     "dotnet publish --no-restore -c Release -o /output",
                 )?;
@@ -374,6 +376,43 @@ struct Report<'a> {
     cases: &'a [Case],
 }
 
+/// The copy of a suite that its programs are built from.
+pub(super) struct Staged {
+    /// A copy of the suite's top folder in `tests/acceptance`, such as `storage` for
+    /// `storage/blob`, because a project can compile a file that its suite shares with another.
+    pub(super) tree: PathBuf,
+    /// The suite's folder in the copy, which is empty for the top folder. It has `/` on every host.
+    suite: String,
+}
+
+impl Staged {
+    /// The suite's folder.
+    pub(super) fn source(&self) -> PathBuf {
+        self.tree.join(&self.suite)
+    }
+
+    /// The path in the copy of the suite's folder `folder`, for a Linux container. It has `/` on
+    /// every host, because a container reads `\` as an escape.
+    pub(super) fn project(&self, folder: &str) -> String {
+        if self.suite.is_empty() {
+            folder.to_owned()
+        } else {
+            format!("{}/{folder}", self.suite)
+        }
+    }
+}
+
+/// Copies what the suite's programs are built from to `work`.
+pub(super) fn staged(root: &Path, suite: &Suite, work: &Path) -> Result<Staged, Box<dyn Error>> {
+    let (top, inner) = suite.name.split_once('/').unwrap_or((suite.name, ""));
+    let tree = work.join("source");
+    copy_tracked(root, &format!("{ROOT}/{top}"), &tree)?;
+    Ok(Staged {
+        tree,
+        suite: inner.to_owned(),
+    })
+}
+
 /// Runs the suite's test program against new resources in `subscription`. Succeeds when every case
 /// the suite requires passed or was skipped with a reason, only the cases that `client.skips` names
 /// were skipped, and everything it created is deleted.
@@ -390,8 +429,7 @@ pub(super) fn run(
     let (commit, uncommitted_changes) =
         version::head(root).ok_or("the report names the commit, so run this in a Git checkout")?;
     // Everything that can fail without Azure comes before the first resource.
-    let copy = work.join("source");
-    copy_tracked(root, &format!("{ROOT}/{}", suite.name), &copy)?;
+    let staged = staged(root, suite, work)?;
     let containerfile = fs::read_to_string(source.join("Client.Containerfile"))?;
     let rules = match fs::read_to_string(source.join(RULES)) {
         Ok(text) => Some(Rules::parse(&text)?),
@@ -401,7 +439,7 @@ pub(super) fn run(
     let mut programs = Vec::new();
     for (index, program) in client.programs.iter().enumerate() {
         let folder = work.join(format!("program-{index}"));
-        let image = program.build(&copy, &folder.join("built"), &containerfile)?;
+        let image = program.build(&staged, &folder.join("built"), &containerfile)?;
         programs.push((*program, folder, image));
     }
 
@@ -421,7 +459,13 @@ pub(super) fn run(
                 let mut both = Vec::new();
                 for test in [machine::test, app::test] {
                     both.push(test(
-                        &mut az, &names, &copy, folder, image, *program, settings,
+                        &mut az,
+                        &names,
+                        &staged.source(),
+                        folder,
+                        image,
+                        *program,
+                        settings,
                     )?);
                 }
                 both

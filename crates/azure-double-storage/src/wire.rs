@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::ops::RangeInclusive;
+use std::time::SystemTime;
 
-use azure_double_provider::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
-use azure_double_provider::{Bytes, Host, Request, Response, resources};
+use azure_double_provider::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use azure_double_provider::{Bytes, Call, Host, Request, Response, resources};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ring::hmac;
@@ -228,6 +229,9 @@ pub(super) fn modeled_timeout(query: &Query) -> bool {
         .is_none_or(|value| value.parse::<u64>().is_ok_and(|seconds| seconds > 0))
 }
 
+/// The XML declaration that starts each body.
+pub(super) const DECLARATION: &str = r#"<?xml version="1.0" encoding="utf-8"?>"#;
+
 /// The integer value of the query parameter `name`, or its refusal: one outside `range`, or one
 /// that isn't an integer, as the
 /// [common error codes](https://learn.microsoft.com/en-us/rest/api/storageservices/common-rest-api-error-codes)
@@ -237,21 +241,51 @@ pub(super) fn integer(
     value: &str,
     range: RangeInclusive<u64>,
 ) -> Result<u64, Response> {
-    let (code, message) = match value.parse::<i128>() {
-        Ok(number) => match u64::try_from(number) {
-            Ok(number) if range.contains(&number) => return Ok(number),
-            _ => (
-                "OutOfRangeQueryParameterValue",
-                "is outside the permissible range",
-            ),
-        },
-        Err(_) => ("InvalidQueryParameterValue", "must be an integer"),
+    let named = || {
+        vec![
+            ("QueryParameterName", name.to_owned()),
+            ("QueryParameterValue", value.to_owned()),
+        ]
     };
-    Err(error(
+    match value.parse::<i128>() {
+        Ok(number) => match u64::try_from(number) {
+            Ok(number) if range.contains(&number) => Ok(number),
+            _ => Err(explained(
+                error(
+                    StatusCode::BAD_REQUEST,
+                    "OutOfRangeQueryParameterValue",
+                    "One of the query parameters specified in the request URI is outside the permissible range.",
+                ),
+                [
+                    named(),
+                    vec![
+                        ("MinimumAllowed", range.start().to_string()),
+                        ("MaximumAllowed", range.end().to_string()),
+                    ],
+                ]
+                .concat(),
+            )),
+        },
+        Err(_) => Err(explained(invalid_query_value(), named())),
+    }
+}
+
+/// The refusal of a query parameter's value, before [`explained`] names the parameter.
+pub(super) fn invalid_query_value() -> Response {
+    error(
         StatusCode::BAD_REQUEST,
-        code,
-        &format!("The {name} query parameter {message}."),
-    ))
+        "InvalidQueryParameterValue",
+        "Value for one of the query parameters specified in the request URI is invalid.",
+    )
+}
+
+/// Adds the elements that follow the message in an error's body, such as the name and the value
+/// of a refused query parameter.
+pub(super) fn explained(mut response: Response, elements: Vec<(&'static str, String)>) -> Response {
+    if let Some(failure) = response.extensions_mut().get_mut::<Failure>() {
+        failure.elements = elements;
+    }
+    response
 }
 
 pub(super) fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
@@ -355,8 +389,104 @@ pub(super) fn xml(status: StatusCode, xml: String) -> Response {
 pub(super) struct Failure {
     pub(super) code: &'static str,
     pub(super) message: String,
+    /// The elements that follow the message, each with its text.
+    pub(super) elements: Vec<(&'static str, String)>,
     /// The text of `AuthenticationErrorDetail`, which a refused signature has.
     pub(super) detail: Option<String>,
+}
+
+/// The `Server` header of the front end, which answers a refused signature before the service
+/// sees the request.
+const FRONT_END: &str = "Microsoft-HTTPAPI/2.0";
+
+/// Completes an answer as Azure sends it, after the response has its `x-ms-request-id`: the
+/// `Server` header, which is `server` from the service, and an error body with the request's ID and
+/// the service's time. A refused Shared Key signature, the one failure with a detail, names no
+/// service version and doesn't return the client's request ID. An error answer to HEAD has no body.
+pub(super) fn finish(call: &Call<'_>, response: &mut Response, server: &str, now: SystemTime) {
+    let head = call.request.method() == Method::HEAD;
+    let Some(failure) = response.extensions().get::<Failure>().cloned() else {
+        set_header(response, "server", server);
+        return;
+    };
+    if failure.detail.is_some() {
+        set_header(response, "server", FRONT_END);
+        response.headers_mut().remove("x-ms-version");
+        response.headers_mut().remove("x-ms-client-request-id");
+    } else {
+        set_header(response, "server", server);
+    }
+    // Azure answers HEAD with `Transfer-Encoding: chunked`, which the HTTP library doesn't
+    // write for a response without a body.
+    if head {
+        return;
+    }
+    let id = header(response.headers(), "x-ms-request-id").to_owned();
+    let mut body = format!("\u{feff}{DECLARATION}<Error>");
+    element(&mut body, "Code", failure.code);
+    let message = format!(
+        "{}\nRequestId:{id}\nTime:{}",
+        failure.message,
+        timestamp(now)
+    );
+    text_element(&mut body, "Message", &message);
+    for (name, text) in &failure.elements {
+        text_element(&mut body, name, text);
+    }
+    if let Some(detail) = &failure.detail {
+        text_element(&mut body, "AuthenticationErrorDetail", detail);
+    }
+    body.push_str("</Error>");
+    *response.body_mut() = Bytes::from(body);
+}
+
+/// A list, which Azure starts with a byte order mark and sends in chunks, without a length.
+pub(super) fn listing(status: StatusCode, body: &str) -> Response {
+    let mut response = xml(status, format!("\u{feff}{body}"));
+    set_header(&mut response, "transfer-encoding", "chunked");
+    response
+}
+
+/// A list's items inside `name`, or an empty `name` element as Azure writes a list without items.
+pub(super) fn group(name: &str, items: &str) -> String {
+    if items.is_empty() {
+        format!("<{name} />")
+    } else {
+        format!("<{name}>{items}</{name}>")
+    }
+}
+
+/// The time as an error message gives it, such as `2026-01-02T03:04:05.0000000Z`.
+pub(super) fn timestamp(time: SystemTime) -> String {
+    let time = time::OffsetDateTime::from(time);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:07}Z",
+        time.year(),
+        u8::from(time.month()),
+        time.day(),
+        time.hour(),
+        time.minute(),
+        time.second(),
+        time.nanosecond() / 100
+    )
+}
+
+/// The address of the account's service at `host` as the client called it, for the
+/// `ServiceEndpoint` of a list: the listener's scheme, and the authority of an absolute-form
+/// target, or else the request's `Host`. A request with neither gets the listener's own address.
+pub(super) fn service_endpoint(call: &Call<'_>, host: Host, account: &str) -> String {
+    let origin = call.origins.get(host).unwrap_or_default();
+    let authority = match call.request.uri().authority() {
+        Some(authority) => authority.as_str(),
+        None => header(call.request.headers(), "host"),
+    };
+    let address = match origin.split_once("://") {
+        Some((scheme, _)) if !authority.is_empty() => format!("{scheme}://{authority}/"),
+        _ => origin.to_owned(),
+    };
+    let mut text = String::new();
+    escape(&mut text, &format!("{address}{account}/"));
+    text
 }
 
 pub(super) fn error(status: StatusCode, code: &'static str, message: &str) -> Response {
@@ -371,6 +501,7 @@ pub(super) fn error(status: StatusCode, code: &'static str, message: &str) -> Re
     response.extensions_mut().insert(Failure {
         code,
         message: message.to_owned(),
+        elements: Vec::new(),
         detail: None,
     });
     response

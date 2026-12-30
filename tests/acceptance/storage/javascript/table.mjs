@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { AzureNamedKeyCredential, TableClient, TableServiceClient } from "@azure/data-tables";
-import { provisionAccount, refusal, request, takeResponses, uniqueName } from "./fixture.mjs";
+import { takeResponses } from "./exchanges.mjs";
+import { provisionAccount, refusal, request, uniqueName } from "./fixture.mjs";
 
 const TABLE = "Orchard";
 const GREEN = { partitionKey: "north", rowKey: "pear", label: "Green", active: true };

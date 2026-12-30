@@ -6,10 +6,11 @@ FROM ${PRODUCT_IMAGE} AS product
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS build
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
-WORKDIR /src
+WORKDIR /src/blob
 COPY tests/acceptance/storage/blob/BlobAcceptance.csproj tests/acceptance/storage/blob/packages.lock.json ./
 RUN dotnet restore --locked-mode
-COPY tests/acceptance/storage/blob/Program.cs tests/acceptance/storage/blob/Exchanges.cs ./
+COPY tests/acceptance/storage/blob/Program.cs ./
+COPY tests/acceptance/storage/Exchanges.cs ../
 RUN dotnet publish --no-restore -c Release -o /acceptance
 RUN dotnet /acceptance/BlobAcceptance.dll --check-paging
 

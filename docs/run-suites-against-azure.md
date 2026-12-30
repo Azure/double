@@ -70,7 +70,7 @@ Set up the subscription once:
    | `storage/blob` | `Azure.Storage.Blobs` for .NET | A resource group with one storage account |
    | `storage/javascript` | `@azure/storage-blob` and `@azure/storage-queue` for Node.js | A resource group with one storage account |
 
-4. Read the result. The task prints a line for each case, then the path of the report, and for `storage/blob` the path of [the recording](#the-recording). This run is shortened, `<checkout>` replaces the path of the repository, and `<tag>` replaces the run's tag:
+4. Read the result. The task prints a line for each case, then the path of the report, and for a suite that saves one the path of [the recording](#the-recording). This run is shortened, `<checkout>` replaces the path of the repository, and `<tag>` replaces the run's tag:
 
    ```console
    ...
@@ -113,7 +113,7 @@ When a case fails, first find out which side is wrong. Azure's answer can show t
 
 ## The recording
 
-A `storage/blob` or `key-vault` run in which every required case passes or is skipped with a reason also rewrites `azure-exchanges.json` in the suite's directory, and prints its path after the report's. The file is the recording. It holds each exchange of a case that passed, and the reason of each case the run skipped. The comparison leaves a skipped case out. An exchange is one request that the suite's .NET client sent and Azure's response to it, with the method, the path and query, the headers, and the body of both. A run of the suite against Azure Double [compares its own requests and responses with the recording](../factory/checks/acceptance/README.md#exchanges).
+A `key-vault`, `storage`, `storage/blob`, or `storage/javascript` run in which every required case passes or is skipped with a reason also rewrites `azure-exchanges.json` in the suite's directory, and prints its path after the report's. The file is the recording. It holds each exchange of a case that passed, and the reason of each case the run skipped. The comparison leaves a skipped case out. An exchange is one request that one of the suite's clients sent and Azure's response to it, with the method, the path and query, the headers, and the body of both. A run of the suite against Azure Double [compares its own requests and responses with the recording](../factory/checks/acceptance/README.md#exchanges).
 
 The test program writes each exchange as the client saw it, without the value of `Authorization`, to a results file that is the container's standard output. What the program prints goes to standard error, so the two don't mix. The task keeps the results in memory, and the container engine keeps no log, so no file holds an exchange before the task has checked it. A [test with a container](local-checks.md#azure-runs-container-test) checks this, also for a run that is refused or interrupted. The task replaces these values before it writes the recording, by the rules in `exchange-rules.json` beside it. For `storage/blob`:
 
@@ -141,7 +141,40 @@ For `key-vault`:
 | The authority and the resource of a challenge, and the service's version | `{authority}`, `{resource}`, and `{service-version}` |
 | The client's `User-Agent` header | `{user-agent}` |
 
+For `storage`, the Queue Storage suite:
+
+| Value | Replaced by |
+|---|---|
+| The `Authorization` header | `{redacted}` |
+| The account's address and name | `{endpoint}` and `{account}` |
+| Dates and request IDs | `{date}`, `{time}`, and `{guid}` |
+| The signature that Azure quotes when it refuses a request | `{signature}` |
+| A message's pop receipt, in a header, an address, or a body | `{pop-receipt}` |
+| The client's `User-Agent` header | `{user-agent}` |
+| The account's name twice at the start of a path, as a path-style address is signed | The name once |
+
+For `storage/javascript`:
+
+| Value | Replaced by |
+|---|---|
+| The `Authorization` header | `{redacted}` |
+| The addresses of the account's Blob and Queue Storage, and the account's name | `{blob}`, `{queue}`, and `{account}` |
+| Dates, request IDs, and ETag values | `{date}`, `{time}`, `{guid}`, and `{etag}` |
+| The 18 digits that end each name or text a test makes up, such as a container's name | `{unique}` |
+| The MD5 and the CRC64 of content that holds those digits | `{md5}` and `{crc64}` |
+| A message's pop receipt, in a header, an address, or a body | `{pop-receipt}` |
+| The signature that Azure quotes when it refuses a request | `{signature}` |
+| The sign-in address of the `WWW-Authenticate` challenge | `{authority}` |
+| The clients' `User-Agent` header | `{user-agent}` |
+| The account's name twice at the start of a path, as a path-style address is signed | The name once |
+
+The JavaScript recording also holds the request headers that Node.js sent, without `Host` and `Connection`, which belong to one connection. Both storage suites' rules have `"bodiless": [204]`, so the `Content-Length` of a `204` answer isn't recorded: Azure Storage states `Content-Length: 0` there, and Azure Double's HTTP library leaves the header out.
+
 The Key Vault client asks again while a deletion or a recovery completes, and Azure chooses where a page of a list ends. So the `key-vault` rules keep only the last answer to a request that the client asks again, and join the pages of one list into one exchange with every item. Azure lists a secret's versions by their identifiers, which it makes up, so the items of that list are compared in the order of their text. Azure Double lists them oldest first, and this rule keeps that difference out of the comparison. The [acceptance check](../factory/checks/acceptance/README.md#exchanges) describes these rules.
+
+A `key-vault` run records the exchanges of the .NET cases and of the Python cases that run against Azure, under the same rules.
+
+The recordings name Azure's tenant only by a placeholder: `{tenant}` in the Key Vault challenge, and `{guid}` in the JavaScript suite's.
 
 The recording is public, so the run fails and writes none when it can't show that a value is safe. The error names the place and doesn't repeat the value. Each of these stops the run:
 
