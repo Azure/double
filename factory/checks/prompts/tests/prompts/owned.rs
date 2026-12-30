@@ -594,12 +594,14 @@ pub(crate) fn a_build_changes_only_its_own_suites_in_the_lists_of_suites() {
     }
 }
 
-/// Registration lists a new service in the registry, and the portal's service catalog, which a
-/// test in `xtask` compares with the one its generator builds from the registry, then has an
+/// The portal's service catalog, which a test in `xtask` compares with the one its generator
+/// builds from the registry.
+const CATALOG: &str = "portal/extensions/modules/catalog/data/all.json";
+
+/// Registration lists a new service in the registry, and the portal's service catalog then has an
 /// entry for it. A build may add that entry and the service's record, and may change nothing
 /// else in the catalog, which isn't its service's own.
 pub(crate) fn a_build_changes_only_its_own_entry_in_the_service_catalog() {
-    const CATALOG: &str = "portal/extensions/modules/catalog/data/all.json";
     let catalog = |schema: u32, services: &[(&str, &str)], records: &[&str]| {
         let services: Vec<Value> = services
             .iter()
@@ -653,45 +655,7 @@ pub(crate) fn a_build_changes_only_its_own_entry_in_the_service_catalog() {
         );
     }
 
-    // A catalog that already lists both services, each with a record of its own entries.
-    let both = |title: &str, graph_entries: Value, entra_entries: Value| {
-        let value = json!({
-            "schema": 1,
-            "services": [{ "id": "entra", "title": entra.1 }, { "id": "graph", "title": title }],
-            "records": {
-                "entra": { "service": "entra", "entries": entra_entries },
-                "graph": { "service": "graph", "entries": graph_entries },
-            },
-        });
-        format!("{}\n", serde_json::to_string_pretty(&value).unwrap())
-    };
-    write(
-        &tree,
-        CATALOG,
-        &both(graph.1, json!(["get-user"]), json!(["sign-in"])),
-    );
-    let listed = commit(&work, "List both services and their records");
-    write(
-        &tree,
-        CATALOG,
-        &both(
-            "Graph",
-            json!(["get-user", "list-users"]),
-            json!(["sign-in"]),
-        ),
-    );
-    let updated = commit(&work, "Update the service's entry and record");
-    check_under(&tree, &listed, &updated, "graph", UNBUILT, &[]).passes("build-the-fake");
-    write(
-        &tree,
-        CATALOG,
-        &both(graph.1, json!(["get-user"]), json!(["sign-in", "sign-out"])),
-    );
-    let other = commit(&work, "Change another service's record");
-    refuses(
-        &check_under(&tree, &listed, &other, "graph", UNBUILT, &[]),
-        CATALOG,
-    );
+    a_build_updates_only_its_own_record(&tree);
 
     write(&tree, CATALOG, &own);
     git(&work, &["add", "--all"]);
@@ -704,6 +668,54 @@ pub(crate) fn a_build_changes_only_its_own_entry_in_the_service_catalog() {
     let changed = git(&work, &["rev-parse", "HEAD"]);
     refuses(
         &check_under(&tree, &base, &changed, "graph", UNBUILT, &[]),
+        CATALOG,
+    );
+}
+
+/// A build may update its service's existing entry and record in a catalog that already lists both
+/// services, and may not change only the other service's existing record.
+fn a_build_updates_only_its_own_record(tree: &Tree) {
+    let work = tree.work();
+    let both = |title: &str, graph_entries: Value, entra_entries: Value| {
+        let value = json!({
+            "schema": 1,
+            "services": [{ "id": "entra", "title": "Microsoft Entra ID" }, { "id": "graph", "title": title }],
+            "records": {
+                "entra": { "service": "entra", "entries": entra_entries },
+                "graph": { "service": "graph", "entries": graph_entries },
+            },
+        });
+        format!("{}\n", serde_json::to_string_pretty(&value).unwrap())
+    };
+    write(
+        tree,
+        CATALOG,
+        &both("Microsoft Graph", json!(["get-user"]), json!(["sign-in"])),
+    );
+    let listed = commit(&work, "List both services and their records");
+    write(
+        tree,
+        CATALOG,
+        &both(
+            "Graph",
+            json!(["get-user", "list-users"]),
+            json!(["sign-in"]),
+        ),
+    );
+    let updated = commit(&work, "Update the service's entry and record");
+    check_under(tree, &listed, &updated, "graph", UNBUILT, &[]).passes("build-the-fake");
+    write(
+        tree,
+        CATALOG,
+        &both(
+            "Microsoft Graph",
+            json!(["get-user"]),
+            json!(["sign-in", "sign-out"]),
+        ),
+    );
+    let other = commit(&work, "Change another service's record");
+    refuses(
+        &check_under(tree, &listed, &other, "graph", UNBUILT, &[]),
         CATALOG,
     );
 }
