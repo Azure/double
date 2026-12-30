@@ -245,6 +245,62 @@ pub(crate) fn scenarios_step_answers_a_driver_defect() {
         .names("build-the-fake: driver-defect-unrouted: ");
 }
 
+/// A reply to a driver defect keeps every case of the set it replaces: renaming a case, removing
+/// one, or adding one fails as `driver-case-changed` and names the case.
+pub(crate) fn driver_defect_reply_keeps_every_case() {
+    let tree = Tree::new("question-driver-ids");
+    let question = "The driver compares the message text whole, tracking ID included.";
+    let prior = fixture("write-and-validate-scenarios");
+    let id = |index: usize| {
+        prior["scenarios"][index]["case"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let (first, second) = (id(0), id(1));
+    let mut build = fixture("build-the-fake");
+    build["needs_evidence"] = json!({ "write-and-validate-scenarios": [{
+        "question": question,
+        "scenarios": [first],
+        "assertion": "tests/drivers/groups.rs::create",
+        "actual": "message ends with a tracking ID",
+        "expected": "message equals the recorded text",
+        "sources": ["docs/design/principles.md"]
+    }] });
+    let inputs = [
+        ("build-the-fake", &build),
+        ("write-and-validate-scenarios", &prior),
+    ];
+    let step = "write-and-validate-scenarios";
+    let mut answered = prior.clone();
+    answered["evidence_answers"] = json!([{
+        "question": question,
+        "answer": "The driver now compares the error code and the message prefix.",
+        "sources": ["docs/design/principles.md"]
+    }]);
+    tree.check_under(Some("43"), step, &answered, &inputs)
+        .passes(step);
+
+    let mut renamed = answered.clone();
+    renamed["scenarios"][1]["case"]["id"] = json!(format!("{second}-renamed"));
+    tree.check_under(Some("43"), step, &renamed, &inputs)
+        .names(&format!("{step}: driver-case-changed: {second}: "));
+    tree.check_under(Some("43"), step, &renamed, &inputs)
+        .names(&format!("{step}: driver-case-changed: {second}-renamed: "));
+
+    let mut removed = answered.clone();
+    removed["scenarios"].as_array_mut().unwrap().remove(1);
+    tree.check_under(Some("43"), step, &removed, &inputs)
+        .names(&format!("{step}: driver-case-changed: {second}: "));
+
+    let mut added = answered.clone();
+    let mut extra = prior["scenarios"][1].clone();
+    extra["case"]["id"] = json!(format!("{second}-extra"));
+    added["scenarios"].as_array_mut().unwrap().push(extra);
+    tree.check_under(Some("43"), step, &added, &inputs)
+        .names(&format!("{step}: driver-case-changed: {second}-extra: "));
+}
+
 /// From contract 9, a structured question in `needs_evidence` that repeats one the step it asks
 /// already answered, or recorded a gap for, fails as `reply-asks-question` and names the question
 /// and what that step found, for the scenarios step and the build alike. Under contract 8 the same

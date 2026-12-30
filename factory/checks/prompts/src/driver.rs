@@ -2,7 +2,8 @@
 //! back to the scenarios step, at `/needs_evidence/write-and-validate-scenarios`. The scenarios
 //! step answers each defect in `evidence_answers` with the sources it read. It corrects the
 //! `comparison_rules` of the cases a defect names, and changes such a case's `expected_result`
-//! only when an answer cites a source. It changes nothing else in a case.
+//! only when an answer cites a source. It changes nothing else in a case, and keeps every case
+//! with its ID.
 use crate::{
     Defect, defect,
     scope::{self, items, text},
@@ -60,6 +61,32 @@ pub(crate) fn answered(
         })
     };
     let earlier_set = prior.map_or(&[][..], |prior| items(prior, "scenarios"));
+    let ids = |set: &[Value]| -> BTreeSet<String> {
+        set.iter()
+            .map(|entry| text(&entry["case"], "id").to_owned())
+            .collect()
+    };
+    if prior.is_some() {
+        let (before, after) = (ids(earlier_set), ids(items(output, "scenarios")));
+        for id in before.difference(&after) {
+            defects.push(defect(
+                "driver-case-changed",
+                format!(
+                    "{id}: a reply to a driver defect keeps every case of the set it replaces, \
+                     with its ID, so restore the case"
+                ),
+            ));
+        }
+        for id in after.difference(&before) {
+            defects.push(defect(
+                "driver-case-changed",
+                format!(
+                    "{id}: a reply to a driver defect adds no case and renames none, so remove \
+                     the case or restore its earlier ID"
+                ),
+            ));
+        }
+    }
     for entry in items(output, "scenarios") {
         let id = text(&entry["case"], "id");
         let Some(before) = earlier_set
