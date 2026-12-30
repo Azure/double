@@ -5,8 +5,8 @@
 //! A service hands its manifest to the registry with
 //! [`Declaration::manifest`](super::Declaration::manifest).
 //! [`Registry::start`](super::Registry::start) checks each running service's manifest against the
-//! [`ResourceTypes`] that the routes serve, and refuses one that disagrees with them. Resource
-//! Manager reads the manifests through [`MANIFESTS`].
+//! [`ResourceTypes`] that the routes serve, and refuses one that disagrees with them. A service
+//! reads the running services' manifests through [`MANIFESTS`].
 
 use std::sync::Arc;
 
@@ -16,8 +16,8 @@ use http::Method;
 use super::{Handle, RegistryError, ResourceTypes, Scope, Target};
 use crate::{Bytes, Call, Gate, Origins, Provider, Request, Route};
 
-/// The platform's handle to the running services' manifests, which Resource Manager serves as
-/// the provider list. A service declares that it needs it, and reads it when a request arrives.
+/// The platform's handle to the running services' manifests. A service declares that it needs
+/// it, and reads it when a request arrives.
 pub const MANIFESTS: Handle<Manifests> = Handle::new("platform.manifests");
 
 /// The running services' manifests and their resource types' api-versions, read-only.
@@ -48,7 +48,8 @@ impl Manifests {
 
     /// The api-versions that the routes of a listed resource type declare with
     /// [`Provider::access`], newest first. `namespace` and `resource_type` match in any ASCII
-    /// case. It's empty for a type that no manifest lists.
+    /// case. It's empty for a type that no manifest lists, and for a listed type whose routes
+    /// declare no access.
     #[must_use]
     pub fn api_versions(&self, namespace: &str, resource_type: &str) -> Vec<&'static str> {
         let name = format!("{namespace}/{resource_type}");

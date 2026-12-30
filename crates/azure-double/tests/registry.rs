@@ -33,8 +33,8 @@ const VAULT_LOCATIONS: &str = "North Central US, East US, North Europe, West Eur
     Chile Central, Israel Northwest, Austria East, Belgium Central, Denmark East, \
     India South Central";
 
-/// Key Vault declares its Resource Manager manifest, and the platform gives Resource Manager a
-/// handle to it, with the api-version its vault routes serve.
+/// Key Vault declares its Resource Manager manifest, and the platform exposes it through the
+/// handles, with the api-version its vault routes serve.
 #[test]
 fn key_vaults_manifest_starts_with_the_vault_type() {
     let running = Registry::new(vec![
