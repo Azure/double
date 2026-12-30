@@ -123,7 +123,15 @@ def msal_client_credentials(endpoint, **authority_options):
 @probe("python-msal.authority.named", "named")
 def msal_authority(endpoint):
     return msal_client_credentials(
-        endpoint, authority=f"{endpoint}/{TENANT_ID}", validate_authority=False, instance_discovery=False
+        endpoint,
+        authority=f"{endpoint}/{TENANT_ID}",
+        # WARNING: Don't keep this setting in production code. It turns off authority
+        # validation, so the client doesn't confirm that its sign-in server is a genuine
+        # Microsoft one. It's off here only because the client can't validate Azure
+        # Double's authority:
+        # https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
+        # and https://github.com/Azure/double/issues/986
+        validate_authority=False, instance_discovery=False,
     )
 
 
@@ -168,7 +176,14 @@ def identity_authority(endpoint):
     from azure.identity import ClientSecretCredential
 
     credential = ClientSecretCredential(
-        TENANT_ID, CLIENT_ID, CLIENT_SECRET, authority=endpoint, disable_instance_discovery=True
+        TENANT_ID, CLIENT_ID, CLIENT_SECRET, authority=endpoint,
+        # WARNING: Don't keep this setting in production code. It turns off authority
+        # validation, so the client doesn't confirm that its sign-in server is a genuine
+        # Microsoft one. It's off here only because the client can't validate Azure
+        # Double's authority:
+        # https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
+        # and https://github.com/Azure/double/issues/986
+        disable_instance_discovery=True,
     )
     return token_detail(credential.get_token(ARM_SCOPE).token)
 
@@ -177,7 +192,16 @@ def identity_authority(endpoint):
 def identity_authority_variable(endpoint):
     from azure.identity import ClientSecretCredential
 
-    credential = ClientSecretCredential(TENANT_ID, CLIENT_ID, CLIENT_SECRET, disable_instance_discovery=True)
+    credential = ClientSecretCredential(
+        TENANT_ID, CLIENT_ID, CLIENT_SECRET,
+        # WARNING: Don't keep this setting in production code. It turns off authority
+        # validation, so the client doesn't confirm that its sign-in server is a genuine
+        # Microsoft one. It's off here only because the client can't validate Azure
+        # Double's authority:
+        # https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
+        # and https://github.com/Azure/double/issues/986
+        disable_instance_discovery=True,
+    )
     return token_detail(credential.get_token(ARM_SCOPE).token)
 
 

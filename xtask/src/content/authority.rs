@@ -14,11 +14,56 @@
 //! default after a type, a value that a variable holds, and a name that the text
 //! builds from parts. A setting that gives a client another discovery address
 //! leaves the check on, so it passes.
+//!
+//! A test whose code signs a client in with the check off is listed as one, so
+//! a reader who copies the code copies the warning too, and a build that ships
+//! can't hold the setting. Each such setting has [`WARNING`] in the comment
+//! directly above it, and only a test build has it: C# compiles it only under
+//! the `AZURE_DOUBLE_TEST` symbol, which the project defines only in its `Test`
+//! configuration and refuses in `Release`, and every other language keeps it in
+//! a test directory, which no package ships.
 
 use super::Finding;
 
 /// The file that lists the allowed settings, which a finding about the list names.
 pub(super) const LIST: &str = "xtask/src/content/authority.rs";
+
+/// The warning that the comment directly above each setting in a test's code
+/// holds. The rule compares it with the comment's text, without the comment
+/// markers and with each run of white space read as one space.
+pub(super) const WARNING: &str = "WARNING: Don't keep this setting in production code. It turns \
+    off authority validation, so the client doesn't confirm that its sign-in server is a genuine \
+    Microsoft one. It's off here only because the client can't validate Azure Double's authority: \
+    https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure \
+    and https://github.com/Azure/double/issues/986";
+
+/// The C# preprocessor symbol that only a test build defines.
+pub(super) const SYMBOL: &str = "AZURE_DOUBLE_TEST";
+
+/// What each C# project that builds a listed test holds, so only its `Test`
+/// configuration compiles the settings, and a `Release` build with the symbol
+/// fails. The rule compares it with the project's text with each run of white
+/// space read as one space.
+pub(super) const PROJECT: &str = r#"
+  <!-- Only the Test configuration defines AZURE_DOUBLE_TEST, which compiles the settings that turn off authority validation. A Release build with it fails. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Test'">
+    <DefineConstants>$(DefineConstants);AZURE_DOUBLE_TEST</DefineConstants>
+  </PropertyGroup>
+  <Target Name="RefuseTestSettingsInRelease" BeforeTargets="CoreCompile" Condition="'$(Configuration)' == 'Release' And '$(DefineConstants.Contains(`AZURE_DOUBLE_TEST`))' == 'True'">
+    <Error Text="AZURE_DOUBLE_TEST compiles settings that turn off authority validation, which production code must not hold. Build with -c Test." />
+  </Target>
+"#;
+
+/// What a listed file's settings are for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Use {
+    /// A test's code turns the check off to sign a client in, so each setting
+    /// needs the warning and only a test build has it.
+    Test,
+    /// Text names the setting for a reader or another program: a page, a
+    /// record of a run, the product's output, or a test's expectation of it.
+    Text,
+}
 
 /// One file that may turn validation off.
 pub(super) struct Allowed {
@@ -26,13 +71,26 @@ pub(super) struct Allowed {
     /// How many settings in the file turn validation off. Another number fails,
     /// so a new one needs a change here, and so does a removed one.
     count: usize,
+    used: Use,
     reason: &'static str,
 }
 
+/// Allows text that names a setting.
 const fn allow(path: &'static str, count: usize, reason: &'static str) -> Allowed {
     Allowed {
         path,
         count,
+        used: Use::Text,
+        reason,
+    }
+}
+
+/// Allows a test's code to turn the check off, with the warning, in a test build only.
+const fn test_only(path: &'static str, count: usize, reason: &'static str) -> Allowed {
+    Allowed {
+        path,
+        count,
+        used: Use::Test,
         reason,
     }
 }
@@ -59,10 +117,10 @@ pub(super) const ALLOWED: &[Allowed] = &[
         4,
         "Prints the note and the shell commands that set up the Azure CLI.",
     ),
-    allow(
+    test_only(
         "crates/azure-double/tests/cloud_register.rs",
         1,
-        "Signs the released Azure CLI in at a registered local authority.",
+        "Signs the released Azure CLI in at a registered local authority. The variable is the Azure CLI's only switch around instance discovery.",
     ),
     allow(
         "crates/azure-double/tests/cloud_settings.rs",
@@ -119,60 +177,60 @@ pub(super) const ALLOWED: &[Allowed] = &[
         1,
         "Tells the reader which variable the Azure CLI needs to sign in at the local authority.",
     ),
-    allow(
+    test_only(
         "tests/acceptance/app-configuration/dotnet/Program.cs",
         1,
-        "Signs Azure Identity for .NET in at the local authority, which it can't validate, to call a store with a token.",
+        "Signs Azure Identity for .NET in at the local authority, which it can't validate, to call a store with a token. Without the setting the sign-in passes only when its lookup at login.microsoftonline.com fails, and the lookup refuses the authority when it reaches Microsoft.",
     ),
     allow(
         "tests/acceptance/app-configuration/pack.json",
         1,
         "Records the credential options that the token check runs Azure Identity for .NET with.",
     ),
-    allow(
+    test_only(
         "tests/acceptance/arm/list_locations_cli.py",
         1,
-        "Signs the released Azure CLI in at the local authority to list locations.",
+        "Signs the released Azure CLI in at the local authority to list locations. The variable is the Azure CLI's only switch around instance discovery.",
     ),
-    allow(
+    test_only(
         "tests/acceptance/client-endpoints/azure-cli/probes.sh",
         1,
-        "Probes whether the released Azure CLI accepts a plain-HTTP endpoint with discovery off.",
+        "Probes whether the released Azure CLI accepts a plain-HTTP endpoint with discovery off. The stand-in answers no discovery request, and the setting is the Azure CLI's only switch around it.",
     ),
     allow(
         "tests/acceptance/client-endpoints/cases.json",
         25,
         "Records the settings and outcome of each client endpoint probe.",
     ),
-    allow(
+    test_only(
         "tests/acceptance/client-endpoints/dotnet/Program.cs",
         4,
-        "Probes whether released .NET clients accept a plain-HTTP endpoint with their authority checks off.",
+        "Probes whether released .NET clients accept a plain-HTTP endpoint with their authority checks off. The stand-in answers no discovery request, and neither client can validate a local authority.",
     ),
-    allow(
+    test_only(
         "tests/acceptance/client-endpoints/python/probes.py",
         4,
-        "Probes whether released Python clients accept a plain-HTTP endpoint with their authority checks off.",
+        "Probes whether released Python clients accept a plain-HTTP endpoint with their authority checks off. The stand-in answers no discovery request, and Azure Identity for Python can't validate a local authority.",
     ),
-    allow(
+    test_only(
         "tests/acceptance/compute/run.py",
         1,
-        "Signs Azure Identity for Python in at the isolated local authority to manage scale sets.",
+        "Signs Azure Identity for Python in at the isolated local authority to manage scale sets. Azure Identity for Python can't validate a local authority.",
     ),
-    allow(
+    test_only(
         "tests/acceptance/event-hubs/Program.cs",
         1,
-        "Signs Azure Identity for .NET in at the local authority to create the Resource Manager resources that the suite uses.",
+        "Signs Azure Identity for .NET in at the local authority, which it can't validate, to create the Resource Manager resources that the suite uses.",
     ),
-    allow(
+    test_only(
         "tests/acceptance/service-bus/Program.cs",
         1,
-        "Signs Azure Identity for .NET in at the local authority to create the Resource Manager resources that the suite uses.",
+        "Signs Azure Identity for .NET in at the local authority, which it can't validate, to create the Resource Manager resources that the suite uses.",
     ),
-    allow(
+    test_only(
         "tests/acceptance/storage/lifecycle/run.py",
         1,
-        "Signs the released Azure CLI in at the local authority to manage storage accounts.",
+        "Signs the released Azure CLI in at the local authority to manage storage accounts. The variable is the Azure CLI's only switch around instance discovery.",
     ),
     allow(
         "tests/acceptance/storage/listing/pack.json",
@@ -381,14 +439,20 @@ pub(super) fn check(path: &str, text: &str, allowed: &[Allowed]) -> Vec<Finding>
                         "The line turns off authority validation, which production keeps on. Remove \
                          the setting. If the client can't reach the local authority with validation \
                          on, add the file, its number of settings, and the reason to the list in \
-                         {LIST}."
+                         {LIST}, and if a test's code signs a client in with it, list the file as \
+                         a test's code."
                     ),
                 )
             })
             .collect();
     };
+    let mut findings = if entry.used == Use::Test {
+        guarded(path, text, &lines)
+    } else {
+        Vec::new()
+    };
     if lines.len() == entry.count {
-        return Vec::new();
+        return findings;
     }
     let allows = if entry.count == 1 {
         "1 setting".to_owned()
@@ -409,14 +473,438 @@ pub(super) fn check(path: &str, text: &str, allowed: &[Allowed]) -> Vec<Finding>
         _ => " Remove each new setting, or update the entry's count and reason.",
     };
     let reason = entry.reason;
-    vec![Finding::error(
+    findings.push(Finding::error(
         LIST,
         1,
         format!(
             "The authority validation list allows {allows} in {path}, which has {has}{fix} The \
              entry's reason: {reason}"
         ),
-    )]
+    ));
+    findings
+}
+
+/// The marker that starts a line comment in the file at `path`, for the
+/// languages whose tests the rule reads.
+fn comment_marker(path: &str) -> Option<&'static str> {
+    let extension = path.rsplit_once('.')?.1;
+    match extension {
+        "cs" | "rs" | "js" | "mjs" | "cjs" | "ts" | "go" | "java" => Some("//"),
+        "py" | "sh" | "ps1" => Some("#"),
+        _ => None,
+    }
+}
+
+/// Whether the file at `path` has the extension, in any case.
+fn has_extension(path: &str, extension: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .is_some_and(|found| found.eq_ignore_ascii_case(extension))
+}
+
+/// The text with each run of white space as one space.
+fn spaced(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A finding for each line of a test's code that turns validation off without
+/// the warning directly above it, or where a build outside tests can hold it.
+fn guarded(path: &str, text: &str, settings: &[usize]) -> Vec<Finding> {
+    let Some(marker) = comment_marker(path) else {
+        return vec![Finding::error(
+            LIST,
+            1,
+            format!(
+                "The authority validation list names {path} as a test's code, but the rule reads \
+                 comments only in C#, Rust, JavaScript, TypeScript, Go, Java, Python, shell, and \
+                 PowerShell files. Move the setting into one, or list the file as text."
+            ),
+        )];
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let mut findings = Vec::new();
+    let mut seen = Vec::new();
+    for &line in settings {
+        // Two settings can share a line.
+        if seen.contains(&line) {
+            continue;
+        }
+        seen.push(line);
+        if !warned(&lines, line, settings, marker) {
+            findings.push(Finding::error(
+                path,
+                line,
+                format!(
+                    "The line turns off authority validation without the warning in a comment \
+                     directly above it. Add a comment that says: {WARNING}"
+                ),
+            ));
+        }
+        if !built_for_tests(path, &lines, line) {
+            let fix = if has_extension(path, "cs") {
+                format!(
+                    "Put it between `#if {SYMBOL}` and `#endif`, and give the project the block \
+                     that {LIST} holds as PROJECT, so only the Test configuration compiles it."
+                )
+            } else if has_extension(path, "rs") {
+                "Move it into an integration test under a crate's tests directory or into a \
+                 `#[cfg(test)]` module."
+                    .to_owned()
+            } else {
+                "Move it into a file under a tests directory, which no package ships.".to_owned()
+            };
+            findings.push(Finding::error(
+                path,
+                line,
+                format!(
+                    "The line turns off authority validation in code that a build outside tests \
+                     can hold. {fix}"
+                ),
+            ));
+        }
+    }
+    findings
+}
+
+/// Whether the comment directly above the setting on `line`, counted from 1,
+/// holds the warning. Settings on consecutive lines share the comment above the
+/// first of them.
+fn warned(lines: &[&str], line: usize, settings: &[usize], marker: &str) -> bool {
+    let mut first = line;
+    while first > 1 && settings.contains(&(first - 1)) {
+        first -= 1;
+    }
+    // The lines before `first`, from the nearest, while each is a comment.
+    let mut comment: Vec<&str> = lines[..first - 1]
+        .iter()
+        .rev()
+        .map(|line| line.trim())
+        .map_while(|line| line.strip_prefix(marker))
+        .collect();
+    comment.reverse();
+    spaced(&comment.join(" ")).contains(&spaced(WARNING))
+}
+
+/// Whether only a test build holds the setting on `line`, counted from 1.
+fn built_for_tests(path: &str, lines: &[&str], line: usize) -> bool {
+    if has_extension(path, "cs") {
+        return in_symbol_block(&lines[..line - 1]);
+    }
+    in_test_directory(path) || has_extension(path, "rs") && in_test_module(&lines[..line - 1])
+}
+
+/// Whether the path names a file under a `tests` directory outside any `src`
+/// directory, which holds a crate's integration tests or the repository's test
+/// suites.
+fn in_test_directory(path: &str) -> bool {
+    let mut directories: Vec<&str> = path.split('/').collect();
+    directories.pop();
+    directories
+        .iter()
+        .position(|directory| *directory == "tests")
+        .is_some_and(|at| !directories[..at].contains(&"src"))
+}
+
+/// Whether the lines before a C# setting leave it inside an `#if` of the test
+/// symbol, and not in its `#else` or `#elif` branch. Only a real directive
+/// counts: one that starts its line outside a block comment and a multiline
+/// string.
+fn in_symbol_block(before: &[&str]) -> bool {
+    let mut open: Vec<bool> = Vec::new();
+    let mut state = CSharp::Code;
+    for line in before {
+        if state == CSharp::Code {
+            let directive_text = line.trim_start();
+            let directive = |name: &str| {
+                directive_text
+                    .strip_prefix(name)
+                    .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+            };
+            if let Some(condition) = directive("#if") {
+                let condition = condition.split("//").next().unwrap_or_default().trim();
+                open.push(condition == SYMBOL);
+                continue;
+            } else if directive("#elif").is_some() || directive("#else").is_some() {
+                if let Some(branch) = open.last_mut() {
+                    *branch = false;
+                }
+                continue;
+            } else if directive("#endif").is_some() {
+                open.pop();
+                continue;
+            } else if directive_text.starts_with('#') {
+                continue;
+            }
+        }
+        state = csharp_after(state, line);
+    }
+    open.contains(&true)
+}
+
+/// What a C# line can leave open for the next line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CSharp {
+    Code,
+    BlockComment,
+    /// A verbatim string, `@"..."`, in which `""` is a quote.
+    Verbatim,
+    /// A raw string that the given number of quotes closes.
+    Raw(usize),
+}
+
+/// The state that the C# `line` leaves open, starting in `state`.
+fn csharp_after(mut state: CSharp, line: &str) -> CSharp {
+    let chars: Vec<char> = line.chars().collect();
+    let quotes = |from: usize| chars[from..].iter().take_while(|c| **c == '"').count();
+    let mut i = 0;
+    while i < chars.len() {
+        let next = chars.get(i + 1).copied();
+        match state {
+            CSharp::Code => match chars[i] {
+                '/' if next == Some('/') => break,
+                '/' if next == Some('*') => {
+                    state = CSharp::BlockComment;
+                    i += 1;
+                }
+                '"' => {
+                    let run = quotes(i);
+                    let verbatim = chars[..i]
+                        .iter()
+                        .rev()
+                        .take_while(|c| matches!(c, '@' | '$'))
+                        .any(|c| *c == '@');
+                    if verbatim {
+                        state = CSharp::Verbatim;
+                    } else if run >= 3 {
+                        state = CSharp::Raw(run);
+                        i += run - 1;
+                    } else {
+                        i = skip_quoted(&chars, i, '"');
+                    }
+                }
+                '\'' => i = skip_quoted(&chars, i, '\''),
+                _ => {}
+            },
+            CSharp::BlockComment => {
+                if chars[i] == '*' && next == Some('/') {
+                    state = CSharp::Code;
+                    i += 1;
+                }
+            }
+            CSharp::Verbatim => {
+                if chars[i] == '"' {
+                    if next == Some('"') {
+                        i += 1;
+                    } else {
+                        state = CSharp::Code;
+                    }
+                }
+            }
+            CSharp::Raw(closing) => {
+                if chars[i] == '"' && quotes(i) >= closing {
+                    state = CSharp::Code;
+                    i += quotes(i) - 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    state
+}
+
+/// The index of the quote that closes the literal opened at `start`, with
+/// backslash escapes, or the last index when the line ends first.
+fn skip_quoted(chars: &[char], start: usize, quote: char) -> usize {
+    let mut i = start + 1;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => i += 1,
+            c if c == quote => return i,
+            _ => {}
+        }
+        i += 1;
+    }
+    chars.len()
+}
+
+/// Whether the lines before a Rust setting leave it inside a module that
+/// `#[cfg(test)]` marks, written in the same file. Braces count only in code,
+/// not in comments or literals.
+fn in_test_module(before: &[&str]) -> bool {
+    let mut marked = false;
+    // The depth of braces inside the open test module, when one is open.
+    let mut depth: Option<usize> = None;
+    for line in rust_code(before) {
+        let line = line.trim();
+        if let Some(inside) = depth.as_mut() {
+            for c in line.chars() {
+                match c {
+                    '{' => *inside += 1,
+                    '}' => *inside = inside.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            if *inside == 0 {
+                depth = None;
+            }
+        } else if line == "#[cfg(test)]" {
+            marked = true;
+        } else if marked && line.starts_with("mod ") && line.ends_with('{') {
+            depth = Some(1);
+            marked = false;
+        } else if !(marked && line.starts_with("#[")) {
+            marked = false;
+        }
+    }
+    depth.is_some()
+}
+
+/// What Rust text can leave open at the end of a line.
+#[derive(Clone, Copy)]
+enum Rust {
+    Code,
+    /// A block comment, nested to the given depth.
+    BlockComment(usize),
+    String,
+    /// A raw string that a quote and the given number of `#` close.
+    Raw(usize),
+}
+
+/// The Rust lines with each comment and each string and character literal
+/// blanked, so that only code remains.
+fn rust_code(lines: &[&str]) -> Vec<String> {
+    let mut state = Rust::Code;
+    let mut code = Vec::new();
+    for line in lines {
+        let chars: Vec<char> = line.chars().collect();
+        let mut kept = String::new();
+        let mut i = 0;
+        while i < chars.len() {
+            let next = chars.get(i + 1).copied();
+            match state {
+                Rust::Code => {
+                    let identifier = |at: usize| {
+                        at < chars.len() && (chars[at].is_alphanumeric() || chars[at] == '_')
+                    };
+                    let hashes = chars[i + 1..].iter().take_while(|c| **c == '#').count();
+                    let raw_start = chars[i] == 'r'
+                        && chars.get(i + 1 + hashes) == Some(&'"')
+                        && (i == 0
+                            || !identifier(i - 1)
+                            || chars[i - 1] == 'b' && (i == 1 || !identifier(i - 2)));
+                    match chars[i] {
+                        '/' if next == Some('/') => i = chars.len() - 1,
+                        '/' if next == Some('*') => {
+                            state = Rust::BlockComment(1);
+                            i += 1;
+                        }
+                        _ if raw_start => {
+                            state = Rust::Raw(hashes);
+                            i += hashes + 1;
+                        }
+                        '"' => state = Rust::String,
+                        '\'' if next == Some('\\') => {
+                            i = skip_quoted(&chars, i, '\'');
+                        }
+                        '\'' if chars.get(i + 2) == Some(&'\'') => i += 2,
+                        c => kept.push(c),
+                    }
+                }
+                Rust::BlockComment(depth) => {
+                    if chars[i] == '/' && next == Some('*') {
+                        state = Rust::BlockComment(depth + 1);
+                        i += 1;
+                    } else if chars[i] == '*' && next == Some('/') {
+                        state = if depth == 1 {
+                            Rust::Code
+                        } else {
+                            Rust::BlockComment(depth - 1)
+                        };
+                        i += 1;
+                    }
+                }
+                Rust::String => match chars[i] {
+                    '\\' => i += 1,
+                    '"' => state = Rust::Code,
+                    _ => {}
+                },
+                Rust::Raw(closing) => {
+                    if chars[i] == '"'
+                        && chars[i + 1..].iter().take_while(|c| **c == '#').count() >= closing
+                    {
+                        state = Rust::Code;
+                        i += closing;
+                    }
+                }
+            }
+            i += 1;
+        }
+        code.push(kept);
+    }
+    code
+}
+
+/// The C# projects beside each listed C# test, which define the test symbol.
+pub(super) fn projects<'a>(allowed: &[Allowed], paths: &'a [String]) -> Vec<&'a String> {
+    let directories: Vec<&str> = allowed
+        .iter()
+        .filter(|entry| entry.used == Use::Test && has_extension(entry.path, "cs"))
+        .filter(|entry| paths.iter().any(|path| path == entry.path))
+        .map(|entry| directory(entry.path))
+        .collect();
+    paths
+        .iter()
+        .filter(|path| has_extension(path, "csproj") && directories.contains(&directory(path)))
+        .collect()
+}
+
+fn directory(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(directory, _)| directory)
+}
+
+/// A finding for each listed C# test with no project beside it, and for each
+/// such project, of the texts in `projects`, that lacks the block that defines
+/// the test symbol for tests alone.
+pub(super) fn check_projects(
+    allowed: &[Allowed],
+    paths: &[String],
+    projects: &[(&String, String)],
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for entry in allowed
+        .iter()
+        .filter(|entry| entry.used == Use::Test && has_extension(entry.path, "cs"))
+        .filter(|entry| paths.iter().any(|path| path == entry.path))
+    {
+        if !projects
+            .iter()
+            .any(|(project, _)| directory(project) == directory(entry.path))
+        {
+            findings.push(Finding::error(
+                entry.path,
+                1,
+                format!(
+                    "No C# project beside the file defines {SYMBOL} for tests alone. Add a \
+                     project with the block that {LIST} holds as PROJECT."
+                ),
+            ));
+        }
+    }
+    let block = spaced(PROJECT);
+    for (project, text) in projects {
+        if !spaced(text).contains(&block) {
+            findings.push(Finding::error(
+                project,
+                1,
+                format!(
+                    "The project builds a test that turns off authority validation, but lacks \
+                     the block that {LIST} holds as PROJECT, which defines {SYMBOL} only in the \
+                     Test configuration and fails a Release build that defines it."
+                ),
+            ));
+        }
+    }
+    findings
 }
 
 /// Finds each listed file that the repository no longer tracks, so the list
@@ -639,5 +1127,247 @@ mod tests {
                 entry.path
             );
         }
+    }
+
+    /// The warning as comment lines that start with `marker` after `indent`.
+    fn warning(indent: &str, marker: &str) -> String {
+        let mut lines = vec![String::new()];
+        for word in WARNING.split_whitespace() {
+            if lines
+                .last()
+                .is_some_and(|line| !line.is_empty() && line.len() + word.len() > 80)
+            {
+                lines.push(String::new());
+            }
+            if let Some(line) = lines.last_mut() {
+                line.push(' ');
+                line.push_str(word);
+            }
+        }
+        let mut comment = lines
+            .iter()
+            .map(|line| format!("{indent}{marker}{line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        comment.push('\n');
+        comment
+    }
+
+    fn messages(findings: &[Finding]) -> Vec<String> {
+        findings.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn a_test_setting_passes_only_with_the_warning_directly_above_it() {
+        let path = "tests/suite/run.py";
+        let allowed = [test_only(path, 1, "A reason.")];
+        let setting = "credential = Credential(disable_instance_discovery=True)\n";
+        let warned = format!("{}{setting}", warning("", "#"));
+        assert_eq!(messages(&check(path, &warned, &allowed)), [""; 0]);
+        let indented = format!("def f():\n{}    {setting}", warning("    ", "#"));
+        assert_eq!(messages(&check(path, &indented, &allowed)), [""; 0]);
+
+        for text in [
+            setting.to_owned(),
+            format!("{}\n{setting}", warning("", "#")),
+            format!("{}x = 1\n{setting}", warning("", "#")),
+            format!("# WARNING: Don't keep this.\n{setting}"),
+            format!("{}{setting}", warning("", "//")),
+        ] {
+            let line = text.lines().count();
+            let findings = messages(&check(path, &text, &allowed));
+            assert_eq!(findings.len(), 1, "{text}\n{findings:?}");
+            assert!(
+                findings[0].starts_with(&format!("error: {path}:{line}: ")),
+                "{findings:?}"
+            );
+            assert!(findings[0].contains("without the warning"), "{findings:?}");
+        }
+    }
+
+    #[test]
+    fn settings_on_consecutive_lines_share_one_warning() {
+        let path = "tests/probes/Program.cs";
+        let allowed = [test_only(path, 2, "A reason.")];
+        let chain = "    .WithAuthority(authority, validateAuthority: false)\n    \
+                     .WithInstanceDiscovery(false)\n";
+        let text = format!("#if {SYMBOL}\n{}{chain}#endif\n", warning("    ", "//"));
+        assert_eq!(messages(&check(path, &text, &allowed)), [""; 0]);
+        let split = chain.replacen("false)\n", "false)\n    .WithLogging(log)\n", 1);
+        let text = format!("#if {SYMBOL}\n{}{split}#endif\n", warning("    ", "//"));
+        let findings = messages(&check(path, &text, &allowed));
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        let last = text.lines().count() - 1;
+        assert!(findings[0].contains(&format!(":{last}: ")), "{findings:?}");
+    }
+
+    #[test]
+    fn a_csharp_setting_passes_only_inside_the_test_symbol_block() {
+        let path = "tests/suite/Program.cs";
+        let allowed = [test_only(path, 1, "A reason.")];
+        let setting = format!(
+            "{}    DisableInstanceDiscovery = true,\n",
+            warning("    ", "//")
+        );
+        for (before, after) in [
+            (format!("#if {SYMBOL}\n"), "#endif\n"),
+            (
+                format!("#if {SYMBOL} // Tests alone.\n#if NET10_0\n#endif\n"),
+                "#endif\n",
+            ),
+            (format!("#if {SYMBOL}\n#if NET10_0\n"), "#endif\n#endif\n"),
+            (
+                format!("/* A note.\n   Still a note. */\nvar s = \"/*\";\n#if {SYMBOL}\n"),
+                "#endif\n",
+            ),
+        ] {
+            let text = format!("{before}{setting}{after}");
+            assert_eq!(messages(&check(path, &text, &allowed)), [""; 0], "{text}");
+        }
+        for (before, after) in [
+            (String::new(), ""),
+            ("#if DEBUG\n".to_owned(), "#endif\n"),
+            (format!("#if {SYMBOL}\n#endif\n"), ""),
+            (format!("#if {SYMBOL}\n#else\n"), "#endif\n"),
+            (format!("#if !{SYMBOL}\n"), "#endif\n"),
+            (format!("#if {SYMBOL}X\n"), "#endif\n"),
+            (format!("/*\n#if {SYMBOL}\n*/\n"), "/*\n#endif\n*/\n"),
+            (format!("/* #if {SYMBOL} */\n"), "/* #endif */\n"),
+            (format!("var s = @\"\n#if {SYMBOL}\n\";\n"), ""),
+            (format!("var s = @\"\"\"\n#if {SYMBOL}\n\";\n"), ""),
+            (format!("var s = $\"\"\"\n#if {SYMBOL}\n\"\"\";\n"), ""),
+        ] {
+            let text = format!("{before}{setting}{after}");
+            let findings = messages(&check(path, &text, &allowed));
+            assert_eq!(findings.len(), 1, "{text}\n{findings:?}");
+            assert!(
+                findings[0].contains("a build outside tests"),
+                "{findings:?}"
+            );
+            assert!(
+                findings[0].contains(&format!("#if {SYMBOL}")),
+                "{findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_setting_outside_a_test_directory_or_test_module_fails() {
+        let python = format!("{}validate_authority=False\n", warning("", "#"));
+        for (path, passes) in [
+            ("tests/acceptance/run.py", true),
+            ("crates/c/tests/run.py", true),
+            ("samples/run.py", false),
+            ("crates/c/src/tests/run.py", false),
+            ("tests.py", false),
+        ] {
+            let findings = check(path, &python, &[test_only(path, 1, "A reason.")]);
+            assert_eq!(findings.is_empty(), passes, "{path}: {findings:?}");
+        }
+        let rust = format!(
+            "{}        (\"AZURE_CORE_INSTANCE_DISCOVERY\", \"false\"),\n",
+            warning("        ", "//")
+        );
+        let module = |text: &str| format!("fn f() {{}}\n\n#[cfg(test)]\nmod tests {{\n{text}}}\n");
+        let braces = "    // }\n    /* } /* } */ } */\n    const S: &str = \"}\";\n    \
+                      const C: char = '}';\n    const R: &str = r#\"}\"#;\n";
+        for (path, text, passes) in [
+            ("crates/c/tests/sign_in.rs", rust.clone(), true),
+            ("crates/c/src/lib.rs", module(&rust), true),
+            (
+                "crates/c/src/lib.rs",
+                module(&format!("{braces}{rust}")),
+                true,
+            ),
+            ("crates/c/src/lib.rs", rust.clone(), false),
+            (
+                "crates/c/src/lib.rs",
+                format!("#[cfg(test)]\nmod tests {{\n}}\n{rust}"),
+                false,
+            ),
+            (
+                "crates/c/src/lib.rs",
+                format!(
+                    "#[cfg(test)]\nmod tests {{\n{}}}\n{rust}",
+                    braces.replace('}', "{")
+                ),
+                false,
+            ),
+            (
+                "crates/c/src/lib.rs",
+                format!("#[cfg(test)]\nfn helper() {{}}\nmod other {{\n{rust}}}\n"),
+                false,
+            ),
+        ] {
+            let findings = check(path, &text, &[test_only(path, 1, "A reason.")]);
+            assert_eq!(findings.is_empty(), passes, "{path}\n{text}\n{findings:?}");
+        }
+    }
+
+    #[test]
+    fn text_needs_no_warning_and_a_test_in_an_unread_language_fails() {
+        let setting = "AZURE_CORE_INSTANCE_DISCOVERY=false\n";
+        assert_eq!(
+            messages(&check(
+                "docs/a.md",
+                setting,
+                &[allow("docs/a.md", 1, "A reason.")]
+            )),
+            [""; 0]
+        );
+        let path = "tests/cases.json";
+        let findings = messages(&check(path, setting, &[test_only(path, 1, "A reason.")]));
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(
+            findings[0].contains(&format!("names {path} as a test's code")),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn a_listed_csharp_test_needs_a_project_that_defines_the_symbol_for_tests_alone() {
+        let allowed = [
+            test_only("tests/a/Program.cs", 1, "A reason."),
+            test_only("tests/b/run.py", 1, "A reason."),
+            allow("tests/c/Notes.cs", 1, "A reason."),
+        ];
+        let paths: Vec<String> = [
+            "tests/a/Program.cs",
+            "tests/a/A.csproj",
+            "tests/a/sub/Other.csproj",
+            "tests/b/run.py",
+            "tests/b/B.csproj",
+            "tests/c/Notes.cs",
+            "tests/c/C.csproj",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let found = projects(&allowed, &paths);
+        assert_eq!(found, [&paths[1]]);
+
+        let project =
+            |block: &str| format!("<Project Sdk=\"Microsoft.NET.Sdk\">\n{block}</Project>\n");
+        let good = project(&PROJECT.replace("  ", "\t"));
+        assert_eq!(
+            messages(&check_projects(&allowed, &paths, &[(&paths[1], good)])),
+            [""; 0]
+        );
+        let release = project(&PROJECT.replace("'Test'", "'Release'"));
+        let findings = messages(&check_projects(&allowed, &paths, &[(&paths[1], release)]));
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(
+            findings[0].starts_with("error: tests/a/A.csproj:1: "),
+            "{findings:?}"
+        );
+        let findings = messages(&check_projects(&allowed, &paths, &[]));
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(
+            findings[0].starts_with("error: tests/a/Program.cs:1: No C# project"),
+            "{findings:?}"
+        );
+        assert_eq!(
+            messages(&check_projects(&allowed, &paths[3..], &[])),
+            [""; 0]
+        );
     }
 }

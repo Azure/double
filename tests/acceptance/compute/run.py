@@ -75,7 +75,14 @@ class ScaleSets(unittest.TestCase):
         self.received_token = False
         self.credential = self.enterContext(ClientSecretCredential(
             tenant.id, app["appId"], app["passwordCredentials"][0]["secretText"],
-            authority=self.authority.rstrip("/"), disable_instance_discovery=True,
+            authority=self.authority.rstrip("/"),
+            # WARNING: Don't keep this setting in production code. It turns off authority
+            # validation, so the client doesn't confirm that its sign-in server is a genuine
+            # Microsoft one. It's off here only because the client can't validate Azure
+            # Double's authority:
+            # https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
+            # and https://github.com/Azure/double/issues/986
+            disable_instance_discovery=True,
             transport=self.transport(self.observe_authority)))
         self.calls = []
 

@@ -335,6 +335,12 @@ fn read_through_the_registered_cloud(
     // the public cloud about an authority it has never heard of.
     let trust = [
         ("REQUESTS_CA_BUNDLE", root),
+        // WARNING: Don't keep this setting in production code. It turns off authority
+        // validation, so the client doesn't confirm that its sign-in server is a genuine
+        // Microsoft one. It's off here only because the client can't validate Azure
+        // Double's authority:
+        // https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
+        // and https://github.com/Azure/double/issues/986
         ("AZURE_CORE_INSTANCE_DISCOVERY", "false"),
     ];
     let signed_in = homes.checked(
