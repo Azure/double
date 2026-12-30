@@ -526,6 +526,10 @@ const TESTS: &[harness::Test] = &[
         halt::blocked_reply_naming_an_input_blocks_on_it,
     ),
     (
+        "build_blocked_on_target_base_blocks_on_it",
+        halt::build_blocked_on_target_base_blocks_on_it,
+    ),
+    (
         "worker_count_forms_select_the_same_tests",
         harness_options::worker_count_forms_select_the_same_tests,
     ),
