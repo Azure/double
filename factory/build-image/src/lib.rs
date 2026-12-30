@@ -840,6 +840,8 @@ pub fn clone(root: &Path, checkout: &Path) -> Command {
         .args([
             "-c",
             "core.autocrlf=false",
+            "-c",
+            "core.eol=lf",
             "clone",
             "--quiet",
             "--no-local",
