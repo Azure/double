@@ -10,7 +10,9 @@ use std::net::TcpListener;
 use std::process::Stdio;
 
 use azure_double_ambient::ServiceClock;
-use azure_double_provider::registry::{CLOCK, Handles, Manifest, ManifestType, Registry};
+use azure_double_provider::registry::{
+    CLOCK, Handles, MANIFESTS, Manifest, ManifestType, Registry,
+};
 use azure_double_provider::resources::{RESOURCES, Resources};
 use child::{Child, HANG_LIMIT};
 use instance::{Instance, send};
@@ -18,7 +20,8 @@ use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 
-/// Key Vault declares its Resource Manager manifest, so the services an instance starts hold it.
+/// Key Vault declares its Resource Manager manifest, and the platform gives Resource Manager a
+/// handle to it, with the api-version its vault routes serve.
 #[test]
 fn key_vaults_manifest_starts_with_the_vault_type() {
     let running = Registry::new(vec![
@@ -34,20 +37,25 @@ fn key_vaults_manifest_starts_with_the_vault_type() {
     )
     .expect("Key Vault's manifest agrees with its routes");
 
+    let manifests = running
+        .handles()
+        .get(&MANIFESTS)
+        .expect("the platform supplies the manifests");
     assert_eq!(
-        running.manifests(),
-        [(
-            "key-vault",
-            Manifest {
-                namespace: "Microsoft.KeyVault",
-                resource_types: &[ManifestType {
-                    name: "vaults",
-                    locations: &["East US"],
-                    capabilities: "SupportsTags, SupportsLocation",
-                }],
-                default_resource: None,
-            }
-        )]
+        manifests.list(),
+        [Manifest {
+            namespace: "Microsoft.KeyVault",
+            resource_types: &[ManifestType {
+                name: "vaults",
+                locations: &["East US"],
+                capabilities: "SupportsTags, SupportsLocation",
+            }],
+            default_resource: None,
+        }]
+    );
+    assert_eq!(
+        manifests.api_versions("Microsoft.KeyVault", "vaults"),
+        ["2026-05-15"]
     );
 }
 

@@ -3,10 +3,10 @@
 //! disagrees with them.
 
 use azure_double_provider::registry::{
-    Built, Declaration, DefaultResource, Handles, Manifest, ManifestType, Registry, RegistryError,
-    Running,
+    Built, Declaration, DefaultResource, Handle, Handles, MANIFESTS, Manifest, ManifestType,
+    Manifests, Registry, RegistryError, Running,
 };
-use azure_double_provider::{Call, Host, Provider, Response, Route};
+use azure_double_provider::{Access, Bytes, Call, Host, Provider, Response, Route, routes};
 use http::Method;
 
 const WIDGET: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/widgets/{widgetName}";
@@ -49,7 +49,7 @@ impl Provider for Serves {
     }
 
     fn handle(&self, _call: &Call<'_>) -> Response {
-        Response::new(azure_double_provider::Bytes::new())
+        Response::new(Bytes::new())
     }
 }
 
@@ -98,6 +98,76 @@ fn a_manifest_that_matches_its_routes_starts() {
     .expect("the routes serve the manifest's types");
 
     assert_eq!(running.manifests(), [("widgets", WIDGETS)]);
+}
+
+routes! {
+    /// Widget routes that each declare their own api-versions.
+    #[derive(Clone, Copy)]
+    enum Versioned<'a> on ResourceManager {
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/widgets/{widgetName}")]
+        Put { subscriptionId, resourceGroupName, widgetName } = "versioned-put",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/widgets/{widgetName}")]
+        Get { subscriptionId, resourceGroupName, widgetName } = "versioned-get",
+    }
+}
+
+/// A provider whose routes declare access.
+#[derive(Debug)]
+struct Versions;
+
+impl Provider for Versions {
+    fn routes(&self) -> Vec<Route> {
+        Versioned::routes()
+    }
+
+    fn handle(&self, _call: &Call<'_>) -> Response {
+        Response::new(Bytes::new())
+    }
+
+    fn access(&self, call: &Call<'_>) -> Option<Access> {
+        let api_versions: &'static [&'static str] = match Versioned::of(call)? {
+            Versioned::Put { .. } => &["2026-01-01"],
+            Versioned::Get { .. } => &["2025-01-01", "2026-01-01"],
+        };
+        Some(Access {
+            action: "Contoso.Widgets/widgets/read",
+            api_versions,
+            unsupported_version: |_| Response::new(Bytes::new()),
+        })
+    }
+}
+
+#[test]
+fn the_manifests_handle_gives_each_manifest_and_the_api_versions_of_its_routes() {
+    const WIDGETS: Manifest = manifest(&[types("Widgets")], None);
+    const COPY: Handle<Manifests> = Handle::new("reader.manifests");
+    // Built before the service whose manifest it reads.
+    let reader = Declaration::new("reader", "", |handles| {
+        let manifests = handles.require(&MANIFESTS)?;
+        assert!(manifests.list().is_empty(), "filled only after the checks");
+        Ok(Built::new().offer(&COPY, manifests))
+    })
+    .needs(&MANIFESTS)
+    .offers(&COPY);
+    let widgets = Declaration::new("widgets", "", |_| {
+        Ok(Built::new().provider(Box::new(Versions)))
+    })
+    .hosts(&[Host::ResourceManager])
+    .manifest(WIDGETS);
+
+    let running = start(vec![reader, widgets]).expect("the manifest matches its routes");
+
+    let manifests = running.handles().get(&COPY).expect("the reader offers it");
+    assert_eq!(manifests.list(), [WIDGETS]);
+    assert_eq!(
+        manifests.api_versions("contoso.widgets", "WIDGETS"),
+        ["2026-01-01", "2025-01-01"]
+    );
+    assert!(
+        manifests
+            .api_versions("Contoso.Widgets", "gadgets")
+            .is_empty()
+    );
 }
 
 #[test]
