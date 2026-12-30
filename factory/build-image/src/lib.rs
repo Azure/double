@@ -829,22 +829,31 @@ fn canonical(text: &[u8]) -> Result<Vec<u8>, String> {
     Ok(written.into_bytes())
 }
 
+/// The command that clones the worktree `root`'s `HEAD` to `checkout` for the Linux build image.
+///
+/// Text files get LF whatever the host's Git settings, since the image is Linux; an explicit
+/// `eol` rule in `.gitattributes` still applies, and binary files are copied as they are.
+#[must_use]
+pub fn clone(root: &Path, checkout: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .args([
+            "-c",
+            "core.autocrlf=false",
+            "clone",
+            "--quiet",
+            "--no-local",
+        ])
+        .args(["--depth", "1", "--no-tags"])
+        .arg(root)
+        .arg(checkout);
+    command
+}
+
 /// A clone of the worktree's `HEAD` in `scratch`, with its commit and tree.
 fn checkout(root: &Path, scratch: &Path) -> Result<(PathBuf, String, String), String> {
     let checkout = scratch.join("checkout");
-    output(
-        Command::new("git")
-            .args([
-                "-c",
-                "core.autocrlf=false",
-                "clone",
-                "--quiet",
-                "--no-local",
-            ])
-            .args(["--depth", "1", "--no-tags"])
-            .arg(root)
-            .arg(&checkout),
-    )?;
+    output(&mut clone(root, &checkout))?;
     let commit = revision(&checkout, "HEAD")?;
     let tree = revision(&checkout, "HEAD^{tree}")?;
     if commit != revision(root, "HEAD")? {
