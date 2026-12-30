@@ -503,14 +503,15 @@ pub(crate) fn registration_refuses_a_short_name_that_isnt_a_module() {
 
 /// Select-scope refuses a new service's name with a parenthesized part under every contract, and
 /// gives the plain name. A plain name passes, and so does a registered service's name before one.
+/// The new names use a made-up product, so no later registration can make them a served service.
 pub(crate) fn new_service_name_has_no_parenthesized_part() {
     let tree = Tree::new("scope-parenthesized");
     let mut scope = fixture("select-scope");
     for (service, wanted) in [
-        ("Azure Compute (Microsoft.Compute)", "`Azure Compute`"),
-        ("Azure (new (v2)) Compute", "`Azure Compute`"),
-        ("Azure Compute (Microsoft.Compute", "`Azure Compute`"),
-        ("(Microsoft.Compute)", "the product's plain name"),
+        ("Azure Contoso (Microsoft.Contoso)", "`Azure Contoso`"),
+        ("Azure (new (v2)) Contoso", "`Azure Contoso`"),
+        ("Azure Contoso (Microsoft.Contoso", "`Azure Contoso`"),
+        ("(Microsoft.Contoso)", "the product's plain name"),
     ] {
         scope["service"] = json!(service);
         let refusal = format!(
@@ -521,7 +522,7 @@ pub(crate) fn new_service_name_has_no_parenthesized_part() {
         tree.check_pinned("select-scope", &scope, &[])
             .names(&refusal);
     }
-    for service in ["Azure Compute", "Azure Key Vault (Microsoft.KeyVault)"] {
+    for service in ["Azure Contoso", "Azure Key Vault (Microsoft.KeyVault)"] {
         scope["service"] = json!(service);
         tree.check_with("select-scope", &scope, &[])
             .passes("select-scope");
@@ -531,7 +532,7 @@ pub(crate) fn new_service_name_has_no_parenthesized_part() {
 /// A run whose scope passed with a parenthesized name can't change it, so that scope still passes
 /// when a route back returns it, and its registration still succeeds and validates.
 pub(crate) fn accepted_parenthesized_name_still_registers() {
-    let service = "Azure Compute (Microsoft.Compute)";
+    let service = "Azure Contoso (Microsoft.Contoso)";
     let (tree, base) = workspace("register-parenthesized");
     let mut scope = fixture("select-scope");
     scope["service"] = json!(service);
@@ -539,7 +540,7 @@ pub(crate) fn accepted_parenthesized_name_still_registers() {
         .passes("select-scope");
 
     let output = registered(&register(&tree, service, &base));
-    assert_eq!(output["short"], "compute-microsoft-compute");
+    assert_eq!(output["short"], "contoso-microsoft-contoso");
     validate(&tree, &output, service, &base).passes("register-service");
 }
 
