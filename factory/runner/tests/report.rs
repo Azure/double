@@ -313,6 +313,7 @@ fn links_in_a_run_folder_are_not_followed() {
     let elsewhere = state.root.join("elsewhere");
     let started = "2030-01-04T00:00:00Z";
     state.attempt(&elsewhere, "a", 1, Some(7_000_000_000), started);
+    state.attempt(&elsewhere, "build/verify", 1, Some(7_000_000_000), started);
     fs::write(
         elsewhere.join("guard-ledger.jsonl"),
         json!({ "at": started }).to_string(),
@@ -321,6 +322,7 @@ fn links_in_a_run_folder_are_not_followed() {
     for (name, link, attempts) in [
         ("dispatch-1", "dispatch", "0"),
         ("step-1", "dispatch/a", "0"),
+        ("call-1", "dispatch/build", "0"),
         ("attempt-1", "dispatch/a/1", "0"),
         // The attempt is the run's own; only its usage is not.
         ("usage-1", "dispatch/a/1/usage.json", "1"),
@@ -824,6 +826,10 @@ fn attempts_inside_called_workflows_are_counted() {
         // Neither an attempt's own files nor a folder that is not a step's holds a dispatch.
         ("build/verify/1/copy", 8_000_000_000, "2030-01-03T09:00:00Z"),
         ("build/verify.saved", 8_000_000_000, "2030-01-03T09:00:00Z"),
+        ("Verify-old", 8_000_000_000, "2030-01-03T09:00:00Z"),
+        ("2-verify", 8_000_000_000, "2030-01-03T09:00:00Z"),
+        ("build/Verify-old", 8_000_000_000, "2030-01-03T09:00:00Z"),
+        ("build/2-verify", 8_000_000_000, "2030-01-03T09:00:00Z"),
     ] {
         state.attempt(&run, step, 1, Some(nano), started);
     }
