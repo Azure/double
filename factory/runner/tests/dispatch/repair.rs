@@ -1029,6 +1029,34 @@ pub(crate) fn repair_task_survives_an_earlier_attempt_that_went_elsewhere() {
     let out = scratch.start("repair-after-own-output", "30");
     assert!(out.status.success(), "{}", text(&out.stderr));
     third_build_is_told(&scratch, "beta");
+    let told = |step: &str| -> Vec<Vec<String>> {
+        scratch
+            .dispatches()
+            .iter()
+            .filter(|order| order["step"] == step)
+            .map(|order| {
+                order["repairs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|repair| repair["actual"].as_str().unwrap().to_owned())
+                    .collect()
+            })
+            .collect()
+    };
+    let own = "the output itself is wrong";
+    let evaluations = told("evaluate");
+    assert!(
+        evaluations[1].iter().any(|actual| actual.contains(own)),
+        "the evaluation retry was not told `{own}`: {evaluations:?}"
+    );
+    for (n, build) in told("build").iter().enumerate() {
+        assert!(
+            !build.iter().any(|actual| actual.contains(own)),
+            "build {} was told `{own}`: {build:?}",
+            n + 1
+        );
+    }
 }
 
 /// The same when the evaluation's first attempt was interrupted, so its result records the step
