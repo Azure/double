@@ -509,6 +509,45 @@ fn an_inactive_alias_does_not_borrow_another_versions_features() {
     );
 }
 
+/// `aliasing_two_supports` with an active `support` whose library is named `secondary`, which is
+/// also the inactive alias of the other version.
+fn naming_a_library_like_an_alias(name: &str, required: &str) -> Scratch {
+    let pair = aliasing_two_supports(
+        name,
+        required,
+        "[dependencies]\n\
+         support = { path = \"support\" }\n\
+         secondary = { package = \"support\", path = \"support-next\", optional = true }\n\
+         [features]\ndefault = [\"support/extra\"]\n",
+    );
+    let manifest = "crates/proof-sample/support/Cargo.toml";
+    pair.write(
+        manifest,
+        &format!("{}\n[lib]\nname = \"secondary\"\n", pair.read(manifest)),
+    );
+    pair
+}
+
+#[test]
+fn a_dependency_is_named_by_its_package_when_its_library_has_another_name() {
+    let pair = naming_a_library_like_an_alias("binary-renamed-library", "support/extra");
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
+}
+
+#[test]
+fn a_library_name_is_not_an_alias() {
+    let pair = naming_a_library_like_an_alias("binary-library-like-alias", "secondary/extra");
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("whose required-features [\"secondary/extra\"] a default build"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn a_skipped_binary_that_cannot_be_followed_does_not_count_as_reaching_the_source() {
     let pair = listing_a_tool_copy("binary-lookup-error", "[\"tool\"]");
