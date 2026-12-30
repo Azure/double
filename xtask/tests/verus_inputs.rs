@@ -4,6 +4,7 @@
 mod pilot;
 
 use pilot::{PINS, SAMPLE, SAMPLE_LIST, SAMPLE_PROOF, SAMPLE_TARGET, SOURCE, Scratch};
+use std::fmt::Write as _;
 
 const PROOF: &str = "crates/azure-double-state/verus/Cargo.toml";
 
@@ -432,19 +433,8 @@ fn a_binary_requiring_what_a_default_dependency_entry_enables_is_production() {
 /// sample's manifest.
 fn aliasing_two_supports(name: &str, required: &str, dependencies: &str) -> Scratch {
     let pair = listing_a_tool_copy(name, &format!("[\"{required}\"]"));
-    for (folder, version) in [("support", "0.1.0"), ("support-next", "0.2.0")] {
-        pair.write(
-            &format!("crates/proof-sample/{folder}/Cargo.toml"),
-            &format!(
-                "[package]\nname = \"support\"\nversion = \"{version}\"\nedition = \"2024\"\n\
-                 license = \"MIT\"\npublish = false\n\n[features]\nextra = []\n"
-            ),
-        );
-        pair.write(
-            &format!("crates/proof-sample/{folder}/src/lib.rs"),
-            "//! Support.\n",
-        );
-    }
+    write_support(&pair, "crates/proof-sample/support", "0.1.0");
+    write_support(&pair, "crates/proof-sample/support-next", "0.2.0");
     // Cargo takes a path dependency inside the workspace as a member, and two members can't
     // share a name.
     pair.write(
@@ -455,24 +445,53 @@ fn aliasing_two_supports(name: &str, required: &str, dependencies: &str) -> Scra
             1,
         ),
     );
+    lock_supports(&pair, &["0.1.0", "0.2.0"], "");
+    add_to_sample_manifest(&pair, dependencies);
+    pair
+}
+
+/// Writes a package `support` with the feature `extra` to `folder`.
+fn write_support(pair: &Scratch, folder: &str, version: &str) {
     pair.write(
-        "Cargo.lock",
+        &format!("{folder}/Cargo.toml"),
         &format!(
-            "{}\n[[package]]\nname = \"support\"\nversion = \"0.1.0\"\n\n\
-             [[package]]\nname = \"support\"\nversion = \"0.2.0\"\n",
-            pair.read("Cargo.lock").replace(
-                "name = \"proof-sample\"\nversion = \"0.1.0\"\n",
-                "name = \"proof-sample\"\nversion = \"0.1.0\"\n\
-                 dependencies = [\n \"support 0.1.0\",\n \"support 0.2.0\",\n]\n",
-            )
+            "[package]\nname = \"support\"\nversion = \"{version}\"\nedition = \"2024\"\n\
+             license = \"MIT\"\npublish = false\n\n[features]\nextra = []\n"
         ),
     );
-    let manifest = "crates/proof-sample/Cargo.toml";
-    pair.write(
-        manifest,
-        &format!("{}\n{dependencies}", pair.read(manifest)),
+    pair.write(&format!("{folder}/src/lib.rs"), "//! Support.\n");
+}
+
+/// Locks each of `versions` of `support` as a dependency of the sample. `origin` is what each
+/// lockfile entry says after its version.
+fn lock_supports(pair: &Scratch, versions: &[&str], origin: &str) {
+    let mut dependencies = String::new();
+    let mut packages = String::new();
+    for version in versions {
+        let version_if_ambiguous = if versions.len() > 1 {
+            format!(" {version}")
+        } else {
+            String::new()
+        };
+        writeln!(dependencies, " \"support{version_if_ambiguous}\",").expect("write to a string");
+        write!(
+            packages,
+            "\n[[package]]\nname = \"support\"\nversion = \"{version}\"\n{origin}"
+        )
+        .expect("write to a string");
+    }
+    let lock = pair.read("Cargo.lock").replace(
+        "name = \"proof-sample\"\nversion = \"0.1.0\"\n",
+        &format!(
+            "name = \"proof-sample\"\nversion = \"0.1.0\"\ndependencies = [\n{dependencies}]\n"
+        ),
     );
-    pair
+    pair.write("Cargo.lock", &format!("{lock}{packages}"));
+}
+
+fn add_to_sample_manifest(pair: &Scratch, text: &str) {
+    let manifest = "crates/proof-sample/Cargo.toml";
+    pair.write(manifest, &format!("{}\n{text}", pair.read(manifest)));
 }
 
 #[test]
@@ -546,6 +565,90 @@ fn a_library_name_is_not_an_alias() {
         stderr.contains("whose required-features [\"secondary/extra\"] a default build"),
         "{stderr}"
     );
+}
+
+/// Like `naming_a_library_like_an_alias`, with both versions of `support` from a registry. A
+/// folder stands in for the registry, so Cargo reads it offline.
+fn naming_a_registry_library_like_an_alias(name: &str, required: &str) -> Scratch {
+    let pair = listing_a_tool_copy(name, &format!("[\"{required}\"]"));
+    let checksum = "0".repeat(64);
+    for version in ["0.1.0", "0.2.0"] {
+        let folder = format!("registry/support-{version}");
+        write_support(&pair, &folder, version);
+        pair.write(
+            &format!("{folder}/.cargo-checksum.json"),
+            &format!("{{\"files\":{{}},\"package\":\"{checksum}\"}}"),
+        );
+    }
+    let manifest = "registry/support-0.1.0/Cargo.toml";
+    pair.write(
+        manifest,
+        &format!("{}\n[lib]\nname = \"secondary\"\n", pair.read(manifest)),
+    );
+    pair.write(
+        ".cargo/config.toml",
+        &format!(
+            "{}\n[registries.fixture]\nindex = \"sparse+https://fixture.invalid/\"\n\n\
+             [source.fixture-index]\nregistry = \"sparse+https://fixture.invalid/\"\n\
+             replace-with = \"fixture-folder\"\n\n\
+             [source.fixture-folder]\ndirectory = \"registry\"\n",
+            pair.read(".cargo/config.toml")
+        ),
+    );
+    lock_supports(
+        &pair,
+        &["0.1.0", "0.2.0"],
+        &format!("source = \"sparse+https://fixture.invalid/\"\nchecksum = \"{checksum}\"\n"),
+    );
+    add_to_sample_manifest(
+        &pair,
+        "[dependencies]\n\
+         support = { version = \"=0.1.0\", registry = \"fixture\" }\n\
+         secondary = { package = \"support\", version = \"=0.2.0\", registry = \"fixture\", optional = true }\n\
+         [features]\ndefault = [\"support/extra\"]\n",
+    );
+    pair
+}
+
+#[test]
+fn a_registry_dependency_is_found_when_its_library_has_another_name() {
+    let pair = naming_a_registry_library_like_an_alias("binary-registry-library", "support/extra");
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
+}
+
+#[test]
+fn an_inactive_registry_alias_does_not_borrow_another_versions_features() {
+    let pair = naming_a_registry_library_like_an_alias("binary-registry-alias", "secondary/extra");
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("whose required-features [\"secondary/extra\"] a default build"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_patched_dependency_is_read_from_the_package_that_replaces_it() {
+    let pair = listing_a_tool_copy("binary-patched-dependency", "[\"support/extra\"]");
+    write_support(&pair, "crates/proof-sample/support", "0.1.0");
+    pair.write(
+        "Cargo.toml",
+        &format!(
+            "{}\n[patch.crates-io]\nsupport = {{ path = \"crates/proof-sample/support\" }}\n",
+            pair.read("Cargo.toml")
+        ),
+    );
+    lock_supports(&pair, &["0.1.0"], "");
+    add_to_sample_manifest(
+        &pair,
+        "[dependencies]\nsupport = \"=0.1.0\"\n[features]\ndefault = [\"support/extra\"]\n",
+    );
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
 }
 
 #[test]
