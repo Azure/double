@@ -26,9 +26,9 @@ run_podman() { MSYS2_ARG_CONV_EXCL='*' podman "$@"; }
   build_args=$(host_path "$scratch/build-args")
   run_podman build --tag azure-double-dev --build-arg-file "$build_args" --build-arg "CARGO_REGISTRY_MIRROR=${CARGO_REGISTRY_MIRROR:-}" --file .devcontainer/Containerfile .devcontainer
   run_podman run --rm --network none azure-double-dev sh -c 'grep -E "^(ID|VERSION_ID)=" /etc/os-release && id -un'
-  run_podman volume create azure-double-workspace
-  run_podman volume create azure-double-registry
-  run_podman volume create azure-double-advisory-dbs
+  run_podman volume create --ignore azure-double-workspace
+  run_podman volume create --ignore azure-double-registry
+  run_podman volume create --ignore azure-double-advisory-dbs
 )
 ```
 
