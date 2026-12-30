@@ -324,8 +324,10 @@ fn cargo_container(args: &[String], words: &[&str]) -> ExitCode {
     if words[at + 1] == "metadata" {
         cargo.env("CARGO_NET_OFFLINE", "true");
     }
-    // A container in the image's clone runs in the clone the check copied in.
-    if options(args, "--workdir") == ["/build"] {
+    // A container in the image's clone runs in the clone the check copied in. It mounts no part
+    // of the worktree, which tells it apart from one in a worktree that is itself at `/build`.
+    let worktree = options(args, "--volume").iter().any(|v| v.ends_with(":ro"));
+    if options(args, "--workdir") == ["/build"] && !worktree {
         cargo.current_dir(fs::read_to_string(state("record", "build")).unwrap());
     }
     let status = cargo.args(&words[at + 1..]).status().unwrap();

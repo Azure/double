@@ -1921,10 +1921,20 @@ fn a_scope_keeps_the_build_cache_for_its_next_check(stand_ins: &StandIns) {
     let named = options(&args, "--package");
     assert!(named.contains(&"xtask".to_owned()), "{named:?}");
     assert!(!named.contains(&"serde_json".to_owned()), "{named:?}");
-    assert_ne!(options(&args, "--workdir"), ["/build"]);
+    // The worktree, not the clone, by where it works and what it mounts: the path alone can't
+    // tell them apart when the worktree itself is at the clone's path, as in a build image.
+    let root = stand_ins.root.display().to_string();
+    let mount = log
+        .lines()
+        .find_map(|line| line.strip_prefix(&format!("Worktree mount: {root} at ")))
+        .and_then(|rest| rest.strip_suffix(", read-only"))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert_eq!(options(&args, "--workdir"), [mount], "{args:?}");
     assert_eq!(options(&args, "--network"), ["none"]);
+    let mounts = options(&args, "--volume");
+    assert!(mounts.contains(&format!("{root}:{mount}:ro")), "{args:?}");
     assert!(
-        options(&args, "--volume").contains(&format!("{volume}:/cargo-target")),
+        mounts.contains(&format!("{volume}:/cargo-target")),
         "{args:?}"
     );
     let removed = "Build cache volume: removed the local crates' artifacts for the worktree";
