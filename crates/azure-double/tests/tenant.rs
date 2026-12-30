@@ -431,7 +431,15 @@ fn a_malformed_registered_providers_list_is_refused_naming_the_subscription() {
         assert_eq!(report["errors"][0]["path"], field, "{report}");
         assert_eq!(report["errors"][0]["message"], message, "{report}");
 
-        let imported = server.run(&["tenant", "import", "--document", file.path()]);
+        // The version the valid tenant has, so the import reaches the document's own checks.
+        let imported = server.run(&[
+            "tenant",
+            "import",
+            "--document",
+            file.path(),
+            "--if-match",
+            "1",
+        ]);
         assert_eq!(imported.status.code(), Some(1), "{given}");
         assert!(
             stderr(&imported).contains(&message),

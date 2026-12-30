@@ -8,8 +8,9 @@
 //! [`ResourceTypes`] that the routes serve, and refuses one that disagrees with them. Resource
 //! Manager reads the manifests through [`MANIFESTS`].
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
+use azure_double_state::{Precondition, Store};
 use http::Method;
 
 use super::{Handle, RegistryError, ResourceTypes, Scope, Target};
@@ -19,11 +20,15 @@ use crate::{Bytes, Call, Gate, Origins, Provider, Request, Route};
 /// the provider list. A service declares that it needs it, and reads it when a request arrives.
 pub const MANIFESTS: Handle<Manifests> = Handle::new("platform.manifests");
 
-/// The running services' manifests and the api-versions of their resource types, read-only. It's
-/// empty while the services are built, and [`Registry::start`](super::Registry::start) fills it
-/// once every manifest agrees with its routes.
+/// The running services' manifests and their resource types' api-versions, read-only.
+///
+/// It's empty while the services are built, and [`Registry::start`](super::Registry::start)
+/// fills it once every manifest agrees with its routes.
 #[derive(Clone, Debug, Default)]
-pub struct Manifests(Arc<OnceLock<Published>>);
+pub struct Manifests(Arc<Store<Published>>);
+
+/// The key of the one entry in the store of [`Manifests`].
+const PUBLISHED: &str = "manifests";
 
 #[derive(Debug, Default)]
 struct Published {
@@ -36,27 +41,30 @@ impl Manifests {
     /// Each running service's manifest, in build order. Two services can list one namespace,
     /// each with its own resource types.
     #[must_use]
-    pub fn list(&self) -> &[Manifest] {
-        self.0
-            .get()
-            .map_or(&[], |published| published.manifests.as_slice())
+    pub fn list(&self) -> Vec<Manifest> {
+        self.published()
+            .map_or_else(Vec::new, |published| published.manifests.clone())
     }
 
     /// The api-versions that the routes of a listed resource type declare with
     /// [`Provider::access`], newest first. `namespace` and `resource_type` match in any ASCII
     /// case. It's empty for a type that no manifest lists.
     #[must_use]
-    pub fn api_versions(&self, namespace: &str, resource_type: &str) -> &[&'static str] {
+    pub fn api_versions(&self, namespace: &str, resource_type: &str) -> Vec<&'static str> {
         let name = format!("{namespace}/{resource_type}");
-        self.0
-            .get()
+        self.published()
             .and_then(|published| {
                 published
                     .api_versions
                     .iter()
                     .find(|(listed, _)| listed.eq_ignore_ascii_case(&name))
+                    .map(|(_, versions)| versions.clone())
             })
-            .map_or(&[], |(_, versions)| versions.as_slice())
+            .unwrap_or_default()
+    }
+
+    fn published(&self) -> Option<Arc<Published>> {
+        self.0.get(PUBLISHED).map(|entry| entry.value)
     }
 
     /// Fills the handle from manifests that passed [`check`]. `routes` and `providers` hold each
@@ -68,34 +76,33 @@ impl Manifests {
         routes: &[(&'static str, Vec<Route>)],
         providers: &[Box<dyn Provider>],
     ) {
-        self.0.get_or_init(|| {
-            let mut published = Published::default();
-            for &(service, manifest) in manifests {
-                published.manifests.push(manifest);
-                let Some((provider, (_, routes))) = providers
-                    .iter()
-                    .zip(routes)
-                    .find(|(_, (name, _))| *name == service)
-                else {
-                    continue;
-                };
-                for resource_type in manifest.resource_types {
-                    let name = format!("{}/{}", manifest.namespace, resource_type.name);
-                    let mut versions: Vec<&'static str> = types
-                        .served()
-                        .filter(|entry| entry.resource_type.eq_ignore_ascii_case(&name))
-                        .flat_map(|entry| &entry.routes)
-                        .filter_map(|id| routes.iter().find(|route| route.id == *id))
-                        .flat_map(|route| route_api_versions(provider.as_ref(), route))
-                        .copied()
-                        .collect();
-                    versions.sort_unstable_by(|a, b| b.cmp(a));
-                    versions.dedup();
-                    published.api_versions.push((name, versions));
-                }
+        let mut published = Published::default();
+        for &(service, manifest) in manifests {
+            published.manifests.push(manifest);
+            let Some((provider, (_, routes))) = providers
+                .iter()
+                .zip(routes)
+                .find(|(_, (name, _))| *name == service)
+            else {
+                continue;
+            };
+            for resource_type in manifest.resource_types {
+                let name = format!("{}/{}", manifest.namespace, resource_type.name);
+                let mut versions: Vec<&'static str> = types
+                    .served()
+                    .filter(|entry| entry.resource_type.eq_ignore_ascii_case(&name))
+                    .flat_map(|entry| &entry.routes)
+                    .filter_map(|id| routes.iter().find(|route| route.id == *id))
+                    .flat_map(|route| route_api_versions(provider.as_ref(), route))
+                    .copied()
+                    .collect();
+                versions.sort_unstable_by(|a, b| b.cmp(a));
+                versions.dedup();
+                published.api_versions.push((name, versions));
             }
-            published
-        });
+        }
+        // Each start makes its own handle, so nothing was stored under the key before.
+        let _ = self.0.put(PUBLISHED, published, Precondition::Absent);
     }
 }
 
