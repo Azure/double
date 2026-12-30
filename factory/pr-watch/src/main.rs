@@ -305,8 +305,9 @@ impl Watcher {
         Ok(go?.then_some((setup, prepared)))
     }
 
-    /// Claims the head, runs the review, edits the claim into it, and sets the label. In a dry run
-    /// it claims nothing, prints the review, and leaves the label alone.
+    /// Claims the head, runs the review, edits the claim into it, and sets the label, unless the
+    /// trusted branch's contract is older than the maintainer line. In a dry run it claims nothing,
+    /// prints the review, and leaves the label alone.
     fn claim_and_run(
         &self,
         ready: &Ready,
@@ -371,6 +372,15 @@ impl Watcher {
         match claimed {
             Some(id) => {
                 post.review(id, &text)?;
+                if prepared.contract < maintainer::FROM {
+                    log(&format!(
+                        "#{number}: left the `{}` label alone, the trusted branch reviews with contract {}, and a report says whether it needs a maintainer only from contract {}; read the review and set the label by hand",
+                        github::LABEL,
+                        prepared.contract,
+                        maintainer::FROM
+                    ));
+                    return Ok(());
+                }
                 post.label(maintainer::needed(&review.report))
             }
             None => say(&text),

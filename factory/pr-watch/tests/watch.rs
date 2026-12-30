@@ -42,6 +42,9 @@ const OUTPUT: &str = "runs/stand-in/steps/review/1";
 /// The time the watcher's clock reads in every test.
 const NOW: u64 = 1_800_000_000;
 
+/// The repository's own workflow, so a change to its layout that the watcher can't read fails.
+const WORKFLOW: &str = include_str!("../../workflows/pr-review.yaml");
+
 /// How old a claim is when another watcher takes it over.
 const STALE: u64 = 3 * 60 * 60;
 
@@ -186,6 +189,10 @@ const TESTS: &[harness::Test] = &[
         "a_label_that_cant_be_set_leaves_the_review_posted",
         a_label_that_cant_be_set_leaves_the_review_posted,
     ),
+    (
+        "a_trusted_branch_with_an_older_contract_keeps_the_label",
+        a_trusted_branch_with_an_older_contract_keeps_the_label,
+    ),
 ];
 
 /// A stand-in's answer: the prefix of the calls it answers, its output, its exit code, and how
@@ -211,7 +218,7 @@ impl Case {
         git(&source, &["init", "--quiet", "--initial-branch=main"]);
         let workflows = source.join("factory/workflows");
         fs::create_dir_all(&workflows).unwrap();
-        fs::write(workflows.join("pr-review.yaml"), "name: pr-review\n").unwrap();
+        fs::write(workflows.join("pr-review.yaml"), WORKFLOW).unwrap();
         git(&source, &["add", "factory"]);
         let base = commit(&source, "base");
         let earlier = commit(&source, "earlier");
@@ -400,7 +407,7 @@ impl Case {
         };
         review["result"] = json!(result);
         review["report"] = json!(format!(
-            "### Contribution review: {result}\n\n{line}| | Area | What I found |\n|:-:|---|---|"
+            "### Contribution review: {result}\n\n{line}### Checks\n\n| | Check | Result |\n|:-:|---|---|"
         ));
         fs::write(output, review.to_string()).unwrap();
     }
@@ -650,6 +657,48 @@ fn a_label_that_cant_be_set_leaves_the_review_posted() {
             "gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments/55"
         ));
         assert!(!case.state().join("failed").exists());
+    }
+}
+
+/// Whether the report needs a maintainer or not, a review step below contract 44 changes no label,
+/// even when the workflow's other step or a comment passes 44, or the list spans lines.
+fn a_trusted_branch_with_an_older_contract_keeps_the_label() {
+    let current = WORKFLOW
+        .lines()
+        .find(|line| line.contains(r#"--step, review, --output, "{output}", --contract, "44","#))
+        .unwrap();
+    let passes_43 = current.replace("44", "43");
+    for (older, contract) in [
+        (passes_43.clone(), 43),
+        (current.replace(r#" --contract, "44","#, ""), 1),
+        (format!("    #{current}\n{passes_43}"), 43),
+        (passes_43.replace(", ", ",\n      "), 43),
+    ] {
+        for (needed, labels) in [(true, &[][..]), (false, &["needs human review"][..])] {
+            let case = Case::new("label-contract");
+            let source = case.dir.join("source");
+            git(&source, &["switch", "--quiet", "-c", "older"]);
+            fs::write(
+                source.join("factory/workflows/pr-review.yaml"),
+                WORKFLOW.replace(current, &older),
+            )
+            .unwrap();
+            git(&source, &["add", "factory"]);
+            commit(&source, "older rules");
+            case.reviewed("changes needed", needed);
+            case.labels(labels);
+            let out = case.run(&["review", "7", "--trusted-branch", "older"]);
+            assert!(out.status.success(), "{}", text(&out.stderr));
+            assert_eq!(case.bodies().len(), 2);
+            assert_eq!(case.label_changes(), Vec::<String>::new(), "{contract}");
+            assert!(
+                text(&out.stderr).contains(&format!(
+                    "left the `needs human review` label alone, the trusted branch reviews with contract {contract},"
+                )),
+                "{}",
+                text(&out.stderr)
+            );
+        }
     }
 }
 

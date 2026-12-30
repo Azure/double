@@ -1,11 +1,9 @@
 //! The rules a schema can't state for the pr-review workflow's `review` step: the review reads
 //! the head and base its input gives, and its report says so and has the maintainer line when its
 //! result needs one.
+pub(crate) use crate::maintainer::FROM;
 use crate::{Defect, defect, maintainer};
 use serde_json::Value;
-
-/// The first step contract that holds a review's result to its maintainer line.
-pub(crate) const FROM: u8 = 44;
 
 /// The defects in a `review` output. `pull_request` is the step's input; a missing input skips
 /// the rules that compare with it.

@@ -921,6 +921,7 @@ name = "factory-pr-watch"
 version = "0.1.0"
 dependencies = [
  "azure-double-ambient",
+ "factory-schemas",
  "serde",
  "serde_json",
 ]
