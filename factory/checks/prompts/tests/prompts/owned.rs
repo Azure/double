@@ -653,6 +653,46 @@ pub(crate) fn a_build_changes_only_its_own_entry_in_the_service_catalog() {
         );
     }
 
+    // A catalog that already lists both services, each with a record of its own entries.
+    let both = |title: &str, graph_entries: Value, entra_entries: Value| {
+        let value = json!({
+            "schema": 1,
+            "services": [{ "id": "entra", "title": entra.1 }, { "id": "graph", "title": title }],
+            "records": {
+                "entra": { "service": "entra", "entries": entra_entries },
+                "graph": { "service": "graph", "entries": graph_entries },
+            },
+        });
+        format!("{}\n", serde_json::to_string_pretty(&value).unwrap())
+    };
+    write(
+        &tree,
+        CATALOG,
+        &both(graph.1, json!(["get-user"]), json!(["sign-in"])),
+    );
+    let listed = commit(&work, "List both services and their records");
+    write(
+        &tree,
+        CATALOG,
+        &both(
+            "Graph",
+            json!(["get-user", "list-users"]),
+            json!(["sign-in"]),
+        ),
+    );
+    let updated = commit(&work, "Update the service's entry and record");
+    check_under(&tree, &listed, &updated, "graph", UNBUILT, &[]).passes("build-the-fake");
+    write(
+        &tree,
+        CATALOG,
+        &both(graph.1, json!(["get-user"]), json!(["sign-in", "sign-out"])),
+    );
+    let other = commit(&work, "Change another service's record");
+    refuses(
+        &check_under(&tree, &listed, &other, "graph", UNBUILT, &[]),
+        CATALOG,
+    );
+
     write(&tree, CATALOG, &own);
     git(&work, &["add", "--all"]);
     git(&work, &["update-index", "--chmod=+x", CATALOG]);
