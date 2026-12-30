@@ -22,7 +22,7 @@ steps:
     validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, write-service-docs, --output, "{output}", --contract, "14", --input, select-scope, "{input:select-scope}", --input, discover-behavior, "{input:discover-behavior}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, build-the-fake, "{input:build-the-fake}", --input, run-acceptance, "{input:run-acceptance}"]
     checks: [docs]
     transitions: { success: replay-demonstrations, failure: write-service-docs }
-    limits: { attempts: 3, minutes: 90, spending: 15 }
+    limits: { attempts: 3, minutes: 90, spending: 25 }
     after_interruption: { mode: rerun }
 
   - id: replay-demonstrations
