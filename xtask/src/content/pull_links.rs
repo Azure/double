@@ -1,121 +1,48 @@
-//! The pull request link rule: a documentation page states the fact that a pull request stood for
-//! instead of linking to it. A changelog or a release notes file links to pull requests on
-//! purpose, so the rule never reads one, wherever it lives and however it is named.
+//! The pull request link rule: a Markdown page states the fact that a pull request of this
+//! repository stood for instead of linking to it.
+
+use std::path::Path;
 
 use azure_double_markdown as markdown;
 
 use super::{Finding, links};
 
-/// The names, with separators removed, of a changelog or release notes, as a file's name, a run
-/// of whole words in it, or a folder above it.
-const NAMES: [&str; 9] = [
-    "changelog",
-    "changelogs",
-    "changes",
-    "releases",
-    "releasenote",
-    "releasenotes",
-    "whatsnew",
-    "news",
-    "history",
-];
-
-/// The names that mark a changelog only as a file's whole name or a folder's, not as a word
-/// among others, such as `NEWS.md` but not `news-feed.md`.
-const WHOLE: [&str; 2] = ["news", "history"];
-
-/// The lowercase words of a file or folder name. A name splits at anything but a letter or a
-/// digit, where a lowercase letter meets an uppercase one, and where a letter meets a digit, so
-/// `ReleaseNotes2026` and `CHANGELOGv2` give `release`, `notes`, `2026` and `changelog`, `v`,
-/// `2`.
-fn words(name: &str) -> Vec<String> {
-    let chars: Vec<char> = name.chars().collect();
-    let mut words: Vec<String> = Vec::new();
-    let mut word = String::new();
-    for (index, &c) in chars.iter().enumerate() {
-        if !c.is_ascii_alphanumeric() {
-            if !word.is_empty() {
-                words.push(std::mem::take(&mut word));
-            }
-            continue;
-        }
-        let split = index > 0 && !word.is_empty() && {
-            let before = chars[index - 1];
-            (before.is_ascii_lowercase() && c.is_ascii_uppercase())
-                || (before.is_ascii_alphabetic() && c.is_ascii_digit())
-                || (before.is_ascii_digit() && c.is_ascii_alphabetic())
-        };
-        if split {
-            // A version mark such as the `v` of `CHANGELOGv2` is its own word.
-            let mark = c.is_ascii_digit() && word.len() > 1 && word.ends_with(['v', 'V']);
-            let tail = if mark { word.pop() } else { None };
-            words.push(std::mem::take(&mut word));
-            if let Some(tail) = tail {
-                words.push(tail.to_string());
-            }
-        }
-        word.push(c);
-    }
-    if !word.is_empty() {
-        words.push(word);
-    }
-    words.iter().map(|word| word.to_ascii_lowercase()).collect()
-}
-
-/// Whether a run of whole words in `words` spells one of the names, such as `release` and
-/// `notes`. A name that only spans parts of words, as in `exchange-login`, doesn't count.
-fn names_a_changelog(words: &[String]) -> bool {
-    (0..words.len()).any(|first| {
-        (first + 1..=words.len()).any(|last| {
-            let joined = words[first..last].concat();
-            NAMES.contains(&joined.as_str())
-                && (!WHOLE.contains(&joined.as_str()) || words.len() == last - first)
-        })
-    })
-}
-
-/// Whether a file's words name one release, such as `release-1.2.0`.
-fn names_a_release(words: &[String]) -> bool {
-    words.len() > 1
-        && words[0] == "release"
-        && words[1..].iter().all(|word| {
-            word.trim_start_matches('v')
-                .chars()
-                .all(|c| c.is_ascii_digit())
-        })
-}
-
-/// Whether `path` is a changelog or release notes, wherever it lives and however it is named. These
-/// link to pull requests on purpose.
-fn is_changelog(path: &str) -> bool {
-    let mut parts: Vec<&str> = path.split('/').collect();
-    let name = parts.pop().unwrap_or_default();
-    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    let file = words(stem);
-    names_a_changelog(&file)
-        || names_a_release(&file)
-        || parts.iter().any(|folder| {
-            let joined = words(folder).concat();
-            NAMES.contains(&joined.as_str()) || joined == "release"
-        })
-}
-
-/// What the rule reads of a tracked path.
+/// What the rule reads of a tracked path: every Markdown file outside a `fixtures` folder.
 pub(super) fn applies(path: &str) -> bool {
-    super::wording::applies(path) && !is_changelog(path)
+    Path::new(path)
+        .extension()
+        .is_some_and(|extension| extension == "md")
+        && !path.split('/').any(|part| part == "fixtures")
 }
 
 /// The finding on a line that links to a pull request of this repository.
-const MESSAGE: &str = "This line links to a pull request of this repository. State the fact the pull request stood for, such as what was run, when, and the result. Only a changelog or release notes link to this repository's pull requests; a pull request in another repository can be cited as a source.";
+const MESSAGE: &str = "This line links to a pull request of this repository. State the fact the pull request stood for, such as what was run, when, and the result. A link to an issue, or to a pull request in another repository, can be cited as a source.";
 
 /// A finding for each line of the Markdown file `text` that links to a pull request of this
 /// repository, by an absolute or a relative link. The rule reads lines as the link rule
-/// does, so code blocks, inline code, and HTML comments hold no link.
+/// does, so code blocks, inline code, and HTML comments hold no link, and it skips each
+/// generated block between `<!-- name:start -->` and `<!-- name:end -->`, such as a coverage
+/// matrix.
 pub(super) fn check(path: &str, text: &str) -> Vec<Finding> {
     let mut comment = false;
+    let mut generated: Option<String> = None;
     markdown::outside_code(text)
         .into_iter()
         .filter_map(|(number, line)| {
+            let marker = line.trim();
+            if let Some(name) = &generated {
+                if marker == format!("<!-- {name}:end -->") {
+                    generated = None;
+                }
+                return None;
+            }
+            if let Some(name) = marker
+                .strip_prefix("<!-- ")
+                .and_then(|rest| rest.strip_suffix(":start -->"))
+            {
+                generated = Some(name.to_string());
+                return None;
+            }
             let prose = links::without_comments(&markdown::without_code(line), &mut comment);
             links_to_pull_request(&prose).then(|| Finding::error(path, number, MESSAGE))
         })
@@ -269,54 +196,24 @@ mod tests {
     }
 
     #[test]
-    fn changelogs_and_release_notes_pass_wherever_they_live() {
-        for path in [
-            "CHANGELOG.md",
-            "docs/CHANGELOG.md",
-            "docs/changelog.md",
-            "docs/change-log.md",
-            "docs/changes.md",
-            "docs/release-notes.md",
-            "docs/Release_Notes.md",
-            "docs/ReleaseNotes.md",
-            "docs/releases/1.2.0.md",
-            "docs/release-notes/1.2.0.md",
-            "docs/services/event-hubs/CHANGELOG.md",
-            "docs/services/event-hubs/README-changelog.md",
-            "docs/v2/whats-new/changelog/2026.md",
-            "NEWS.md",
-            "docs/release_notes/1.md",
-            "docs/releasenotes/1.md",
-            "docs/whats-new/1.md",
-            "docs/changelogs/1.md",
-            "docs/change-log/1.md",
-            "docs/release-note.md",
-            "docs/release-1.2.0.md",
-            "docs/release/v2.md",
-            "docs/ReleaseNotes2026.md",
-            "docs/ReleaseNotesV2.md",
-            "docs/EventHubsReleaseNotes.md",
-            "docs/CHANGELOG2026.md",
-            "docs/CHANGELOGv2.md",
-            "docs/WhatsNew2026.md",
-            "docs/HISTORY.md",
-        ] {
-            assert_eq!(messages(path, LINKS), Vec::<String>::new(), "{path}");
-        }
+    fn a_generated_block_passes_and_prose_after_it_fails() {
+        let text = "<!-- coverage-matrix:start -->\n| Case | Sources: [run](https://github.com/Azure/double/pull/1002) |\n<!-- coverage-matrix:end -->\n\nSee [it](https://github.com/Azure/double/pull/1002).\n";
+        let found = messages("docs/services/service-bus/README.md", text);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("README.md:5:"), "{found:?}");
     }
 
     #[test]
-    fn pages_that_only_resemble_a_changelog_name_still_fail() {
+    fn every_markdown_file_is_read_and_fixtures_and_other_files_are_not() {
+        for path in ["CHANGELOG.md", "factory/prompts/notes.md", "docs/start.md"] {
+            assert!(applies(path), "{path}");
+        }
         for path in [
-            "docs/exchanges.md",
-            "docs/release-process.md",
-            "docs/README.md",
-            "docs/factory-history.md",
-            "docs/news-feed.md",
-            "docs/exchange-login.md",
-            "docs/exchange-logs.md",
+            "xtask/tests/fixtures/page.md",
+            "docs/start.txt",
+            "src/lib.rs",
         ] {
-            assert_eq!(messages(path, LINKS).len(), 2, "{path}");
+            assert!(!applies(path), "{path}");
         }
     }
 }

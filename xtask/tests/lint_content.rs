@@ -318,32 +318,32 @@ fn the_full_check_reports_a_committed_file_that_the_staged_check_skips() {
 }
 
 #[test]
-fn a_page_that_links_to_a_pull_request_fails_and_a_changelog_with_the_same_link_passes() {
+fn a_page_that_links_to_a_pull_request_fails_and_a_generated_block_or_an_issue_link_passes() {
     let scratch = Scratch::new("pull-links");
     scratch.with_page_sources();
     let link = "Fixed in [#12](https://github.com/Azure/double/pull/12).\n";
-    scratch.stage("docs/CHANGELOG.md", &format!("# Changelog\n\n{link}"));
     scratch.stage(
-        "docs/release-notes.md",
-        &format!("# Release notes\n\n{link}"),
+        "docs/guide.md",
+        &format!(
+            "# Guide\n\n<!-- coverage-matrix:start -->\n{link}<!-- coverage-matrix:end -->\n\nTracked in [#13](https://github.com/Azure/double/issues/13).\n"
+        ),
     );
 
     let clean = scratch.xtask(&["lint-content"]);
 
     assert_eq!(clean.status.code(), Some(0), "{}", text(&clean));
 
-    scratch.stage("docs/guide.md", &format!("# Guide\n\n{link}"));
+    scratch.stage("CHANGELOG.md", &format!("# Changelog\n\n{link}"));
 
     let found = scratch.xtask(&["lint-content"]);
 
     let output = text(&found);
     assert_eq!(found.status.code(), Some(1), "{output}");
     assert!(
-        output.contains("docs/guide.md:3: This line links to a pull request of this repository."),
+        output.contains("CHANGELOG.md:3: This line links to a pull request of this repository."),
         "{output}"
     );
-    assert!(!output.contains("CHANGELOG"), "{output}");
-    assert!(!output.contains("release-notes"), "{output}");
+    assert!(!output.contains("docs/guide.md"), "{output}");
 }
 
 #[test]
