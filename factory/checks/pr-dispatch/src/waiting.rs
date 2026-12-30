@@ -4,6 +4,7 @@
 //! isn't a draft, GitHub doesn't record it as approved, and either its latest contribution review
 //! asks for a maintainer or a review or comment says `Human review required`.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The fields asked of GitHub for each open pull request.
 pub(crate) const FIELDS: &str = "author,baseRefName,body,comments,headRefName,headRefOid,isDraft,labels,number,reviewDecision,reviews,title";
@@ -11,8 +12,10 @@ pub(crate) const FIELDS: &str = "author,baseRefName,body,comments,headRefName,he
 /// The label that says a pull request waits for a person.
 const LABEL: &str = "needs human review";
 
-/// The associations GitHub gives the people who maintain a repository.
-const MAINTAINERS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
+/// The associations of the authors who can maintain the repository, so no other author is looked
+/// up. The association alone says nothing about access: every member of the organization is a
+/// `MEMBER`.
+const ASSOCIATED: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,20 +89,39 @@ struct Entry {
 }
 
 /// Splits the open pull requests into those that wait for a person and the context for them.
-pub(crate) fn select(repository: &'static str, pulls: Vec<Pull>) -> Waiting {
+///
+/// A maintainer is an author for whom `can_write` says they have write access to the repository.
+/// It's asked once for each login.
+pub(crate) fn select(
+    repository: &'static str,
+    pulls: Vec<Pull>,
+    mut can_write: impl FnMut(&str) -> Result<bool, String>,
+) -> Result<Waiting, String> {
+    let mut access = BTreeMap::new();
     let mut waiting = Waiting {
         repository,
         items: Vec::new(),
         context: Vec::new(),
     };
     for pull in pulls {
-        let mut entries: Vec<Entry> = pull
-            .comments
-            .into_iter()
-            .chain(pull.reviews)
-            .filter(|remark| !remark.body.trim().is_empty())
-            .map(entry)
-            .collect();
+        let mut entries = Vec::new();
+        for remark in pull.comments.into_iter().chain(pull.reviews) {
+            if remark.body.trim().is_empty() {
+                continue;
+            }
+            let associated = ASSOCIATED.contains(&remark.author_association.as_str());
+            let mut entry = entry(remark);
+            if associated && !entry.author.is_empty() {
+                entry.maintainer = if let Some(&known) = access.get(&entry.author) {
+                    known
+                } else {
+                    let found = can_write(&entry.author)?;
+                    access.insert(entry.author.clone(), found);
+                    found
+                };
+            }
+            entries.push(entry);
+        }
         entries.sort_by(|a, b| a.time.cmp(&b.time));
         let labelled = pull.labels.iter().any(|label| label.name == LABEL);
         let waits = labelled
@@ -136,14 +158,14 @@ pub(crate) fn select(repository: &'static str, pulls: Vec<Pull>) -> Waiting {
     }
     waiting.items.sort_by_key(|item| item.number);
     waiting.context.sort_by_key(|item| item.number);
-    waiting
+    Ok(waiting)
 }
 
 fn entry(remark: Remark) -> Entry {
     Entry {
         id: remark.url.unwrap_or(remark.id),
         author: remark.author.map(|author| author.login).unwrap_or_default(),
-        maintainer: MAINTAINERS.contains(&remark.author_association.as_str()),
+        maintainer: false,
         time: remark
             .submitted_at
             .or(remark.created_at)

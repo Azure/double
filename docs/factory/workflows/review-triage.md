@@ -15,21 +15,27 @@ flowchart LR
     Confirm --> Report["pr-dispatch renders the report"]
 ```
 
-`pr-dispatch --waiting` lists the open pull requests with the `needs human review` label, and those that aren't drafts, that GitHub doesn't record as approved, and that either have a latest contribution review asking for a maintainer or a comment or review saying `Human review required`. The report ends by saying for each labelled pull request whether it holds an open decision, so that a maintainer can remove the label from the others. It only reads GitHub, and stops with an error when 100 or more pull requests are open.
+`pr-dispatch --waiting` lists the open pull requests with the `needs human review` label, and those that aren't drafts, that GitHub doesn't record as approved, and that either have a latest contribution review asking for a maintainer or a comment or review saying `Human review required`. The report ends by saying for each labelled pull request whether it holds an open decision, so that a maintainer can remove the label from the others. A maintainer is an author with write access to the repository, so membership in the organization isn't enough. It reads comments and review summaries, not a review's inline comments on lines of the diff, so a question or decision written only there isn't sorted or cited. It only reads GitHub, and stops with an error when 100 or more pull requests are open or a permission read fails.
 
 The second agent doesn't see its own work: it checks every item that the first one didn't leave to a person. The report is rendered by a program, which reports an item as settled, a fix, or a follow-up only when the second check agreed. A check of each step's output refuses a waiting pull request with no item, a citation that names neither a rules file nor an entry of the input, a settled item that rests on the author's own words, and an item with no verdict.
 
 ## Run it
 
-Build `factory-runner`, `agent-dispatch`, `prompts`, and `pr-dispatch`, and put them on `PATH`. From a checkout of `main`, save the list outside the worktree and run the workflow with it, as [run a workflow](../../../factory/runner/README.md#run-a-workflow) describes:
+Build `factory-runner`, `agent-dispatch`, `prompts`, and `pr-dispatch`, and put them on `PATH`. From a checkout of `main`, save the list outside the worktree, make the run's repository as [give a run its own repository](../../../factory/runner/README.md#give-a-run-its-own-repository) describes, and [run the workflow](../../../factory/runner/README.md#run-a-workflow) with an [agent program](../agent-dispatch.md). The folder that holds the checkout must not be in a Git repository:
 
 ```bash
 pr-dispatch --waiting > ../waiting.json
+runner isolate --source . --base "$(git rev-parse HEAD)" --branch triage --dir ../triage-work
+runner run --state ../triage-state --run triage --workflow ../triage-work/factory/workflows/review-triage.yaml --workdir ../triage-work --input waiting=../waiting.json -- agent-dispatch copilot --allow-tool=write
 ```
 
-The run's input is `waiting`, the saved file. The last step's output holds the report in `report` and the number of items with each outcome.
+The run's input is `waiting`, the saved file. The last step's output holds the report in `report` and the number of items with each outcome. When the run is complete, save the report with [jq](https://jqlang.org/):
 
-The agents run on your machine under your account. Limit their tools as [agent dispatch](../agent-dispatch.md) describes, because pull request text is untrusted.
+```bash
+jq -r .report ../triage-state/runs/triage/steps/write-report/1 > ../triage-report.md
+```
+
+The agents run on your machine under your account. The command allows them to write files and no other tool that needs approval. Limit their tools as [agent dispatch](../agent-dispatch.md) describes, because pull request text is untrusted.
 
 ## Get briefed on the decisions
 

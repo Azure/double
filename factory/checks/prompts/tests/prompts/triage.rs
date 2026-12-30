@@ -90,6 +90,53 @@ pub(crate) fn review_triage_refuses_an_unsupported_sort() {
         assert_eq!(out.code, Some(1), "{change}");
         assert!(out.stderr.contains(code), "{change}: {}", out.stderr);
     }
+
+    // Entries on another author's pull request, in `context`.
+    let entry = |id: &str, author: &str, maintainer: bool| {
+        json!({ "id": id, "author": author, "maintainer": maintainer,
+            "time": "2030-01-02T00:00:00Z", "body": "Keep it." })
+    };
+    let mut waiting = waiting.clone();
+    let mut other = waiting["items"][0].clone();
+    other["number"] = json!(2);
+    other["author"] = json!("other");
+    other["entries"] = json!([
+        entry("entry-maintainer", "keeper", true),
+        entry("entry-reader", "reader", false),
+        // Written by the author of #1.
+        entry("entry-elsewhere", "contributor", true),
+    ]);
+    waiting["context"] = json!([other]);
+    for (change, code) in [
+        (json!({ "citation": "entry-maintainer" }), None),
+        (
+            json!({ "citation": "entry-elsewhere" }),
+            Some("triage-citation"),
+        ),
+        (
+            json!({ "citation": "entry-reader" }),
+            Some("triage-citation"),
+        ),
+        (json!({ "head": "2".repeat(40) }), Some("triage-head")),
+        (json!({ "outcome": "follow-up" }), Some("triage-detail")),
+    ] {
+        let mut output = good.clone();
+        for (name, value) in change.as_object().unwrap() {
+            output["items"][0][name] = value.clone();
+        }
+        let out = check(&tree, "sort-waiting", &output, "waiting", &waiting);
+        assert_eq!(
+            out.code,
+            Some(i32::from(code.is_some())),
+            "{change}: {}",
+            out.stderr
+        );
+        assert!(
+            out.stderr.contains(code.unwrap_or_default()),
+            "{change}: {}",
+            out.stderr
+        );
+    }
 }
 
 /// The second check judges each item that isn't left to a person, and no other.

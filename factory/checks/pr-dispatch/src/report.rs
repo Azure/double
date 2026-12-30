@@ -41,7 +41,7 @@ pub(crate) fn render(waiting: &Value, sorted: &Value, confirmed: &Value) -> Resu
             "### [#{number}](https://github.com/{repository}/pull/{number}) at `{head}`: {}\n\n{}\n\nSource: {}\n",
             line(item, "question"),
             line(item, "reason"),
-            line(item, "citation"),
+            source(waiting, repository, &line(item, "citation")),
         );
         if outcome != proposed && proposed != "human" {
             let why = verdict.map_or_else(
@@ -89,6 +89,28 @@ pub(crate) fn render(waiting: &Value, sorted: &Value, confirmed: &Value) -> Resu
         "fix": count("fix"),
         "follow_up": count("follow-up"),
     }))
+}
+
+/// The citation. GitHub CLI gives a review no link, only an id that a reader can't open, so the
+/// pull request's link and the review's author and time go beside it.
+fn source(waiting: &Value, repository: &str, citation: &str) -> String {
+    let review = ["items", "context"]
+        .iter()
+        .filter_map(|name| waiting[*name].as_array())
+        .flatten()
+        .find_map(|pull| {
+            let entries = pull["entries"].as_array()?;
+            let entry = entries.iter().find(|entry| entry["id"] == citation)?;
+            Some((pull["number"].as_u64()?, entry))
+        });
+    match review {
+        Some((number, entry)) if !citation.starts_with("https://") => format!(
+            "{citation} (review by {} at {} on https://github.com/{repository}/pull/{number})",
+            line(entry, "author"),
+            line(entry, "time"),
+        ),
+        _ => citation.to_owned(),
+    }
 }
 
 /// Says for each pull request with the `needs human review` label whether a decision is open,

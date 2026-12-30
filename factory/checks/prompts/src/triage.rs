@@ -49,11 +49,11 @@ fn sorted(output: &Value, waiting: &Value, root: &Path) -> Vec<Defect> {
         }
         let outcome = item["outcome"].as_str().unwrap_or_default();
         let citation = item["citation"].as_str().unwrap_or_default();
-        if !cited(citation, outcome, waiting, root) {
+        if !cited(citation, outcome, &pull["author"], waiting, root) {
             defects.push(defect(
                 "triage-citation",
                 format!(
-                    "item {id} cites `{citation}`: cite a rules file in this repository or the id of an entry in the input; settled and follow-up need a rules file or a maintainer's entry on a pull request they didn't write"
+                    "item {id} cites `{citation}`: cite a rules file in this repository or the id of an entry in the input; settled and follow-up need a rules file or an entry by a maintainer who wrote neither the item's pull request nor the entry's"
                 ),
             ));
         }
@@ -81,8 +81,8 @@ fn sorted(output: &Value, waiting: &Value, root: &Path) -> Vec<Defect> {
 }
 
 /// Whether `citation` is a rules file, with an optional `#anchor`, or an entry of the input. An
-/// agent's or an author's own words settle nothing.
-fn cited(citation: &str, outcome: &str, waiting: &Value, root: &Path) -> bool {
+/// agent's or an author's own words settle nothing. `author` wrote the item's pull request.
+fn cited(citation: &str, outcome: &str, author: &Value, waiting: &Value, root: &Path) -> bool {
     let path = citation.split('#').next().unwrap_or_default();
     if RULES.iter().any(|rules| path.starts_with(rules)) && !path.contains("..") {
         return root.join(path).is_file();
@@ -95,7 +95,9 @@ fn cited(citation: &str, outcome: &str, waiting: &Value, root: &Path) -> bool {
             list(&pull["entries"]).iter().any(|entry| {
                 entry["id"] == citation
                     && (!decides
-                        || entry["maintainer"] == true && entry["author"] != pull["author"])
+                        || entry["maintainer"] == true
+                            && entry["author"] != pull["author"]
+                            && entry["author"] != *author)
             })
         })
 }

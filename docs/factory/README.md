@@ -467,6 +467,8 @@ The [workflow directory](workflows/README.md) maps contributor requests, upstrea
 
 [`factory/workflows/pr-review.yaml`](../../factory/workflows/pr-review.yaml) runs [Review a pull request](workflows/pr-review.md). Its step prompt is in [`factory/prompts/pr-review/`](../../factory/prompts/pr-review/), and the `prompts` check holds the step's output to its schema and to the rules in [`review.rs`](../../factory/checks/prompts/src/review.rs). The workflow passes `--contract 44`.
 
+[`factory/workflows/review-triage.yaml`](../../factory/workflows/review-triage.yaml) runs [Sort the reviews that wait for a person](workflows/review-triage.md). Its step prompts are in [`factory/prompts/review-triage/`](../../factory/prompts/review-triage/), and the `prompts` check holds the sort and the second check's verdicts to the rules in [`triage.rs`](../../factory/checks/prompts/src/triage.rs).
+
 ## Checks and required artifacts
 
 The [pull request dispatcher](checks/pr-dispatch.md) lists review candidates for maintainers. It runs separately from the service build workflows. It isn't a check: it exits with 0 whenever it prints the queue, including pull requests whose checks failed. The [pull request watcher](pr-watch.md) reviews each pull request the dispatcher lists with passed checks with the [pr-review workflow](workflows/pr-review.md) and posts the review.

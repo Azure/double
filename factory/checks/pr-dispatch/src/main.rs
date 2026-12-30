@@ -102,7 +102,19 @@ fn waiting() -> Result<String, String> {
             "{limit} or more pull requests are open, so the list may be incomplete."
         ));
     }
-    serde_json::to_string(&waiting::select(gh::REPOSITORY, pulls)).map_err(|e| e.to_string())
+    let list = waiting::select(gh::REPOSITORY, pulls, can_write)?;
+    serde_json::to_string(&list).map_err(|error| error.to_string())
+}
+
+/// Whether `login` has write access to the repository.
+fn can_write(login: &str) -> Result<bool, String> {
+    let path = format!("repos/{}/collaborators/{login}/permission", gh::REPOSITORY);
+    let access: serde_json::Value = gh::json(&["api", &path, "--hostname", "github.com"])?;
+    // GitHub reports the `maintain` role as `write` here.
+    Ok(matches!(
+        access["permission"].as_str(),
+        Some("admin" | "maintain" | "write")
+    ))
 }
 
 /// The review-triage report, as compact JSON.

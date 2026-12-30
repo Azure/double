@@ -421,6 +421,7 @@ fn the_waiting_list_holds_only_pull_requests_that_ask_for_a_person() {
         pull(6, false, "APPROVED", "Keep the name."),
     ];
     github.answer("pr", &format!("[{}]", pulls.join(",")));
+    github.answer("permission-keeper", r#"{"permission":"write"}"#);
     let out = github.run(&["--waiting"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -434,7 +435,104 @@ fn the_waiting_list_holds_only_pull_requests_that_ask_for_a_person() {
     };
     assert_eq!(numbers("items"), [1, 2, 6]);
     assert_eq!(numbers("context"), [4]);
-    assert_eq!(github.calls(), [WAITING_CALL]);
+    assert_eq!(github.calls(), [WAITING_CALL, &permission_call("keeper")]);
+}
+
+fn permission_call(login: &str) -> String {
+    format!(
+        "GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 [api] [repos/Azure/double/collaborators/{login}/permission] [--hostname] [github.com]"
+    )
+}
+
+/// A `MEMBER` of the organization without write access isn't a maintainer, an author with no
+/// association isn't looked up, and a failed lookup stops the command.
+fn only_an_author_with_write_access_is_a_maintainer() {
+    let github = GitHub::new("access");
+    let comments: Vec<String> = [
+        ("keeper", "MEMBER"),
+        ("reader", "MEMBER"),
+        ("outsider", "CONTRIBUTOR"),
+        ("admin", "COLLABORATOR"),
+        ("keeper", "MEMBER"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(id, (login, association))| {
+        format!(
+            r#"{{"id":"c{id}","author":{{"login":"{login}"}},"authorAssociation":"{association}",
+                "body":"Human review required","createdAt":"2030-01-0{}T00:00:00Z"}}"#,
+            id + 1
+        )
+    })
+    .collect();
+    github.answer(
+        "pr",
+        &format!(
+            r#"[{{"number":1,"title":"t","body":"d","author":{{"login":"contributor"}},"labels":[],
+                "headRefName":"h","headRefOid":"{1:040x}","baseRefName":"main","isDraft":false,
+                "reviewDecision":"","reviews":[],"comments":[{0}]}}]"#,
+            comments.join(","),
+            1
+        ),
+    );
+    for (login, permission) in [
+        ("keeper", "write"),
+        ("reader", "read"),
+        ("outsider", "write"),
+        ("admin", "admin"),
+    ] {
+        github.answer(
+            &format!("permission-{login}"),
+            &format!(r#"{{"permission":"{permission}"}}"#),
+        );
+    }
+    let out = github.run(&["--waiting"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let maintainers: Vec<bool> = list["items"][0]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["maintainer"].as_bool().unwrap())
+        .collect();
+    assert_eq!(maintainers, [true, false, false, true, true]);
+    assert_eq!(
+        github.calls(),
+        [
+            WAITING_CALL.to_owned(),
+            permission_call("keeper"),
+            permission_call("reader"),
+            permission_call("admin"),
+        ]
+    );
+
+    github.fail("permission-reader");
+    let out = github.run(&["--waiting"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(text(&out.stderr), "GitHub CLI failed with exit code 4.\n");
+}
+
+/// A full read can hide a pull request that waits, so it gives an error and no list.
+fn a_full_window_of_pull_requests_gives_no_waiting_list() {
+    let github = GitHub::new("waiting-full");
+    let pulls: Vec<String> = (1..=100)
+        .map(|number| {
+            format!(
+                r#"{{"number":{number},"title":"t","body":"d","author":{{"login":"contributor"}},
+                    "labels":[],"headRefName":"h","headRefOid":"{number:040x}","baseRefName":"main",
+                    "isDraft":false,"reviewDecision":"","reviews":[],"comments":[]}}"#
+            )
+        })
+        .collect();
+    github.answer("pr", &format!("[{}]", pulls.join(",")));
+    let out = github.run(&["--waiting"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(
+        text(&out.stderr),
+        "100 or more pull requests are open, so the list may be incomplete.\n"
+    );
 }
 
 /// The report calls an item settled only when the second check agreed.
@@ -443,7 +541,8 @@ fn an_item_the_second_check_rejects_or_skips_is_reported_as_a_decision() {
     let item = |id: u32| {
         format!(
             r#"{{"id":{id},"pull_request":{id},"head":"h","question":"q{id}","outcome":"settled",
-                "reason":"r","citation":"docs/a.md"}}"#
+                "reason":"r","citation":"{}"}}"#,
+            if id == 1 { "PRR_1" } else { "docs/a.md" }
         )
     };
     let write = |name: &str, json: &str| {
@@ -453,7 +552,8 @@ fn an_item_the_second_check_rejects_or_skips_is_reported_as_a_decision() {
     };
     let waiting = write(
         "waiting",
-        r#"{"repository":"Azure/double","items":[{"number":1,"labelled":true},{"number":2,"labelled":true}]}"#,
+        r#"{"repository":"Azure/double","items":[{"number":1,"labelled":true},{"number":2,"labelled":true}],
+            "context":[{"number":9,"entries":[{"id":"PRR_1","author":"keeper","time":"2030-01-01T00:00:00Z"}]}]}"#,
     );
     let sorted = write(
         "sorted",
@@ -475,6 +575,10 @@ fn an_item_the_second_check_rejects_or_skips_is_reported_as_a_decision() {
         "{body}"
     );
     assert!(settled.contains("q1"), "{body}");
+    assert!(
+        settled.contains("Source: PRR_1 (review by keeper at 2030-01-01T00:00:00Z on https://github.com/Azure/double/pull/9)"),
+        "{body}"
+    );
     assert!(body.contains("| #1 | no |"), "{body}");
     assert!(body.contains("| #2 | yes | q2 |"), "{body}");
     assert!(decisions.contains("didn't agree: no ## Settled"), "{body}");
@@ -483,6 +587,14 @@ fn an_item_the_second_check_rejects_or_skips_is_reported_as_a_decision() {
 
 /// Each test, by name.
 const TESTS: &[harness::Test] = &[
+    (
+        "only_an_author_with_write_access_is_a_maintainer",
+        only_an_author_with_write_access_is_a_maintainer,
+    ),
+    (
+        "a_full_window_of_pull_requests_gives_no_waiting_list",
+        a_full_window_of_pull_requests_gives_no_waiting_list,
+    ),
     (
         "the_waiting_list_holds_only_pull_requests_that_ask_for_a_person",
         the_waiting_list_holds_only_pull_requests_that_ask_for_a_person,
@@ -585,7 +697,8 @@ fn started_as_gh() -> bool {
 
 /// Plays GitHub CLI: appends the call and the values of `GH_PROMPT_DISABLED` and `GH_TELEMETRY`
 /// to `calls` in the folder that [`ANSWERS`] names, prints `<command>.json`, and exits with the code in `<command>.exit`,
-/// or 0. When `<command>.hold` exists, it waits for `<command>.release` before it answers.
+/// or 0. When `<command>.hold` exists, it waits for `<command>.release` before it answers. The
+/// command of a permission read is `permission-<login>`.
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"
@@ -608,7 +721,12 @@ fn gh() -> ExitCode {
         .open(dir.join("calls"))
         .unwrap();
     writeln!(calls, "{line}").unwrap();
-    let command = &args[0];
+    let permission = args
+        .get(1)
+        .and_then(|path| path.strip_prefix("repos/Azure/double/collaborators/"))
+        .and_then(|rest| rest.strip_suffix("/permission"))
+        .map(|login| format!("permission-{login}"));
+    let command = permission.as_ref().unwrap_or(&args[0]);
     if dir.join(format!("{command}.hold")).exists() {
         wait_for(&dir.join(format!("{command}.release")));
     }
