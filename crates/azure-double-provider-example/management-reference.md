@@ -329,6 +329,8 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `status` | integer | The HTTP status code of the answer. |
 | `durationMs` | integer | How long the answer took, in milliseconds. |
 | `answeredBy` | string | What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, identity-header when the managed identity listener refuses an App Service request without its secret, metadata-header when it refuses an IMDS request without the Metadata: true header, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request. |
+| `service` | string | The running service whose route matches the request's listener, method and path, such as key-vault, also when a fault rule answered in front of that route or the managed identity listener refused the request. Present with after and in request show, when a running service's route matches; absent for a misdirected request, which the listener refuses before it looks up a route. |
+| `client` | string | The client that the first product token of the request's User-Agent header names, as one of a fixed set of labels: AZURECLI, Mozilla, curl or python-requests, or azsdk-<language> for an Azure SDK, such as azsdk-net. Present with after and in request show, when that token names one of them. |
 | `correlationId` | string | The GUID in the answer's x-ms-correlation-request-id header. Present with after and in request show, when the answer carried one. |
 
 ## `azure-double request show`
@@ -355,6 +357,8 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | `status` | integer | The HTTP status code of the answer. |
 | `durationMs` | integer | How long the answer took, in milliseconds. |
 | `answeredBy` | string | What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, identity-header when the managed identity listener refuses an App Service request without its secret, metadata-header when it refuses an IMDS request without the Metadata: true header, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request. |
+| `service` | string | The running service whose route matches the request's listener, method and path, such as key-vault, also when a fault rule answered in front of that route or the managed identity listener refused the request. Present with after and in request show, when a running service's route matches; absent for a misdirected request, which the listener refuses before it looks up a route. |
+| `client` | string | The client that the first product token of the request's User-Agent header names, as one of a fixed set of labels: AZURECLI, Mozilla, curl or python-requests, or azsdk-<language> for an Azure SDK, such as azsdk-net. Present with after and in request show, when that token names one of them. |
 | `correlationId` | string | The GUID in the answer's x-ms-correlation-request-id header. Present with after and in request show, when the answer carried one. |
 
 ## `azure-double service show`

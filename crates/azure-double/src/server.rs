@@ -92,6 +92,9 @@ pub(crate) struct Services {
     pub(crate) admission: Option<Arc<dyn Admission>>,
     /// The handlers of the stream listeners that the running services declare.
     pub(crate) streams: StreamHandlers,
+    /// The name of the service each of the first providers belongs to, in the order [`run`]
+    /// receives them. The providers past its end, such as the request log, belong to none.
+    pub(crate) service_names: Vec<&'static str>,
 }
 
 /// One listener the server runs.
