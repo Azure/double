@@ -170,6 +170,48 @@
     },
     {
       "case": {
+        "id": "extension-local-boundary",
+        "kind": "negative",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers group without extpool.",
+        "action": "Call virtual_machine_scale_sets.begin_create_or_update for workers/extpool with the supported Uniform model plus properties.virtualMachineProfile.extensionProfile.extensions holding one CustomScript extension. Exhaust the group list before and after.",
+        "expected_result": "Azure Double fails before saving with HTTP 501, error.code NotImplemented and a message that names extensionProfile, because it installs no extensions on VMs. The list is unchanged and excludes extpool. This checks the local boundary, not an Azure rejection of extensions.",
+        "comparison_rules": "Compare status, parsed code, whether the message names extensionProfile, and list membership by ID ignoring ARM path case. Ignore the rest of the message, dates and request IDs.",
+        "conditions": "Verified local ARM HTTPS, valid authorization and no competing writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "group-delete-after-sets",
+        "kind": "state-transition",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers contains only pool, a successful Uniform set in westus.",
+        "action": "Call resource_groups.begin_delete('workers').result(). Check resource_groups.check_existence('workers') and virtual_machine_scale_sets.get('workers','pool'). Await virtual_machine_scale_sets.begin_delete('workers','pool').result(), then resource_groups.begin_delete('workers').result() and check_existence again.",
+        "expected_result": "While pool exists, the group delete fails with HTTP 501 and error.code NotImplemented, because Azure Double's Resource Manager can't delete another provider's resources; the group still exists and pool is still readable. After pool's delete completes, the group delete polls to success with result() returning None and check_existence returns False. This checks the local boundary, not Azure, which deletes the group's resources with it.",
+        "comparison_rules": "Compare statuses, parsed code, existence results, return values and pool's ID ignoring ARM path case. Ignore messages, poll counts, delays, dates and request IDs.",
+        "conditions": "Verified local ARM HTTPS, valid authorization, default synchronous polling and no competing writes.",
+        "api_version": "2024-11-01",
+        "client": {
+          "name": "azure-mgmt-resource",
+          "version": "26.0.0"
+        }
+      }
+    },
+    {
+      "case": {
         "id": "deleted-set-get",
         "kind": "negative",
         "source": {

@@ -1,7 +1,7 @@
 //! Scale sets through the Resource Manager gateway and the instance's own authority.
 
 use crate::support::graph::{CLIENT, Graph};
-use crate::support::instance::send;
+use crate::support::instance::{Answer, send};
 use serde_json::{Value, json};
 
 // covers: compute VirtualMachineScaleSets_CreateOrUpdate
@@ -83,6 +83,21 @@ fn scale_sets_share_group_scope_and_follow_local_operation_links() {
         request("GET", &list, "").json()["value"],
         json!([read.json()])
     );
+    let mut extended = model.clone();
+    extended["properties"]["virtualMachineProfile"]["extensionProfile"] =
+        json!({"extensions":[{"name":"setup","properties":{"type":"CustomScript"}}]});
+    let group_delete = format!("{group}?api-version=2024-11-01");
+    refuses_extensions_and_group_delete(
+        &request,
+        &format!("{collection}/Extended?api-version=2026-03-01"),
+        &extended,
+        &group_delete,
+    );
+    assert_eq!(
+        request("GET", &list, "").json()["value"],
+        json!([read.json()])
+    );
+    assert_eq!(request("GET", &item, "").status, 200);
     let deleted = request("DELETE", &item, "");
     assert_eq!(deleted.status, 202);
     assert_eq!(
@@ -94,4 +109,27 @@ fn scale_sets_share_group_scope_and_follow_local_operation_links() {
         Value::Array(vec![])
     );
     assert_eq!(request("DELETE", &item, "").status, 204);
+    assert_eq!(request("DELETE", &group_delete, "").status, 202);
+}
+
+/// A PUT with `extensionProfile` is refused before it saves anything, and the group that still
+/// holds a scale set refuses its delete.
+fn refuses_extensions_and_group_delete(
+    request: &dyn Fn(&str, &str, &str) -> Answer,
+    extended_item: &str,
+    extended: &Value,
+    group_delete: &str,
+) {
+    let refused = request("PUT", extended_item, &extended.to_string());
+    assert_eq!(refused.status, 501, "{}", refused.text());
+    assert_eq!(refused.json()["error"]["code"], "NotImplemented");
+    assert!(
+        refused.json()["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("extensionProfile")),
+        "{}",
+        refused.text()
+    );
+    let held = request("DELETE", group_delete, "");
+    assert_eq!(held.status, 501, "{}", held.text());
 }
