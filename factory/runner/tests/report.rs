@@ -813,6 +813,29 @@ fn a_step_inside_a_called_workflow_is_shown_with_its_call_step() {
 }
 
 #[test]
+fn attempts_inside_called_workflows_are_counted() {
+    let state = State::new("nested");
+    stopped_in_a_call(&state, "sigma-1", "build/deeper/probe", false);
+    let run = state.run("sigma-1");
+    for (step, nano, started) in [
+        ("a", 1_000_000_000, "2030-01-03T01:00:00Z"),
+        ("build/verify", 2_000_000_000, "2030-01-03T00:00:00Z"),
+        ("build/deeper/probe", 4_000_000_000, "2030-01-03T03:00:00Z"),
+        // Neither an attempt's own files nor a folder that is not a step's holds a dispatch.
+        ("build/verify/1/copy", 8_000_000_000, "2030-01-03T09:00:00Z"),
+        ("build/verify.saved", 8_000_000_000, "2030-01-03T09:00:00Z"),
+    ] {
+        state.attempt(&run, step, 1, Some(nano), started);
+    }
+    let cells = row(&stdout(&state.report(false)), "sigma-1");
+    assert_eq!(cells[5], "7.00");
+    assert_eq!(cells[6], "3");
+    assert_eq!(cells[7], "2030-01-03T00:00:00Z");
+    // One of two steps passed in the three hours since the called workflow's first dispatch.
+    assert_eq!(cells[8], "~7.00 credits, ~3h 0m");
+}
+
+#[test]
 fn a_call_path_the_workflows_do_not_declare_is_not_shown() {
     let state = State::new("undeclared");
     let steps = [
