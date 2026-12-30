@@ -111,6 +111,89 @@ pub(crate) fn action(route: TopicRoute<'_>) -> &'static str {
     }
 }
 
+impl<'a> TopicRoute<'a> {
+    /// The namespace, topic, subscription, and rule that the path names, each empty when the path
+    /// doesn't name one. The topic, subscription, and rule are as the client escaped them.
+    const fn names(self) -> [&'a str; 4] {
+        match self {
+            Self::ListTopics {
+                namespaceName: namespace,
+                ..
+            } => [namespace, "", "", ""],
+            Self::PutTopic {
+                namespaceName: namespace,
+                topicName: topic,
+                ..
+            }
+            | Self::GetTopic {
+                namespaceName: namespace,
+                topicName: topic,
+                ..
+            }
+            | Self::DeleteTopic {
+                namespaceName: namespace,
+                topicName: topic,
+                ..
+            }
+            | Self::ListSubscriptions {
+                namespaceName: namespace,
+                topicName: topic,
+                ..
+            } => [namespace, topic, "", ""],
+            Self::PutSubscription {
+                namespaceName: namespace,
+                topicName: topic,
+                subscriptionName: subscription,
+                ..
+            }
+            | Self::GetSubscription {
+                namespaceName: namespace,
+                topicName: topic,
+                subscriptionName: subscription,
+                ..
+            }
+            | Self::DeleteSubscription {
+                namespaceName: namespace,
+                topicName: topic,
+                subscriptionName: subscription,
+                ..
+            }
+            | Self::ListRules {
+                namespaceName: namespace,
+                topicName: topic,
+                subscriptionName: subscription,
+                ..
+            } => [namespace, topic, subscription, ""],
+            Self::PutRule {
+                namespaceName: namespace,
+                topicName: topic,
+                subscriptionName: subscription,
+                ruleName: rule,
+                ..
+            }
+            | Self::GetRule {
+                namespaceName: namespace,
+                topicName: topic,
+                subscriptionName: subscription,
+                ruleName: rule,
+                ..
+            }
+            | Self::DeleteRule {
+                namespaceName: namespace,
+                topicName: topic,
+                subscriptionName: subscription,
+                ruleName: rule,
+                ..
+            } => [namespace, topic, subscription, rule],
+        }
+    }
+
+    /// The namespace that the path names.
+    pub(crate) const fn namespace(self) -> &'a str {
+        self.names()[0]
+    }
+}
+
 /// Answers a request on a topic, a subscription or a rule of `namespace`.
 pub(crate) fn handle(
     bus: &Bus,
@@ -120,13 +203,8 @@ pub(crate) fn handle(
 ) -> Response {
     // A client escapes a name in the path, as Azure.ResourceManager.ServiceBus sends `$Default` as
     // `%24Default`, and the entity is the name it escapes.
-    let param = |name| decode(call.param(name).unwrap_or_default());
+    let [_, topic, subscription, rule] = route.names().map(decode);
     let body = call.request.body();
-    let (topic, subscription, rule) = (
-        param("topicName"),
-        param("subscriptionName"),
-        param("ruleName"),
-    );
     let (topic, subscription, rule) = (topic.as_str(), subscription.as_str(), rule.as_str());
     match route {
         TopicRoute::PutTopic { .. } => put_topic(bus, namespace, topic, body),

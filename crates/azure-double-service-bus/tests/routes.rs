@@ -1,12 +1,14 @@
-//! The Resource Manager checks on Service Bus rules.
+//! The Resource Manager checks on Service Bus routes.
 
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::registry::{CLOCK, Handles, Registry};
 use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::{Bytes, Call, Gate, Origins, Request};
 
+const NAMESPACES: &str = "Microsoft.ServiceBus/namespaces";
+
 #[test]
-fn a_subscription_rule_and_a_namespace_rule_require_different_captures_and_actions() {
+fn each_route_requires_its_own_action() {
     let handles = Handles::new()
         .with(&CLOCK, ServiceClock::new())
         .with(&RESOURCES, Resources::default());
@@ -14,34 +16,77 @@ fn a_subscription_rule_and_a_namespace_rule_require_different_captures_and_actio
         .start(&["service-bus"], handles)
         .expect("start Service Bus");
     let provider = &running.providers()[0];
+    // Each route reads only the captures of its own path.
     let params = [
         ("subscriptionId", "sub".to_owned()),
         ("resourceGroupName", "group".to_owned()),
         ("namespaceName", "orders".to_owned()),
+        ("location", "westus".to_owned()),
+        ("operationId", "operation".to_owned()),
+        (
+            "authorizationRuleName",
+            "RootManageSharedAccessKey".to_owned(),
+        ),
+        ("queueName", "jobs".to_owned()),
         ("topicName", "updates".to_owned()),
         ("subscriptionName", "readers".to_owned()),
         ("ruleName", "%24Default".to_owned()),
     ];
     let request = Request::new(Bytes::new());
     let (origins, gate) = (Origins::new(Vec::new()), Gate::standard());
-    let access = |id, params: &[(&'static str, String)]| {
-        provider.access(&Call::new(id, params, &request, &origins, &gate))
-    };
-    let rule = access("service-bus-topic-rule-get", &params).expect("a subscription rule");
+    let expected = [
+        ("service-bus-namespace-put", "write"),
+        ("service-bus-namespace-get", "read"),
+        ("service-bus-namespace-delete", "delete"),
+        ("service-bus-namespace-list", "read"),
+        ("service-bus-namespace-operation-get", "read"),
+        ("service-bus-rule-get", "authorizationRules/read"),
+        (
+            "service-bus-rule-keys",
+            "authorizationRules/listkeys/action",
+        ),
+        ("service-bus-queue-put", "queues/write"),
+        ("service-bus-queue-get", "queues/read"),
+        ("service-bus-queue-list", "queues/read"),
+        ("service-bus-queue-delete", "queues/delete"),
+        ("service-bus-topic-put", "topics/write"),
+        ("service-bus-topic-get", "topics/read"),
+        ("service-bus-topic-list", "topics/read"),
+        ("service-bus-topic-delete", "topics/delete"),
+        ("service-bus-subscription-put", "topics/subscriptions/write"),
+        ("service-bus-subscription-get", "topics/subscriptions/read"),
+        ("service-bus-subscription-list", "topics/subscriptions/read"),
+        (
+            "service-bus-subscription-delete",
+            "topics/subscriptions/delete",
+        ),
+        (
+            "service-bus-topic-rule-put",
+            "topics/subscriptions/rules/write",
+        ),
+        (
+            "service-bus-topic-rule-get",
+            "topics/subscriptions/rules/read",
+        ),
+        (
+            "service-bus-topic-rule-list",
+            "topics/subscriptions/rules/read",
+        ),
+        (
+            "service-bus-topic-rule-delete",
+            "topics/subscriptions/rules/delete",
+        ),
+    ];
+    let routes: Vec<_> = provider.routes().iter().map(|route| route.id).collect();
     assert_eq!(
-        rule.action,
-        "Microsoft.ServiceBus/namespaces/topics/subscriptions/rules/read"
+        routes,
+        expected.map(|(id, _)| id),
+        "every route, in the order of its declaration"
     );
-    assert!(access("service-bus-rule-get", &params).is_none());
-    let mut namespace = params[..3].to_vec();
-    namespace.push((
-        "authorizationRuleName",
-        "RootManageSharedAccessKey".to_owned(),
-    ));
-    let rule = access("service-bus-rule-get", &namespace).expect("a namespace rule");
-    assert_eq!(
-        rule.action,
-        "Microsoft.ServiceBus/namespaces/authorizationRules/read"
-    );
-    assert!(access("service-bus-topic-rule-get", &namespace).is_none());
+    for (id, action) in expected {
+        let access = provider
+            .access(&Call::new(id, &params, &request, &origins, &gate))
+            .unwrap_or_else(|| panic!("checks for {id}"));
+        assert_eq!(access.action, format!("{NAMESPACES}/{action}"), "{id}");
+    }
 }

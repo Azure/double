@@ -150,90 +150,125 @@ pub(crate) fn access(action: &'static str) -> Access {
 
 /// Answers a request that passed the checks [`access`] declares.
 pub(crate) fn handle(bus: &Bus, call: &Call<'_>) -> Response {
-    let route = NamespaceRoute::of(call);
-    if let Some(NamespaceRoute::GetOperation {
-        subscriptionId: subscription,
-        operationId: id,
-        ..
-    }) = route
-    {
-        return operation(bus, subscription, id, call);
-    }
-    if let Some(NamespaceRoute::ListNamespaces { .. }) = route {
-        return list_namespaces(bus, call);
-    }
-    let id = SERVICE.id(call);
-    let Some(name) = call.param("namespaceName") else {
-        return not_implemented("Unknown Service Bus route.");
-    };
-    if let Some(NamespaceRoute::PutNamespace { .. }) = route {
-        return create_namespace(bus, &id, name, call.request.body(), call.origins);
-    }
-    let Some(namespace) = bus
-        .namespace(name)
-        .filter(|namespace| namespace.id.eq_ignore_ascii_case(&id))
-    else {
-        // Azure answers a read of a namespace that doesn't exist with `NamespaceNotFound`, as
-        // the `namespace-lifecycle` scenario recorded it.
-        if matches!(route, Some(NamespaceRoute::GetNamespace { .. })) {
-            return error(
-                StatusCode::NOT_FOUND,
-                "NamespaceNotFound",
-                &format!("Namespace '{name}' not found"),
-            );
-        }
-        return missing_namespace(name);
-    };
-    let Some(route) = route else {
-        let Some(topic) = TopicRoute::of(call) else {
-            return not_implemented("Unknown Service Bus route.");
-        };
-        return topics::handle(bus, &namespace, call, topic);
+    let Some(route) = NamespaceRoute::of(call) else {
+        return TopicRoute::of(call).map_or_else(
+            || not_implemented("Unknown Service Bus route."),
+            |topic| {
+                within(bus, call, topic.namespace(), |namespace| {
+                    topics::handle(bus, namespace, call, topic)
+                })
+            },
+        );
     };
     match route {
-        NamespaceRoute::GetOperation { .. }
-        | NamespaceRoute::ListNamespaces { .. }
-        | NamespaceRoute::PutNamespace { .. } => {
-            unreachable!("handled before the namespace lookup")
-        }
-        NamespaceRoute::DeleteNamespace { .. } => delete_namespace(bus, &namespace, call.origins),
-        NamespaceRoute::GetNamespace { .. } => {
-            response::json(StatusCode::OK, &SERVICE.document(&namespace, call.origins))
-        }
-        NamespaceRoute::GetAuthorizationRule {
-            authorizationRuleName: rule,
+        NamespaceRoute::GetOperation {
+            subscriptionId: subscription,
+            operationId: id,
             ..
-        }
-        | NamespaceRoute::ListKeys {
-            authorizationRuleName: rule,
+        } => operation(bus, subscription, id, call),
+        NamespaceRoute::ListNamespaces { .. } => list_namespaces(bus, call),
+        NamespaceRoute::PutNamespace {
+            namespaceName: name,
             ..
-        } => {
-            if !rule.eq_ignore_ascii_case(ROOT_RULE) {
-                return not_found(&format!("{NAMESPACE_TYPE}/AuthorizationRules/{rule}"));
-            }
-            if matches!(route, NamespaceRoute::GetAuthorizationRule { .. }) {
-                response::json(StatusCode::OK, &SERVICE.rule_document(&namespace))
-            } else {
-                response::json(
-                    StatusCode::OK,
-                    &SERVICE.keys_document(&namespace, call.origins),
-                )
-            }
-        }
-        NamespaceRoute::PutQueue {
-            queueName: queue, ..
-        } => put_queue(bus, &namespace, queue, call.request.body()),
-        NamespaceRoute::ListQueues { .. } => list_queues(bus, &namespace),
-        NamespaceRoute::GetQueue {
-            queueName: name, ..
-        } => bus.queue(&namespace, name).map_or_else(
-            || not_found(&format!("{NAMESPACE_TYPE}/Queues/{name}")),
-            |queue| response::json(StatusCode::OK, &queue_document(&queue)),
+        } => create_namespace(
+            bus,
+            &SERVICE.id(call),
+            name,
+            call.request.body(),
+            call.origins,
         ),
+        NamespaceRoute::GetNamespace {
+            namespaceName: name,
+            ..
+        } => existing(bus, call, name).map_or_else(
+            // Azure answers a read of a namespace that doesn't exist with `NamespaceNotFound`,
+            // as the `namespace-lifecycle` scenario recorded it.
+            || {
+                error(
+                    StatusCode::NOT_FOUND,
+                    "NamespaceNotFound",
+                    &format!("Namespace '{name}' not found"),
+                )
+            },
+            |namespace| response::json(StatusCode::OK, &SERVICE.document(&namespace, call.origins)),
+        ),
+        NamespaceRoute::DeleteNamespace {
+            namespaceName: name,
+            ..
+        } => within(bus, call, name, |namespace| {
+            delete_namespace(bus, namespace, call.origins)
+        }),
+        NamespaceRoute::GetAuthorizationRule {
+            namespaceName: name,
+            authorizationRuleName: rule,
+            ..
+        } => within(bus, call, name, |namespace| {
+            root_rule(rule, || SERVICE.rule_document(namespace))
+        }),
+        NamespaceRoute::ListKeys {
+            namespaceName: name,
+            authorizationRuleName: rule,
+            ..
+        } => within(bus, call, name, |namespace| {
+            root_rule(rule, || SERVICE.keys_document(namespace, call.origins))
+        }),
+        NamespaceRoute::PutQueue {
+            namespaceName: name,
+            queueName: queue,
+            ..
+        } => within(bus, call, name, |namespace| {
+            put_queue(bus, namespace, queue, call.request.body())
+        }),
+        NamespaceRoute::ListQueues {
+            namespaceName: name,
+            ..
+        } => within(bus, call, name, |namespace| list_queues(bus, namespace)),
+        NamespaceRoute::GetQueue {
+            namespaceName: name,
+            queueName: queue,
+            ..
+        } => within(bus, call, name, |namespace| {
+            bus.queue(namespace, queue).map_or_else(
+                || not_found(&format!("{NAMESPACE_TYPE}/Queues/{queue}")),
+                |queue| response::json(StatusCode::OK, &queue_document(&queue)),
+            )
+        }),
         NamespaceRoute::DeleteQueue {
-            queueName: queue, ..
-        } => delete_queue(bus, &namespace, queue),
+            namespaceName: name,
+            queueName: queue,
+            ..
+        } => within(bus, call, name, |namespace| {
+            delete_queue(bus, namespace, queue)
+        }),
     }
+}
+
+/// The namespace `name` in the resource group of `call`, if it exists.
+fn existing(bus: &Bus, call: &Call<'_>, name: &str) -> Option<Arc<Namespace>> {
+    let id = SERVICE.id(call);
+    bus.namespace(name)
+        .filter(|namespace| namespace.id.eq_ignore_ascii_case(&id))
+}
+
+/// Answers a request on something in the namespace `name` with `answer`, or refuses it when the
+/// namespace doesn't exist.
+fn within(
+    bus: &Bus,
+    call: &Call<'_>,
+    name: &str,
+    answer: impl FnOnce(&Namespace) -> Response,
+) -> Response {
+    existing(bus, call, name)
+        .map_or_else(|| missing_namespace(name), |namespace| answer(&namespace))
+}
+
+/// Answers a request on the authorization rule `rule` with `document`, which only the root rule
+/// has.
+fn root_rule(rule: &str, document: impl FnOnce() -> Value) -> Response {
+    if !rule.eq_ignore_ascii_case(ROOT_RULE) {
+        return not_found(&format!("{NAMESPACE_TYPE}/AuthorizationRules/{rule}"));
+    }
+    response::json(StatusCode::OK, &document())
 }
 
 /// The refusal of a request on something in the namespace `name`, which doesn't exist.
