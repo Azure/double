@@ -258,6 +258,30 @@ impl Scratch {
         dispatch
     }
 
+    /// The process that [`Scratch::dispatcher`] makes when `agent-dispatch` itself launches the
+    /// default `copilot`: no `--program`, and the stand-in, named `copilot`, first on `PATH`.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
+    pub(crate) fn dispatcher_on_path(&self, order: &Value, extra: &[&str]) -> Command {
+        let bin = self.root.join("bin");
+        let copy = copilot_copy(&bin);
+        let options: Vec<String> = ["--plugin-dir", "plugin"]
+            .iter()
+            .chain(extra)
+            .map(|option| (*option).to_owned())
+            .collect();
+        let mut dispatch = self.dispatcher(order, &options);
+        let path = env::join_paths(
+            std::iter::once(bin).chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
+        )
+        .unwrap();
+        dispatch.env("PATH", path);
+        assert!(copy.is_file());
+        dispatch
+    }
+
     /// A work order for the plan step, as the runner writes one.
     pub(crate) fn order(&self, prompt: Option<&Path>) -> Value {
         let dir = self.root.join("order");
@@ -295,9 +319,19 @@ pub(crate) fn options() -> Vec<String> {
         .to_vec()
 }
 
-/// The options as [`options`] gives them, with the stand-in copied to a file named `copilot` in
-/// `dir`, which is how `agent-dispatch` knows the program is Copilot itself, not a wrapper.
+/// The options as [`options`] gives them, with `--program` naming a copy of the stand-in called
+/// `copilot` in `dir`, as a wrapper that is named like Copilot would be.
 pub(crate) fn options_as_copilot(dir: &Path) -> Vec<String> {
+    let mut options = options();
+    copilot_copy(dir)
+        .to_str()
+        .unwrap()
+        .clone_into(&mut options[1]);
+    options
+}
+
+/// A copy of the stand-in named `copilot`, or `copilot.exe` on Windows, in `dir`.
+fn copilot_copy(dir: &Path) -> PathBuf {
     let name = if cfg!(windows) {
         "copilot.exe"
     } else {
@@ -306,9 +340,7 @@ pub(crate) fn options_as_copilot(dir: &Path) -> Vec<String> {
     fs::create_dir_all(dir).unwrap();
     let copy = dir.join(name);
     fs::copy(env::current_exe().unwrap(), &copy).unwrap();
-    let mut options = options();
-    copy.to_str().unwrap().clone_into(&mut options[1]);
-    options
+    copy
 }
 
 /// Whether the environment variable `name` can hold a credential, or is one that Claude Code

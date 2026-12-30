@@ -252,8 +252,10 @@ pub(crate) fn rejected_argument_charges_nothing_but_a_lost_report_charges_the_re
         "reply": "error: unexpected argument '--bogus' found",
         "exit": 1,
     }));
-    let direct = options_as_copilot(&scratch.root.join("bin"));
-    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &direct);
+    let out = scratch
+        .dispatcher_on_path(&scratch.order(Some(&prompt)), &[])
+        .output()
+        .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
     assert_eq!(text(&out.stdout), started_then_spent(0));
     assert!(
@@ -267,21 +269,36 @@ pub(crate) fn rejected_argument_charges_nothing_but_a_lost_report_charges_the_re
     fs::write(&prompt, "Plan.\n").unwrap();
     let started = format!("{}\n", json!({ "type": "session.start", "data": {} }));
     scratch.answer(&json!({ "record": started, "exit": 1 }));
-    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options());
+    let out = scratch
+        .dispatcher_on_path(&scratch.order(Some(&prompt)), &[])
+        .output()
+        .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
     assert_eq!(text(&out.stdout), started_then_spent(30));
 }
 
 /// A `--program` wrapper may start Copilot with a Copilot home of its own, where the dispatch
-/// program doesn't look, so a failed call without a usage report is charged the reservation.
+/// program doesn't look, so a failed call without a usage report is charged the reservation,
+/// whatever the wrapper is called.
 pub(crate) fn wrapper_with_another_home_charges_the_reservation() {
-    let scratch = Scratch::new("wrapper-home");
+    for (test, wrapper) in [("wrapper-home", false), ("wrapper-named-copilot", true)] {
+        wrapper_in_another_home(test, wrapper);
+    }
+}
+
+fn wrapper_in_another_home(test: &str, named_copilot: bool) {
+    let scratch = Scratch::new(test);
     let prompt = scratch.root.join("prompt.md");
     fs::write(&prompt, "Plan.\n").unwrap();
     let started = format!("{}\n", json!({ "type": "session.start", "data": {} }));
     let other = scratch.root.join("other-home");
     scratch.answer(&json!({ "record": started, "home": other, "exit": 1 }));
-    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options());
+    let options = if named_copilot {
+        options_as_copilot(&scratch.root.join("bin"))
+    } else {
+        options()
+    };
+    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
     assert!(other.join("session-state").is_dir());
     assert_eq!(text(&out.stdout), started_then_spent(30));
@@ -300,9 +317,8 @@ pub(crate) fn vanished_session_that_recorded_spending_charges_the_reservation() 
     });
     let go = scratch.root.join("remove-now");
     scratch.answer(&json!({ "record": format!("{spent}\n"), "remove_after": go, "exit": 1 }));
-    let direct = options_as_copilot(&scratch.root.join("bin"));
     let mut dispatch = scratch
-        .dispatcher(&scratch.order(Some(&prompt)), &direct)
+        .dispatcher_on_path(&scratch.order(Some(&prompt)), &[])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -350,7 +366,7 @@ pub(crate) fn empty_copilot_home_finds_the_session_in_the_user_home() {
     let user = scratch.root.join("user");
     fs::create_dir_all(&user).unwrap();
     let out = scratch
-        .dispatcher(&scratch.order(Some(&prompt)), &options())
+        .dispatcher_on_path(&scratch.order(Some(&prompt)), &[])
         .env("COPILOT_HOME", "")
         .env("USERPROFILE", &user)
         .env("HOME", &user)
@@ -367,9 +383,10 @@ pub(crate) fn failed_call_in_a_chosen_session_charges_the_reservation() {
     let prompt = scratch.root.join("prompt.md");
     fs::write(&prompt, "Plan.\n").unwrap();
     scratch.answer(&json!({ "reply": "error", "exit": 1 }));
-    let mut options = options();
-    options.push("--resume".to_owned());
-    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options);
+    let out = scratch
+        .dispatcher_on_path(&scratch.order(Some(&prompt)), &["--resume"])
+        .output()
+        .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
     assert_eq!(text(&out.stdout), started_then_spent(30));
 }
