@@ -2324,18 +2324,159 @@ fn path_dependency(name: &str) -> String {
 #[test]
 fn only_the_server_may_depend_on_resource_manager() {
     let scratch = Scratch::new("boundary-server");
-    scratch.stage("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+    scratch.stage(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nazure-double-arm = { path = \"crates/azure-double-arm\" }\n",
+    );
     member(&scratch, "azure-double-arm", "");
     member(
         &scratch,
         "azure-double",
         &format!("[dependencies]\n{}", path_dependency("azure-double-arm")),
     );
-    // A renamed development dependency counts too.
+    // A renamed development dependency counts too, as do an inherited, a build and a
+    // platform dependency.
     member(
         &scratch,
         "azure-double-widgets",
         "[dev-dependencies]\nmanager = { package = \"azure-double-arm\", path = \"../azure-double-arm\" }\n",
+    );
+    member(
+        &scratch,
+        "azure-double-inherited",
+        "[dependencies]\nazure-double-arm = { workspace = true }\n",
+    );
+    member(
+        &scratch,
+        "azure-double-build",
+        &format!(
+            "[build-dependencies]\n{}",
+            path_dependency("azure-double-arm")
+        ),
+    );
+    member(
+        &scratch,
+        "azure-double-platform",
+        &format!(
+            "[target.'cfg(windows)'.dependencies]\n{}",
+            path_dependency("azure-double-arm")
+        ),
+    );
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for name in ["widgets", "inherited", "build", "platform"] {
+        let finding = format!(
+            "error: crates/azure-double-{name}/Cargo.toml:6: azure-double-{name} depends on azure-double-arm. Only azure-double, the server, may depend on it."
+        );
+        assert!(output.contains(&finding), "{finding}\n{output}");
+    }
+    assert!(
+        output.contains("The tracked files break the content rules in 4 places."),
+        "{output}"
+    );
+}
+
+/// A route declaration with `method` and `path` on Resource Manager.
+fn manager_route(method: &str, path: &str) -> String {
+    format!(
+        "routes! {{\n    pub enum ItemRoute<'a> on ResourceManager {{\n        #[route({method}, {path})]\n        Item = \"item\",\n    }}\n}}\n"
+    )
+}
+
+const WIDGET: &str = "\"/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/widgets/{widgetName}\"";
+
+#[test]
+fn what_declares_no_resource_type_for_a_provider_is_allowed() {
+    let scratch = Scratch::new("boundary-allowed");
+    scratch.stage("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+    let shared = [
+        "azure-double-ids",
+        "azure-double-names",
+        "azure-double-checks",
+        "azure-double-tested",
+    ];
+    let dependencies: String = shared.map(path_dependency).concat();
+    member(
+        &scratch,
+        "azure-double-arm",
+        &format!("[dependencies]\n{dependencies}"),
+    );
+    for name in &shared[..3] {
+        member(&scratch, name, "");
+    }
+    // A resource ID that code builds isn't a route.
+    scratch.stage(
+        "crates/azure-double-ids/src/lib.rs",
+        "pub fn id(s: &str, g: &str, n: &str) -> String {\n    format!(\"/subscriptions/{s}/resourceGroups/{g}/providers/Microsoft.KeyVault/vaults/{n}\")\n}\n",
+    );
+    // Neither template has the form of a resource type in the table.
+    scratch.stage(
+        "crates/azure-double-names/src/lib.rs",
+        &manager_route("PUT", &WIDGET.replace("{widgetName}", "{a}-{b}")),
+    );
+    scratch.stage(
+        "crates/azure-double-checks/src/lib.rs",
+        &manager_route(
+            "POST",
+            "\"/subscriptions/{subscriptionId}/providers/Contoso.Widgets/checkNameAvailability\"",
+        ),
+    );
+    // Test code, and another crate's development dependencies, aren't followed.
+    member(
+        &scratch,
+        "azure-double-tested",
+        &format!(
+            "[dev-dependencies]\n{}",
+            path_dependency("azure-double-widgets")
+        ),
+    );
+    let route = manager_route("GET", WIDGET);
+    scratch.stage(
+        "crates/azure-double-tested/src/lib.rs",
+        &format!("#[cfg(test)]\nmod tests;\n\n#[cfg(test)]\nmod inline {{\n{route}}}\n"),
+    );
+    scratch.stage("crates/azure-double-tested/src/tests.rs", "mod fixtures;\n");
+    scratch.stage("crates/azure-double-tested/src/tests/fixtures.rs", &route);
+    member(&scratch, "azure-double-widgets", "");
+    scratch.stage("crates/azure-double-widgets/src/lib.rs", &route);
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(0), "{output}");
+}
+
+#[test]
+fn a_production_file_beside_its_test_double_is_read() {
+    let scratch = Scratch::new("boundary-double");
+    scratch.stage("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+    member(
+        &scratch,
+        "azure-double-arm",
+        &format!(
+            "[dependencies]\n{}",
+            path_dependency("azure-double-widgets")
+        ),
+    );
+    member(&scratch, "azure-double-widgets", "");
+    scratch.stage(
+        "crates/azure-double-widgets/src/lib.rs",
+        "#[cfg(not(test))]\nmod routes;\n#[cfg(test)]\n#[path = \"fake.rs\"]\nmod routes;\n",
+    );
+    // The route's path is a constant.
+    scratch.stage(
+        "crates/azure-double-widgets/src/routes.rs",
+        &format!(
+            "const WIDGET: &str = {WIDGET};\n{}",
+            manager_route("GET", "WIDGET")
+        ),
+    );
+    scratch.stage(
+        "crates/azure-double-widgets/src/fake.rs",
+        &manager_route("GET", WIDGET),
     );
 
     let tree = scratch.xtask(&["lint-content"]);
@@ -2343,7 +2484,7 @@ fn only_the_server_may_depend_on_resource_manager() {
     let output = text(&tree);
     assert_eq!(tree.status.code(), Some(1), "{output}");
     for finding in [
-        "error: crates/azure-double-widgets/Cargo.toml:6: azure-double-widgets depends on azure-double-arm. Only azure-double, the server, may depend on it.",
+        "error: crates/azure-double-arm/Cargo.toml:6: azure-double-arm depends on azure-double-widgets, whose route template at crates/azure-double-widgets/src/routes.rs:4 declares a Resource Manager resource type.",
         "The tracked files break the content rules in 1 place.",
     ] {
         assert!(output.contains(finding), "{finding}\n{output}");
@@ -2401,7 +2542,7 @@ fn resource_manager_may_not_depend_on_a_providers_crate() {
     assert_eq!(tree.status.code(), Some(1), "{output}");
     for finding in [
         "error: crates/azure-double-arm/Cargo.toml:8: azure-double-arm depends on azure-double-widgets, whose route template at crates/azure-double-widgets/src/lib.rs:3 declares a Resource Manager resource type.",
-        "error: crates/azure-double-arm/Cargo.toml:7: azure-double-arm depends, through azure-double-directory, on azure-double-gadgets, whose route template at crates/azure-double-gadgets/src/routes.rs:3 declares a Resource Manager resource type.",
+        "error: crates/azure-double-arm/Cargo.toml:7: azure-double-arm depends, through azure-double-directory, on azure-double-gadgets, whose route template at crates/azure-double-gadgets/src/routes.rs:1 declares a Resource Manager resource type.",
         "The tracked files break the content rules in 2 places.",
     ] {
         assert!(output.contains(finding), "{finding}\n{output}");
