@@ -8,34 +8,18 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use azure_double_provider::http::{HeaderValue, Method, StatusCode};
+use azure_double_provider::http::{HeaderValue, StatusCode};
 use azure_double_provider::namespaces::{
     Neutral, Service, Write, check_name, invalid_content, is_properties, location_and_sku,
     not_found, not_implemented, publish, served_sku, unserved, unserved_settings,
 };
 use azure_double_provider::response::{self, error};
-use azure_double_provider::{Access, Call, Host, Origins, Response, Route};
+use azure_double_provider::{Access, Call, Host, Origins, Response, routes};
 use azure_double_state::Precondition;
 use serde_json::{Value, json};
 
 use crate::bus::{Bus, Contents, Entity, Namespace, Queue, ROOT_RULE, entity_key};
-use crate::topics::{
-    self, RULE_DELETE as TOPIC_RULE_DELETE, RULE_GET as TOPIC_RULE_GET, RULE_LIST, RULE_PUT,
-    SUBSCRIPTION_DELETE, SUBSCRIPTION_GET, SUBSCRIPTION_LIST, SUBSCRIPTION_PUT, TOPIC_DELETE,
-    TOPIC_GET, TOPIC_LIST, TOPIC_PUT,
-};
-
-const NAMESPACE_PUT: &str = "service-bus-namespace-put";
-const NAMESPACE_GET: &str = "service-bus-namespace-get";
-const NAMESPACE_DELETE: &str = "service-bus-namespace-delete";
-const NAMESPACE_LIST: &str = "service-bus-namespace-list";
-const OPERATION_GET: &str = "service-bus-namespace-operation-get";
-const RULE_GET: &str = "service-bus-rule-get";
-const KEYS_LIST: &str = "service-bus-rule-keys";
-const QUEUE_PUT: &str = "service-bus-queue-put";
-const QUEUE_GET: &str = "service-bus-queue-get";
-const QUEUE_LIST: &str = "service-bus-queue-list";
-const QUEUE_DELETE: &str = "service-bus-queue-delete";
+use crate::topics::{self, TopicRoute};
 
 /// The api-version that Azure.ResourceManager.ServiceBus 1.2.0 sends.
 const API_VERSION: &str = "2026-01-01";
@@ -95,213 +79,61 @@ const NAMESPACE_DEFAULTS: [(&str, Neutral); 4] = [
     ("publicNetworkAccess", Neutral::Text("Enabled")),
     ("zoneRedundant", Neutral::Flag(false)),
 ];
-/// The Resource Manager routes of Service Bus.
-pub(crate) fn routes() -> Vec<Route> {
-    let mut routes = namespace_routes();
-    routes.extend(topic_routes());
-    routes
+
+routes! {
+    /// Resource Manager requests for namespaces and their resources.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum NamespaceRoute<'a> on ResourceManager {
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}", operation = "Namespaces_CreateOrUpdate")]
+        PutNamespace { subscriptionId, resourceGroupName, namespaceName } = "service-bus-namespace-put",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}", operation = "Namespaces_Get")]
+        GetNamespace { subscriptionId, resourceGroupName, namespaceName } = "service-bus-namespace-get",
+        #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}", operation = "Namespaces_Delete")]
+        DeleteNamespace { subscriptionId, resourceGroupName, namespaceName } = "service-bus-namespace-delete",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces", operation = "Namespaces_ListByResourceGroup")]
+        ListNamespaces { subscriptionId, resourceGroupName } = "service-bus-namespace-list",
+        #[route(GET, "/subscriptions/{subscriptionId}/providers/Microsoft.ServiceBus/locations/{location}/namespaceOperationResults/{operationId}")]
+        GetOperation { subscriptionId, location, operationId } = "service-bus-namespace-operation-get",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/AuthorizationRules/{authorizationRuleName}", operation = "Namespaces_GetAuthorizationRule")]
+        GetAuthorizationRule { subscriptionId, resourceGroupName, namespaceName, authorizationRuleName } = "service-bus-rule-get",
+        #[route(POST, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/AuthorizationRules/{authorizationRuleName}/listKeys", operation = "Namespaces_ListKeys")]
+        ListKeys { subscriptionId, resourceGroupName, namespaceName, authorizationRuleName } = "service-bus-rule-keys",
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/queues/{queueName}", operation = "Queues_CreateOrUpdate")]
+        PutQueue { subscriptionId, resourceGroupName, namespaceName, queueName } = "service-bus-queue-put",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/queues/{queueName}", operation = "Queues_Get")]
+        GetQueue { subscriptionId, resourceGroupName, namespaceName, queueName } = "service-bus-queue-get",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/queues", operation = "Queues_ListByNamespace")]
+        ListQueues { subscriptionId, resourceGroupName, namespaceName } = "service-bus-queue-list",
+        #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/queues/{queueName}", operation = "Queues_Delete")]
+        DeleteQueue { subscriptionId, resourceGroupName, namespaceName, queueName } = "service-bus-queue-delete",
+    }
 }
 
-/// The routes of namespaces, their operations and authorization rules, and queues.
-fn namespace_routes() -> Vec<Route> {
-    vec![
-        Route {
-            id: NAMESPACE_PUT,
-            host: Host::ResourceManager,
-            method: Method::PUT,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}",
-            operation: Some("Namespaces_CreateOrUpdate"),
-        },
-        Route {
-            id: NAMESPACE_GET,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}",
-            operation: Some("Namespaces_Get"),
-        },
-        Route {
-            id: NAMESPACE_DELETE,
-            host: Host::ResourceManager,
-            method: Method::DELETE,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}",
-            operation: Some("Namespaces_Delete"),
-        },
-        Route {
-            id: NAMESPACE_LIST,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces",
-            operation: Some("Namespaces_ListByResourceGroup"),
-        },
-        Route {
-            id: OPERATION_GET,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/providers/Microsoft.ServiceBus/locations/{location}/namespaceOperationResults/{operationId}",
-            operation: None,
-        },
-        Route {
-            id: RULE_GET,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/AuthorizationRules/{authorizationRuleName}",
-            operation: Some("Namespaces_GetAuthorizationRule"),
-        },
-        Route {
-            id: KEYS_LIST,
-            host: Host::ResourceManager,
-            method: Method::POST,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/AuthorizationRules/{authorizationRuleName}/listKeys",
-            operation: Some("Namespaces_ListKeys"),
-        },
-        Route {
-            id: QUEUE_PUT,
-            host: Host::ResourceManager,
-            method: Method::PUT,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/queues/{queueName}",
-            operation: Some("Queues_CreateOrUpdate"),
-        },
-        Route {
-            id: QUEUE_GET,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/queues/{queueName}",
-            operation: Some("Queues_Get"),
-        },
-        Route {
-            id: QUEUE_LIST,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/queues",
-            operation: Some("Queues_ListByNamespace"),
-        },
-        Route {
-            id: QUEUE_DELETE,
-            host: Host::ResourceManager,
-            method: Method::DELETE,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/queues/{queueName}",
-            operation: Some("Queues_Delete"),
-        },
-    ]
-}
-
-/// The routes of topics, their subscriptions, and the subscriptions' rules.
-fn topic_routes() -> Vec<Route> {
-    vec![
-        Route {
-            id: TOPIC_PUT,
-            host: Host::ResourceManager,
-            method: Method::PUT,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}",
-            operation: Some("Topics_CreateOrUpdate"),
-        },
-        Route {
-            id: TOPIC_GET,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}",
-            operation: Some("Topics_Get"),
-        },
-        Route {
-            id: TOPIC_LIST,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics",
-            operation: Some("Topics_ListByNamespace"),
-        },
-        Route {
-            id: TOPIC_DELETE,
-            host: Host::ResourceManager,
-            method: Method::DELETE,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}",
-            operation: Some("Topics_Delete"),
-        },
-        Route {
-            id: SUBSCRIPTION_PUT,
-            host: Host::ResourceManager,
-            method: Method::PUT,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}",
-            operation: Some("Subscriptions_CreateOrUpdate"),
-        },
-        Route {
-            id: SUBSCRIPTION_GET,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}",
-            operation: Some("Subscriptions_Get"),
-        },
-        Route {
-            id: SUBSCRIPTION_LIST,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions",
-            operation: Some("Subscriptions_ListByTopic"),
-        },
-        Route {
-            id: SUBSCRIPTION_DELETE,
-            host: Host::ResourceManager,
-            method: Method::DELETE,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}",
-            operation: Some("Subscriptions_Delete"),
-        },
-        Route {
-            id: RULE_PUT,
-            host: Host::ResourceManager,
-            method: Method::PUT,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}/rules/{ruleName}",
-            operation: Some("Rules_CreateOrUpdate"),
-        },
-        Route {
-            id: TOPIC_RULE_GET,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}/rules/{ruleName}",
-            operation: Some("Rules_Get"),
-        },
-        Route {
-            id: RULE_LIST,
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}/rules",
-            operation: Some("Rules_ListBySubscriptions"),
-        },
-        Route {
-            id: TOPIC_RULE_DELETE,
-            host: Host::ResourceManager,
-            method: Method::DELETE,
-            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}/rules/{ruleName}",
-            operation: Some("Rules_Delete"),
-        },
-    ]
-}
-
-/// The checks Resource Manager runs before [`handle`] answers `route`.
-pub(crate) fn access(route: &str) -> Option<Access> {
-    let action = match route {
-        NAMESPACE_PUT => "Microsoft.ServiceBus/namespaces/write",
-        NAMESPACE_GET | NAMESPACE_LIST | OPERATION_GET => "Microsoft.ServiceBus/namespaces/read",
-        NAMESPACE_DELETE => "Microsoft.ServiceBus/namespaces/delete",
-        TOPIC_PUT => "Microsoft.ServiceBus/namespaces/topics/write",
-        TOPIC_GET | TOPIC_LIST => "Microsoft.ServiceBus/namespaces/topics/read",
-        TOPIC_DELETE => "Microsoft.ServiceBus/namespaces/topics/delete",
-        SUBSCRIPTION_PUT => "Microsoft.ServiceBus/namespaces/topics/subscriptions/write",
-        SUBSCRIPTION_GET | SUBSCRIPTION_LIST => {
-            "Microsoft.ServiceBus/namespaces/topics/subscriptions/read"
+/// The Azure role-based access control action that `route` requires.
+pub(crate) fn action(route: NamespaceRoute<'_>) -> &'static str {
+    match route {
+        NamespaceRoute::PutNamespace { .. } => "Microsoft.ServiceBus/namespaces/write",
+        NamespaceRoute::GetNamespace { .. }
+        | NamespaceRoute::ListNamespaces { .. }
+        | NamespaceRoute::GetOperation { .. } => "Microsoft.ServiceBus/namespaces/read",
+        NamespaceRoute::DeleteNamespace { .. } => "Microsoft.ServiceBus/namespaces/delete",
+        NamespaceRoute::GetAuthorizationRule { .. } => {
+            "Microsoft.ServiceBus/namespaces/authorizationRules/read"
         }
-        SUBSCRIPTION_DELETE => "Microsoft.ServiceBus/namespaces/topics/subscriptions/delete",
-        RULE_PUT => "Microsoft.ServiceBus/namespaces/topics/subscriptions/rules/write",
-        TOPIC_RULE_GET | RULE_LIST => {
-            "Microsoft.ServiceBus/namespaces/topics/subscriptions/rules/read"
+        NamespaceRoute::ListKeys { .. } => {
+            "Microsoft.ServiceBus/namespaces/authorizationRules/listkeys/action"
         }
-        TOPIC_RULE_DELETE => "Microsoft.ServiceBus/namespaces/topics/subscriptions/rules/delete",
-        RULE_GET => "Microsoft.ServiceBus/namespaces/authorizationRules/read",
-        KEYS_LIST => "Microsoft.ServiceBus/namespaces/authorizationRules/listkeys/action",
-        QUEUE_PUT => "Microsoft.ServiceBus/namespaces/queues/write",
-        QUEUE_GET | QUEUE_LIST => "Microsoft.ServiceBus/namespaces/queues/read",
-        QUEUE_DELETE => "Microsoft.ServiceBus/namespaces/queues/delete",
-        _ => return None,
-    };
-    Some(Access {
+        NamespaceRoute::PutQueue { .. } => "Microsoft.ServiceBus/namespaces/queues/write",
+        NamespaceRoute::GetQueue { .. } | NamespaceRoute::ListQueues { .. } => {
+            "Microsoft.ServiceBus/namespaces/queues/read"
+        }
+        NamespaceRoute::DeleteQueue { .. } => "Microsoft.ServiceBus/namespaces/queues/delete",
+    }
+}
+
+/// The checks Resource Manager runs before [`handle`] answers a Service Bus request.
+pub(crate) fn access(action: &'static str) -> Access {
+    Access {
         action,
         api_versions: &[API_VERSION],
         unsupported_version: |_| {
@@ -313,21 +145,28 @@ pub(crate) fn access(route: &str) -> Option<Access> {
                 ),
             )
         },
-    })
+    }
 }
 
 /// Answers a request that passed the checks [`access`] declares.
 pub(crate) fn handle(bus: &Bus, call: &Call<'_>) -> Response {
-    let param = |name| call.param(name).unwrap_or_default();
-    if call.route == OPERATION_GET {
-        return operation(bus, param("subscriptionId"), param("operationId"), call);
+    let route = NamespaceRoute::of(call);
+    if let Some(NamespaceRoute::GetOperation {
+        subscriptionId: subscription,
+        operationId: id,
+        ..
+    }) = route
+    {
+        return operation(bus, subscription, id, call);
     }
-    if call.route == NAMESPACE_LIST {
+    if let Some(NamespaceRoute::ListNamespaces { .. }) = route {
         return list_namespaces(bus, call);
     }
     let id = SERVICE.id(call);
-    let name = param("namespaceName");
-    if call.route == NAMESPACE_PUT {
+    let Some(name) = call.param("namespaceName") else {
+        return not_implemented("Unknown Service Bus route.");
+    };
+    if let Some(NamespaceRoute::PutNamespace { .. }) = route {
         return create_namespace(bus, &id, name, call.request.body(), call.origins);
     }
     let Some(namespace) = bus
@@ -336,7 +175,7 @@ pub(crate) fn handle(bus: &Bus, call: &Call<'_>) -> Response {
     else {
         // Azure answers a read of a namespace that doesn't exist with `NamespaceNotFound`, as
         // the `namespace-lifecycle` scenario recorded it.
-        if call.route == NAMESPACE_GET {
+        if matches!(route, Some(NamespaceRoute::GetNamespace { .. })) {
             return error(
                 StatusCode::NOT_FOUND,
                 "NamespaceNotFound",
@@ -345,20 +184,34 @@ pub(crate) fn handle(bus: &Bus, call: &Call<'_>) -> Response {
         }
         return missing_namespace(name);
     };
-    match call.route {
-        NAMESPACE_DELETE => delete_namespace(bus, &namespace, call.origins),
-        TOPIC_PUT | TOPIC_GET | TOPIC_LIST | TOPIC_DELETE | SUBSCRIPTION_PUT | SUBSCRIPTION_GET
-        | SUBSCRIPTION_LIST | SUBSCRIPTION_DELETE | RULE_PUT | TOPIC_RULE_GET | RULE_LIST
-        | TOPIC_RULE_DELETE => topics::handle(bus, &namespace, call),
-        NAMESPACE_GET => {
+    let Some(route) = route else {
+        let Some(topic) = TopicRoute::of(call) else {
+            return not_implemented("Unknown Service Bus route.");
+        };
+        return topics::handle(bus, &namespace, call, topic);
+    };
+    match route {
+        NamespaceRoute::GetOperation { .. }
+        | NamespaceRoute::ListNamespaces { .. }
+        | NamespaceRoute::PutNamespace { .. } => {
+            unreachable!("handled before the namespace lookup")
+        }
+        NamespaceRoute::DeleteNamespace { .. } => delete_namespace(bus, &namespace, call.origins),
+        NamespaceRoute::GetNamespace { .. } => {
             response::json(StatusCode::OK, &SERVICE.document(&namespace, call.origins))
         }
-        RULE_GET | KEYS_LIST => {
-            let rule = param("authorizationRuleName");
+        NamespaceRoute::GetAuthorizationRule {
+            authorizationRuleName: rule,
+            ..
+        }
+        | NamespaceRoute::ListKeys {
+            authorizationRuleName: rule,
+            ..
+        } => {
             if !rule.eq_ignore_ascii_case(ROOT_RULE) {
                 return not_found(&format!("{NAMESPACE_TYPE}/AuthorizationRules/{rule}"));
             }
-            if call.route == RULE_GET {
+            if matches!(route, NamespaceRoute::GetAuthorizationRule { .. }) {
                 response::json(StatusCode::OK, &SERVICE.rule_document(&namespace))
             } else {
                 response::json(
@@ -367,13 +220,19 @@ pub(crate) fn handle(bus: &Bus, call: &Call<'_>) -> Response {
                 )
             }
         }
-        QUEUE_PUT => put_queue(bus, &namespace, param("queueName"), call.request.body()),
-        QUEUE_LIST => list_queues(bus, &namespace),
-        QUEUE_GET => bus.queue(&namespace, param("queueName")).map_or_else(
-            || not_found(&format!("{NAMESPACE_TYPE}/Queues/{}", param("queueName"))),
+        NamespaceRoute::PutQueue {
+            queueName: queue, ..
+        } => put_queue(bus, &namespace, queue, call.request.body()),
+        NamespaceRoute::ListQueues { .. } => list_queues(bus, &namespace),
+        NamespaceRoute::GetQueue {
+            queueName: name, ..
+        } => bus.queue(&namespace, name).map_or_else(
+            || not_found(&format!("{NAMESPACE_TYPE}/Queues/{name}")),
             |queue| response::json(StatusCode::OK, &queue_document(&queue)),
         ),
-        _ => delete_queue(bus, &namespace, param("queueName")),
+        NamespaceRoute::DeleteQueue {
+            queueName: queue, ..
+        } => delete_queue(bus, &namespace, queue),
     }
 }
 
