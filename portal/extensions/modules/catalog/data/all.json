@@ -42,8 +42,8 @@
       "title": "Azure Event Hubs"
     },
     {
-      "id": "compute-microsoft-compute",
-      "title": "Azure Compute (Microsoft.Compute)"
+      "id": "compute",
+      "title": "Azure Compute"
     },
     {
       "id": "mail",
@@ -5127,14 +5127,14 @@
         }
       ]
     },
-    "compute-microsoft-compute": {
+    "compute": {
       "schema": 1,
-      "service": "compute-microsoft-compute",
-      "title": "Azure Compute (Microsoft.Compute)",
+      "service": "compute",
+      "title": "Azure Compute",
       "classifiedBy": "hand",
       "generatedFrom": [
-        "docs/services/compute-microsoft-compute/README.md",
-        "tests/acceptance/compute-microsoft-compute/suite.toml"
+        "docs/services/compute/README.md",
+        "tests/acceptance/compute/suite.toml"
       ],
       "acceptance": {
         "requiredScenarios": 8,
@@ -5149,7 +5149,7 @@
       },
       "entries": [
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "local-arm-sign-in",
           "name": "Local arm sign in",
           "apiVersion": null,
@@ -5164,7 +5164,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "local-tenant-endpoints",
           "name": "Local tenant endpoints",
           "apiVersion": null,
@@ -5179,7 +5179,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "verify-local-arm-token",
           "name": "Verify local arm token",
           "apiVersion": null,
@@ -5194,7 +5194,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "offline-group-first",
           "name": "Offline group first",
           "apiVersion": "2024-11-01",
@@ -5207,7 +5207,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "uniform-create-read-replace",
           "name": "Uniform create read replace",
           "apiVersion": "2026-03-01",
@@ -5220,7 +5220,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "group-pages",
           "name": "Group pages",
           "apiVersion": "2026-03-01",
@@ -5233,7 +5233,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "delete-and-confirm",
           "name": "Delete and confirm",
           "apiVersion": "2026-03-01",
@@ -5246,7 +5246,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "flexible-local-boundary",
           "name": "Flexible local boundary",
           "apiVersion": "2026-03-01",
@@ -5259,7 +5259,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "deleted-set-get",
           "name": "Deleted set get",
           "apiVersion": "2026-03-01",
@@ -5273,7 +5273,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "never-created",
           "name": "Never created",
           "apiVersion": "2026-03-01",
@@ -5287,7 +5287,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "missing-parent",
           "name": "Missing parent",
           "apiVersion": "2026-03-01",
@@ -5301,7 +5301,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "invalid-uniform-inputs",
           "name": "Invalid uniform inputs",
           "apiVersion": "2026-03-01",
@@ -5315,7 +5315,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "version-omitted",
           "name": "Version omitted",
           "apiVersion": null,
@@ -5329,7 +5329,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "version-not-served",
           "name": "Version not served",
           "apiVersion": "2024-11-01",
@@ -5343,7 +5343,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "expired-local-bearer",
           "name": "Expired local bearer",
           "apiVersion": "2026-03-01",
@@ -5357,7 +5357,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "compute-claims-retry",
           "name": "Compute claims retry",
           "apiVersion": null,
@@ -5371,7 +5371,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "references-only",
           "name": "References only",
           "apiVersion": null,
@@ -5385,7 +5385,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "run-instances-verify-infrastructure-dependencies-use-flexibl",
           "name": "Run instances, verify infrastructure dependencies, use Flexible orchestration or manage capacity.",
           "apiVersion": null,
@@ -5399,7 +5399,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "resourcegroups-createorupdate",
           "name": "ResourceGroups_CreateOrUpdate",
           "apiVersion": null,
@@ -5413,7 +5413,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "openid-connect-discovery",
           "name": "OpenID Connect discovery",
           "apiVersion": null,
@@ -5427,7 +5427,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "oauth-2-0-client-credentials-token-request",
           "name": "OAuth 2.0 client credentials token request",
           "apiVersion": null,
@@ -5441,7 +5441,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "openid-connect-v1-0-discovery",
           "name": "OpenID Connect v1.0 discovery",
           "apiVersion": null,
@@ -5455,7 +5455,7 @@
           }
         },
         {
-          "service": "compute-microsoft-compute",
+          "service": "compute",
           "id": "fetch-signing-keys-from-the-discovery-document-s-jwks-uri",
           "name": "Fetch signing keys from the discovery document's jwks_uri",
           "apiVersion": null,

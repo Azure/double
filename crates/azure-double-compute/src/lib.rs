@@ -15,7 +15,7 @@ use azure_double_state::{Precondition, Store};
 mod sets;
 use sets::Sets;
 
-const NAME: &str = "compute-microsoft-compute";
+const NAME: &str = "compute";
 const VERSION: &str = "2026-03-01";
 const TYPE: &str = "Microsoft.Compute/virtualMachineScaleSets";
 
@@ -37,7 +37,7 @@ routes! {
 /// Registers scale sets on the Resource Manager listener.
 #[must_use]
 pub fn declaration() -> Declaration {
-    Declaration::new(NAME, "Azure Compute (Microsoft.Compute).", |handles| {
+    Declaration::new(NAME, "Azure Compute.", |handles| {
         let resources = handles.require(&RESOURCES)?;
         let sets = Arc::new(Sets::default());
         resources.register(NAME, Arc::<Sets>::clone(&sets));
