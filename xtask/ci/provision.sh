@@ -3,6 +3,8 @@
 #
 #   system                   Installs the system packages and adds the dev user. Runs as root.
 #   packages <commit> <tree> Installs the tools and the locked packages. Runs as dev in /build.
+#                            Like crates, first gives each tracked file the mode its commit
+#                            records, which a copy from a host without file modes loses.
 #   crates <commit> <tree>   Fetches the locked crates with the toolchain the image already has,
 #                            and downloads no tool. Fails when the image lacks the toolchain
 #                            RUSTUP_TOOLCHAIN names, or, without an input cache, when dev's
@@ -410,11 +412,31 @@ fresh_registry() {
     fi
 }
 
+# Gives each tracked file in the clone the mode its commit records. A copy from a host that keeps
+# no file modes, such as Windows, gives every file one mode, so a tracked script couldn't run and a
+# plain file would be executable.
+committed_modes() {
+    local entry executable=() plain=()
+    while IFS= read -r -d '' entry; do
+        case ${entry%% *} in
+            100755) executable+=("${entry#*$'\t'}") ;;
+            100644) plain+=("${entry#*$'\t'}") ;;
+        esac
+    done < <(git ls-files --stage -z)
+    if ((${#executable[@]})); then
+        printf '%s\0' "${executable[@]}" | xargs -0 chmod +x --
+    fi
+    if ((${#plain[@]})); then
+        printf '%s\0' "${plain[@]}" | xargs -0 chmod -x --
+    fi
+}
+
 # Installs the tools and fetches the locked packages, or with `crates` as $3, only fetches the
 # locked crates with the toolchain the image has, from the input cache or the source dev's Cargo
 # settings name.
 provision_packages() {
     [[ $(git rev-parse HEAD) == "$1" && $(git rev-parse 'HEAD^{tree}') == "$2" ]]
+    committed_modes
     export PATH="$HOME/.cargo/bin:$PATH"
     if has_cache; then
         restore_crates
