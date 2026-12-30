@@ -91,7 +91,7 @@ pub(crate) fn check(document: &Object, tenant: &str) -> Result<BTreeMap<String, 
 fn one(item: &Object, at: &str, id: &str, tenant: &str) -> Result<Object, Problem> {
     if let Some(key) = item.keys().find(|key| !PROPERTIES.contains(&key.as_str())) {
         return Err(problem(format!(
-            "{at} has {key}, which isn't a property of an ARM subscription. A subscription has {}.",
+            "{at} has {key}, which a subscription in a tenant document doesn't take. It takes {}.",
             PROPERTIES.join(", ")
         )));
     }
