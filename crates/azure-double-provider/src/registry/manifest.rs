@@ -32,8 +32,7 @@ pub struct ManifestType {
     /// The locations where a resource of the type can be created, by display name, such as
     /// `East US`.
     pub locations: &'static [&'static str],
-    /// The `capabilities` string, such as `SupportsTags, SupportsLocation`, or the string `"None"`
-    /// for a type with no capabilities.
+    /// The `capabilities` string, such as `SupportsTags, SupportsLocation`.
     pub capabilities: &'static str,
 }
 

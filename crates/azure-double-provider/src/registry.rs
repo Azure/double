@@ -11,10 +11,10 @@
 //! offered twice, a cycle, a handle offered as one type and asked for as another, two services
 //! that serve overlapping routes on one host, two services that serve one Resource Manager
 //! resource type, with any method, on a resource or the collection, at any scope, and a
-//! [`Manifest`] that disagrees with its service's routes. The caller binds no listener until it
-//! succeeds. [`Running::resource_types`] says which service serves each resource type, read from
-//! the routes the services declare, and [`Running::manifests`] holds each service's manifest,
-//! which adds what those routes can't say.
+//! [`Manifest`] that disagrees with its service's routes or leaves out its default resource's type.
+//! The caller binds no listener until it succeeds. [`Running::resource_types`] says which service
+//! serves each resource type, read from the routes the services declare, and
+//! [`Running::manifests`] holds each service's manifest, which adds what those routes can't say.
 //!
 //! A [`Handle`] is a typed key defined once by the crate that owns the value, such as a
 //! `Mailbox` handle in the mail crate. The registry stores the value type-erased, so it knows no
