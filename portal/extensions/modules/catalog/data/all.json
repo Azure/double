@@ -5137,7 +5137,7 @@
         "tests/acceptance/compute/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 8,
+        "requiredScenarios": 10,
         "passedRecorded": 8,
         "clients": [
           "azure-mgmt-resource 26.0.0",

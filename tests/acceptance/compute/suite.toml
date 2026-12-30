@@ -13,6 +13,8 @@ required = [
     "group-pages",
     "delete-and-confirm",
     "flexible-local-boundary",
+    "extension-local-boundary",
+    "group-delete-after-sets",
 ]
 
 [excluded]
