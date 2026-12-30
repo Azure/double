@@ -907,6 +907,10 @@ const TESTS: &[harness::Test] = &[
         protocols::new_protocol_changes_only_its_own,
     ),
     (
+        "registered_protocol_starts_from_the_official_integration",
+        protocols::registered_protocol_starts_from_the_official_integration,
+    ),
+    (
         "repository_protocol_registry_is_valid",
         protocols::repository_protocol_registry_is_valid,
     ),

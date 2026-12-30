@@ -3599,6 +3599,48 @@ pub(crate) fn new_protocol_changes_only_its_own() {
     .names(&format!("{step}: path-not-owned: portal/protocols/host.js"));
 }
 
+/// From contract 53, under the `both` outcome a new protocol's crate and registry entry start from
+/// the commit the official integration returned: a report on top of it passes, and one that starts
+/// from the target base fails `base-mismatch`.
+pub(crate) fn registered_protocol_starts_from_the_official_integration() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-registry-integration");
+    workspace(&tree, &[]);
+    let work = tree.work();
+    write(&tree, REGISTRY, SEEDED);
+    write(&tree, "portal/protocols/xdm.js", "// XDM.\n");
+    let base = commit(&work, "Register HTTP and XDM");
+    write(
+        &tree,
+        "docs/services/emulator.md",
+        "# The official emulator\n",
+    );
+    let integration = commit(&work, "Integrate the official emulator");
+    amqp(&tree, &[]);
+    lock(&tree);
+    let amqp_line = served("amqp", "[listener]", AMQP_CRATE);
+    write(&tree, REGISTRY, &format!("{SEEDED}{amqp_line}"));
+    let registered = commit(&work, "Register AMQP");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let target = json!(base);
+    let official = json!({ "base": base, "commit": integration });
+    let inputs = [
+        ("discover-behavior", &discovery),
+        ("target-base", &target),
+        ("integrate-before-double", &official),
+    ];
+    let check = |start: &str| {
+        let output = json!({
+            "base": start,
+            "commit": registered,
+            "protocols": [{ "protocol": "amqp", "origin": "new", "contract": OPERATIONS[0].contract, "dependencies": [] }]
+        });
+        tree.check_draft(REGISTERED, step, &output, &inputs)
+    };
+    drafted(&check(&integration), step);
+    check(&base).names(&format!("{step}: base-mismatch: "));
+}
+
 /// From contract 53 a protocol listed as `new` brings new code: its registry entry may not point
 /// at an implementation the base already has, and the step fails without a registry.
 pub(crate) fn new_protocol_brings_new_implementation() {
