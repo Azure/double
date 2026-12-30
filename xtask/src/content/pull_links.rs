@@ -137,8 +137,6 @@ mod tests {
         check(path, text).iter().map(ToString::to_string).collect()
     }
 
-    const LINKS: &str = "# Notes\n\nFixed in [#12](https://github.com/Azure/double/pull/12).\nThanks to @newcomer for their first pull request, see [the other](../../pull/13) too.\n";
-
     #[test]
     fn a_page_that_links_to_a_pull_request_fails_on_that_line() {
         let text =
