@@ -17,7 +17,7 @@ The following table lists the listeners. Each one uses a fixed port by default, 
 | Blob Storage | The Azure Blob Storage data plane, as the [Azure Storage page](services/storage/README.md) describes. | Off unless selected | `--blob-port <port>` or `--blob-origin <https-origin>` |
 | Queue Storage | The Azure Queue Storage data plane, for storage accounts created through [Resource Manager](services/storage/README.md#use-queue-storage-in-azure-double). | Off unless selected | `--queue-port <port>` or `--queue-origin <https-origin>` |
 | Table Storage | The [Azure Table Storage data plane](services/storage/README.md#use-table-storage-in-azure-double), for storage accounts created through Resource Manager. | Off unless selected | `--table-port <port>` or `--table-origin <https-origin>` |
-| App Configuration | The Azure App Configuration data plane. Its provider serves no routes, so it answers `501`. | Off unless selected | `--app-configuration-port <port>` or `--app-configuration-origin <https-origin>` |
+| App Configuration | The Azure App Configuration data plane: key-values, locks, and revisions of the stores the management API creates, as [Azure App Configuration](services/app-configuration/README.md) describes. | Off unless selected | `--app-configuration-port <port>` or `--app-configuration-origin <https-origin>` |
 
 Each listener serves the routes of the [providers](providers.md) built into the executable for its service. A path that no route matches gets `501` on every listener but the portal, which serves its own pages for it, as the [provider guide](providers.md#matching-order) describes.
 

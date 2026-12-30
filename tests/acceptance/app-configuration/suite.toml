@@ -1,0 +1,59 @@
+name = "app-configuration"
+version = "1.0.0"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["localhost", "127.0.0.1"]
+required = [
+    "appconfig-set-and-get-setting-metadata",
+    "appconfig-same-key-different-labels",
+    "appconfig-add-if-absent",
+    "appconfig-update-if-match",
+    "appconfig-read-if-changed",
+    "appconfig-list-filters-pages-select",
+    "appconfig-delete-then-not-found",
+    "appconfig-read-only-lock",
+    "appconfig-list-revisions",
+    "appconfig-typed-settings",
+    "appconfig-hmac-wrong-secret",
+    "appconfig-entra-token-flow",
+    "appconfig-entra-token-rejected",
+    "appconfig-entra-write-without-role",
+    "appconfig-entra-write-as-reader",
+    "appconfig-entra-role-through-group",
+    "appconfig-entra-write-from-another-tenant",
+    "appconfig-page-of-another-store",
+    "appconfig-weak-etag",
+    "appconfig-quoted-wildcard",
+    "appconfig-whole-etag",
+    "appconfig-lock-before-condition",
+    "appconfig-invalid-key",
+    "appconfig-dot-keys",
+]
+
+# Build the product image from Product.Containerfile with a context that holds the azure-double
+# executable built for Azure Linux 4 at its root, then build the client image from
+# Client.Containerfile with the repository root as its context and --build-arg
+# PRODUCT_IMAGE=<product image>, and tag it localhost/app-configuration-client. Build the Java
+# client image from java/Client.Containerfile the same way, and tag it
+# localhost/app-configuration-java-client.
+[product]
+ready = 7406
+args = ["start", "--portal-port", "7400", "--resource-manager-port", "0", "--authority-origin", "https://localhost:7402", "--graph-port", "0", "--key-vault-port", "0", "--app-configuration-origin", "https://localhost:7406", "--output", "json"]
+
+[[client]]
+name = "dotnet-app-configuration"
+image = "localhost/app-configuration-client"
+results = "/tmp/results.json"
+args = ["--results", "/tmp/results.json"]
+env = { APP_CONFIGURATION_PORTAL = "http://127.0.0.1:7400/", APP_CONFIGURATION_AUTHORITY = "https://localhost:7402/", APP_CONFIGURATION_SEED = "dbf248f3b0c8a3ef", APP_CONFIGURATION_GENERATED = "/tmp/generated.json" }
+versions = { "Azure.Data.AppConfiguration" = "1.11.2" }
+version_command = ["dotnet", "/acceptance/AppConfigurationAcceptance.dll", "--versions"]
+
+[[client]]
+name = "java-app-configuration"
+image = "localhost/app-configuration-java-client"
+results = "/tmp/results-java.json"
+args = ["--results", "/tmp/results-java.json"]
+env = { APP_CONFIGURATION_PORTAL = "http://127.0.0.1:7400/" }
+versions = { "azure-data-appconfiguration" = "1.12.2" }
+version_command = ["java", "-cp", "/acceptance/classes:/acceptance/lib/*", "AppConfigurationAcceptance", "--versions"]

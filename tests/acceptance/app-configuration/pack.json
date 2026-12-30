@@ -1,0 +1,524 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "appconfig-set-and-get-setting-metadata",
+        "kind": "positive",
+        "initial_state": "Azure Double runs with its App Configuration opt-in listener enabled. The test created a store through Azure Double's management API and read its connection string from the response. The store holds no setting with the test's key.",
+        "action": "Through Azure Double's App Configuration opt-in listener, the test and Azure Double run on the same machine, offline, with network egress denied, and No Azure subscription is used. With the released .NET client Azure.Data.AppConfiguration 1.11.2 built from the connection string, SetConfigurationSetting(new ConfigurationSetting(key, value) { ContentType = content type, Description = description, Tags = tags }) sends PUT /kv/{key}?api-version=2026-04-01 with a JSON body of value, content_type, description, and tags. Then GetConfigurationSetting(key) sends GET /kv/{key}?api-version=2026-04-01.",
+        "expected_result": "Both answers are 200 with a key-value body: key equals the test's key, label is null, value, content_type (the content type), description, and tags equal what was sent, locked is false, etag is a non-empty string, and last_modified is an ISO 8601 time. Each response carries an ETag header equal to the body's etag. The client returns a ConfigurationSetting whose Key, Value, ContentType, Description, and Tags match, whose ETag is set, and whose LastModified gives the last-modified time of the write. The GET returns the same ETag and last-modified time as the PUT.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "license": "MIT",
+          "version": "609f05e331fd1b5b71ed2c476f0d356d25053c9a"
+        },
+        "comparison_rules": "Compare key, label, value, content_type, description, tags, and locked exactly. etag is opaque: check it's non-empty, that the ETag header equals it, and that the GET's matches the PUT's. last_modified: check it parses as a time and that the GET's equals the PUT's; its value isn't compared. The Last-Modified header isn't compared, because the specification doesn't declare it.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-same-key-different-labels",
+        "kind": "state-transition",
+        "initial_state": "A store created through Azure Double's management API, with no setting under the test's key.",
+        "action": "The test sets settings with the same key and different labels: SetConfigurationSetting(key, \"blue\", label: \"a\") and SetConfigurationSetting(key, \"green\", label: \"b\") send PUT /kv/{key}?api-version=2026-04-01&label=a and &label=b. It then reads each by key and label: GetConfigurationSetting(key, label: \"a\") and GetConfigurationSetting(key, label: \"b\") send GET /kv/{key}?api-version=2026-04-01&label=a and &label=b.",
+        "expected_result": "Each PUT answers 200. Reading each by key and label answers 200: label a returns value blue with label a, and label b returns value green with label b. Each key-value has its own etag. Neither write replaced the other.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-key-value",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "A key-value is identified by its key and label; the label query parameter selects the label on get, set, and delete, and an omitted label or %00 means no label."
+        },
+        "comparison_rules": "Compare key, label, and value exactly. Etags: check only that the two key-values' etags differ.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-add-if-absent",
+        "kind": "state-transition",
+        "initial_state": "A store created through Azure Double's management API, with no setting under the test's key and label.",
+        "action": "The test adds a setting only when it doesn't exist: AddConfigurationSetting(key, \"v1\", label) sends PUT /kv/{key}?api-version=2026-04-01&label={label} with If-None-Match: *. Then a second add of the same key and label, AddConfigurationSetting(key, \"v2\", label), sends the same request.",
+        "expected_result": "The first add answers 200 or 201 with the key-value, value v1, and the client returns it. The second add of the same key and label answers 412 Precondition Failed, the documented error, with no body; the client throws RequestFailedException with Status 412. A later GetConfigurationSetting(key, label) still returns value v1.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/92c506049feaca60c6700b5f6cab6d46f79974f2/sdk/appconfiguration/Azure.Data.AppConfiguration/src/ConfigurationClient.cs#L292-L321",
+          "license": "MIT",
+          "version": "92c506049feaca60c6700b5f6cab6d46f79974f2"
+        },
+        "comparison_rules": "Compare status codes, the value, and the exception's Status. Either 200 or 201 passes for the first add. The 412 body isn't compared beyond being empty, and the exception message isn't compared, because the client writes a fixed message.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-update-if-match",
+        "kind": "state-transition",
+        "initial_state": "A store created through Azure Double's management API, holding the test's key with value v1 and etag E1, which the test read.",
+        "action": "The test updates a setting only when its ETag matches: SetConfigurationSetting(setting with ETag E1 and value v2, onlyIfUnchanged: true) sends PUT /kv/{key}?api-version=2026-04-01 with If-Match: \"E1\". Then it sends the same update again with the stale ETag E1 and value v3. Then GetConfigurationSetting(key).",
+        "expected_result": "The first update answers 200 with value v2 and a new etag E2 different from E1. The update with the stale ETag answers 412 Precondition Failed, the documented precondition error, with no body; the client throws RequestFailedException with Status 412. The failed update changes nothing: the GET returns value v2 with etag E2.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/92c506049feaca60c6700b5f6cab6d46f79974f2/sdk/appconfiguration/Azure.Data.AppConfiguration/src/ConfigurationClient.cs#L402-L425",
+          "license": "MIT",
+          "version": "92c506049feaca60c6700b5f6cab6d46f79974f2"
+        },
+        "comparison_rules": "Compare status codes, values, and the exception's Status. Etags are opaque: check E2 differs from E1 and the GET's etag equals E2. The exception message isn't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-read-if-changed",
+        "kind": "state-transition",
+        "initial_state": "A store created through Azure Double's management API, holding the test's key with etag E1, which the test read.",
+        "action": "The test reads a setting only when it changed since an ETag: GetConfigurationSetting(setting with ETag E1, onlyIfChanged: true) sends GET /kv/{key}?api-version=2026-04-01 with If-None-Match: \"E1\". Then SetConfigurationSetting changes the value to v2, and the test sends the same conditional GET with E1 again.",
+        "expected_result": "The first conditional GET of the unchanged setting answers 304 Not Modified with no body; the client returns a response with status 304 and no setting value. After the change, the conditional GET answers 200 with value v2 and an etag different from E1.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/92c506049feaca60c6700b5f6cab6d46f79974f2/sdk/appconfiguration/Azure.Data.AppConfiguration/src/ConfigurationClient.cs#L683-L709",
+          "license": "MIT",
+          "version": "92c506049feaca60c6700b5f6cab6d46f79974f2"
+        },
+        "comparison_rules": "Compare status codes, whether the response has a value, and the value. Etags are opaque: check only that the new one differs from E1.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-list-filters-pages-select",
+        "kind": "positive",
+        "initial_state": "A store created through Azure Double's management API, holding 150 settings with keys app:item:000 to app:item:149 under label prod, 10 settings with the same keys under label test, and 5 settings with keys other:000 to other:004 under label prod.",
+        "action": "GetConfigurationSettings(new SettingSelector { KeyFilter = \"app:item:*\", LabelFilter = \"prod\", Fields = SettingFields.Key | SettingFields.Label | SettingFields.Value }).AsPages() sends GET /kv?$select=key,label,value&api-version=2026-04-01&key=app:item:*&label=prod with a key filter, a label filter, and selects fields, and reads the results in pages, following each page's @nextLink or Link rel=\"next\" with its after token until a page has neither.",
+        "expected_result": "Every page answers 200 with a kvset body of items. Across the pages the client returns exactly the 150 settings whose key matches the key filter app:item:* and whose label matches the label filter prod, each once. Each item carries only the selected fields key, label, and value. Every page but the last carries a next link with an after token, and the last carries none.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-key-value",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "List key-values with key and label filters, where * matches any suffix; the $select parameter returns only the requested fields; results are paged, with a Link header rel=\"next\" whose URI carries an after token."
+        },
+        "comparison_rules": "Compare the set of (key, label, value) returned and that no item carries fields beyond those selected. Page size, page boundaries, item order, and the after token's value aren't compared: the page size Azure uses is undocumented.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-delete-then-not-found",
+        "kind": "state-transition",
+        "initial_state": "A store created through Azure Double's management API, holding the test's key with value v1 and no label.",
+        "action": "The test deletes a setting: DeleteConfigurationSetting(key) sends DELETE /kv/{key}?api-version=2026-04-01. Then GetConfigurationSetting(key) sends GET /kv/{key}?api-version=2026-04-01.",
+        "expected_result": "The DELETE answers 200 with the deleted key-value (value v1) or 204, and the client accepts either. The GET then answers 404 Not Found, the documented not-found error, with no body, and the client throws RequestFailedException with Status 404.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L941-L966",
+          "license": "MIT",
+          "version": "609f05e331fd1b5b71ed2c476f0d356d25053c9a"
+        },
+        "comparison_rules": "Either 200 or 204 passes for the DELETE; with 200, compare the body's key and value. Compare the GET's status and the exception's Status; the exception message isn't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-read-only-lock",
+        "kind": "state-transition",
+        "initial_state": "A store created through Azure Double's management API, holding the test's key with value v1, not locked.",
+        "action": "The test makes the setting read-only: SetReadOnly(key, true) sends PUT /locks/{key}?api-version=2026-04-01. Then SetConfigurationSetting(key, \"v2\") sends PUT /kv/{key}?api-version=2026-04-01. Then the test clears read-only: SetReadOnly(key, false) sends DELETE /locks/{key}?api-version=2026-04-01. Then SetConfigurationSetting(key, \"v3\") sends PUT /kv/{key}?api-version=2026-04-01 again.",
+        "expected_result": "PUT /locks answers 200 with the key-value, locked true, and value v1. The write to the read-only setting answers 409 Conflict, the documented error, as application/problem+json with type https://azconfig.io/errors/key-locked and status 409; the client throws RequestFailedException with Status 409, and the value stays v1. DELETE /locks answers 200 with the key-value and locked false. Clearing read-only lets the write through: the last PUT answers 200 with value v3 and locked false.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-locks",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "PUT /locks/{key} locks a key-value and DELETE /locks/{key} unlocks it; a request to modify a locked key-value answers 409 Conflict with application/problem+json type https://azconfig.io/errors/key-locked."
+        },
+        "comparison_rules": "Compare status codes, locked, value, the 409 Content-Type media type, and the problem's type and status. The problem's title and detail aren't compared, because the recording and the documentation spell the title differently and the client doesn't read it. The exception message isn't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-list-revisions",
+        "kind": "state-transition",
+        "initial_state": "A store created through Azure Double's management API. The test wrote its key, no label, three times with values v1, v2, and v3.",
+        "action": "The test lists the revisions of the setting: GetRevisions(key) sends GET /revisions?api-version=2026-04-01&key={key} and follows @nextLink until a page has none.",
+        "expected_result": "Every page answers 200 with a kvset body of items. The revisions returned are three key-values for the test's key, with values v1, v2, and v3, each with its own etag and a last_modified time.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/92c506049feaca60c6700b5f6cab6d46f79974f2/sdk/appconfiguration/Azure.Data.AppConfiguration/src/Generated/ConfigurationClient.RestClient.cs#L769-L815",
+          "license": "MIT",
+          "version": "92c506049feaca60c6700b5f6cab6d46f79974f2"
+        },
+        "comparison_rules": "Compare the set of (key, value) returned. Order, etag values, last_modified values, and page boundaries aren't compared; check only that the three etags differ.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions; no injected faults; the store holds no other revision of the test's key.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-typed-settings",
+        "kind": "positive",
+        "initial_state": "A store created through Azure Double's management API, with no setting under the feature flag's or the Key Vault reference's key.",
+        "action": "The test writes a feature flag, SetConfigurationSetting(new FeatureFlagConfigurationSetting(\"beta\", isEnabled: true)), which sends PUT /kv/.appconfig.featureflag%2Fbeta?api-version=2026-04-01 with content_type application/vnd.microsoft.appconfig.ff+json;charset=utf-8, and a Key Vault reference, SetConfigurationSetting(new SecretReferenceConfigurationSetting(\"db-password\", new Uri(\"https://contoso.vault.azure.net/secrets/db-password\"))), which sends PUT /kv/db-password?api-version=2026-04-01 with content_type application/vnd.microsoft.appconfig.keyvaultref+json;charset=utf-8. It reads each back with GetConfigurationSetting.",
+        "expected_result": "Each PUT and GET answers 200 with content_type and value exactly as sent. The client returns the typed settings it offers: the feature flag as a FeatureFlagConfigurationSetting with key .appconfig.featureflag/beta, FeatureId beta, and IsEnabled true, and the Key Vault reference as a SecretReferenceConfigurationSetting whose SecretId is https://contoso.vault.azure.net/secrets/db-password.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/92c506049feaca60c6700b5f6cab6d46f79974f2/sdk/appconfiguration/Azure.Data.AppConfiguration/src/Models/ConfigurationServiceSerializer.cs#L107-L122",
+          "license": "MIT",
+          "version": "92c506049feaca60c6700b5f6cab6d46f79974f2"
+        },
+        "comparison_rules": "Compare content_type and value byte for byte, the returned .NET types, and Key, FeatureId, IsEnabled, and SecretId. Etags and times aren't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions; no injected faults. The referenced secret is never fetched: resolving it is a Key Vault call outside this build.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-hmac-wrong-secret",
+        "kind": "negative",
+        "initial_state": "A store created through Azure Double's management API, whose connection string the test read. The test builds a second connection string with the same Endpoint and Id and a different base64 Secret.",
+        "action": "With a ConfigurationClient built from the connection string with the wrong Secret, GetConfigurationSetting(key) sends GET /kv/{key}?api-version=2026-04-01 signed with a wrong secret: Authorization: HMAC-SHA256 Credential=<Id>&SignedHeaders=date;host;x-ms-content-sha256&Signature=<signature>, with Date and x-ms-content-sha256.",
+        "expected_result": "The request answers 401 Unauthorized, the documented error, with the header WWW-Authenticate: HMAC-SHA256 error=\"invalid_token\" error_description=\"Invalid Signature\", Bearer. The client doesn't retry and throws RequestFailedException with Status 401.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-authentication-hmac",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Errors: a request whose signature doesn't match answers HTTP 401 with WWW-Authenticate: HMAC-SHA256 error=\"invalid_token\" error_description=\"Invalid Signature\", Bearer."
+        },
+        "comparison_rules": "Compare the status code, the WWW-Authenticate header value, and the exception's Status. The body and the exception message aren't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication with a wrong Secret; the request's Date is current; default ConfigurationClientOptions; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-entra-token-flow",
+        "kind": "state-transition",
+        "initial_state": "Azure Double serves App Configuration's opt-in listener over https with a certificate the test trusts, and the entra service. Through Azure Double's management APIs, the test imported a tenant with a client application and a generated secret, and created a store for that tenant that grants App Configuration Data Owner to the application's service principal. The store holds no setting under the test's key.",
+        "action": "The test and Azure Double run on the same machine, offline, with network egress denied, and No Azure subscription is used. The test authenticates with a Microsoft Entra token: new ConfigurationClient(new Uri(<https store endpoint>), new ClientSecretCredential(tenant, clientId, secret, new ClientSecretCredentialOptions { AuthorityHost = <the double's Entra authority>, DisableInstanceDiscovery = true })). Each request carries Authorization: Bearer <token> for scope https://appconfig.azure.com/.default. In order: SetConfigurationSetting(key, \"v1\") sends PUT /kv/{key}; GetConfigurationSetting(key) sends GET /kv/{key}; GetConfigurationSettings(new SettingSelector { KeyFilter = key }) sends GET /kv; SetReadOnly(key, true) sends PUT /locks/{key}; SetReadOnly(key, false) sends DELETE /locks/{key}; GetRevisions(key) sends GET /revisions; DeleteConfigurationSetting(key) sends DELETE /kv/{key}; each with api-version=2026-04-01.",
+        "expected_result": "The store accepts the Microsoft Entra token on every request. PUT /kv answers 200 with value v1. GET /kv/{key} answers 200 with value v1. GET /kv answers 200 with a kvset holding the one setting. PUT /locks answers 200 with locked true, and DELETE /locks answers 200 with locked false. GET /revisions answers 200 with a kvset holding at least one revision of the key with value v1. DELETE /kv answers 200 or 204. No request answers 401, and no connection leaves the machine.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/92c506049feaca60c6700b5f6cab6d46f79974f2/sdk/appconfiguration/Azure.Data.AppConfiguration/src/ConfigurationClientOptions.cs#L103-L157",
+          "license": "MIT",
+          "version": "92c506049feaca60c6700b5f6cab6d46f79974f2"
+        },
+        "comparison_rules": "Compare status codes, value, locked, and the set of keys listed. Either 200 or 204 passes for the DELETE. The token, etags, and times aren't compared; the revision list is checked only for an item with value v1.",
+        "api_version": "2026-04-01",
+        "conditions": "Microsoft Entra bearer authentication through Azure.Identity 1.21.0 ClientSecretCredential with DisableInstanceDiscovery set, so MSAL sends no request to login.microsoftonline.com; the store endpoint is https, as BearerTokenAuthenticationPolicy requires; ConfigurationClientOptions.Audience unset, so the client infers https://appconfig.azure.com for the local host; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-entra-token-rejected",
+        "kind": "negative",
+        "initial_state": "Azure Double serves App Configuration's opt-in listener over https with a certificate the test trusts. The test created a store through Azure Double's management API.",
+        "action": "A ConfigurationClient built with new Uri(<https store endpoint>) and a TokenCredential whose GetToken returns a bearer token the store can't validate, one not issued by the double's Entra authority, calls GetConfigurationSetting(key), which sends GET /kv/{key}?api-version=2026-04-01 with Authorization: Bearer <that token>.",
+        "expected_result": "The request answers 401 Unauthorized with a WWW-Authenticate header whose Bearer challenge carries error=\"invalid_token\" and error_description=\"Authorization token failed validation\", alongside the HMAC-SHA256 challenge. Because the challenge isn't insufficient_claims, the client doesn't resend and the call fails with status 401.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-authentication-azure-ad",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Errors: a token that fails validation answers HTTP 401 with WWW-Authenticate: HMAC-SHA256, Bearer error=\"invalid_token\", error_description=\"Authorization token failed validation\"."
+        },
+        "comparison_rules": "Compare the status code and the WWW-Authenticate header's schemes, error, and error_description. The body and the exception message aren't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Bearer authentication with a token the store rejects; default ConfigurationClientOptions; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-entra-write-without-role",
+        "kind": "negative",
+        "initial_state": "Azure Double serves App Configuration's opt-in listener over https with a certificate the test trusts, and the entra service. The test imported a tenant with two client applications, and created a store for that tenant that grants App Configuration Data Owner to the first application's service principal and nothing to the second's.",
+        "action": "The data owner's client writes the setting with value v1. With the refused client, in order: SetConfigurationSetting(key, \"v2\") sends PUT /kv/{key}, SetReadOnly(key, true) sends PUT /locks/{key}, and DeleteConfigurationSetting(key) sends DELETE /kv/{key}. After each one the data owner's client sends GET /kv/{key}. Each with api-version=2026-04-01. Last, the refused client sends GET /kv/{key}.",
+        "expected_result": "The data owner's write answers 200. Every request of the client without a role answers 403 Forbidden, and the client throws RequestFailedException with Status 403. After each refused write the setting still has value v1 and its first etag, and isn't locked.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-authorization-azure-ad",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-29",
+          "content": "App Configuration Data Owner allows Microsoft.AppConfiguration/configurationStores/*/read, write, delete, and action. App Configuration Data Reader allows Microsoft.AppConfiguration/configurationStores/*/read. A principal without the permission the operation needs gets HTTP/1.1 403 Forbidden."
+        },
+        "comparison_rules": "Compare status codes, the value, the etag, and locked. The body and headers of the 403 aren't compared: the page doesn't show them.",
+        "api_version": "2026-04-01",
+        "conditions": "Microsoft Entra bearer authentication through Azure.Identity 1.21.0 ClientSecretCredential with DisableInstanceDiscovery set; the store endpoint is https; ConfigurationClientOptions.Audience unset; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-entra-write-as-reader",
+        "kind": "negative",
+        "initial_state": "As in appconfig-entra-write-without-role, but the store also grants App Configuration Data Reader to the second application's service principal.",
+        "action": "The data owner's client writes the setting with value v1. With the refused client, in order: SetConfigurationSetting(key, \"v2\") sends PUT /kv/{key}, SetReadOnly(key, true) sends PUT /locks/{key}, and DeleteConfigurationSetting(key) sends DELETE /kv/{key}. After each one the data owner's client sends GET /kv/{key}. Each with api-version=2026-04-01. Last, the data reader's client sends GET /kv/{key}.",
+        "expected_result": "The data owner's write answers 200. Every write of the data reader answers 403 Forbidden, and the client throws RequestFailedException with Status 403. After each refused write the setting still has value v1 and its first etag, and isn't locked. The data reader's GET answers 200 with value v1.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-authorization-azure-ad",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-29",
+          "content": "App Configuration Data Owner allows Microsoft.AppConfiguration/configurationStores/*/read, write, delete, and action. App Configuration Data Reader allows Microsoft.AppConfiguration/configurationStores/*/read. A principal without the permission the operation needs gets HTTP/1.1 403 Forbidden."
+        },
+        "comparison_rules": "Compare status codes, the value, the etag, and locked. The body and headers of the 403 aren't compared: the page doesn't show them.",
+        "api_version": "2026-04-01",
+        "conditions": "Microsoft Entra bearer authentication through Azure.Identity 1.21.0 ClientSecretCredential with DisableInstanceDiscovery set; the store endpoint is https; ConfigurationClientOptions.Audience unset; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-entra-role-through-group",
+        "kind": "negative",
+        "initial_state": "As in appconfig-entra-write-without-role, but an inner group holds the second application's service principal, an outer group holds the inner group, and the store also grants App Configuration Data Reader to the outer group. The test created both groups through the management API.",
+        "action": "The data owner's client writes the setting with value v1. With the refused client, in order: SetConfigurationSetting(key, \"v2\") sends PUT /kv/{key}, SetReadOnly(key, true) sends PUT /locks/{key}, and DeleteConfigurationSetting(key) sends DELETE /kv/{key}. After each one the data owner's client sends GET /kv/{key}. Each with api-version=2026-04-01. Last, the refused client sends GET /kv/{key}.",
+        "expected_result": "The data owner's write answers 200. Every write of the inner group's member answers 403 Forbidden, and the client throws RequestFailedException with Status 403. After each refused write the setting still has value v1 and its first etag, and isn't locked. The member's GET answers 200 with value v1, because the role of the outer group reaches it.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/role-based-access-control/overview",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-29",
+          "content": "Role assignments are transitive for groups, which means that if a user is a member of a group and that group is a member of another group that has a role assignment, the user has the permissions in the role assignment."
+        },
+        "comparison_rules": "Compare status codes, the value, the etag, and locked. The body and headers of the 403 aren't compared: the page doesn't show them.",
+        "api_version": "2026-04-01",
+        "conditions": "Microsoft Entra bearer authentication through Azure.Identity 1.21.0 ClientSecretCredential with DisableInstanceDiscovery set; the store endpoint is https; ConfigurationClientOptions.Audience unset; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-entra-write-from-another-tenant",
+        "kind": "negative",
+        "initial_state": "Azure Double serves App Configuration's opt-in listener over https with a certificate the test trusts, and the entra service. The test imported two tenants, each with a client application, and created a store for the first tenant that grants App Configuration Data Owner to its application's service principal.",
+        "action": "The data owner's client writes the setting with value v1. With the refused client, in order: SetConfigurationSetting(key, \"v2\") sends PUT /kv/{key}, SetReadOnly(key, true) sends PUT /locks/{key}, and DeleteConfigurationSetting(key) sends DELETE /kv/{key}. After each one the data owner's client sends GET /kv/{key}. Each with api-version=2026-04-01. The refused client signs in as the second tenant's application.",
+        "expected_result": "The data owner's write answers 200. Every request of the second tenant's client answers 401 Unauthorized with a WWW-Authenticate header whose Bearer challenge carries error=\"invalid_token\" and an error_description that says the access token is from the wrong issuer. After each refused write the setting still has value v1 and its first etag, and isn't locked.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-authentication-azure-ad",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-29",
+          "content": "Errors: a token from a tenant other than the one of the store's subscription answers HTTP 401 with WWW-Authenticate: HMAC-SHA256, Bearer error=\"invalid_token\", error_description=\"The access token is from the wrong issuer. It must match the AD tenant associated with the subscription to which the configuration store belongs.\"."
+        },
+        "comparison_rules": "Compare status codes, the WWW-Authenticate header's schemes, error, and the start of its error_description, the value, the etag, and locked. The body isn't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Microsoft Entra bearer authentication through Azure.Identity 1.21.0 ClientSecretCredential with DisableInstanceDiscovery set; the store endpoint is https; ConfigurationClientOptions.Audience unset; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-page-of-another-store",
+        "kind": "negative",
+        "initial_state": "Two stores created through Azure Double's management API, each holding 150 settings with keys app:item:000 to app:item:149, with value first in the first store and second in the second.",
+        "action": "GetConfigurationSettings(new SettingSelector { KeyFilter = \"app:item:*\" }).AsPages() reads the first page of the first store, and the test keeps the page's ContinuationToken. AsPages(token) then continues the list in the first store, and the same call continues it in the second store.",
+        "expected_result": "The first store continues from its own token with settings of its own. The second store answers 400 with the type https://azconfig.io/errors/invalid-argument and the name after, and returns no setting. Azure's answer to the token of another store isn't documented, so this answer is Azure Double's own.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-key-value",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-29",
+          "content": "The result is paginated, and a Link header with rel=\"next\" or the @nextLink property names the next page. An invalid parameter answers 400 with the type https://azconfig.io/errors/invalid-argument and the parameter's name. The page doesn't say what a store answers to the next link of another store."
+        },
+        "comparison_rules": "Compare the status code, the problem's type and name, and the values the first store returns. The token's value and the page size aren't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-weak-etag",
+        "kind": "negative",
+        "initial_state": "A store created through Azure Double's management API, holding the test's key with value v1 and etag E1.",
+        "action": "SetConfigurationSetting(setting with ETag W/\"E1\" and value v2, onlyIfUnchanged: true) sends PUT /kv/{key}?api-version=2026-04-01 with If-Match: W/\"E1\". Then GetConfigurationSetting(key). Then GetConfigurationSetting(setting with ETag W/\"E1\", onlyIfChanged: true) sends GET /kv/{key} with If-None-Match: W/\"E1\".",
+        "expected_result": "The update answers 412 Precondition Failed, because If-Match compares entity tags strongly, and the client throws RequestFailedException with Status 412. The setting keeps value v1 and etag E1. The conditional read answers 304 Not Modified, because If-None-Match compares entity tags weakly.",
+        "source": {
+          "location": "https://www.rfc-editor.org/rfc/rfc9110#section-13.1.1",
+          "license": "IETF Trust Legal Provisions",
+          "retrieved_on": "2026-12-29",
+          "content": "Section 13.1.1: an origin server MUST use the strong comparison function when comparing entity tags for If-Match. Section 13.1.2: a recipient MUST use the weak comparison function when comparing entity tags for If-None-Match. The App Configuration key-value page refers to HTTP's own sections for both headers."
+        },
+        "comparison_rules": "Compare status codes, the value, and the etag. The exception message isn't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-quoted-wildcard",
+        "kind": "positive",
+        "initial_state": "A store created through Azure Double's management API, without the test's key.",
+        "action": "SetConfigurationSetting(setting with ETag \"*\" in quotes, onlyIfUnchanged: true) sends PUT /kv/{key}?api-version=2026-04-01 with If-Match: \"*\", before and after the key exists. With the same ETag, the test then sends GET /kv/{key} with If-None-Match: \"*\", and PUT /locks/{key}, DELETE /locks/{key}, and DELETE /kv/{key} with If-Match: \"*\".",
+        "expected_result": "The update of the missing key answers 412 Precondition Failed. After the key exists, the update, the lock, the unlock, and the delete answer 200, and the conditional read answers 304 Not Modified.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-key-value#set-key-conditionally",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-30",
+          "content": "\"The following request adds the value only if a representation already exists\" shows If-Match: \"*\", and \"The following request adds the value only if a representation doesn't already exist\" shows If-None-Match: \"*\", both with the wildcard in quotes. RFC 9110 reads \"*\" in quotes as an ordinary entity tag. No page shows the answer from Azure, and this wasn't checked against Azure."
+        },
+        "comparison_rules": "Compare status codes and the setting's stored state. The exception message isn't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-whole-etag",
+        "kind": "negative",
+        "initial_state": "A store created through Azure Double's management API, holding the test's key with value v1 and etag E1.",
+        "action": "SetConfigurationSetting(setting with ETag \"x,E1\", onlyIfUnchanged: true) sends PUT /kv/{key}?api-version=2026-04-01 with If-Match: \"x,E1\". Then the same call with ETag \"\"E1\"\" sends If-Match: \"\"E1\"\". Then, with the ETags \"bad tag\" and \"bad<tab>tag\": the same call sends If-Match with that ETag; GetConfigurationSetting(setting with that ETag, onlyIfChanged: true) sends GET /kv/{key} with it in If-None-Match; and SetConfigurationSetting(key, \"v2\") sends PUT /kv/{key} with it in If-None-Match, which an HttpPipelinePolicy adds. Then GetConfigurationSetting(key).",
+        "expected_result": "The first update answers 412 Precondition Failed, because a comma inside the quotes is part of the entity tag. The second, and every request with a space or a tab inside the quotes, answers 400 Bad Request, because the header isn't a list of entity tags; the 400 is Azure Double's own choice. The setting keeps value v1 and etag E1.",
+        "source": {
+          "location": "https://www.rfc-editor.org/rfc/rfc9110#section-8.8.3",
+          "license": "IETF Trust Legal Provisions",
+          "retrieved_on": "2026-12-30",
+          "content": "entity-tag = [ weak ] opaque-tag; opaque-tag = DQUOTE *etagc DQUOTE; etagc = %x21 / %x23-7E / obs-text. A comma is an etagc, and a double quote isn't. Neither is a space or a tab."
+        },
+        "comparison_rules": "Compare status codes and the setting's stored state. The exception message isn't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions, except for the policy that adds If-None-Match to a write; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-lock-before-condition",
+        "kind": "negative",
+        "initial_state": "A store created through Azure Double's management API, holding the test's key with value v1, read-only.",
+        "action": "SetConfigurationSetting(setting with ETag \"stale\", onlyIfUnchanged: true) sends PUT /kv/{key}?api-version=2026-04-01 with If-Match: \"stale\". Then DeleteConfigurationSetting(the same setting, onlyIfUnchanged: true) sends DELETE /kv/{key} with the same header. Then GetConfigurationSetting(key).",
+        "expected_result": "Both answer 409 Conflict, not 412, and the client throws RequestFailedException with Status 409. The setting keeps value v1.",
+        "source": {
+          "location": "https://www.rfc-editor.org/rfc/rfc9110#section-13.2.1",
+          "license": "IETF Trust Legal Provisions",
+          "retrieved_on": "2026-12-30",
+          "content": "\"A server MUST ignore all received preconditions if its response to the same request without those conditions, prior to processing the request content, would have been a status code other than a 2xx (Successful) or 412 (Precondition Failed).\" The App Configuration key-value page refers to RFC 2616 section 14.24, which has the same rule. No page shows Azure's answer for a locked key-value whose condition also fails."
+        },
+        "comparison_rules": "Compare status codes and the setting's stored state. The exception message isn't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-invalid-key",
+        "kind": "negative",
+        "initial_state": "A store created through Azure Double's management API, with no key-values.",
+        "action": "SetConfigurationSetting(key with a percent sign, \"v1\") sends PUT /kv/{key}?api-version=2026-04-01 with the percent sign encoded as %25. Then GetConfigurationSettings lists the store.",
+        "expected_result": "The write answers 400 Bad Request, and the client throws RequestFailedException with Status 400. The store stays empty. The 400 is Azure Double's own choice.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/concept-key-value#keys",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-30",
+          "content": "\"You can use any unicode character in key names except for `%`. A key name can't be `.` or `..` either.\" The page doesn't name the answer to such a key."
+        },
+        "comparison_rules": "Compare status codes and the setting's stored state. The exception message isn't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; default ConfigurationClientOptions; no injected faults.",
+        "client": {
+          "name": "Azure.Data.AppConfiguration",
+          "version": "1.11.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-dot-keys",
+        "kind": "negative",
+        "initial_state": "A store created through Azure Double's management API, with no key-values.",
+        "action": "setConfigurationSetting(\"a.b\", null, \"v1\") stores one key-value. Then setConfigurationSetting(\".\", null, \"v1\") sends PUT /kv/.?api-version=2026-04-01, and setConfigurationSetting(\"..\", null, \"v1\") sends PUT /kv/..?api-version=2026-04-01. Then listConfigurationSettings lists the store.",
+        "expected_result": "The write of a.b succeeds. Each other write answers 400 Bad Request with a problem whose name is key, and the client throws an HttpResponseException. The store still holds only a.b. The 400 is Azure Double's own choice.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/concept-key-value#keys",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-30",
+          "content": "\"You can use any unicode character in key names except for `%`. A key name can't be `.` or `..` either.\" The page doesn't name the answer to such a key."
+        },
+        "comparison_rules": "Compare status codes, the problem's name, and the keys that the store holds. The exception message isn't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Connection-string (HMAC-SHA256) authentication; the client's default HTTP client; no injected faults. The client sends 2023-11-01 by default and has no option for 2026-04-01, so an HttpPipelinePolicy sets api-version before the client signs the request. The policy leaves the path as the client wrote it.",
+        "client": {
+          "name": "azure-data-appconfiguration",
+          "version": "1.12.2"
+        }
+      }
+    }
+  ]
+}

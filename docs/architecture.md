@@ -116,7 +116,7 @@ The table gives each crate's role from the `description` in the crate's `Cargo.t
 | `azure-double` | [crates/azure-double](../crates/azure-double) | The command line and server, which run the services that providers declare. |
 | `azure-double-ambient` | [crates/azure-double-ambient](../crates/azure-double-ambient) | The clock, location, region, address, and identifier sources that services read. |
 | `azure-double-amqp` | [crates/azure-double-amqp](../crates/azure-double-amqp) | The AMQP 1.0 protocol that services speak on a stream listener. |
-| `azure-double-app-configuration` | [crates/azure-double-app-configuration](../crates/azure-double-app-configuration) | The Azure App Configuration provider, which serves no routes. |
+| `azure-double-app-configuration` | [crates/azure-double-app-configuration](../crates/azure-double-app-configuration) | The Azure App Configuration provider of key-values, locks, and revisions. |
 | `azure-double-arm` | [crates/azure-double-arm](../crates/azure-double-arm) | The Azure Resource Manager provider. |
 | `azure-double-bearer` | [crates/azure-double-bearer](../crates/azure-double-bearer) | The bearer token check that several providers share. |
 | `azure-double-cloud` | [crates/azure-double-cloud](../crates/azure-double-cloud) | The one definition of the cloud identities that Azure Double serves. |

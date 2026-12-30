@@ -1107,6 +1107,164 @@
       "short": "storage"
     },
     {
+      "api_version": "2026-04-01",
+      "commit": "609f05e331fd1b5b71ed2c476f0d356d25053c9a",
+      "files": [
+        "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json"
+      ],
+      "newest_stable": "2026-04-01",
+      "operations": [
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "GetKeys",
+          "line": 65,
+          "method": "GET",
+          "path": "/keys"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "CheckKeys",
+          "line": 140,
+          "method": "HEAD",
+          "path": "/keys"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "GetKeyValues",
+          "line": 208,
+          "method": "GET",
+          "path": "/kv"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "CheckKeyValues",
+          "line": 408,
+          "method": "HEAD",
+          "path": "/kv"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "GetKeyValue",
+          "line": 601,
+          "method": "GET",
+          "path": "/kv/{key}"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "PutKeyValue",
+          "line": 790,
+          "method": "PUT",
+          "path": "/kv/{key}"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "DeleteKeyValue",
+          "line": 895,
+          "method": "DELETE",
+          "path": "/kv/{key}"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "CheckKeyValue",
+          "line": 984,
+          "method": "HEAD",
+          "path": "/kv/{key}"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "GetLabels",
+          "line": 1162,
+          "method": "GET",
+          "path": "/labels"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "CheckLabels",
+          "line": 1266,
+          "method": "HEAD",
+          "path": "/labels"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "PutLock",
+          "line": 1360,
+          "method": "PUT",
+          "path": "/locks/{key}"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "DeleteLock",
+          "line": 1448,
+          "method": "DELETE",
+          "path": "/locks/{key}"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "GetOperationDetails",
+          "line": 1538,
+          "method": "GET",
+          "path": "/operations"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "GetRevisions",
+          "line": 1579,
+          "method": "GET",
+          "path": "/revisions"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "CheckRevisions",
+          "line": 1753,
+          "method": "HEAD",
+          "path": "/revisions"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "GetSnapshots",
+          "line": 1917,
+          "method": "GET",
+          "path": "/snapshots"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "CheckSnapshots",
+          "line": 2119,
+          "method": "HEAD",
+          "path": "/snapshots"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "GetSnapshot",
+          "line": 2172,
+          "method": "GET",
+          "path": "/snapshots/{name}"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "CreateSnapshot",
+          "line": 2360,
+          "method": "PUT",
+          "path": "/snapshots/{name}"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "UpdateSnapshot",
+          "line": 2443,
+          "method": "PATCH",
+          "path": "/snapshots/{name}"
+        },
+        {
+          "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "id": "CheckSnapshot",
+          "line": 2542,
+          "method": "HEAD",
+          "path": "/snapshots/{name}"
+        }
+      ],
+      "short": "app-configuration"
+    },
+    {
       "api_version": "2026-01-01",
       "commit": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
       "files": [

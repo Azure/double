@@ -120,6 +120,16 @@ pub(super) const ALLOWED: &[Allowed] = &[
         "Tells the reader which variable the Azure CLI needs to sign in at the local authority.",
     ),
     allow(
+        "tests/acceptance/app-configuration/dotnet/Program.cs",
+        1,
+        "Signs Azure Identity for .NET in at the local authority, which it can't validate, to call a store with a token.",
+    ),
+    allow(
+        "tests/acceptance/app-configuration/pack.json",
+        1,
+        "Records the credential options that the token check runs Azure Identity for .NET with.",
+    ),
+    allow(
         "tests/acceptance/arm/list_locations_cli.py",
         1,
         "Signs the released Azure CLI in at the local authority to list locations.",

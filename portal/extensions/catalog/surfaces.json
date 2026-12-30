@@ -1,4 +1,9 @@
 {
+  "app-configuration": {
+    "rules": [
+      { "pattern": "^appconfig-(hmac|entra)-|^bearer-token|^(Token|OpenIdConfiguration|InstanceDiscovery) ", "surface": "cross-cutting" }
+    ]
+  },
   "arm": {
     "rules": [
       { "pattern": "OpenID Connect|OAuth 2\\.0|bearer-token", "surface": "cross-cutting" },
