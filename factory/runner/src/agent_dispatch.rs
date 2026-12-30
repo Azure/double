@@ -105,6 +105,13 @@ trait Backend {
         Ok(None)
     }
 
+    /// Whether the agent program kept no record that its call started work, which only an agent
+    /// program that picks where it keeps such a record can show. A call that ended without a
+    /// usage report and shows this spent nothing.
+    fn unstarted(&self) -> bool {
+        false
+    }
+
     /// What the call spent, in billionths of a cent, or where the agent program left no report
     /// of it.
     fn spent(&self) -> Result<u64, String>;
@@ -313,7 +320,15 @@ fn main() -> ExitCode {
     if status.success() && failure.is_none() {
         failure = keep(&reply, written.as_deref(), &call.output, &call.routes).err();
     }
-    let spent = charged(backend.as_ref(), options.per_unit, call.reserved);
+    let spent = if !status.success() && backend.spent().is_err() && backend.unstarted() {
+        warn(&format!(
+            "{} started no session and exited with {status}, so the call is charged nothing",
+            backend.name()
+        ));
+        0
+    } else {
+        charged(backend.as_ref(), options.per_unit, call.reserved)
+    };
     match &call.prompt {
         Some(prompt) => report(&json!({ "spent": spent, "prompt": prompt })),
         None => report(&json!({ "spent": spent })),

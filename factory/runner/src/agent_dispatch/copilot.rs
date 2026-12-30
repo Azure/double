@@ -147,6 +147,16 @@ impl Backend for Copilot {
         }
     }
 
+    /// Copilot starts no session when it rejects an argument, so no directory exists for the
+    /// session ID the call picked. Without a tally, because the call picked its own session or
+    /// something rewrote the record, nothing shows that no session started.
+    fn unstarted(&self) -> bool {
+        self.tally
+            .as_ref()
+            .and_then(Tally::session)
+            .is_some_and(|session| matches!(session.try_exists(), Ok(false)))
+    }
+
     /// Copilot reports AI credits in billionths, as `totalNanoAiu` in its usage report.
     fn spent(&self) -> Result<u64, String> {
         let nano = || {

@@ -36,6 +36,11 @@ impl Tally {
         }
     }
 
+    /// The directory Copilot keeps the session in, which exists once the session starts.
+    pub(super) fn session(&self) -> Option<&std::path::Path> {
+        self.record.parent()
+    }
+
     /// The AI credits, in billionths, of every whole line in the record now. A line counts once
     /// Copilot ends it, and a line that isn't a JSON event counts nothing. `None` once the
     /// record is shorter than what was read, or gone after it was read: something rewrote it,
