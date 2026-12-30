@@ -2,7 +2,9 @@
 //! instead of linking to it. A changelog or a release notes file links to pull requests on
 //! purpose, so the rule never reads one, wherever it lives and however it is named.
 
-use super::Finding;
+use azure_double_markdown as markdown;
+
+use super::{Finding, links};
 
 /// The names, with separators removed, of a changelog or release notes, as a file's name, a run
 /// of whole words in it, or a folder above it.
@@ -103,28 +105,77 @@ pub(super) fn applies(path: &str) -> bool {
     super::wording::applies(path) && !is_changelog(path)
 }
 
+/// The finding on a line that links to a pull request.
+const MESSAGE: &str = "This line links to a pull request. State the fact the pull request stood for, such as what was run, when, and the result. Only a changelog or release notes link to pull requests.";
+
 /// A finding for each line of the Markdown file `text` that links to a pull request, in this or
-/// another repository, by an absolute or a relative link.
+/// another repository, by an absolute or a relative link. The rule reads lines as the link rule
+/// does, so code blocks, inline code, and HTML comments hold no link.
 pub(super) fn check(path: &str, text: &str) -> Vec<Finding> {
-    text.lines()
-        .enumerate()
-        .filter(|(_, line)| links_to_pull_request(line))
-        .map(|(index, _)| {
-            Finding::error(
-                path,
-                index + 1,
-                "This line links to a pull request. State the fact the pull request stood for, such as what was run, when, and the result. Only a changelog or release notes link to pull requests.",
-            )
+    let mut comment = false;
+    markdown::outside_code(text)
+        .into_iter()
+        .filter_map(|(number, line)| {
+            let prose = links::without_comments(&markdown::without_code(line), &mut comment);
+            links_to_pull_request(&prose).then(|| Finding::error(path, number, MESSAGE))
         })
         .collect()
 }
 
-fn links_to_pull_request(line: &str) -> bool {
-    line.match_indices("/pull/").any(|(index, marker)| {
-        line[index + marker.len()..]
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_digit())
+/// Whether a line of prose links to a pull request: a link's target names one, or a bare GitHub
+/// URL does.
+fn links_to_pull_request(prose: &str) -> bool {
+    links::targets(prose)
+        .iter()
+        .any(|target| names_pull_request(target))
+        || bare_urls(prose).any(github_pull_request)
+}
+
+/// Whether a link target names a pull request: a GitHub pull request URL, or a relative path with
+/// a whole `pull` segment followed by a number, such as `../../pull/123`. Another host's
+/// `/pull/123` is no pull request.
+fn names_pull_request(target: &str) -> bool {
+    if links::external(target) {
+        github_pull_request(target)
+    } else {
+        pull_segment(target)
+    }
+}
+
+/// Whether a path, without its query and fragment, holds a `pull` segment followed by a segment
+/// of digits.
+fn pull_segment(path: &str) -> bool {
+    let path = path.split(['#', '?']).next().unwrap_or_default();
+    let segments: Vec<&str> = path.split('/').collect();
+    segments.windows(2).any(|pair| {
+        pair[0] == "pull" && !pair[1].is_empty() && pair[1].chars().all(|c| c.is_ascii_digit())
+    })
+}
+
+/// Whether `url` is a pull request on GitHub, in any repository.
+fn github_pull_request(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let path = ["https://", "http://", "//"]
+        .iter()
+        .find_map(|scheme| lower.strip_prefix(scheme))
+        .and_then(|rest| {
+            rest.strip_prefix("github.com/")
+                .or_else(|| rest.strip_prefix("www.github.com/"))
+        });
+    path.is_some_and(pull_segment)
+}
+
+/// Each bare GitHub URL in a line of prose, such as an autolink or a URL in the text, without
+/// the punctuation that ends a sentence.
+fn bare_urls(prose: &str) -> impl Iterator<Item = &str> {
+    prose.match_indices("github.com/").map(move |(at, _)| {
+        let start = prose[..at]
+            .rfind(|c: char| c.is_whitespace() || "<([".contains(c))
+            .map_or(0, |index| index + 1);
+        let end = prose[at..]
+            .find(|c: char| c.is_whitespace() || ")>]".contains(c))
+            .map_or(prose.len(), |index| at + index);
+        prose[start..end].trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '"'])
     })
 }
 
@@ -139,7 +190,7 @@ mod tests {
         check(path, text).iter().map(ToString::to_string).collect()
     }
 
-    const LINKS: &str = "# Notes\n\nFixed in [#12](https://github.com/Azure/double/pull/12).\nThanks to @newcomer for their first pull request, see ../../pull/13 too.\n";
+    const LINKS: &str = "# Notes\n\nFixed in [#12](https://github.com/Azure/double/pull/12).\nThanks to @newcomer for their first pull request, see [the other](../../pull/13) too.\n";
 
     #[test]
     fn a_page_that_links_to_a_pull_request_fails_on_that_line() {
@@ -161,6 +212,24 @@ mod tests {
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found[0].contains("docs/start.md:1:"), "{found:?}");
         assert!(found[1].contains("docs/start.md:3:"), "{found:?}");
+    }
+
+    #[test]
+    fn a_relative_link_without_a_leading_dot_fails() {
+        let found = messages("docs/start.md", "See [PR](pull/123).\n");
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    #[test]
+    fn code_and_another_host_s_pull_path_pass() {
+        let text = "Run `curl https://github.com/Azure/double/pull/123` or read `/pull/123`.\n\n```\nhttps://github.com/Azure/double/pull/7\n```\n\nSee [the file](https://example.com/pull/123.json) and https://example.com/pull/5.\n";
+        assert_eq!(messages("docs/start.md", text), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_bare_github_pull_request_url_fails() {
+        let text = "Measured in https://github.com/Azure/double/pull/990.\n\nSee <https://github.com/dotnet/runtime/pull/123076>.\n";
+        assert_eq!(messages("docs/start.md", text).len(), 2);
     }
 
     #[test]

@@ -347,6 +347,27 @@ fn a_page_that_links_to_a_pull_request_fails_and_a_changelog_with_the_same_link_
 }
 
 #[test]
+fn a_relative_pull_request_link_fails_and_code_or_another_host_passes() {
+    let scratch = Scratch::new("pull-links-markdown");
+    scratch.with_page_sources();
+    scratch.stage(
+        "docs/guide.md",
+        "# Guide\n\nRun `gh pr view /pull/123`.\n\nRead [the data](https://example.com/pull/123.json).\n\nSee [PR](pull/123).\n",
+    );
+
+    let found = scratch.xtask(&["lint-content"]);
+
+    let output = text(&found);
+    assert_eq!(found.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("docs/guide.md:7: This line links to a pull request."),
+        "{output}"
+    );
+    assert!(!output.contains("docs/guide.md:3:"), "{output}");
+    assert!(!output.contains("docs/guide.md:5:"), "{output}");
+}
+
+#[test]
 fn without_an_editorconfig_no_final_newline_is_required() {
     let scratch = Scratch::new("no-editorconfig");
     scratch.stage("notes.md", "no newline");
