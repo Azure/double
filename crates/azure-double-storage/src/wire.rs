@@ -32,35 +32,22 @@ impl Account {
         path_account: &str,
         query: &Query,
     ) -> bool {
-        let table = host == super::table::HOST;
-        let scheme = if table {
-            "SharedKeyLite "
-        } else {
-            "SharedKey "
-        };
-        let Some((name, signature)) = header(request.headers(), "authorization")
-            .strip_prefix(scheme)
-            .and_then(|value| value.split_once(':'))
-        else {
-            return false;
-        };
-        if name != self.name || path_account != self.name {
+        if path_account != self.name {
             return false;
         }
-        // Azure refuses a request dated more than 15 minutes from its own time. Clients sign with
-        // the host's time while tests move the service clock, so only the date's form is checked.
-        if httpdate::parse_http_date(header(request.headers(), "x-ms-date")).is_err() {
+        let Some(signature) = signature(request, host, &self.name) else {
             return false;
-        }
-        let canonical = if table {
+        };
+        let canonical = if host == super::table::HOST {
             // https://learn.microsoft.com/rest/api/storageservices/authorize-with-shared-key#shared-key-lite-and-table-service-format-for-2009-09-19-and-later
             format!(
-                "{}\n/{name}{}",
+                "{}\n/{}{}",
                 header(request.headers(), "x-ms-date"),
+                self.name,
                 request.uri().path()
             )
         } else {
-            canonical(request, name, query)
+            canonical(request, &self.name, query, |_| true)
         };
         STANDARD.decode(signature).is_ok_and(|signature| {
             self.signing_keys
@@ -70,8 +57,82 @@ impl Account {
     }
 }
 
+/// The signature that a request carries for `account`. `None` when there is no signature to
+/// compare: the `Authorization` header has another form or names another account, or the request
+/// has no valid `x-ms-date`.
+fn signature<'a>(request: &'a Request, host: Host, account: &str) -> Option<&'a str> {
+    let scheme = if host == super::table::HOST {
+        "SharedKeyLite "
+    } else {
+        "SharedKey "
+    };
+    let (name, signature) = header(request.headers(), "authorization")
+        .strip_prefix(scheme)?
+        .split_once(':')?;
+    if name != account {
+        return None;
+    }
+    // Azure refuses a request dated more than 15 minutes from its own time. Clients sign with
+    // the host's time while tests move the service clock, so only the date's form is checked.
+    httpdate::parse_http_date(header(request.headers(), "x-ms-date")).ok()?;
+    Some(signature)
+}
+
+/// The `x-ms-*` headers and query parameters whose values are secrets: encryption keys, a copy
+/// source's token, a shared access signature, and the URLs of other files, which can carry one. A
+/// refusal shows every other value, as Azure does. A request's names are compared in lowercase.
+const SECRETS: [&str; 8] = [
+    "sig",
+    "x-ms-copy-source",
+    "x-ms-copy-source-authorization",
+    "x-ms-encryption-key",
+    "x-ms-file-rename-source",
+    "x-ms-previous-snapshot-url",
+    "x-ms-rename-source",
+    "x-ms-source-encryption-key",
+];
+
+/// What stands in a refusal for the value of a header or parameter in [`SECRETS`].
+const REDACTED: &str = "{redacted by Azure Double}";
+
+/// What a refusal that redacted a value adds to Azure's text.
+const REDACTION: &str = " Azure Double redacted the secrets in this string, so it isn't the \
+                         string that was signed. To show them, start Azure Double with \
+                         AZURE_DOUBLE_SHOW_SECRETS=1.";
+
+/// What a refusal says of a signature that the listener compared, in Azure's words: the signature
+/// that the request carries, and the string that the listener signed. Unless `show_secrets`, that
+/// string has [`REDACTED`] for each value in [`SECRETS`], and the text then says so. `None` when
+/// the listener compared no signature.
+pub(super) fn compared(
+    request: &Request,
+    host: Host,
+    account: &str,
+    query: &Query,
+    show_secrets: bool,
+) -> Option<String> {
+    let signature = signature(request, host, account)?;
+    let mut redacted = false;
+    let signed = canonical(request, account, query, |name| {
+        let secret = !show_secrets && SECRETS.contains(&name);
+        redacted |= secret;
+        !secret
+    });
+    let notice = if redacted { REDACTION } else { "" };
+    Some(format!(
+        "The MAC signature found in the HTTP request '{signature}' is not the same as any computed signature. Server used following string to sign: '{signed}'.{notice}"
+    ))
+}
+
+/// The string to sign, with [`REDACTED`] for the value of each `x-ms-*` header and query parameter
+/// that `shows` rejects.
 // https://learn.microsoft.com/en-us/rest/api/storageservices/authorize-with-shared-key
-fn canonical(request: &Request, account: &str, query: &Query) -> String {
+fn canonical(
+    request: &Request,
+    account: &str,
+    query: &Query,
+    mut shows: impl FnMut(&str) -> bool,
+) -> String {
     let headers = request.headers();
     let mut text = format!("{}\n", request.method());
     for name in [
@@ -109,11 +170,19 @@ fn canonical(request: &Request, account: &str, query: &Query) -> String {
         })
         .collect();
     for (name, value) in azure {
-        let _ = writeln!(text, "{name}:{value}");
+        let _ = writeln!(
+            text,
+            "{name}:{}",
+            if shows(name) { &value } else { REDACTED }
+        );
     }
     let _ = write!(text, "/{account}{}", request.uri().path());
     for (name, value) in query {
-        let _ = write!(text, "\n{name}:{value}");
+        let _ = write!(
+            text,
+            "\n{name}:{}",
+            if shows(name) { value } else { REDACTED }
+        );
     }
     text
 }
@@ -233,7 +302,22 @@ pub(super) fn element(xml: &mut String, name: &str, value: &str) {
     let _ = write!(xml, "</{name}>");
 }
 
-/// Writes `value` to `xml` as element text or a quoted attribute value.
+/// Writes an element whose text keeps its quotation marks and apostrophes, as Azure writes an
+/// `ETag` and an error's message.
+pub(super) fn text_element(xml: &mut String, name: &str, value: &str) {
+    let _ = write!(xml, "<{name}>");
+    for ch in value.chars() {
+        match ch {
+            '"' | '\'' => xml.push(ch),
+            _ => escape(xml, ch.encode_utf8(&mut [0; 4])),
+        }
+    }
+    let _ = write!(xml, "</{name}>");
+}
+
+/// Writes `value` to `xml` as element text or a quoted attribute value. A character that XML 1.0
+/// can't hold, which a request can send in percent-encoding, becomes U+FFFD, so a client can read
+/// the answer.
 pub(super) fn escape(xml: &mut String, value: &str) {
     for ch in value.chars() {
         match ch {
@@ -242,6 +326,9 @@ pub(super) fn escape(xml: &mut String, value: &str) {
             '>' => xml.push_str("&gt;"),
             '"' => xml.push_str("&quot;"),
             '\'' => xml.push_str("&apos;"),
+            '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {
+                xml.push(char::REPLACEMENT_CHARACTER);
+            }
             _ => xml.push(ch),
         }
     }
@@ -262,6 +349,16 @@ pub(super) fn xml(status: StatusCode, xml: String) -> Response {
     response
 }
 
+/// What an error response says, kept with the response for a listener that writes the body in
+/// its service's own form.
+#[derive(Clone)]
+pub(super) struct Failure {
+    pub(super) code: &'static str,
+    pub(super) message: String,
+    /// The text of `AuthenticationErrorDetail`, which a refused signature has.
+    pub(super) detail: Option<String>,
+}
+
 pub(super) fn error(status: StatusCode, code: &'static str, message: &str) -> Response {
     let mut body = "<Error>".to_owned();
     element(&mut body, "Code", code);
@@ -271,6 +368,11 @@ pub(super) fn error(status: StatusCode, code: &'static str, message: &str) -> Re
     response
         .headers_mut()
         .insert("x-ms-error-code", HeaderValue::from_static(code));
+    response.extensions_mut().insert(Failure {
+        code,
+        message: message.to_owned(),
+        detail: None,
+    });
     response
 }
 

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "factory/build-image", "factory/checks/acceptance", "factory/checks/agent-routing", "factory/checks/contribution-review", "factory/checks/evidence", "factory/checks/plugin", "factory/checks/pr-dispatch", "factory/checks/prompts", "factory/checks/security", "factory/checks/source-similarity", "factory/checks/workflows", "factory/pr-watch", "factory/runner", "factory/runner/model", "factory/schemas", "samples/contoso-dotnet/launcher", "xtask"]
+members = ["crates/*", "factory/build-image", "factory/checks/acceptance", "factory/checks/agent-routing", "factory/checks/contribution-review", "factory/checks/evidence", "factory/checks/plugin", "factory/checks/pr-dispatch", "factory/checks/prompts", "factory/checks/security", "factory/checks/source-similarity", "factory/checks/workflows", "factory/exchanges", "factory/pr-watch", "factory/runner", "factory/runner/model", "factory/schemas", "samples/contoso-dotnet/launcher", "xtask"]
 exclude = ["tests/lint-fixtures"]
 resolver = "3"
 
@@ -23,6 +23,7 @@ pem = { version = "4.0.0", default-features = false, features = ["std"] }
 percent-encoding = "2.3.2"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 rcgen = { version = "0.14.12", default-features = false }
+regex = "1.13.2"
 regex-syntax = { version = "0.8.12", default-features = false }
 ring = "0.17.14"
 roxmltree = "0.21.1"

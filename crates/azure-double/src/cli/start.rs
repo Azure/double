@@ -251,6 +251,24 @@ fn selection<'a>(options: &'a [String], variable: Option<&'a str>) -> (Vec<&'a s
     }
 }
 
+/// Whether errors show secrets: `variable`, the value of `AZURE_DOUBLE_SHOW_SECRETS`, is `1`.
+///
+/// # Errors
+///
+/// Returns a message that says how to set the variable when it has another value.
+fn show_secrets(variable: Option<&OsStr>) -> Result<bool, String> {
+    match variable {
+        None => Ok(false),
+        Some(value) if value == "1" => Ok(true),
+        Some(value) => Err(format!(
+            "{} is {}, which isn't 1. Set it to 1 to show secrets in errors, or unset it to \
+             redact them.",
+            Variable::ShowSecrets.name(),
+            value.to_string_lossy()
+        )),
+    }
+}
+
 /// Builds the services `plan` selects, then imports its seeds into their directory. Both happen
 /// before any listener binds, so a plan that can't run fails with its reason and no port taken.
 fn assemble(
@@ -262,7 +280,8 @@ fn assemble(
         .get(Variable::Services)
         .map(OsStr::to_string_lossy);
     let (selection, from_variable) = selection(&plan.services, variable.as_deref());
-    let assembly = Assembly::new(registry, &selection, true).map_err(|error| {
+    let show_secrets = show_secrets(environment.get(Variable::ShowSecrets))?;
+    let assembly = Assembly::new(registry, &selection, true, show_secrets).map_err(|error| {
         if from_variable {
             format!(
                 "{error} {} chose the services: {}.",

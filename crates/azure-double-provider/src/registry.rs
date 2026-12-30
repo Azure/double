@@ -64,6 +64,10 @@ pub use resource_types::{ResourceTypes, Scope, Served, Target};
 /// The instance's one service clock, offered by the clock service that every instance starts.
 pub const CLOCK: Handle<ServiceClock> = Handle::new("clock.service");
 
+/// Whether errors show the secrets that a service otherwise redacts, which the platform supplies
+/// from what `start` is told.
+pub const SHOW_SECRETS: Handle<bool> = Handle::new("platform.show-secrets");
+
 /// A typed key for a value that one service offers and others read.
 ///
 /// The crate that owns the value type defines the handle once, as a constant. A lookup hands out

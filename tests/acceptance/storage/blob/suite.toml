@@ -34,3 +34,4 @@ args = ["--results", "/tmp/results-blob.json"]
 env = { BLOB_ENDPOINT = "http://127.0.0.1:7407/blobacceptance" }
 versions = { "Azure.ResourceManager.Storage" = "1.9.0", "Azure.Storage.Blobs" = "12.30.2", "Azure.Storage.Common" = "12.29.1" }
 version_command = ["dotnet", "/acceptance/BlobAcceptance.dll", "--versions"]
+exchanges = true

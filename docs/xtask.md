@@ -20,7 +20,7 @@ A suite that adds link-local addresses runs its tools image with `NET_ADMIN`, so
 
 ### Run a suite against Azure
 
-`--azure` runs the suite's client tests against temporary Azure resources instead of Azure Double, to check that Azure gives the answers the suite expects. `<subscription>` is the ID or name of the subscription. `<tenant-id>` is the ID of a Microsoft Entra tenant for tests. Every suite requires it, and the task creates nothing unless the subscription is in that tenant. [Run acceptance suites against Azure](run-suites-against-azure.md) gives the suites that support it, the steps, the outcomes, the report, and what a run creates and deletes.
+`--azure` runs the suite's client tests against temporary Azure resources instead of Azure Double, to check that Azure gives the answers the suite expects. `<subscription>` is the ID or name of the subscription. `<tenant-id>` is the ID of a Microsoft Entra tenant for tests. Every suite requires it, and the task creates nothing unless the subscription is in that tenant. [Run acceptance suites against Azure](run-suites-against-azure.md) gives the suites that support it, the steps, the outcomes, the report, the recording that a `storage/blob` run saves, and what a run creates and deletes.
 
 ## cargo xtask ai-scan
 

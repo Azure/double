@@ -281,6 +281,24 @@ fn an_invalid_graph_seed_stops_start() {
     );
 }
 
+/// An `AZURE_DOUBLE_SHOW_SECRETS` other than `1` stops `start`, so a mistyped value never decides
+/// silently whether errors show secrets.
+#[test]
+fn an_invalid_show_secrets_stops_start() {
+    let (status, stdout, stderr) = Child::spawn(
+        unseeded::command(BIN)
+            .args(["start", "--portal-port", "0"])
+            .env("AZURE_DOUBLE_SHOW_SECRETS", "true"),
+    )
+    .exit_within(HANG_LIMIT);
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(stdout.is_empty(), "no ready line is printed");
+    assert!(
+        stderr.contains("AZURE_DOUBLE_SHOW_SECRETS is true, which isn't 1."),
+        "{stderr}"
+    );
+}
+
 /// An `AZURE_DOUBLE_GRAPH_SEED` that isn't a whole number matters only to `start`: commands that
 /// answer no requests still run and succeed.
 #[test]

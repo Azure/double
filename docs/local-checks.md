@@ -170,6 +170,16 @@ AZURE_DOUBLE_LINUX_BINARY=target/release/azure-double cargo test --locked -p xta
 
 The target reports `test result: ok. 1 passed`.
 
+## Azure run's container test
+
+The [`engine_tests`](../xtask/src/acceptance_suite/azure/engine_tests.rs) module checks that a [run against Azure](run-suites-against-azure.md#the-recording) leaves no unchecked exchange behind. It builds only with the `engine` feature of `xtask`, so `cargo xtask ci` doesn't run it, and the `exchange capture` CI job does. It starts the container that a run starts, with a script that writes a synthetic exchange in the program's place, and needs no Azure. For a run that finishes, one that is refused, and one that is interrupted, it checks that the engine's log, the container's files, and the mounted folder don't hold the exchange, and that the container is removed. Run it after a change to how a run starts its test program:
+
+```shell
+DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --bin xtask engine_tests
+```
+
+The target reports `test result: ok. 1 passed`.
+
 ## Factory prompt-check tests
 
 The [factory prompt-check tests](../factory/checks/prompts/tests/prompts/support.rs) use temporary storage for inputs and reports, not executables. They run the Cargo-built `runner` directly and link the `acceptance` stand-in beside the test executable, so the workflows can run with execution disabled in the temporary directory.

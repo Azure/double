@@ -96,6 +96,46 @@ A row that names a queue request covers Queue Storage, and the other rows cover 
 | Queue `x-ms-version` `2026-04-06`, which `@azure/storage-queue` 12.32.0 sends | Answered as at `2026-10-06`; other versions get `501` | [`queue.rs`](../../../crates/azure-double/tests/storage/queue.rs) |
 | The `x-ms-version` of a blob or queue answer | The accepted version sent | [`blob.rs`](../../../crates/azure-double/tests/storage/blob.rs), [`queue.rs`](../../../crates/azure-double/tests/storage/queue.rs) |
 
+#### Answers in Azure's Recorded Form
+
+These answers follow [Azure's recording](../../../tests/acceptance/storage/blob/azure-exchanges.json), in which `Azure.Storage.Blobs` 12.30.2 for .NET called Blob Storage at API version `2026-10-06`. The acceptance suite sends the same requests with the same client and compares every answer with the recording. Four tests in [`blob.rs`](../../../crates/azure-double/tests/storage/blob.rs) check the rows without a container engine. `a_refused_signature_has_the_form_of_azures_recorded_refusal` checks the three rows for a refused signature, `a_refused_signature_redacts_secrets_and_says_so` checks the row for its secrets, `lists_have_the_form_of_azures_recorded_lists` checks the rows for lists, and `answers_have_the_form_of_azures_recorded_answers` checks the others.
+
+| Behavior | Answer | Recorded case |
+| --- | --- | --- |
+| `Server` header | `Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0` | `container-create` |
+| `Server` header when the signature is refused | `Microsoft-HTTPAPI/2.0` | `wrong-key-refused` |
+| Error body | The code, and a message with the request's ID and the time | `container-create-already-exists` |
+| Error message for an invalid container name | `The specifed resource name contains invalid characters.`, with Azure's spelling | `container-create-invalid-name` |
+| Refused signature's body | The string that was signed, in `AuthenticationErrorDetail` | `wrong-key-refused` |
+| Refused signature's secrets | `{redacted by Azure Double}`, and a sentence that says so | None |
+| Refused signature's headers | No `x-ms-version` or `x-ms-client-request-id` | `wrong-key-refused` |
+| Container list | A byte order mark, and a quoted `Etag` for each container | `container-list-finds-created` |
+| Default fields in a container list | Lease, encryption scope, and immutability | `container-list-finds-created` |
+| Blob list | A byte order mark, empty content properties, and default tier and lease fields | `blob-list-by-prefix` |
+| `ServiceEndpoint` of a list | The account's address as the client used it, with `/` at the end | `container-list-finds-created` |
+| Container list without items | `<Containers />` | `container-delete` |
+| Blob list without items | `<Blobs />` | None |
+| Last page of a list | `<NextMarker />` | `blob-list-by-prefix` |
+| Length of a list | `Transfer-Encoding: chunked`, and no `Content-Length` | `container-list-finds-created` |
+| Upload checksum | `x-ms-content-crc64`, the content's CRC64 | `blob-upload-download-round-trip` |
+| Blob properties | The default access tier and lease headers | `blob-get-properties` |
+| Blob delete | `x-ms-delete-type-permanent: true`, as for an account without soft delete | `blob-delete-then-missing` |
+
+Redacting a refused signature's secrets is Azure Double's own rule. The string that was signed holds the value of every `x-ms-*` header and query parameter, and Azure shows them all. Azure Double replaces only these values, and shows every other one:
+
+- The `sig` parameter of a shared access signature.
+- The encryption keys in `x-ms-encryption-key` and `x-ms-source-encryption-key`.
+- The token in `x-ms-copy-source-authorization`.
+- The URLs in `x-ms-copy-source`, `x-ms-previous-snapshot-url`, `x-ms-rename-source`, and `x-ms-file-rename-source`, which can carry a shared access signature.
+
+The answer then says that Azure Double redacted the string, and how to [show the secrets](../../start-azure-double.md#show-secrets-in-signature-errors).
+
+The [pinned specification](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json) requires a list's `ServiceEndpoint`, and doesn't describe its form. That form, the empty `<Containers />` and `<NextMarker />` elements, and the missing `Content-Length` are seen in the recording only. The recording leaves out `Transfer-Encoding`, and has no list of an empty container, so `<Blobs />` follows `<Containers />`.
+
+The recording shows a refusal for a wrong signature only. When a request has no valid `x-ms-date`, names another account, or is for an account that doesn't exist, the listener compares no signature, so its answer is `403 AuthenticationFailed` without `AuthenticationErrorDetail`. `a_refusal_without_a_comparison_does_not_blame_the_signature` checks these.
+
+One recorded answer differs on purpose. Azure answers that it encrypts each blob. Azure Double keeps blobs in memory and doesn't encrypt them, so it answers `false` in `x-ms-request-server-encrypted`, `x-ms-server-encrypted`, and a list's `ServerEncrypted`. The recording keeps Azure's `true`, the suite's [rules](../../../tests/acceptance/storage/blob/exchange-rules.json) name the difference, and the suite fails when Azure Double answers `true`.
+
 #### Released Clients and Response Behaviors
 
 The matrix above records the acceptance scenarios. This table records what released clients show about the response behaviors, at API version `2026-10-06`. No committed test runs these checks: they were run by hand against the built service. `Blobs` and `Queues` are `Azure.Storage.Blobs` 12.30.2 and `Azure.Storage.Queues` 12.28.2 for .NET, and `Python` is `azure-storage-blob` 12.31.1 with `azure-storage-queue` 12.18.2.
@@ -192,7 +232,7 @@ It creates, lists, and deletes containers, and uploads, downloads, reads the pro
 - An upload replaces an existing blob and changes its ETag. An upload with `If-None-Match: *`, which the client sends when it shouldn't overwrite, gets `409 BlobAlreadyExists` for an existing blob.
 - A list takes `prefix`, `marker`, and `maxresults`, and returns names in order. A `maxresults` of zero or less gets `400 OutOfRangeQueryParameterValue`, and one that isn't an integer gets `400 InvalidQueryParameterValue`, both from the [common error codes](https://learn.microsoft.com/en-us/rest/api/storageservices/common-rest-api-error-codes).
 
-Container metadata and public access, page and append blobs, ranges, copies, conditional requests other than `If-None-Match: *`, leases, tiers, tags, checksums, encryption scopes, and content properties other than the content type get `501 NotImplemented`. A client call that sends a range to download a whole blob gets `501` too, so download with `DownloadContent`. A blob keeps the `x-ms-meta-*` metadata of its upload. It also keeps the MD5 of its content, which the upload, a download, a properties read, and List Blobs return as `Content-MD5`, as [Put Blob](https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob) documents. An upload that sends its own `Content-MD5` gets `501 NotImplemented`. An upload larger than 16 MiB gets `413`. A blob name with a control character, which Azure [doesn't allow](https://learn.microsoft.com/en-us/rest/api/storageservices/naming-and-referencing-containers--blobs--and-metadata#blob-names), gets `501 NotImplemented`, and so does a `prefix` with a control character, or a `marker` with a control character, U+FFFE, or U+FFFF. A list returns a name or `prefix` with U+FFFE or U+FFFF percent-encoded and marked `Encoded="true"`, and the client decodes names. Azure Double doesn't encrypt blobs, so an upload answers `x-ms-request-server-encrypted: false`. A blob name has at most four `/`-separated segments; a deeper name gets `501 NotImplemented`.
+Container metadata and public access, page and append blobs, ranges, copies, conditional requests other than `If-None-Match: *`, leases, tiers, tags, checksums, encryption scopes, and content properties other than the content type get `501 NotImplemented`. A client call that sends a range to download a whole blob gets `501` too, so download with `DownloadContent`. A blob keeps the `x-ms-meta-*` metadata of its upload. It also keeps the MD5 of its content, which the upload, a download, a properties read, and List Blobs return as `Content-MD5`, as [Put Blob](https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob) documents. An upload that sends its own `Content-MD5` gets `501 NotImplemented`. An upload larger than 16 MiB gets `413`. A blob name with a control character, which Azure [doesn't allow](https://learn.microsoft.com/en-us/rest/api/storageservices/naming-and-referencing-containers--blobs--and-metadata#blob-names), gets `501 NotImplemented`, and so does a `prefix` with a control character, or a `marker` with a control character, U+FFFE, or U+FFFF. A list returns a name or `prefix` with U+FFFE or U+FFFF percent-encoded and marked `Encoded="true"`, and the client decodes names. Each answer in an acceptance scenario has the headers and the body of [Azure's recorded answer](../../../tests/acceptance/storage/blob/azure-exchanges.json), and the [acceptance suite](../../../tests/acceptance/storage/blob/README.md) compares them. So an answer also has values for features that Azure Double doesn't emulate, as a new Azure account answers them: a blob and a container report no lease, a blob reports the `Hot` access tier, an upload answers the CRC64 of its content, and a delete answers `x-ms-delete-type-permanent: true`. An error's message ends with the request's ID and the service's time, and a refused signature quotes the signature and the string that the listener signed, with [secrets redacted](#answers-in-azures-recorded-form). A list is sent in chunks, and its `ServiceEndpoint` is the address the client used. Two differences remain. Azure answers that it encrypts each blob, and Azure Double answers `false`, because it keeps blobs in memory and doesn't encrypt them. Azure answers a `HEAD` request for a missing blob with `Transfer-Encoding: chunked`, and Azure Double sends no such header. The recording has no `Transfer-Encoding` header, so the suite compares only the first. A blob name has at most four `/`-separated segments; a deeper name gets `501 NotImplemented`.
 
 ## Use Table Storage in Azure Double
 

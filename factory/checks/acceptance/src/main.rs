@@ -163,6 +163,8 @@ fn accepted(args: &Args, suite: &suite::Suite, cargo: &Cargo) -> Result<Outcome,
     if !args.build_image {
         addresses(args, suite)?;
     }
+    // A recording that can't be read stops the check before any container starts.
+    let recorded = verdict::recorded(args.suite.parent().unwrap_or(Path::new("")), suite)?;
     let mut run = Run::start(cargo)?;
     let _ = writeln!(io::stderr(), "Run ID: {}", run.id);
     report["run"] = json!(run.id);
@@ -181,10 +183,15 @@ fn accepted(args: &Args, suite: &suite::Suite, cargo: &Cargo) -> Result<Outcome,
         &mut report,
         &mut reasons,
     );
-    let cases = exercised.unwrap_or_else(|e| {
+    let mut cases = exercised.unwrap_or_else(|e| {
         reasons.push(e);
         Vec::new()
     });
+    if let Some(recorded) = &recorded
+        && let Err(error) = verdict::compare(recorded, suite, &mut cases)
+    {
+        reasons.push(error);
+    }
     report["inventory"] = session::inventory(&run, &mut reasons);
     report["destinations"] = session::destinations(&run);
     if let Err(error) = run.cleanup() {

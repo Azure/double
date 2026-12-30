@@ -743,6 +743,12 @@ fn check(
     let copy = work.join("suite");
     fs::create_dir_all(&copy)?;
     fs::copy(source.join("pack.json"), copy.join("pack.json"))?;
+    // The check reads a suite's recording and rules beside its suite file.
+    for name in [factory_exchanges::RECORDING, factory_exchanges::RULES] {
+        if source.join(name).is_file() {
+            fs::copy(source.join(name), copy.join(name))?;
+        }
+    }
     let file = copy.join("suite.toml");
     fs::write(&file, prepared.suite)?;
     command.arg("--suite").arg(file).arg("--report").arg(report);

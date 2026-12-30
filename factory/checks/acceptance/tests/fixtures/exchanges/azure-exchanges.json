@@ -1,0 +1,1 @@
+{"suite": "sample", "region": "eastus", "versions": {"Client": "1.2.3"}, "skipped": {}, "cases": {"first": [{"request": {"method": "GET", "target": "/name", "headers": {}, "body": ""}, "response": {"status": 200, "headers": {}, "body": ""}}]}}
