@@ -9,6 +9,7 @@
 //! generated page that differs from what its sources give.
 
 mod authority;
+mod boundary;
 mod cell_length;
 mod cloud_names;
 mod final_newline;
@@ -370,8 +371,8 @@ fn generated_pages(
     Ok(findings)
 }
 
-/// Runs the layout rules on the root workspace's members. A repository without a root manifest
-/// has no workspace to check.
+/// Runs the layout and crate boundary rules on the root workspace's members. A repository without a
+/// root manifest has no workspace to check.
 fn layout(root: &Path, scope: Scope, paths: &[String]) -> Result<Vec<Finding>, Box<dyn Error>> {
     let text = |path: &str| -> Result<Option<String>, Box<dyn Error>> {
         Ok(read(root, scope, path)?.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
@@ -418,6 +419,7 @@ fn layout(root: &Path, scope: Scope, paths: &[String]) -> Result<Vec<Finding>, B
     }
     findings.extend(layout::dependencies(&workspace, &manifests));
     findings.extend(layout::tests(&manifests, &mains, paths));
+    findings.extend(boundary::check(&workspace, &manifests, paths, text)?);
     Ok(findings)
 }
 
