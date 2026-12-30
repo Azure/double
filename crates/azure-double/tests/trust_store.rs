@@ -2051,8 +2051,9 @@ fn assert_start_changes_nothing(
 
 /// `start` changes no trust store, no client's configuration, and no name's resolution, and runs
 /// neither client, on a machine that's ready for its addressing and on one that isn't, the first
-/// time it runs and creates the installation root, and after. Each lookup the test sends to DNS
-/// reaches a [`StandInDns`], so none leaves this machine.
+/// time it runs and creates the installation root, and after. For each addressing, across both
+/// runs, the [`StandInDns`] saw each served name other than `localhost` at least once and saw no
+/// other names.
 #[test]
 fn start_changes_nothing_outside_its_state() {
     // This container has no `/etc/nsswitch.conf`, and its glibc then reads the hosts file first,
