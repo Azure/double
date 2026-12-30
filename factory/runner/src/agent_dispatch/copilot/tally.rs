@@ -58,7 +58,10 @@ impl Tally {
     pub(super) fn nano(&mut self) -> Option<u64> {
         self.seen |= !self.gone();
         let mut added = Vec::new();
+        let seen = &mut self.seen;
         let read = File::open(&self.record).and_then(|mut file| {
+            // The directory can appear after the check above and vanish before the next poll.
+            *seen = true;
             if file.metadata()?.len() < self.read {
                 return Err(io::ErrorKind::NotFound.into());
             }
