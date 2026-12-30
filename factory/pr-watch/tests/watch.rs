@@ -166,6 +166,26 @@ const TESTS: &[harness::Test] = &[
         "a_re_review_whose_fix_cant_be_checked_reviews_from_the_start",
         a_re_review_whose_fix_cant_be_checked_reviews_from_the_start,
     ),
+    (
+        "a_review_that_needs_a_maintainer_adds_the_label",
+        a_review_that_needs_a_maintainer_adds_the_label,
+    ),
+    (
+        "a_review_that_needs_no_maintainer_removes_the_label",
+        a_review_that_needs_no_maintainer_removes_the_label,
+    ),
+    (
+        "a_label_that_is_already_right_isnt_written",
+        a_label_that_is_already_right_isnt_written,
+    ),
+    (
+        "a_pull_request_that_moves_during_the_review_keeps_its_label",
+        a_pull_request_that_moves_during_the_review_keeps_its_label,
+    ),
+    (
+        "a_label_that_cant_be_set_leaves_the_review_posted",
+        a_label_that_cant_be_set_leaves_the_review_posted,
+    ),
 ];
 
 /// A stand-in's answer: the prefix of the calls it answers, its output, its exit code, and how
@@ -228,6 +248,7 @@ impl Case {
                     .to_string(),
                     0,
                 ),
+                ("api repos/Azure/double/issues/7/labels", "[]".to_owned(), 0),
                 (
                     "api repos/Azure/double/pulls/",
                     json!({ "user": { "login": "author" }, "author_association": "MEMBER" })
@@ -367,6 +388,44 @@ impl Case {
         command
     }
 
+    /// Makes the review's result `result`, with the maintainer line when `needed`.
+    fn reviewed(&self, result: &str, needed: bool) {
+        let output = self.state().join("runner").join(OUTPUT);
+        let mut review: Value =
+            serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();
+        let line = if needed {
+            "⚠️ **A maintainer needs to review this PR.** It changes a skill.\n\n"
+        } else {
+            ""
+        };
+        review["result"] = json!(result);
+        review["report"] = json!(format!(
+            "### Contribution review: {result}\n\n{line}| | Area | What I found |\n|:-:|---|---|"
+        ));
+        fs::write(output, review.to_string()).unwrap();
+    }
+
+    /// Makes GitHub list `labels` on the pull request.
+    fn labels(&self, labels: &[&str]) {
+        let labels: Vec<Value> = labels.iter().map(|name| json!({ "name": name })).collect();
+        let mut answers = self.answers_of("gh");
+        for answer in &mut answers {
+            if answer.0 == "api repos/Azure/double/issues/7/labels" {
+                answer.1 = json!(labels).to_string();
+            }
+        }
+        self.answer_times("gh", &answers);
+    }
+
+    /// The label changes the watcher asked GitHub for, in order.
+    fn label_changes(&self) -> Vec<String> {
+        self.calls()
+            .iter()
+            .filter(|call| call.contains(" api -X ") && call.contains("/labels"))
+            .map(|call| call.split_once(" api -X ").unwrap().1.to_owned())
+            .collect()
+    }
+
     /// The calls the stand-ins recorded, in order, each as the program and its arguments.
     fn calls(&self) -> Vec<String> {
         self.read("calls").lines().map(str::to_owned).collect()
@@ -457,9 +516,140 @@ fn a_first_review_claims_the_head_and_edits_the_claim_into_the_review() {
         .into_iter()
         .filter(|call| call.contains(" api "))
         .collect();
-    assert_eq!(api.len(), 6, "{api:?}");
+    assert_eq!(api.len(), 7, "{api:?}");
     for call in api {
         assert!(call.contains(" --hostname github.com"), "{call}");
+    }
+}
+
+/// The call that adds the label, and the one that removes it.
+const ADDS: &str =
+    "POST repos/Azure/double/issues/7/labels -f labels[]=needs human review --hostname github.com";
+const REMOVES: &str =
+    "DELETE repos/Azure/double/issues/7/labels/needs%20human%20review --hostname github.com";
+
+fn a_review_that_needs_a_maintainer_adds_the_label() {
+    for result in ["ready for maintainer review", "changes needed"] {
+        let case = Case::new("label-add");
+        case.reviewed(result, true);
+        case.labels(&["bug"]);
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(case.label_changes(), [ADDS], "{result}");
+        assert!(text(&out.stderr).contains("#7: added the `needs human review` label"));
+        // The label changes after the review is posted, and right after the watcher reads the
+        // head, so a push while it reads the labels is noticed.
+        let calls = case.calls();
+        let at = |part: &str| calls.iter().position(|call| call.contains(part)).unwrap();
+        assert!(at("api -X PATCH") < at("/labels?per_page"), "{calls:?}");
+        assert!(at("/labels?per_page") < at(ADDS), "{calls:?}");
+        assert!(calls[at(ADDS) - 1].contains("pr view 7"), "{calls:?}");
+    }
+}
+
+/// A re-review of a new head removes the label that the earlier head's review added.
+fn a_review_that_needs_no_maintainer_removes_the_label() {
+    for result in ["no problems found", "changes needed"] {
+        let case = Case::new("label-remove");
+        let marker = format!(
+            "<!-- pr-watch {{\"head\":\"{}\",\"state\":\"reviewed\",\"at\":{NOW}}} -->\n### Contribution review: ready for maintainer review",
+            case.earlier
+        );
+        case.comments(&json!([member(1, &marker)]));
+        case.reviewed(result, false);
+        case.labels(&["bug", "needs human review"]);
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(case.input()["earlier"]["head"], json!(case.earlier));
+        assert_eq!(case.label_changes(), [REMOVES], "{result}");
+        assert!(text(&out.stderr).contains("#7: removed the `needs human review` label"));
+    }
+}
+
+fn a_label_that_is_already_right_isnt_written() {
+    for (result, needed, labels) in [
+        (
+            "ready for maintainer review",
+            true,
+            &["needs human review"][..],
+        ),
+        ("no problems found", false, &["needs human decision"][..]),
+    ] {
+        let case = Case::new("label-right");
+        case.reviewed(result, needed);
+        case.labels(labels);
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(case.bodies().len(), 2);
+        assert_eq!(case.label_changes(), Vec::<String>::new(), "{result}");
+    }
+}
+
+fn a_pull_request_that_moves_during_the_review_keeps_its_label() {
+    let case = Case::new("label-moved");
+    case.reviewed("ready for maintainer review", true);
+    let mut answers = case.answers_of("gh");
+    let view = answers
+        .iter()
+        .position(|answer| answer.0 == "pr view 7")
+        .unwrap();
+    // The two reads before the claim see the reviewed head; the read after the review doesn't.
+    answers[view].3 = 2;
+    let moved = answers[view].1.replace(&case.head, &case.base);
+    answers.insert(view + 1, ("pr view 7".to_owned(), moved, 0, 0));
+    case.answer_times("gh", &answers);
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(case.bodies().len(), 2);
+    assert!(text(&out.stderr).contains(&format!(
+        "left the `needs human review` label alone, the pull request moved to {}",
+        case.base
+    )));
+    assert_eq!(case.label_changes(), Vec::<String>::new());
+}
+
+/// A label GitHub won't read, add, or remove fails the command and names the missing change. The
+/// posted review stays, and the head isn't counted as failed.
+fn a_label_that_cant_be_set_leaves_the_review_posted() {
+    for (refused, needed, labels, missing) in [
+        (
+            "api repos/Azure/double/issues/7/labels",
+            true,
+            &[][..],
+            "add",
+        ),
+        (
+            "api -X POST repos/Azure/double/issues/7/labels",
+            true,
+            &[][..],
+            "add",
+        ),
+        (
+            "api -X DELETE repos/Azure/double/issues/7/labels",
+            false,
+            &["needs human review"][..],
+            "remove",
+        ),
+    ] {
+        let case = Case::new("label-refused");
+        case.reviewed("changes needed", needed);
+        case.labels(labels);
+        let mut answers = case.answers_of("gh");
+        answers.insert(0, (refused.to_owned(), String::new(), 1, 0));
+        case.answer_times("gh", &answers);
+        let out = case.run(&["review", "7"]);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        assert!(
+            text(&out.stderr).contains(&format!("cannot {missing} the `needs human review` label")),
+            "{}",
+            text(&out.stderr)
+        );
+        assert_eq!(case.bodies().len(), 2);
+        assert!(case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X PATCH"));
+        assert!(!case.called(
+            "gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments/55"
+        ));
+        assert!(!case.state().join("failed").exists());
     }
 }
 
@@ -866,7 +1056,7 @@ fn watch_skips_an_untrusted_authors_pull_request() {
     let case = Case::new("untrusted");
     let mut answers = case.answers_of("gh");
     for answer in &mut answers {
-        if answer.0.starts_with("api repos/") {
+        if answer.0.starts_with("api repos/Azure/double/pulls/") {
             answer.1 =
                 json!({ "user": { "login": "author" }, "author_association": "NONE" }).to_string();
         }
@@ -893,7 +1083,7 @@ fn watch_skips_an_author_no_longer_trusted_before_the_claim() {
     let mut answers = case.answers_of("gh");
     let at = answers
         .iter()
-        .position(|answer| answer.0.starts_with("api repos/"))
+        .position(|answer| answer.0.starts_with("api repos/Azure/double/pulls/"))
         .unwrap();
     let mut first = answers[at].clone();
     first.1 =

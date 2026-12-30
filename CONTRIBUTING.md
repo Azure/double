@@ -129,7 +129,7 @@ Check spelling and rendered Markdown, and compare link destinations and anchors 
 
 ### How a pull request merges
 
-Except for a [format-only Markdown change](#format-only-markdown), the contribution review decides whether a pull request needs a person. A pull request merges when all of these hold:
+Except for a [format-only Markdown change](#format-only-markdown), the contribution review decides whether a pull request needs a person, and the `needs human review` label [marks one that does](.github/skills/contribution-review/SKILL.md#set-the-label). A pull request merges when all of these hold:
 
 - For a format-only Markdown change that has no contribution review, the recorded checks pass on the current head and base, and the person who merges confirms that the change qualifies. For any other change, the latest contribution review names the current head and base. Either it reports `no problems found`, or every undisputed [required finding](.github/skills/contribution-review/SKILL.md#return-the-report) is fixed, and a maintainer other than the author records a decision on each disputed required finding and answers each open question on the current head, then approves that head. [Post the report](.github/skills/contribution-review/SKILL.md#post-the-report) says which review event each result gets and who can approve.
 - If a maintainer asked to review, that maintainer approved the current head.

@@ -11,8 +11,8 @@
 # before any agent runs, so a malformed input blocks the run without spending an attempt. The
 # run submits no review and posts no comment: a person or a program posts the report after the
 # run completes. It doesn't confine the agent; the page's isolation section says how to. The
-# check passes `--contract 22`, the contract from which every number in an output reads
-# exactly, as the version-update and official-integration workflows do.
+# check passes `--contract 44`, the contract from which a report's result agrees with its
+# maintainer line.
 name: pr-review
 inputs: [pull-request, commits]
 required_checks: [review]
@@ -24,7 +24,7 @@ steps:
     command: [prompts, --copy-input, --input, pull-request, "{input:pull-request}"]
     inputs: [pull-request]
     output_schema: schemas/pull-request.schema.json
-    validation: [prompts, --workflow, factory/workflows/pr-review.yaml, --step, check-input, --output, "{output}", --contract, "22"]
+    validation: [prompts, --workflow, factory/workflows/pr-review.yaml, --step, check-input, --output, "{output}", --contract, "44"]
     transitions: { success: review, failure: blocked }
     limits: { attempts: 1, minutes: 5, spending: 0 }
     after_interruption: { mode: rerun }
@@ -34,7 +34,7 @@ steps:
     agent: River
     inputs: [pull-request, commits]
     output_schema: schemas/review.schema.json
-    validation: [prompts, --workflow, factory/workflows/pr-review.yaml, --step, review, --output, "{output}", --contract, "22", --input, pull-request, "{input:pull-request}"]
+    validation: [prompts, --workflow, factory/workflows/pr-review.yaml, --step, review, --output, "{output}", --contract, "44", --input, pull-request, "{input:pull-request}"]
     checks: [review]
     transitions: { success: complete, failure: review }
     limits: { attempts: 2, minutes: 30, spending: 10 }

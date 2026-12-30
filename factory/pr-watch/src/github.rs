@@ -1,5 +1,5 @@
-//! The watcher's GitHub CLI calls: a pull request, its comments, and the comments the watcher
-//! posts, edits, and deletes.
+//! The watcher's GitHub CLI calls: a pull request, its comments, the comments the watcher posts,
+//! edits, and deletes, and the label it adds and removes.
 use crate::claim::{Comment, User};
 use crate::gh::{self, REPOSITORY};
 use serde::Deserialize;
@@ -31,6 +31,15 @@ pub(crate) struct Opener {
     pub(crate) user: Option<User>,
     #[serde(default)]
     pub(crate) author_association: String,
+}
+
+/// The label of a pull request whose latest review needs a maintainer.
+pub(crate) const LABEL: &str = "needs human review";
+
+/// A label on a pull request.
+#[derive(Deserialize)]
+struct Label {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -113,6 +122,49 @@ pub(crate) fn delete(id: u64) -> Result<(), String> {
         "-X",
         "DELETE",
         &format!("repos/{REPOSITORY}/issues/comments/{id}"),
+        HOST[0],
+        HOST[1],
+    ])
+    .map(drop)
+}
+
+/// Whether the pull request `number` has [`LABEL`].
+pub(crate) fn labeled(number: u64) -> Result<bool, String> {
+    // GitHub allows at most 100 labels on an issue or pull request, so one page holds them all.
+    let labels: Vec<Label> = gh::json(&[
+        "api",
+        &format!("repos/{REPOSITORY}/issues/{number}/labels?per_page=100"),
+        HOST[0],
+        HOST[1],
+    ])?;
+    Ok(labels.iter().any(|label| label.name == LABEL))
+}
+
+/// Adds [`LABEL`] to the pull request `number`.
+pub(crate) fn label(number: u64) -> Result<(), String> {
+    gh::run(&[
+        "api",
+        "-X",
+        "POST",
+        &format!("repos/{REPOSITORY}/issues/{number}/labels"),
+        "-f",
+        &format!("labels[]={LABEL}"),
+        HOST[0],
+        HOST[1],
+    ])
+    .map(drop)
+}
+
+/// Removes [`LABEL`] from the pull request `number`.
+pub(crate) fn unlabel(number: u64) -> Result<(), String> {
+    gh::run(&[
+        "api",
+        "-X",
+        "DELETE",
+        &format!(
+            "repos/{REPOSITORY}/issues/{number}/labels/{}",
+            LABEL.replace(' ', "%20")
+        ),
         HOST[0],
         HOST[1],
     ])

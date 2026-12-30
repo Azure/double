@@ -16,10 +16,10 @@
 //!   `package-record-missing`. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build and official-integration workflows pass `--contract 52` to every step, and
-//!   the version-update and pr-review workflows pass `--contract 22`. A validation that passes none
-//!   is checked under contract 1, which holds a step to the base fields and rules and not to the
-//!   fields and rules a later contract adds.
+//!   The service-build and official-integration workflows pass `--contract 52` to every step, the
+//!   version-update workflow `--contract 22`, and the pr-review workflow `--contract 44`. A
+//!   validation that passes none is checked under contract 1, which holds a step to the base fields
+//!   and rules and not to the fields and rules a later contract adds.
 //!
 //!   From contract 4, build-the-fake returns `base`, the commit its build started from, and
 //!   every file its commit changed since `base` lies in the paths the registry lists for the
@@ -264,6 +264,9 @@
 //!   service or lies in a section whose heading names it. From the build's commit, a guide change
 //!   outside the text about the service there, or a new guide file, fails
 //!   `guide-edit-outside: PATH:LINE`. A run on a contract before 42 isn't asked.
+//!   From contract 44, a review whose result is `ready for maintainer review` without the
+//!   maintainer line before its report's first table, or `no problems found` with it, fails
+//!   `review-maintainer`. A run on a contract before 44 isn't asked.
 //!   From contract 52, the official integration's return-result step and the service build's call
 //!   steps take the integration's result only as a commit: with the run's `target-base` as input,
 //!   a result whose `base` isn't the target base's commit fails `base-mismatch`, one whose
@@ -377,6 +380,7 @@ mod guides;
 mod late;
 mod listeners;
 mod lists;
+mod maintainer;
 mod markdown;
 mod numbers;
 mod official;
@@ -485,7 +489,8 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// scope, contract 38 fails a build that reads the process environment or holds a credential
 /// constant, contract 42, [`guides::FROM`], reconciles the service page with the
 /// repository's guides, contract 43, [`driver::FROM`], routes a defect in the locked
-/// scenarios' comparison from the build back to the scenarios step, contract 48,
+/// scenarios' comparison from the build back to the scenarios step, contract 44,
+/// [`review::FROM`], holds a review's result to its maintainer line, contract 48,
 /// [`OWN_OUTPUT_FROM`], exits with [`OWN_OUTPUT`] for a check-and-repair failure that only
 /// names the evaluation's own output, contract 51, [`late::REPAIRS_ROUTE_FROM`], returns an
 /// evaluation that records a repair for the builder to the build and carries its follow-ups to
@@ -951,7 +956,7 @@ fn check_step(
             defects.extend(docs::setup(&output, workflow, contract));
         }
         "publish-results" => defects.extend(publish_results(&output, workflow, &input, contract)?),
-        "review" => defects.extend(review::check(&output, input("pull-request"))),
+        "review" => defects.extend(review::check(&output, input("pull-request"), contract)),
         _ => {}
     }
     Ok(defects)
