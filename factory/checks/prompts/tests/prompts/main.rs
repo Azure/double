@@ -1378,6 +1378,14 @@ const TESTS: &[harness::Test] = &[
         owned::build_may_not_claim_every_api,
     ),
     (
+        "a_rebuild_keeps_what_the_docs_step_committed",
+        owned::a_rebuild_keeps_what_the_docs_step_committed,
+    ),
+    (
+        "a_rebuild_may_not_change_the_docs_step_files_further",
+        owned::a_rebuild_may_not_change_the_docs_step_files_further,
+    ),
+    (
         "build_may_change_only_the_coverage_table",
         owned::build_may_change_only_the_coverage_table,
     ),
