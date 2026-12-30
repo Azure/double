@@ -239,7 +239,6 @@ impl Watcher {
         let setup = review::Setup {
             state: &self.options.state,
             source: &self.options.source,
-            trusted: &self.options.trusted_branch,
             agent: &self.options.agent,
         };
         let name = format!(

@@ -13,7 +13,7 @@ Reviewing a contribution against the repository's rules, as the [contribution re
 
 ## Inputs
 
-What to review, as a row of the skill's [input table](../../../.github/skills/contribution-review/SKILL.md#select-the-input) describes: a pull request, a re-review of one with the previous review, a local change with its base, a feature request, or selected Rust files. It takes the rules from the base revision the request names.
+What to review, as a row of the skill's [input table](../../../.github/skills/contribution-review/SKILL.md#select-the-input) describes: a pull request, a re-review of one with the previous review, a local change with its base, a feature request, or selected Rust files. It takes the rules from `main` for a pull request, and from the base revision the request names for any other input.
 
 ## Outputs
 

@@ -157,6 +157,10 @@ const TESTS: &[harness::Test] = &[
         a_stacked_pull_request_runs_the_trusted_branchs_workflow,
     ),
     (
+        "a_review_with_rules_from_another_branch_is_refused",
+        a_review_with_rules_from_another_branch_is_refused,
+    ),
+    (
         "a_second_run_in_the_same_second_gets_its_own_name",
         a_second_run_in_the_same_second_gets_its_own_name,
     ),
@@ -686,8 +690,10 @@ fn a_label_that_cant_be_set_leaves_the_review_posted() {
     }
 }
 
-/// Whether the report needs a maintainer or not, a review step below contract 44 changes no label,
-/// even when the workflow's other step or a comment passes 44, or the list spans lines.
+/// When `main` of the repository that `--source` names has a review step below contract 44, the
+/// review changes no label, whether or not the report needs a maintainer, even when the branch the
+/// pull request merges into, the workflow's other step, or a comment passes 44, or the list spans
+/// lines.
 fn a_trusted_branch_with_an_older_contract_keeps_the_label() {
     let current = WORKFLOW
         .lines()
@@ -703,7 +709,16 @@ fn a_trusted_branch_with_an_older_contract_keeps_the_label() {
         for (needed, labels) in [(true, &[][..]), (false, &["needs human review"][..])] {
             let case = Case::new("label-contract");
             let source = case.dir.join("source");
-            git(&source, &["switch", "--quiet", "-c", "older"]);
+            git(&source, &["branch", "feature"]);
+            for program in ["gh", "pr-dispatch"] {
+                let mut answers = case.answers_of(program);
+                for answer in &mut answers {
+                    answer.1 = answer
+                        .1
+                        .replace(r#""baseRefName":"main""#, r#""baseRefName":"feature""#);
+                }
+                case.answer_times(program, &answers);
+            }
             fs::write(
                 source.join("factory/workflows/pr-review.yaml"),
                 WORKFLOW.replace(current, &older),
@@ -713,7 +728,7 @@ fn a_trusted_branch_with_an_older_contract_keeps_the_label() {
             commit(&source, "older rules");
             case.reviewed("changes needed", needed);
             case.labels(labels);
-            let out = case.run(&["review", "7", "--trusted-branch", "older"]);
+            let out = case.run(&["review", "7"]);
             assert!(out.status.success(), "{}", text(&out.stderr));
             assert_eq!(case.bodies().len(), 2);
             assert_eq!(case.label_changes(), Vec::<String>::new(), "{contract}");
@@ -1460,6 +1475,29 @@ fn a_failed_dry_run_isnt_counted() {
     assert_eq!(out.status.code(), Some(1));
     assert!(!case.state().join("failed").exists());
     assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X"));
+}
+
+/// No option makes a review use another branch's rules: the watcher refuses `--trusted-branch`
+/// before it calls anything, even when the branch exists.
+fn a_review_with_rules_from_another_branch_is_refused() {
+    let case = Case::new("other-rules");
+    git(
+        &case.dir.join("source"),
+        &["branch", "other-rules", &case.earlier],
+    );
+    for args in [
+        ["review", "7", "--trusted-branch", "other-rules"].as_slice(),
+        ["watch", "--once", "--trusted-branch", "other-rules"].as_slice(),
+    ] {
+        let out = case.run(args);
+        assert!(!out.status.success(), "{args:?}");
+        assert!(
+            text(&out.stderr).contains("`--trusted-branch` isn't an option of this command"),
+            "{}",
+            text(&out.stderr)
+        );
+        assert_eq!(case.calls(), Vec::<String>::new());
+    }
 }
 
 fn a_trusted_branch_without_the_workflow_is_skipped_before_a_claim() {

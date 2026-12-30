@@ -1,6 +1,6 @@
 # Reviews one pull request: docs/factory/workflows/pr-review.md.
-# The runner resolves programs on PATH from the run's working directory, a repository of a
-# branch the operator trusts. `prompts` is the factory/checks/prompts binary. The review step's
+# The runner resolves programs on PATH from the run's working directory, a repository of
+# `main`, the trusted branch. `prompts` is the factory/checks/prompts binary. The review step's
 # prompt is factory/prompts/pr-review/review.md.
 #
 # Inputs: `pull-request` is the pull request to review (schemas/pull-request.schema.json): its
