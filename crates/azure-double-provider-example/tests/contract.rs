@@ -5,6 +5,10 @@
 #[expect(dead_code, reason = "these tests use only part of the process helper")]
 #[path = "../../azure-double/tests/support/child.rs"]
 mod child;
+#[path = "support/http_endpoint.rs"]
+mod http_endpoint;
+#[path = "../../azure-double/tests/support/unseeded.rs"]
+mod unseeded;
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -102,6 +106,33 @@ fn provider_routes_answer_over_http() {
 
     let (status, head, _) = request(port, "GET", "/", b"");
     assert_eq!(status, 200, "the portal still serves its pages: {head}");
+}
+
+/// The widget routes, whose resource type the example's manifest lists, answer a PUT and a GET on
+/// Resource Manager with the widget's name.
+#[test]
+fn widget_routes_answer_a_put_and_a_get_with_the_widget_name() {
+    let mut args = vec!["start"];
+    for option in [
+        "--portal-port",
+        "--resource-manager-port",
+        "--authority-port",
+        "--graph-port",
+        "--key-vault-port",
+    ] {
+        args.extend([option, "0"]);
+    }
+    args.extend(["--output", "json"]);
+    let mut child = Child::spawn(unseeded::command(BIN).args(&args));
+    let port = http_endpoint::port_of(&child.ready()["endpoints"]["resourceManager"]);
+
+    let path = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg1\
+                /providers/Contoso.Example/widgets/widget-7";
+    for (method, body) in [("PUT", &b"{}"[..]), ("GET", b"")] {
+        let (status, head, answer) = request(port, method, path, body);
+        assert_eq!(status, 200, "{method}: {head}");
+        assert_eq!(answer, b"widget-7", "{method}");
+    }
 }
 
 /// A route whose provider declares a 32 MiB body limit receives a body over 16 MiB and refuses

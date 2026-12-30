@@ -9,6 +9,7 @@ use azure_double_provider::{Call, Host, Provider, Response, Route};
 use http::Method;
 
 const WIDGET: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/widgets/{widgetName}";
+const GADGET: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/gadgets/{gadgetName}";
 const SUBSCRIPTION_GADGET: &str =
     "/subscriptions/{subscriptionId}/providers/Contoso.Widgets/gadgets/{gadgetName}";
 
@@ -118,6 +119,26 @@ fn a_manifest_type_that_no_route_of_its_service_serves_stops_startup() {
     assert!(
         borrowed.contains("'copycat'") && borrowed.contains("'Contoso.Widgets/widgets'"),
         "{borrowed}"
+    );
+}
+
+#[test]
+fn a_default_resource_whose_type_the_manifest_does_not_list_stops_startup() {
+    const UNLISTED: Manifest = manifest(&[types("widgets")], Some("gadgets"));
+    // The routes serve the default resource's type, so only the manifest leaves it out.
+    let unlisted = refusal(vec![
+        service(
+            "widgets",
+            vec![
+                route("widget-put", Method::PUT, WIDGET),
+                route("gadget-put", Method::PUT, GADGET),
+            ],
+        )
+        .manifest(UNLISTED),
+    ]);
+    assert!(
+        unlisted.contains("'widgets'") && unlisted.contains("'Contoso.Widgets/gadgets'"),
+        "{unlisted}"
     );
 }
 
