@@ -614,12 +614,14 @@
       "commit": "bbb87f6967ffbf35b1621aa7360c85c30b8ec728",
       "files": [
         "specification/core/7.1/core.json",
+        "specification/git/7.1/git.json",
         "specification/operations/7.1/operations.json",
         "specification/pipelines/7.1/pipelines.json",
         "specification/policy/7.1/policy.json"
       ],
       "info_versions": {
         "specification/core/7.1/core.json": "7.1",
+        "specification/git/7.1/git.json": "7.1",
         "specification/operations/7.1/operations.json": "7.1",
         "specification/pipelines/7.1/pipelines.json": "7.1",
         "specification/policy/7.1/policy.json": "7.1"
@@ -758,6 +760,783 @@
           "line": 1236,
           "method": "GET",
           "path": "/{organization}/_apis/teams"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Get Deleted Repositories",
+          "line": 175,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/deletedrepositories"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Refs Favorites_Create",
+          "line": 227,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/favorites/refs"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Refs Favorites_List",
+          "line": 286,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/favorites/refs"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Refs Favorites_Delete",
+          "line": 352,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/favorites/refs/{favoriteId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Refs Favorites_Get",
+          "line": 401,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/favorites/refs/{favoriteId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Policy Configurations_Get",
+          "line": 458,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/policy/configurations"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Requests_Get Pull Requests By Project",
+          "line": 553,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/pullrequests"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Requests_Get Pull Request By Id",
+          "line": 766,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/pullrequests/{pullRequestId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Get Recycle Bin Repositories",
+          "line": 829,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/recycleBin/repositories"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Delete Repository From Recycle Bin",
+          "line": 881,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/recycleBin/repositories/{repositoryId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Restore Repository From Recycle Bin",
+          "line": 930,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/recycleBin/repositories/{repositoryId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Create",
+          "line": 999,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_List",
+          "line": 1077,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Delete",
+          "line": 1156,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Get Repository",
+          "line": 1211,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Update",
+          "line": 1274,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Annotated Tags_Create",
+          "line": 1355,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/annotatedtags"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Annotated Tags_Get",
+          "line": 1428,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/annotatedtags/{objectId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Blobs_Get Blobs Zip",
+          "line": 1496,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/blobs"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Blobs_Get Blob",
+          "line": 1576,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/blobs/{sha1}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Cherry Picks_Create",
+          "line": 1675,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/cherryPicks"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Cherry Picks_Get Cherry Pick For Ref Name",
+          "line": 1741,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/cherryPicks"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Cherry Picks_Get Cherry Pick",
+          "line": 1804,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/cherryPicks/{cherryPickId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Commits_Get Push Commits",
+          "line": 1868,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/commits"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Commits_Get",
+          "line": 1964,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/commits/{commitId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Commits_Get Changes",
+          "line": 2044,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/commits/{commitId}/changes"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Statuses_Create",
+          "line": 2129,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/commits/{commitId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Statuses_List",
+          "line": 2209,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/commits/{commitId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Commits_Get Commits Batch",
+          "line": 2305,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/commitsbatch"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Diffs_Get",
+          "line": 2408,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/diffs/commits"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Import Requests_Create",
+          "line": 2629,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/importRequests"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Import Requests_Query",
+          "line": 2700,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/importRequests"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Import Requests_Get",
+          "line": 2774,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/importRequests/{importRequestId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Import Requests_Update",
+          "line": 2841,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/importRequests/{importRequestId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Items_List",
+          "line": 2922,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/items"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Items_Get Items Batch",
+          "line": 3141,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/itemsbatch"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Query_Get",
+          "line": 3218,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequestquery"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Requests_Create",
+          "line": 3287,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequests"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Requests_Get Pull Requests",
+          "line": 3366,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequests"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Requests_Get Pull Request",
+          "line": 3593,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequests/{pullRequestId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Requests_Update",
+          "line": 3694,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequests/{pullRequestId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Attachments_List",
+          "line": 3771,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/attachments"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Attachments_Create",
+          "line": 3839,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/attachments/{fileName}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Attachments_Delete",
+          "line": 3928,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/attachments/{fileName}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Attachments_Get",
+          "line": 3992,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/attachments/{fileName}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Commits_Get Pull Request Commits",
+          "line": 4066,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/commits"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iterations_List",
+          "line": 4149,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iterations_Get",
+          "line": 4224,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iteration Changes_Get",
+          "line": 4297,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}/changes"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Commits_Get Pull Request Iteration Commits",
+          "line": 4402,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}/commits"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iteration Statuses_Create",
+          "line": 4494,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iteration Statuses_List",
+          "line": 4583,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iteration Statuses_Update",
+          "line": 4663,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iteration Statuses_Delete",
+          "line": 4748,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}/statuses/{statusId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iteration Statuses_Get",
+          "line": 4827,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}/statuses/{statusId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Labels_Create",
+          "line": 4914,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/labels"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Labels_List",
+          "line": 4996,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/labels"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Labels_Delete",
+          "line": 5071,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/labels/{labelIdOrName}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Labels_Get",
+          "line": 5142,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/labels/{labelIdOrName}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Properties_List",
+          "line": 5221,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/properties"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Properties_Update",
+          "line": 5289,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/properties"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_Create Pull Request Reviewers",
+          "line": 5374,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_Create Unmaterialized Pull Request Reviewer",
+          "line": 5455,
+          "method": "PUT",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_List",
+          "line": 5530,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_Update Pull Request Reviewers",
+          "line": 5601,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_Create Pull Request Reviewer",
+          "line": 5675,
+          "method": "PUT",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_Delete",
+          "line": 5765,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_Get",
+          "line": 5834,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_Update Pull Request Reviewer",
+          "line": 5909,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Share_Share Pull Request",
+          "line": 5993,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/share"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Statuses_Create",
+          "line": 6064,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Statuses_List",
+          "line": 6151,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Statuses_Update",
+          "line": 6223,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Statuses_Delete",
+          "line": 6300,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/statuses/{statusId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Statuses_Get",
+          "line": 6371,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/statuses/{statusId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Threads_Create",
+          "line": 6450,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Threads_List",
+          "line": 6534,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Threads_Get",
+          "line": 6624,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Threads_Update",
+          "line": 6712,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Thread Comments_Create",
+          "line": 6798,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Thread Comments_List",
+          "line": 6887,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Thread Comments_Delete",
+          "line": 6964,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments/{commentId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Thread Comments_Get",
+          "line": 7043,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments/{commentId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Thread Comments_Update",
+          "line": 7123,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments/{commentId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Comment Likes_Create",
+          "line": 7217,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments/{commentId}/likes"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Comment Likes_Delete",
+          "line": 7291,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments/{commentId}/likes"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Comment Likes_List",
+          "line": 7365,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments/{commentId}/likes"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Work Items_List",
+          "line": 7450,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/workitems"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pushes_Create",
+          "line": 7518,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pushes"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pushes_List",
+          "line": 7614,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pushes"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pushes_Get",
+          "line": 7752,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pushes/{pushId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Refs_List",
+          "line": 7837,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/refs"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Refs_Update Ref",
+          "line": 7976,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/refs"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Refs_Update Refs",
+          "line": 8062,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/refs"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Reverts_Create",
+          "line": 8149,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/reverts"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Reverts_Get Revert For Ref Name",
+          "line": 8220,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/reverts"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Reverts_Get Revert",
+          "line": 8288,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/reverts/{revertId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Stats_List",
+          "line": 8352,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/stats/branches"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Suggestions_List",
+          "line": 8482,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/suggestions"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Trees_Get",
+          "line": 8542,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/trees/{sha1}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Merge Bases_List",
+          "line": 8643,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryNameOrId}/commits/{commitId}/mergebases"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Forks_List",
+          "line": 8733,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryNameOrId}/forks/{collectionId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Forks_Create fork sync request",
+          "line": 8808,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryNameOrId}/forkSyncRequests"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Forks_Get Fork Sync Requests",
+          "line": 8882,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryNameOrId}/forkSyncRequests"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Forks_Get fork sync request",
+          "line": 8956,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryNameOrId}/forkSyncRequests/{forkSyncOperationId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Merges_Create",
+          "line": 9028,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryNameOrId}/merges"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Merges_Get",
+          "line": 9108,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryNameOrId}/merges/{mergeOperationId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Get Repository With Parent",
+          "line": 9186,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}?includeParent={includeParent}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Commits_Get Commits",
+          "line": 9250,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/commits?"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Items_Get",
+          "line": 9620,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/items?path={path}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Stats_Get",
+          "line": 9850,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/stats/branches?name={name}"
         },
         {
           "file": "specification/operations/7.1/operations.json",

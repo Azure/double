@@ -27,12 +27,42 @@ const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 /// The fictional personal access token `azure-double-local`, with Basic authentication.
 const PAT: &str = "Basic VnN0c0FnZW50OmF6dXJlLWRvdWJsZS1sb2NhbA==";
 
+// covers: azure-devops Commits_Get
 // covers: azure-devops Configurations_Delete
 // covers: azure-devops Configurations_Get
 // covers: azure-devops Configurations_Update
 // covers: azure-devops Evaluations_List
+// covers: azure-devops Items_Get
 // covers: azure-devops Pipelines_List
 // covers: azure-devops Projects_Get
+// covers: azure-devops Pull Request Iterations_Get
+// covers: azure-devops Pull Request Iterations_List
+// covers: azure-devops Pull Request Labels_Create
+// covers: azure-devops Pull Request Labels_Delete
+// covers: azure-devops Pull Request Labels_List
+// covers: azure-devops Pull Request Reviewers_Create Pull Request Reviewer
+// covers: azure-devops Pull Request Reviewers_Delete
+// covers: azure-devops Pull Request Reviewers_Get
+// covers: azure-devops Pull Request Reviewers_Update Pull Request Reviewer
+// covers: azure-devops Pull Request Reviewers_Update Pull Request Reviewers
+// covers: azure-devops Pull Request Statuses_Create
+// covers: azure-devops Pull Request Statuses_List
+// covers: azure-devops Pull Request Statuses_Update
+// covers: azure-devops Pull Request Thread Comments_Create
+// covers: azure-devops Pull Request Thread Comments_Update
+// covers: azure-devops Pull Request Threads_Create
+// covers: azure-devops Pull Request Threads_Get
+// covers: azure-devops Pull Request Threads_List
+// covers: azure-devops Pull Request Threads_Update
+// covers: azure-devops Pull Requests_Get Pull Request
+// covers: azure-devops Pull Requests_Get Pull Request By Id
+// covers: azure-devops Pull Requests_Get Pull Requests
+// covers: azure-devops Pull Requests_Get Pull Requests By Project
+// covers: azure-devops Pull Requests_Update
+// covers: azure-devops Pushes_List
+// covers: azure-devops Refs_List
+// covers: azure-devops Repositories_Get Repository
+// covers: azure-devops Repositories_List
 // covers: azure-devops Runs_List
 #[test]
 fn released_node_client_scenarios() {

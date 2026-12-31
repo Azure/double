@@ -226,10 +226,11 @@ services:
       api_version: "7.1"
       files:
         - specification/core/7.1/core.json
+        - specification/git/7.1/git.json
         - specification/operations/7.1/operations.json
         - specification/pipelines/7.1/pipelines.json
         - specification/policy/7.1/policy.json
-      unpinned: [Git, Build, Distributed Task, other Azure DevOps APIs]
+      unpinned: [Build, Distributed Task, other Azure DevOps APIs]
   # Azure Double serves Blob, Queue, and Table Storage. Azure Files has no listener.
   - short: storage
     name: Azure Storage
