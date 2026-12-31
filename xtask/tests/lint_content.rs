@@ -384,6 +384,31 @@ fn an_opening_marker_without_its_end_fails_and_a_pull_request_link_after_it_stil
 }
 
 #[test]
+fn an_opening_marker_without_its_end_does_not_take_the_next_block_s_end() {
+    let scratch = Scratch::new("pull-links-borrowed-end");
+    scratch.with_page_sources();
+    scratch.stage(
+        "docs/guide.md",
+        "# Guide\n\n<!-- coverage-matrix:start -->\n| Case |\n\nFixed in [#12](https://github.com/Azure/double/pull/12).\n\n<!-- coverage-matrix:start -->\n| Case |\n<!-- coverage-matrix:end -->\n",
+    );
+
+    let found = scratch.xtask(&["lint-content"]);
+
+    let output = text(&found);
+    assert_eq!(found.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(
+            "docs/guide.md:3: This generated block has no `<!-- coverage-matrix:end -->` line"
+        ),
+        "{output}"
+    );
+    assert!(
+        output.contains("docs/guide.md:6: This line links to a pull request of this repository."),
+        "{output}"
+    );
+}
+
+#[test]
 fn a_relative_pull_request_link_fails_and_code_or_another_host_passes() {
     let scratch = Scratch::new("pull-links-markdown");
     scratch.with_page_sources();

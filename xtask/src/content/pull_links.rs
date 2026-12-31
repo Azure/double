@@ -77,11 +77,15 @@ fn names_a_changelog(words: &[String]) -> bool {
     })
 }
 
-/// Whether a file's words name one release, such as `release-1.2.0`.
+/// Whether a file's words name one release, such as `release-1.2.0` or `release-v1.2.0`. The words
+/// after `release` hold a number, so `release-v` names none.
 fn names_a_release(words: &[String]) -> bool {
-    words.len() > 1
-        && words[0] == "release"
-        && words[1..].iter().all(|word| {
+    let version = words.get(1..).unwrap_or_default();
+    words.first().is_some_and(|word| word == "release")
+        && version
+            .iter()
+            .any(|word| !word.is_empty() && word.chars().all(|c| c.is_ascii_digit()))
+        && version.iter().all(|word| {
             word.trim_start_matches('v')
                 .chars()
                 .all(|c| c.is_ascii_digit())
@@ -135,10 +139,12 @@ pub(super) fn check(path: &str, text: &str) -> Vec<Finding> {
             .and_then(|rest| rest.strip_suffix(":start -->"))
         {
             let end = format!("<!-- {name}:end -->");
-            if let Some(offset) = lines[index + 1..]
+            // The block ends at its end marker, but only if no opener of the same name comes
+            // first: that opener's end belongs to its own block.
+            let next = lines[index + 1..]
                 .iter()
-                .position(|(_, line)| line.trim() == end)
-            {
+                .position(|(_, line)| line.trim() == end || line.trim() == marker);
+            if let Some(offset) = next.filter(|offset| lines[index + 1 + offset].1.trim() == end) {
                 index += offset + 2;
                 continue;
             }
@@ -338,6 +344,19 @@ mod tests {
         assert!(found[1].contains("README.md:5:"), "{found:?}");
     }
 
+    #[test]
+    fn an_opening_marker_without_its_end_keeps_the_next_block_s_end_for_that_block() {
+        let text = "<!-- coverage-matrix:start -->\n| Case |\n\nSee [it](https://github.com/Azure/double/pull/1002).\n\n<!-- coverage-matrix:start -->\n| [Run](https://github.com/Azure/double/pull/1003) |\n<!-- coverage-matrix:end -->\n";
+        let found = messages("docs/services/service-bus/README.md", text);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].contains("README.md:1:"), "{found:?}");
+        assert!(
+            found[0].contains("<!-- coverage-matrix:end -->"),
+            "{found:?}"
+        );
+        assert!(found[1].contains("README.md:4:"), "{found:?}");
+    }
+
     const LINKS: &str = "# Notes\n\nFixed in [#12](https://github.com/Azure/double/pull/12).\nThanks to @newcomer for their first pull request, see [#13](../../pull/13) too.\n";
 
     #[test]
@@ -364,6 +383,7 @@ mod tests {
             "docs/change-log/1.md",
             "docs/release-note.md",
             "docs/release-1.2.0.md",
+            "docs/release-v1.2.0.md",
             "docs/release/v2.md",
             "docs/ReleaseNotes2026.md",
             "docs/ReleaseNotesV2.md",
@@ -387,6 +407,7 @@ mod tests {
             "docs/news-feed.md",
             "docs/exchange-login.md",
             "docs/exchange-logs.md",
+            "docs/release-v.md",
         ] {
             assert_eq!(messages(path, LINKS).len(), 2, "{path}");
         }
