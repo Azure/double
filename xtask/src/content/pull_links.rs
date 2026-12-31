@@ -11,11 +11,10 @@ use super::{Finding, links};
 
 /// The names, with separators removed, of a changelog or release notes, as a file's name, a run
 /// of whole words in it, or a folder above it.
-const NAMES: [&str; 9] = [
+const NAMES: [&str; 8] = [
     "changelog",
     "changelogs",
     "changes",
-    "releases",
     "releasenote",
     "releasenotes",
     "whatsnew",
@@ -103,7 +102,8 @@ fn is_changelog(path: &str) -> bool {
         || names_a_release(&file)
         || parts.iter().any(|folder| {
             let joined = words(folder).concat();
-            NAMES.contains(&joined.as_str()) || joined == "release"
+            // As a file name, such as `releases.md`, these name a guide, not release notes.
+            NAMES.contains(&joined.as_str()) || joined == "release" || joined == "releases"
         })
 }
 
@@ -402,6 +402,8 @@ mod tests {
         for path in [
             "docs/exchanges.md",
             "docs/release-process.md",
+            "docs/releases.md",
+            "docs/releases-guide.md",
             "docs/README.md",
             "docs/factory-history.md",
             "docs/news-feed.md",
