@@ -6,6 +6,7 @@ name: Coverage
 
 on:
   pull_request:
+  merge_group:
   push:
     branches:
       - main
@@ -100,8 +101,11 @@ jobs:
         run: >-
           awk -F: '/^LF:/{f+=$2} /^LH:/{h+=$2} END {printf "Line coverage is %.1f%%, %d of %d lines.\n", 100*h/f, h, f}' target/lcov.info >> "$GITHUB_STEP_SUMMARY"
 
-      # The reporter receives the job token, so this pins its bytes and not only its version.
+      # The reporter receives the job token, so this pins its bytes and not only its version. A merge
+      # queue run sends no report: its branch is temporary, and the push to `main` that follows sends
+      # the report for the same tree.
       - name: Install the Coveralls Reporter
+        if: github.event_name != 'merge_group'
         run: |
           curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
             --output "$RUNNER_TEMP/coveralls" \
@@ -110,6 +114,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/coveralls"
 
       - name: Send the Report to Coveralls
+        if: github.event_name != 'merge_group'
         env:
           COVERALLS_REPO_TOKEN: ${{ github.token }}
           # Tells Coveralls that the token is a GitHub one, as its action does.
