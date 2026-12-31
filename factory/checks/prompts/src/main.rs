@@ -1,5 +1,5 @@
-//! `prompts` checks the evidence a service-build, version-update, official-integration, or
-//! pr-review step returns against that step's contract.
+//! `prompts` checks the evidence a service-build, version-update, official-integration,
+//! pr-review, or review-triage step returns against that step's contract.
 //!
 //! - `prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
 //!   [--shared PATH]... [--draft]` checks one step's output. It validates the output against the schema
@@ -447,6 +447,7 @@ mod shown;
 mod sources;
 mod trailers;
 mod transports;
+mod triage;
 mod update;
 mod usecase;
 mod version;
@@ -1045,10 +1046,30 @@ fn check_step(
             defects.extend(docs::setup(&output, workflow, contract));
         }
         "publish-results" => defects.extend(publish_results(&output, workflow, &input, contract)?),
-        "review" => defects.extend(review::check(&output, input("pull-request"), contract)),
+        step if REVIEWS.contains(&step) => {
+            defects.extend(judged(step, &output, workflow, &input, contract));
+        }
         _ => {}
     }
     Ok(defects)
+}
+
+/// The agent steps of the pr-review and review-triage workflows.
+const REVIEWS: [&str; 3] = ["review", "sort-waiting", "confirm-settled"];
+
+/// The rules for a step in [`REVIEWS`].
+fn judged<'v>(
+    step: &str,
+    output: &Value,
+    workflow: &Path,
+    input: &impl Fn(&str) -> Option<&'v Value>,
+    contract: u8,
+) -> Vec<Defect> {
+    if step == "review" {
+        review::check(output, input("pull-request"), contract)
+    } else {
+        triage::check(step, output, &workflow::root(workflow), input)
+    }
 }
 
 /// The `publish-results` rules: the result reports what acceptance and the scenarios show, from

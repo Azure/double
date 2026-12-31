@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The pull requests that wait for a person",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repository", "items", "context"],
+  "properties": {
+    "repository": { "$ref": "common.schema.json#/$defs/text" },
+    "items": { "description": "The pull requests that wait.", "type": "array", "items": { "$ref": "#/$defs/pull" } },
+    "context": { "description": "Other open pull requests that hold what a maintainer wrote.", "type": "array", "items": { "$ref": "#/$defs/pull" } }
+  },
+  "$defs": {
+    "pull": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "title", "description", "author", "head", "branch", "base_branch", "labelled", "entries"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "author": { "type": "string" },
+        "head": { "$ref": "common.schema.json#/$defs/sha" },
+        "branch": { "$ref": "common.schema.json#/$defs/text" },
+        "base_branch": { "$ref": "common.schema.json#/$defs/text" },
+        "labelled": { "description": "Whether it carries the `needs human review` label.", "type": "boolean" },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "author", "maintainer", "time", "body"],
+            "properties": {
+              "id": { "$ref": "common.schema.json#/$defs/text" },
+              "author": { "type": "string" },
+              "maintainer": { "description": "Whether the author has write access to the repository.", "type": "boolean" },
+              "time": { "type": "string" },
+              "body": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

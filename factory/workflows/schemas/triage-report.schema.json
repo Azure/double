@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The review-triage report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["report", "human", "settled", "fix", "follow_up"],
+  "properties": {
+    "report": { "$ref": "common.schema.json#/$defs/text" },
+    "human": { "$ref": "common.schema.json#/$defs/count" },
+    "settled": { "$ref": "common.schema.json#/$defs/count" },
+    "fix": { "$ref": "common.schema.json#/$defs/count" },
+    "follow_up": { "$ref": "common.schema.json#/$defs/count" }
+  }
+}

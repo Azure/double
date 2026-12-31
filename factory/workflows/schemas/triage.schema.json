@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The waiting items, sorted",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["items"],
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "pull_request", "head", "question", "outcome", "reason", "citation"],
+        "properties": {
+          "id": { "type": "integer", "minimum": 1 },
+          "pull_request": { "type": "integer", "minimum": 1 },
+          "also_waiting": { "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 1 } },
+          "head": { "$ref": "common.schema.json#/$defs/sha" },
+          "question": { "$ref": "common.schema.json#/$defs/text" },
+          "outcome": { "enum": ["settled", "fix", "follow-up", "human"] },
+          "reason": { "$ref": "common.schema.json#/$defs/text" },
+          "citation": { "$ref": "common.schema.json#/$defs/text" },
+          "brief": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["what", "options", "recommendation"],
+            "properties": {
+              "what": { "$ref": "common.schema.json#/$defs/text" },
+              "options": { "type": "array", "minItems": 2, "items": { "$ref": "common.schema.json#/$defs/text" } },
+              "recommendation": { "$ref": "common.schema.json#/$defs/text" }
+            }
+          },
+          "follow_up": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title", "body"],
+            "properties": {
+              "title": { "$ref": "common.schema.json#/$defs/text" },
+              "body": { "$ref": "common.schema.json#/$defs/text" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

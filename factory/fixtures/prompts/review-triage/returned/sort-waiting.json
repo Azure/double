@@ -1,0 +1,13 @@
+{
+  "items": [
+    {
+      "id": 1,
+      "pull_request": 1,
+      "head": "1111111111111111111111111111111111111111",
+      "question": "Is the widget too large to review?",
+      "outcome": "settled",
+      "reason": "The rule allows it.",
+      "citation": "docs/rule.md"
+    }
+  ]
+}
