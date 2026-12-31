@@ -188,7 +188,7 @@ The repository contains only the product and its documentation. It never contain
 
 ## P18: Fix causes, not symptoms
 
-When something fails, find out why and change the thing that caused it. A retry limit, extra check, or workaround that stops the failure from showing doesn't fix it. [For example](https://github.com/Azure/double/pull/546), if a factory step keeps retrying in a loop because an earlier step gave it a bad input, the fix goes in the earlier step, so the loop never starts. A limit that stops the retries can stay too, so a run can't loop forever, but the earlier step still gets fixed.
+When something fails, find out why and change the thing that caused it. A retry limit, extra check, or workaround that stops the failure from showing doesn't fix it. For example, if a factory step keeps retrying in a loop because an earlier step gave it a bad input, the fix goes in the earlier step, so the loop never starts. A limit that stops the retries can stay too, so a run can't loop forever, but the earlier step still gets fixed.
 
 **Why:** Each workaround adds code that someone has to read and keep working. Workarounds pile up on each other, and the original defect is still there underneath them all.
 

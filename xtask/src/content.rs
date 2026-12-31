@@ -17,6 +17,7 @@ mod links;
 mod owners;
 mod pins;
 mod pipes;
+mod pull_links;
 mod registries;
 mod scripts;
 mod service_icons;
@@ -119,8 +120,8 @@ fn count(number: usize, noun: &str) -> String {
     }
 }
 
-/// The findings of the rules that read a source file: the pinned source rule and the named pipe
-/// rule.
+/// The findings of the rules that read a source file or a page: the pinned source rule, the named
+/// pipe rule, and the pull request link rule.
 fn source_rules(path: &str, text: &str) -> Vec<Finding> {
     let mut findings = Vec::new();
     if pins::applies(path) {
@@ -128,6 +129,9 @@ fn source_rules(path: &str, text: &str) -> Vec<Finding> {
     }
     if pipes::applies(path) {
         findings.extend(pipes::check(path, text));
+    }
+    if pull_links::applies(path) {
+        findings.extend(pull_links::check(path, text));
     }
     findings
 }
@@ -232,7 +236,7 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         let documentation = wording::applies(path) || operations::applies(path);
         let shebang = scripts::needs_contents(path);
         let linked = scope == Scope::Tree && (links::applies(path) || operations::applies(path));
-        let source = pins::applies(path) || pipes::applies(path);
+        let source = pins::applies(path) || pipes::applies(path) || pull_links::applies(path);
         // The cloud name rule finds a test module's file from the file that
         // declares it, which the staged check may not see.
         let product = scope == Scope::Tree && cloud_names::applies(path);

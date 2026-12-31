@@ -153,14 +153,14 @@ Start the run where nothing stops `runner run` before the run ends, such as a te
 
 ## Publish the result as a stack
 
-A run builds its whole slice as one change. Split it into a [stack](README.md#delivering-services-in-a-pull-request-stack) before you fix or open anything, because a split made during review repeats the review of every layer. Give each service layer a set of operations a client can use and test together, and put code that layers share at the bottom. The example split into three service layers and a layer of released-agent tests:
+A run builds its whole slice as one change. Split it into a [stack](README.md#delivering-services-in-a-pull-request-stack) before you fix or open anything, because a split made during review repeats the review of every layer. Give each service layer a set of operations a client can use and test together, and put code that layers share at the bottom. The example split into three service layers and a layer of released-agent tests, numbered here from the bottom:
 
 | Layer | What it holds |
 |---|---|
-| [#586](https://github.com/Azure/double/pull/586) | Agent registration and the listener token |
-| [#587](https://github.com/Azure/double/pull/587) | Sessions, job messages, task download, and the commands that queue a job |
-| [#588](https://github.com/Azure/double/pull/588) | The worker's timeline, feed, log, and completion reports |
-| [#568](https://github.com/Azure/double/pull/568) | The released-agent tests and the walkthrough |
+| 1 | Agent registration and the listener token |
+| 2 | Sessions, job messages, task download, and the commands that queue a job |
+| 3 | The worker's timeline, feed, log, and completion reports |
+| 4 | The released-agent tests and the walkthrough |
 
 The example's lower three layers weren't run with the released agent on their own, and a maintainer accepted that. The [evidence instructions](../../.github/instructions/evidence.md) require a released-client test for new emulator behavior, so run the client on each layer where you can, and ask a maintainer where you can't.
 
@@ -180,7 +180,7 @@ Record each commit made by hand with `runner act`. When a split, a fix, or a reb
 
 ## The example run
 
-The example run failed at `build-the-fake` after the step used its attempt limit, so it didn't build the change unattended. It ran on `main` with a local merge of [#544](https://github.com/Azure/double/pull/544), [#549](https://github.com/Azure/double/pull/549), [#546](https://github.com/Azure/double/pull/546), and [#526](https://github.com/Azure/double/pull/526), and spent 204 units.
+The example run failed at `build-the-fake` after the step used its attempt limit, so it didn't build the change unattended. It ran on `main` with local merges of four changes that main lacked: one that leaves reported shared-resource waits out of a step's time limit, one that reads a step's output from a file the agent writes, one that stops retrying a step that another attempt can't fix, and one that gives each service's HTTP test files an owner in the service registry. It spent 204 units.
 
 The code it built registers the released agent and runs the script step. It merged as the four pull requests in [Publish the result as a stack](#publish-the-result-as-a-stack), after review findings were fixed by hand. Before those fixes, the run's five released-agent tests passed on one arm64 Mac, with the commits replayed onto `main`. The merged tests passed on arm64 Linux and fail on macOS. CI skips them, and the factory's acceptance step never ran. The step failed because the service's registered paths had no acceptance folder ([#565](https://github.com/Azure/double/issues/565)). The run also found two other factory defects: a check that matches a generated value inside unrelated text ([#566](https://github.com/Azure/double/issues/566)), and failures on an arm64 Mac ([#567](https://github.com/Azure/double/issues/567)).
 
