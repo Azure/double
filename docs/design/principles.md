@@ -195,6 +195,7 @@ When something fails, find out why and change the thing that caused it. A retry 
 **When it may bend:** A safeguard can land first when the failure is wasting money or blocking other work. Its pull request links the issue for the real fix, and that issue stays open until the cause is fixed.
 
 **Test:** After this change, does the failure still happen, with a safeguard catching it each time?
+
 ## P19: Pit of success
 
 The right thing is the easy, nearly automatic one. The wrong thing is impossible, or fails with a message saying what to do instead. Where breaking a rule would matter, a check enforces it, rather than relying on anyone to follow written advice. A weaker agent gets it right too.
