@@ -220,6 +220,8 @@ The `test` step runs the [concurrent check's engine-free tests](hermetic-runs.md
 
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
+A step doesn't inherit the `CARGO_MANIFEST_*` and `CARGO_PKG_*` variables that `cargo run` sets for this task. A build script that reruns when they change, such as `ring`'s, would otherwise rebuild the running `xtask` executable, which Windows can't replace.
+
 The suite includes both `portal-assets` and `notices`. When all thirteen steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
 
 ```console
