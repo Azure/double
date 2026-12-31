@@ -218,7 +218,10 @@ This rule doesn't cover an agent's name and signature on what it writes for a pe
 
 **Why:** Published text, examples and recordings are copied, quoted and indexed for years, and can't be taken back.
 
-**When it may bend:** Never. Its rank doesn't change that.
+**When it may bend:** Never for a true positive. P20 ranks low because many warnings are false positives, such as:
+
+- made-up placeholders like Alice and Bob, which name no one, even if a real person shares the name;
+- names that credit or legal terms call for, in cited work, third-party notices and licences, copied as their sources give them.
 
 **Test:** Does this expose anyone? Would the person whose name is on it be happy to see it quoted anywhere?
 
