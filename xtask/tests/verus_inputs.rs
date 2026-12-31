@@ -539,12 +539,15 @@ fn naming_a_library_like_an_alias(name: &str, required: &str) -> Scratch {
          secondary = { package = \"support\", path = \"support-next\", optional = true }\n\
          [features]\ndefault = [\"support/extra\"]\n",
     );
-    let manifest = "crates/proof-sample/support/Cargo.toml";
+    name_library_secondary(&pair, "crates/proof-sample/support/Cargo.toml");
+    pair
+}
+
+fn name_library_secondary(pair: &Scratch, manifest: &str) {
     pair.write(
         manifest,
         &format!("{}\n[lib]\nname = \"secondary\"\n", pair.read(manifest)),
     );
-    pair
 }
 
 #[test]
@@ -580,11 +583,7 @@ fn naming_a_registry_library_like_an_alias(name: &str, required: &str) -> Scratc
             &format!("{{\"files\":{{}},\"package\":\"{checksum}\"}}"),
         );
     }
-    let manifest = "registry/support-0.1.0/Cargo.toml";
-    pair.write(
-        manifest,
-        &format!("{}\n[lib]\nname = \"secondary\"\n", pair.read(manifest)),
-    );
+    name_library_secondary(&pair, "registry/support-0.1.0/Cargo.toml");
     pair.write(
         ".cargo/config.toml",
         &format!(
@@ -630,9 +629,11 @@ fn an_inactive_registry_alias_does_not_borrow_another_versions_features() {
     );
 }
 
-#[test]
-fn a_patched_dependency_is_read_from_the_package_that_replaces_it() {
-    let pair = listing_a_tool_copy("binary-patched-dependency", "[\"support/extra\"]");
+/// A pair whose sample depends on `support` 0.1.0 from crates.io, which `[patch]` replaces with a
+/// local package, and whose binary `sample-tool` requires `required`. `dependencies` is the rest
+/// of the sample's manifest.
+fn patching_support(name: &str, required: &str, dependencies: &str) -> Scratch {
+    let pair = listing_a_tool_copy(name, &format!("[\"{required}\"]"));
     write_support(&pair, "crates/proof-sample/support", "0.1.0");
     pair.write(
         "Cargo.toml",
@@ -642,9 +643,114 @@ fn a_patched_dependency_is_read_from_the_package_that_replaces_it() {
         ),
     );
     lock_supports(&pair, &["0.1.0"], "");
+    add_to_sample_manifest(&pair, dependencies);
+    pair
+}
+
+#[test]
+fn a_patched_dependency_is_read_from_the_package_that_replaces_it() {
+    let pair = patching_support(
+        "binary-patched-dependency",
+        "support/extra",
+        "[dependencies]\nsupport = \"=0.1.0\"\n[features]\ndefault = [\"support/extra\"]\n",
+    );
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
+}
+
+/// Asserts that the check stops because it can't tell whether `support` or `secondary` is the
+/// declaration that a default build enables.
+fn assert_ambiguous(pair: &Scratch, required: &str) {
+    let output = pair
+        .command()
+        .env_remove("VERUS_Z3_PATH")
+        .output()
+        .expect("run the check");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "binary sample-tool requires \"{required}\": the declarations `secondary` and \
+             `support` share one resolved dependency, so the check can't tell which one a \
+             default build enables"
+        )),
+        "{stderr}"
+    );
+}
+
+/// `patching_support` with a library named `secondary`, which is also the alias of a second
+/// declaration of the same version. `support` is the first declaration's options.
+fn patching_support_twice(name: &str, required: &str, support: &str, default: &str) -> Scratch {
+    let pair = patching_support(
+        name,
+        required,
+        &format!(
+            "[dependencies]\n\
+             support = {{ version = \"=0.1.0\"{support} }}\n\
+             secondary = {{ package = \"support\", version = \"=0.1.0\", optional = true }}\n\
+             [features]\ndefault = [{default}]\n"
+        ),
+    );
+    name_library_secondary(&pair, "crates/proof-sample/support/Cargo.toml");
+    pair
+}
+
+#[test]
+fn an_inactive_alias_of_a_patched_dependency_is_not_counted() {
+    let pair = patching_support_twice(
+        "binary-patched-alias",
+        "secondary/extra",
+        "",
+        "\"support/extra\"",
+    );
+    assert_ambiguous(&pair, "secondary/extra");
+}
+
+#[test]
+fn a_patched_dependency_shared_with_an_optional_alias_is_ambiguous() {
+    let pair = patching_support_twice(
+        "binary-patched-shared",
+        "support/extra",
+        "",
+        "\"support/extra\"",
+    );
+    assert_ambiguous(&pair, "support/extra");
+}
+
+#[test]
+fn two_optional_declarations_of_a_patched_dependency_are_ambiguous() {
+    let pair = patching_support_twice(
+        "binary-patched-optional",
+        "support/extra",
+        ", optional = true",
+        "\"dep:support\", \"support/extra\"",
+    );
+    assert_ambiguous(&pair, "support/extra");
+}
+
+#[test]
+fn an_inactive_alias_of_the_same_path_is_not_counted() {
+    let pair = listing_a_tool_copy("binary-same-path-alias", "[\"secondary/extra\"]");
+    write_support(&pair, "crates/proof-sample/support", "0.1.0");
+    name_library_secondary(&pair, "crates/proof-sample/support/Cargo.toml");
+    lock_supports(&pair, &["0.1.0"], "");
     add_to_sample_manifest(
         &pair,
-        "[dependencies]\nsupport = \"=0.1.0\"\n[features]\ndefault = [\"support/extra\"]\n",
+        "[dependencies]\nsupport = { path = \"support\" }\n\
+         secondary = { package = \"support\", path = \"support\", optional = true }\n\
+         [features]\ndefault = [\"support/extra\"]\n",
+    );
+    assert_ambiguous(&pair, "secondary/extra");
+}
+
+#[test]
+fn a_normal_and_build_dependency_of_one_name_is_not_ambiguous() {
+    let pair = patching_support(
+        "binary-normal-and-build",
+        "support/extra",
+        "[dependencies]\nsupport = \"=0.1.0\"\n[build-dependencies]\nsupport = \"=0.1.0\"\n\
+         [features]\ndefault = [\"support/extra\"]\n",
     );
     let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
