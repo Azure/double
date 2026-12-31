@@ -685,7 +685,11 @@ pub(crate) fn scenario<'a>(scenarios: &'a mut Value, id: &str) -> &'a mut Value 
 /// where it runs holds [`WRONG_COUNT`].
 /// Without it, or with `--refresh`, it writes its arguments to `docs/services/specs.json`. As
 /// `cargo xtask lint-content`, it prints the text of a `lint-findings` file and fails, and passes
-/// without one.
+/// without one. It refuses any other argument, as an older task does. An `uncovered` file in the
+/// worktree names operations without a test, each as `<service> <OperationId>`. With `--check` it
+/// reports them, with the stale table the task can't write meanwhile, and a first line of
+/// [`NEXT_BUILD_COVERS`] removes the file after one report, as a later build adds those tests.
+/// Without `--check` it reports them and fails too, after `--refresh` has written its arguments.
 const COVERAGE_STAND_IN: &str = r#"fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["lint-content"] {
@@ -696,8 +700,18 @@ const COVERAGE_STAND_IN: &str = r#"fn main() {
         return;
     }
     if args != ["coverage", "--check"] {
-        assert!(args == ["coverage"] || args == ["coverage", "--refresh"], "{args:?}");
-        std::fs::write("docs/services/specs.json", format!("{args:?}\n")).unwrap();
+        if args != ["coverage"] && args != ["coverage", "--refresh"] {
+            eprintln!("error: Usage: cargo xtask coverage [--check | --refresh] [<root>]");
+            std::process::exit(1);
+        }
+        let uncovered = std::fs::read_to_string(std::path::Path::new(WORK).join("uncovered"));
+        if args == ["coverage", "--refresh"] || uncovered.is_err() {
+            std::fs::write("docs/services/specs.json", format!("{args:?}\n")).unwrap();
+        }
+        if let Ok(text) = uncovered {
+            report(&text);
+            std::process::exit(1);
+        }
         return;
     }
     if let Ok(text) = std::fs::read_to_string(std::path::Path::new(WORK).join("findings")) {
@@ -708,9 +722,27 @@ const COVERAGE_STAND_IN: &str = r#"fn main() {
         print!("{text}");
         std::process::exit(1);
     }
+    let uncovered = std::path::Path::new(WORK).join("uncovered");
+    if let Ok(text) = std::fs::read_to_string(&uncovered) {
+        report(&text);
+        eprintln!("docs/services/arm/README.md has a stale operations table. Run `cargo xtask coverage`.");
+        if text.lines().next() == Some(NEXT_BUILD_COVERS) {
+            std::fs::remove_file(uncovered).unwrap();
+        }
+        std::process::exit(1);
+    }
     if std::fs::read_to_string("docs/services.md").is_ok_and(|page| page.contains(WRONG_COUNT)) {
         eprintln!("docs/services.md has a stale coverage table. Run `cargo xtask coverage`.");
         std::process::exit(1);
+    }
+}
+
+fn report(uncovered: &str) {
+    for line in uncovered.lines().filter(|line| *line != NEXT_BUILD_COVERS) {
+        let (short, operation) = line.split_once(' ').unwrap();
+        eprintln!(
+            "crates/{short}/src/lib.rs:1 names the operation {operation}, but no test has a `// covers: {short} {operation}` marker. Mark the HTTP test that sends it."
+        );
     }
 }
 "#;
@@ -718,19 +750,23 @@ const COVERAGE_STAND_IN: &str = r#"fn main() {
 /// A row of the services page that the stand-in for `cargo xtask coverage --check` reports.
 pub(crate) const WRONG_COUNT: &str = "a wrong count";
 
+/// The first line of an `uncovered` file whose operations the next build covers.
+pub(crate) const NEXT_BUILD_COVERS: &str = "next build covers";
+
 /// Writes a small Cargo workspace into `work/xtask` whose `cargo xtask coverage --check` is the
 /// stand-in above, with a lockfile so that `--locked` passes. It is its own workspace, so a test
 /// that writes a root `Cargo.toml` of its own doesn't change it.
 pub(crate) fn coverage_stand_in(work: &Path) {
     let root = work.to_str().expect("a UTF-8 path");
     let source = format!(
-        "const WORK: &str = {root:?};\nconst WRONG_COUNT: &str = {WRONG_COUNT:?};\n\n{COVERAGE_STAND_IN}"
+        "const WORK: &str = {root:?};\nconst WRONG_COUNT: &str = {WRONG_COUNT:?};\n\
+         const NEXT_BUILD_COVERS: &str = {NEXT_BUILD_COVERS:?};\n\n{COVERAGE_STAND_IN}"
     );
     for (path, text) in [
         (".gitignore", "target/\n"),
         (
             ".cargo/config.toml",
-            "[alias]\nxtask = \"run --quiet --manifest-path xtask/Cargo.toml --\"\n",
+            "[alias]\nxtask = \"run --manifest-path xtask/Cargo.toml --\"\n",
         ),
         (
             "xtask/Cargo.toml",
