@@ -128,7 +128,7 @@ fn left_off(reason: &str) -> Box<dyn Error> {
 }
 
 /// `text` as one word of a POSIX shell, in which no character is special.
-fn shell_quoted(text: &str) -> String {
+pub(crate) fn shell_quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
