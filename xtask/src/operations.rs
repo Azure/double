@@ -20,6 +20,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
+
 use self::page::{Tables, Unfilled};
 
 /// The folder that holds a folder for each service's pages.
@@ -312,6 +314,22 @@ impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "line {}: {}", self.line, self.message)
     }
+}
+
+/// The entries of the YAML file `text`, which is one list, each read as a `T`.
+pub(crate) fn entries<T: DeserializeOwned>(text: &str) -> Result<Vec<T>, Problem> {
+    let document = yaml::load(text)?;
+    let problem = |line, message| Problem { line, message };
+    let yaml::Value::List(items) = &document.value else {
+        return Err(problem(
+            document.line,
+            "the file must hold one list".to_owned(),
+        ));
+    };
+    items
+        .iter()
+        .map(|item| schema::entry(item).map_err(|message| problem(item.line, message)))
+        .collect()
 }
 
 /// The folder whose pages say how each operation behaves. Another service's table may give that in

@@ -12,6 +12,7 @@ mod bench;
 mod ci;
 mod cli_guide;
 mod client_endpoints;
+mod clients;
 mod content;
 mod contoso_sample;
 mod coverage;

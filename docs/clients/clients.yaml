@@ -1,0 +1,22 @@
+# The released clients of the client index, README.md beside this file. `cargo xtask pages` writes
+# the index from this file and fails on a key that isn't listed here. Each client has:
+#
+# name: what the index calls the client.
+# group: the language or kind of tool whose table lists it.
+# package: the exact name of the package, as the suite in `pin` spells it.
+# documentation: the publisher's page for the client.
+# pin: the `suite.toml` of an acceptance suite that runs the client. The index takes the version
+#   from it, so don't write a version here.
+# works: `yes`, `partly` or `no`.
+# note: what limits the client, in Markdown whose links start from this folder. A client that works
+#   `partly` or `no` needs one.
+# services: each service that a test uses the client with, by its `short` name in
+#   ../services/services.yaml.
+- name: Azure CLI
+  group: Command-Line Tools
+  package: azure-cli
+  documentation: https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli
+  pin: tests/acceptance/arm/suite.toml
+  works: partly
+  note: Signs in only with [authority validation turned off](../services/entra/README.md#differences-from-azure)
+  services: [arm, entra, graph, storage]

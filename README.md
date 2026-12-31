@@ -63,6 +63,7 @@ The pages run from why to reference. Read down the list, or jump to the one you 
 | [Why Azure Double?](docs/motivation.md) | Why test locally, how to judge a fake, what Azure Double covers, and prior art |
 | [Getting Started](docs/getting-started.md) | Run other Azure CLI commands, sign in with an Azure CLI on your machine in Bash or PowerShell, and point your own application at a service |
 | [Services](docs/services.md) | Each emulated service, its status, and its operations. Each service has a folder that covers what it serves, how to point a released client at it, and its differences from Azure. Azure Double supports only what this page shows |
+| [Clients](docs/clients/README.md) | Released clients by language or tool: whether each works, and the services that a test uses it with |
 | [Samples](docs/samples/contoso-dotnet.md) | Small apps that sign a user in against Azure Double with released Azure clients, each started with one command in its own dev container |
 | [Run Azure Double in a Container](docs/container-image.md) | Pin a version, check a release image against its checksums, build the image locally, and import a tenant |
 | [Run Azure Double with Docker](docs/docker.md) | Pull and run the release image with Docker in place of Podman |
