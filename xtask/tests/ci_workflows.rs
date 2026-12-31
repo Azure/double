@@ -1,5 +1,5 @@
 //! The CI workflow calls every `ci-*.yml` file, so that one CI run covers every job, and every CI
-//! job has a time limit.
+//! job has a time limit longer than its steps' own limits.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -46,21 +46,33 @@ fn the_ci_workflow_calls_every_ci_file_and_nothing_else_triggers_them() {
     assert_eq!(called, files);
 }
 
+/// The workflows whose jobs have time limits: each `ci-*.yml` file, Coverage and Samples.
+fn limited_workflows() -> Vec<(String, Yaml)> {
+    let workflows = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows");
+    let mut names: Vec<String> = fs::read_dir(&workflows)
+        .expect("a readable workflows folder")
+        .map(|entry| {
+            let name = entry.expect("a readable entry").file_name();
+            name.into_string().expect("a UTF-8 file name")
+        })
+        .filter(|name| name.starts_with("ci-"))
+        .collect();
+    names.extend(["coverage.yml".to_owned(), "samples.yml".to_owned()]);
+    names
+        .into_iter()
+        .map(|name| {
+            let workflow = load(&workflows.join(&name));
+            (name, workflow)
+        })
+        .collect()
+}
+
 /// A job without a time limit that hangs runs for GitHub's six hours, and a matrix entry without
 /// a `timeout` leaves its job with no limit.
 #[test]
 fn every_ci_job_and_matrix_entry_has_a_time_limit() {
-    let workflows = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows");
-    let mut names: Vec<String> = fs::read_dir(&workflows)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name.starts_with("ci-"))
-        .collect();
-    names.extend(["coverage.yml".to_owned(), "samples.yml".to_owned()]);
-
     let mut missing = Vec::new();
-    for name in &names {
-        let workflow = load(&workflows.join(name));
+    for (name, workflow) in limited_workflows() {
         for (job, definition) in workflow["jobs"].as_hash().unwrap() {
             let job = format!("{name} {}", job.as_str().unwrap());
             match &definition["timeout-minutes"] {
@@ -80,4 +92,43 @@ fn every_ci_job_and_matrix_entry_has_a_time_limit() {
         }
     }
     assert!(missing.is_empty(), "no time limit: {missing:#?}");
+}
+
+/// A step's own limit lets the steps after it report its failure, but only when the job's limit
+/// is longer. Otherwise GitHub cancels the whole job first, and the later steps never run.
+#[test]
+fn every_step_limit_is_shorter_than_its_job_limit() {
+    let mut too_long = Vec::new();
+    for (name, workflow) in limited_workflows() {
+        for (job, definition) in workflow["jobs"].as_hash().unwrap() {
+            let job_limit = match &definition["timeout-minutes"] {
+                Yaml::Integer(minutes) => *minutes,
+                Yaml::String(_) => definition["strategy"]["matrix"]["entry"]
+                    .as_vec()
+                    .expect("a matrix of entries")
+                    .iter()
+                    .filter_map(|entry| entry["timeout"].as_i64())
+                    .min()
+                    .expect("an entry with a limit"),
+                _ => continue,
+            };
+            let steps = definition["steps"].as_vec().into_iter().flatten();
+            for step in steps.filter(|step| {
+                step["timeout-minutes"]
+                    .as_i64()
+                    .is_some_and(|minutes| minutes >= job_limit)
+            }) {
+                too_long.push(format!(
+                    "{name} {}: step {:?} has {} of the job's {job_limit} minutes",
+                    job.as_str().unwrap(),
+                    step["name"].as_str().unwrap_or("without a name"),
+                    step["timeout-minutes"].as_i64().unwrap(),
+                ));
+            }
+        }
+    }
+    assert!(
+        too_long.is_empty(),
+        "a step limit that can't fire: {too_long:#?}"
+    );
 }
