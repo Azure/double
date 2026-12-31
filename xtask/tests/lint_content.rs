@@ -1534,25 +1534,37 @@ fn the_cloud_name_rule_reads_each_file_an_unsettled_path_may_name() {
 
 /// An inline module's `path` attribute names the folder of the modules declared inside it, so the
 /// production `product` module loads `wrapper/shared.rs`, the file the test-only `wrapper` module
-/// loads too, and the rule reads it.
+/// loads too, and the rule reads it. The attribute may be written before the module or inside it.
 #[test]
 fn the_cloud_name_rule_reads_a_file_an_inline_module_path_loads() {
-    let scratch = Scratch::new("cloud-inline-path");
-    scratch.stage(
-        "crates/a/src/lib.rs",
-        "#[cfg(test)]\nmod wrapper {\n    mod shared;\n}\n\
-         #[cfg(not(test))]\n#[path = \"wrapper\"]\nmod product {\n    mod shared;\n}\n",
-    );
-    scratch.stage("crates/a/src/wrapper/shared.rs", PUBLIC_HOST);
+    for (name, product) in [
+        (
+            "cloud-inline-path",
+            "#[path = \"wrapper\"]\nmod product {\n    mod shared;\n}\n",
+        ),
+        (
+            "cloud-inline-inner-path",
+            "mod product {\n    #![path = \"wrapper\"]\n    mod shared;\n}\n",
+        ),
+    ] {
+        let scratch = Scratch::new(name);
+        scratch.stage(
+            "crates/a/src/lib.rs",
+            &format!(
+                "#[cfg(test)]\nmod wrapper {{\n    mod shared;\n}}\n#[cfg(not(test))]\n{product}"
+            ),
+        );
+        scratch.stage("crates/a/src/wrapper/shared.rs", PUBLIC_HOST);
 
-    let tree = scratch.xtask(&["lint-content"]);
+        let tree = scratch.xtask(&["lint-content"]);
 
-    let output = text(&tree);
-    assert_eq!(tree.status.code(), Some(1), "{output}");
-    assert!(
-        output.contains(&cloud_finding("crates/a/src/wrapper/shared.rs")),
-        "{output}"
-    );
+        let output = text(&tree);
+        assert_eq!(tree.status.code(), Some(1), "{name}: {output}");
+        assert!(
+            output.contains(&cloud_finding("crates/a/src/wrapper/shared.rs")),
+            "{name}: {output}"
+        );
+    }
 }
 
 /// In a module file that isn't a crate root or `mod.rs`, an inline module's `path` attribute is

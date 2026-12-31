@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::{Inputs, PINS, Result, output};
 use crate::cargo;
-use crate::rust_modules::{self, Build, module_folder};
+use crate::rust_modules::{self, Build, inline_folders, module_folder};
 
 const KEYS: [&str; 5] = ["version", "x86-linux-sha256", "rust", "z3", "proofs"];
 const FIELDS: [&str; 5] = ["manifest", "package", "production", "source", "functions"];
@@ -307,74 +307,134 @@ fn package(root: &Path, manifest: &str, name: &str) -> Result<Value> {
     Ok(package.clone())
 }
 
+/// `folder` joined with the value of a `path` attribute, or `None` when the value is absolute.
+/// `..` is resolved here, because Windows doesn't resolve it in a canonical path.
+fn join(folder: &Path, path: &str) -> Option<PathBuf> {
+    let mut joined = folder.to_path_buf();
+    for component in Path::new(path).components() {
+        match component {
+            Component::Normal(name) => joined.push(name),
+            Component::CurDir => {}
+            Component::ParentDir if joined.pop() => {}
+            _ => return None,
+        }
+    }
+    Some(joined)
+}
+
 /// Follows `mod name;` declarations from a crate root to `target`. Returns the module path
 /// and the files on the way, or `None` when no declaration reaches it. A module that only a test
-/// build compiles, or whose file a `path` attribute names, doesn't count. A declaration behind a
-/// condition that depends on more than whether the build is a test fails the check, because it
-/// can't be settled whether production compiles the module.
+/// build compiles, or whose file a `path` attribute on its `mod name;` names, doesn't count. A
+/// `path` attribute on an inline module selects the folder of the files declared inside it. A
+/// declaration behind a condition that depends on more than whether the build is a test, or in an
+/// inline module whose folder can't be told, fails the check, because it can't be settled which
+/// file production compiles.
 fn modules(root: &Path, from: &Path, target: &Path) -> Option<Result<(Vec<String>, Inputs)>> {
-    let mut file = from.to_path_buf();
-    let mut path = Vec::new();
-    let mut links = Inputs::new();
-    while file != target {
-        let text = match fs::read_to_string(&file) {
-            Ok(text) => text,
-            Err(error) => {
-                return Some(Err(
-                    format!("cannot read {}: {error}", file.display()).into()
-                ));
-            }
+    follow(root, from, true, target, &mut BTreeSet::new())
+}
+
+/// [`modules`] from `file`, leaving out the files in `searched`.
+fn follow(
+    root: &Path,
+    file: &Path,
+    crate_root: bool,
+    target: &Path,
+    searched: &mut BTreeSet<PathBuf>,
+) -> Option<Result<(Vec<String>, Inputs)>> {
+    if file == target {
+        return Some(Ok((Vec::new(), Inputs::new())));
+    }
+    if !searched.insert(file.to_path_buf()) {
+        return None;
+    }
+    let text = match fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) => {
+            return Some(Err(
+                format!("cannot read {}: {error}", file.display()).into()
+            ));
+        }
+    };
+    let declared = match rust_modules::modules(&text) {
+        Ok(declared) => declared,
+        Err(error) => {
+            return Some(Err(format!(
+                "cannot read {} as Rust tokens: {error}",
+                file.display()
+            )
+            .into()));
+        }
+    };
+    let relative = slash(file.strip_prefix(root).ok()?);
+    let folder = module_folder(file, crate_root);
+    for module in declared {
+        let name = module.path.last()?;
+        if module.path_attribute || module.build == Build::Test {
+            continue;
+        }
+        let unfollowed = || {
+            format!(
+                "{relative}:{}: the check can't tell which folder holds mod {name}; because of \
+                 the path attributes on the inline modules around it. Use one relative path in a \
+                 plain string without escapes.",
+                module.line
+            )
         };
-        let declared = match rust_modules::modules(&text) {
-            Ok(declared) => declared,
-            Err(error) => {
-                return Some(Err(format!(
-                    "cannot read {} as Rust tokens: {error}",
-                    file.display()
-                )
-                .into()));
-            }
+        let Some(folders) = inline_folders(file, vec![folder.clone()], &module, join) else {
+            return Some(Err(unfollowed().into()));
         };
-        let relative = slash(file.strip_prefix(root).ok()?);
-        let folder = module_folder(&file, path.is_empty());
-        let mut next = None;
-        for module in declared {
-            let inner = module
-                .path
-                .iter()
-                .fold(folder.clone(), |folder, name| folder.join(name));
+        // Why the check can't settle which file production compiles here, if it can't.
+        let unsettled = match &module.build {
+            Build::Unsettled(condition) => Some(format!(
+                "{relative}:{}: mod {name}; is behind {condition}, so the check can't settle \
+                 whether a production build compiles it. Use cfg(test), cfg(not(test)) \
+                 or no condition on the way to the listed source.",
+                module.line
+            )),
+            _ if folders.len() > 1 => Some(unfollowed()),
+            _ => None,
+        };
+        let mut candidates: Vec<PathBuf> = folders
+            .into_iter()
+            .map(|folder| folder.join(name))
+            .collect();
+        let holding = candidates
+            .iter()
+            .find(|inner| target.starts_with(inner) || target == inner.with_extension("rs"))
+            .cloned();
+        let on_the_way = holding.is_some();
+        if let Some(inner) = holding {
+            if let Some(reason) = unsettled {
+                return Some(Err(reason.into()));
+            }
+            candidates = vec![inner];
+        }
+        // A file in another folder can still reach the target through an inline module's `path`.
+        for inner in candidates {
             let flat = inner.with_extension("rs");
-            if (!target.starts_with(&inner) && target != flat) || module.path_attribute {
+            let child = if flat.is_file() {
+                flat
+            } else {
+                inner.join("mod.rs")
+            };
+            if !on_the_way && !child.is_file() {
                 continue;
             }
-            match module.build {
-                Build::Production if next.is_none() => {
-                    let child = if flat.is_file() {
-                        flat
-                    } else {
-                        inner.join("mod.rs")
-                    };
-                    next = Some((module.path, child));
+            match follow(root, &child, false, target, searched) {
+                Some(Ok((mut path, mut links))) => {
+                    if let Some(reason) = unsettled {
+                        return Some(Err(reason.into()));
+                    }
+                    path.splice(0..0, module.path);
+                    links.insert(relative, text);
+                    return Some(Ok((path, links)));
                 }
-                Build::Unsettled(condition) => {
-                    return Some(Err(format!(
-                        "{relative}:{}: mod {}; is behind {condition}, so the check can't settle \
-                         whether a production build compiles it. Use cfg(test), cfg(not(test)) \
-                         or no condition on the way to the listed source.",
-                        module.line,
-                        module.path.last().map_or("", String::as_str)
-                    )
-                    .into()));
-                }
-                Build::Production | Build::Test => {}
+                Some(Err(error)) => return Some(Err(error)),
+                None => {}
             }
         }
-        links.insert(relative, text);
-        let (names, child) = next?;
-        path.extend(names);
-        file = child;
     }
-    Some(Ok((path, links)))
+    None
 }
 #[cfg(test)]
 mod tests {
