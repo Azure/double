@@ -411,6 +411,10 @@ const TESTS: &[harness::Test] = &[
         walk::unanswered_build_question_fails_naming_it,
     ),
     (
+        "harness_runner_starts_without_the_build_output",
+        walk::harness_runner_starts_without_the_build_output,
+    ),
+    (
         "scenarios_question_routes_back_and_resumes",
         walk::scenarios_question_routes_back_and_resumes,
     ),
@@ -1973,5 +1977,7 @@ fn main() -> ExitCode {
     {
         return stand_in::copilot(&args, script);
     }
-    harness::main(TESTS, &args)
+    let code = harness::main(TESTS, &args);
+    walk::remove_runner_copy();
+    code
 }
