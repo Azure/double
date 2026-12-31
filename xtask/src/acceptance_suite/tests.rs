@@ -11,8 +11,8 @@ use crate::scratch::Scratch;
 use super::azure::{Client, Fixture, Program, staged};
 use super::{
     DOTNET_SDK, GRAPH_UNRECORDED, IDENTITY_UNRECORDED, ROOT, SUITES, Suite, TOOLS, Target,
-    copy_tree, dotnet_script, exit_status, has_addresses, parse, pin, pinned_image, prepare,
-    suite_directory, tools_tag,
+    copy_tree, exit_status, has_addresses, parse, pin, pinned_image, prepare, suite_directory,
+    tools_tag,
 };
 use crate::workspace_root;
 
@@ -530,9 +530,9 @@ fn a_program_for_azure_is_built_with_every_file_its_project_includes() {
 fn a_program_for_azure_is_built_in_its_projects_folder() {
     let scratch = Scratch::new("xtask", "suite-project");
     for (name, folder) in [
-        ("storage", "/build/."),
-        ("storage/blob", "/build/blob/."),
-        ("key-vault", "/build/dotnet"),
+        ("storage", "."),
+        ("storage/blob", "blob/."),
+        ("key-vault", "dotnet"),
     ] {
         let suite = SUITES.iter().find(|suite| suite.name == name).expect(name);
         let client = suite.azure.as_ref().expect(name);
@@ -542,17 +542,7 @@ fn a_program_for_azure_is_built_in_its_projects_folder() {
         });
         let work = scratch.path(name);
         let staged = staged(workspace_root(), suite, &work).expect("a copy");
-        assert_eq!(
-            dotnet_script(
-                &staged.project(project.expect(name)),
-                None,
-                "dotnet publish"
-            ),
-            format!(
-                "cp -r /source /build && cd {folder} && dotnet restore --locked-mode && \
-                 dotnet publish"
-            )
-        );
+        assert_eq!(staged.project(project.expect(name)), folder);
     }
     scratch.remove().expect("the scratch folder is removed");
 }

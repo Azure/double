@@ -18,8 +18,6 @@ use std::path::{Path, PathBuf};
 use std::process::{self, Command, ExitCode, Stdio};
 
 use crate::{cargo, engine, package, succeeded, workspace_root};
-#[cfg(test)]
-use dotnet::dotnet_script;
 use dotnet::{DOTNET_SDK, dotnet_run, mount, pinned_image};
 
 const USAGE: &str = "Usage: cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription> --test-tenant <tenant-id>]";

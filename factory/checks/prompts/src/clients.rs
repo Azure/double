@@ -31,13 +31,13 @@ pub(crate) fn build(root: &Path, commit: &str, patterns: &[String]) -> Vec<Defec
 }
 
 fn compile(root: &Path, commit: &str, patterns: &[String]) -> Result<Vec<Defect>, String> {
+    // `-z` gives each name as it is, where a listing by lines quotes some.
     let listing = git(
         root,
         &[
-            "-c",
-            "core.quotepath=off",
             "ls-tree",
             "-r",
+            "-z",
             "--full-tree",
             "--name-only",
             commit,
@@ -47,7 +47,7 @@ fn compile(root: &Path, commit: &str, patterns: &[String]) -> Result<Vec<Defect>
     )?;
     let listing = String::from_utf8_lossy(&listing);
     let projects: Vec<&str> = listing
-        .lines()
+        .split('\0')
         .filter(|file| {
             file.ends_with(".csproj")
                 && patterns
@@ -74,14 +74,20 @@ fn compile(root: &Path, commit: &str, patterns: &[String]) -> Result<Vec<Defect>
 /// suites that compile code only there publish it, and a project without one still builds.
 fn program(tree: &Path, project: &str) -> Result<(), String> {
     let (folder, file) = project.rsplit_once('/').unwrap_or(("", project));
-    let sdk = sdk(tree, folder).ok_or_else(|| {
+    let (containerfile, sdk) = sdk(tree, folder).ok_or_else(|| {
         format!(
             "no `Client.Containerfile` in its folder, a folder above it in its suite, or \
              {DEFAULT_SUITE} builds from a .NET SDK image"
         )
     })?;
-    let build = format!("dotnet build --no-restore -c Test '{file}'");
-    let output = dotnet_run("podman", &sdk, tree, folder, Some(file), None, &build)
+    if !pinned(&sdk) {
+        return Err(format!(
+            "`{containerfile}` builds from `{sdk}`, which needs both a tag and an `@sha256:` \
+             digest, so that one commit always compiles in one image"
+        ));
+    }
+    let build = "dotnet build --no-restore -c Test \"$2\"";
+    let output = dotnet_run("podman", &sdk, tree, folder, Some(file), None, build)
         .stdin(Stdio::null())
         .output()
         .map_err(|error| format!("cannot run podman: {error}"))?;
@@ -89,21 +95,35 @@ fn program(tree: &Path, project: &str) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "`dotnet restore --locked-mode && {build}` failed with {}:\n{}",
+        "`dotnet restore --locked-mode && {build}` failed on `{file}` with {}:\n{}",
         output.status,
         crate::operations::both(&output.stdout, &output.stderr)
     ))
 }
 
 /// The SDK image of the nearest `Client.Containerfile` that names one, from `folder` up to the
-/// suite's own folder, or of [`DEFAULT_SUITE`]'s for a suite that has none yet.
-fn sdk(tree: &Path, folder: &str) -> Option<String> {
+/// suite's own folder, or of [`DEFAULT_SUITE`]'s for a suite that has none yet, with that
+/// Containerfile's path. It finds a reference with no tag too, for [`pinned`] to refuse.
+fn sdk(tree: &Path, folder: &str) -> Option<(String, String)> {
     Path::new(folder)
         .ancestors()
         .take_while(|folder| folder.starts_with(SUITES) && *folder != Path::new(SUITES))
         .chain([Path::new(DEFAULT_SUITE)])
         .find_map(|folder| {
-            let text = fs::read_to_string(tree.join(folder).join("Client.Containerfile")).ok()?;
-            pinned_image(&text, DOTNET_SDK).map(str::to_owned)
+            let containerfile = format!("{}/Client.Containerfile", folder.display());
+            let text = fs::read_to_string(tree.join(&containerfile)).ok()?;
+            let image = pinned_image(&text, DOTNET_SDK.trim_end_matches(':'))?.to_owned();
+            Some((containerfile, image))
         })
+}
+
+/// Whether `image` has both a tag and a digest.
+fn pinned(image: &str) -> bool {
+    image.split_once("@sha256:").is_some_and(|(name, digest)| {
+        name.rsplit('/')
+            .next()
+            .is_some_and(|last| last.contains(':'))
+            && digest.len() == 64
+            && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
 }
