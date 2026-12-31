@@ -1,4 +1,4 @@
-//! The operations snapshot: each pinned specification's operations, read once from the specs
+//! The operations snapshot: each pinned specification's operations, read once from the pin's
 //! repository and checked in, so the coverage check runs offline.
 
 use std::cmp::Ordering;
@@ -8,12 +8,14 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
+use azure_double_service_registry::SPECS;
+
 use super::pins::{Pin, under};
 
-/// The raw file host of the specs repository.
-const RAW: &str = "https://raw.githubusercontent.com/Azure/azure-rest-api-specs";
-/// The contents endpoint of the specs repository, which lists a folder without a sign-in.
-const CONTENTS: &str = "https://api.github.com/repos/Azure/azure-rest-api-specs/contents";
+/// GitHub's raw file host, which serves a file under its repository and commit.
+const RAW: &str = "https://raw.githubusercontent.com";
+/// GitHub's API for a repository, whose `contents` lists a folder without a sign-in.
+const REPOSITORIES: &str = "https://api.github.com/repos";
 /// The HTTP methods a path item of an `OpenAPI` 2.0 document can hold, in lowercase.
 const METHODS: [&str; 7] = ["get", "put", "post", "patch", "delete", "head", "options"];
 
@@ -32,6 +34,7 @@ pub(crate) struct Operation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Spec {
     pub(crate) short: String,
+    pub(crate) repository: String,
     pub(crate) commit: String,
     pub(crate) api_version: String,
     pub(crate) files: Vec<String>,
@@ -44,9 +47,11 @@ pub(crate) struct Spec {
 }
 
 impl Spec {
-    /// Whether the snapshot entry was read for `pin`'s commit, version, files, and paths.
+    /// Whether the snapshot entry was read for `pin`'s repository, commit, version, files, and
+    /// paths.
     pub(crate) fn matches(&self, pin: &Pin) -> bool {
         self.short == pin.short
+            && self.repository == pin.repository
             && self.commit == pin.commit
             && self.api_version == pin.api_version
             && self.files == pin.files
@@ -80,6 +85,9 @@ pub(crate) fn to_text(specs: &[Spec]) -> String {
                 "newer_stable": spec.newer_stable,
                 "operations": operations,
             });
+            if spec.repository != SPECS {
+                service["repository"] = json!(spec.repository);
+            }
             if !spec.only_paths.is_empty() {
                 service["only_paths"] = json!(spec.only_paths);
             }
@@ -133,6 +141,10 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
                     .ok()
                     .ok_or_else(malformed)?,
             };
+            let repository = match &service["repository"] {
+                Value::Null => SPECS.to_owned(),
+                repository => repository.as_str().ok_or_else(malformed)?.to_owned(),
+            };
             let newer_stable = strings("newer_stable").ok_or_else(malformed)?;
             // The page names each of these files with its version and says that it isn't pinned.
             if newer_stable
@@ -143,6 +155,7 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
             }
             Ok(Spec {
                 short: string(service, "short").ok_or_else(malformed)?,
+                repository,
                 commit: string(service, "commit").ok_or_else(malformed)?,
                 api_version: string(service, "api_version").ok_or_else(malformed)?,
                 newer_stable,
@@ -155,9 +168,9 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
 }
 
 /// Reads each pin's specification files and newer stable versions through `fetch`, which returns
-/// the body of a URL. Each file sits in the `stable/<version>/` or `preview/<version>/` folder of
-/// its own version, which may differ from the pin's `api_version`, such as a resource-manager file
-/// beside a data-plane one, so each file is compared with the stable versions of its own surface.
+/// the body of a URL. Each file sits in the folder of its own version, which may differ from the
+/// pin's `api_version`, such as a resource-manager file beside a data-plane one, so each file is
+/// compared with the stable versions of its own surface.
 pub(crate) fn refresh(
     pins: &[Pin],
     fetch: &dyn Fn(&str) -> Result<String, String>,
@@ -167,11 +180,11 @@ pub(crate) fn refresh(
             let mut operations = Vec::new();
             let mut newer_stable: Vec<String> = Vec::new();
             for file in &pin.files {
-                let text = fetch(&format!("{RAW}/{}/{file}", pin.commit))?;
+                let text = fetch(&raw(pin, file))?;
                 operations.extend(counted_in(pin, file, &text)?);
                 let folder = location(file).ok_or_else(|| {
                     format!(
-                        "The specification file {file} isn't in a `stable/<version>/` or `preview/<version>/` folder."
+                        "The specification file {file} isn't in a `stable/<version>/`, `preview/<version>/`, or `specification/<area>/<version>/` folder, where an area's version starts with a digit."
                     )
                 })?;
                 for missing in newer_than(&folder, pin, fetch)? {
@@ -182,6 +195,7 @@ pub(crate) fn refresh(
             }
             Ok(Spec {
                 short: pin.short.clone(),
+                repository: pin.repository.clone(),
                 commit: pin.commit.clone(),
                 api_version: pin.api_version.clone(),
                 files: pin.files.clone(),
@@ -191,6 +205,11 @@ pub(crate) fn refresh(
             })
         })
         .collect()
+}
+
+/// The URL of the text of `file` at the commit of `pin`.
+fn raw(pin: &Pin, file: &str) -> String {
+    format!("{RAW}/{}/{}/{file}", pin.repository, pin.commit)
 }
 
 /// The operations of `file`, whose text is `text`, that `pin` counts, in file order. A path in the
@@ -223,20 +242,28 @@ fn newer_than(
     pin: &Pin,
     fetch: &dyn Fn(&str) -> Result<String, String>,
 ) -> Result<Vec<String>, String> {
-    let contents = |path: &str| fetch(&format!("{CONTENTS}/{path}?ref={}", pin.commit));
-    if folder.preview
+    let contents = |path: &str| {
+        fetch(&format!(
+            "{REPOSITORIES}/{}/contents/{path}?ref={}",
+            pin.repository, pin.commit
+        ))
+    };
+    if folder.kind == Kind::Preview
         && !names_in(&contents(folder.surface)?, "dir")?
             .iter()
             .any(|name| name == "stable")
     {
         return Ok(Vec::new());
     }
-    let stable = format!("{}/stable", folder.surface);
-    let mut versions = names_in(&contents(&stable)?, "dir")?;
+    let parent = match folder.kind {
+        Kind::Stable | Kind::Preview => format!("{}/stable", folder.surface),
+        Kind::Area => folder.surface.to_owned(),
+    };
+    let mut versions = names_in(&contents(&parent)?, "dir")?;
     versions.retain(|version| newer(version, folder.version) == Ordering::Greater);
     versions.sort_by(|left, right| newer(right, left));
     for version in versions {
-        let path = format!("{stable}/{version}");
+        let path = format!("{parent}/{version}");
         let mut files = names_in(&contents(&path)?, "file")?;
         files.retain(|name| {
             Path::new(name)
@@ -249,16 +276,38 @@ fn newer_than(
                 pin.short
             ));
         }
-        let missing: Vec<String> = files
+        let mut missing: Vec<String> = files
             .iter()
             .map(|name| format!("{path}/{name}"))
             .filter(|file| !pin.files.contains(file))
             .collect();
+        if folder.kind == Kind::Area {
+            let mut stable = Vec::new();
+            for file in missing {
+                if !is_preview(&file, &fetch(&raw(pin, &file))?)? {
+                    stable.push(file);
+                }
+            }
+            missing = stable;
+        }
         if !missing.is_empty() {
             return Ok(missing);
         }
     }
     Ok(Vec::new())
+}
+
+/// Whether `text`, the specification `file`, gives a preview version in its `info.version`, such as
+/// `7.2-preview`. Only the document says so in an area's version folder, `7.2`.
+fn is_preview(file: &str, text: &str) -> Result<bool, String> {
+    document(file, text)?["info"]["version"]
+        .as_str()
+        .map(|version| version.contains("-preview"))
+        .ok_or_else(|| {
+            format!(
+                "The specification {file} has no `info.version`, so the task can't tell whether it is a stable version."
+            )
+        })
 }
 
 /// Returns the body of `url` from `curl`, which fails on an HTTP error.
@@ -279,10 +328,16 @@ pub(crate) fn curl(url: &str) -> Result<String, String> {
         .map_err(|error| format!("The body of {url} isn't UTF-8: {error}."))
 }
 
+/// The JSON document `text`, which `file` names. Some specifications start with a byte order mark,
+/// which JSON doesn't allow.
+fn document(file: &str, text: &str) -> Result<Value, String> {
+    serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(text))
+        .map_err(|error| format!("The specification {file} isn't JSON: {error}."))
+}
+
 /// The operations of the `OpenAPI` 2.0 document `text`, which `file` names, in file order.
 pub(crate) fn operations_in(file: &str, text: &str) -> Result<Vec<Operation>, String> {
-    let document: Value = serde_json::from_str(text)
-        .map_err(|error| format!("The specification {file} isn't JSON: {error}."))?;
+    let document = document(file, text)?;
     let mut operations = Vec::new();
     for key in ["paths", "x-ms-paths"] {
         let Some(paths) = document[key].as_object() else {
@@ -318,43 +373,64 @@ fn line_of(text: &str, id: &str) -> Option<u64> {
     u64::try_from(index + 1).ok()
 }
 
-/// Where a specification file sits: the surface folder that holds its `stable` and `preview`
-/// folders, the kind of folder, and the version folder within it.
+/// The folder that holds a specification file's version folder.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Stable,
+    Preview,
+    /// The folder of an area, such as `specification/git`, which holds stable and preview versions
+    /// alike.
+    Area,
+}
+
+/// Where a specification file sits: the surface folder, which holds its `stable` and `preview`
+/// folders or is its area's folder, the kind of folder, and the version folder within it.
 struct Location<'f> {
     surface: &'f str,
-    preview: bool,
+    kind: Kind,
     version: &'f str,
 }
 
 /// The location of `file`, from the last `stable/<version>/` or `preview/<version>/` folder in its
-/// path, or none when it sits in neither.
+/// path, or else from its `specification/<area>/<version>/` folder, or none when it sits in none of
+/// them.
 fn location(file: &str) -> Option<Location<'_>> {
-    file.rmatch_indices('/').find_map(|(index, _)| {
+    let staged = file.rmatch_indices('/').find_map(|(index, _)| {
         let rest = &file[index + 1..];
         let (kind, after) = rest.split_once('/')?;
-        let preview = match kind {
-            "stable" => false,
-            "preview" => true,
+        let kind = match kind {
+            "stable" => Kind::Stable,
+            "preview" => Kind::Preview,
             _ => return None,
         };
         let (version, _) = after.split_once('/')?;
         (!version.is_empty()).then_some(Location {
             surface: &file[..index],
-            preview,
+            kind,
             version,
         })
+    });
+    staged.or_else(|| {
+        let (folder, _) = file.rsplit_once('/')?;
+        let (surface, version) = folder.rsplit_once('/')?;
+        let area = surface.strip_prefix("specification/")?;
+        (!area.contains('/') && version.starts_with(|first: char| first.is_ascii_digit()))
+            .then_some(Location {
+                surface,
+                kind: Kind::Area,
+                version,
+            })
     })
 }
 
-/// The API version of `file`, from the `stable/<version>/` or `preview/<version>/` folder that
-/// holds it.
+/// The API version of `file`, from the version folder that holds it.
 pub(crate) fn file_version(file: &str) -> Option<&str> {
     location(file).map(|location| location.version)
 }
 
 /// The title of the API that `file` specifies, from the folder that holds its `stable` or `preview`
-/// folder: its words apart and capitalized, without a `Microsoft.` prefix, such as `Blob Storage`
-/// for `Microsoft.BlobStorage`.
+/// folder, or from its area's folder: its words apart and capitalized, without a `Microsoft.`
+/// prefix, such as `Blob Storage` for `Microsoft.BlobStorage`.
 pub(crate) fn api_title(file: &str) -> Option<String> {
     let surface = location(file)?.surface;
     let folder = surface.rsplit('/').next().unwrap_or(surface);
@@ -456,6 +532,7 @@ mod tests {
             service: "Vault".to_owned(),
             short: "vault".to_owned(),
             name: "Vault secrets".to_owned(),
+            repository: SPECS.to_owned(),
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "7.5".to_owned(),
             files: vec!["specification/vault/stable/7.5/secrets.json".to_owned()],
@@ -479,6 +556,10 @@ mod tests {
             let file = format!("specification/{folder}/stable/2026-04-06/api.json");
             assert_eq!(api_title(&file).as_deref(), Some(title), "{file}");
         }
+        assert_eq!(
+            api_title("specification/distributedTask/7.1/api.json").as_deref(),
+            Some("Distributed Task")
+        );
         assert_eq!(api_title("specification/api.json"), None);
     }
 
@@ -505,6 +586,16 @@ mod tests {
                 ("RestoreSecret", "POST", "/secrets?restore", 15),
             ]
         );
+    }
+
+    #[test]
+    fn a_byte_order_mark_changes_no_operation() {
+        let marked = format!("\u{feff}{DOCUMENT}");
+
+        let operations = operations_in("secrets.json", &marked).unwrap();
+
+        assert_eq!(operations.len(), 3);
+        assert_eq!(operations, operations_in("secrets.json", DOCUMENT).unwrap());
     }
 
     #[test]
@@ -595,14 +686,86 @@ mod tests {
     }
 
     #[test]
-    fn a_file_outside_a_stable_or_preview_version_folder_is_refused() {
-        let mut pin = pin();
-        pin.files = vec!["specification/vault/beta/7.5/secrets.json".to_owned()];
+    fn a_file_outside_a_version_folder_is_refused() {
         let fetch = |_: &str| Ok(DOCUMENT.to_owned());
+        for file in [
+            "specification/vault/beta/7.5/secrets.json",
+            "specification/vault/server-9.1/secrets.json",
+        ] {
+            let mut pin = pin();
+            pin.files = vec![file.to_owned()];
+
+            assert_eq!(
+                refresh(&[pin], &fetch).unwrap_err(),
+                format!(
+                    "The specification file {file} isn't in a `stable/<version>/`, `preview/<version>/`, or `specification/<area>/<version>/` folder, where an area's version starts with a digit."
+                )
+            );
+        }
+    }
+
+    /// A pin of `specification/vault/7.1/secrets.json` in the repository `Contoso/specs`, and a stub
+    /// whose area folder also holds the version `7.2`, a newer one, `7.3`, and a server's own
+    /// `server-9.1`. The file at `7.2` is stable, and the one at `7.3` has the document `newest`.
+    fn area(newest: &str) -> (Pin, impl Fn(&str) -> Result<String, String>) {
+        let mut pin = pin();
+        pin.repository = "Contoso/specs".to_owned();
+        pin.api_version = "7.1".to_owned();
+        pin.files = vec!["specification/vault/7.1/secrets.json".to_owned()];
+        let newest = newest.to_owned();
+        let fetch = move |url: &str| -> Result<String, String> {
+            Ok(match url {
+                "https://raw.githubusercontent.com/Contoso/specs/0123456789abcdef0123456789abcdef01234567/specification/vault/7.1/secrets.json" => DOCUMENT,
+                "https://raw.githubusercontent.com/Contoso/specs/0123456789abcdef0123456789abcdef01234567/specification/vault/7.2/secrets.json" => r#"{"info": {"version": "7.2"}}"#,
+                "https://raw.githubusercontent.com/Contoso/specs/0123456789abcdef0123456789abcdef01234567/specification/vault/7.3/secrets.json" => newest.as_str(),
+                "https://api.github.com/repos/Contoso/specs/contents/specification/vault?ref=0123456789abcdef0123456789abcdef01234567" => r#"[{"name":"7.1","type":"dir"},{"name":"7.2","type":"dir"},{"name":"7.3","type":"dir"},{"name":"server-9.1","type":"dir"}]"#,
+                "https://api.github.com/repos/Contoso/specs/contents/specification/vault/7.2?ref=0123456789abcdef0123456789abcdef01234567"
+                | "https://api.github.com/repos/Contoso/specs/contents/specification/vault/7.3?ref=0123456789abcdef0123456789abcdef01234567" => r#"[{"name":"secrets.json","type":"file"}]"#,
+                other => return Err(format!("unexpected {other}")),
+            }
+            .to_owned())
+        };
+        (pin, fetch)
+    }
+
+    #[test]
+    fn refresh_reads_a_pin_of_another_repository() {
+        let (pin, fetch) = area(r#"{"info": {"version": "7.3"}}"#);
+
+        let specs = refresh(std::slice::from_ref(&pin), &fetch).unwrap();
+
+        assert_eq!(specs[0].operations.len(), 3);
+        assert_eq!(file_version(&specs[0].files[0]), Some("7.1"));
+        assert_eq!(
+            specs[0].newer_stable,
+            ["specification/vault/7.3/secrets.json"]
+        );
+        assert_eq!(from_text(&to_text(&specs)).unwrap(), specs);
+        assert!(specs[0].matches(&pin));
+        let mut moved = pin;
+        moved.repository = SPECS.to_owned();
+        assert!(!specs[0].matches(&moved));
+    }
+
+    #[test]
+    fn a_newer_preview_in_an_area_folder_is_skipped() {
+        let (pin, fetch) = area(r#"{"info": {"version": "7.3-preview"}}"#);
+
+        let specs = refresh(&[pin], &fetch).unwrap();
+
+        assert_eq!(
+            specs[0].newer_stable,
+            ["specification/vault/7.2/secrets.json"]
+        );
+    }
+
+    #[test]
+    fn a_newer_file_in_an_area_folder_without_a_version_is_refused() {
+        let (pin, fetch) = area("{}");
 
         assert_eq!(
             refresh(&[pin], &fetch).unwrap_err(),
-            "The specification file specification/vault/beta/7.5/secrets.json isn't in a `stable/<version>/` or `preview/<version>/` folder."
+            "The specification specification/vault/7.3/secrets.json has no `info.version`, so the task can't tell whether it is a stable version."
         );
     }
 
@@ -816,6 +979,7 @@ mod tests {
         for file in [pin().files[0].as_str(), "other.json"] {
             let text = to_text(&[Spec {
                 short: "vault".to_owned(),
+                repository: pin().repository,
                 commit: pin().commit,
                 api_version: "7.5".to_owned(),
                 files: pin().files,

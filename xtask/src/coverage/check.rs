@@ -322,6 +322,7 @@ mod tests {
             short: short.to_owned(),
             service: short.to_owned(),
             name: format!("{short} spec"),
+            repository: azure_double_service_registry::SPECS.to_owned(),
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "2022-12-01".to_owned(),
             files: vec![FILE.to_owned()],
@@ -417,6 +418,7 @@ mod tests {
     fn spec(short: &str) -> Spec {
         Spec {
             short: short.to_owned(),
+            repository: azure_double_service_registry::SPECS.to_owned(),
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "2022-12-01".to_owned(),
             files: vec![FILE.to_owned()],
