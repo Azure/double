@@ -1011,6 +1011,10 @@ const TESTS: &[harness::Test] = &[
         usecase::scope_accounts_for_the_use_case,
     ),
     (
+        "quote_may_keep_a_list_marker",
+        usecase::quote_may_keep_a_list_marker,
+    ),
+    (
         "scenarios_cover_every_use_case_item",
         usecase::scenarios_cover_every_use_case_item,
     ),
