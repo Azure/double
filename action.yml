@@ -1,5 +1,8 @@
 name: Start Azure Double
 description: Start Azure Double in a container, wait until it is ready, and make later steps trust its certificate.
+branding:
+  icon: cloud
+  color: blue
 
 inputs:
   image:
