@@ -268,7 +268,7 @@ The namespace's keys and connection strings come from `Namespaces_ListKeys`. A t
 <!-- operations:start -->
 Azure Double implements 10 of 68 operations of Microsoft.EventHub 2026-01-01, from [azure-rest-api-specs at 935d016](https://github.com/Azure/azure-rest-api-specs/tree/935d016fdc868bf6137c5c0935e11f88b9956f65). More APIs have no pinned specification and aren't counted: Event Hubs data plane, Schema Registry.
 
-✅ Implemented; the icon links to its test. ❌ Not implemented.
+✅ Implemented; the icon links to a test. ❌ Not implemented.
 
 ### In a Resource Group
 

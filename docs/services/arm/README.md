@@ -483,7 +483,7 @@ The tables list each operation of the REST specification that the [service regis
 <!-- operations:start -->
 Azure Double implements 4 of 7 operations of Microsoft.Resources subscriptions 2022-12-01, from [azure-rest-api-specs at fa06e2a](https://github.com/Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d). More APIs have no pinned specification and aren't counted: Resources, Deployments, Deployment Stacks, Deployment Scripts, Template Specs, Authorization, Features, Managed Applications, other Microsoft.Resources APIs.
 
-✅ Implemented; the icon links to its test. ❌ Not implemented.
+✅ Implemented; the icon links to a test. ❌ Not implemented.
 
 ### Resource Manager
 

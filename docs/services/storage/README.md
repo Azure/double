@@ -399,7 +399,7 @@ Use `StorageAccounts_Update` at `api-version=2026-09-01` to replace or clear an 
 <!-- operations:start -->
 Azure Double implements 19 of 86 operations of Azure Storage 2026-10-06, from [azure-rest-api-specs at a0af72e](https://github.com/Azure/azure-rest-api-specs/tree/a0af72e72c4467678f58e404670c18a3f00ce2e1). `blob.json` at the newer stable version 2026-06-06 isn't pinned. `generated_blob.json` at the newer stable version 2026-06-06 isn't pinned. More APIs have no pinned specification and aren't counted: Table Storage, File Storage, Data Lake Storage, Storage resource provider.
 
-✅ Implemented; the icon links to its test. ❌ Not implemented.
+✅ Implemented; the icon links to a test. ❌ Not implemented.
 
 ### Data Plane
 

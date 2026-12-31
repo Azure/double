@@ -28,7 +28,7 @@ The tables list each operation of the REST specification that the [service regis
 <!-- operations:start -->
 Azure Double implements 15 of 60 operations of Key Vault secrets and vaults, from [azure-rest-api-specs at fa06e2a](https://github.com/Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d): 12 of 12 operations of `secrets.json` at 2026-04-01 on the data plane and 3 of 48 operations of `openapi.json` at 2026-05-15 through the Resource Manager. More APIs have no pinned specification and aren't counted: Keys, Certificates, Managed Storage Accounts, Administration, Security Domain.
 
-✅ Implemented; the icon links to its test. ❌ Not implemented.
+✅ Implemented; the icon links to a test. ❌ Not implemented.
 
 ### Data Plane
 
