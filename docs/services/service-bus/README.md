@@ -423,7 +423,7 @@ The namespace's keys and connection strings come from `Namespaces_ListKeys`. A t
 ## Operations
 
 <!-- operations:start -->
-Azure Double implements 22 of 70 operations of Azure Service Bus 2026-01-01, from [azure-rest-api-specs at 699b1ce](https://github.com/Azure/azure-rest-api-specs/tree/699b1cecd72ba8c3fb61586603b1225b0abfcb20).
+Azure Double implements 22 of 70 operations of Azure Service Bus 2026-01-01, from [azure-rest-api-specs at 699b1ce](https://github.com/Azure/azure-rest-api-specs/tree/699b1cecd72ba8c3fb61586603b1225b0abfcb20). More APIs have no pinned specification and aren't counted: Service Bus data plane.
 
 ✅ Implemented; the icon links to its test. ❌ Not implemented.
 

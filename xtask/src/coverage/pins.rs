@@ -22,11 +22,28 @@ pub(crate) struct Pin {
     /// `_`, and the path is the part of the specification's host template that a request sends in
     /// its path, such as `/{account}/{queue}`.
     pub(crate) endpoint_paths: Vec<(String, String)>,
+    /// The service's APIs that the pin leaves out, from `unpinned`, or `None` when it doesn't say.
+    pub(crate) unpinned: Option<Vec<String>>,
+    /// The last API version at which all of the service was implemented, from `complete_as_of`.
+    pub(crate) complete_as_of: Option<String>,
     /// The path patterns of the service's own code: its registry `paths` and its provider crate.
     pub(crate) owns: Vec<String>,
 }
 
 impl Pin {
+    /// The sentence that says which APIs the counts leave out, or `None` when the pin says that
+    /// its files hold every API of the service.
+    pub(crate) fn uncounted(&self) -> Option<String> {
+        match self.unpinned.as_deref() {
+            None => Some("The service may have more APIs, which aren't counted.".to_owned()),
+            Some([]) => None,
+            Some(names) => Some(format!(
+                "More APIs have no pinned specification and aren't counted: {}.",
+                names.join(", ")
+            )),
+        }
+    }
+
     /// Whether the service's own code contains `file`, a path relative to the workspace.
     pub(crate) fn contains(&self, file: &str) -> bool {
         self.owns
@@ -65,6 +82,8 @@ pub(crate) fn read(registry: &str) -> Result<Vec<Pin>, String> {
             files: spec.files,
             optional_version: spec.optional_version,
             endpoint_paths: spec.endpoint_paths,
+            unpinned: spec.unpinned,
+            complete_as_of: spec.complete_as_of,
             owns,
         });
     }

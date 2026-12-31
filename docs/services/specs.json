@@ -6,7 +6,7 @@
       "files": [
         "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json"
       ],
-      "newest_stable": "2022-12-01",
+      "newer_stable": [],
       "operations": [
         {
           "file": "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
@@ -67,7 +67,7 @@
         "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
         "specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json"
       ],
-      "newest_stable": "2026-04-01",
+      "newer_stable": [],
       "operations": [
         {
           "file": "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
@@ -499,7 +499,10 @@
         "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
         "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json"
       ],
-      "newest_stable": "2026-10-06",
+      "newer_stable": [
+        "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-06-06/blob.json",
+        "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-06-06/generated_blob.json"
+      ],
       "operations": [
         {
           "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
@@ -1112,7 +1115,7 @@
       "files": [
         "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json"
       ],
-      "newest_stable": "2026-04-01",
+      "newer_stable": [],
       "operations": [
         {
           "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
@@ -1270,7 +1273,7 @@
       "files": [
         "specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json"
       ],
-      "newest_stable": "2026-01-01",
+      "newer_stable": [],
       "operations": [
         {
           "file": "specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json",
@@ -1771,7 +1774,7 @@
       "files": [
         "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json"
       ],
-      "newest_stable": "2026-01-01",
+      "newer_stable": [],
       "operations": [
         {
           "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
@@ -2258,7 +2261,9 @@
       "files": [
         "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json"
       ],
-      "newest_stable": "2026-03-02",
+      "newer_stable": [
+        "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-02/DiskRP.json"
+      ],
       "operations": [
         {
           "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",

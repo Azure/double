@@ -2,6 +2,7 @@
 //! repository and checked in, so the coverage check runs offline.
 
 use std::cmp::Ordering;
+use std::path::Path;
 use std::process::Command;
 
 use serde_json::{Value, json};
@@ -33,9 +34,9 @@ pub(crate) struct Spec {
     pub(crate) commit: String,
     pub(crate) api_version: String,
     pub(crate) files: Vec<String>,
-    /// The newest stable API version in the folders of the pinned files at `api_version`, at the
-    /// pinned commit.
-    pub(crate) newest_stable: String,
+    /// The files that the pin leaves out of a stable version newer than a pinned file's own, in the
+    /// same surface at the pinned commit.
+    pub(crate) newer_stable: Vec<String>,
     pub(crate) operations: Vec<Operation>,
 }
 
@@ -72,7 +73,7 @@ pub(crate) fn to_text(specs: &[Spec]) -> String {
                 "commit": spec.commit,
                 "api_version": spec.api_version,
                 "files": spec.files,
-                "newest_stable": spec.newest_stable,
+                "newer_stable": spec.newer_stable,
                 "operations": operations,
             })
         })
@@ -110,18 +111,27 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
                 })
                 .collect::<Option<Vec<_>>>()
                 .ok_or_else(malformed)?;
-            let files = service["files"]
-                .as_array()
-                .ok_or_else(malformed)?
+            let strings = |key: &str| {
+                service[key]
+                    .as_array()?
+                    .iter()
+                    .map(|file| file.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+            };
+            let files = strings("files").ok_or_else(malformed)?;
+            let newer_stable = strings("newer_stable").ok_or_else(malformed)?;
+            // The page names each of these files with its version and says that it isn't pinned.
+            if newer_stable
                 .iter()
-                .map(|file| file.as_str().map(str::to_owned))
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(malformed)?;
+                .any(|file| files.contains(file) || file_version(file).is_none())
+            {
+                return Err(malformed());
+            }
             Ok(Spec {
                 short: string(service, "short").ok_or_else(malformed)?,
                 commit: string(service, "commit").ok_or_else(malformed)?,
                 api_version: string(service, "api_version").ok_or_else(malformed)?,
-                newest_stable: string(service, "newest_stable").ok_or_else(malformed)?,
+                newer_stable,
                 files,
                 operations,
             })
@@ -129,13 +139,10 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
         .collect()
 }
 
-/// Reads each pin's specification files and stable versions through `fetch`, which returns the
-/// body of a URL. Each file sits in the `stable/<version>/` or `preview/<version>/` folder of its
-/// own version, which may differ from the pin's `api_version`, such as a resource-manager file
-/// beside a data-plane one. Only the files at the pin's `api_version` give the newest stable
-/// version, since a newer version of another file is a version of a different surface. A stable
-/// file's own folder lists the stable versions; a preview file's surface lists them in its
-/// `stable` folder, if it has one. Without any stable version, the newest is the pin's version.
+/// Reads each pin's specification files and newer stable versions through `fetch`, which returns
+/// the body of a URL. Each file sits in the `stable/<version>/` or `preview/<version>/` folder of
+/// its own version, which may differ from the pin's `api_version`, such as a resource-manager file
+/// beside a data-plane one, so each file is compared with the stable versions of its own surface.
 pub(crate) fn refresh(
     pins: &[Pin],
     fetch: &dyn Fn(&str) -> Result<String, String>,
@@ -143,7 +150,7 @@ pub(crate) fn refresh(
     pins.iter()
         .map(|pin| {
             let mut operations = Vec::new();
-            let mut stable = Vec::new();
+            let mut newer_stable: Vec<String> = Vec::new();
             for file in &pin.files {
                 let text = fetch(&format!("{RAW}/{}/{file}", pin.commit))?;
                 operations.extend(operations_in(file, &text)?);
@@ -152,33 +159,68 @@ pub(crate) fn refresh(
                         "The specification file {file} isn't in a `stable/<version>/` or `preview/<version>/` folder."
                     )
                 })?;
-                if folder.version != pin.api_version {
-                    continue;
-                }
-                let contents = |path: &str| fetch(&format!("{CONTENTS}/{path}?ref={}", pin.commit));
-                if folder.preview {
-                    if !folders_in(&contents(folder.surface)?)?.iter().any(|name| name == "stable") {
-                        continue;
+                for missing in newer_than(&folder, pin, fetch)? {
+                    if !newer_stable.contains(&missing) {
+                        newer_stable.push(missing);
                     }
-                } else {
-                    stable.push(pin.api_version.clone());
                 }
-                stable.extend(folders_in(&contents(&format!("{}/stable", folder.surface))?)?);
             }
-            let newest_stable = stable
-                .into_iter()
-                .max_by(|left, right| newer(left, right))
-                .unwrap_or_else(|| pin.api_version.clone());
             Ok(Spec {
                 short: pin.short.clone(),
                 commit: pin.commit.clone(),
                 api_version: pin.api_version.clone(),
                 files: pin.files.clone(),
-                newest_stable,
+                newer_stable,
                 operations,
             })
         })
         .collect()
+}
+
+/// The files that `pin` leaves out of the newest stable version that is newer than `folder`'s own
+/// and that the pin doesn't hold whole, or none without such a version. They can be other files
+/// than the pinned one, such as `DiskRP.json` for `ComputeRP.json`.
+fn newer_than(
+    folder: &Location<'_>,
+    pin: &Pin,
+    fetch: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<Vec<String>, String> {
+    let contents = |path: &str| fetch(&format!("{CONTENTS}/{path}?ref={}", pin.commit));
+    if folder.preview
+        && !names_in(&contents(folder.surface)?, "dir")?
+            .iter()
+            .any(|name| name == "stable")
+    {
+        return Ok(Vec::new());
+    }
+    let stable = format!("{}/stable", folder.surface);
+    let mut versions = names_in(&contents(&stable)?, "dir")?;
+    versions.retain(|version| newer(version, folder.version) == Ordering::Greater);
+    versions.sort_by(|left, right| newer(right, left));
+    for version in versions {
+        let path = format!("{stable}/{version}");
+        let mut files = names_in(&contents(&path)?, "file")?;
+        files.retain(|name| {
+            Path::new(name)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+        });
+        if files.is_empty() {
+            return Err(format!(
+                "The folder {path} holds no specification file, so the task can't tell whether the pin of {} is behind it.",
+                pin.short
+            ));
+        }
+        let missing: Vec<String> = files
+            .iter()
+            .map(|name| format!("{path}/{name}"))
+            .filter(|file| !pin.files.contains(file))
+            .collect();
+        if !missing.is_empty() {
+            return Ok(missing);
+        }
+    }
+    Ok(Vec::new())
 }
 
 /// Returns the body of `url` from `curl`, which fails on an HTTP error.
@@ -295,8 +337,8 @@ pub(crate) fn api_title(file: &str) -> Option<String> {
     Some(title)
 }
 
-/// The folder names in a contents listing.
-fn folders_in(listing: &str) -> Result<Vec<String>, String> {
+/// The names in a contents listing of the entries of the type `kind`, such as `dir`.
+fn names_in(listing: &str, kind: &str) -> Result<Vec<String>, String> {
     let entries: Value = serde_json::from_str(listing)
         .map_err(|error| format!("The folder listing isn't JSON: {error}."))?;
     let entries = entries
@@ -304,7 +346,7 @@ fn folders_in(listing: &str) -> Result<Vec<String>, String> {
         .ok_or("The folder listing isn't a list of entries.")?;
     Ok(entries
         .iter()
-        .filter(|entry| entry["type"] == "dir")
+        .filter(|entry| entry["type"] == kind)
         .filter_map(|entry| entry["name"].as_str().map(str::to_owned))
         .collect())
 }
@@ -381,6 +423,8 @@ mod tests {
             files: vec!["specification/vault/stable/7.5/secrets.json".to_owned()],
             optional_version: Vec::new(),
             endpoint_paths: Vec::new(),
+            unpinned: Some(Vec::new()),
+            complete_as_of: None,
             owns: Vec::new(),
         }
     }
@@ -444,18 +488,22 @@ mod tests {
     }
 
     #[test]
-    fn refresh_reads_each_file_and_the_newest_stable_version() {
+    fn refresh_reads_each_file_and_its_newer_stable_version() {
         let fetch = |url: &str| -> Result<String, String> {
             match url {
                 "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json" => Ok(DOCUMENT.to_owned()),
                 "https://api.github.com/repos/Azure/azure-rest-api-specs/contents/specification/vault/stable?ref=0123456789abcdef0123456789abcdef01234567" => Ok(r#"[{"name":"7.5","type":"dir"},{"name":"2026-04-01","type":"dir"},{"name":"readme.md","type":"file"}]"#.to_owned()),
+                "https://api.github.com/repos/Azure/azure-rest-api-specs/contents/specification/vault/stable/2026-04-01?ref=0123456789abcdef0123456789abcdef01234567" => Ok(r#"[{"name":"secrets.json","type":"file"}]"#.to_owned()),
                 other => Err(format!("unexpected {other}")),
             }
         };
 
         let specs = refresh(&[pin()], &fetch).unwrap();
 
-        assert_eq!(specs[0].newest_stable, "2026-04-01");
+        assert_eq!(
+            specs[0].newer_stable,
+            ["specification/vault/stable/2026-04-01/secrets.json"]
+        );
         assert_eq!(specs[0].operations.len(), 3);
         assert!(specs[0].matches(&pin()));
         assert_eq!(from_text(&to_text(&specs)).unwrap(), specs);
@@ -498,7 +546,12 @@ mod tests {
                 "https://api.github.com/repos/Azure/azure-rest-api-specs/contents/specification/config/data-plane/stable?ref=0123456789abcdef0123456789abcdef01234567"
                     if stable =>
                 {
-                    Ok(r#"[{"name":"2026-04-01","type":"dir"},{"name":"2025-01-01","type":"dir"}]"#.to_owned())
+                    Ok(r#"[{"name":"2026-04-01","type":"dir"},{"name":"2026-06-01","type":"dir"}]"#.to_owned())
+                }
+                "https://api.github.com/repos/Azure/azure-rest-api-specs/contents/specification/config/data-plane/stable/2026-06-01?ref=0123456789abcdef0123456789abcdef01234567"
+                    if stable =>
+                {
+                    Ok(r#"[{"name":"config.json","type":"file"}]"#.to_owned())
                 }
                 other => Err(format!("unexpected {other}")),
             }
@@ -507,7 +560,7 @@ mod tests {
     }
 
     #[test]
-    fn a_preview_file_takes_the_newest_stable_version_of_its_surface() {
+    fn a_preview_file_is_compared_with_the_stable_versions_of_its_surface() {
         let (pin, fetch) = preview(true);
 
         let specs = refresh(std::slice::from_ref(&pin), &fetch).unwrap();
@@ -517,22 +570,25 @@ mod tests {
             file_version(&specs[0].operations[0].file),
             Some("2026-05-01-preview")
         );
-        assert_eq!(specs[0].newest_stable, "2026-04-01");
+        assert_eq!(
+            specs[0].newer_stable,
+            ["specification/config/data-plane/stable/2026-06-01/config.json"]
+        );
         assert!(specs[0].matches(&pin));
     }
 
     #[test]
-    fn a_preview_file_without_a_stable_folder_keeps_the_pin_version() {
+    fn a_preview_file_without_a_stable_folder_has_no_newer_version() {
         let (pin, fetch) = preview(false);
 
         let specs = refresh(std::slice::from_ref(&pin), &fetch).unwrap();
 
         assert_eq!(specs[0].operations.len(), 3);
-        assert_eq!(specs[0].newest_stable, "2026-05-01-preview");
+        assert_eq!(specs[0].newer_stable, Vec::<String>::new());
     }
 
     #[test]
-    fn refresh_reads_files_at_two_versions_and_the_newest_version_beside_the_pinned_one() {
+    fn refresh_compares_each_file_with_the_versions_of_its_own_surface() {
         let mut pin = pin();
         pin.files
             .push("specification/vault/resource-manager/stable/2026-05-15/vaults.json".to_owned());
@@ -548,7 +604,13 @@ mod tests {
                     )
                 }
                 "https://api.github.com/repos/Azure/azure-rest-api-specs/contents/specification/vault/stable?ref=0123456789abcdef0123456789abcdef01234567" => {
-                    Ok(r#"[{"name":"7.5","type":"dir"},{"name":"7.6","type":"dir"}]"#.to_owned())
+                    Ok(r#"[{"name":"7.5","type":"dir"},{"name":"7.4","type":"dir"}]"#.to_owned())
+                }
+                "https://api.github.com/repos/Azure/azure-rest-api-specs/contents/specification/vault/resource-manager/stable?ref=0123456789abcdef0123456789abcdef01234567" => {
+                    Ok(r#"[{"name":"2026-05-15","type":"dir"},{"name":"2026-06-15","type":"dir"}]"#.to_owned())
+                }
+                "https://api.github.com/repos/Azure/azure-rest-api-specs/contents/specification/vault/resource-manager/stable/2026-06-15?ref=0123456789abcdef0123456789abcdef01234567" => {
+                    Ok(r#"[{"name":"vaults.json","type":"file"}]"#.to_owned())
                 }
                 other => Err(format!("unexpected {other}")),
             }
@@ -576,7 +638,110 @@ mod tests {
                 ("Vaults_Get", Some("2026-05-15")),
             ]
         );
-        assert_eq!(specs[0].newest_stable, "7.6");
+        assert_eq!(
+            specs[0].newer_stable,
+            ["specification/vault/resource-manager/stable/2026-06-15/vaults.json"]
+        );
         assert!(specs[0].matches(&pin));
+    }
+
+    /// What `refresh` finds newer than `files`, in a surface whose folder `7.6` holds `entries`.
+    fn newer_files(
+        files: &[&str],
+        api_version: &str,
+        entries: &str,
+    ) -> Result<Vec<String>, String> {
+        let mut pin = pin();
+        api_version.clone_into(&mut pin.api_version);
+        pin.files = files
+            .iter()
+            .map(|file| format!("specification/vault/stable/{file}"))
+            .collect();
+        let fetch = |url: &str| -> Result<String, String> {
+            Ok(if url.starts_with(RAW) {
+                r#"{"paths": {}}"#.to_owned()
+            } else if url.contains("/stable?") {
+                r#"[{"name":"7.5","type":"dir"},{"name":"7.6","type":"dir"}]"#.to_owned()
+            } else if url.contains("/stable/7.6?") {
+                format!("[{entries}]")
+            } else {
+                return Err(format!("unexpected {url}"));
+            })
+        };
+        refresh(&[pin], &fetch).map(|mut specs| specs.remove(0).newer_stable)
+    }
+
+    const EXAMPLES: &str = r#"{"name":"examples","type":"dir"}"#;
+    const KEYS: &str = r#"{"name":"keys.json","type":"file"}"#;
+    const SECRETS: &str = r#"{"name":"secrets.json","type":"file"}"#;
+
+    #[test]
+    fn a_file_is_behind_at_a_version_other_than_the_pins() {
+        assert_eq!(
+            newer_files(
+                &["7.5/secrets.json"],
+                "9.0",
+                &format!("{SECRETS},{EXAMPLES}")
+            )
+            .unwrap(),
+            ["specification/vault/stable/7.6/secrets.json"]
+        );
+    }
+
+    #[test]
+    fn a_newer_version_without_the_pinned_file_names_the_file_it_holds() {
+        assert_eq!(
+            newer_files(&["7.5/secrets.json"], "7.5", KEYS).unwrap(),
+            ["specification/vault/stable/7.6/keys.json"]
+        );
+    }
+
+    #[test]
+    fn a_newer_file_of_two_pinned_files_is_named_once() {
+        assert_eq!(
+            newer_files(&["7.5/secrets.json", "7.5/keys.json"], "7.5", KEYS).unwrap(),
+            ["specification/vault/stable/7.6/keys.json"]
+        );
+    }
+
+    #[test]
+    fn a_newer_version_counts_as_held_only_when_the_pin_lists_all_its_files() {
+        let files = ["7.5/secrets.json", "7.6/keys.json"];
+
+        assert_eq!(
+            newer_files(&files, "7.6", &format!("{KEYS},{EXAMPLES}")).unwrap(),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            newer_files(&files, "7.6", &format!("{KEYS},{SECRETS}")).unwrap(),
+            ["specification/vault/stable/7.6/secrets.json"]
+        );
+    }
+
+    #[test]
+    fn a_newer_version_without_a_specification_file_is_refused() {
+        assert_eq!(
+            newer_files(&["7.5/secrets.json"], "7.5", EXAMPLES).unwrap_err(),
+            "The folder specification/vault/stable/7.6 holds no specification file, so the task can't tell whether the pin of vault is behind it."
+        );
+    }
+
+    #[test]
+    fn a_newer_file_that_is_pinned_or_has_no_version_is_refused() {
+        for file in [pin().files[0].as_str(), "other.json"] {
+            let text = to_text(&[Spec {
+                short: "vault".to_owned(),
+                commit: pin().commit,
+                api_version: "7.5".to_owned(),
+                files: pin().files,
+                newer_stable: vec![file.to_owned()],
+                operations: Vec::new(),
+            }]);
+
+            assert_eq!(
+                from_text(&text).unwrap_err(),
+                "The operations snapshot doesn't have the shape `cargo xtask coverage --refresh` writes. Run it again."
+            );
+        }
     }
 }

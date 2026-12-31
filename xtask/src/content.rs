@@ -19,6 +19,7 @@ mod pins;
 mod pipes;
 mod registries;
 mod scripts;
+mod service_icons;
 mod tables;
 mod versions;
 mod wording;
@@ -32,6 +33,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::coverage::COVERAGE;
 use crate::{operations, succeeded};
 
 const USAGE: &str = "Usage: cargo xtask lint-content [--staged]";
@@ -160,6 +162,16 @@ fn workspace(root: &Path, paths: &[String]) -> Result<Vec<Finding>, Box<dyn Erro
         && let Some(registry) = read(root, scope, owners::REGISTRY)?
     {
         findings.extend(owners::check(paths, &String::from_utf8_lossy(&registry)));
+    }
+    // A service build writes the coverage table and a later step writes the rows above it, so the
+    // staged check would refuse the commit that the build must make.
+    if paths.iter().any(|path| path == COVERAGE)
+        && let Some(page) = read(root, scope, COVERAGE)?
+    {
+        findings.extend(service_icons::check(
+            COVERAGE,
+            &String::from_utf8_lossy(&page),
+        ));
     }
     // A repository without a generated page has none to compare.
     let generated = crate::pages::PAGES
