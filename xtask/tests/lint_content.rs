@@ -2577,7 +2577,7 @@ fn resource_manager_may_not_depend_on_a_providers_crate() {
     member(&scratch, "azure-double-gadgets", "");
     scratch.stage(
         "crates/azure-double-gadgets/src/routes.rs",
-        "const ROUTE: Route = Route {\n    host: Host::ResourceManager,\n    path: \"/subscriptions/{subscriptionId}/providers/Contoso.Gadgets/gadgets\",\n};\n",
+        "const ROUTE: Route = Route {\n    host: Host::ResourceManager,\n    method: Method::GET,\n    path: \"/subscriptions/{subscriptionId}/providers/Contoso.Gadgets/gadgets\",\n};\n",
     );
 
     let tree = scratch.xtask(&["lint-content"]);

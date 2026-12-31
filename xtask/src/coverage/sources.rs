@@ -136,8 +136,8 @@ struct Scan {
 /// Reads the value of the constant that an expression names, when the caller can.
 pub(crate) type Constant<'a> = &'a dyn Fn(&[TokenTree]) -> Option<String>;
 
-/// Every route in `tokens`, in source order, whether or not it names an operation. A path written
-/// as a constant's name is read through `constant`.
+/// Every route in `tokens`, in source order, whether or not it names an operation. A path or
+/// method written as a constant's name is read through `constant`.
 pub(crate) fn all_routes(
     file: &str,
     tokens: TokenStream,
@@ -392,7 +392,7 @@ fn route_literal(
                     _ => None,
                 };
             }
-            "method" => route.method = method_name(value),
+            "method" => route.method = method_name(value).or_else(|| constant(value)),
             "host" => {
                 let host = last_ident();
                 route.any_case = host.as_deref().is_some_and(ignores_case);

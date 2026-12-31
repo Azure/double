@@ -268,8 +268,9 @@ fn declares_resource_type(path: &str, method: Option<&str>) -> bool {
                 && !is(pair[0], "providers")
                 && pair.get(1).is_none_or(|name| whole(name))
         })
-        // A collection is only listed, so a `POST` to one is an action.
-        && (types.len() % 2 == 0 || method.is_none_or(|method| method == "GET"))
+        // A collection is only listed, so a `POST` to one is an action. A method that the rule
+        // can't read doesn't show a list.
+        && (types.len() % 2 == 0 || method == Some("GET"))
 }
 
 #[cfg(test)]
