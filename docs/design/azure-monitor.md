@@ -7,7 +7,7 @@ The design builds on these parts of main:
 - The request recorder: `Entry` in [requests.rs](../../crates/azure-double/src/requests.rs) (L231-L250) holds the sequence, arrival time, service time, host, method, path, redacted query, status, duration, answering route, service, client and correlation ID of each answered request, in a ring of `RING_SIZE` = 1,000 slots (L48). The client is the `User-Agent` product token, such as `AZURECLI/2.94.1`, and the request log shows it. It holds no caller, token claims, body or size. [Request log](../management.md#request-log) documents it.
 - The Activity Log projection in [activity_log.rs](../../crates/azure-double-monitor/src/activity_log.rs). `list` (L180-L221) turns each settled ARM write in the ring into one `EndRequest` event (L248-L293) and skips an accepted `202` write (L195-L207), because the ring holds no final result for it. The `Monitor` provider serves no route (`routes` at [lib.rs](../../crates/azure-double-monitor/src/lib.rs) L105-L107), so the events reach a reader only through [`azure-double monitor activity-log list`](../management.md#read-the-activity-log). The [Activity Log coverage](../providers/monitor/README.md) lists the missing Microsoft.Insights endpoint, caller and `BeginRequest` as unsupported.
 - The [service time](../management.md#service-time), which every timestamp below reads, so a test that stops or sets the clock gets the same events, buckets and rows on each run ([Tests control every input](principles.md#p7-tests-control-every-input)).
-- The [provider dispatch design](arm-provider-dispatch.md), which checks access once at ARM and defines long-running operations and error bodies, and the [state store](state-store.md), which holds ARM resources.
+- The [dispatch part of the Resource Manager design](arm-control-plane.md#dispatch-through-resource-manager), which checks access once at ARM and defines long-running operations and error bodies, and the [state store](state-store.md), which holds ARM resources.
 - The role-based access part of the [Resource Manager design](arm-control-plane.md), which records the allowed caller in the request log (its step 7) and serves the built-in roles this page names.
 
 ## Evidence
@@ -29,7 +29,7 @@ Each behavior carries one of these labels, as [Support only proven behavior](pri
 | [test_monitor_metrics_scenario.yaml](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/monitor/tests/latest/recordings/test_monitor_metrics_scenario.yaml) | Azure CLI 2.51.0 | 22 August 2023 |
 | [test_monitor_diagnostic_settings_scenario.yaml](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/monitor/tests/latest/recordings/test_monitor_diagnostic_settings_scenario.yaml) | Azure CLI 2.72.0 | 16 May 2025 |
 
-An Unknown answer is Azure Double's `501 NotImplemented`, whose message names the case, as the [dispatch design](arm-provider-dispatch.md#errors) does for outcomes without a published answer. When a recording and the specification differ, the recording decides, and the page names both.
+An Unknown answer is Azure Double's `501 NotImplemented`, whose message names the case, as the [dispatch design](arm-control-plane.md#errors) does for outcomes without a published answer. When a recording and the specification differ, the recording decides, and the page names both.
 
 ## What released clients send
 
@@ -63,7 +63,7 @@ The query clients:
 
 The Azure CLI writes the `log_analytics_resource_id` endpoint from the cloud metadata key `logAnalyticsResourceId` ([cloud.py L71 and L281](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py#L281)). Azure Double's `GET /metadata/endpoints` publishes no such key ([lib.rs L152-L169](../../crates/azure-double-arm/src/lib.rs)), so the query command has no host to call under Azure Double's cloud until layer 8 adds it.
 
-ARM serves each type at the union of the versions above. Any other version gets the route's unsupported-version answer before the handler runs, as the [dispatch design](arm-provider-dispatch.md#check-access-once-at-arm) defines.
+ARM serves each type at the union of the versions above. Any other version gets the route's unsupported-version answer before the handler runs, as the [dispatch design](arm-control-plane.md#check-access-once-at-arm) defines.
 
 ## Activity Log over Resource Manager
 
@@ -105,7 +105,7 @@ The `EventData` definition ([Specified, L148-L303](https://github.com/Azure/azur
 | `httpRequest.clientRequestId`, `clientIpAddress`, `method` | The `x-ms-client-request-id` header, the peer address and the method | Client request ID | 64 bytes |
 | Not an event field | Request and response body sizes, for metrics | Byte counts | 16 bytes |
 
-Step 7 of the [Resource Manager design](arm-control-plane.md) fills `caller` and `authorization`: it records the allowed principal and the checked action and scope. This design reads them and adds the other rows. `Principal` in [authorization.rs](../../crates/azure-double-provider/src/authorization.rs) (L54-L63) carries an object ID and an optional tenant only, so the caller name and claims come from the token check ARM makes in the [dispatch design](arm-provider-dispatch.md#present-the-callers-identity). The record grows by at most about 1.9 KiB per request, about 1.9 MiB for the 1,000-slot ring. The [request-log file](../management.md#how-much-it-keeps) writes the same fields, so a JSONL log on disk then holds local test identities' names. It never holds a token, and nothing leaves the machine ([No telemetry leaves the machine](principles.md#p2-no-telemetry-leaves-the-machine)).
+Step 7 of the [Resource Manager design](arm-control-plane.md) fills `caller` and `authorization`: it records the allowed principal and the checked action and scope. This design reads them and adds the other rows. `Principal` in [authorization.rs](../../crates/azure-double-provider/src/authorization.rs) (L54-L63) carries an object ID and an optional tenant only, so the caller name and claims come from the token check ARM makes in the [dispatch design](arm-control-plane.md#present-the-callers-identity). The record grows by at most about 1.9 KiB per request, about 1.9 MiB for the 1,000-slot ring. The [request-log file](../management.md#how-much-it-keeps) writes the same fields, so a JSONL log on disk then holds local test identities' names. It never holds a token, and nothing leaves the machine ([No telemetry leaves the machine](principles.md#p2-no-telemetry-leaves-the-machine)).
 
 ### Long-running writes
 
@@ -113,7 +113,7 @@ The specification lists `Started`, `In progress`, `Succeeded`, `Failed` and `Res
 
 Azure Double therefore covers only the terminal event. Azure records a start event, so a client that waits for or counts the start of a write doesn't find it. The coverage matrix lists the start event as unsupported until a recording shows its name and payload.
 
-A `201` or `202` write that starts a [long-running operation](arm-provider-dispatch.md#long-running-operations) makes no event when it's accepted, as the projection on main does for a `202` write. When the operation reaches a terminal state, the operation store adds an outcome record with the same correlation ID, the operation ID, the terminal status and the service time of completion. The outcome record makes one `EndRequest` event with status `Succeeded` or `Failed`. The outcome record isn't an HTTP request, so `azure-double request list` doesn't show it.
+A `201` or `202` write that starts a [long-running operation](arm-control-plane.md#long-running-operations) makes no event when it's accepted, as the projection on main does for a `202` write. When the operation reaches a terminal state, the operation store adds an outcome record with the same correlation ID, the operation ID, the terminal status and the service time of completion. The outcome record makes one `EndRequest` event with status `Succeeded` or `Failed`. The outcome record isn't an HTTP request, so `azure-double request list` doesn't show it.
 
 ### Where events live
 
@@ -125,7 +125,7 @@ The 1,000-slot ring drops an ARM write after 1,000 later requests of any kind, s
 
 ## Diagnostic settings
 
-`Microsoft.Insights/diagnosticSettings` is an extension resource under any resource ID: `/{resourceUri}/providers/Microsoft.Insights/diagnosticSettings/{name}` with get, create or update, delete and list ([Specified, L39-L197](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/monitor/resource-manager/Microsoft.Insights/Insights/preview/2021-05-01-preview/diagnosticsSettings_API.json#L39-L197)). No stable version exists, so `2021-05-01-preview` is the version clients send. ARM routes a `/providers/Microsoft.Insights/...` suffix on any resource ID it holds to the monitor provider, after it checks that the parent resource exists. The [dispatch design](arm-provider-dispatch.md#learn-which-provider-owns-a-type) learns owners by type and has no extension-resource rule, so layer 7 adds one.
+`Microsoft.Insights/diagnosticSettings` is an extension resource under any resource ID: `/{resourceUri}/providers/Microsoft.Insights/diagnosticSettings/{name}` with get, create or update, delete and list ([Specified, L39-L197](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/monitor/resource-manager/Microsoft.Insights/Insights/preview/2021-05-01-preview/diagnosticsSettings_API.json#L39-L197)). No stable version exists, so `2021-05-01-preview` is the version clients send. ARM routes a `/providers/Microsoft.Insights/...` suffix on any resource ID it holds to the monitor provider, after it checks that the parent resource exists. The [dispatch design](arm-control-plane.md#learn-which-provider-serves-a-type) learns owners by type and has no extension-resource rule, so layer 7 adds one.
 
 The subscription form, `/subscriptions/{subscriptionId}/providers/Microsoft.Insights/diagnosticSettings/{name}` ([Specified](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/monitor/resource-manager/Microsoft.Insights/Insights/preview/2021-05-01-preview/subscriptionDiagnosticsSettings_API.json#L39)), sends the Activity Log to a destination ([Published](https://learn.microsoft.com/en-us/azure/azure-monitor/data-collection/diagnostic-settings)).
 
