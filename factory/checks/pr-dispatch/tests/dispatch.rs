@@ -419,6 +419,18 @@ fn the_waiting_list_holds_only_pull_requests_that_ask_for_a_person() {
         pull(4, false, "APPROVED", "Keep the name."),
         pull(5, false, "", "### Contribution review: changes needed"),
         pull(6, false, "APPROVED", "Keep the name."),
+        pull(
+            7,
+            false,
+            "",
+            "### Contribution review: changes needed\\n⚠️ **A maintainer needs to review this PR.**",
+        ),
+        pull(
+            8,
+            false,
+            "",
+            "### Contribution review: changes needed\\n| ⚠️ **A maintainer needs to review this PR.** |",
+        ),
     ];
     github.answer("pr", &format!("[{}]", pulls.join(",")));
     github.answer("permission-keeper", r#"{"permission":"write"}"#);
@@ -433,7 +445,7 @@ fn the_waiting_list_holds_only_pull_requests_that_ask_for_a_person() {
             .map(|item| item["number"].as_u64().unwrap())
             .collect()
     };
-    assert_eq!(numbers("items"), [1, 2, 6]);
+    assert_eq!(numbers("items"), [1, 2, 6, 7]);
     assert_eq!(numbers("context"), [4]);
     assert_eq!(github.calls(), [WAITING_CALL, &permission_call("keeper")]);
 }
@@ -597,6 +609,15 @@ fn an_unanswered_question_to_a_maintainer_waits() {
         pull(5, vec![ask("c5", "@keeper done: https://x.test/?q=1")]),
         pull(6, vec![ask("c6", "@stranger, which name?")]),
         pull(7, vec![comment("c7", "keeper", 1, "@keeper which name?")]),
+        // An agent's report or the watcher's marker from the maintainer's account answers nothing.
+        pull(
+            8,
+            vec![
+                ask("c8", "@Azure/double, which name?"),
+                comment("r8", "keeper", 2, "### Contribution review: changes needed"),
+                comment("m8", "keeper", 3, "<!-- pr-watch {} -->"),
+            ]
+        ),
     ]);
     github.answer("pr", &pulls.to_string());
     github.answer("collaborators", r#"[{"login":"keeper"}]"#);
@@ -604,8 +625,9 @@ fn an_unanswered_question_to_a_maintainer_waits() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let items = list["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "{list}");
+    assert_eq!(items.len(), 2, "{list}");
     assert_eq!(items[0]["number"], 1);
+    assert_eq!(items[1]["number"], 8);
     assert_eq!(items[0]["entries"][0]["id"], "c1");
     assert_eq!(
         github.calls(),

@@ -4,6 +4,7 @@
 //! isn't a draft, GitHub doesn't record it as approved, and either its latest contribution review
 //! asks for a maintainer or a review or comment says `Human review required`. It waits too while
 //! a question that tags a maintainer has had no word from any maintainer it tags.
+use crate::maintainer;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +15,12 @@ pub(crate) const FIELDS: &str = "author,baseRefName,body,comments,headRefName,he
 const LABEL: &str = "needs human review";
 
 const READY: &str = "ready for maintainer review";
+
+/// The team that the pull request instructions tell an author to mention.
+const TEAM: &str = "azure/double";
+
+/// How a comment that the pull request watcher writes about its own work starts.
+const WATCHER: &str = "<!-- pr-watch ";
 
 /// The results a contribution review report can have.
 const RESULTS: [&str; 3] = ["no problems found", "changes needed", READY];
@@ -120,7 +127,10 @@ pub(crate) fn select(
             let associated = ASSOCIATED.contains(&remark.author_association.as_str());
             let empty = remark.body.trim().is_empty();
             let mut entry = entry(remark);
-            replies.push((entry.author.to_ascii_lowercase(), entry.time.clone()));
+            // An automated post from a maintainer's account isn't the maintainer's answer.
+            if !is_report(&entry.body) && !entry.body.starts_with(WATCHER) {
+                replies.push((entry.author.to_ascii_lowercase(), entry.time.clone()));
+            }
             if empty {
                 continue;
             }
@@ -136,30 +146,7 @@ pub(crate) fn select(
             entries.push(entry);
         }
         entries.sort_by(|a, b| a.time.cmp(&b.time));
-        let mut unanswered = BTreeSet::new();
-        for entry in &entries {
-            let mut tagged = tagged_in_question(&entry.body);
-            tagged.remove(&entry.author.to_ascii_lowercase());
-            if tagged.is_empty() {
-                continue;
-            }
-            if writers.is_none() {
-                let listed = maintainers()?;
-                writers = Some(
-                    listed
-                        .iter()
-                        .map(|login| login.to_ascii_lowercase())
-                        .collect(),
-                );
-            }
-            tagged.retain(|login| writers.as_ref().is_some_and(|all| all.contains(login)));
-            let answered = replies
-                .iter()
-                .any(|(author, time)| *time > entry.time && tagged.contains(author));
-            if !tagged.is_empty() && !answered {
-                unanswered.insert(entry.id.clone());
-            }
-        }
+        let unanswered = unanswered(&entries, &replies, &mut writers, &mut maintainers)?;
         let labelled = pull.labels.iter().any(|label| label.name == LABEL);
         let waits = labelled
             || !unanswered.is_empty()
@@ -202,6 +189,45 @@ pub(crate) fn select(
     Ok(waiting)
 }
 
+/// The ids of the entries that ask a maintainer a question that none of those it tags has written
+/// after. `replies` holds the author and time of each remark a person can answer with, and
+/// `writers` keeps the maintainers once they're read.
+fn unanswered(
+    entries: &[Entry],
+    replies: &[(String, String)],
+    writers: &mut Option<BTreeSet<String>>,
+    maintainers: &mut impl FnMut() -> Result<Vec<String>, String>,
+) -> Result<BTreeSet<String>, String> {
+    let mut open = BTreeSet::new();
+    for entry in entries {
+        let mut tagged = tagged_in_question(&entry.body);
+        if tagged.is_empty() {
+            continue;
+        }
+        let all = match writers {
+            Some(all) => all,
+            None => writers.insert(
+                maintainers()?
+                    .iter()
+                    .map(|login| login.to_ascii_lowercase())
+                    .collect(),
+            ),
+        };
+        if tagged.contains(TEAM) {
+            tagged.extend(all.iter().cloned());
+        }
+        tagged.retain(|login| all.contains(login));
+        tagged.remove(&entry.author.to_ascii_lowercase());
+        let answered = replies
+            .iter()
+            .any(|(author, time)| *time > entry.time && tagged.contains(author));
+        if !tagged.is_empty() && !answered {
+            open.insert(entry.id.clone());
+        }
+    }
+    Ok(open)
+}
+
 fn entry(remark: Remark) -> Entry {
     Entry {
         id: remark.url.unwrap_or(remark.id),
@@ -231,8 +257,8 @@ fn asks_outright(body: &str) -> bool {
     body.to_ascii_lowercase().contains("human review required")
 }
 
-/// The lowercase logins that `body` tags, when it also asks a question. Quoted lines, code, and
-/// team names don't count.
+/// The lowercase logins that `body` tags, when it also asks a question, with [`TEAM`] for the
+/// maintainers' team. Quoted lines, code, and other team names don't count.
 fn tagged_in_question(body: &str) -> BTreeSet<String> {
     let mut fenced = false;
     let mut said = String::new();
@@ -262,11 +288,18 @@ fn tagged_in_question(body: &str) -> BTreeSet<String> {
         })
         .filter_map(|(at, _)| {
             let rest = &said[at + 1..];
-            let end = rest
-                .find(|c: char| !c.is_ascii_alphanumeric() && c != '-')
-                .unwrap_or(rest.len());
-            let team = rest[end..].starts_with('/');
-            (end > 0 && !team).then(|| rest[..end].to_ascii_lowercase())
+            let name_end = |text: &str| {
+                text.find(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                    .unwrap_or(text.len())
+            };
+            let mut end = name_end(rest);
+            if rest[end..].starts_with('/') {
+                end += 1 + name_end(&rest[end + 1..]);
+                return rest[..end]
+                    .eq_ignore_ascii_case(TEAM)
+                    .then(|| TEAM.to_owned());
+            }
+            (end > 0).then(|| rest[..end].to_ascii_lowercase())
         })
         .collect()
 }
@@ -274,7 +307,6 @@ fn tagged_in_question(body: &str) -> BTreeSet<String> {
 fn asks_for_a_person(entries: &[Entry]) -> bool {
     let report = entries.iter().rev().find(|entry| is_report(&entry.body));
     report.is_some_and(|report| {
-        report_result(&report.body) == Some(READY)
-            || report.body.contains("A maintainer needs to review this PR")
+        report_result(&report.body) == Some(READY) || maintainer::needed(&report.body)
     }) || entries.iter().any(|entry| asks_outright(&entry.body))
 }

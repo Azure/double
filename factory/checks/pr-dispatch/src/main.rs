@@ -8,6 +8,12 @@
 //! `pr-dispatch --triage-report WAITING SORTED CONFIRMED` renders the review-triage report from
 //! three files without calling GitHub.
 mod gh;
+#[path = "../../prompts/src/maintainer.rs"]
+#[expect(
+    dead_code,
+    reason = "the step contract is for the tools that check a review"
+)]
+mod maintainer;
 mod report;
 mod select;
 mod waiting;
