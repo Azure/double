@@ -329,7 +329,7 @@ fn crates(root: &Path, package: &Value, name: &str) -> Result<(Vec<Crate>, Vec<S
             .map(|feature| feature.as_str().map(str::to_owned))
             .collect::<Option<_>>()
             .ok_or("a required feature isn't a string")?;
-        let mut skip = false;
+        let mut disabled = false;
         let mut unresolved = None;
         if binary && !required.is_empty() {
             let default = match &mut resolved {
@@ -338,17 +338,24 @@ fn crates(root: &Path, package: &Value, name: &str) -> Result<(Vec<Crate>, Vec<S
             };
             for feature in &required {
                 match default.enables(root, package, feature) {
-                    Ok(enabled) => skip |= !enabled,
-                    Err(error) => {
-                        unresolved = Some(format!("binary {krate} requires {feature:?}: {error}"));
+                    Ok(true) => {}
+                    Ok(false) => {
+                        disabled = true;
                         break;
+                    }
+                    Err(error) => {
+                        unresolved.get_or_insert_with(|| {
+                            format!("binary {krate} requires {feature:?}: {error}")
+                        });
                     }
                 }
             }
         }
-        let reason = unresolved
-            .map(SkipReason::Unresolved)
-            .or_else(|| skip.then_some(SkipReason::Disabled(required)));
+        let reason = if disabled {
+            Some(SkipReason::Disabled(required))
+        } else {
+            unresolved.map(SkipReason::Unresolved)
+        };
         if let Some(reason) = reason {
             skipped.push((krate.to_owned(), source, reason));
         } else {

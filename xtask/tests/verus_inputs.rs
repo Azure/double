@@ -749,9 +749,53 @@ fn a_binary_with_ambiguous_features_does_not_rule_out_the_library() {
             .read(PINS)
             .replace("sample_tool::copy::larger", "proof_sample::copy::larger"),
     );
-    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
+    let manifest = "crates/proof-sample/Cargo.toml";
+    let base = pair.read(manifest);
+    for required in [r#"["secondary/extra"]"#, r#"["tool", "secondary/extra"]"#] {
+        pair.write(
+            manifest,
+            &format!(
+                "{}tool = []\n",
+                base.replace(r#"["secondary/extra"]"#, required)
+            ),
+        );
+        let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
+    }
+}
+
+#[test]
+fn a_disabled_requirement_takes_precedence_over_an_ambiguous_one() {
+    let pair = patching_support_twice(
+        "binary-patched-alias-disabled",
+        "secondary/extra",
+        "",
+        "\"support/extra\"",
+    );
+    let manifest = "crates/proof-sample/Cargo.toml";
+    let base = pair.read(manifest);
+    for required in [
+        r#"["secondary/extra", "tool"]"#,
+        r#"["tool", "secondary/extra"]"#,
+    ] {
+        pair.write(
+            manifest,
+            &format!(
+                "{}tool = []\n",
+                base.replace(r#"["secondary/extra"]"#, required)
+            ),
+        );
+        let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.contains(&format!(
+                "only through binary sample-tool, whose required-features {required} a default build doesn't enable"
+            )),
+            "{stderr}"
+        );
+    }
 }
 
 #[test]
