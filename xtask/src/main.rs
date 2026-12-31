@@ -31,6 +31,7 @@ mod image;
 mod input_cache;
 mod lint_fixtures;
 mod lint_map;
+mod management_reference;
 mod moment;
 mod notices;
 mod operations;
@@ -173,8 +174,12 @@ Tasks:
                  tests/acceptance/client-endpoints/cases.json, the crate
                  table of docs/architecture.md from each crate's Cargo.toml,
                  and each table that a service page takes from the YAML file
-                 beside it. --check, and lint-content, fail on a page that
-                 differs from what its sources give
+                 beside it. It also writes the coverage tables, as coverage
+                 does, and docs/management-reference.md, which builds and
+                 runs azure-double. --check fails on a page that differs
+                 from what its sources give. lint-content does the same for
+                 each page except the coverage tables and the management
+                 reference
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way. It also

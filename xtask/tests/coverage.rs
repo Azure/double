@@ -11,47 +11,19 @@ use std::process::{self, Command, Output};
 #[path = "support/executable.rs"]
 mod executable;
 
-const REGISTRY: &str = r#"services:
-  - short: vault
-    name: Vault
-    provider_crate: vault-provider
-    paths:
-      - docs/services/vault/**
-    spec:
-      name: Vault secrets
-      commit: 0123456789abcdef0123456789abcdef01234567
-      api_version: "7.5"
-      files:
-        - specification/vault/stable/7.5/secrets.json
-"#;
+#[path = "support/vault.rs"]
+mod vault;
 
-const SNAPSHOT: &str = r#"{
-  "services": [
-    {
-      "api_version": "7.5",
-      "commit": "0123456789abcdef0123456789abcdef01234567",
-      "files": ["specification/vault/stable/7.5/secrets.json"],
-      "newer_stable": ["specification/vault/stable/7.6/secrets.json"],
-      "operations": [
-        {"file": "specification/vault/stable/7.5/secrets.json", "id": "SetSecret", "line": 5, "method": "PUT", "path": "/secrets/{name}"},
-        {"file": "specification/vault/stable/7.5/secrets.json", "id": "GetSecret", "line": 9, "method": "GET", "path": "/secrets/{name}"}
-      ],
-      "short": "vault"
-    }
-  ]
-}
-"#;
+use vault::{PAGE, REGISTRY, ROUTES, TEST};
 
-const ROUTES: &str = r#"pub fn routes() -> Vec<Route> {
-    vec![Route { id: "set", host: Host::KeyVault, method: Method::PUT, path: "/secrets/{name}", operation: Some("SetSecret") }]
-}
-"#;
+const SUMMARY: &str = vault::summary!(
+    "| Messaging | [Service Bus](https://example.com/bus), Event Grid, foundry |\n"
+);
 
-const TEST: &str = "// covers: vault SetSecret\n#[test]\nfn sets_a_secret() {}\n";
-
-const PAGE: &str = "# Vault\n\n## Full Vault Operation Reference\n\n<!-- operations:start -->\n<!-- operations:end -->\n\nAfter.\n";
-
-const SUMMARY: &str = "# Coverage\n\n<!-- coverage:start -->\n<!-- coverage:end -->\n\nAfter the counts.\n\n<!-- not-emulated:start -->\n| Area | Services |\n|---|---|\n| Messaging | [Service Bus](https://example.com/bus), Event Grid, foundry |\n<!-- not-emulated:end -->\n";
+const SNAPSHOT: &str = vault::snapshot!(
+    r#",
+        {"file": "specification/vault/stable/7.5/secrets.json", "id": "GetSecret", "line": 9, "method": "GET", "path": "/secrets/{name}"}"#
+);
 
 /// A small workspace in a folder that this test created, removed when dropped.
 struct Scratch {

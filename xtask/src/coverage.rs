@@ -72,6 +72,11 @@ enum Mode {
     RefreshDiscovery,
 }
 
+/// Whether the workspace at `root` has the operations snapshot that the tables come from.
+pub(crate) fn applies(root: &Path) -> bool {
+    root.join(SNAPSHOT).is_file()
+}
+
 /// Runs the task with its command-line arguments.
 ///
 /// # Errors

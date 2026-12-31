@@ -3,6 +3,10 @@
 //! give, for `cargo xtask pages --check` and `cargo xtask lint-content`. The
 //! pages are each page in `PAGES` and each service page with tables from a
 //! YAML file, which `crate::operations` writes.
+//!
+//! The task also runs `crate::coverage` and writes or checks
+//! `crate::management_reference`. `lint-content` runs neither, because the
+//! `coverage` step and a test of `azure-double` check them.
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -42,7 +46,8 @@ pub(crate) const PAGES: &[Page] = &[
 ///
 /// Returns an error when an argument other than `--check` and one workspace
 /// root is given, a page's sources can't be read or rendered, a page can't be
-/// written, or with `--check` a page differs from what its sources give.
+/// written, `crate::coverage` fails, or with `--check` a page differs from what
+/// its sources give.
 pub(crate) fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     let mut args = args.into_iter().peekable();
     let check = args.next_if(|arg| arg == "--check").is_some();
@@ -51,15 +56,35 @@ pub(crate) fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dy
         (Some(root), None) if !root.to_string_lossy().starts_with('-') => PathBuf::from(root),
         _ => return Err(USAGE.into()),
     };
+    let coverage = |flag: Option<&str>| {
+        if !crate::coverage::applies(&root) {
+            return Ok(());
+        }
+        let args = flag
+            .map(OsString::from)
+            .into_iter()
+            .chain([root.clone().into_os_string()]);
+        crate::coverage::run(args)
+    };
+    let reference =
+        crate::management_reference::applies(&root).then_some(&crate::management_reference::PAGE);
     if !check {
         write(&root, PAGES, &mut io::stdout())?;
-        return crate::operations::write(&root, &mut io::stdout());
+        crate::operations::write(&root, &mut io::stdout())?;
+        coverage(None)?;
+        return write(&root, reference, &mut io::stdout());
     }
     let mut lines: Vec<String> = stale(&root, PAGES)?
         .iter()
         .map(|(path, reason)| format!("{path}: {reason}"))
         .collect();
     lines.extend(crate::operations::stale(&root)?);
+    if let Err(findings) = coverage(Some("--check")) {
+        lines.push(findings.to_string());
+    }
+    for (path, reason) in stale(&root, reference)? {
+        lines.push(format!("{path}: {reason}"));
+    }
     if lines.is_empty() {
         writeln!(io::stdout(), "The generated pages are current.")?;
         return Ok(());
@@ -67,7 +92,11 @@ pub(crate) fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dy
     Err(lines.join("\n").into())
 }
 
-fn write(root: &Path, pages: &[Page], out: &mut impl Write) -> Result<(), Box<dyn Error>> {
+fn write<'a>(
+    root: &Path,
+    pages: impl IntoIterator<Item = &'a Page>,
+    out: &mut impl Write,
+) -> Result<(), Box<dyn Error>> {
     for page in pages {
         let current = current(root, page)?;
         let rendered = (page.render)(root).map_err(|error| format!("{}: {error}", page.path))?;
