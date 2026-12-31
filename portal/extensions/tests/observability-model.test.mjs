@@ -80,6 +80,8 @@ describe("resources", () => {
     const known = new Map();
     const added = applyEvents(known, [sub("s1", "g1", "w1")], new Map(), services);
     assert.deepEqual(added.map((r) => [r.name, r.type, r.owner]), [["w1", "Microsoft.Anything/things", "storage"]]);
+    applyEvents(known, [sub("s1", "g1", "w1"), sub("s1", "g1", "w1/parts/p1")], new Map(), services);
+    assert.equal(known.size, 2);
     applyEvents(known, [sub("s1", "g1", "w1", { operationName: { value: "Microsoft.Anything/things/delete" } })], new Map(), services);
     assert.equal(known.size, 0);
   });

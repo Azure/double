@@ -149,7 +149,7 @@ export function applyDeletes(known, deletes, requests) {
 
 /**
  * Applies Activity Log events to `known`, a map from lowercase resource id to resource: a succeeded
- * write adds or keeps the resource and a succeeded delete removes it. `entries` maps a request's
+ * write adds or keeps the resource and a succeeded delete removes it and its children. `entries` maps a request's
  * sequence to its request log entry, which says which service took the write. A write older than
  * a finished delete in `deletes` adds nothing.
  */
@@ -161,7 +161,10 @@ export function applyEvents(known, events, entries, services, deletes = new Map(
     if (!parsed || parsed.type === "Microsoft.Resources/resourceGroups") continue;
     const key = event.resourceId.toLowerCase();
     const verb = String(event.operationName?.value ?? "").split("/").pop();
-    if (verb === "delete") { known.delete(key); continue; }
+    if (verb === "delete") {
+      for (const id of known.keys()) if (within(id, key)) known.delete(id);
+      continue;
+    }
     // Only a write adds a resource: the Activity Log names its operation as <type>/write or <type>/delete.
     if (verb !== "write") continue;
     const written = Number(event.properties?.requestSequence);

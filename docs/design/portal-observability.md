@@ -23,7 +23,7 @@ The view reads the [management operation list](../management.md) at `GET /api/ma
 | Need | Source | Code |
 | --- | --- | --- |
 | Services, loaded or not | `GET /api/status`, `providers.running` (blue) and `providers.notStarted` (gray) | [`registry.rs`](../../crates/azure-double-provider/src/registry.rs) |
-| Which service answered | `service` on the request log entry; else `hosts` on each running service, the listeners it serves | [Request log](../management.md#request-log), [provider registry](../../crates/azure-double-provider/src/registry.rs) |
+| Which service a request reached | `service` on the request log entry; else `hosts` on each running service, the listeners it serves | [Request log](../management.md#request-log), [provider registry](../../crates/azure-double-provider/src/registry.rs) |
 | Requests | `GET /api/management/requests?after=<last sequence>&limit=500`, polled once a second; each entry carries its `sequence`, and its `correlationId` when the response had one | [Management API](../management.md#request-log) |
 | Raw trace | The entry as the list gave it. When the pane opens, one `GET /api/management/requests?after=<sequence - 1>&limit=1` says whether the log still holds it; if not, the pane says so | [Management API](../management.md#request-log) |
 | Resources | `GET /api/management/monitor/activity-log?after=`: a successful write adds a resource, a successful delete removes it, and the id supplies subscription, resource group, type and name. A delete answered `202 Accepted` comes from the request log instead, as [Deleted resources](#deleted-resources) describes | [Monitor](../providers/monitor/README.md) |
@@ -33,7 +33,7 @@ A provider installed later, or a resource type nobody planned for, appears with 
 
 ### Attribution
 
-A request log entry carries the listener that received the request and, when a service's route answered it, that `service`. A request ends at the box of the `service` the entry names, if that service is running. Otherwise it ends at the only running service on its listener. When neither identifies one, such as an unmatched request on a listener that several services share, the dot ends at the hub. Requests on the portal's own listener get no dot, so the view's polling never draws itself.
+A request log entry carries the listener that received the request and, when a service's route matches it, that `service`, even if a fault rule answered first. A request ends at the box of the `service` the entry names, if that service is running. Otherwise it ends at the only running service on its listener. When neither identifies one, such as an unmatched request on a listener that several services share, the dot ends at the hub. Requests on the portal's own listener get no dot, so the view's polling never draws itself.
 
 The hub a request passes through follows its listener: Resource Manager requests go through the Resource Manager hub, requests on the portal's listener through none, and every other listener, including one the view has no name for, through the Entra hub. The view never picks a service without that evidence. A service named `clients`, `arm` or `entra` gets the node id `service:<name>`, so it never collides with a hub or with the Clients node.
 
@@ -41,7 +41,7 @@ The view matches `properties.requestSequence` in the Activity Log to `sequence` 
 
 ### Deleted resources
 
-A successful `delete` in the Activity Log removes its resource. The Activity Log leaves out a delete answered `202 Accepted`, so the page takes that from the request log: after such a delete, a `GET` or `HEAD` of the resource that its service's route answers with 404 removes the resource and the resources under it. A later successful `PUT` or `PATCH` ends the wait. The page sends no such read itself, so a resource that no client reads after its delete stays in the view.
+A successful `delete` in the Activity Log removes its resource and the resources under it. The Activity Log leaves out a delete answered `202 Accepted`, so the page takes that from the request log: after such a delete, a `GET` or `HEAD` of the resource that its service's route answers with 404 removes the resource and the resources under it. A later successful `PUT` or `PATCH` ends the wait. The page sends no such read itself, so a resource that no client reads after its delete stays in the view.
 
 ### Clients
 
