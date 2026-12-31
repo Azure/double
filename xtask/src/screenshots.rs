@@ -197,7 +197,7 @@ fn pictures(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn Error>> {
         for entry in entries {
             let entry = entry?;
             let path = format!("{folder}/{}", entry.file_name().to_string_lossy());
-            if records::is_picture(&path) {
+            if records::is_picture(&path) && records::link_fault(root, &path).is_none() {
                 found.insert(path, fs::read(entry.path())?);
             }
         }
@@ -277,27 +277,32 @@ fn take(
     Ok(written)
 }
 
-/// Lists each picture whose inputs differ from the ones it was taken from.
+/// Lists each picture whose inputs differ from the ones it was taken from, or that has no
+/// recorded fingerprint to compare with.
 fn stale(root: &Path, annotate: bool, out: &mut dyn Write) -> Result<(), Box<dyn Error>> {
     let mut files = Files::new(root, Source::Tree)?;
     let mut found = 0;
     for (path, record) in files.records()? {
-        let Some(recorded) = &record.fingerprint else {
-            continue;
-        };
-        if !taken(&record) || files.fingerprint(&record)? == *recorded {
+        if !taken(&record) {
             continue;
         }
+        let (label, state) = match &record.fingerprint {
+            None => ("No recorded fingerprint", "has no recorded fingerprint"),
+            Some(recorded) if files.fingerprint(&record)? != *recorded => {
+                ("Out of date", "is out of date")
+            }
+            Some(_) => continue,
+        };
         found += 1;
         if annotate {
             writeln!(
                 out,
-                "::warning file={path}::{} is out of date. Whoever can take screenshots runs \
+                "::warning file={path}::{} {state}. Whoever can take screenshots runs \
                  `cargo xtask screenshots --all`; it doesn't block the pull request.",
                 record.file
             )?;
         } else {
-            writeln!(out, "Out of date: {}", record.file)?;
+            writeln!(out, "{label}: {}", record.file)?;
         }
     }
     if found == 0 {
@@ -325,6 +330,7 @@ fn hook(
     let referenced = index.referenced()?;
     let mut selected = BTreeMap::new();
     let mut fingerprints = BTreeMap::new();
+    let mut edited = BTreeMap::new();
     for (path, record) in records {
         if !taken(&record) {
             continue;
@@ -346,8 +352,17 @@ fn hook(
             )?;
             continue;
         }
+        if unstaged(root, &path, &record.file)? {
+            edited.insert(record.file.clone(), now);
+            continue;
+        }
         fingerprints.insert(record.file.clone(), now);
         selected.insert(path, record);
+    }
+    if !edited.is_empty() {
+        let reason = "the picture or its record has unstaged edits, which a new picture would \
+                      overwrite";
+        tell(root, &edited, reason, out)?;
     }
     if selected.is_empty() {
         return Ok(());
@@ -362,7 +377,15 @@ fn hook(
     tell(root, &fingerprints, &reason, out)
 }
 
-/// Takes the pictures, and stages each one whose working tree matches the commit.
+/// Whether the picture or its record holds changes that the index doesn't.
+fn unstaged(root: &Path, record: &str, picture: &str) -> Result<bool, Box<dyn Error>> {
+    Ok(
+        git(root, &["diff", "--quiet", "--", record, picture]).is_err()
+            || !git(root, &["ls-files", "--others", "--", record, picture])?.is_empty(),
+    )
+}
+
+/// Takes the pictures, and stages each one whose sources in the working tree match the commit.
 fn retake(
     root: &Path,
     mut selected: BTreeMap<String, Record>,
@@ -373,12 +396,10 @@ fn retake(
     let mut tree = Files::new(root, Source::Tree)?;
     let mut stageable = Vec::new();
     for (path, record) in &mut selected {
-        // The working tree's record is the one rewritten, so unstaged edits to it stay.
-        let clean = git(root, &["diff", "--quiet", "--", path, &record.file]).is_ok();
         if let Some(current) = tree.records()?.remove(path) {
             *record = current;
         }
-        if clean && staged.get(&record.file) == Some(&tree.fingerprint(record)?) {
+        if staged.get(&record.file) == Some(&tree.fingerprint(record)?) {
             stageable.push((path.clone(), record.file.clone()));
         }
     }

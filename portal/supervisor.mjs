@@ -1,6 +1,7 @@
 // Starts a server process, waits for its readiness line, and stops it. Every portal test and script
 // that runs a server starts it here, so readiness, the deadline, and cleanup follow one set of rules.
 import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 // How long a server may take to print its readiness line. The suites run beside other builds on
@@ -41,6 +42,8 @@ export async function supervise(executable, args, { deadline = DEADLINE, env = p
       throw new Error(`${executable} reported ${line}`);
     }
     if (ready?.ready !== true) throw new Error(`${executable} reported ${line}`);
+    // `cargo xtask screenshots` asks which executables a capture script started.
+    if (process.env.AZURE_DOUBLE_STARTS) appendFileSync(process.env.AZURE_DOUBLE_STARTS, `${executable}\n`);
     return { ready, stop };
   } catch (error) {
     await stop();

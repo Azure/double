@@ -26,6 +26,8 @@ mod tables;
 mod versions;
 mod wording;
 
+pub(crate) use links::linked;
+
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::ffi::OsString;

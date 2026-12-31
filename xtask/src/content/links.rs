@@ -62,6 +62,40 @@ pub(super) fn check(paths: &[String], pages: &BTreeMap<String, String>) -> Vec<F
     findings
 }
 
+/// Each file that the Markdown `text` of the page at `path` links or shows, from the
+/// repository's root, with the number of the line that names it. Beyond what the link rule
+/// checks, it reads HTML sources and a link whose text wraps, so that a caller that deletes
+/// unlinked files errs toward keeping one.
+pub(crate) fn linked(path: &str, text: &str) -> Vec<(usize, String)> {
+    let mut comment = false;
+    let mut found = Vec::new();
+    for (number, line) in markdown::outside_code(text) {
+        let prose = without_comments(&markdown::without_code(line), &mut comment);
+        let mut names = targets(&prose);
+        for opening in ["src=\"", "src='", "srcset=\"", "srcset='"] {
+            names.extend(prose.split(opening).skip(1).filter_map(|rest| {
+                let end = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',');
+                rest.split(end).next().map(str::to_owned)
+            }));
+        }
+        if let Some((before, after)) = prose.split_once("](")
+            && !before.contains('[')
+        {
+            names.extend(destination(after));
+        }
+        for name in names {
+            let file = name.split(['#', '?']).next().unwrap_or_default();
+            if !file.is_empty()
+                && !external(file)
+                && let Some(resolved) = resolve(path, &decoded(file))
+            {
+                found.push((number, resolved));
+            }
+        }
+    }
+    found
+}
+
 /// Returns the line without the text of each HTML comment. `open` says
 /// whether a comment that an earlier line opened still runs, and the function
 /// updates it.

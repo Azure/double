@@ -2,9 +2,10 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::generate::Generator;
+use super::generate::{Generator, Host, run_args};
 use super::records::{Files, Source, git};
-use super::{command, hook};
+use super::{command, hook, stale};
+use crate::run::Run;
 use crate::scratch::Scratch;
 
 const PICTURE: &str = "docs/images/portal-overview.png";
@@ -277,7 +278,7 @@ fn the_command_refuses_a_script_that_does_not_use_the_real_executable() {
         ),
         (
             "// Draws the page itself.\n".to_owned(),
-            "doesn't start azure-double",
+            "doesn't import azure-double's launcher",
         ),
     ] {
         repository.write("portal/scripts/shots.mjs", &script);
@@ -291,6 +292,214 @@ fn the_command_refuses_a_script_that_does_not_use_the_real_executable() {
         assert!(error.contains(reason), "{error}");
         assert_eq!(fake.ran, Vec::<String>::new());
         assert_eq!(repository.read(PICTURE), "committed");
+    }
+}
+
+#[test]
+fn a_record_that_names_an_output_outside_the_picture_folders_changes_no_file() {
+    let repository = Repository::new();
+    let outside = repository.root().with_extension("outside.png");
+    fs::write(&outside, "outside").expect("the file is written");
+    let absolute = outside.to_string_lossy().replace('\\', "/");
+    let climbing = format!("../{}", outside.file_name().unwrap().to_string_lossy());
+    repository.write("victim.png", "victim");
+    repository.write("docs/images/notes.txt", "notes");
+    // An unused record, which the command would otherwise delete with its picture.
+    repository.write("docs/other.md", "# Other\n");
+    repository.write(
+        "portal/screenshots/portal-other.json",
+        "{\"file\":\"docs/images/portal-other.png\",\"doc\":\"docs/other.md\"}\n",
+    );
+    let bad = "portal/screenshots/zz-bad.json";
+    for file in [
+        absolute.as_str(),
+        climbing.as_str(),
+        "victim.png",
+        "docs/images/../../victim.png",
+        "docs/images/notes.txt",
+        "docs/images/nested/a.png",
+        "docs\\images\\a.png",
+    ] {
+        let record = serde_json::json!({ "file": file, "doc": "docs/portal.md" });
+        repository.write(bad, &record.to_string());
+
+        let error = repository
+            .command(&mut repository.fake(false))
+            .expect_err("the record is rejected")
+            .to_string();
+
+        assert!(error.contains(bad), "{file}: {error}");
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "outside", "{file}");
+        assert_eq!(repository.read("victim.png"), "victim", "{file}");
+        assert_eq!(repository.read("docs/images/notes.txt"), "notes", "{file}");
+        assert_eq!(repository.read("docs/images/portal-other.png"), "committed");
+        assert!(repository.root().join(bad).exists(), "{file}");
+    }
+    fs::remove_file(outside).expect("the file is removed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_record_whose_picture_resolves_outside_the_folders_changes_no_file() {
+    let repository = Repository::new();
+    repository.write("elsewhere/a.png", "elsewhere");
+    fs::create_dir_all(repository.root().join("docs/services/x")).unwrap();
+    std::os::unix::fs::symlink(
+        repository.root().join("elsewhere"),
+        repository.root().join("docs/services/x/images"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(
+        repository.root().join("elsewhere/a.png"),
+        repository.root().join("docs/images/portal-link.png"),
+    )
+    .unwrap();
+    for file in [
+        "docs/services/x/images/a.png",
+        "docs/images/portal-link.png",
+    ] {
+        let record = serde_json::json!({ "file": file, "doc": "docs/portal.md" });
+        repository.write("portal/screenshots/zz-bad.json", &record.to_string());
+
+        repository
+            .command(&mut repository.fake(false))
+            .expect_err("the record is rejected");
+
+        assert_eq!(repository.read("elsewhere/a.png"), "elsewhere", "{file}");
+    }
+}
+
+#[test]
+fn cleanup_keeps_a_picture_that_a_reference_definition_links() {
+    let repository = Repository::new();
+    repository.write(
+        "docs/other.md",
+        "![Other][other]\n\n[other]: images/portal-other.png\n",
+    );
+    repository.write(
+        "portal/screenshots/portal-other.json",
+        "{\"file\":\"docs/images/portal-other.png\",\"doc\":\"docs/other.md\",\
+         \"uncovered\":true}\n",
+    );
+
+    let output = repository
+        .command(&mut repository.fake(false))
+        .expect("the command succeeds");
+
+    assert!(!output.contains("No page shows"), "{output}");
+    assert_eq!(repository.read("docs/images/portal-other.png"), "committed");
+}
+
+#[test]
+fn the_hook_keeps_a_picture_and_a_record_with_unstaged_edits() {
+    for edited in [PICTURE, RECORD] {
+        let repository = Repository::new();
+        repository.write(PAGE_SCRIPT, "draw(2);\n");
+        repository.git(&["add", PAGE_SCRIPT]);
+        let local = if edited == PICTURE {
+            "edited locally".to_owned()
+        } else {
+            format!("{}\n", repository.read(RECORD))
+        };
+        repository.write(edited, &local);
+        let index = repository.git(&["ls-files", "--stage", PICTURE, RECORD]);
+
+        let mut fake = repository.fake(false);
+        let output = repository.hook(&mut fake);
+
+        assert!(output.contains("unstaged edits"), "{output}");
+        assert_eq!(repository.read(edited), local);
+        assert_eq!(fake.ran, Vec::<String>::new());
+        assert_eq!(
+            repository.git(&["ls-files", "--stage", PICTURE, RECORD]),
+            index
+        );
+    }
+}
+
+#[test]
+fn stale_reports_a_record_that_has_no_fingerprint() {
+    let repository = Repository::new();
+    let mut files = Files::new(repository.root(), Source::Tree).expect("the files are listed");
+    let mut record = files.records().expect("the records are read")[RECORD].clone();
+    record.fingerprint = None;
+    repository.write(RECORD, &record.render().expect("the record is written"));
+    let mut out = Vec::new();
+
+    stale(repository.root(), false, &mut out).expect("stale succeeds");
+
+    let out = String::from_utf8(out).expect("UTF-8");
+    assert!(
+        out.contains(&format!("No recorded fingerprint: {PICTURE}")),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_command_refuses_pictures_from_a_script_that_started_no_azure_double() {
+    let repository = Repository::new();
+    let mut host = Host::new(repository.root());
+    // A shell stands in for Node, so this drives the real way a script is run and checked.
+    host.node = "sh".into();
+    host.executable = repository.root().join("azure-double");
+    let script = "portal/scripts/shots.mjs";
+    repository.write(script, "true\n");
+
+    let error = host
+        .run(script)
+        .expect_err("nothing was started")
+        .to_string();
+
+    assert!(error.contains("didn't start"), "{error}");
+
+    repository.write(
+        script,
+        "echo \"$AZURE_DOUBLE\" >> \"$AZURE_DOUBLE_STARTS\"\n",
+    );
+    host.run(script).expect("the launcher started it");
+}
+
+#[test]
+fn the_container_takes_the_script_as_an_argument_and_not_as_shell_source() {
+    let script = "portal/scripts/$(touch owned); exit.mjs";
+
+    let args = run_args("run", "name", "image", script);
+
+    assert_eq!(args.last().unwrap(), "./scripts/$(touch owned); exit.mjs");
+    let others = &args[..args.len() - 1];
+    assert!(
+        others.iter().all(|arg| !arg.contains("owned")),
+        "{others:?}"
+    );
+    assert!(others.iter().any(|arg| arg.contains("node \"$1\"")));
+}
+
+#[test]
+fn two_container_runs_share_no_name_and_remove_only_their_own() {
+    let (first, second) = (Run::start().unwrap(), Run::start().unwrap());
+    let names = |run: &Run| {
+        [
+            run.reserve_image("portal").unwrap(),
+            run.reserve_container("script-1").unwrap(),
+        ]
+    };
+    let scratch = first.directory("copy-1").unwrap();
+    let kept = second.directory("copy-1").unwrap();
+    for (mine, theirs) in names(&first).iter().zip(names(&second)) {
+        assert_ne!(*mine, theirs);
+    }
+    assert_ne!(scratch, kept);
+
+    // The reserved engine resources were never made, so only removal of scratch is observed.
+    let only_directory = Run::start().unwrap();
+    let own = only_directory.directory("copy-1").unwrap();
+    only_directory.cleanup().unwrap();
+
+    assert!(!own.exists());
+    assert!(scratch.exists() && kept.exists());
+    for directory in [scratch, kept] {
+        fs::remove_dir(directory).unwrap();
     }
 }
 

@@ -12,6 +12,8 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
+use crate::content::linked;
+
 pub(crate) const RECORDS: &str = "portal/screenshots/";
 
 /// Sources that every page loads and that following a page's references doesn't reach: the page
@@ -203,6 +205,26 @@ impl<'a> Files<'a> {
                 )
             })?;
             record.conflicted = conflicted;
+            // Nothing is written or deleted unless every record names a safe output.
+            if !matches!(self.source, Source::Commit(_))
+                && let Some((named, fault)) = [&path, &record.file]
+                    .into_iter()
+                    .find_map(|name| link_fault(self.root, name).map(|fault| (name, fault)))
+                    .or_else(|| {
+                        (!is_output(&record.file)).then_some((
+                            &record.file,
+                            "isn't a picture in docs/images or a service's images folder",
+                        ))
+                    })
+                    .or_else(|| {
+                        record.script.as_ref().and_then(|script| {
+                            (!is_script(script))
+                                .then_some((script, "isn't a .mjs file under portal"))
+                        })
+                    })
+            {
+                return Err(format!("{path}: {named} {fault}").into());
+            }
             records.insert(path, record);
         }
         Ok(records)
@@ -263,7 +285,9 @@ impl<'a> Files<'a> {
         Ok((found, named))
     }
 
-    /// Why `script` doesn't take its pictures from the real `azure-double`, if it doesn't.
+    /// Why `script` can't take its pictures from the real `azure-double`, as far as its imports
+    /// show: it imports no launcher, or it names the fixture server. The command also checks
+    /// that the script started the executable.
     pub(crate) fn source_fault(&mut self, script: &str) -> Result<Option<String>, Box<dyn Error>> {
         let (found, named) = self.follow(vec![script.to_owned()])?;
         let fault = if let Some(server) = named.iter().find(|name| is_fixture_server(name)) {
@@ -271,7 +295,10 @@ impl<'a> Files<'a> {
         } else if LAUNCHERS.iter().any(|&path| found.contains(path)) {
             return Ok(None);
         } else {
-            format!("{script} doesn't start azure-double with {}", LAUNCHERS[0])
+            format!(
+                "{script} doesn't import azure-double's launcher, {}",
+                LAUNCHERS[0]
+            )
         };
         Ok(Some(format!(
             "{fault}. Take pictures from the real azure-double, with made-up data seeded through \
@@ -294,8 +321,13 @@ impl<'a> Files<'a> {
             hash.update(format!("{input}\0{}\0", bytes.len()));
             hash.update(bytes);
         }
-        for line in self.text(&record.doc)?.lines() {
-            if targets(&record.doc, line).any(|target| target == record.file) {
+        let text = self.text(&record.doc)?;
+        let shown: BTreeSet<usize> = linked(&record.doc, &text)
+            .into_iter()
+            .filter_map(|(line, file)| (file == record.file).then_some(line))
+            .collect();
+        for (number, line) in (1..).zip(text.lines()) {
+            if shown.contains(&number) {
                 hash.update(format!("{}\n", line.trim()));
             }
         }
@@ -308,7 +340,10 @@ impl<'a> Files<'a> {
 
     /// The files that the page of documentation at `doc` links.
     pub(crate) fn links(&mut self, doc: &str) -> Result<BTreeSet<String>, Box<dyn Error>> {
-        Ok(targets(doc, &self.text(doc)?).collect())
+        Ok(linked(doc, &self.text(doc)?)
+            .into_iter()
+            .map(|(_, file)| file)
+            .collect())
     }
 
     /// Every picture that a Markdown file shows, outside the folders of test data.
@@ -324,8 +359,7 @@ impl<'a> Files<'a> {
             .collect();
         let mut pictures = BTreeSet::new();
         for doc in docs {
-            let text = self.text(&doc)?;
-            pictures.extend(targets(&doc, &text).filter(|path| is_picture(path)));
+            pictures.extend(self.links(&doc)?.into_iter().filter(|p| is_picture(p)));
         }
         Ok(pictures)
     }
@@ -336,6 +370,41 @@ pub(crate) fn is_picture(path: &str) -> bool {
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| matches!(extension, "png" | "jpg" | "jpeg" | "gif" | "webp"))
+}
+
+/// Whether each part of `path` is a plain name, so that it stays under the folders it names.
+fn is_plain(path: &str) -> bool {
+    !path.contains(['\\', ':']) && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+/// Whether `file` is a picture that a script may write: one in `docs/images` or in a service's
+/// `images` folder.
+fn is_output(file: &str) -> bool {
+    let parts: Vec<&str> = file.split('/').collect();
+    is_plain(file)
+        && is_picture(file)
+        && matches!(
+            parts.as_slice(),
+            ["docs", "images", _] | ["docs", "services", _, "images", _]
+        )
+}
+
+fn is_script(script: &str) -> bool {
+    is_plain(script)
+        && script.starts_with("portal/")
+        && Path::new(script).extension().is_some_and(|e| e == "mjs")
+}
+
+/// Why `path` mustn't be written or deleted: a link would carry that out of its folder.
+pub(crate) fn link_fault(root: &Path, path: &str) -> Option<&'static str> {
+    let mut at = root.to_owned();
+    path.split('/')
+        .any(|part| {
+            at.push(part);
+            at.symlink_metadata()
+                .is_ok_and(|metadata| metadata.file_type().is_symlink())
+        })
+        .then_some("goes through a symbolic link")
 }
 
 /// The repository path that `target` names from the folder of `from`.
@@ -369,19 +438,6 @@ fn loaded(path: &str, text: &str) -> Vec<String> {
         .filter(|target| target.starts_with("./") || target.starts_with("../"))
         .map(|target| resolve(path, target))
         .collect()
-}
-
-/// The repository path of each relative link or image source in `text`, a part of `doc`.
-fn targets(doc: &str, text: &str) -> impl Iterator<Item = String> {
-    ["](", "src=\""]
-        .into_iter()
-        .flat_map(|opening| text.split(opening).skip(1))
-        .filter_map(|rest| {
-            let target = rest
-                .split(|c: char| c.is_whitespace() || matches!(c, ')' | '"' | '#' | '?'))
-                .next()?;
-            (!target.is_empty() && !target.contains(':')).then(|| resolve(doc, target))
-        })
 }
 
 pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, Box<dyn Error>> {
