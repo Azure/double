@@ -67,14 +67,12 @@ class ScaleSets(unittest.TestCase):
         tenant = Tenant(str(uuid4()), {self.subscription: "Local"})
         self.tenant_id = tenant.id
         self.product = self.enterContext(Product(tenant))
-        app = self.product.manage(
-            "GET", f"tenants/{tenant.id}/applications/{tenant.client}")["document"]
         self.authority = self.product.endpoints["authority"]
         self.assertTrue(self.authority.startswith("https://localhost:"))
         self.token_endpoint = None
         self.received_token = False
         self.credential = self.enterContext(ClientSecretCredential(
-            tenant.id, app["appId"], app["passwordCredentials"][0]["secretText"],
+            tenant.id, tenant.client, tenant.secret,
             authority=self.authority.rstrip("/"),
             # WARNING: Don't keep this setting in production code. It turns off authority
             # validation, so the client doesn't confirm that its sign-in server is a genuine

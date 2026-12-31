@@ -32,6 +32,7 @@ shared:
   - Cargo.lock
   - crates/azure-double/Cargo.toml
   - crates/azure-double/src/main.rs
+  - crates/azure-double/tests/add_password.rs
   - crates/azure-double/tests/addressing.rs
   - crates/azure-double/tests/authority_metadata.rs
   - crates/azure-double/tests/bind.rs

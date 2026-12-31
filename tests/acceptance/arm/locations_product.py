@@ -8,7 +8,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import secrets
 import select
 import ssl
 import subprocess
@@ -36,15 +35,13 @@ class Tenant:
         self.id = tenant
         self.subscriptions = subscriptions
         self.client = str(uuid.uuid4())
-        self.secret = secrets.token_urlsafe(32)
+        self.secret = None  # Product sets it from add-password, which returns it once.
 
     def document(self):
         return {
             "organization": {"id": self.id, "displayName": "Contoso",
                              "verifiedDomains": [{"name": f"{self.id[:8]}.example"}]},
-            "applications": [{"id": self.client, "appId": self.client, "passwordCredentials": [{
-                "keyId": str(uuid.uuid4()), "secretText": self.secret,
-                "startDateTime": "2020-01-01T00:00:00Z", "endDateTime": "2099-01-01T00:00:00Z"}]}],
+            "applications": [{"id": self.client, "appId": self.client}],
             "servicePrincipals": [
                 {"id": str(uuid.uuid4()), "appId": self.client},
                 {"id": str(uuid.uuid4()), "appId": ARM_APP, "servicePrincipalNames": [
@@ -84,6 +81,9 @@ class Product:
                 context=ssl.create_default_context(cafile=str(self.root))))
             for tenant in self.tenants:
                 self.manage("POST", "tenants", {"document": tenant.document()})
+                tenant.secret = self.manage(
+                    "POST", f"tenants/{tenant.id}/applications/{tenant.client}/add-password",
+                    {})["secretText"]
         except BaseException:
             self.__exit__()
             raise
