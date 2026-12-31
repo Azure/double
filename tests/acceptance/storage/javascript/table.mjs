@@ -126,6 +126,33 @@ export const tests = {
     await read(client, limit);
   },
 
+  "entity-limits-enforced": async () => {
+    const client = await orchard();
+    // U+1F350 takes two UTF-16 code units.
+    const pears = "\u{1f350}".repeat(16_384);
+    const properties = (count) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`p${index}`, "Fruit"]));
+    const accepted = [
+      { rowKey: "longest", label: "x".repeat(32_768) },
+      { rowKey: "paired", label: pears },
+      { rowKey: "widest", ...properties(252) },
+    ];
+    for (const fields of accepted) {
+      const input = { partitionKey: "north", ...fields };
+      await insert(client, input);
+      const entity = await expectStatus("GET", 200, () => client.getEntity(input.partitionKey, input.rowKey));
+      for (const [name, value] of Object.entries(input)) assert.equal(entity[name], value);
+    }
+    const refused = [
+      ["PropertyValueTooLarge", { rowKey: "long", label: "x".repeat(32_769) }],
+      ["PropertyValueTooLarge", { rowKey: "overpaired", label: `${pears}x` }],
+      ["TooManyProperties", { rowKey: "wide", ...properties(253) }],
+    ];
+    for (const [code, fields] of refused) {
+      await expectRefusal(400, code, () => client.createEntity({ partitionKey: "north", ...fields }));
+      await expectRefusal(404, "EntityNotFound", () => client.getEntity("north", fields.rowKey));
+    }
+  },
+
   "duplicate-entity-preserves-original": async () => {
     const client = await orchard();
     await insert(client);

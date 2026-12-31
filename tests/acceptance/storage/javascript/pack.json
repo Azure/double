@@ -822,6 +822,27 @@
   },
   {
    "case": {
+    "id": "entity-limits-enforced",
+    "kind": "negative",
+    "initial_state": "The local StorageV2 account contains an empty Orchard table.",
+    "action": "With TableClient.createEntity, insert entities with a string of 32,768 UTF-16 code units, the same length made of 16,384 characters outside the Basic Multilingual Plane, and 252 custom properties. Then insert one code unit more in each string form, and 253 custom properties. Point-read every entity.",
+    "expected_result": "The first three inserts return 204 and read back unchanged. Each longer string is refused with 400 PropertyValueTooLarge and 253 custom properties with 400 TooManyProperties. Each refused entity's point read gets 404 EntityNotFound.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/understanding-the-table-service-data-model#property-limitations",
+     "license": "CC-BY-4.0",
+     "version": "2024-05-03"
+    },
+    "comparison_rules": "Check status, service code, string values exactly and entity absence. The error codes and statuses come from the Table service error codes page. The exact live Azure response has not been verified.",
+    "api_version": "2019-02-02",
+    "conditions": "Local HTTPS with certificate validation, API-issued key and outbound network blocked.",
+    "client": {
+     "name": "@azure/data-tables",
+     "version": "13.3.2"
+    }
+   }
+  },
+  {
+   "case": {
     "id": "duplicate-entity-preserves-original",
     "kind": "negative",
     "initial_state": "Orchard in a fresh local account contains north/pear with label Green and active true. The fixture created the account and obtained its key through local ARM.",

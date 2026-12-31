@@ -146,6 +146,66 @@ fn table_checks_explicit_odata_types_before_storing_an_entity() {
 }
 
 #[test]
+fn table_refuses_entities_beyond_the_string_and_property_limits() {
+    let (_server, send) = start();
+    let created = send("POST", "/Tables", &[], br#"{"TableName":"Orchard"}"#);
+    assert_eq!(created.status, 201, "{}", created.text());
+    let entity = |row: &str, custom: &[(String, String)]| {
+        let mut fields = json!({"PartitionKey": "north", "RowKey": row});
+        for (name, value) in custom {
+            fields[name] = json!(value);
+            // Annotations describe a property and don't count as one.
+            fields[format!("{name}@odata.type")] = json!("Edm.String");
+        }
+        fields
+    };
+    let label = |value: String| vec![("Label".to_owned(), value)];
+    let numbered = |count: usize| -> Vec<_> {
+        (0..count)
+            .map(|index| (format!("P{index}"), "Fruit".to_owned()))
+            .collect()
+    };
+    // U+1F350 takes two UTF-16 code units.
+    let cases = [
+        ("longest", label("x".repeat(32_768)), None),
+        ("paired", label("\u{1f350}".repeat(16_384)), None),
+        ("widest", numbered(252), None),
+        (
+            "long",
+            label("x".repeat(32_769)),
+            Some("PropertyValueTooLarge"),
+        ),
+        (
+            "overpaired",
+            label(format!("{}x", "\u{1f350}".repeat(16_384))),
+            Some("PropertyValueTooLarge"),
+        ),
+        ("wide", numbered(253), Some("TooManyProperties")),
+    ];
+    for (row, custom, refusal) in cases {
+        let fields = entity(row, &custom);
+        let inserted = send(
+            "POST",
+            "/Orchard",
+            &[("Prefer", "return-no-content")],
+            fields.to_string().as_bytes(),
+        );
+        let point = format!("/Orchard(PartitionKey='north',RowKey='{row}')");
+        let read = send("GET", &point, &[], &[]);
+        if let Some(code) = refusal {
+            assert_error(&inserted, 400, code);
+            assert_error(&read, 404, "EntityNotFound");
+        } else {
+            assert_eq!(inserted.status, 204, "{row}: {}", inserted.text());
+            assert_eq!(read.status, 200, "{row}: {}", read.text());
+            for (name, value) in &custom {
+                assert_eq!(read.json()[name], *value, "{row}");
+            }
+        }
+    }
+}
+
+#[test]
 fn table_answers_do_not_name_another_storage_service() {
     let (server, signed) = start();
     let version = [("x-ms-version", "2019-02-02")];
