@@ -110,6 +110,16 @@ describe("resources", () => {
     assert.equal(known.size, 0, "a deleted parent takes its resources");
   });
 
+  test("keeps a finished delete when the resource is deleted again, so a late child write adds nothing", () => {
+    const parent = "/subscriptions/s1/resourceGroups/g1/providers/Microsoft.Anything/things/w1";
+    const request = (sequence, method, status) => ({ sequence, host: "resourceManager", method, path: parent, status, answeredBy: "route:things" });
+    const known = new Map();
+    const deletes = new Map();
+    applyDeletes(known, deletes, [request(2, "DELETE", 202), request(3, "GET", 404), request(4, "DELETE", 202)]);
+    applyEvents(known, [sub("s1", "g1", "w1/parts/p1")], new Map(), services, deletes);
+    assert.equal(known.size, 0);
+  });
+
   test("ignores a failed write", () => {
     assert.equal(applyEvents(new Map(), [sub("s1", "g1", "w1", { status: { value: "Failed" } })], new Map(), services).length, 0);
   });

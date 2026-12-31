@@ -497,6 +497,29 @@ describe("pan, zoom and motion", () => {
     await page.locator("[data-surface='trace'] pre").waitFor();
   });
 
+  test("keeps a resting dot with its box when a box above it expands", async (t) => {
+    const world = newWorld();
+    for (const sequence of [1, 2, 3]) {
+      world.entries.push(entry(sequence, { host: "resourceManager", method: "PUT", path: `/subscriptions/s1/resourceGroups/g1/providers/Contoso.Widgets/gadgets/w${sequence}` }));
+      world.events.push(write(sequence, "s1", "g1", `w${sequence}`));
+    }
+    const { page } = await openView(t, world, { reducedMotion: "reduce" });
+    const toggle = page.getByRole("button", { name: /example: show resources \+3/ });
+    await toggle.waitFor();
+    world.entries.push(entry(4));
+    await dot(page, 4).waitFor();
+    const at = (locator) => locator.evaluate((element) => { const { e, f } = element.transform.baseVal.consolidate().matrix; return [e, f]; });
+    const offset = async () => {
+      const [[x, y], [left, top]] = [await at(dot(page, 4)), await at(node(page, "key-vault"))];
+      return { top, offset: [x - left, y - top] };
+    };
+    const before = await offset();
+    await toggle.click();
+    const after = await offset();
+    assert.ok(after.top > before.top, "the lower box moved");
+    assert.deepEqual(after.offset, before.offset);
+  });
+
   test("brings a resource in without floating under reduced motion", async (t) => {
     const world = newWorld();
     const { page } = await openView(t, world, { reducedMotion: "reduce" });

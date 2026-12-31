@@ -289,6 +289,7 @@ export function createGraph(root, options = {}) {
       const points = hopOf(edge.from, edge.to, boxes).map((p) => `${p.x},${p.y}`).join(" ");
       return el("polyline", { class: "og-line", points });
     }));
+    for (const dot of dotsLayer.querySelectorAll("[data-at]")) park(dot);
     if (fitted) fit();
     place();
     for (const node of model.nodes) for (const resource of node.resources ?? []) seen.add(`${node.id}/${resource.id}`);
@@ -322,15 +323,20 @@ export function createGraph(root, options = {}) {
     if (live.length) frame = requestAnimationFrame(tick);
   }
 
+  // A resting dot sits above its box, so it goes where the box goes.
+  function park(element) {
+    const box = boxes.get(element.getAttribute("data-at"));
+    if (box) element.setAttribute("transform", `translate(${box.x + 16 + element.getAttribute("data-slot") * 14} ${box.y - 12})`);
+  }
+
   function rest(dot) {
-    const points = pointsOf(dot.path);
-    if (!points) return;
+    if (!pointsOf(dot.path)) return;
     const receiver = dot.path.filter((id) => boxes.has(id)).pop();
-    const box = boxes.get(receiver);
     const element = makeDot(dot);
     const index = [...dotsLayer.children].filter((child) => child.getAttribute("data-at") === receiver).length % KEEP;
     element.setAttribute("data-at", receiver);
-    element.setAttribute("transform", `translate(${box.x + 16 + index * 14} ${box.y - 12})`);
+    element.setAttribute("data-slot", index);
+    park(element);
     element.setAttribute("data-result", dot.ok ? "ok" : "bad");
     dotsLayer.append(element);
     while (dotsLayer.children.length > KEEP) dotsLayer.firstChild.remove();

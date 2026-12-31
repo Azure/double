@@ -128,20 +128,21 @@ const within = (id, parent) => id === parent || id.startsWith(`${parent}/`);
 /**
  * The Activity Log leaves out a delete answered `202 Accepted`, so the request log says when it has
  * finished: a later read of the resource answers 404, and the resource and its children leave
- * `known`. `deletes` maps a lowercase resource id to 0 while its delete is pending, then to the
- * sequence of that 404.
+ * `known`. `deletes` maps a lowercase resource id to whether a delete of it is `pending` and to
+ * `gone`, the sequence of the latest 404 that finished one, which a later delete keeps.
  */
 export function applyDeletes(known, deletes, requests) {
   for (const { host, method, path, status, answeredBy, sequence } of requests) {
     if (host !== "resourceManager") continue;
     const key = path.toLowerCase().replace(/\/$/, "");
-    if (method === "DELETE" && status === 202) deletes.set(key, 0);
-    else if (deletes.get(key) !== 0) continue;
+    const state = deletes.get(key);
+    if (method === "DELETE" && status === 202) deletes.set(key, { gone: 0, ...state, pending: true });
+    else if (!state?.pending) continue;
     // A later write means the resource is wanted again.
-    else if ((method === "PUT" || method === "PATCH") && status < 400) deletes.delete(key);
+    else if ((method === "PUT" || method === "PATCH") && status < 400) state.pending = false;
     // Only the resource's own route proves it is gone, not a fault rule or an unserved path.
     else if ((method === "GET" || method === "HEAD") && status === 404 && answeredBy?.startsWith("route:")) {
-      deletes.set(key, sequence);
+      deletes.set(key, { pending: false, gone: sequence });
       for (const id of known.keys()) if (within(id, key)) known.delete(id);
     }
   }
@@ -168,7 +169,7 @@ export function applyEvents(known, events, entries, services, deletes = new Map(
     // Only a write adds a resource: the Activity Log names its operation as <type>/write or <type>/delete.
     if (verb !== "write") continue;
     const written = Number(event.properties?.requestSequence);
-    if (known.has(key) || [...deletes].some(([id, gone]) => gone > written && within(key, id))) continue;
+    if (known.has(key) || [...deletes].some(([id, { gone }]) => gone > written && within(key, id))) continue;
     // The Activity Log holds only Resource Manager writes, so an event whose request has left the log still proves that listener.
     // A request still in the log says which service answered it; if it has no one owner, the hub keeps the resource.
     const seen = entries.get(Number(event.properties?.requestSequence)) ?? { host: "resourceManager" };
