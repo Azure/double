@@ -142,7 +142,7 @@ The **Directory** page manages the Microsoft Entra ID directory that Azure Doubl
 3. Choose a **Collection**. The table lists its resources. Select **Edit** on a row, or **New** above the table, to open the editor below it.
 4. Change the fields and select **Save**. **Resource file** shows the JSON that Save sends, and **Command** shows the command that sends the same file.
 
-The pictures in this section come from `node portal/scripts/capture-directory-screenshots.mjs`, which loads a fictional tenant.
+The pictures in this section come from [`capture-directory-screenshots.mjs`](../portal/scripts/capture-directory-screenshots.mjs), which loads a fictional tenant. To retake them, run `node portal/scripts/capture-directory-screenshots.mjs` from the repository root, with the [portal dependencies](../portal/README.md) installed, `AZURE_DOUBLE` set to the built `azure-double` executable, and Microsoft Edge installed or `PORTAL_BROWSER` set to another browser.
 
 ![Directory page in the light theme, showing the Users collection of the Contoso Harness tenant, with callouts on the tenant picker, tenant panel, collection picker, New user button, and user table.](images/portal-directory-light-1280.png)
 

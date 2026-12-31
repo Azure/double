@@ -46,6 +46,7 @@ COPY --chown=dev:dev portal/*.mjs portal/portal.js portal/shell.css portal/shell
 COPY --chown=dev:dev portal/pages ./pages
 COPY --chown=dev:dev portal/protocols ./protocols
 COPY --chown=dev:dev portal/tests ./tests
+COPY --chown=dev:dev portal/scripts ./scripts
 COPY --chown=dev:dev tests/clients/azure-devops/review-scenario.json ../tests/clients/azure-devops/
 COPY --chown=dev:dev tests/clients/azure-devops/fixtures/review-tab.vsix ../tests/clients/azure-devops/fixtures/
 COPY --chown=dev:dev portal/extensions ./extensions

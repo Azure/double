@@ -6,13 +6,12 @@
 // Usage: AZURE_DOUBLE=path/to/azure-double(.exe) node portal/scripts/capture-directory-screenshots.mjs
 // portal/browser.mjs chooses the browser. It needs portal/dist and an azure-double binary built
 // from the same sources. The tenant is the fictional one the directory tests use.
-import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { launchBrowser } from "../browser.mjs";
 import { resetDirectory, seed, startDirectory } from "../tests/management/directory.mjs";
 import { drawCallouts } from "./callouts.mjs";
+import { image } from "./output.mjs";
 
-const image = (name) => fileURLToPath(new URL(`../../docs/images/${name}`, import.meta.url));
 const SUBSCRIPTIONS = [
   { subscriptionId: "f0c2d8a4-6c1e-4a52-9a43-2a4b0d1c7e01", displayName: "Contoso Test", state: "Enabled" },
   { subscriptionId: "5b7e9c1d-3a2f-4e8b-9c6d-1f0a2b3c4d5e", displayName: "Contoso Staging", state: "Disabled" },
