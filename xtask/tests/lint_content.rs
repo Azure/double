@@ -333,17 +333,54 @@ fn a_page_that_links_to_a_pull_request_fails_and_a_generated_block_or_an_issue_l
 
     assert_eq!(clean.status.code(), Some(0), "{}", text(&clean));
 
-    scratch.stage("CHANGELOG.md", &format!("# Changelog\n\n{link}"));
+    scratch.stage("docs/CHANGELOG.md", &format!("# Changelog\n\n{link}"));
+    scratch.stage(
+        "docs/release-notes.md",
+        &format!("# Release notes\n\n{link}"),
+    );
+
+    let exempt = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(exempt.status.code(), Some(0), "{}", text(&exempt));
+
+    scratch.stage("docs/notes.md", &format!("# Notes\n\n{link}"));
 
     let found = scratch.xtask(&["lint-content"]);
 
     let output = text(&found);
     assert_eq!(found.status.code(), Some(1), "{output}");
     assert!(
-        output.contains("CHANGELOG.md:3: This line links to a pull request of this repository."),
+        output.contains("docs/notes.md:3: This line links to a pull request of this repository."),
         "{output}"
     );
+    assert!(!output.contains("CHANGELOG.md"), "{output}");
+    assert!(!output.contains("release-notes.md"), "{output}");
     assert!(!output.contains("docs/guide.md"), "{output}");
+}
+
+#[test]
+fn an_opening_marker_without_its_end_fails_and_a_pull_request_link_after_it_still_fails() {
+    let scratch = Scratch::new("pull-links-unmatched");
+    scratch.with_page_sources();
+    scratch.stage(
+        "docs/guide.md",
+        "# Guide\n\n<!-- coverage-matrix:start -->\n| Case |\n<!-- coverage-matrix:edn -->\n\nFixed in [#12](https://github.com/Azure/double/pull/12).\n",
+    );
+
+    let found = scratch.xtask(&["lint-content"]);
+
+    let output = text(&found);
+    assert_eq!(found.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(
+            "docs/guide.md:3: This generated block has no `<!-- coverage-matrix:end -->` line"
+        ),
+        "{output}"
+    );
+    assert!(
+        output.contains("docs/guide.md:7: This line links to a pull request of this repository."),
+        "{output}"
+    );
 }
 
 #[test]
