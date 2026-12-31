@@ -198,6 +198,50 @@ fn a_preview_pin_is_counted_at_its_preview_version() {
     assert!(checked.status.success(), "{}", stderr(&checked));
 }
 
+/// An Azure DevOps specification has spaces in its operation IDs, and its paths can differ from a
+/// route's in case, which the server ignores on that host.
+#[test]
+fn an_azure_devops_operation_is_counted() {
+    let scratch = Scratch::new("devops");
+    let rename = |text: &str| text.replace("SetSecret", "Pull Requests_Create Pull Request");
+    let snapshot = rename(SNAPSHOT).replace("/secrets/{name}", "/pullrequests/{name}");
+    let routes = rename(ROUTES)
+        .replace("Host::KeyVault", "Host::DevOps")
+        .replace("/secrets/{name}", "/pullRequests/{name}");
+    scratch.write("docs/services/specs.json", &snapshot);
+    scratch.write("crates/vault-provider/src/lib.rs", &routes);
+    scratch.write("crates/server/tests/vault.rs", &rename(TEST));
+
+    let written = scratch.coverage(&[]);
+
+    assert!(written.status.success(), "{}", stderr(&written));
+    let page = scratch.read("docs/services/vault/README.md");
+    let row = page
+        .lines()
+        .find(|line| line.contains("[Pull Requests_Create Pull Request]"))
+        .expect("the operation has a row");
+    assert!(row.starts_with("| [✅]"), "{row}");
+    let checked = scratch.coverage(&["--check"]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
+}
+
+#[test]
+fn a_marker_for_two_operations_is_refused() {
+    let scratch = Scratch::written("two-operations");
+    implement_get_secret(&scratch);
+    assert!(scratch.coverage(&[]).status.success());
+    let tests = scratch.read("crates/server/tests/vault.rs");
+    scratch.write(
+        "crates/server/tests/vault.rs",
+        &format!("{tests}\n// covers: vault SetSecret GetSecret\n#[test]\nfn does_both() {{}}\n"),
+    );
+
+    assert_eq!(
+        failed_check(&scratch),
+        "crates/server/tests/vault.rs:9 has a `// covers: vault SetSecret GetSecret` marker, but no route of vault names that operation. Write one marker per operation, with the ID that its route names.\n"
+    );
+}
+
 #[test]
 fn the_check_fails_on_a_stale_table_and_writes_nothing() {
     let scratch = Scratch::new("stale");
