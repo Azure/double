@@ -3,7 +3,6 @@
 // AZURE_DOUBLE to the executable; portal/browser.mjs chooses the browser.
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,6 +40,9 @@ const PICTURES = {
 };
 
 const present = (await readdir(scripts)).filter((name) => name.startsWith("capture-"));
+// Scripts listed above that aren't in the repository yet. Every other one has to be present, so
+// its test fails if the test image stops copying it. Remove a name when its script lands.
+const NOT_LANDED = ["capture-devops-demo.mjs", "capture-faults-screenshots.mjs"];
 // The DevOps demo also needs ffmpeg and the extension's release package, so it runs only with both.
 const lacksDemoTools = !process.env.REQUEST_REVIEW_VSIX || spawnSync("ffmpeg", ["-version"]).status !== 0;
 
@@ -49,7 +51,8 @@ test("every capture script has its pictures listed", () => {
 });
 
 for (const [script, pictures] of Object.entries(PICTURES)) {
-  const skip = !existsSync(join(scripts, script)) || (script === "capture-devops-demo.mjs" && lacksDemoTools);
+  const skip = (NOT_LANDED.includes(script) && !present.includes(script))
+    || (script === "capture-devops-demo.mjs" && lacksDemoTools);
   test(`${script} writes its pictures`, { skip, timeout: 180_000 }, async (t) => {
     const scratch = await mkdtemp(join(tmpdir(), "capture-screenshots-"));
     t.after(() => rm(scratch, { recursive: true, force: true }));
