@@ -9,7 +9,7 @@
 //   graph.zoom(1.25); graph.reset();    // the buttons; the wheel, a pinch and the keys do the same
 //   graph.destroy();
 //
-// node  { id, label, kind: "clients"|"hub"|"service", state: "on"|"off"|"neutral", column,
+// node  { id, label, kind: "clients"|"hub"|"service"|"unrouted", state: "on"|"off"|"neutral", column,
 //         summary?, resources?: [{ id, label, group? }] }
 // edge  { from, to }                      node ids
 // dot   { id, path: [node ids], ok, duration, label, data }

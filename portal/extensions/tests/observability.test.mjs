@@ -376,7 +376,7 @@ describe("resources", () => {
     world.events.push(write(2, "s1", "g1", "early"));
     await answered;
     await page.waitForRequest((request) => new URL(request.url()).pathname === "/api/management/requests");
-    assert.equal(await page.locator("[data-resource]").filter({ hasText: "early" }).count(), 0, "it is not drawn on the hub before its request is read");
+    assert.equal(await page.locator("[data-resource]").filter({ hasText: "early" }).count(), 0, "it is not drawn on the Resource Manager box before its request is read");
     world.entries.push(entry(2, { host: "resourceManager", method: "PUT", path: "/subscriptions/s1/resourceGroups/g1/providers/Contoso.Widgets/gadgets/early" }));
     await page.locator("[data-resource]").filter({ hasText: "early" }).waitFor();
     assert.equal(await page.locator("[data-resource]").filter({ hasText: "early" }).count(), 1);

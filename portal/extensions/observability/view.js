@@ -13,8 +13,8 @@ const ACTIVITY = "/api/management/monitor/activity-log";
 const TENANTS = "/api/management/tenants";
 const GONE = "The request log no longer holds this request";
 
-const WHAT_IT_SHOWS = "Every Azure Double service is a box, and a line joins each client call to the service that answers it. "
-  + "The lines run through the Resource Manager and Entra boxes to group traffic by listener, and a request for a service doesn't pass through Entra. "
+const WHAT_IT_SHOWS = "Every Azure Double service is a box, and a line runs to it from where its requests arrive: Resource Manager for Resource Manager requests, and Clients for the rest. "
+  + "A request that no single service can be named for ends at Unrouted. "
   + "A dot travels the line for each request, slowed so you can follow it, rests at the receiver, and flows back.";
 const COLORS = "A blue box is a service that is loaded and running. A gray box with a dashed outline is a service that is installed but not loaded. "
   + "A dot turns green when the answer is a success (status 100 to 399) and red when it is an error (400 and above).";
@@ -236,7 +236,7 @@ export function mount(root, context) {
       remember(entries, requests, 0, Infinity);
       if (requests.length) lastRequest = requests[requests.length - 1].sequence;
       // An event names its request by sequence, so it waits until that request has been read: applying it sooner
-      // would put its resource on the hub, and the cursor would move past it. It is read again at the next poll.
+      // would put its resource on the Resource Manager box, and the cursor would move past it. It is read again at the next poll.
       const ready = events.filter((event) => Number(event.properties?.requestSequence) <= lastRequest);
       applyDeletes(known, deletes, requests);
       const added = applyEvents(known, ready, entries, services, deletes);

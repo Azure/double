@@ -2,23 +2,10 @@
 // names a provider: a service, a resource type and a listener appear because the server reports
 // them, so a provider installed later needs no change.
 
-/**
- * The hub a request passes through, by the listener that accepted it: Resource Manager for the
- * resourceManager listener, none for the portal, and Entra for every other listener, so a listener
- * added later is drawn without a change here.
- */
-export function hubOf(host) {
-  if (host === "portal") return null;
-  return host === "resourceManager" ? "arm" : "entra";
-}
+const UNROUTED = "unrouted";
 
-const HUBS = [
-  { id: "arm", label: "Resource Manager", column: 1, serves: (host) => host === "resourceManager" },
-  { id: "entra", label: "Entra", column: 2, serves: (host) => hubOf(host) === "entra" },
-];
-
-/** The ids `clients`, `arm` and `entra` belong to the graph, so a service with one of those names gets `service:` in front of its id. */
-const RESERVED = new Set(["clients", "arm", "entra"]);
+/** The ids `clients`, `arm` and `unrouted` belong to the graph, so a service with one of those names gets `service:` in front of its id. */
+const RESERVED = new Set(["clients", "arm", UNROUTED]);
 export const nodeId = (service) => (RESERVED.has(service.name) ? `service:${service.name}` : service.name);
 const nodeIdOf = (service) => (service ? nodeId(service) : null);
 
@@ -52,25 +39,29 @@ export function tenantNames(items) {
   return items.map((item) => ({ id: item.tenant, label: item.displayName || item.tenant }));
 }
 
-/** The nodes and edges: clients, the two hubs, one box per service, and a note per tenant when there are several. */
+/** The nodes and edges: clients, Resource Manager, one box per service, Unrouted, and a note per tenant when there are several. */
 export function buildModel({ services, resources = [], tenants = [] }) {
   const levels = levelsOf(resources, tenants);
-  const servedHosts = new Set(services.filter((service) => service.state === "on").flatMap((service) => service.hosts));
+  const arm = services.some((service) => service.state === "on" && service.hosts.includes("resourceManager"));
   const own = (id) => resources.filter((resource) => resource.owner === id)
     .map((resource) => ({ id: resource.id, label: resource.name, type: resource.type, group: groupOf(resource, levels) }));
-  const nodes = [{ id: "clients", label: "Clients", kind: "clients", state: "neutral", column: 0, summary: "Everything that calls" }];
-  for (const hub of HUBS) {
-    const served = [...servedHosts].some(hub.serves);
+  const nodes = [
+    { id: "clients", label: "Clients", kind: "clients", state: "neutral", column: 0, summary: "Everything that calls" },
     // A write that no single service owns shows on the Resource Manager box.
-    nodes.push({ id: hub.id, label: hub.label, kind: "hub", state: served ? "on" : "off", column: hub.column, resources: hub.id === "arm" ? own("arm") : undefined });
-  }
+    { id: "arm", label: "Resource Manager", kind: "hub", state: arm ? "on" : "off", column: 1, resources: own("arm") },
+  ];
   const ordered = [...services].sort((a, b) => (a.state === b.state ? a.name.localeCompare(b.name) : a.state === "on" ? -1 : 1));
   for (const service of ordered) {
-    nodes.push({ id: nodeId(service), label: service.name, kind: "service", state: service.state, column: 3, summary: service.state === "on" ? "Running" : "Not loaded", resources: own(nodeId(service)) });
+    nodes.push({ id: nodeId(service), label: service.name, kind: "service", state: service.state, column: 2, summary: service.state === "on" ? "Running" : "Not loaded", resources: own(nodeId(service)) });
   }
+  nodes.push({ id: UNROUTED, label: "Unrouted", kind: "unrouted", state: "neutral", column: 2, summary: "No single service" });
   if (levels.tenant) tenants.forEach((tenant) => nodes.push({ id: `tenant:${tenant.id}`, label: tenant.label, kind: "scope", state: "neutral", column: 0, summary: "Tenant" }));
-  const edges = [{ from: "clients", to: "arm" }, { from: "clients", to: "entra" }, { from: "arm", to: "entra" }];
-  for (const service of ordered) edges.push({ from: "entra", to: nodeId(service) });
+  // A line starts where the service's requests arrive: Resource Manager's listener, or one the clients call directly.
+  const edges = [{ from: "clients", to: "arm" }, { from: "clients", to: UNROUTED }, { from: "arm", to: UNROUTED }];
+  for (const service of ordered) {
+    if (service.hosts.includes("resourceManager")) edges.push({ from: "arm", to: nodeId(service) });
+    if (service.hosts.some((host) => host !== "resourceManager" && host !== "portal")) edges.push({ from: "clients", to: nodeId(service) });
+  }
   return { nodes, edges, levels };
 }
 
@@ -79,12 +70,11 @@ function groupOf(resource, levels) {
   return parts.length ? parts.join(" / ") : undefined;
 }
 
-/** A dot for one monitor entry, or null for a request on the portal listener, which no hub carries. */
+/** A dot for one monitor entry, or null for a request on the portal listener, which is not drawn. */
 export function dotOf(entry, services) {
-  const hub = hubOf(entry.host);
-  if (!hub) return null;
+  if (entry.host === "portal") return null;
   const receiver = answererOf(services, entry);
-  const path = hub === "arm" ? ["clients", "arm", ...(receiver ? ["entra", nodeId(receiver)] : [])] : ["clients", "entra", ...(receiver ? [nodeId(receiver)] : [])];
+  const path = ["clients", ...(entry.host === "resourceManager" ? ["arm"] : []), receiver ? nodeId(receiver) : UNROUTED];
   return { id: entry.sequence, path, ok: entry.status < 400, duration: entry.durationMs, label: `${entry.method} ${entry.path} ${entry.status}`, data: entry };
 }
 
@@ -171,7 +161,7 @@ export function applyEvents(known, events, entries, services, deletes = new Map(
     const written = Number(event.properties?.requestSequence);
     if (known.has(key) || [...deletes].some(([id, { gone }]) => gone > written && within(key, id))) continue;
     // The Activity Log holds only Resource Manager writes, so an event whose request has left the log still proves that listener.
-    // A request still in the log says which service answered it; if it has no one owner, the hub keeps the resource.
+    // A request still in the log says which service answered it; if it has no one owner, the Resource Manager box keeps the resource.
     const seen = entries.get(Number(event.properties?.requestSequence)) ?? { host: "resourceManager" };
     const reported = event.resourceType?.value;
     const resource = { id: event.resourceId, ...parsed, type: typeof reported === "string" && reported ? reported : parsed.type, owner: nodeIdOf(answererOf(services, seen)) ?? "arm" };

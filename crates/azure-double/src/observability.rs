@@ -35,7 +35,7 @@ pub(crate) const EXTENSION: PortalExtension = PortalExtension {
     pages: &[Page {
         id: "view",
         title: "Observability",
-        summary: "A live graph of clients, the hubs and every service.",
+        summary: "A live graph of clients, Resource Manager and every service.",
         module: "view.js",
     }],
     search: &[],
