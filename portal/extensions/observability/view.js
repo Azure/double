@@ -11,6 +11,7 @@ const PAGE = 500;
 const MAX_PAGES = 10;
 const ACTIVITY = "/api/management/monitor/activity-log";
 const TENANTS = "/api/management/tenants";
+const GONE = "The request log no longer holds this request";
 
 const WHAT_IT_SHOWS = "Every Azure Double service is a box, and a line joins each client call to the service that answers it, through the Resource Manager and Entra boxes. "
   + "A dot travels the line for each request, slowed so you can follow it, rests at the receiver, and flows back.";
@@ -143,33 +144,68 @@ export function mount(root, context) {
   function closePane(opener) {
     if (!removeBlade) return;
     const sequence = pane?.dataset.sequence;
-    removeBlade();
-    removeBlade = null;
-    pane = null;
-    const target = opener?.isConnected ? opener
+    removePane();
+    dropSequence();
+    const target = opener?.isConnected && opener !== document.body ? opener
       : tbody.querySelector(`[data-row="${sequence}"] button, [data-row="${sequence}"] fluent-button`) ?? stage.querySelector(".og-canvas");
     target?.focus?.();
   }
 
+  function removePane() {
+    removeBlade?.();
+    removeBlade = null;
+    pane = null;
+  }
+
+  // The pane no longer shows what the address names, so a reload must not open it.
+  function dropSequence() {
+    if (context.page.params.has("sequence")) context.page.set({ sequence: "" }, { replace: true });
+  }
+
   let pane = null;
+  // Only the latest choice of a trace is shown, whichever read answers first.
+  let chosen = 0;
+
+  async function readHeld(sequence) {
+    const [held] = await json(api, `/api/management/requests?after=${sequence - 1}&limit=1`);
+    return held?.sequence === sequence ? held : null;
+  }
 
   async function openTrace(entry, opener = document.activeElement) {
     // The trace is the entry as the recorder listed it. One read after the one before it says whether the recorder still holds it.
-    const raw = entry;
+    const turn = ++chosen;
+    dropSequence();
     let note = "";
     try {
-      const [held] = await json(api, `/api/management/requests?after=${entry.sequence - 1}&limit=1`);
-      if (held?.sequence !== entry.sequence) note = "The request log no longer holds this request, so this is the copy the page read earlier.";
+      if (!await readHeld(entry.sequence)) note = `${GONE}, so this is the copy the page read earlier.`;
     } catch { note = "The request log could not be read, so this is the copy the page read earlier."; }
-    if (removeBlade) { removeBlade(); removeBlade = null; pane = null; }
+    if (turn === chosen && !stopped) showPane(entry.sequence, entry, note, opener);
+  }
+
+  /** Opens the trace of the request the address names, or closes the pane when it names none. */
+  async function followAddress(params) {
+    const turn = ++chosen;
+    const sequence = Number(params.get("sequence") ?? "");
+    if (!Number.isSafeInteger(sequence) || sequence < 1) { removePane(); return; }
+    let held = null;
+    let note = "";
+    try {
+      held = await readHeld(sequence);
+      if (!held) note = `${GONE}.`;
+    } catch { note = "The request log could not be read."; }
+    if (turn === chosen && !stopped) showPane(sequence, held, note, null);
+  }
+
+  function showPane(sequence, raw, note, opener) {
+    removePane();
     const top = Math.max(0, Math.ceil(document.querySelector("header")?.getBoundingClientRect().bottom ?? 0));
-    const title = h("h2", { id: `obs-trace-title-${raw.sequence}` }, `Request ${raw.sequence}`);
-    pane = h("aside", { class: "obs-pane", role: "dialog", "aria-labelledby": title.id, "data-surface": "trace", "data-sequence": raw.sequence, tabindex: -1, style: `top:${top}px` },
+    const title = h("h2", { id: `obs-trace-title-${sequence}` }, `Request ${sequence}`);
+    pane = h("aside", { class: "obs-pane", role: "dialog", "aria-labelledby": title.id, "data-surface": "trace", "data-sequence": sequence, tabindex: -1, style: `top:${top}px` },
       h("div", { class: "obs-pane-head" }, title, context.ui.iconButton("dismiss", "Close", () => closePane(opener))),
-      h("p", {}, "The raw trace from the request log: no headers, credentials or bodies."),
-      h("p", { "data-field": "correlation" }, `Correlation ID: ${raw.correlationId ?? "none"}`),
+      raw ? h("p", {}, "The raw trace from the request log: no headers, credentials or bodies.") : null,
+      raw ? h("p", { "data-field": "correlation" }, `Correlation ID: ${raw.correlationId ?? "none"}`) : null,
       note ? h("p", { "data-field": "expired" }, note) : null,
-      h("pre", { class: "obs-trace", tabindex: 0, "aria-label": "Raw trace" }, JSON.stringify(traceOf(raw), null, 2)));
+      raw ? h("pre", { class: "obs-trace", tabindex: 0, "aria-label": "Raw trace" }, JSON.stringify(traceOf(raw), null, 2)) : null);
     const onKey = (event) => { if (event.key === "Escape") { event.preventDefault(); closePane(opener); } };
     document.addEventListener("keydown", onKey);
     const remove = context.overlay(pane);
@@ -222,6 +258,8 @@ export function mount(root, context) {
     if (!stopped) timer = setTimeout(poll, POLL_MS);
   }
 
+  const unlisten = context.page.listen(() => void followAddress(context.page.params));
+  void followAddress(context.page.params);
   void poll();
-  return () => { stopped = true; clearTimeout(timer); reducedQuery.removeEventListener("change", onMotion); graph.destroy(); removeBlade?.(); };
+  return () => { stopped = true; unlisten(); clearTimeout(timer); reducedQuery.removeEventListener("change", onMotion); graph.destroy(); removeBlade?.(); };
 }

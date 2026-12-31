@@ -95,6 +95,8 @@ Send a request from your application after the graph appears. A dot travels to t
 
 Select a dot, or **Open trace** on a recent request, to see its entry in the [request log](management.md#request-log): its method, path, status, timing and, when the log has them, the service, the client and the correlation ID. It omits the query string, headers and bodies. Press Escape to return to the graph or table.
 
+To link to one request's trace, add its sequence number to the page's address, such as `<portal>/index.html#page?provider=observability&id=view&sequence=42`. When the log no longer holds that request, the pane says so.
+
 Expand a service with **+** to see resources from successful writes in the Activity Log. This isn't an inventory: a resource with no recorded write doesn't appear. The [observability design](design/portal-observability.md#attribution) explains how the page connects a write to its request.
 
 ## Manage the emulated services
