@@ -472,7 +472,7 @@ mod tests {
             text,
             "Azure Double implements 1 of 2 operations of Vault secrets 7.5, from [azure-rest-api-specs at 0123456](https://github.com/Azure/azure-rest-api-specs/tree/0123456789abcdef0123456789abcdef01234567).\n\
              \n\
-             ✅ Implemented; the icon links to its test. ❌ Not implemented.\n\
+             ✅ Implemented; the icon links to a test. ❌ Not implemented.\n\
              \n\
              ### Other Operations\n\
              \n\

@@ -84,7 +84,7 @@ impl<'a> Section<'a> {
 pub(super) fn tables(spec: &Spec, named: &BTreeSet<&str>, markers: &[Marker]) -> String {
     let groups = grouped(&spec.operations);
     let shortened = groups.keys().any(|group| group.base().is_some());
-    let mut text = "✅ Implemented; the icon links to its test. ❌ Not implemented.\n".to_owned();
+    let mut text = "✅ Implemented; the icon links to a test. ❌ Not implemented.\n".to_owned();
     for (group, operations) in &groups {
         let (done, missing): (Vec<&Operation>, Vec<&Operation>) = operations
             .iter()
@@ -104,7 +104,12 @@ pub(super) fn tables(spec: &Spec, named: &BTreeSet<&str>, markers: &[Marker]) ->
         }
         let rows = done
             .iter()
-            .map(|operation| [tests(operation, markers), described(spec, operation, group)])
+            .map(|operation| {
+                [
+                    check_mark(operation, markers),
+                    described(spec, operation, group),
+                ]
+            })
             .chain(
                 missing
                     .iter()
@@ -136,21 +141,18 @@ fn grouped(operations: &[Operation]) -> BTreeMap<Section<'_>, Vec<&Operation>> {
     groups
 }
 
-/// A check mark for each test of `operation`, linked to the test's file and titled with its name.
-fn tests(operation: &Operation, markers: &[Marker]) -> String {
-    let tests: BTreeSet<(&str, &str)> = markers
+/// A check mark for `operation`, linked to the file of its first test by name and titled with that
+/// name.
+fn check_mark(operation: &Operation, markers: &[Marker]) -> String {
+    markers
         .iter()
         .filter(|marker| marker.operation == operation.id)
         .map(|marker| (marker.test.as_str(), marker.file.as_str()))
-        .collect();
-    if tests.is_empty() {
-        return "✅".to_owned();
-    }
-    let links: Vec<String> = tests
-        .iter()
-        .map(|(test, file)| format!("[✅]({ROOT}{file} \"{test}\")"))
-        .collect();
-    links.join(" ")
+        .min()
+        .map_or_else(
+            || "✅".to_owned(),
+            |(test, file)| format!("[✅]({ROOT}{file} \"{test}\")"),
+        )
 }
 
 /// The operation's name, linked to its specification, above its method and path.
@@ -316,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    fn implemented_operations_come_first_with_a_link_for_each_test() {
+    fn implemented_operations_come_first_with_one_link_to_the_first_test() {
         let file = "specification/vault/data-plane/secrets.json";
         let spec = spec(&[
             ("A", file, "/a"),
@@ -347,7 +349,7 @@ mod tests {
         assert_eq!(
             cells,
             [
-                "| [✅](../../../crates/server/tests/vault.rs \"lists\") [✅](../../../crates/server/tests/vault.rs \"reads\") | [B",
+                "| [✅](../../../crates/server/tests/vault.rs \"lists\") | [B",
                 "| [✅](../../../crates/server/tests/vault.rs \"deletes\") | [D",
                 "| ❌ | [A",
                 "| ❌ | [C",
