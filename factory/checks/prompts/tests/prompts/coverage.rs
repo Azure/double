@@ -8,8 +8,9 @@ const CLIENT_BLOB: &str =
     "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/";
 
 /// From contract 56 the scope passes the content wording rules in the text the coverage matrix
-/// copies, the experience it doesn't emulate with its tradeoffs and sources, so no docs attempt
-/// is left to fail on a sentence it can't change.
+/// copies from the `select-scope` output: each experience it doesn't emulate, with its tradeoffs
+/// and sources, alone and in the row the matrix makes from them. A docs attempt can't change that
+/// text. The check doesn't read the text the matrix copies from the scenarios or the build.
 pub(crate) fn scope_wording_the_matrix_copies_is_checked() {
     let tree = Tree::new("scope-wording");
     let step = "select-scope";
@@ -32,6 +33,13 @@ pub(crate) fn scope_wording_the_matrix_copies_is_checked() {
     let checked = under("56", &scope);
     checked.names("select-scope: matrix-wording: experiences[1].experience: A sentence opens with");
     checked.names("select-scope: matrix-wording: experiences[1].sources: \"currently\" dates");
+
+    // Alone, the rules read this text as a link reference definition and skip its words. In the
+    // matrix row it's prose.
+    let mut scope = fixture(step);
+    scope["experiences"][1]["tradeoffs"] = json!("[Preview]: the portal doesn't show it yet.");
+    under("56", &scope)
+        .names("select-scope: matrix-wording: experiences[1] matrix row: \"yet\" dates");
 
     // The matrix copies nothing from an experience the double emulates.
     let mut scope = fixture(step);

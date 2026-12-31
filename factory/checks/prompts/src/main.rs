@@ -221,7 +221,8 @@
 //!
 //!   From contract 56, select-scope fails `matrix-wording` when the text the coverage matrix
 //!   copies breaks a content wording rule of `cargo xtask lint-content`: the `experience`,
-//!   `tradeoffs`, and `sources` of each experience whose `choice` is `not-emulated`.
+//!   `tradeoffs`, and `sources` of each experience whose `choice` is `not-emulated`, each alone
+//!   and in the matrix row made from them.
 //!
 //!   A test-client-view output a run retains cites, as each scenario's `artifact`, only files
 //!   that attempt wrote in the run's `client-view` folder, failing `client-file-missing` or
