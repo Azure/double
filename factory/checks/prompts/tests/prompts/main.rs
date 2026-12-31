@@ -219,6 +219,10 @@ const TESTS: &[harness::Test] = &[
         "a_client_containerfile_that_is_a_link_is_refused",
         image::a_client_containerfile_that_is_a_link_is_refused,
     ),
+    (
+        "a_client_containerfile_committed_as_a_link_is_refused",
+        image::a_client_containerfile_committed_as_a_link_is_refused,
+    ),
     #[cfg(unix)]
     (
         "a_client_containerfile_in_a_linked_folder_is_refused",

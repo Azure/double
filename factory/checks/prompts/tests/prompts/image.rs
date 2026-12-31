@@ -913,6 +913,32 @@ pub(crate) fn a_client_containerfile_that_is_a_link_is_refused() {
     }
 }
 
+/// Where Git makes no links, as is common on Windows, it checks out a committed link as a file
+/// that holds the link's target. The commit still says it's a link, so it's refused.
+pub(crate) fn a_client_containerfile_committed_as_a_link_is_refused() {
+    let tree = Tree::new("client-committed-link");
+    tree.install_engine();
+    let work = tree.work();
+    git(&work, &["init", "--quiet"]);
+    git(&work, &["config", "core.symlinks", "false"]);
+    let containerfile = "tests/acceptance/graph/Client.Containerfile";
+    fs::create_dir_all(work.join("tests/acceptance/graph")).unwrap();
+    fs::write(work.join(containerfile), "placeholder").unwrap();
+    let blob = git(&work, &["hash-object", "-w", containerfile]);
+    let link = format!("120000,{blob},{containerfile}");
+    git(&work, &["update-index", "--add", "--cacheinfo", &link]);
+    // The target reads as a pinned Containerfile, so only its mode tells that it's a link.
+    let result = check_client_program(&tree, "graph", "int answer = 42;", "58");
+    let entry = git(&work, &["ls-tree", "HEAD", "--", containerfile]);
+    assert!(entry.starts_with("120000 "), "{entry}");
+    assert_refused(&tree, "client-committed-link", "graph", &result);
+    assert!(
+        result.stderr.contains("must be a regular file"),
+        "{}",
+        result.stderr
+    );
+}
+
 /// The Containerfile of the suite that stands in isn't read through a linked folder either.
 #[cfg(unix)]
 pub(crate) fn a_client_containerfile_in_a_linked_folder_is_refused() {
