@@ -104,6 +104,10 @@ const TESTS: &[harness::Test] = &[
         branch::the_branch_holds_registration_manifest_and_pins,
     ),
     (
+        "a_rebuild_after_a_failed_branch_check_restores_another_services_row",
+        owned::a_rebuild_after_a_failed_branch_check_restores_another_services_row,
+    ),
+    (
         "a_rebuild_after_a_failed_branch_check_passes",
         owned::a_rebuild_after_a_failed_branch_check_passes,
     ),

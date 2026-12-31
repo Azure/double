@@ -1873,6 +1873,26 @@ pub(crate) fn a_rebuild_after_a_failed_branch_check_passes() {
         .passes("check-branch");
 }
 
+/// The branch check reports another service's row that the docs step changed, and the rebuild that
+/// restores it passes both checks.
+pub(crate) fn a_rebuild_after_a_failed_branch_check_restores_another_services_row() {
+    let tree = Tree::new("owned-after-branch-row");
+    let changed = listed(GRAPH_ROW).replace("[Other]", "[Another]");
+    let (base, replayed) = documented_with(&tree, &changed);
+    retain(&tree, &replayed);
+    // The stand-in replay's suite files are no part of the branch.
+    fs::remove_dir_all(tree.work().join("tests/acceptance/resource-groups")).unwrap();
+    let inputs = branch::inputs("graph", &base);
+    branch::check_branch(&tree, &inputs)
+        .1
+        .names("check-branch: table-not-owned: ");
+
+    rebuild(&tree, &base, SERVICES, &listed(GRAPH_ROW)).passes("build-the-fake");
+    branch::check_branch(&tree, &inputs)
+        .1
+        .passes("check-branch");
+}
+
 /// The check's defect lines, without the lines that report the build image it provisioned.
 fn defects(result: &Checked) -> String {
     result
