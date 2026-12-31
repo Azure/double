@@ -233,6 +233,9 @@ fn podman(args: &[String]) -> ExitCode {
         ["exec", _, "rpm", "-qa"] | ["ps", "--filter", ..] => listed(words[0]),
         ["run", ..] if fails_created(args, &words) => ExitCode::from(125),
         ["run", "--pull=never", "--rm", .., "rustc", "--version"] => rustc(),
+        ["run", "--rm", .., "bash", "-euc", script] if script.contains("dotnet restore") => {
+            sdk_container(args, script)
+        }
         ["run", "--rm", ..] => cargo_container(args, &words),
         ["container" | "image" | "volume", "exists", name] => {
             ExitCode::from(u8::from(!state(words[0], name).exists()))
@@ -315,6 +318,35 @@ fn listed(command: &str) -> ExitCode {
     };
     if let Some(listed) = listed {
         say(&mut io::stdout(), &listed);
+    }
+    ExitCode::SUCCESS
+}
+
+/// The one type error the stand-in's .NET compiler knows.
+pub(crate) const CSHARP_ERROR: &str = "int answer = \"forty-two\";";
+
+/// Plays the SDK container that restores and compiles the .NET program in the folder its `script`
+/// names, of the tree mounted at `/source`: it fails when a C# source there holds
+/// [`CSHARP_ERROR`].
+fn sdk_container(args: &[String], script: &str) -> ExitCode {
+    let volumes = options(args, "--volume");
+    let source = volumes
+        .iter()
+        .find_map(|volume| volume.strip_suffix(":/source:ro"))
+        .unwrap();
+    let (_, project) = script.split_once("cd /build/").unwrap();
+    let project = Path::new(source).join(project.split_once(" &&").unwrap().0);
+    for entry in fs::read_dir(project).unwrap() {
+        let file = entry.unwrap().path();
+        if file.extension().is_some_and(|extension| extension == "cs")
+            && fs::read_to_string(&file).unwrap().contains(CSHARP_ERROR)
+        {
+            say(
+                &mut io::stdout(),
+                "Program.cs(1,14): error CS0029: Cannot implicitly convert type 'string' to 'int'",
+            );
+            return ExitCode::from(1);
+        }
     }
     ExitCode::SUCCESS
 }

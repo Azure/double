@@ -5,8 +5,8 @@
 //! records each host cargo run and fails. A small workspace whose `xtask` prints given findings
 //! stands in for the task.
 use crate::engine::{
-    BREAK, CHECKED, CRATES_FAIL, FAIL_CREATED, MOVE, NO_CARGO, NOT_FOUND, PROVISIONED,
-    STAND_IN_IMAGE, committed_pins, options,
+    BREAK, CHECKED, CRATES_FAIL, CSHARP_ERROR, FAIL_CREATED, MOVE, NO_CARGO, NOT_FOUND,
+    PROVISIONED, STAND_IN_IMAGE, committed_pins, options,
 };
 use crate::owned::{
     check_claim, check_claim_from, check_claim_integrated, check_claim_under, check_claim_with,
@@ -677,6 +677,77 @@ pub(crate) fn a_claimed_pass_on_a_tree_that_does_not_compile_fails() {
         "the defect doesn't carry the compiler's output: {}",
         result.stderr
     );
+}
+
+/// The SDK image the fixture's suite pins.
+const SDK: &str = "mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd";
+
+/// Runs the check under `contract` on a Graph build whose Rust package compiles and whose suite
+/// holds a .NET test program with the statement `statement`. As in the Key Vault suite, the
+/// program sits in a folder below the Containerfile that names its SDK image.
+fn check_client_program(tree: &Tree, statement: &str, contract: &str) -> Checked {
+    let (base, _) = package_graph(tree, COMPILES);
+    let work = tree.work();
+    let containerfile = format!("FROM {SDK} AS dotnet\n");
+    let suite = work.join("tests/acceptance/graph");
+    fs::create_dir_all(suite.join("dotnet")).unwrap();
+    for (path, contents) in [
+        ("Client.Containerfile", containerfile.as_str()),
+        (
+            "dotnet/Client.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\" />\n",
+        ),
+        ("dotnet/packages.lock.json", "{}\n"),
+        ("dotnet/Program.cs", statement),
+    ] {
+        fs::write(suite.join(path), contents).unwrap();
+    }
+    let own = commit(&work, "Write the client test program");
+    check_under(tree, &base, &own, "graph", contract, &[])
+}
+
+/// The images of the containers that compiled a .NET program.
+fn sdk_containers(tree: &Tree) -> Vec<String> {
+    tree.engine_commands()
+        .into_iter()
+        .filter(|args| args.iter().any(|arg| arg.contains("dotnet build")))
+        .map(|args| args[args.len() - 4].clone())
+        .collect()
+}
+
+/// A .NET test program that doesn't compile fails the check with the compiler's output.
+pub(crate) fn a_client_test_program_that_does_not_compile_fails() {
+    let tree = Tree::new("client-broken");
+    tree.install_engine();
+    let result = check_client_program(&tree, CSHARP_ERROR, "58");
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert!(
+        result.stderr.contains(
+            "build-the-fake: client-tests-build-failed: tests/acceptance/graph/dotnet/Client.csproj"
+        ),
+        "{}",
+        result.stderr
+    );
+    assert!(result.stderr.contains("error CS0029"), "{}", result.stderr);
+    assert!(!result.stderr.contains("package-failed"), "{}", result.stderr);
+}
+
+/// A .NET test program that compiles passes, compiled in the SDK image its suite pins.
+pub(crate) fn a_client_test_program_that_compiles_passes() {
+    let tree = Tree::new("client-compiles");
+    tree.install_engine();
+    let result = check_client_program(&tree, "int answer = 42;", "58");
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK]);
+}
+
+/// A run pinned to an earlier contract doesn't compile the test programs.
+pub(crate) fn an_earlier_contract_compiles_no_client_test_program() {
+    let tree = Tree::new("client-earlier");
+    tree.install_engine();
+    let result = check_client_program(&tree, CSHARP_ERROR, "57");
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), Vec::<String>::new());
 }
 
 /// A driver defect the build routes back to the scenarios step excuses a failed package only

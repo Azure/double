@@ -147,6 +147,18 @@ const TESTS: &[harness::Test] = &[
         image::a_claimed_pass_on_a_tree_that_does_not_compile_fails,
     ),
     (
+        "a_client_test_program_that_does_not_compile_fails",
+        image::a_client_test_program_that_does_not_compile_fails,
+    ),
+    (
+        "a_client_test_program_that_compiles_passes",
+        image::a_client_test_program_that_compiles_passes,
+    ),
+    (
+        "an_earlier_contract_compiles_no_client_test_program",
+        image::an_earlier_contract_compiles_no_client_test_program,
+    ),
+    (
         "a_claimed_pass_on_a_tree_whose_test_fails_fails",
         image::a_claimed_pass_on_a_tree_whose_test_fails_fails,
     ),
