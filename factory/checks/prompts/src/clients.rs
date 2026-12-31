@@ -8,7 +8,7 @@
 use crate::dotnet::{DOTNET_SDK, dotnet_run, pinned_image};
 use crate::late::git;
 use crate::{Defect, defect};
-use std::{fs, path::Path, process::Stdio};
+use std::{fs, io::ErrorKind, path::Path, process::Stdio};
 
 /// The contract from which the build-the-fake check compiles the client test programs.
 pub(crate) const CLIENT_TESTS: u8 = 58;
@@ -74,12 +74,7 @@ fn compile(root: &Path, commit: &str, patterns: &[String]) -> Result<Vec<Defect>
 /// suites that compile code only there publish it, and a project without one still builds.
 fn program(tree: &Path, project: &str) -> Result<(), String> {
     let (folder, file) = project.rsplit_once('/').unwrap_or(("", project));
-    let (containerfile, sdk) = sdk(tree, folder).ok_or_else(|| {
-        format!(
-            "no `Client.Containerfile` in its folder, a folder above it in its suite, or \
-             {DEFAULT_SUITE} builds from a .NET SDK image"
-        )
-    })?;
+    let (containerfile, sdk) = sdk(tree, folder)?;
     if !pinned(&sdk) {
         return Err(format!(
             "`{containerfile}` builds from `{sdk}`, which needs both a tag and an `@sha256:` \
@@ -101,20 +96,36 @@ fn program(tree: &Path, project: &str) -> Result<(), String> {
     ))
 }
 
-/// The SDK image of the nearest `Client.Containerfile` that names one, from `folder` up to the
-/// suite's own folder, or of [`DEFAULT_SUITE`]'s for a suite that has none yet, with that
-/// Containerfile's path. It finds a reference with no tag too, for [`pinned`] to refuse.
-fn sdk(tree: &Path, folder: &str) -> Option<(String, String)> {
-    Path::new(folder)
+/// The SDK image of the nearest `Client.Containerfile`, from `folder` up to the suite's own
+/// folder, or of [`DEFAULT_SUITE`]'s for a suite that has none yet, with that Containerfile's
+/// path. The nearest one there is decides: when it can't be read or names no literal .NET SDK
+/// image, no other stands in for it. It finds a reference with no tag too, for [`pinned`] to
+/// refuse.
+fn sdk(tree: &Path, folder: &str) -> Result<(String, String), String> {
+    let containerfile = Path::new(folder)
         .ancestors()
         .take_while(|folder| folder.starts_with(SUITES) && *folder != Path::new(SUITES))
         .chain([Path::new(DEFAULT_SUITE)])
-        .find_map(|folder| {
-            let containerfile = format!("{}/Client.Containerfile", folder.display());
-            let text = fs::read_to_string(tree.join(&containerfile)).ok()?;
-            let image = pinned_image(&text, DOTNET_SDK.trim_end_matches(':'))?;
-            Some((containerfile, image))
+        .map(|folder| format!("{}/Client.Containerfile", folder.display()))
+        // A link to a missing file is there, so it doesn't count as missing.
+        .find(|file| {
+            !matches!(fs::symlink_metadata(tree.join(file)),
+                Err(error) if error.kind() == ErrorKind::NotFound)
         })
+        .ok_or_else(|| {
+            format!(
+                "no `Client.Containerfile` in its folder, a folder above it in its suite, or \
+                 {DEFAULT_SUITE}"
+            )
+        })?;
+    let text = fs::read_to_string(tree.join(&containerfile))
+        .map_err(|error| format!("cannot read `{containerfile}`: {error}"))?;
+    let image = pinned_image(&text, DOTNET_SDK.trim_end_matches(':'))
+        .filter(|image| !image.contains('$'))
+        .ok_or_else(|| {
+            format!("`{containerfile}` names no literal .NET SDK image in a `FROM` instruction")
+        })?;
+    Ok((containerfile, image))
 }
 
 /// Whether `image` has both a tag and a digest.

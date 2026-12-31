@@ -702,7 +702,7 @@ fn check_client_program(tree: &Tree, image: &str, statement: &str, contract: &st
 fn check_client_project(
     tree: &Tree,
     image: &str,
-    from: &str,
+    from: &(impl AsRef<[u8]> + ?Sized),
     project: &str,
     statement: &str,
     contract: &str,
@@ -713,7 +713,7 @@ fn check_client_project(
         .join(image)
         .join("Client.Containerfile");
     fs::create_dir_all(containerfile.parent().unwrap()).unwrap();
-    fs::write(containerfile, format!("{from} AS dotnet\n")).unwrap();
+    fs::write(containerfile, [from.as_ref(), b" AS dotnet\n"].concat()).unwrap();
     let (base, _) = package_graph(tree, COMPILES);
     let project = work.join("tests/acceptance/graph").join(project);
     let folder = project.parent().unwrap();
@@ -870,9 +870,29 @@ pub(crate) fn a_client_sdk_image_after_a_byte_order_mark_is_read() {
     refuses_sdk("client-bom", "\u{feff}FROM", tagged);
 }
 
+/// An image that a build argument gives isn't a literal one, so the check doesn't compile in
+/// another suite's image instead.
+pub(crate) fn a_client_sdk_image_from_a_build_argument_is_refused() {
+    refuses_sdk("client-argument", "ARG SDK\nFROM", "$SDK");
+    let (_, pin) = SDK.split_once(':').unwrap();
+    let sdk = format!("${{REGISTRY}}/dotnet/sdk:{pin}");
+    refuses_sdk("client-argument-registry", "ARG REGISTRY\nFROM", &sdk);
+}
+
+/// A Containerfile that can't be read, here because it isn't UTF-8, is refused too.
+pub(crate) fn an_unreadable_client_containerfile_is_refused() {
+    let containerfile = [b"# \xff\nFROM ", SDK.as_bytes()].concat();
+    refuses_containerfile("client-unreadable", &containerfile);
+}
+
 /// Asserts that the check refuses the image `sdk` that `instruction` names, naming the
 /// Containerfile, and compiles in no image at all.
 fn refuses_sdk(name: &str, instruction: &str, sdk: &str) {
+    refuses_containerfile(name, format!("{instruction} {sdk}").as_bytes());
+}
+
+/// [`refuses_sdk`] for a whole Containerfile.
+fn refuses_containerfile(name: &str, containerfile: &[u8]) {
     let tree = Tree::new(name);
     tree.install_engine();
     // A pinned image that the check must not fall back to.
@@ -886,21 +906,21 @@ fn refuses_sdk(name: &str, instruction: &str, sdk: &str) {
     let result = check_client_project(
         &tree,
         "graph",
-        &format!("{instruction} {sdk}"),
+        containerfile,
         "dotnet/Client.csproj",
         "int answer = 42;",
         "58",
     );
-    assert_eq!(result.code, Some(1), "{sdk}: {}", result.stderr);
+    assert_eq!(result.code, Some(1), "{name}: {}", result.stderr);
     assert!(
         result.stderr.contains("client-tests-build-failed")
             && result
                 .stderr
                 .contains("tests/acceptance/graph/Client.Containerfile"),
-        "{sdk}: {}",
+        "{name}: {}",
         result.stderr
     );
-    assert_eq!(sdk_containers(&tree), [""; 0], "{instruction} {sdk}");
+    assert_eq!(sdk_containers(&tree), [""; 0], "{name}");
 }
 
 /// A .NET test program that doesn't compile fails the check with the compiler's output.
