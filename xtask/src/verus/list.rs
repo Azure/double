@@ -324,7 +324,9 @@ fn crates(root: &Path, package: &Value, name: &str) -> Result<(Vec<Crate>, Vec<S
                 empty => empty.insert(DefaultBuild::resolve(root, name)?),
             };
             for feature in &required {
-                skip |= !default.enables(root, package, feature)?;
+                skip |= !default
+                    .enables(root, package, feature)
+                    .map_err(|error| format!("binary {krate} requires {feature:?}: {error}"))?;
             }
         }
         if skip {
@@ -454,11 +456,21 @@ fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<
             continue;
         };
         let version = found["version"].as_str().ok_or("missing package version")?;
-        if !claimants(&declared, linked, found)?
+        let declarations: BTreeSet<&str> = claimants(&declared, linked, found)?
             .iter()
-            .any(|entry| entry["rename"].as_str().or(entry["name"].as_str()) == Some(dependency))
-        {
+            .filter_map(|entry| entry["rename"].as_str().or(entry["name"].as_str()))
+            .collect();
+        if !declarations.contains(dependency) {
             continue;
+        }
+        if declarations.len() > 1 {
+            let quoted: Vec<_> = declarations.into_iter().collect();
+            return Err(format!(
+                "the declarations `{}` share one resolved dependency, so the check can't tell \
+                 which one a default build enables",
+                quoted.join("` and `")
+            )
+            .into());
         }
         let directory = found["manifest_path"]
             .as_str()
@@ -482,6 +494,11 @@ fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<
 /// claim the dependency. Otherwise every loose one does, because a `[patch]` or `[replace]`
 /// replaced the source, and Cargo requires the replacement to satisfy the requirement. A patch
 /// doesn't apply to a path declaration, which claims only strictly.
+///
+/// Declarations by more than one name can claim one dependency, strictly or loosely. Cargo
+/// accepts them all enabled together, and the resolve data doesn't say which of them are, so
+/// `named_packages` then stops rather than guess. One name declared for two kinds or targets is
+/// one dependency to `required-features`.
 fn claimants<'a>(declared: &[&'a Value], linked: &Value, found: &Value) -> Result<Vec<&'a Value>> {
     let version = Version::parse(found["version"].as_str().ok_or("missing package version")?)?;
     let mut loose = Vec::new();
