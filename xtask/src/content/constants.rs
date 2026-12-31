@@ -51,6 +51,8 @@ struct Scope {
     /// The path, as the item's header writes it, of the type whose associated constants this scope
     /// holds. Only a path names those constants.
     owner: Option<Vec<String>>,
+    /// Whether this scope is a trait's `impl` for that type.
+    trait_impl: bool,
     /// The types that this scope declares.
     types: BTreeSet<String>,
     constants: BTreeMap<String, Value>,
@@ -292,6 +294,7 @@ impl Constants {
                 .position(|token| matches!(token, TokenTree::Ident(word) if word == name))
         };
         let mut owner = None;
+        let mut trait_impl = false;
         if keyword("fn").is_none() {
             if let Some(at) = keyword("mod")
                 && let Some(TokenTree::Ident(name)) = header.get(at + 1)
@@ -301,7 +304,7 @@ impl Constants {
                 return self.module_scope((root, path));
             }
             if let Some(at) = keyword("impl") {
-                owner = implemented(&header[at + 1..]);
+                (owner, trait_impl) = implemented(&header[at + 1..]);
             } else if let Some(at) = keyword("trait").or_else(|| keyword("enum"))
                 && let Some(TokenTree::Ident(name)) = header.get(at + 1)
             {
@@ -312,6 +315,7 @@ impl Constants {
             module,
             parent: Some(scope),
             owner,
+            trait_impl,
             ..Scope::default()
         })
     }

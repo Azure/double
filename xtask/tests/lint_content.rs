@@ -2698,6 +2698,38 @@ fn an_associated_constant_belongs_to_the_type_that_its_impl_names() {
 }
 
 #[test]
+fn an_inherent_constant_wins_over_a_trait_implementations() {
+    let scratch = manager_depending_on("boundary-inherent", &["azure-double-widgets"]);
+    // The private trait's `impl` comes first, and `Paths::PATH` still names the inherent constant.
+    for (file, text) in [
+        ("lib.rs", "mod paths;\nmod routes;\n".to_owned()),
+        (
+            "paths.rs",
+            format!(
+                "pub struct Paths;\ntrait Probe {{\n    const PATH: &str;\n}}\nimpl Probe for Paths {{\n    const PATH: &str = \"/healthz\";\n}}\nimpl Paths {{\n    pub const PATH: &str = {WIDGET};\n}}\n"
+            ),
+        ),
+        (
+            "routes.rs",
+            manager_route("GET", "crate::paths::Paths::PATH"),
+        ),
+    ] {
+        scratch.stage(&format!("crates/azure-double-widgets/src/{file}"), &text);
+    }
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for finding in [
+        "error: crates/azure-double-arm/Cargo.toml:6: azure-double-arm depends on azure-double-widgets, whose route template at crates/azure-double-widgets/src/routes.rs:3 declares a Resource Manager resource type.",
+        "The tracked files break the content rules in 1 place.",
+    ] {
+        assert!(output.contains(finding), "{finding}\n{output}");
+    }
+}
+
+#[test]
 fn a_route_file_that_production_loads_through_an_outside_file_is_read() {
     let scratch = manager_depending_on("boundary-outside", &["azure-double-widgets"]);
     for (file, text) in [
