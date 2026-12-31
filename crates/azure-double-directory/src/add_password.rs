@@ -109,9 +109,6 @@ fn dated(
     let mut start = None;
     let mut end = None;
     for (name, value) in request {
-        if value.is_null() {
-            continue;
-        }
         if !matches!(
             name.as_str(),
             "displayName" | "startDateTime" | "endDateTime"
@@ -119,6 +116,9 @@ fn dated(
             return Err(invalid(format!(
                 "passwordCredential.{name} isn't a property the request takes. Give only displayName, startDateTime, and endDateTime."
             )));
+        }
+        if value.is_null() {
+            continue;
         }
         let Value::String(text) = value else {
             return Err(invalid(format!(
