@@ -1,6 +1,7 @@
 //! A failed attempt that another attempt can't fix stops its step instead of spending the
 //! step's remaining attempts.
 use crate::executable_copy::copy_executable;
+use crate::shipped::{production_inputs, repo};
 use crate::support::{BUILD, Scratch, text};
 use serde_json::{Value, json};
 use std::{fs, process::Output};
@@ -165,4 +166,34 @@ pub(crate) fn blocked_reply_naming_an_input_blocks_on_it() {
     let out = scratch.start("reply-unnamed", "20");
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(scratch.dispatched_steps(), ["build", "build"]);
+}
+
+/// A build step with the production build-the-fake step's inputs blocks on `target-base` when
+/// its agent's block report names that input, as for a fix outside the paths the build may
+/// change.
+pub(crate) fn build_blocked_on_target_base_blocks_on_it() {
+    let inputs = production_inputs(&repo(), "build-the-fake");
+    let flow = NEEDS
+        .replace("inputs: [scope]", &format!("inputs: {inputs}"))
+        .replace("limits: { attempts: 3", "limits: { attempts: 2");
+    let scratch = needs("target-base");
+    fs::write(scratch.work.join("flow.yaml"), &flow).unwrap();
+    let reason = "the fix is outside the paths this step may change, so `target-base` blocks it";
+    scratch.answers(&json!({
+        "build": [
+            { "output": WRONG, "spent": 1, "say": { "blocked": reason } },
+            { "output": BUILD, "spent": 1 },
+        ],
+    }));
+    let mut args = ["--workflow", "flow.yaml", "--budget", "20"]
+        .map(String::from)
+        .to_vec();
+    for name in inputs.trim_matches(['[', ']']).split(", ") {
+        args.extend(["--input".to_owned(), format!("{name}=scope.txt")]);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let block = blocked(&scratch.launch("target-base", &args), "missing-input");
+    assert_eq!(scratch.dispatched_steps(), ["build"]);
+    let when = block["resume_when"].as_str().unwrap();
+    assert!(when.starts_with("a corrected `target-base`: "), "{when}");
 }

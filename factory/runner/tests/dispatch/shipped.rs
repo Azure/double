@@ -13,7 +13,7 @@ use std::{
 use yaml_rust2::YamlLoader;
 
 /// The repository this test runs from.
-fn repo() -> PathBuf {
+pub(crate) fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
@@ -110,7 +110,7 @@ fn copy_inputs(work: &Path) {
 
 /// The production `step`'s `inputs` list, as written, such as
 /// `[write-and-validate-scenarios, target-base]`.
-fn production_inputs(work: &Path, step: &str) -> String {
+pub(crate) fn production_inputs(work: &Path, step: &str) -> String {
     let production = fs::read_to_string(work.join("factory/workflows/service-build.yaml")).unwrap();
     let step = production
         .split(&format!("  - id: {step}\n"))
