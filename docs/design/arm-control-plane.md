@@ -18,7 +18,7 @@ Every provider plugs into the same control plane. The common pieces, which are A
 | The providers API, registration and deployments | `azure-double-arm` | No |
 | A provider's resource types | Its own crate, such as Key Vault's vaults in [vaults.rs](../../crates/azure-double-keyvault/src/vaults.rs), Storage accounts in [accounts.rs](../../crates/azure-double-storage/src/accounts.rs), and Event Hubs and Service Bus namespaces in [namespaces.rs](../../crates/azure-double-event-hubs/src/namespaces.rs) and [namespaces.rs](../../crates/azure-double-service-bus/src/namespaces.rs), each route with the `access` it declares. | The Key Vault, Storage, Event Hubs and Service Bus routes declare `access` |
 | A provider's manifest and [portal extension](portal-extensions.md), the pages a person uses to manage the service | The provider's crate | No |
-| The contract both sides compile against | `azure-double-provider`: [`Provider`, `Route` and `Declaration`](../../crates/azure-double-provider/src/lib.rs), [`Access`](../../crates/azure-double-provider/src/resource_manager.rs) and the manifest types. | All but the manifest types |
+| The contract both sides compile against | `azure-double-provider`: [`Provider`, `Route` and `Declaration`](../../crates/azure-double-provider/src/lib.rs), [`Access`](../../crates/azure-double-provider/src/resource_manager.rs) and [the manifest types](../../crates/azure-double-provider/src/registry/manifest.rs). | Yes |
 
 ## Start a focused test
 
