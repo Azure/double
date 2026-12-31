@@ -90,6 +90,10 @@ pub trait Provider: Send + Sync {
     /// Manager's checks: the server runs them before [`Provider::handle`], answers a request that
     /// fails one without calling it, and sets [`Call::admitted`] for one that passes. The default
     /// declares none, so each route keeps its own checks.
+    ///
+    /// The answer depends only on the route, because the registry also asks for it at startup,
+    /// with a call that holds no request from a client, to list the api-versions of the types in
+    /// the service's [`Manifest`](registry::Manifest).
     fn access(&self, _call: &Call<'_>) -> Option<Access> {
         None
     }

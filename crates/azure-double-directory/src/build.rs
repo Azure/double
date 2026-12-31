@@ -752,12 +752,10 @@ impl Parts {
 
     /// Checks the document's subscriptions, which ARM, not Graph, describes.
     fn subscriptions(&mut self, document: &Object) -> Result<(), Problem> {
-        for (id, subscription) in subscription::check(document, &self.tenant)? {
-            self.insert(
-                Collection::Subscriptions,
-                id,
-                (subscription.clone(), subscription),
-            );
+        for (id, document) in subscription::check(document, &self.tenant)? {
+            let mut resource = document.clone();
+            resource.remove(subscription::REGISTERED_PROVIDERS);
+            self.insert(Collection::Subscriptions, id, (document, resource));
         }
         Ok(())
     }

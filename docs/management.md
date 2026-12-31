@@ -245,7 +245,7 @@ The `subscriptions` key holds the tenant's subscriptions, in the `Subscription` 
 ]
 ```
 
-A subscription takes the properties the specification publishes: `id`, `subscriptionId`, `displayName`, `state`, `tenantId`, `subscriptionPolicies` (`locationPlacementId`, `quotaId`, `spendingLimit`), `authorizationSource`, `managedByTenants` (each `{"tenantId": "<GUID>"}`), and `tags`. Azure Double refuses any other property. The rules:
+A subscription takes the properties the specification publishes: `id`, `subscriptionId`, `displayName`, `state`, `tenantId`, `subscriptionPolicies` (`locationPlacementId`, `quotaId`, `spendingLimit`), `authorizationSource`, `managedByTenants` (each `{"tenantId": "<GUID>"}`), and `tags`. It also takes `registeredProviders`, which Azure Double adds. Azure Double refuses any other property. The rules:
 
 - `subscriptionId` is required and is a GUID. Azure Double stores it in lowercase, and it is the subscription's ID in the management API and the commands, such as `--id` in `tenant resource show`.
 - No two subscriptions share a `subscriptionId`, in the same tenant or across tenants.
@@ -253,10 +253,11 @@ A subscription takes the properties the specification publishes: `id`, `subscrip
 - `tenantId`, when given, is the tenant the document creates. Azure Double fills it when the document leaves it out.
 - `state` is one of `Enabled`, `Warned`, `PastDue`, `Disabled`, and `Deleted`, the values the specification lists. When the document leaves it out, Azure Double uses `Enabled`, the state of an active subscription in [Azure subscription states](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/subscription-states) and in each example of the specification. The specification sets no default.
 - `spendingLimit` is one of `On`, `Off`, and `CurrentPeriodOff`.
+- `registeredProviders` lists the namespaces of the [resource providers](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-providers-and-types) registered for the subscription, such as `["Microsoft.KeyVault"]`. Each entry is text, and no namespace appears twice, in any letter case. A `null` value means the same as leaving the property out. Azure Double stores the list and returns it in the tenant document.
 
 Azure Double fills no other property.
 
-Each subscription reads back with the same `resource` and `document`. A `subscriptionId` belongs to one tenant, as in Azure, where [Subscriptions - Get](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01) names a subscription by its ID alone. An import or a management API write that adds a subscription another tenant has is refused with `400 InvalidInput`, which names the subscription and the tenant that has it, even when the two changes run at the same moment.
+Each subscription reads back with the same `resource` and `document`, except that `resource` leaves out `registeredProviders`, which the specification's `Subscription` doesn't have. A `subscriptionId` belongs to one tenant, as in Azure, where [Subscriptions - Get](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01) names a subscription by its ID alone. An import or a management API write that adds a subscription another tenant has is refused with `400 InvalidInput`, which names the subscription and the tenant that has it, even when the two changes run at the same moment.
 
 ## Listener names
 
