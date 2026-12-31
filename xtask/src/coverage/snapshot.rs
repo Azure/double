@@ -40,6 +40,8 @@ pub(crate) struct Spec {
     pub(crate) files: Vec<String>,
     /// The paths whose operations the entry holds, for each file that the pin counts in part.
     pub(crate) only_paths: BTreeMap<String, Vec<String>>,
+    /// The paths of each area whose operations the entry holds, when the pin counts by area.
+    pub(crate) areas: BTreeMap<String, Vec<String>>,
     /// The files that the pin leaves out of a stable version newer than a pinned file's own, in the
     /// same surface at the pinned commit.
     pub(crate) newer_stable: Vec<String>,
@@ -60,8 +62,8 @@ impl Spec {
             .unwrap_or(&self.api_version)
     }
 
-    /// Whether the snapshot entry was read for `pin`'s repository, commit, version, files, and
-    /// paths.
+    /// Whether the snapshot entry was read for `pin`'s repository, commit, version, files, paths,
+    /// and areas.
     pub(crate) fn matches(&self, pin: &Pin) -> bool {
         self.short == pin.short
             && self.repository == pin.repository
@@ -69,6 +71,15 @@ impl Spec {
             && self.api_version == pin.api_version
             && self.files == pin.files
             && self.only_paths == pin.only_paths
+            && self.areas == pin.areas
+    }
+
+    /// The name of the area that holds the operations at `path`, when the pin counts by area.
+    pub(crate) fn area_of(&self, path: &str) -> Option<&str> {
+        self.areas
+            .iter()
+            .find(|(_, paths)| paths.iter().any(|one| one == path))
+            .map(|(area, _)| area.as_str())
     }
 }
 
@@ -106,6 +117,9 @@ pub(crate) fn to_text(specs: &[Spec]) -> String {
             }
             if !spec.info_versions.is_empty() {
                 service["info_versions"] = json!(spec.info_versions);
+            }
+            if !spec.areas.is_empty() {
+                service["areas"] = json!(spec.areas);
             }
             service
         })
@@ -151,12 +165,12 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
                     .collect::<Option<Vec<_>>>()
             };
             let files = strings("files").ok_or_else(malformed)?;
-            let only_paths = match &service["only_paths"] {
-                Value::Null => BTreeMap::new(),
-                paths => serde_json::from_value(paths.clone())
-                    .ok()
-                    .ok_or_else(malformed)?,
+            let paths = |key: &str| match &service[key] {
+                Value::Null => Some(BTreeMap::new()),
+                paths => serde_json::from_value(paths.clone()).ok(),
             };
+            let only_paths = paths("only_paths").ok_or_else(malformed)?;
+            let areas = paths("areas").ok_or_else(malformed)?;
             let info_versions: BTreeMap<String, String> = match &service["info_versions"] {
                 Value::Null => BTreeMap::new(),
                 versions => serde_json::from_value(versions.clone())
@@ -187,6 +201,7 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
                 info_versions,
                 files,
                 only_paths,
+                areas,
                 operations,
             })
         })
@@ -212,7 +227,7 @@ pub(crate) fn refresh(
                 operations.extend(counted_in(pin, file, &text)?);
                 let folder = location(file).ok_or_else(|| {
                     format!(
-                        "The specification file {file} isn't in a `stable/<version>/`, `preview/<version>/`, or `specification/<area>/<version>/` folder, where an area's version starts with a digit."
+                        "The specification file {file} isn't in a `stable/<version>/`, `preview/<version>/`, `specification/<area>/<version>/`, or `openapi/v<version>/` folder, where the version of an area or of `openapi` starts with a digit."
                     )
                 })?;
                 if folder.kind == Kind::Area {
@@ -228,6 +243,12 @@ pub(crate) fn refresh(
                     }
                 }
             }
+            if let Some((area, path)) = without_operation(pin, &operations) {
+                return Err(format!(
+                    "The spec pin of {} gives the area {area} the path `{path}` in `areas`, but the pinned files have no operation there.",
+                    pin.short
+                ));
+            }
             Ok(Spec {
                 short: pin.short.clone(),
                 repository: pin.repository.clone(),
@@ -235,6 +256,7 @@ pub(crate) fn refresh(
                 api_version: pin.api_version.clone(),
                 files: pin.files.clone(),
                 only_paths: pin.only_paths.clone(),
+                areas: pin.areas.clone(),
                 newer_stable,
                 info_versions,
                 operations,
@@ -270,6 +292,14 @@ fn counted_in(pin: &Pin, file: &str, text: &str) -> Result<Vec<Operation>, Strin
     Ok(operations)
 }
 
+/// The first path in the pin's `areas` that none of `operations` has, with its area.
+fn without_operation<'p>(pin: &'p Pin, operations: &[Operation]) -> Option<(&'p str, &'p str)> {
+    pin.areas
+        .iter()
+        .flat_map(|(area, paths)| paths.iter().map(move |path| (area.as_str(), path.as_str())))
+        .find(|(_, path)| !operations.iter().any(|operation| operation.path == *path))
+}
+
 /// The files that `pin` leaves out of the newest stable version that is newer than `folder`'s own
 /// and that the pin doesn't hold whole, or none without such a version. They can be other files
 /// than the pinned one, such as `DiskRP.json` for `ComputeRP.json`.
@@ -293,7 +323,12 @@ fn newer_than(
     }
     let parent = match folder.kind {
         Kind::Stable | Kind::Preview => format!("{}/stable", folder.surface),
-        Kind::Area => folder.surface.to_owned(),
+        Kind::Area | Kind::Release => folder.surface.to_owned(),
+    };
+    let written_as = if folder.kind == Kind::Release {
+        "yaml"
+    } else {
+        "json"
     };
     let mut versions = names_in(&contents(&parent)?, "dir")?;
     versions.retain(|version| newer(version, folder.version) == Ordering::Greater);
@@ -304,7 +339,7 @@ fn newer_than(
         files.retain(|name| {
             Path::new(name)
                 .extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+                .is_some_and(|extension| extension.eq_ignore_ascii_case(written_as))
         });
         if files.is_empty() {
             return Err(format!(
@@ -376,8 +411,18 @@ fn document(file: &str, text: &str) -> Result<Value, String> {
         .map_err(|error| format!("The specification {file} isn't JSON: {error}."))
 }
 
-/// The operations of the `OpenAPI` 2.0 document `text`, which `file` names, in file order.
+/// Whether `file` is a YAML document.
+pub(crate) fn is_yaml(file: &str) -> bool {
+    Path::new(file)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("yaml"))
+}
+
+/// The operations of the `OpenAPI` document `text`, which `file` names, in file order.
 pub(crate) fn operations_in(file: &str, text: &str) -> Result<Vec<Operation>, String> {
+    if is_yaml(file) {
+        return yaml_operations(file, text);
+    }
     let document = document(file, text)?;
     let mut operations = Vec::new();
     for key in ["paths", "x-ms-paths"] {
@@ -405,6 +450,77 @@ pub(crate) fn operations_in(file: &str, text: &str) -> Result<Vec<Operation>, St
     Ok(operations)
 }
 
+/// The operations of the `OpenAPI` 3.0 document `text`, which `file` names, in file order. It reads
+/// the lines of a document whose mappings are indented by two spaces for each level, as Microsoft
+/// Graph's is, because that document is too large to parse whole. A method without an `operationId`
+/// is an error, so that an operation the task can't read doesn't go missing unseen.
+fn yaml_operations(file: &str, text: &str) -> Result<Vec<Operation>, String> {
+    let mut operations = Vec::new();
+    let mut in_paths = false;
+    let mut path = None;
+    let mut method: Option<String> = None;
+    let mut unnamed = None;
+    for (index, line) in text.lines().enumerate() {
+        let entry = line.trim_start_matches(' ');
+        if entry.is_empty() || entry.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - entry.len();
+        if indent <= 4 && unnamed.is_some() {
+            break;
+        }
+        match indent {
+            0 => in_paths = entry.trim_end() == "paths:",
+            2 if in_paths => {
+                path = yaml_key(entry).filter(|key| key.starts_with('/'));
+                method = None;
+            }
+            4 if in_paths => {
+                method = yaml_key(entry).filter(|key| METHODS.contains(&key.as_str()));
+                unnamed = method.as_ref().map(|_| index + 1);
+            }
+            6 if in_paths => {
+                let Some(id) = entry.strip_prefix("operationId: ") else {
+                    continue;
+                };
+                let (Some(path), Some(method)) = (&path, &method) else {
+                    continue;
+                };
+                unnamed = None;
+                operations.push(Operation {
+                    id: id.trim_end().to_owned(),
+                    method: method.to_ascii_uppercase(),
+                    path: path.clone(),
+                    file: file.to_owned(),
+                    line: u64::try_from(index + 1).unwrap_or(u64::MAX),
+                });
+            }
+            _ => {}
+        }
+    }
+    if let Some(line) = unnamed {
+        return Err(format!(
+            "The specification {file} has a method on line {line} without an `operationId` that the task can read."
+        ));
+    }
+    if operations.is_empty() {
+        return Err(format!(
+            "The specification {file} has no operation that the task can read. Its mappings must be indented by two spaces for each level."
+        ));
+    }
+    Ok(operations)
+}
+
+/// The key that `entry` gives a nested mapping, such as `/users:`, or `None` when it isn't such an
+/// entry. A key in single quotes writes each quote it holds twice.
+fn yaml_key(entry: &str) -> Option<String> {
+    let key = entry.trim_end().strip_suffix(':')?;
+    let quoted = key
+        .strip_prefix('\'')
+        .and_then(|key| key.strip_suffix('\''));
+    Some(quoted.map_or_else(|| key.to_owned(), |key| key.replace("''", "'")))
+}
+
 /// The 1-based line that holds the `operationId` key with the value `id`.
 fn line_of(text: &str, id: &str) -> Option<u64> {
     let quoted = format!("\"{id}\"");
@@ -422,10 +538,13 @@ enum Kind {
     /// The folder of an area, such as `specification/git`, which holds stable and preview versions
     /// alike.
     Area,
+    /// The folder `openapi`, which holds the version folders of one API, such as `v1.0` and `beta`.
+    Release,
 }
 
 /// Where a specification file sits: the surface folder, which holds its `stable` and `preview`
-/// folders or is its area's folder, the kind of folder, and the version folder within it.
+/// folders, is its area's folder, or is the folder `openapi`, the kind of folder, and the version
+/// folder within it.
 struct Location<'f> {
     surface: &'f str,
     kind: Kind,
@@ -433,8 +552,8 @@ struct Location<'f> {
 }
 
 /// The location of `file`, from the last `stable/<version>/` or `preview/<version>/` folder in its
-/// path, or else from its `specification/<area>/<version>/` folder, or none when it sits in none of
-/// them.
+/// path, or else from its `specification/<area>/<version>/` or `openapi/v<version>/` folder, or none
+/// when it sits in none of them.
 fn location(file: &str) -> Option<Location<'_>> {
     let staged = file.rmatch_indices('/').find_map(|(index, _)| {
         let rest = &file[index + 1..];
@@ -454,13 +573,20 @@ fn location(file: &str) -> Option<Location<'_>> {
     staged.or_else(|| {
         let (folder, _) = file.rsplit_once('/')?;
         let (surface, version) = folder.rsplit_once('/')?;
-        let area = surface.strip_prefix("specification/")?;
-        (!area.contains('/') && version.starts_with(|first: char| first.is_ascii_digit()))
-            .then_some(Location {
+        let numbered = |version: &str| version.starts_with(|first: char| first.is_ascii_digit());
+        if surface == "openapi" && version.strip_prefix('v').is_some_and(numbered) {
+            return Some(Location {
                 surface,
-                kind: Kind::Area,
+                kind: Kind::Release,
                 version,
-            })
+            });
+        }
+        let area = surface.strip_prefix("specification/")?;
+        (!area.contains('/') && numbered(version)).then_some(Location {
+            surface,
+            kind: Kind::Area,
+            version,
+        })
     })
 }
 
@@ -479,8 +605,9 @@ pub(crate) fn in_area(file: &str) -> bool {
 /// folder, or from its area's folder: its words apart and capitalized, without a `Microsoft.`
 /// prefix, such as `Blob Storage` for `Microsoft.BlobStorage`. An area can have several files, so
 /// one whose name differs from its area's adds that name, such as `Distributed Task: Task Agent`.
+/// `None` when no folder gives the API a name, as `openapi` doesn't.
 pub(crate) fn api_title(file: &str) -> Option<String> {
-    let location = location(file)?;
+    let location = location(file).filter(|location| location.kind != Kind::Release)?;
     let title = folder_title(location.surface);
     let name = file.rsplit('/').next().unwrap_or(file);
     let part = folder_title(name.strip_suffix(".json").unwrap_or(name));
@@ -535,7 +662,8 @@ fn names_in(listing: &str, kind: &str) -> Result<Vec<String>, String> {
 /// Orders two API versions. A date version, such as `2026-04-01`, is newer than a numbered one,
 /// such as `7.6`. Dates compare as text and numbers compare part by part. A version with a
 /// suffix, such as `2026-05-01-preview` or `7.6-preview.1`, comes just before the same version
-/// without one, and suffixes compare part by part.
+/// without one, and suffixes compare part by part. A leading `v`, as in `v1.0`, doesn't count, and a
+/// version without a number, such as `beta`, is older than each numbered one.
 pub(crate) fn newer(left: &str, right: &str) -> Ordering {
     fn parts(text: &str) -> Vec<u64> {
         text.split(['-', '.'])
@@ -543,6 +671,7 @@ pub(crate) fn newer(left: &str, right: &str) -> Ordering {
             .collect()
     }
     fn key(version: &str) -> (bool, Vec<u64>, bool, Vec<u64>) {
+        let version = version.strip_prefix('v').unwrap_or(version);
         let (release, suffix) = version
             .match_indices('-')
             .find(|(index, _)| {
@@ -604,6 +733,7 @@ mod tests {
             api_version: "7.5".to_owned(),
             files: vec!["specification/vault/stable/7.5/secrets.json".to_owned()],
             only_paths: BTreeMap::new(),
+            areas: BTreeMap::new(),
             optional_version: Vec::new(),
             endpoint_paths: Vec::new(),
             unpinned: Some(Vec::new()),
@@ -635,6 +765,7 @@ mod tests {
             assert_eq!(api_title(&file).as_deref(), Some(title), "{file}");
         }
         assert_eq!(api_title("specification/api.json"), None);
+        assert_eq!(api_title("openapi/v1.0/openapi.yaml"), None);
     }
 
     #[test]
@@ -679,6 +810,8 @@ mod tests {
         assert_eq!(newer("7.10", "7.9"), Ordering::Greater);
         assert_eq!(newer("2022-12-01", "2025-07-01"), Ordering::Less);
         assert_eq!(newer("2022-12-01", "2022-12-01"), Ordering::Equal);
+        assert_eq!(newer("v2.0", "v1.0"), Ordering::Greater);
+        assert_eq!(newer("beta", "v1.0"), Ordering::Less);
     }
 
     #[test]
@@ -772,7 +905,7 @@ mod tests {
             assert_eq!(
                 refresh(&[pin], &fetch).unwrap_err(),
                 format!(
-                    "The specification file {file} isn't in a `stable/<version>/`, `preview/<version>/`, or `specification/<area>/<version>/` folder, where an area's version starts with a digit."
+                    "The specification file {file} isn't in a `stable/<version>/`, `preview/<version>/`, `specification/<area>/<version>/`, or `openapi/v<version>/` folder, where the version of an area or of `openapi` starts with a digit."
                 )
             );
         }
@@ -854,6 +987,129 @@ mod tests {
         assert_eq!(
             refresh(&[pin], &fetch).unwrap_err(),
             "The specification specification/vault/7.3/secrets.json has no `info.version`, so the task can't tell whether it is a stable version."
+        );
+    }
+
+    const YAML: &str = "openapi: 3.0.4
+info:
+  title: Directory
+paths:
+  /people:
+    description: The people.
+    get:
+      tags:
+        - people
+      operationId: people.List
+      parameters:
+        - name: operationId
+    post:
+      operationId: people.Create
+  '/people(name=''{name}'')':
+    parameters:
+      - name: name
+    get:
+      operationId: people.GetByName
+  /places:
+    get:
+      operationId: places.List
+components:
+  /places:
+    get:
+      operationId: components.List
+";
+
+    #[test]
+    fn a_yaml_document_gives_its_operations_in_file_order_with_their_lines() {
+        let file = "openapi/v1.0/openapi.yaml";
+
+        let operations = operations_in(file, YAML).unwrap();
+
+        let read: Vec<(&str, &str, &str, u64)> = operations
+            .iter()
+            .map(|one| {
+                (
+                    one.id.as_str(),
+                    one.method.as_str(),
+                    one.path.as_str(),
+                    one.line,
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("people.List", "GET", "/people", 10),
+                ("people.Create", "POST", "/people", 14),
+                ("people.GetByName", "GET", "/people(name='{name}')", 19),
+                ("places.List", "GET", "/places", 22),
+            ]
+        );
+        assert_eq!(
+            operations_in(file, "paths:\n    /people:\n        get:\n").unwrap_err(),
+            "The specification openapi/v1.0/openapi.yaml has no operation that the task can read. Its mappings must be indented by two spaces for each level."
+        );
+        for rest in ["", "    post:\n      operationId: people.Create\n"] {
+            let text =
+                format!("paths:\n  /people:\n    get:\n      summary: Lists people.\n{rest}");
+            assert_eq!(
+                operations_in(file, &text).unwrap_err(),
+                "The specification openapi/v1.0/openapi.yaml has a method on line 3 without an `operationId` that the task can read."
+            );
+        }
+    }
+
+    /// A pin of `openapi/v1.0/openapi.yaml` that counts the area `People` at `paths`.
+    fn people(paths: &[&str]) -> Pin {
+        let mut pin = pin();
+        pin.api_version = "v1.0".to_owned();
+        pin.files = vec!["openapi/v1.0/openapi.yaml".to_owned()];
+        let paths = paths.iter().map(ToString::to_string).collect();
+        pin.areas = BTreeMap::from([("People".to_owned(), paths)]);
+        pin
+    }
+
+    #[test]
+    fn refresh_keeps_only_the_operations_of_the_pins_areas() {
+        let folders = |versions: &'static str| {
+            move |url: &str| -> Result<String, String> {
+                Ok(if url.starts_with(RAW) {
+                    YAML
+                } else if url.contains("/contents/openapi?") {
+                    versions
+                } else if url.contains("/contents/openapi/v2.0?") {
+                    r#"[{"name":"openapi.yaml","type":"file"},{"name":"notes.json","type":"file"}]"#
+                } else {
+                    return Err(format!("unexpected {url}"));
+                }
+                .to_owned())
+            }
+        };
+        let current = folders(r#"[{"name":"beta","type":"dir"},{"name":"v1.0","type":"dir"}]"#);
+        let pin = people(&["/people"]);
+
+        let specs = refresh(std::slice::from_ref(&pin), &current).unwrap();
+
+        let ids: Vec<&str> = specs[0]
+            .operations
+            .iter()
+            .map(|one| one.id.as_str())
+            .collect();
+        assert_eq!(ids, ["people.List", "people.Create"]);
+        assert_eq!(specs[0].area_of("/people"), Some("People"));
+        assert_eq!(specs[0].area_of("/places"), None);
+        assert_eq!(specs[0].newer_stable, Vec::<String>::new());
+        assert_eq!(from_text(&to_text(&specs)).unwrap(), specs);
+        assert!(specs[0].matches(&pin));
+        assert!(!specs[0].matches(&people(&["/people", "/places"])));
+
+        let behind = folders(r#"[{"name":"v1.0","type":"dir"},{"name":"v2.0","type":"dir"}]"#);
+        assert_eq!(
+            refresh(&[pin], &behind).unwrap()[0].newer_stable,
+            ["openapi/v2.0/openapi.yaml"]
+        );
+        assert_eq!(
+            refresh(&[people(&["/people", "/person"])], &current).unwrap_err(),
+            "The spec pin of vault gives the area People the path `/person` in `areas`, but the pinned files have no operation there."
         );
     }
 
@@ -1072,6 +1328,7 @@ mod tests {
                 api_version: "7.5".to_owned(),
                 files: pin().files,
                 only_paths: BTreeMap::new(),
+                areas: BTreeMap::new(),
                 newer_stable: vec![file.to_owned()],
                 info_versions: BTreeMap::new(),
                 operations: Vec::new(),
@@ -1093,6 +1350,7 @@ mod tests {
             api_version: "7.5".to_owned(),
             files: pin().files,
             only_paths: BTreeMap::new(),
+            areas: BTreeMap::new(),
             newer_stable: Vec::new(),
             info_versions: BTreeMap::from([(
                 "specification/vault/7.2/other.json".to_owned(),

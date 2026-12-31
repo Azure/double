@@ -9,6 +9,9 @@ pub(crate) const REGISTRY: &str = "docs/services/services.yaml";
 /// The operations snapshot, relative to the workspace root.
 pub(crate) const SNAPSHOT: &str = "docs/services/specs.json";
 
+/// The group in `endpoint_paths` that stands for every group without its own path.
+const EVERY_OTHER: &str = "*";
+
 /// The findings about the snapshot, the routes, and the markers.
 pub(crate) fn findings(
     pins: &[Pin],
@@ -34,11 +37,16 @@ pub(crate) fn findings(
         }
         for (name, _) in &pin.endpoint_paths {
             let used = spec.is_none_or(|spec| {
-                spec.operations
-                    .iter()
-                    .any(|operation| group(&operation.id) == name)
+                spec.operations.iter().any(|operation| {
+                    endpoint_path(pin, operation).is_some_and(|(given, _)| given == name)
+                })
             });
-            if !used {
+            if !used && name == EVERY_OTHER {
+                findings.push(format!(
+                    "The spec pin of {} has the group `{EVERY_OTHER}` in `endpoint_paths`, but every operation in the pinned files has a group with its own path.",
+                    pin.short
+                ));
+            } else if !used {
                 findings.push(format!(
                     "The spec pin of {} gives {name} an endpoint path in `endpoint_paths`, but no operation in the pinned files has an ID that starts with `{name}_`.",
                     pin.short
@@ -143,6 +151,11 @@ fn snapshot_findings(pins: &[Pin], specs: &[Spec]) -> Vec<String> {
                             "{SNAPSHOT} gives the operation {} of {} from {}, which the spec pin of {} doesn't list. {refresh}",
                             operation.id, pin.short, operation.file, pin.short
                         ));
+                    } else if !pin.counts(&operation.file, &operation.path) {
+                        findings.push(format!(
+                            "{SNAPSHOT} gives the operation {} of {} at `{}`, a path that the spec pin of {} doesn't count. {refresh}",
+                            operation.id, pin.short, operation.path, pin.short
+                        ));
                     }
                 }
             }
@@ -173,10 +186,12 @@ fn against_spec(pin: &Pin, spec: &Spec, route: &NamedRoute) -> Option<String> {
         .iter()
         .find(|operation| operation.id == route.operation)
     else {
-        let left_out = if pin.only_paths.is_empty() {
-            ""
-        } else {
+        let left_out = if !pin.areas.is_empty() {
+            " The pin's `areas` may leave it out."
+        } else if !pin.only_paths.is_empty() {
             " The pin's `only_paths` may leave it out."
+        } else {
+            ""
         };
         return Some(format!(
             "{at} names the operation {}, which {} {} at {} doesn't define. Use an operationId from the pinned files.{left_out}",
@@ -236,16 +251,19 @@ fn against_spec(pin: &Pin, spec: &Spec, route: &NamedRoute) -> Option<String> {
 /// sends the endpoint path alone.
 fn sent_path(pin: &Pin, operation: &Operation) -> String {
     let rest = without_query(&operation.path);
-    let endpoint = pin
-        .endpoint_paths
-        .iter()
-        .find(|(name, _)| name == group(&operation.id))
-        .map_or("", |(_, path)| path.as_str());
+    let endpoint = endpoint_path(pin, operation).map_or("", |(_, path)| path.as_str());
     match rest {
         "" | "/" if endpoint.is_empty() => "/".to_owned(),
         "" | "/" => endpoint.to_owned(),
         _ => format!("{endpoint}{rest}"),
     }
+}
+
+/// The item of the pin's `endpoint_paths` that applies to `operation`: its group's own, or else the
+/// one for every other group.
+fn endpoint_path<'p>(pin: &'p Pin, operation: &Operation) -> Option<&'p (String, String)> {
+    let given = |name: &str| pin.endpoint_paths.iter().find(|(group, _)| group == name);
+    given(group(&operation.id)).or_else(|| given(EVERY_OTHER))
 }
 
 /// `path` without its query.
@@ -260,8 +278,10 @@ fn group(id: &str) -> &str {
 
 /// Whether a route with `method` and `path` answers `operation`. Each segment's literal text must
 /// match, and `fold` compares it without regard to ASCII case; a `{capture}` matches a capture at
-/// the same place whatever its name. When `optional` is set, a route may also leave out the final
-/// capture of the specification path, or leave it empty with a trailing `/`.
+/// the same place whatever its name. A specification can write quotes around a capture, as in
+/// `(appId='{appId}')`. The route can write them too, or leave them for its capture to hold. When
+/// `optional` is set, a route may also leave out the final capture of the specification path, or
+/// leave it empty with a trailing `/`.
 pub(crate) fn answers(
     method: &str,
     path: &str,
@@ -273,17 +293,20 @@ pub(crate) fn answers(
         return false;
     }
     let route = segments(path, fold);
-    let spec = segments(&operation.path, fold);
-    if route == spec {
-        return true;
-    }
-    let latest = &spec[..spec.len() - 1];
-    optional
-        && final_capture(&operation.path)
-        && (route == latest
-            || (route.len() == spec.len()
-                && route[..latest.len()] == *latest
-                && route.last().is_some_and(String::is_empty)))
+    let unquoted = operation.path.replace("'{", "{").replace("}'", "}");
+    [operation.path.as_str(), &unquoted].iter().any(|path| {
+        let spec = segments(path, fold);
+        if route == spec {
+            return true;
+        }
+        let latest = &spec[..spec.len() - 1];
+        optional
+            && final_capture(&operation.path)
+            && (route == latest
+                || (route.len() == spec.len()
+                    && route[..latest.len()] == *latest
+                    && route.last().is_some_and(String::is_empty)))
+    })
 }
 
 /// Whether the last segment of `path` is one whole capture, such as `{secret-version}`.
@@ -335,6 +358,7 @@ mod tests {
             api_version: "2022-12-01".to_owned(),
             files: vec![FILE.to_owned()],
             only_paths: BTreeMap::new(),
+            areas: BTreeMap::new(),
             optional_version: Vec::new(),
             endpoint_paths: Vec::new(),
             unpinned: Some(Vec::new()),
@@ -431,6 +455,7 @@ mod tests {
             api_version: "2022-12-01".to_owned(),
             files: vec![FILE.to_owned()],
             only_paths: BTreeMap::new(),
+            areas: BTreeMap::new(),
             newer_stable: Vec::new(),
             info_versions: BTreeMap::new(),
             operations: vec![operation("Subscriptions_List", FILE)],
@@ -809,6 +834,55 @@ services:
                 "The spec pin of storage gives Queues an endpoint path in `endpoint_paths`, but no operation in the pinned files has an ID that starts with `Queues_`."
             ]
         );
+    }
+
+    #[test]
+    fn the_group_for_every_other_operation_gives_way_to_an_operations_own() {
+        let (mut pin, spec) = queues();
+        let given = |group: &str, path: &str| (group.to_owned(), path.to_owned());
+        pin.endpoint_paths = vec![given("*", "/v1.0"), given("Queue", "/{account}/{queue}")];
+        let sent = |id: &str| {
+            let operation = spec.operations.iter().find(|one| one.id == id).unwrap();
+            sent_path(&pin, operation)
+        };
+
+        assert_eq!(sent("Service_GetQueues"), "/v1.0");
+        assert_eq!(sent("Queue_Create"), "/{account}/{queue}");
+        assert_eq!(
+            findings(&[pin.clone()], std::slice::from_ref(&spec), &[], &[]),
+            Vec::<String>::new()
+        );
+
+        pin.endpoint_paths.push(given("Service", "/{account}"));
+        assert_eq!(
+            findings(&[pin], &[spec], &[], &[]),
+            [
+                "The spec pin of storage has the group `*` in `endpoint_paths`, but every operation in the pinned files has a group with its own path."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_route_can_write_the_specifications_quotes_or_leave_them_to_its_capture() {
+        let operation = defined("Get", "GET", "/principals(appId='{appId}')");
+
+        for path in ["/principals(appId='{id}')", "/principals(appId={id})"] {
+            assert!(answers("GET", path, false, false, &operation), "{path}");
+        }
+        assert!(!answers(
+            "GET",
+            "/principals(name={id})",
+            false,
+            false,
+            &operation
+        ));
+        assert!(!answers(
+            "GET",
+            "/principals/{id}",
+            false,
+            false,
+            &operation
+        ));
     }
 
     #[test]

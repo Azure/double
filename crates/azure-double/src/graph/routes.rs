@@ -8,49 +8,93 @@ routes! {
     /// A request that Graph serves, with the object's ID from its path.
     #[derive(Clone, Copy, Debug)]
     pub(super) enum GraphRoute<'p> on Graph {
-        #[route(GET, "/v1.0/users")]
+        #[route(GET, "/v1.0/users", operation = "users.user.ListUser")]
         Users = "users",
-        #[route(GET, "/v1.0/groups")]
+        #[route(GET, "/v1.0/groups", operation = "groups.group.ListGroup")]
         Groups = "groups",
-        #[route(GET, "/v1.0/users/{id}")]
+        #[route(GET, "/v1.0/users/{id}", operation = "users.user.GetUser")]
         User { id } = "user",
-        #[route(GET, "/v1.0/groups/{id}")]
+        #[route(GET, "/v1.0/groups/{id}", operation = "groups.group.GetGroup")]
         Group { id } = "group",
-        #[route(GET, "/v1.0/directoryObjects/{id}")]
+        #[route(
+            GET,
+            "/v1.0/directoryObjects/{id}",
+            operation = "directoryObjects.directoryObject.GetDirectoryObject"
+        )]
         Object { id } = "object",
-        #[route(GET, "/v1.0/servicePrincipals")]
+        #[route(
+            GET,
+            "/v1.0/servicePrincipals",
+            operation = "servicePrincipals.servicePrincipal.ListServicePrincipal"
+        )]
         ServicePrincipals = "service-principals",
-        #[route(GET, "/v1.0/servicePrincipals/{id}")]
+        #[route(
+            GET,
+            "/v1.0/servicePrincipals/{id}",
+            operation = "servicePrincipals.servicePrincipal.GetServicePrincipal"
+        )]
         ServicePrincipal { id } = "service-principal",
-        #[route(GET, "/v1.0/servicePrincipals(appId={id})")]
+        #[route(
+            GET,
+            "/v1.0/servicePrincipals(appId={id})",
+            operation = "servicePrincipals.servicePrincipal.GetServicePrincipalByAppId"
+        )]
         ServicePrincipalApp { id } = "service-principal-app",
-        #[route(GET, "/v1.0/me")]
+        #[route(GET, "/v1.0/me", operation = "me.user.GetUser")]
         Me = "me",
-        #[route(GET, "/v1.0/me/memberOf")]
+        #[route(GET, "/v1.0/me/memberOf", operation = "me.ListMemberOf")]
         MeMember = "me-member",
-        #[route(POST, "/v1.0/me/checkMemberGroups")]
+        #[route(POST, "/v1.0/me/checkMemberGroups", operation = "me.checkMemberGroups")]
         MeCheck = "me-check",
-        #[route(POST, "/v1.0/me/getMemberGroups")]
+        #[route(POST, "/v1.0/me/getMemberGroups", operation = "me.getMemberGroups")]
         MeGet = "me-get",
-        #[route(GET, "/v1.0/users/{id}/memberOf")]
+        #[route(GET, "/v1.0/users/{id}/memberOf", operation = "users.ListMemberOf")]
         UserMember { id } = "user-member",
-        #[route(GET, "/v1.0/users/{id}/transitiveMemberOf")]
+        #[route(
+            GET,
+            "/v1.0/users/{id}/transitiveMemberOf",
+            operation = "users.ListTransitiveMemberOf"
+        )]
         UserTransitive { id } = "user-transitive",
-        #[route(GET, "/v1.0/groups/{id}/memberOf")]
+        #[route(GET, "/v1.0/groups/{id}/memberOf", operation = "groups.ListMemberOf")]
         GroupMember { id } = "group-member",
-        #[route(GET, "/v1.0/groups/{id}/transitiveMemberOf")]
+        #[route(
+            GET,
+            "/v1.0/groups/{id}/transitiveMemberOf",
+            operation = "groups.ListTransitiveMemberOf"
+        )]
         GroupTransitive { id } = "group-transitive",
-        #[route(POST, "/v1.0/users/{id}/checkMemberGroups")]
+        #[route(
+            POST,
+            "/v1.0/users/{id}/checkMemberGroups",
+            operation = "users.user.checkMemberGroups"
+        )]
         UserCheck { id } = "user-check",
-        #[route(POST, "/v1.0/groups/{id}/checkMemberGroups")]
+        #[route(
+            POST,
+            "/v1.0/groups/{id}/checkMemberGroups",
+            operation = "groups.group.checkMemberGroups"
+        )]
         GroupCheck { id } = "group-check",
-        #[route(POST, "/v1.0/directoryObjects/{id}/checkMemberGroups")]
+        #[route(
+            POST,
+            "/v1.0/directoryObjects/{id}/checkMemberGroups",
+            operation = "directoryObjects.directoryObject.checkMemberGroups"
+        )]
         ObjectCheck { id } = "object-check",
-        #[route(POST, "/v1.0/users/{id}/getMemberGroups")]
+        #[route(POST, "/v1.0/users/{id}/getMemberGroups", operation = "users.user.getMemberGroups")]
         UserGet { id } = "user-get",
-        #[route(POST, "/v1.0/groups/{id}/getMemberGroups")]
+        #[route(
+            POST,
+            "/v1.0/groups/{id}/getMemberGroups",
+            operation = "groups.group.getMemberGroups"
+        )]
         GroupGet { id } = "group-get",
-        #[route(POST, "/v1.0/directoryObjects/{id}/getMemberGroups")]
+        #[route(
+            POST,
+            "/v1.0/directoryObjects/{id}/getMemberGroups",
+            operation = "directoryObjects.directoryObject.getMemberGroups"
+        )]
         ObjectGet { id } = "object-get",
     }
 }

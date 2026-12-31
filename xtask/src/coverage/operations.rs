@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use super::page::{Surface, on_github};
-use super::snapshot::{Operation, Spec, area, folder_title};
+use super::snapshot::{Operation, Spec, area, folder_title, is_yaml};
 use super::sources::Marker;
 
 /// The path from a service page to the workspace root.
@@ -27,11 +27,16 @@ enum Section<'a> {
     ResourceManager,
     /// The operations of one area, from its folder, such as `specification/git`.
     Area(&'a str),
+    /// The operations of one area that the pin names.
+    Named(&'a str),
     Other,
 }
 
 impl<'a> Section<'a> {
-    fn of(operation: &'a Operation) -> Self {
+    fn of(spec: &'a Spec, operation: &'a Operation) -> Self {
+        if let Some(name) = spec.area_of(&operation.path) {
+            return Self::Named(name);
+        }
         match Surface::of(&operation.file) {
             Some(Surface::DataPlane) => Self::DataPlane,
             Some(Surface::ResourceManager) => Self::under_provider(&operation.path),
@@ -64,7 +69,11 @@ impl<'a> Section<'a> {
     const fn base(&self) -> Option<&'a str> {
         match self {
             Self::InResourceGroup(base) | Self::InSubscription(base) => Some(base),
-            Self::DataPlane | Self::ResourceManager | Self::Area(_) | Self::Other => None,
+            Self::DataPlane
+            | Self::ResourceManager
+            | Self::Area(_)
+            | Self::Named(_)
+            | Self::Other => None,
         }
     }
 
@@ -77,6 +86,7 @@ impl<'a> Section<'a> {
             Self::ResourceManager if shortened => "Other Resource Manager Operations",
             Self::ResourceManager => "Resource Manager",
             Self::Area(folder) => return folder_title(folder),
+            Self::Named(name) => name,
             Self::Other => "Other Operations",
         }
         .to_owned()
@@ -86,7 +96,7 @@ impl<'a> Section<'a> {
 /// The legend and one table for each group of the operations of `spec`. `named` holds the
 /// operations that the service's routes name, and `markers` the service's test markers.
 pub(super) fn tables(spec: &Spec, named: &BTreeSet<&str>, markers: &[Marker]) -> String {
-    let groups = grouped(&spec.operations);
+    let groups = grouped(spec);
     let shortened = groups.keys().any(|group| group.base().is_some());
     let mut text = "✅ Implemented; the icon links to a test. ❌ Not implemented.\n".to_owned();
     for (group, operations) in &groups {
@@ -125,16 +135,16 @@ pub(super) fn tables(spec: &Spec, named: &BTreeSet<&str>, markers: &[Marker]) ->
     text
 }
 
-/// `operations` by group. A base path that only one operation has saves nothing, so that
+/// The operations of `spec` by group. A base path that only one operation has saves nothing, so that
 /// operation joins the Resource Manager operations with full paths.
-fn grouped(operations: &[Operation]) -> BTreeMap<Section<'_>, Vec<&Operation>> {
+fn grouped(spec: &Spec) -> BTreeMap<Section<'_>, Vec<&Operation>> {
     let mut sizes = BTreeMap::new();
-    for operation in operations {
-        *sizes.entry(Section::of(operation)).or_insert(0) += 1;
+    for operation in &spec.operations {
+        *sizes.entry(Section::of(spec, operation)).or_insert(0) += 1;
     }
     let mut groups: BTreeMap<Section<'_>, Vec<&Operation>> = BTreeMap::new();
-    for operation in operations {
-        let group = Section::of(operation);
+    for operation in &spec.operations {
+        let group = Section::of(spec, operation);
         let group = if group.base().is_some() && sizes[&group] < 2 {
             Section::ResourceManager
         } else {
@@ -159,19 +169,25 @@ fn check_mark(operation: &Operation, markers: &[Marker]) -> String {
         )
 }
 
-/// The operation's name, linked to its specification, above its method and path.
+/// The operation's name, linked to its specification, above its method and path. The name from a
+/// YAML file has no link, because GitHub doesn't show the lines of the one that a pin names, Microsoft
+/// Graph's, which is too large.
 fn described(spec: &Spec, operation: &Operation, group: &Section<'_>) -> String {
     let route = group
         .base()
         .and_then(|base| operation.path.strip_prefix(base))
         .map_or_else(|| operation.path.clone(), |rest| format!("...{rest}"));
-    let mut text = format!(
-        "[{}]({}/{}#L{})",
-        operation.id,
-        on_github(spec, "blob"),
-        operation.file,
-        operation.line
-    );
+    let mut text = if is_yaml(&operation.file) {
+        operation.id.clone()
+    } else {
+        format!(
+            "[{}]({}/{}#L{})",
+            operation.id,
+            on_github(spec, "blob"),
+            operation.file,
+            operation.line
+        )
+    };
     for line in lines(&operation.method, &route) {
         let _ = write!(text, "<br>`{line}`");
     }
@@ -216,6 +232,7 @@ mod tests {
             api_version: "7.5".to_owned(),
             files: Vec::new(),
             only_paths: BTreeMap::new(),
+            areas: BTreeMap::new(),
             newer_stable: Vec::new(),
             info_versions: BTreeMap::new(),
             operations: operations
@@ -287,6 +304,36 @@ mod tests {
         );
         assert!(
             text.contains("<br>`GET /providers/Contoso.Vault/operations` |\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn each_area_that_the_pin_names_has_its_own_table() {
+        let file = "openapi/v1.0/openapi.yaml";
+        let mut spec = spec(&[
+            ("places.List", file, "/places"),
+            ("people.List", file, "/people"),
+            ("people.Get", file, "/people/{id}"),
+        ]);
+        let paths = |paths: &[&str]| paths.iter().map(ToString::to_string).collect();
+        spec.areas = BTreeMap::from([
+            ("Places".to_owned(), paths(&["/places"])),
+            (
+                "Known People".to_owned(),
+                paths(&["/people", "/people/{id}"]),
+            ),
+        ]);
+
+        let text = tables(&spec, &BTreeSet::from(["people.Get"]), &[]);
+
+        assert_eq!(outline(&text), ["### Known People", "### Places"]);
+        assert!(
+            text.contains("### Known People\n\n1 of 2 implemented.\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("| people.List<br>`GET /people` |\n"),
             "{text}"
         );
     }

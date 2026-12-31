@@ -8,7 +8,7 @@
 //!
 //! No shipped crate depends on this crate.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use yaml_rust2::{Yaml, YamlLoader};
 
@@ -154,9 +154,13 @@ pub struct Spec {
     pub files: Vec<String>,
     /// The paths whose operations the pin counts, for each of `files` that it counts only in part.
     pub only_paths: BTreeMap<String, Vec<String>>,
+    /// The paths of each area whose operations the pin counts, when it counts only some areas of a
+    /// large specification. Each path stands for itself, not for those below it.
+    pub areas: BTreeMap<String, Vec<String>>,
     /// The operations whose final version capture a route may leave out.
     pub optional_version: Vec<String>,
-    /// Each operation group with the path a request sends before the operation's path.
+    /// Each operation group with the path a request sends before the operation's path. The group `*`
+    /// stands for every group without its own path.
     pub endpoint_paths: Vec<(String, String)>,
     /// The names of the service's APIs that the pin leaves out, or `None` when the pin doesn't
     /// say. An empty list says that `files` hold every API of the service.
@@ -196,6 +200,7 @@ pub fn spec(service: &Yaml) -> Result<Option<Spec>, String> {
         repository: repository(spec, &short)?,
         api_version: field("api_version")?,
         only_paths: only_paths(spec, &short, &files)?,
+        areas: areas(spec, &short)?,
         optional_version: list(spec, "optional_version", &short)?,
         endpoint_paths: endpoint_paths(spec, &short)?,
         unpinned: unpinned(spec, &short)?,
@@ -298,6 +303,59 @@ fn only_paths(
             Ok((file.to_owned(), paths))
         })
         .collect()
+}
+
+/// The paths of each area in the `areas` mapping of the `spec` entry of `short`, or none without the
+/// field. A path that is there twice is an error, because its operations would belong to two areas.
+/// So is `only_paths` beside it, because each field alone says what the pin counts.
+fn areas(spec: &Yaml, short: &str) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let value = &spec["areas"];
+    if value.is_badvalue() {
+        return Ok(BTreeMap::new());
+    }
+    if !spec["only_paths"].is_badvalue() {
+        return Err(format!(
+            "The spec pin of {short} has both `areas` and `only_paths`. Keep the one that says what the pin counts."
+        ));
+    }
+    let malformed = || {
+        format!(
+            "The spec pin of {short} has an `areas` that doesn't map each area to a list of paths. Write the area's name, then the paths whose operations it holds."
+        )
+    };
+    let mapping = value
+        .as_hash()
+        .filter(|mapping| !mapping.is_empty())
+        .ok_or_else(malformed)?;
+    let mut areas = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for (area, paths) in mapping {
+        let area = area
+            .as_str()
+            .filter(|area| !area.trim().is_empty())
+            .ok_or_else(malformed)?;
+        let items = paths
+            .as_vec()
+            .filter(|paths| !paths.is_empty())
+            .ok_or_else(malformed)?;
+        let mut paths = Vec::new();
+        for path in items {
+            let path = path.as_str().ok_or_else(malformed)?;
+            if !plain_path(path) {
+                return Err(format!(
+                    "The spec pin of {short} gives the area {area} the path `{path}` in `areas`. Write a path that starts with `/` and has no trailing `/` or query."
+                ));
+            }
+            if !seen.insert(path) {
+                return Err(format!(
+                    "The spec pin of {short} lists the path `{path}` twice in `areas`. Give it to one area."
+                ));
+            }
+            paths.push(path.to_owned());
+        }
+        areas.insert(area.to_owned(), paths);
+    }
+    Ok(areas)
 }
 
 /// Whether `path` starts with `/` and has no trailing `/` or query.
@@ -487,6 +545,55 @@ mod tests {
                 ))
             );
         }
+    }
+
+    #[test]
+    fn a_pin_can_count_some_areas() {
+        let read = |field: &str| {
+            spec(&entry(&format!(
+                "short: vault\nspec:\n  name: Vault\n  commit: 0123456789abcdef0123456789abcdef01234567\n  api_version: '7.5'\n  files: [a.json]\n{field}"
+            )))
+            .map(|spec| spec.expect("a pin").areas)
+        };
+
+        assert_eq!(read(""), Ok(BTreeMap::new()));
+        assert_eq!(
+            read("  areas: {Keys: [/keys, '/keys/{name}'], Secrets: [/secrets]}\n"),
+            Ok(BTreeMap::from([
+                (
+                    "Keys".to_owned(),
+                    vec!["/keys".to_owned(), "/keys/{name}".to_owned()]
+                ),
+                ("Secrets".to_owned(), vec!["/secrets".to_owned()])
+            ]))
+        );
+        for field in [
+            "",
+            " {}",
+            " [/keys]",
+            " {Keys: /keys}",
+            " {Keys: []}",
+            " {Keys: [7]}",
+            " {' ': [/keys]}",
+        ] {
+            assert_eq!(
+                read(&format!("  areas:{field}\n")),
+                Err("The spec pin of vault has an `areas` that doesn't map each area to a list of paths. Write the area's name, then the paths whose operations it holds.".to_owned()),
+                "{field}"
+            );
+        }
+        assert_eq!(
+            read("  areas: {Keys: [/keys/]}\n"),
+            Err("The spec pin of vault gives the area Keys the path `/keys/` in `areas`. Write a path that starts with `/` and has no trailing `/` or query.".to_owned())
+        );
+        assert_eq!(
+            read("  areas: {Keys: [/keys], Secrets: [/secrets, /keys]}\n"),
+            Err("The spec pin of vault lists the path `/keys` twice in `areas`. Give it to one area.".to_owned())
+        );
+        assert_eq!(
+            read("  areas: {Keys: [/keys]}\n  only_paths: {a.json: [/keys]}\n"),
+            Err("The spec pin of vault has both `areas` and `only_paths`. Keep the one that says what the pin counts.".to_owned())
+        );
     }
 
     #[test]

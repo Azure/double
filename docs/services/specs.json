@@ -1,6 +1,515 @@
 {
   "services": [
     {
+      "api_version": "v1.0",
+      "areas": {
+        "Directory Objects": [
+          "/directoryObjects",
+          "/directoryObjects/$count",
+          "/directoryObjects/{directoryObject-id}",
+          "/directoryObjects/{directoryObject-id}/checkMemberGroups",
+          "/directoryObjects/{directoryObject-id}/checkMemberObjects",
+          "/directoryObjects/{directoryObject-id}/getMemberGroups",
+          "/directoryObjects/{directoryObject-id}/getMemberObjects"
+        ],
+        "Groups": [
+          "/groups",
+          "/groups/$count",
+          "/groups(uniqueName='{uniqueName}')",
+          "/groups/{group-id}",
+          "/groups/{group-id}/memberOf",
+          "/groups/{group-id}/checkMemberGroups",
+          "/groups/{group-id}/checkMemberObjects",
+          "/groups/{group-id}/getMemberGroups",
+          "/groups/{group-id}/getMemberObjects",
+          "/groups/{group-id}/transitiveMemberOf"
+        ],
+        "Service Principals": [
+          "/servicePrincipals",
+          "/servicePrincipals/$count",
+          "/servicePrincipals(appId='{appId}')",
+          "/servicePrincipals/{servicePrincipal-id}",
+          "/servicePrincipals/{servicePrincipal-id}/memberOf",
+          "/servicePrincipals/{servicePrincipal-id}/checkMemberGroups",
+          "/servicePrincipals/{servicePrincipal-id}/checkMemberObjects",
+          "/servicePrincipals/{servicePrincipal-id}/getMemberGroups",
+          "/servicePrincipals/{servicePrincipal-id}/getMemberObjects",
+          "/servicePrincipals/{servicePrincipal-id}/transitiveMemberOf"
+        ],
+        "Signed-in User": [
+          "/me",
+          "/me/memberOf",
+          "/me/checkMemberGroups",
+          "/me/checkMemberObjects",
+          "/me/getMemberGroups",
+          "/me/getMemberObjects",
+          "/me/transitiveMemberOf"
+        ],
+        "Users": [
+          "/users",
+          "/users/$count",
+          "/users(userPrincipalName='{userPrincipalName}')",
+          "/users/{user-id}",
+          "/users/{user-id}/memberOf",
+          "/users/{user-id}/checkMemberGroups",
+          "/users/{user-id}/checkMemberObjects",
+          "/users/{user-id}/getMemberGroups",
+          "/users/{user-id}/getMemberObjects",
+          "/users/{user-id}/transitiveMemberOf"
+        ]
+      },
+      "commit": "30f6fb54ea37691aef76a9d09cab413f14c82004",
+      "files": [
+        "openapi/v1.0/openapi.yaml"
+      ],
+      "newer_stable": [],
+      "operations": [
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.ListDirectoryObject",
+          "line": 103350,
+          "method": "GET",
+          "path": "/directoryObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.CreateDirectoryObject",
+          "line": 103411,
+          "method": "POST",
+          "path": "/directoryObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.GetDirectoryObject",
+          "line": 103441,
+          "method": "GET",
+          "path": "/directoryObjects/{directoryObject-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.UpdateDirectoryObject",
+          "line": 103479,
+          "method": "PATCH",
+          "path": "/directoryObjects/{directoryObject-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.DeleteDirectoryObject",
+          "line": 103507,
+          "method": "DELETE",
+          "path": "/directoryObjects/{directoryObject-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.checkMemberGroups",
+          "line": 103540,
+          "method": "POST",
+          "path": "/directoryObjects/{directoryObject-id}/checkMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.checkMemberObjects",
+          "line": 103590,
+          "method": "POST",
+          "path": "/directoryObjects/{directoryObject-id}/checkMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.getMemberGroups",
+          "line": 103644,
+          "method": "POST",
+          "path": "/directoryObjects/{directoryObject-id}/getMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.getMemberObjects",
+          "line": 103698,
+          "method": "POST",
+          "path": "/directoryObjects/{directoryObject-id}/getMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.GetCount-3210",
+          "line": 103782,
+          "method": "GET",
+          "path": "/directoryObjects/$count"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.ListGroup",
+          "line": 257686,
+          "method": "GET",
+          "path": "/groups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.CreateGroup",
+          "line": 257751,
+          "method": "POST",
+          "path": "/groups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.GetGroup",
+          "line": 257781,
+          "method": "GET",
+          "path": "/groups/{group-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.UpdateGroup",
+          "line": 257823,
+          "method": "PATCH",
+          "path": "/groups/{group-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.DeleteGroup",
+          "line": 257851,
+          "method": "DELETE",
+          "path": "/groups/{group-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.ListMemberOf",
+          "line": 265075,
+          "method": "GET",
+          "path": "/groups/{group-id}/memberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.checkMemberGroups",
+          "line": 268144,
+          "method": "POST",
+          "path": "/groups/{group-id}/checkMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.checkMemberObjects",
+          "line": 268194,
+          "method": "POST",
+          "path": "/groups/{group-id}/checkMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.getMemberGroups",
+          "line": 268248,
+          "method": "POST",
+          "path": "/groups/{group-id}/getMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.getMemberObjects",
+          "line": 268302,
+          "method": "POST",
+          "path": "/groups/{group-id}/getMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.ListTransitiveMemberOf",
+          "line": 355932,
+          "method": "GET",
+          "path": "/groups/{group-id}/transitiveMemberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.GetGroupByUniqueName",
+          "line": 357632,
+          "method": "GET",
+          "path": "/groups(uniqueName='{uniqueName}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.UpdateGroupByUniqueName",
+          "line": 357674,
+          "method": "PATCH",
+          "path": "/groups(uniqueName='{uniqueName}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.DeleteGroupByUniqueName",
+          "line": 357702,
+          "method": "DELETE",
+          "path": "/groups(uniqueName='{uniqueName}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.GetCount-044a",
+          "line": 357731,
+          "method": "GET",
+          "path": "/groups/$count"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.user.GetUser",
+          "line": 503205,
+          "method": "GET",
+          "path": "/me"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.user.UpdateUser",
+          "line": 503256,
+          "method": "PATCH",
+          "path": "/me"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.ListMemberOf",
+          "line": 552988,
+          "method": "GET",
+          "path": "/me/memberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.checkMemberGroups",
+          "line": 555030,
+          "method": "POST",
+          "path": "/me/checkMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.checkMemberObjects",
+          "line": 555073,
+          "method": "POST",
+          "path": "/me/checkMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.getMemberGroups",
+          "line": 555343,
+          "method": "POST",
+          "path": "/me/getMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.getMemberObjects",
+          "line": 555389,
+          "method": "POST",
+          "path": "/me/getMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.ListTransitiveMemberOf",
+          "line": 576729,
+          "method": "GET",
+          "path": "/me/transitiveMemberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.ListServicePrincipal",
+          "line": 648911,
+          "method": "GET",
+          "path": "/servicePrincipals"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.CreateServicePrincipal",
+          "line": 648976,
+          "method": "POST",
+          "path": "/servicePrincipals"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.GetServicePrincipal",
+          "line": 649006,
+          "method": "GET",
+          "path": "/servicePrincipals/{servicePrincipal-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.UpdateServicePrincipal",
+          "line": 649048,
+          "method": "PATCH",
+          "path": "/servicePrincipals/{servicePrincipal-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.DeleteServicePrincipal",
+          "line": 649076,
+          "method": "DELETE",
+          "path": "/servicePrincipals/{servicePrincipal-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.ListMemberOf",
+          "line": 651486,
+          "method": "GET",
+          "path": "/servicePrincipals/{servicePrincipal-id}/memberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.checkMemberGroups",
+          "line": 652300,
+          "method": "POST",
+          "path": "/servicePrincipals/{servicePrincipal-id}/checkMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.checkMemberObjects",
+          "line": 652350,
+          "method": "POST",
+          "path": "/servicePrincipals/{servicePrincipal-id}/checkMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.getMemberGroups",
+          "line": 652404,
+          "method": "POST",
+          "path": "/servicePrincipals/{servicePrincipal-id}/getMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.getMemberObjects",
+          "line": 652458,
+          "method": "POST",
+          "path": "/servicePrincipals/{servicePrincipal-id}/getMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.ListTransitiveMemberOf",
+          "line": 657891,
+          "method": "GET",
+          "path": "/servicePrincipals/{servicePrincipal-id}/transitiveMemberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.GetServicePrincipalByAppId",
+          "line": 658565,
+          "method": "GET",
+          "path": "/servicePrincipals(appId='{appId}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.UpdateServicePrincipalByAppId",
+          "line": 658607,
+          "method": "PATCH",
+          "path": "/servicePrincipals(appId='{appId}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.DeleteServicePrincipalByAppId",
+          "line": 658635,
+          "method": "DELETE",
+          "path": "/servicePrincipals(appId='{appId}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.GetCount-da6d",
+          "line": 658664,
+          "method": "GET",
+          "path": "/servicePrincipals/$count"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.ListUser",
+          "line": 768023,
+          "method": "GET",
+          "path": "/users"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.CreateUser",
+          "line": 768087,
+          "method": "POST",
+          "path": "/users"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.GetUser",
+          "line": 768117,
+          "method": "GET",
+          "path": "/users/{user-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.UpdateUser",
+          "line": 768159,
+          "method": "PATCH",
+          "path": "/users/{user-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.DeleteUser",
+          "line": 768187,
+          "method": "DELETE",
+          "path": "/users/{user-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.ListMemberOf",
+          "line": 823284,
+          "method": "GET",
+          "path": "/users/{user-id}/memberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.checkMemberGroups",
+          "line": 825554,
+          "method": "POST",
+          "path": "/users/{user-id}/checkMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.checkMemberObjects",
+          "line": 825604,
+          "method": "POST",
+          "path": "/users/{user-id}/checkMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.getMemberGroups",
+          "line": 825945,
+          "method": "POST",
+          "path": "/users/{user-id}/getMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.getMemberObjects",
+          "line": 825999,
+          "method": "POST",
+          "path": "/users/{user-id}/getMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.ListTransitiveMemberOf",
+          "line": 849603,
+          "method": "GET",
+          "path": "/users/{user-id}/transitiveMemberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.GetUserByUserPrincipalName",
+          "line": 850278,
+          "method": "GET",
+          "path": "/users(userPrincipalName='{userPrincipalName}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.UpdateUserByUserPrincipalName",
+          "line": 850320,
+          "method": "PATCH",
+          "path": "/users(userPrincipalName='{userPrincipalName}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.DeleteUserByUserPrincipalName",
+          "line": 850348,
+          "method": "DELETE",
+          "path": "/users(userPrincipalName='{userPrincipalName}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.GetCount-ee47",
+          "line": 850377,
+          "method": "GET",
+          "path": "/users/$count"
+        }
+      ],
+      "repository": "microsoftgraph/msgraph-metadata",
+      "short": "graph"
+    },
+    {
       "api_version": "2022-12-01",
       "commit": "fa06e2af4f58983b56fcafb486e902eb36601b8d",
       "files": [

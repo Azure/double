@@ -10,7 +10,7 @@ use crate::engine::{
 };
 use crate::owned::{
     check_claim, check_claim_from, check_claim_integrated, check_claim_under, check_claim_with,
-    check_under, check_waiting, commit, git, pin_graph,
+    check_under, check_waiting, commit, git, pin_graph, unpin_graph,
 };
 use crate::support::{Checked, Tree, repo};
 use serde_json::{Value, json};
@@ -651,6 +651,7 @@ fn package_graph(tree: &Tree, source: &str) -> (String, String) {
         fs::write(file, contents).unwrap();
     }
     lock(&work);
+    unpin_graph(tree);
     let base = commit(&work, "Base");
     fs::write(work.join("crates/azure-double/src/graph.rs"), source).unwrap();
     (base, commit(&work, "Build Graph"))
