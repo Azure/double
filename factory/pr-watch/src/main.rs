@@ -371,6 +371,15 @@ impl Watcher {
         );
         match claimed {
             Some(id) => {
+                let live = github::pull(number).inspect_err(|_| post.withdraw(id))?;
+                if &live.head_ref_oid != head {
+                    post.withdraw(id);
+                    log(&format!(
+                        "#{number}: skipped {head}, the pull request moved to {}",
+                        live.head_ref_oid
+                    ));
+                    return Ok(());
+                }
                 let answer = post.review(id, &text)?;
                 if prepared.contract < maintainer::FROM {
                     log(&format!(
