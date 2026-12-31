@@ -13,6 +13,8 @@ jobs:
   trust-store-tests:
     name: Run the trust store tests as root
     runs-on: ubuntu-24.04
+    # docs/continuous-integration.md says how to set this limit.
+    timeout-minutes: 7
     env:
       # Names from the run and the attempt, so the cleanup step removes only this job's.
       IMAGE: double-trust-store-${{ github.run_id }}-${{ github.run_attempt }}
@@ -39,7 +41,6 @@ jobs:
             "$IMAGE" cargo fetch --locked
 
       - name: Run the trust store tests as root with external networking disabled
-        timeout-minutes: 30
         env:
           SUITE: |
             # 192.0.2.1 is reserved for documentation, so no real host answers it.

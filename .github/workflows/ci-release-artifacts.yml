@@ -11,14 +11,16 @@ jobs:
   release-artifacts:
     name: runtime (${{ matrix.entry.name }})
     runs-on: ${{ matrix.entry.runner }}
+    timeout-minutes: ${{ matrix.entry.timeout }}
     strategy:
       fail-fast: false
       matrix:
+        # docs/continuous-integration.md says how to set each entry's timeout.
         entry:
           # Each runner builds and checks the static executable for its own architecture. The
           # tests that build the x86-64 local target or use --merge compile only on x86-64.
-          - { name: release artifacts, runner: ubuntu-24.04 }
-          - { name: 'release artifacts, arm64', runner: ubuntu-24.04-arm }
+          - { name: release artifacts, timeout: 10, runner: ubuntu-24.04 }
+          - { name: 'release artifacts, arm64', timeout: 6, runner: ubuntu-24.04-arm }
     env:
       DEV_PATH: /home/dev/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       PREPARE: double-ci-prepare-${{ github.run_id }}-${{ github.run_attempt }}-artifacts

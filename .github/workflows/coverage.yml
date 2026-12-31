@@ -21,6 +21,8 @@ jobs:
   coverage:
     name: Measure Test Coverage
     runs-on: ubuntu-24.04
+    # docs/continuous-integration.md says how to set this limit.
+    timeout-minutes: 12
     steps:
       - name: Check Out the Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,7 +66,6 @@ jobs:
       # and curl, which the runner image has. The first client run sets up curl, .NET, a browser
       # profile, the Azure CLI, and Azure PowerShell to use Azure Double.
       - name: Measure the Client and Trust Store Tests
-        timeout-minutes: 30
         run: |
           set -o pipefail
           measure() {
