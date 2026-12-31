@@ -1,5 +1,5 @@
 // The observability view in a real browser against the real server: the page opens from the header
-// button, and requests made with plain HTTP calls show up as hubs, service boxes, dots that end
+// button, and requests made with plain HTTP calls show up as service boxes, dots that end
 // green or red, and a resource that floats into the service that owns it. Nothing here is a
 // fixture.
 //
@@ -20,7 +20,7 @@ after(async () => { await browser?.close(); });
 
 for (const scheme of SCHEMES) {
   describe(`the observability view on the real server in ${scheme}`, () => {
-    test("draws the hubs and services, a dot per request in its result color, and the example provider's resource", async (t) => {
+    test("draws the services, a dot per request in its result color, and the example provider's resource", async (t) => {
       const { portal, endpoints } = await startInstance(t);
       const call = (host, method, path) => fetch(new URL(path, endpoints[host]), {
         method, body: method === "PUT" ? "{}" : undefined, headers: { "content-type": "application/json" },
@@ -41,7 +41,7 @@ for (const scheme of SCHEMES) {
       await action.click();
       await page.locator(".og-canvas").waitFor();
       const node = (id) => page.locator(`.og-node[data-node='${id}']`);
-      for (const id of ["clients", "arm", "entra", "example", "monitor"]) await node(id).waitFor();
+      for (const id of ["clients", "arm", "unrouted", "example", "monitor"]) await node(id).waitFor();
       assert.equal(await node("example").getAttribute("data-state"), "on");
       assert.equal(await node("arm").getAttribute("data-state"), "on");
 

@@ -174,20 +174,27 @@ describe("requests", () => {
     assert.equal(await node(page, "later-service").getAttribute("data-state"), "on");
   });
 
-  test("ends a request on a listener two services share at the hub, with no owner chosen", async (t) => {
+  test("draws each request to the service that received it, and one with no single service to Unrouted", async (t) => {
     const world = newWorld();
     world.running.push(running("one", ["sharedListener"]), running("two", ["sharedListener"]));
     const { page } = await openView(t, world);
-    world.entries.push(entry(1, { host: "sharedListener", path: "/shared" }));
-    await dot(page, 1, "ok").waitFor();
-    assert.equal(await page.locator(".og-dot[data-dot='1']").getAttribute("data-path"), "clients,entra");
+    world.entries.push(
+      entry(1),
+      entry(2, { host: "resourceManager", path: "/subscriptions" }),
+      entry(3, { host: "sharedListener", path: "/shared" }),
+    );
+    for (const sequence of [1, 2, 3]) await dot(page, sequence, "ok").waitFor();
+    const paths = await Promise.all([1, 2, 3].map((sequence) => dot(page, sequence).getAttribute("data-path")));
+    assert.deepEqual(paths, ["clients,key-vault", "clients,arm,example", "clients,unrouted"]);
+    assert.match(await node(page, "unrouted").textContent(), /Unrouted/);
+    assert.equal(await node(page, "entra").count(), 0, "there is no Entra box unless an Entra service is reported");
   });
 
-  test("keeps a service named arm or entra apart from the hubs", async (t) => {
+  test("keeps a service named arm or unrouted apart from the view's own boxes", async (t) => {
     const world = newWorld();
-    world.running.push(running("arm", ["armListener"]), running("entra", ["entraListener"]));
+    world.running.push(running("arm", ["armListener"]), running("unrouted", ["otherListener"]));
     const { page } = await openView(t, world);
-    for (const id of ["service:arm", "service:entra", "arm", "entra"]) await node(page, id).waitFor();
+    for (const id of ["service:arm", "service:unrouted", "arm", "unrouted"]) await node(page, id).waitFor();
     assert.equal(await node(page, "service:arm").getAttribute("data-kind"), "service");
     assert.equal(await node(page, "arm").getAttribute("data-kind"), "hub");
   });
@@ -559,7 +566,7 @@ describe("layout", () => {
       await dot(page, 1, "ok").waitFor();
       await dot(page, 2, "bad").waitFor();
       const seen = await measure(page);
-      assert.ok(seen.nodes.length >= 5, "the clients, both hubs and the services are drawn");
+      assert.ok(seen.nodes.length >= 5, "the clients, Resource Manager, Unrouted and the services are drawn");
       const inside = (box) => box.x >= seen.canvas.x - 0.5 && box.y >= seen.canvas.y - 0.5
         && box.x + box.width <= seen.canvas.x + seen.canvas.width + 0.5 && box.y + box.height <= seen.canvas.y + seen.canvas.height + 0.5;
       for (const one of seen.nodes) {

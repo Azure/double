@@ -23,29 +23,29 @@ describe("services", () => {
     assert.deepEqual(servicesOf({}), []);
   });
 
-  test("draws a box and an Entra line for each service, a provider that is new included, and never reads its name", () => {
-    const services = servicesOf(report([run("never-heard-of-it", ["keyVault"])], [{ name: "also-new", start: "" }]));
+  test("draws a box for each service, a provider that is new included, with lines from where its requests arrive", () => {
+    const services = servicesOf(report([run("never-heard-of-it", ["keyVault"]), run("managed", ["resourceManager"])], [{ name: "also-new", start: "" }]));
     const { nodes, edges } = buildModel({ services });
-    assert.deepEqual(nodes.filter((n) => n.kind === "service").map((n) => [n.id, n.state]), [["never-heard-of-it", "on"], ["also-new", "off"]]);
-    assert.ok(edges.some((e) => e.from === "entra" && e.to === "never-heard-of-it"));
-    assert.ok(edges.some((e) => e.from === "clients" && e.to === "arm"));
+    assert.deepEqual(nodes.filter((n) => n.kind === "service").map((n) => [n.id, n.state]), [["managed", "on"], ["never-heard-of-it", "on"], ["also-new", "off"]]);
+    assert.deepEqual(edges.map((e) => `${e.from}>${e.to}`), ["clients>arm", "clients>unrouted", "arm>unrouted", "arm>managed", "clients>never-heard-of-it"]);
+    assert.ok(!nodes.some((n) => n.id === "entra"), "no Entra box unless an Entra service is reported");
   });
 });
 
 describe("a request's dot", () => {
   const services = servicesOf(report([run("alpha", ["keyVault"]), run("twin-a", ["graph"]), run("twin-b", ["graph"])]));
 
-  test("runs from the clients through Entra to the one service that serves the listener", () => {
-    assert.deepEqual(dotOf(entry({ host: "keyVault" }), services).path, ["clients", "entra", "alpha"]);
+  test("runs from the clients straight to the one service that serves the listener", () => {
+    assert.deepEqual(dotOf(entry({ host: "keyVault" }), services).path, ["clients", "alpha"]);
   });
 
-  test("stops at the hub when several services share the listener", () => {
-    assert.deepEqual(dotOf(entry({ host: "graph" }), services).path, ["clients", "entra"]);
+  test("ends at Unrouted when several services share the listener", () => {
+    assert.deepEqual(dotOf(entry({ host: "graph" }), services).path, ["clients", "unrouted"]);
   });
 
-  test("goes through the Resource Manager and then Entra for a Resource Manager request", () => {
+  test("goes from the Resource Manager straight to the service for a Resource Manager request", () => {
     const withArm = servicesOf(report([run("storage", ["resourceManager"])]));
-    assert.deepEqual(dotOf(entry(), withArm).path, ["clients", "arm", "entra", "storage"]);
+    assert.deepEqual(dotOf(entry(), withArm).path, ["clients", "arm", "storage"]);
   });
 
   test("is green below 400 and red at 400 and above", () => {
@@ -180,25 +180,19 @@ describe("resources", () => {
 });
 
 describe("listeners and names nobody planned for", () => {
-  test("sends every listener but the portal through a hub, Resource Manager for its own and Entra for the rest", () => {
-    assert.equal(model.hubOf("portal"), null);
-    assert.equal(model.hubOf("resourceManager"), "arm");
-    for (const host of ["devOps", "keyVault", "someFutureListener"]) assert.equal(model.hubOf(host), "entra", host);
-  });
-
-  test("ends a request on an unrecognized listener at its one declared owner, and at the hub when two services share it", () => {
+  test("ends a request on an unrecognized listener at its one declared owner, and at Unrouted when two services share it", () => {
     const services = servicesOf(report([run("devops", ["devOps", "portal"]), run("one", ["shared"]), run("two", ["shared"])]));
-    assert.deepEqual(dotOf(entry({ host: "devOps" }), services).path, ["clients", "entra", "devops"]);
-    assert.deepEqual(dotOf(entry({ host: "shared" }), services).path, ["clients", "entra"]);
-    assert.deepEqual(dotOf(entry({ host: "nobody" }), services).path, ["clients", "entra"]);
+    assert.deepEqual(dotOf(entry({ host: "devOps" }), services).path, ["clients", "devops"]);
+    assert.deepEqual(dotOf(entry({ host: "shared" }), services).path, ["clients", "unrouted"]);
+    assert.deepEqual(dotOf(entry({ host: "nobody" }), services).path, ["clients", "unrouted"]);
   });
 
-  test("gives a service named arm or entra its own node id, apart from the hubs, and sends its resources to it", () => {
-    const services = servicesOf(report([run("arm", ["armListener"]), run("entra", ["entraListener"])]));
+  test("gives a service named arm or unrouted its own node id, apart from the view's boxes, and sends its resources to it", () => {
+    const services = servicesOf(report([run("arm", ["armListener"]), run("unrouted", ["otherListener"])]));
     const model = buildModel({ services });
-    assert.deepEqual(model.nodes.filter((n) => n.kind === "service").map((n) => n.id), ["service:arm", "service:entra"]);
+    assert.deepEqual(model.nodes.filter((n) => n.kind === "service").map((n) => n.id), ["service:arm", "service:unrouted"]);
     assert.equal(model.nodes.filter((n) => n.id === "arm").length, 1);
-    assert.deepEqual(dotOf(entry({ host: "armListener" }), services).path, ["clients", "entra", "service:arm"]);
+    assert.deepEqual(dotOf(entry({ host: "armListener" }), services).path, ["clients", "service:arm"]);
     const known = new Map();
     applyEvents(known, [{ status: { value: "Succeeded" }, operationName: { value: "A.B/c/write" }, resourceId: "/subscriptions/s/resourceGroups/g/providers/A.B/c/x", properties: { requestSequence: "1" } }],
       new Map([[1, entry({ host: "armListener" })]]), services);
@@ -251,8 +245,8 @@ describe("listeners and names nobody planned for", () => {
   test("ends a request and its resource at the service the log names, though several services share the listener", () => {
     const services = servicesOf(report([run("one", ["resourceManager"]), run("two", ["resourceManager"])]));
     const named = entry({ service: "two" });
-    assert.deepEqual(dotOf(named, services).path, ["clients", "arm", "entra", "two"]);
-    assert.deepEqual(dotOf(entry({ service: "gone" }), services).path, ["clients", "arm"]);
+    assert.deepEqual(dotOf(named, services).path, ["clients", "arm", "two"]);
+    assert.deepEqual(dotOf(entry({ service: "gone" }), services).path, ["clients", "arm", "unrouted"]);
     const write = { status: { value: "Succeeded" }, operationName: { value: "A.B/c/write" }, resourceId: "/subscriptions/s/resourceGroups/g/providers/A.B/c/x", properties: { requestSequence: "1" } };
     assert.equal(applyEvents(new Map(), [write], new Map([[1, named]]), services)[0].owner, "two");
   });
