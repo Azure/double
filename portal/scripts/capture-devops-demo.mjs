@@ -122,7 +122,9 @@ try {
   await shot(3);
   await page.reload();
   await tab.click();
-  await extension.getByRole("button", { name: "Request again" }).first().waitFor();
+  for (const reviewer of ["Avery Green", "Casey Reed"]) {
+    await extension.getByRole("button", { name: `Request again from ${reviewer}`, exact: true }).waitFor();
+  }
   await shot(3);
 } finally {
   await browser.close();
