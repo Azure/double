@@ -77,7 +77,7 @@
         },
         "comparison_rules": "Assert exception type alternatives, no token on failure, the status class and exact local answeredBy value. Do not compare exception messages, tokens or headers. Compare successful claims against fixture state.",
         "api_version": "2019-08-01",
-        "conditions": "Separate fresh offline credential processes for incorrect and correct headers. No shared cache or competing hosting configuration. Local log attribution is not an Azure response field. The stronger exact 401 requirement remains separately open.",
+        "conditions": "Separate fresh offline credential processes for incorrect and correct headers. No shared cache or competing hosting configuration. Local log attribution is not an Azure response field. A requirement of exactly 401 doesn't hold.",
         "client": {
           "name": "Azure.Identity",
           "version": "1.21.0"

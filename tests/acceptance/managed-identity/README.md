@@ -86,7 +86,7 @@ Two checks need neither Azure nor Azure Double. `ManagedIdentityAcceptance.dll t
 
 The Key Vault case keeps the client's default challenge resource verification: the vault host ends with `.vault.azure-double.localhost`, the host of the resource `https://vault.azure-double.localhost:<port>` that Key Vault's challenge names for every vault under the wildcard origin, with the port the product picked. Its transport trusts only the product's installation root and connects `.localhost` names to the loopback address, as the Key Vault acceptance tests do.
 
-`suite.toml` lists the cases this suite leaves out and why: an IMDS request without the `Metadata` header, `az login --identity`, the `Microsoft.ManagedIdentity/userAssignedIdentities` resource type, and selecting a user-assigned identity by object ID or resource ID.
+`suite.toml` lists the cases this suite leaves out and why, such as selecting a user-assigned identity by object ID or resource ID.
 
 ## Sources
 

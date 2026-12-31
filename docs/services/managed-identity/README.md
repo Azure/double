@@ -1,4 +1,4 @@
-# Managed identities for Azure resources
+# Managed Identities for Azure Resources
 
 Use local [managed identities for Azure resources](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview-for-developers) token endpoints to test applications without an Azure host. Azure Double supplies host assignment data and signed access tokens for the client cases below. Use it for development and testing only, never in production.
 
@@ -18,6 +18,67 @@ The host configuration routes are Azure Double management operations, not Azure 
 | OpenID signing keys | `GET /{tenant}/discovery/keys` | [Access token validation](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens) |
 | SetSecret | `PUT /secrets/{secret-name}` | [Set Secret](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/set-secret/set-secret) |
 | GetSecret | `GET /secrets/{secret-name}/{secret-version}` | [Get Secret](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/get-secret/get-secret) |
+
+The listener's host is `managedIdentity`, the name that [fault rules](../../management.md#fault-rules) and the [request log](../../management.md#request-log) use.
+
+## Full Managed identities for Azure resources Operation Reference
+
+<!-- operations:start -->
+Azure Double implements 1 of 14 operations of Managed identities, from [azure-rest-api-specs at d3bcbfa](https://github.com/Azure/azure-rest-api-specs/tree/d3bcbfaa6d922b52f8e7a49268b234e3930c628b): 1 of 2 operations of `imds.json` at 2018-02-01 on the data plane and 0 of 12 operations of `ManagedIdentity.json` at 2024-11-30 through the Resource Manager. `imds.json` at the newer stable version 2023-07-01 isn't pinned. Only the operations of `imds.json` under `/identity` are counted. More APIs have no pinned specification and aren't counted: App Service token endpoint, Azure Machine Learning token endpoint, Service Fabric token endpoint, Cloud Shell token endpoint, Azure Arc token endpoint.
+
+✅ Implemented; the icon links to a test. ❌ Not implemented.
+
+### Data Plane
+
+1 of 2 implemented.
+
+|  | Operation |
+|---|---|
+| [✅](../../../crates/azure-double/tests/managed_identity.rs "each_documented_selector_picks_the_user_assigned_identity_it_names") | [Identity_GetToken](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/imds/data-plane/InstanceMetadataService/stable/2018-02-01/imds.json#L119)<br>`GET /identity/oauth2/token` |
+| ❌ | [Identity_GetInfo](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/imds/data-plane/InstanceMetadataService/stable/2018-02-01/imds.json#L237)<br>`GET /identity/info` |
+
+### In a Resource Group
+
+0 of 9 implemented. In these routes, `...` stands for:
+
+```text
+/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity
+```
+
+|  | Operation |
+|---|---|
+| ❌ | [UserAssignedIdentities_ListByResourceGroup](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L174)<br>`GET .../userAssignedIdentities` |
+| ❌ | [UserAssignedIdentities_Get](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L216)<br>`GET .../userAssignedIdentities/{resourceName}` |
+| ❌ | [UserAssignedIdentities_CreateOrUpdate](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L260)<br>`PUT .../userAssignedIdentities/{resourceName}` |
+| ❌ | [UserAssignedIdentities_Update](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L319)<br>`PATCH .../userAssignedIdentities/{resourceName}` |
+| ❌ | [UserAssignedIdentities_Delete](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L372)<br>`DELETE .../userAssignedIdentities/{resourceName}` |
+| ❌ | [FederatedIdentityCredentials_List](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L418)<br>`GET .../userAssignedIdentities/{resourceName}/federatedIdentityCredentials` |
+| ❌ | [FederatedIdentityCredentials_Get](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L483)<br>`GET .../userAssignedIdentities/{resourceName}/federatedIdentityCredentials`<br>`/{federatedIdentityCredentialResourceName}` |
+| ❌ | [FederatedIdentityCredentials_CreateOrUpdate](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L535)<br>`PUT .../userAssignedIdentities/{resourceName}/federatedIdentityCredentials`<br>`/{federatedIdentityCredentialResourceName}` |
+| ❌ | [FederatedIdentityCredentials_Delete](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L602)<br>`DELETE .../userAssignedIdentities/{resourceName}/federatedIdentityCredentials`<br>`/{federatedIdentityCredentialResourceName}` |
+
+### Other Resource Manager Operations
+
+0 of 3 implemented.
+
+|  | Operation |
+|---|---|
+| ❌ | [SystemAssignedIdentities_GetByScope](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L58)<br>`GET /{scope}/providers/Microsoft.ManagedIdentity/identities/default` |
+| ❌ | [Operations_List](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L99)<br>`GET /providers/Microsoft.ManagedIdentity/operations` |
+| ❌ | [UserAssignedIdentities_ListBySubscription](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L135)<br>`GET /subscriptions/{subscriptionId}/providers/Microsoft.ManagedIdentity`<br>`/userAssignedIdentities` |
+<!-- operations:end -->
+
+## Check IMDS requests
+
+Before the provider sees an IMDS token request, the listener checks its `Metadata` header. A request without `Metadata: true`, in lowercase, gets the `400` that IMDS documents for it, `bad_request_102` ([HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference)), and the request log records it as answered by `metadata-header`:
+
+```json
+{"error":"bad_request_102","error_description":"Required metadata header not specified"}
+```
+
+## Check App Service requests
+
+The listener checks every request to `/MSI/token` before any provider sees it. A request whose `X-IDENTITY-HEADER` isn't the listener's secret gets `403` with an empty body, which the request log records as answered by `identity-header`. The [REST endpoint reference](https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference) gives no error response. In a test in West US 3, App Service on Linux answered `403` with an empty body.
 
 ## Point a client at the emulator
 
@@ -53,7 +114,7 @@ Supported rows record offline acceptance with the pinned clients, not a comparis
 | `imds-wire-response-and-time-fields` | Not implemented | The scenario remains open. Discovery leaves the complete wire-field requirements and timing equalities unsettled; the fixed suite does not assert them. |
 | `imds-without-assignment` | Not implemented | The scenario remains open and has no fixed released-client case. The requested local HTTP 400 response is restored and checked by Rust integration tests; that does not establish this scenario's Azure parity or released-client coverage. |
 | `imds-unmatched-client-id` | Not implemented | The scenario remains open. Discovery does not settle exact Azure responses across unmatched assignment conditions, and no fixed client test asserts this negative case. |
-| `app-service-exact-header-rejection` | Not implemented | The scenario remains open. The fixed clients assert a 4xx status, not exactly 401; discovery also records an Azure exact-status evidence gap. |
+| `app-service-exact-header-rejection` | Not implemented | The scenario asks for exactly HTTP 401. It doesn't hold: the listener and the fixed clients expect 403, as App Service on Linux answered in West US 3. |
 | `dotnet-imds-object-id` | Not implemented | The scenario remains open because the unchanged fixed suite cannot send this selector form. |
 | `dotnet-imds-resource-id` | Not implemented | The scenario remains open. Discovery does not establish the requested alternativeNames matching rule, and the fixed suite cannot send this form. |
 | `dotnet-app-service-client-id` | Not implemented | The scenario remains open because no permitted fixed test sends the App Service client-ID form. |
@@ -123,7 +184,7 @@ If assignment fails, check that the tenant is imported and that each assigned ob
 - `imds-wire-response-and-time-fields`: the accepted cases establish token acquisition and validation, rather than exact equality of every response time field. Keep service and validator clocks aligned.
 - `imds-without-assignment`: a header-valid request without host configuration gets local HTTP 400 with string `error` and `error_description` fields. The released-client negative scenario is not established; configure the host before acquiring a token.
 - `imds-unmatched-client-id`: a selector that names no identity assigned to the host gets HTTP 400 and no token, never the system-assigned identity's. IMDS answers `{"error":"invalid_request","error_description":"Identity not found"}` and App Service `{"statusCode":400,"message":"Unable to load the proper Managed Identity."}`. Microsoft Learn documents neither body; they are the ones Azure returned in public client reports, [azure-sdk-for-net#46308](https://github.com/Azure/azure-sdk-for-net/issues/46308) for IMDS and [microsoft-identity-web#3218](https://github.com/AzureAD/microsoft-identity-web/issues/3218) for App Service, where Azure's answer also carried a correlation ID that this listener omits. Rust integration tests check both bodies over HTTP; no accepted released-client case covers them.
-- `app-service-exact-header-rejection`: wrong-header requests fail with a client-visible 4xx response. The accepted cases do not establish exactly HTTP 401 as Azure behavior.
+- `app-service-exact-header-rejection`: a wrong-header request gets `403`, not the `401` this scenario asks for, as [Check App Service requests](#check-app-service-requests) describes.
 - `dotnet-imds-object-id`: the listener selects by `object_id` on IMDS. Rust integration tests check it over HTTP, but no accepted released-client case covers it; the tested form is IMDS client-ID selection.
 - `dotnet-imds-resource-id`: the listener matches `msi_res_id` against the resource ID in the identity's `alternativeNames`, ignoring case. Rust integration tests check it over HTTP, but no accepted released-client case covers it, and Microsoft documents no matching rule; the tested form is IMDS client-ID selection.
 - `dotnet-app-service-client-id`: the listener selects by `client_id` on App Service. Rust integration tests check it over HTTP, but no accepted released-client case covers it; the tested forms are the system-assigned App Service form and IMDS client-ID selection.
@@ -141,3 +202,13 @@ If assignment fails, check that the tenant is imported and that each assigned ob
 - "graph-acceptance-unknown": no Graph acceptance result is established by these client cases.
 - "no-graph-host-check-relaxation": the examples keep the client's host checks unchanged instead of adding allowed-host overrides in application code.
 - "Microsoft Graph accepts a managed identity token and restricts an identity without application roles to its own service principal.": the selected tests do not establish this behavior; use the coverage of [Microsoft Graph](../graph/README.md) separately.
+- The listener serves IMDS at `169.254.169.254` only when a local interface [already has that address](../../start-azure-double.md#serve-the-imds-address). Otherwise a client must read `AZURE_POD_IDENTITY_AUTHORITY_HOST`, which Microsoft Learn doesn't document.
+- Azure Machine Learning, Service Fabric, Cloud Shell and Azure Arc managed identity endpoints aren't emulated.
+
+## Evidence
+
+The [listener and token tests](../../../crates/azure-double/tests/managed_identity.rs) check the listener's header answers and the token requests of the `azure-double` executable with direct HTTP requests. The coverage table above records the released clients' cases.
+
+The [example provider's start tests](../../../crates/azure-double-provider-example/tests/start.rs) verify synthetic token responses for IMDS (`api-version=2018-02-01`) and App Service (`api-version=2019-08-01`) by sending HTTP requests to `azure-double-example` on loopback.
+
+The separate [client endpoint probes](../../client-endpoints.md#run-the-probes) use a stand-in, not either executable, and their IMDS cases use an endpoint override rather than the fixed IMDS address.

@@ -162,7 +162,7 @@ Azure Double keeps its tenants in memory, so they last only until it stops. Each
 
 ## Run the managed identity listener
 
-A managed identity lets code on an Azure resource get tokens without a secret of its own: the code asks an endpoint on the resource, and the Azure SDKs' managed identity credentials find that endpoint the way the resource's documentation describes. `--managed-identity-origin <origin>` runs a plain-HTTP listener that checks request headers on both token paths used by the [Azure SDKs](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview).
+A managed identity lets code on an Azure resource get tokens without a secret of its own: the code asks an endpoint on the resource, and the Azure SDKs' managed identity credentials find that endpoint the way the resource's documentation describes. `--managed-identity-origin <origin>` runs a plain-HTTP listener that checks request headers and serves tokens on both token paths used by the [Azure SDKs](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview).
 
 The installed `azure-double` executable includes the [managed identity provider](services/managed-identity/README.md), which serves both paths. It issues tokens for the managed identities that [`azure-double managed identity configure`](management-reference.md#azure-double-managed-identity-configure) assigns to the host, as [Seed and inspect data](services/managed-identity/README.md#seed-and-inspect-data) shows. Until the host is configured, a token request that passes the listener's header check gets `400` with `invalid_request`. The setup below configures the listener.
 

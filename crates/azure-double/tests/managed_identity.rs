@@ -650,6 +650,7 @@ const CONFIGURATION: &str = "/api/management/managed-identity/configuration";
 /// The resource ID is the one Microsoft Graph lists in the identity's `alternativeNames`
 /// (<https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal?view=graph-rest-1.0#properties>).
 /// Object IDs and resource IDs match whatever their case, as the client ID does.
+// covers: managed-identity Identity_GetToken
 #[test]
 fn each_documented_selector_picks_the_user_assigned_identity_it_names() {
     let host = AssignedHost::start();

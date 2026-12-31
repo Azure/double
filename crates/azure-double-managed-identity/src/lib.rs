@@ -452,7 +452,7 @@ impl Provider for ManagedIdentity {
                 host: Host::ManagedIdentity,
                 method: Method::GET,
                 path: "/metadata/identity/oauth2/token",
-                operation: None,
+                operation: Some("Identity_GetToken"),
             },
             Route {
                 id: "app-service-token",
