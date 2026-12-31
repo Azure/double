@@ -37,9 +37,9 @@ routes! {
         GetRun { organization, projectId, pipelineId, runId } = "devops.pipelines.runs.get",
         #[route(OPTIONS, "/{organization}/_apis/build")]
         BuildLocations { organization } = "devops.pipelines.buildLocations",
-        #[route(GET, "/{organization}/{projectId}/_apis/build/builds/{buildId}/tags")]
+        #[route(GET, "/{organization}/{projectId}/_apis/build/builds/{buildId}/tags", operation = "Tags_Get Build Tags")]
         ListTags { organization, projectId, buildId } = "devops.pipelines.tags.list",
-        #[route(PUT, "/{organization}/{projectId}/_apis/build/builds/{buildId}/tags/{tag}")]
+        #[route(PUT, "/{organization}/{projectId}/_apis/build/builds/{buildId}/tags/{tag}", operation = "Tags_Add Build Tag")]
         AddTag { organization, projectId, buildId, tag } = "devops.pipelines.tags.add",
     }
 }

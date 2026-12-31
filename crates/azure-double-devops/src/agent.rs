@@ -42,11 +42,11 @@ routes! {
         Locations { organization } = "devops.agent.locations",
         #[route(POST, "/{organization}/_apis/oauth2/token")]
         Token { organization } = "devops.agent.token",
-        #[route(GET, "/{organization}/_apis/distributedtask/pools")]
+        #[route(GET, "/{organization}/_apis/distributedtask/pools", operation = "Pools_Get Agent Pools")]
         Pools { organization } = "devops.agent.pools",
-        #[route(GET, "/{organization}/_apis/distributedtask/pools/{poolId}/agents")]
+        #[route(GET, "/{organization}/_apis/distributedtask/pools/{poolId}/agents", operation = "Agents_List")]
         ListAgents { organization, poolId } = "devops.agent.agents.list",
-        #[route(POST, "/{organization}/_apis/distributedtask/pools/{poolId}/agents")]
+        #[route(POST, "/{organization}/_apis/distributedtask/pools/{poolId}/agents", operation = "Agents_Add")]
         AddAgent { organization, poolId } = "devops.agent.agents.add",
         #[route(POST, "/{organization}/_apis/distributedtask/pools/{poolId}/sessions")]
         CreateSession { organization, poolId } = "devops.agent.sessions.create",
