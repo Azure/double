@@ -2002,25 +2002,25 @@ fn a_setting_that_turns_off_authority_validation_fails() {
 #[test]
 fn a_listed_file_with_another_number_of_settings_fails() {
     let scratch = Scratch::new("authority-count");
-    // The list allows one setting in the README.
+    // The list allows one setting in the CLI guide.
     scratch.stage(AUTHORITY_LIST, "//! The list.\n");
     scratch.stage(
-        "README.md",
+        "docs/cli.md",
         "```shell\nAZURE_CORE_INSTANCE_DISCOVERY=false\nAZURE_CORE_INSTANCE_DISCOVERY=false\n```\n",
     );
     let more = scratch.xtask(&["lint", "--staged"]);
     assert_eq!(more.status.code(), Some(1), "{}", text(&more));
     assert!(
-        text(&more).contains("allows 1 setting in README.md, which has 2, at lines 2 and 3."),
+        text(&more).contains("allows 1 setting in docs/cli.md, which has 2, at lines 2 and 3."),
         "{}",
         text(&more)
     );
 
-    scratch.stage("README.md", "# Double\n");
+    scratch.stage("docs/cli.md", "# CLI\n");
     let none = scratch.xtask(&["lint", "--staged"]);
     assert_eq!(none.status.code(), Some(1), "{}", text(&none));
     assert!(
-        text(&none).contains("allows 1 setting in README.md, which has none. Remove the entry."),
+        text(&none).contains("allows 1 setting in docs/cli.md, which has none. Remove the entry."),
         "{}",
         text(&none)
     );

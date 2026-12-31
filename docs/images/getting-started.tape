@@ -4,9 +4,10 @@
 #
 #   mkdir scratch && cd scratch && cp ../docs/images/getting-started.tape . && vhs getting-started.tape
 #
-# The recording runs the README's Installation block and Usage block as written, so it needs
-# Podman. It pulls the latest release and Microsoft's Azure CLI image. Keep each `Type` line
-# identical to the line in the README, and render the recording again after either block
+# The recording runs Replace an Existing Container in docs/container-image.md, then Add a
+# Test Tenant and Sign In with the Azure CLI Container in docs/getting-started.md. It needs
+# Podman and pulls the latest release and Microsoft's Azure CLI image. Keep each command's
+# `Type` line identical to the line in those guides, and render again after a command
 # changes. Command execution and the startup wait are hidden; each command's result stays
 # visible for three seconds before the next step or loop. A hidden `clear` separates the Usage
 # steps, because the recorder stalls when output scrolls the screen.
