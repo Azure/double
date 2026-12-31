@@ -2,5 +2,6 @@
   "file": "docs/images/portal-about-light-1280.png",
   "doc": "docs/portal.md",
   "page": "about.html",
-  "script": "portal/scripts/capture-docs-screenshots.mjs"
+  "script": "portal/scripts/capture-docs-screenshots.mjs",
+  "fingerprint": "d81e041c204d75d994d00dddc8b14dd2"
 }
