@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 arc-swap = { workspace = true }
+immutable-chunkmap = { workspace = true }
 
 [lints]
 workspace = true

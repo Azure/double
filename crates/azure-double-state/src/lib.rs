@@ -5,11 +5,12 @@
 //! with an `ETag`. A write whose precondition fails returns [`PreconditionFailed`] and changes
 //! nothing.
 //!
-//! The store never takes a lock. The current state is an immutable map behind an atomic
-//! pointer. A write reads the current state, builds the next state, and publishes it with one
-//! compare-and-swap. A write that loses the race to another write retries against the newer
-//! state, so a paused or crashed caller never blocks another caller. [`Store::put_checked`] also runs a
-//! check on every entry the write replaces, so a write can depend on other keys without a lock.
+//! The store never takes a lock. The current state is a persistent map behind an atomic
+//! pointer: the next map shares every node a write doesn't change. A write reads the current
+//! state, builds the next state, and publishes it with one compare-and-swap. A write that loses
+//! the race to another write retries against the newer state, so a paused or crashed caller never
+//! blocks another caller. [`Store::put_checked`] also runs a check on every entry the write
+//! replaces, so a write can depend on other keys without a lock.
 //!
 //! A [`Snapshot`] shares the map it captures, so taking one copies no entries. Restoring a
 //! snapshot brings back its entries with the versions they had, so a version saved in the
@@ -21,13 +22,13 @@
 //! The [state engine](https://github.com/Azure/double/blob/main/docs/architecture.md#state-engine) section of the architecture page
 //! describes it.
 
-use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
+use immutable_chunkmap::map::Map;
 
 /// Identifies one write of one entry in one store.
 ///
@@ -165,7 +166,11 @@ impl<V> Clone for Versioned<V> {
     }
 }
 
-type Entries<V> = BTreeMap<Arc<str>, Versioned<V>>;
+/// The most entries one node of the map holds. A write copies one node at each level it changes,
+/// so a larger node makes writes slower, and a smaller one makes iteration and drop slower.
+const NODE_ENTRIES: usize = 64;
+
+type Entries<V> = Map<Arc<str>, Versioned<V>, NODE_ENTRIES>;
 
 /// The identity of one store. Each store allocates its own, and its snapshots share it.
 #[derive(Debug)]
@@ -204,7 +209,7 @@ impl<V> Snapshot<V> {
 
     /// Iterates over the entries in key order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Versioned<V>)> {
-        self.entries.iter().map(|(key, entry)| (&**key, entry))
+        self.entries.into_iter().map(|(key, entry)| (&**key, entry))
     }
 
     /// Returns the number of entries.
@@ -216,7 +221,7 @@ impl<V> Snapshot<V> {
     /// Returns `true` if the snapshot holds no entries.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.len() == 0
     }
 }
 
@@ -273,7 +278,7 @@ impl<V> Store<V> {
     #[must_use]
     pub fn with_yield_point(yield_point: fn()) -> Self {
         let state = State {
-            entries: Arc::new(BTreeMap::new()),
+            entries: Arc::new(Entries::new()),
             next_version: 1,
         };
         Self {
@@ -340,8 +345,7 @@ impl<V> Store<V> {
             };
             check(&current).map_err(PutRefused::Check)?;
             let version = Version(state.next_version);
-            let mut entries = Entries::clone(&state.entries);
-            entries.insert(
+            let (entries, _) = state.entries.insert(
                 Arc::clone(&key),
                 Versioned {
                     value: Arc::clone(&value),
@@ -374,8 +378,7 @@ impl<V> Store<V> {
             if current.is_none() {
                 return Ok((None, false));
             }
-            let mut entries = Entries::clone(&state.entries);
-            entries.remove(key);
+            let (entries, _) = state.entries.remove(key);
             let next = State {
                 entries: Arc::new(entries),
                 next_version: state.next_version,
@@ -414,7 +417,7 @@ impl<V> Store<V> {
     ///
     /// The next write gets a version that no earlier write has used.
     pub fn reset(&self) {
-        self.replace(&Arc::new(BTreeMap::new()));
+        self.replace(&Arc::new(Entries::new()));
     }
 
     fn replace(&self, entries: &Arc<Entries<V>>) {

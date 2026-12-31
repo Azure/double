@@ -19,6 +19,7 @@ verus = ["dep:vstd"]
 
 [dependencies]
 arc-swap = "1.9.5"
+immutable-chunkmap = "2.1.8"
 vstd = { version = "=0.0.0-2026-12-13-1030", optional = true }
 
 [lints.rust]

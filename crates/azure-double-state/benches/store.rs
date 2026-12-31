@@ -1,4 +1,5 @@
 //! Times the store's operations on 1,000 entries of 1 KiB, as part of `cargo xtask bench`.
+//! `--entries` sets another number of entries, above 0.
 //!
 //! The benchmark uses one store for the whole run. Each sample loads every entry into it, then
 //! times one put, one get, a snapshot, a restore after one write, and a reset. Outside the
@@ -9,10 +10,11 @@
 //! that sample's timings.
 //!
 //! Each timing is one `<name>\t<nanoseconds>` line on standard output, which the task
-//! summarizes. The first argument that is a number sets the sample count; `cargo bench` adds
-//! its own `--bench` argument, which is skipped. `--omit load`, `--omit put`, `--omit restore`,
-//! or `--omit reset` leaves out that operation, so the check after it fails. The task's tests
-//! use it to show that a failed check ends the benchmark with an error.
+//! summarizes. The first argument that is a number, and doesn't follow `--entries`, sets the
+//! sample count; `cargo bench` adds its own `--bench` argument, which is skipped. `--omit load`,
+//! `--omit put`, `--omit restore`, or `--omit reset` leaves out that operation, so the check after
+//! it fails. The task's tests use it to show that a failed check ends the benchmark with an
+//! error.
 
 use std::env;
 use std::error::Error;
@@ -46,17 +48,25 @@ struct Fixture<'a> {
 )]
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
+    let value_of = |option: &str| {
+        args.windows(2)
+            .find(|pair| pair[0] == option)
+            .map(|pair| pair[1].as_str())
+    };
     let samples = args
         .iter()
-        .find_map(|arg| arg.parse().ok())
+        .enumerate()
+        .filter(|&(index, _)| index == 0 || args[index - 1] != "--entries")
+        .find_map(|(_, arg)| arg.parse().ok())
         .unwrap_or(DEFAULT_SAMPLES);
+    let entries = value_of("--entries").map_or(Ok(ENTRIES), str::parse)?;
+    if entries == 0 {
+        return Err("--entries takes a number above 0".into());
+    }
     let fixture = Fixture {
         store: Store::new(),
-        keys: (0..ENTRIES).map(key).collect(),
-        omitted: args
-            .windows(2)
-            .find(|pair| pair[0] == "--omit")
-            .map(|pair| pair[1].as_str()),
+        keys: (0..entries).map(key).collect(),
+        omitted: value_of("--omit"),
     };
     let mut out = io::stdout().lock();
     for _ in 0..samples {
@@ -89,22 +99,26 @@ impl Fixture<'_> {
             (None, Duration::ZERO)
         };
         check(store.get(&keys[0]), &written, version, "the put")?;
-        let (read, get_time) = time(|| store.get(&keys[ENTRIES / 2]));
-        check(read, &loaded, None, "the get")?;
+        // What a snapshot taken after the put holds under `keys[index]`.
+        let after_put = |index| if index == 0 { &written } else { &loaded };
+        let middle = keys.len() / 2;
+        let (read, get_time) = time(|| store.get(&keys[middle]));
+        check(read, after_put(middle), None, "the get")?;
         let (snapshot, snapshot_time) = time(|| store.snapshot());
-        let holds_fixture = snapshot.len() == ENTRIES
+        let holds_fixture = snapshot.len() == keys.len()
             && keys.iter().enumerate().all(|(index, key)| {
-                let expected = if index == 0 { &written } else { &loaded };
                 snapshot
                     .get(key)
-                    .is_some_and(|entry| *entry.value == *expected)
+                    .is_some_and(|entry| *entry.value == *after_put(index))
             });
         if !holds_fixture {
             return Err("the snapshot holds other entries than the store".into());
         }
-        store.put(&keys[1], changed.clone(), Precondition::None)?;
+        // The second entry, or the only one.
+        let rewritten = 1 % keys.len();
+        store.put(&keys[rewritten], changed.clone(), Precondition::None)?;
         check(
-            store.get(&keys[1]),
+            store.get(&keys[rewritten]),
             &changed,
             None,
             "the write before the restore",
@@ -115,7 +129,12 @@ impl Fixture<'_> {
             (Ok(()), Duration::ZERO)
         };
         restored?;
-        check(store.get(&keys[1]), &loaded, None, "the restore")?;
+        check(
+            store.get(&keys[rewritten]),
+            after_put(rewritten),
+            None,
+            "the restore",
+        )?;
         // A live snapshot keeps the map, so reset would free no entry.
         drop(snapshot);
         let ((), reset_time) = if self.runs("reset") {

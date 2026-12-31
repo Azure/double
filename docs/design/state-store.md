@@ -4,7 +4,7 @@ Each Azure Double environment keeps its service state in memory. The decision dr
 
 ## Decision
 
-The chosen store keeps each environment's state in process memory, as an immutable map behind an atomic pointer. A write publishes a new map with a compare-and-swap, and a snapshot shares the map it captures. The [`arc-swap`](https://docs.rs/arc-swap) crate provides the atomic pointer.
+The chosen store keeps each environment's state in process memory, as a persistent map behind an atomic pointer. A write publishes a new map with a compare-and-swap, the new map shares every node the write doesn't change, and a snapshot shares the map it captures. The [`arc-swap`](https://docs.rs/arc-swap) crate provides the atomic pointer, and the [`immutable-chunkmap`](https://docs.rs/immutable-chunkmap) crate provides the map.
 
 The in-memory store does as well as SQLite or better on all five criteria:
 
@@ -24,7 +24,7 @@ Each criterion's [results](#results) lead to the decision this way:
 - **Isolation.** Neither store leaks a key between environments during parallel writes and a reset of one environment, so leaks leave both in. The experiment doesn't check for leaks after a restore. An in-memory environment holds no files or file descriptors, and a SQLite environment holds 3 files and 5 file descriptors, which parallel environments have to keep on separate paths. This criterion favors memory.
 - **Startup.** An in-memory environment creates and serves its first request in 0.7 to 1.0 µs, and a SQLite environment takes 0.48 to 2.4 ms. This criterion favors memory.
 
-Request cost isn't one of the five criteria, and it's the one measurement where SQLite does better. At 1,000 entries on tmpfs, and from 10,000 entries on both filesystems, a SQLite write is faster than an in-memory write, which copies the map. This cost is the in-memory store's main limit, and [Limits](#limits) describes how a persistent map reduces it.
+Request cost isn't one of the five criteria, and it's the one measurement where SQLite does better. At 1,000 entries on tmpfs, and from 10,000 entries on both filesystems, a SQLite write is faster than a write to the in-memory candidate, which copies its whole map. The [state engine](#state-engine) uses a persistent map instead, so its writes don't copy the whole map.
 
 ## Candidates
 
@@ -152,16 +152,16 @@ Request cost isn't one of the five criteria, but [Fast](principles.md#p10-fast) 
 | Load 10,000 entries | 7,627.9 / 10,634.8 / 21,119.4 | 12,682.5 / 13,208.4 / 14,926.9 | 448,613.0 / 677,154.3 / 2,057,366.4 | 394,459.7 / 399,919.3 / 404,253.1 |
 | Load 100,000 entries | 104,490.5 / 249,912.4 / 482,936.8 | 122,424.1 / 123,604.3 / 182,807.0 | 6,424,282.9 / 6,490,911.2 / 27,108,588.9 | 3,917,638.5 / 4,928,651.7 / 14,905,519.8 |
 
-In-memory reads are faster at every size. In-memory writes are faster at 100 entries on both filesystems and at 1,000 entries on the overlay filesystem. At 1,000 entries on tmpfs, SQLite writes are faster: the in-memory median is 34.7 µs and SQLite's is 27.0 µs. From 10,000 entries, SQLite writes are faster on both filesystems, because each in-memory write copies the map.
+In-memory reads are faster at every size. In-memory writes are faster at 100 entries on both filesystems and at 1,000 entries on the overlay filesystem. At 1,000 entries on tmpfs, SQLite writes are faster: the in-memory median is 34.7 µs and SQLite's is 27.0 µs. From 10,000 entries, SQLite writes are faster on both filesystems, because each write to the in-memory candidate copies its whole map.
 
 ## Limits
 
-- **Write cost grows with the environment.** An in-memory write copies the map, so its median cost is about 3.5 µs at 100 entries, 35 µs at 1,000, 340 µs at 10,000, and 4.9 to 6.3 ms at 100,000. A persistent map, which shares unchanged nodes between versions, makes a write's cost grow with the logarithm of the size instead. The [state engine](#state-engine)'s interface doesn't expose its map type, so such a map can replace it without changing any caller.
+- **Some costs grow with the environment.** A write copies only the map nodes on the way to the entry it changes, so its cost grows with the logarithm of the number of entries. Iterating a snapshot, and dropping a map that no snapshot shares, visit every entry.
 - **State lives in the process.** The store holds an environment's live state in memory. An environment that outlives its process needs a saved snapshot written to disk, which the store itself doesn't write.
 
 ## Budget inputs
 
-[Fast](principles.md#p10-fast) sets each budget by experiment. For an environment of up to 1,000 entries, the in-memory medians in these runs are at most 0.1 µs for a snapshot, 18.2 µs for a restore, 79.9 µs for a reset, 45.1 µs for a write, 0.6 µs for a read, and 1.0 µs to create an environment and serve its first request.
+[Fast](principles.md#p10-fast) sets each budget by experiment. For an environment of up to 1,000 entries, the in-memory candidate's medians in these runs are at most 0.1 µs for a snapshot, 18.2 µs for a restore, 79.9 µs for a reset, 45.1 µs for a write, 0.6 µs for a read, and 1.0 µs to create an environment and serve its first request.
 
 ## State engine
 
@@ -220,13 +220,15 @@ A store from `Store::with_yield_point` calls the given function at the two yield
 
 [`arc-swap`](https://docs.rs/arc-swap) 1.9.5, under MIT or Apache-2.0, provides the atomic pointer to the current state. The standard library has no atomic pointer to an `Arc` with lock-free loads, and building one on raw pointers needs `unsafe` code, which the workspace forbids. `arc-swap` uses [`rustversion`](https://docs.rs/rustversion) 1.0.23, under MIT or Apache-2.0, at build time.
 
+[`immutable-chunkmap`](https://docs.rs/immutable-chunkmap) 2.1.8, under Apache-2.0 or MIT, provides the persistent map. It's an ordered map that keeps many entries in each node, up to 64 in the store, which keeps iteration and drop cheap. It contains `unsafe` code, and it uses [`arrayvec`](https://docs.rs/arrayvec) 0.7.9, under MIT or Apache-2.0. The standard library has no persistent ordered map. Writing one means writing and testing a balanced tree with node splitting, removal and ordered iteration, and a mistake there could lose stored entries.
+
 ### Tests
 
 The tests exercise the store, including the state it reads and publishes. They sample operation sequences and thread schedules and do not cover counter exhaustion.
 
 - The [unit test](../../crates/azure-double-state/src/lib.rs) calls the decision directly with versions that short store histories cannot produce. It checks exact matches at both ends of the `u64` range, absence and mismatches in the highest and lowest bits.
 - The example in the `Store` documentation runs as a doc test. It creates a store, writes with `Absent` and then `Matches`, reads the entry back, and checks that a write at the earlier version fails.
-- [`state_conditional_write`](../../crates/azure-double-state/tests/state_conditional_write.rs) checks each precondition and verifies that a failed precondition skips the caller's check. It checks entries and the next version after refusals, saved and discarded versions after restore or reset, and rejection of a foreign snapshot. It also checks that eight writers competing for one version or for the only entry in the store produce exactly one winner.
+- [`state_conditional_write`](../../crates/azure-double-state/tests/state_conditional_write.rs) checks each precondition and verifies that a failed precondition skips the caller's check. It checks entries and the next version after refusals, saved and discarded versions after restore or reset, and rejection of a foreign snapshot. It also checks that eight writers competing for one version or for the only entry in the store produce exactly one winner. It also checks that snapshots of 1,000 entries keep their order and contents across later writes and deletes.
 - [`reference_model`](../../crates/azure-double-state/tests/reference_model.rs) generates sequences of up to 39 operations with [`proptest-state-machine`](https://docs.rs/proptest-state-machine) and runs each sequence on a store and on a plain-Rust [model](../../crates/azure-double-state/tests/support/model.rs). It generates gets, puts, checked puts, deletes, lists, snapshots, restores, and resets over three keys. Puts and deletes can use any precondition. Each checked put selects one key other than the target. If the selected key exists in the snapshot, the check refuses the write and reports that key's version. After every generated operation, the result and all entries must match the model's. A final unconditional put reveals a skipped version even if the sequence ends in a refusal. The test reduces a failing sequence to a minimal one. It runs 1024 sequences from a fixed seed, and `PROPTEST_RNG_SEED` selects another seed. Failures aren't saved to a file, so an earlier failure can't change which sequences a later run checks.
 - [`linearizability`](../../crates/azure-double-state/tests/linearizability.rs) runs two or three operations on each of three threads against one store under [`shuttle`](https://docs.rs/shuttle), which controls the thread schedule. Each test explores 2000 random schedules and 2000 schedules from the probabilistic concurrency testing scheduler at depth 3. Every run records when each operation starts and returns, then searches for an order that gives every recorded result in the reference model. If one operation returns before another starts, it must come first in that order. A save records the keys, values, and versions in the snapshot it took. A run with no such order fails. The three tests cover conditional writes including a checked put that depends on another key, unconditional writes to different keys, and restore and reset during writes.
 
