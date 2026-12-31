@@ -15,7 +15,7 @@ routes! {
         ByProject { organization, projectId } = "devops.pullRequests.byProject",
         #[route(GET, "/{organization}/{projectId}/_apis/git/pullRequests/{pullRequestId}")]
         ById { organization, projectId, pullRequestId } = "devops.pullRequest.byId",
-        #[route(GET, "/{organization}/{projectId}/_apis/policy/evaluations")]
+        #[route(GET, "/{organization}/{projectId}/_apis/policy/evaluations", operation = "Evaluations_List")]
         Evaluations { organization, projectId } = "devops.evaluations.list",
     }
 }

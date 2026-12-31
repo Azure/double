@@ -1,11 +1,11 @@
 //! Writes the operations tables of a service page: one for each group of operations that share a
-//! surface and the start of their path.
+//! surface and the start of their path, or an area.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use super::page::{Surface, on_github};
-use super::snapshot::{Operation, Spec};
+use super::snapshot::{Operation, Spec, area, folder_title};
 use super::sources::Marker;
 
 /// The path from a service page to the workspace root.
@@ -25,6 +25,8 @@ enum Section<'a> {
     InResourceGroup(&'a str),
     InSubscription(&'a str),
     ResourceManager,
+    /// The operations of one area, from its folder, such as `specification/git`.
+    Area(&'a str),
     Other,
 }
 
@@ -33,7 +35,7 @@ impl<'a> Section<'a> {
         match Surface::of(&operation.file) {
             Some(Surface::DataPlane) => Self::DataPlane,
             Some(Surface::ResourceManager) => Self::under_provider(&operation.path),
-            None => Self::Other,
+            None => area(&operation.file).map_or(Self::Other, Self::Area),
         }
     }
 
@@ -62,20 +64,22 @@ impl<'a> Section<'a> {
     const fn base(&self) -> Option<&'a str> {
         match self {
             Self::InResourceGroup(base) | Self::InSubscription(base) => Some(base),
-            Self::DataPlane | Self::ResourceManager | Self::Other => None,
+            Self::DataPlane | Self::ResourceManager | Self::Area(_) | Self::Other => None,
         }
     }
 
     /// The group's heading. `shortened` tells whether another table of the page has a base path.
-    const fn title(&self, shortened: bool) -> &'static str {
+    fn title(&self, shortened: bool) -> String {
         match self {
             Self::DataPlane => "Data Plane",
             Self::InResourceGroup(_) => "In a Resource Group",
             Self::InSubscription(_) => "In a Subscription",
             Self::ResourceManager if shortened => "Other Resource Manager Operations",
             Self::ResourceManager => "Resource Manager",
+            Self::Area(folder) => return folder_title(folder),
             Self::Other => "Other Operations",
         }
+        .to_owned()
     }
 }
 
@@ -283,6 +287,24 @@ mod tests {
         );
         assert!(
             text.contains("<br>`GET /providers/Contoso.Vault/operations` |\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn each_area_has_its_own_table() {
+        let spec = spec(&[
+            ("Runs_List", "specification/taskRuns/7.1/runs.json", "/runs"),
+            ("Refs_List", "specification/git/7.1/git.json", "/refs"),
+            ("Runs_Get", "specification/taskRuns/7.1/run.json", "/run"),
+        ]);
+
+        let text = tables(&spec, &BTreeSet::from(["Runs_Get"]), &[]);
+
+        assert_eq!(outline(&text), ["### Git", "### Task Runs"]);
+        assert!(text.contains("### Git\n\n0 of 1 implemented.\n"), "{text}");
+        assert!(
+            text.contains("### Task Runs\n\n1 of 2 implemented.\n"),
             "{text}"
         );
     }
