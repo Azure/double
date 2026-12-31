@@ -12,7 +12,7 @@ jobs:
     name: GitHub Action (${{ matrix.entry.name }})
     runs-on: ${{ matrix.entry.runner }}
     # docs/continuous-integration.md says how to set this limit.
-    timeout-minutes: 1
+    timeout-minutes: 2
     strategy:
       fail-fast: false
       matrix:
