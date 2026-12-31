@@ -31,6 +31,14 @@ RUN rpm -qa | sort > /opt/base-rpms.txt && \
     rpm -qa | sort > /opt/all-rpms.txt && comm -13 /opt/base-rpms.txt /opt/all-rpms.txt > /opt/portal-rpms.txt && \
     rm /opt/edge.rpm /opt/microsoft.asc /opt/base-rpms.txt /opt/all-rpms.txt && tdnf clean all && \
     useradd --create-home dev && mkdir -p /home/dev/portal && chown dev:dev /home/dev/portal
+# The demo recorder's test needs FFmpeg, which Azure Linux doesn't package, and the extension's
+# release package. Both are fetched and checked here, because the tests run without a network.
+RUN curl -fsSLo /usr/local/bin/ffmpeg https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-x64 && \
+    curl -fsSLo /opt/request-review.vsix https://github.com/dblock/ado-request-review/releases/download/v0.1.1/dblock.request-review-v0.1.1.zip && \
+    echo 'e7e7fb30477f717e6f55f9180a70386c62677ef8a4d4d1a5d948f4098aa3eb99  /usr/local/bin/ffmpeg' | sha256sum -c - && \
+    echo '9eb63bd78c196958ec6fb9f32baa94744452598bb4d44c7fa198a20d6b59b8ce  /opt/request-review.vsix' | sha256sum -c - && \
+    chmod 755 /usr/local/bin/ffmpeg && chmod 644 /opt/request-review.vsix
+ENV REQUEST_REVIEW_VSIX=/opt/request-review.vsix
 
 ENV PORTAL_BROWSER=/usr/bin/microsoft-edge-stable AZURE_DOUBLE=/usr/local/bin/azure-double AZURE_DOUBLE_EXAMPLE=/usr/local/bin/azure-double-example-with-faults
 COPY --from=portal /workspaces/double/target/release/azure-double /workspaces/double/target/release/azure-double-example-with-faults /usr/local/bin/

@@ -1,0 +1,7 @@
+{
+  "file": "docs/services/azure-devops/images/request-review-demo.gif",
+  "doc": "docs/services/azure-devops/extensions.md",
+  "page": "devops.html",
+  "script": "portal/scripts/capture-devops-demo.mjs",
+  "inputs": ["tests/clients/azure-devops/review-scenario.json"]
+}

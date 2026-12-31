@@ -4,7 +4,7 @@ The **Azure DevOps** page at `devops.html` installs a genuine VSIX, the ZIP pack
 
 ## Watch the Demo
 
-The recording shows a running Azure Double portal with a fictional pull request. After installation, the extension re-requests reviews from two people who already voted. Their requests are still visible after the page reloads. No email is sent.
+The recording shows a running Azure Double portal with a fictional pull request. After installation, the extension re-requests reviews from two people who already voted. Their requests are still visible after the page reloads. No email is sent. The recording comes from [`capture-devops-demo.mjs`](../../../portal/scripts/capture-devops-demo.mjs), which says at its top what it needs.
 
 ![Azure Double installs Request Review 0.1.1, opens the Reviewers tab, and re-requests reviews from two fictional reviewers. Both requests are still visible after reloading.](images/request-review-demo.gif)
 
