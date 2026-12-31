@@ -39,7 +39,7 @@ Open the [local portal](http://127.0.0.1:7400/). If you started Azure Double in 
 
 ## Contributing
 
-See [Build Azure Double from Source](docs/building.md) and the [contribution guide](CONTRIBUTING.md).
+To add a feature that Azure Double lacks, such as a service that's [not emulated](docs/services.md#not-emulated), [build it with one request](docs/factory/one-shot.md): find or open an issue for one scenario and tell a coding agent what should work. For other changes or to work by hand, see the [contribution guide](CONTRIBUTING.md#start-here).
 
 This project follows the [Microsoft Open Source Code of Conduct](CODE_OF_CONDUCT.md).
 
