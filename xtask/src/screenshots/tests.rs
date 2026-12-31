@@ -250,11 +250,11 @@ fn the_command_resolves_a_conflicted_record_and_deletes_an_unused_picture() {
 #[test]
 fn the_command_refuses_a_script_that_does_not_use_the_real_executable() {
     let repository = Repository::new();
-    let fixture = "const data = new URL(\"../tests/fixtures/record.json\", import.meta.url);\n";
+    let server = "import \"../tests/fixture-server.mjs\";\n";
     for (script, reason) in [
         (
-            format!("import \"../launch.mjs\";\n{fixture}"),
-            "loads portal/tests/fixtures/record.json",
+            format!("import \"../launch.mjs\";\n{server}"),
+            "loads portal/tests/fixture-server.mjs",
         ),
         (
             "// Draws the page itself.\n".to_owned(),

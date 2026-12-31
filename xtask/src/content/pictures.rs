@@ -7,7 +7,7 @@ use std::error::Error;
 use std::path::Path;
 
 use super::Finding;
-use crate::screenshots::records::{Files, Record, Source, is_fixture, is_picture, record_path};
+use crate::screenshots::records::{Files, Record, Source, is_picture, record_path};
 
 /// Whether the repository has a portal whose pictures the rule covers.
 pub(super) fn applies(path: &str) -> bool {
@@ -117,11 +117,6 @@ fn faults(
     for input in &record.inputs {
         if files.expand(input).is_empty() {
             faults.push(format!("The input {input} names no file."));
-        } else if is_fixture(input) {
-            faults.push(format!(
-                "The input {input} is a test fixture. A picture shows data seeded into the real \
-                 azure-double."
-            ));
         }
     }
     faults

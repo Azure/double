@@ -26,9 +26,11 @@ const COMMON: [&str; 4] = [
 /// The modules that start the real `azure-double`.
 const LAUNCHERS: [&str; 2] = ["portal/launch.mjs", "portal/supervisor.mjs"];
 
-/// Whether `path` names a test fixture: the fixture server or hand-written data.
-pub(crate) fn is_fixture(path: &str) -> bool {
-    path.split('/').any(|part| part.starts_with("fixture"))
+/// Whether `path` names the portal tests' fixture server, which answers in the product's place.
+fn is_fixture_server(path: &str) -> bool {
+    path.rsplit('/')
+        .next()
+        .is_some_and(|name| name.starts_with("fixture-server"))
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -264,8 +266,8 @@ impl<'a> Files<'a> {
     /// Why `script` doesn't take its pictures from the real `azure-double`, if it doesn't.
     pub(crate) fn source_fault(&mut self, script: &str) -> Result<Option<String>, Box<dyn Error>> {
         let (found, named) = self.follow(vec![script.to_owned()])?;
-        let fault = if let Some(fixture) = named.iter().find(|name| is_fixture(name)) {
-            format!("{script} loads {fixture}")
+        let fault = if let Some(server) = named.iter().find(|name| is_fixture_server(name)) {
+            format!("{script} loads {server}")
         } else if LAUNCHERS.iter().any(|&path| found.contains(path)) {
             return Ok(None);
         } else {
