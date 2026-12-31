@@ -8,7 +8,7 @@
 use crate::dotnet::{DOTNET_SDK, dotnet_run, pinned_image};
 use crate::late::git;
 use crate::{Defect, defect};
-use std::{fs, io::ErrorKind, path::Path, process::Stdio};
+use std::{collections::BTreeMap, path::Path, process::Stdio};
 
 /// The contract from which the build-the-fake check compiles the client test programs.
 pub(crate) const CLIENT_TESTS: u8 = 58;
@@ -30,6 +30,12 @@ pub(crate) fn build(root: &Path, commit: &str, patterns: &[String]) -> Vec<Defec
     compile(root, commit, patterns).unwrap_or_else(|error| vec![defect(CODE, error)])
 }
 
+/// The commit's entries under [`SUITES`], folders too: each path's mode and object.
+type Entries<'a> = BTreeMap<&'a str, (&'a str, &'a str)>;
+
+/// The mode of a folder's entry.
+const FOLDER: &str = "040000";
+
 fn compile(root: &Path, commit: &str, patterns: &[String]) -> Result<Vec<Defect>, String> {
     // `-z` gives each name as it is, where a listing by lines quotes some.
     let listing = git(
@@ -37,23 +43,34 @@ fn compile(root: &Path, commit: &str, patterns: &[String]) -> Result<Vec<Defect>
         &[
             "ls-tree",
             "-r",
+            "-t",
             "-z",
             "--full-tree",
-            "--name-only",
             commit,
             "--",
             SUITES,
         ],
     )?;
     let listing = String::from_utf8_lossy(&listing);
-    let projects: Vec<&str> = listing
+    let entries: Entries<'_> = listing
         .split('\0')
-        .filter(|file| {
-            file.ends_with(".csproj")
+        .filter_map(|entry| {
+            let (object, path) = entry.split_once('\t')?;
+            let mut words = object.split(' ');
+            let mode = words.next()?;
+            Some((path, (mode, words.nth(1)?)))
+        })
+        .collect();
+    let projects: Vec<&str> = entries
+        .iter()
+        .filter(|(file, (mode, _))| {
+            *mode != FOLDER
+                && file.ends_with(".csproj")
                 && patterns
                     .iter()
                     .any(|pattern| crate::registry::matches(pattern, file))
         })
+        .map(|(file, _)| *file)
         .collect();
     if projects.is_empty() {
         return Ok(Vec::new());
@@ -63,7 +80,7 @@ fn compile(root: &Path, commit: &str, patterns: &[String]) -> Result<Vec<Defect>
     Ok(projects
         .into_iter()
         .filter_map(|project| {
-            program(&copy.0, project)
+            program(root, &entries, &copy.0, project)
                 .err()
                 .map(|error| defect(CODE, format!("{project}: {error}")))
         })
@@ -72,9 +89,9 @@ fn compile(root: &Path, commit: &str, patterns: &[String]) -> Result<Vec<Defect>
 
 /// Compiles the project at `project` in the files at `tree`, in the `Test` configuration: the
 /// suites that compile code only there publish it, and a project without one still builds.
-fn program(tree: &Path, project: &str) -> Result<(), String> {
+fn program(root: &Path, entries: &Entries<'_>, tree: &Path, project: &str) -> Result<(), String> {
     let (folder, file) = project.rsplit_once('/').unwrap_or(("", project));
-    let (containerfile, sdk) = sdk(tree, folder)?;
+    let (containerfile, sdk) = sdk(root, entries, folder)?;
     if !pinned(&sdk) {
         return Err(format!(
             "`{containerfile}` builds from `{sdk}`, which needs both a tag and an `@sha256:` \
@@ -98,46 +115,44 @@ fn program(tree: &Path, project: &str) -> Result<(), String> {
 
 /// The SDK image of the nearest `Client.Containerfile`, from `folder` up to the suite's own
 /// folder, or of [`DEFAULT_SUITE`]'s for a suite that has none yet, with that Containerfile's
-/// path. The nearest one there is decides: when it can't be read or names no literal .NET SDK
-/// image, no other stands in for it. It finds a reference with no tag too, for [`pinned`] to
-/// refuse.
-fn sdk(tree: &Path, folder: &str) -> Result<(String, String), String> {
-    let containerfile = Path::new(folder)
+/// path. The commit decides what's there, never the files a checkout makes of it, which can
+/// hold a link's target as a file. The nearest one is the only one read: when it isn't a
+/// regular file, can't be read, or names no literal .NET SDK image, no other stands in for it.
+/// It finds a reference with no tag too, for [`pinned`] to refuse.
+fn sdk(root: &Path, entries: &Entries<'_>, folder: &str) -> Result<(String, String), String> {
+    let folders = Path::new(folder)
         .ancestors()
         .take_while(|folder| folder.starts_with(SUITES) && *folder != Path::new(SUITES))
-        .chain([Path::new(DEFAULT_SUITE)])
-        .map(|folder| format!("{}/Client.Containerfile", folder.display()))
-        // A link to a missing file is there, so it doesn't count as missing.
-        .find(|file| {
-            !matches!(fs::symlink_metadata(tree.join(file)),
-                Err(error) if error.kind() == ErrorKind::NotFound)
-        })
-        .ok_or_else(|| {
-            format!(
-                "no `Client.Containerfile` in its folder, a folder above it in its suite, or \
-                 {DEFAULT_SUITE}"
-            )
-        })?;
-    // A link, at the end of the path or along it, can lead out of the committed files.
-    let file = tree.join(&containerfile);
-    let regular = fs::symlink_metadata(&file).is_ok_and(|found| found.is_file())
-        && matches!(
-            (fs::canonicalize(tree), fs::canonicalize(&file)),
-            (Ok(tree), Ok(found)) if found == tree.join(&containerfile)
-        );
-    if !regular {
-        return Err(format!(
-            "`{containerfile}` must be a regular file, with no link in its path"
-        ));
+        .chain([Path::new(DEFAULT_SUITE)]);
+    for folder in folders {
+        let folder = folder.display().to_string();
+        let containerfile = format!("{folder}/Client.Containerfile");
+        // A link in place of a folder can lead to a Containerfile, so it counts as one.
+        let linked = entries
+            .get(folder.as_str())
+            .is_some_and(|(mode, _)| *mode != FOLDER);
+        let entry = entries.get(containerfile.as_str());
+        if entry.is_none() && !linked {
+            continue;
+        }
+        let Some((_, blob)) = entry.filter(|(mode, _)| matches!(*mode, "100644" | "100755")) else {
+            return Err(format!(
+                "`{containerfile}` must be a regular file, with no link in its path"
+            ));
+        };
+        let text = String::from_utf8(git(root, &["cat-file", "blob", blob])?)
+            .map_err(|error| format!("cannot read `{containerfile}`: {error}"))?;
+        let image = pinned_image(&text, DOTNET_SDK.trim_end_matches(':'))
+            .filter(|image| !image.contains('$'))
+            .ok_or_else(|| {
+                format!("`{containerfile}` names no literal .NET SDK image in a `FROM` instruction")
+            })?;
+        return Ok((containerfile, image));
     }
-    let text = fs::read_to_string(file)
-        .map_err(|error| format!("cannot read `{containerfile}`: {error}"))?;
-    let image = pinned_image(&text, DOTNET_SDK.trim_end_matches(':'))
-        .filter(|image| !image.contains('$'))
-        .ok_or_else(|| {
-            format!("`{containerfile}` names no literal .NET SDK image in a `FROM` instruction")
-        })?;
-    Ok((containerfile, image))
+    Err(format!(
+        "no `Client.Containerfile` in its folder, a folder above it in its suite, or \
+         {DEFAULT_SUITE}"
+    ))
 }
 
 /// Whether `image` has both a tag and a digest.
