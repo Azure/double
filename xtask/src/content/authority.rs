@@ -23,6 +23,8 @@
 //! configuration and refuses in `Release`, and every other language keeps it in
 //! a test directory, which no package ships.
 
+use std::borrow::Cow;
+
 use super::Finding;
 
 /// The file that lists the allowed settings, which a finding about the list names.
@@ -271,6 +273,15 @@ fn settings(text: &str) -> Vec<usize> {
     // `"AZURE_CORE_INSTANCE_DISCOVERY": "false"` compare as plain names and
     // values. Line breaks stay, so a position still gives its line.
     let plain = plain(text);
+    found(&plain)
+        .into_iter()
+        .map(|at| plain[..at].matches('\n').count() + 1)
+        .collect()
+}
+
+/// The position in `plain` of each setting that turns authority validation
+/// off, in order.
+fn found(plain: &str) -> Vec<usize> {
     let mut found = Vec::new();
     // Azure CLI's variable and setting, MSAL's options, and Azure Identity's
     // `disable_instance_discovery`.
@@ -306,19 +317,13 @@ fn settings(text: &str) -> Vec<usize> {
     }
     // MSAL.js doesn't validate a host that `knownAuthorities` lists.
     for (at, name) in plain.match_indices("knownauthorities") {
-        let hosts = plain[at + name.len()..]
-            .trim_start()
-            .strip_prefix([':', '='])
-            .and_then(|rest| rest.trim_start().strip_prefix('['));
+        let hosts = list(&plain[at + name.len()..]);
         if hosts.is_some_and(|hosts| !hosts.trim_start().starts_with([']', ','])) {
             found.push(at);
         }
     }
     found.sort_unstable();
     found
-        .into_iter()
-        .map(|at| plain[..at].matches('\n').count() + 1)
-        .collect()
 }
 
 /// The text in lowercase, without underscores, quotes, or backslashes, and with
@@ -326,20 +331,106 @@ fn settings(text: &str) -> Vec<usize> {
 /// line stays a word of its own.
 fn plain(text: &str) -> String {
     let mut plain = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
+    kept(text, |_, c| plain.push(c));
+    plain
+}
+
+/// The position in `text` of each byte of `plain(text)`.
+fn origins_of(text: &str) -> Vec<usize> {
+    let mut origins = Vec::with_capacity(text.len());
+    kept(text, |at, c| {
+        origins.extend(std::iter::repeat_n(at, c.len_utf8()));
+    });
+    origins
+}
+
+/// Gives `keep` each character of `plain(text)` and its position in `text`.
+fn kept(text: &str, mut keep: impl FnMut(usize, char)) {
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let kept = match c {
             '\\' if chars
-                .next_if(|next| matches!(next, 'n' | 'r' | 't'))
+                .next_if(|(_, next)| matches!(next, 'n' | 'r' | 't'))
                 .is_some() =>
             {
-                plain.push(' ');
+                ' '
             }
-            '_' | '"' | '\'' | '`' | '\\' => {}
-            _ => plain.push(c.to_ascii_lowercase()),
-        }
+            '_' | '"' | '\'' | '`' | '\\' => continue,
+            _ => c.to_ascii_lowercase(),
+        };
+        keep(at, kept);
     }
-    plain
+}
+
+/// The plain text after a `knownAuthorities` name and its `:` or `=` and `[`.
+fn list(after_name: &str) -> Option<&str> {
+    after_name
+        .trim_start()
+        .strip_prefix([':', '='])
+        .and_then(|rest| rest.trim_start().strip_prefix('['))
+}
+
+/// `text` with each `knownAuthorities` list that holds only block comments
+/// written as `[]`, padded with spaces so each position keeps its line. The
+/// rule then reads the file as it reads the same file with `[]` there, so such
+/// a list passes only where `[]` passes. A list counts only in a file where
+/// every match of the name in the plain text, even inside a longer name such
+/// as `unknownAuthorities`, gives a list, so
+/// `knownAuthorities.push(host)` keeps it reported. A list whose comments hold
+/// a setting stays, so the rewrite hides no setting from the other checks.
+fn without_comment_lists(text: &str) -> Cow<'_, str> {
+    let plain = plain(text);
+    let lists: Option<Vec<&str>> = plain
+        .match_indices("knownauthorities")
+        .map(|(at, name)| list(&plain[at + name.len()..]))
+        .collect();
+    let Some(lists) = lists.filter(|lists| !lists.is_empty()) else {
+        return Cow::Borrowed(text);
+    };
+    let origins = origins_of(text);
+    let settings: Vec<usize> = found(&plain).into_iter().map(|at| origins[at]).collect();
+    let mut emptied = Cow::Borrowed(text);
+    for hosts in lists {
+        let open = origins[plain.len() - hosts.len() - 1] + 1;
+        let Some(close) = comments_then_end(&text[open..]) else {
+            continue;
+        };
+        if settings.iter().any(|at| (open..=open + close).contains(at)) {
+            continue;
+        }
+        let padding = " ".repeat(close);
+        emptied
+            .to_mut()
+            .replace_range(open..=open + close, &format!("]{padding}"));
+    }
+    emptied
+}
+
+/// The position of the `]` in the original text after a `[`, when the `[`,
+/// spaces, tabs, and block comments of ASCII letters, digits, spaces, and tabs,
+/// and then the `]` are on one line, and only spaces, tabs, line breaks, `)`,
+/// or `}` follow before a `,`, a `;`, or the end of the text. Every language
+/// with `//` comments ends such a comment at the same `*/`, and read as data,
+/// the list holds only text that starts with `/*`, which no host does. A line
+/// comment, a comment that holds other characters, or a value that continues,
+/// such as `.concat(host)`, gives `None`.
+fn comments_then_end(after_open: &str) -> Option<usize> {
+    let mut rest = after_open;
+    let mut comments = 0;
+    loop {
+        rest = rest.trim_start_matches([' ', '\t']);
+        let Some(comment) = rest.strip_prefix("/*") else {
+            break;
+        };
+        let body = comment
+            .trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == ' ' || c == '\t');
+        rest = body.strip_prefix("*/")?;
+        comments += 1;
+    }
+    let close = after_open.len() - rest.len();
+    let after = rest.strip_prefix(']').filter(|_| comments > 0)?;
+    let after = after.trim_start_matches([' ', '\t', '\r', '\n', ')', '}']);
+    (after.is_empty() || after.starts_with([',', ';'])).then_some(close)
 }
 
 /// The calls that convert a string without changing it, as they read without
@@ -432,6 +523,14 @@ pub(super) fn check(path: &str, text: &str, allowed: &[Allowed]) -> Vec<Finding>
     if text.bytes().take(BINARY_PREFIX).any(|byte| byte == 0) {
         return Vec::new();
     }
+    let original = text;
+    let emptied;
+    let text = if comment_marker(path) == Some("//") {
+        emptied = without_comment_lists(text);
+        &emptied
+    } else {
+        text
+    };
     let lines = settings(text);
     let Some(entry) = allowed.iter().find(|entry| entry.path == path) else {
         return lines
@@ -452,7 +551,17 @@ pub(super) fn check(path: &str, text: &str, allowed: &[Allowed]) -> Vec<Finding>
             .collect();
     };
     let mut findings = if entry.used == Use::Test {
-        guarded(path, text, &lines)
+        // A rewritten list can hide an `#if` or an `#endif` that the original
+        // text gives, so each setting has to be guarded in both texts.
+        let mut findings = guarded(path, text, &lines);
+        if text != original {
+            for finding in guarded(path, original, &lines) {
+                if !findings.contains(&finding) {
+                    findings.push(finding);
+                }
+            }
+        }
+        findings
     } else {
         Vec::new()
     };
@@ -939,6 +1048,11 @@ pub(super) fn stale(paths: &[String]) -> Vec<Finding> {
 mod tests {
     use super::*;
 
+    /// The settings in a file whose comments start with `//`, such as JavaScript.
+    fn slash_settings(text: &str) -> Vec<usize> {
+        settings(&without_comment_lists(text))
+    }
+
     #[test]
     fn each_ecosystem_form_that_turns_validation_off_is_found() {
         for text in [
@@ -1063,6 +1177,231 @@ mod tests {
             "\"DisableInstanceDiscovery\",\n\"disableInstanceDiscovery\",",
         ] {
             assert_eq!(settings(text), Vec::<usize>::new(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_known_authorities_list_of_comments_is_empty() {
+        for text in [
+            "knownAuthorities: [ /* none */ ]",
+            "knownAuthorities: [/* a */ /* b */]",
+            "knownAuthorities: [ /* none */ ],\nauthority: \"x\"",
+            "new P({ auth: { knownAuthorities: [ /* none */ ] } });",
+            "const c = {\n  knownAuthorities: [ /* No hosts */ ]\n};",
+        ] {
+            assert_eq!(slash_settings(text), Vec::<usize>::new(), "{text}");
+        }
+        assert_eq!(
+            check(
+                "Auth.cs",
+                "string[] knownAuthorities = [ /* none */ ];",
+                ALLOWED
+            ),
+            []
+        );
+        assert_eq!(
+            check("auth.rs", "let known_authorities = [/* none */];", ALLOWED),
+            []
+        );
+    }
+
+    #[test]
+    fn a_host_after_a_comment_is_reported() {
+        for text in [
+            "knownAuthorities: [ /* local */ \"localhost:7402\" ]",
+            "knownAuthorities: [\n  // local\n  \"localhost:7402\",\n]",
+            "knownAuthorities: [ /* a */ // b\n 'localhost:7402' ]",
+            "knownAuthorities: [\"//localhost:7402\"]",
+            "knownAuthorities: [ /* none \"localhost:7402\" ]",
+            "knownAuthorities: [/ \"localhost:7402\"]",
+            "knownAuthorities: [/* note */ \"\", \"localhost:7402\"]",
+            "knownAuthorities: [/* note */ \"]\", \"localhost:7402\"]",
+            "knownAuthorities: [/* note */ , \"localhost:7402\"]",
+        ] {
+            assert_eq!(slash_settings(text), [1], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_line_comment_leaves_the_list_reported() {
+        // Languages end a line differently, so only a block comment is skipped.
+        for text in [
+            "knownAuthorities: [\n    // none\n],",
+            "knownAuthorities: [ // none\r\n]",
+            "knownAuthorities: [ /* a */ // b\n]",
+        ] {
+            assert_eq!(slash_settings(text), [1], "{text}");
+        }
+    }
+
+    #[test]
+    fn comments_are_skipped_only_where_slashes_mark_them() {
+        let empty = "knownAuthorities: [ /* none */ ]";
+        assert_eq!(check("auth.js", empty, ALLOWED), []);
+        assert_eq!(check("auth.ts", empty, ALLOWED), []);
+        // In YAML, `//localhost:7402` is an entry, and a page reads no comments.
+        let host = "knownAuthorities: [ //localhost:7402\n]";
+        assert_eq!(check("auth.yaml", host, ALLOWED).len(), 1);
+        assert_eq!(check("sign-in.md", empty, ALLOWED).len(), 1);
+    }
+
+    #[test]
+    fn a_list_that_may_hold_a_host_is_reported() {
+        let cases = [
+            // YAML in a template string, where `//localhost:7402` is an entry.
+            (
+                "auth.ts",
+                "const yaml = `\nknownAuthorities: [ //localhost:7402\n]\n`;",
+            ),
+            // Rust block comments nest, so the first `*/` doesn't end the comment.
+            (
+                "auth.rs",
+                "let known_authorities = [/* a /* b */ ] */ \"localhost:7402\"];",
+            ),
+            // C# ends a `//` comment at U+0085.
+            (
+                "Auth.cs",
+                "string[] knownAuthorities = [ // note\u{85} \"localhost:7402\"\n];",
+            ),
+            // The list isn't the whole value.
+            (
+                "auth.js",
+                "knownAuthorities: [ /* none */ ].concat(\"localhost:7402\")",
+            ),
+            (
+                "auth.js",
+                "knownAuthorities: [ /* none */ ]\n  .concat(\"localhost:7402\")",
+            ),
+            (
+                "auth.js",
+                "x = (knownAuthorities = [/* none */]).push(\"localhost:7402\");",
+            ),
+            // Read as data, the comment's text is the list.
+            ("auth.js", "knownAuthorities: [ /* a, localhost:7402 */ ]"),
+            (
+                "auth.js",
+                "s = `knownAuthorities: [ /* # */ ]\nlocalhost:7402]`;",
+            ),
+            (
+                "auth.js",
+                "s = \"knownAuthorities: [ /* \" + host + \" */ ]\";",
+            ),
+            ("auth.js", "s = `knownAuthorities: [ /* ${host} */ ]`;"),
+            ("auth.js", "s = \"knownAuthorities: [ /* none */ ]\";"),
+            ("Auth.cs", "s = $\"knownAuthorities: [/* none */]{host}\";"),
+            ("auth.js", "knownAuthorities: [ /** none */ ]"),
+            // The file adds to the list by name.
+            (
+                "auth.js",
+                "knownAuthorities = [/* none */]; knownAuthorities.push(\"localhost:7402\");",
+            ),
+            (
+                "auth.js",
+                "const c = { knownAuthorities: [/* none */] };\nc.knownAuthorities.push(\"localhost:7402\");",
+            ),
+            (
+                "auth.js",
+                "const knownAuthorities = [/* none */], n = knownAuthorities.push(\"localhost:7402\");",
+            ),
+            (
+                "auth.js",
+                "knownAuthorities = [/* none */];\nknownAuthorities[0] = \"localhost:7402\";",
+            ),
+        ];
+        for (path, text) in cases {
+            assert_eq!(check(path, text, ALLOWED).len(), 1, "{path}: {text:?}");
+        }
+    }
+
+    #[test]
+    fn a_list_of_comments_reads_like_an_empty_list() {
+        // A host that comes another way, such as under another name, passes
+        // with either list.
+        let cases = [
+            ("auth.js", "knownAuthorities: LIST"),
+            ("auth.js", "new P({ auth: { knownAuthorities: LIST } });"),
+            (
+                "auth.js",
+                "const a = knownAuthorities = LIST;\na.push(\"localhost:7402\");",
+            ),
+            (
+                "auth.js",
+                "const c = { knownAuthorities: LIST };\nObject.values(c)[0].push(\"localhost:7402\");",
+            ),
+            (
+                "auth.js",
+                "const c = { knownAuthorities: LIST };\nc.known\\u0041uthorities.push(\"localhost:7402\");",
+            ),
+            (
+                "auth.js",
+                "const c = { knownAuthorities: LIST };\nObject.assign(c, { [\"known\" + \"Authorities\"]: [\"localhost:7402\"] });",
+            ),
+            ("auth.go", "s := \"KNOWN_AUTHORITIES=LIST,localhost:7402\""),
+            ("Auth.cs", "string[] knownAuthorities = LIST;"),
+            ("auth.rs", "let known_authorities = LIST;"),
+        ];
+        for (path, text) in cases {
+            let comments = check(path, &text.replace("LIST", "[/* none */]"), ALLOWED);
+            assert_eq!(comments, [], "{path}: {text:?}");
+            assert_eq!(
+                check(path, &text.replace("LIST", "[]"), ALLOWED),
+                [],
+                "{path}: {text:?}"
+            );
+        }
+        // A comment's `*/` doesn't close an outer comment for the test guard.
+        let path = "tests/suite/Program.cs";
+        let allowed = [test_only(path, 1, "A reason.")];
+        let setting = format!(
+            "{}    DisableInstanceDiscovery = true,\n",
+            warning("    ", "//")
+        );
+        let text = format!(
+            "/*\nstring[] knownAuthorities = LIST;\n#if {SYMBOL}\n// */\n{setting}#endif\n"
+        );
+        let empty = check(path, &text.replace("LIST", "[]"), &allowed);
+        assert_eq!(empty.len(), 1);
+        assert_eq!(
+            check(path, &text.replace("LIST", "[/* none */]"), &allowed),
+            empty
+        );
+        // Nor does rewriting the list hide an `#endif` that the original text keeps.
+        let text = format!(
+            "#if {SYMBOL}\n/*\nstring[] knownAuthorities = [/* none */];\n#endif\n// */\n{setting}"
+        );
+        let findings = messages(&check(path, &text, &allowed));
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(
+            findings[0].contains("a build outside tests"),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn a_list_whose_comment_reads_as_a_setting_is_read_as_before() {
+        // Rewriting such a list would hide the setting from the other checks,
+        // so the list and the setting are both reported, as before.
+        for text in [
+            "const c = { knownAuthorities: [ /* AzureCoreInstanceDiscovery false */ ] };",
+            "const c = { knownAuthorities: [ /* none */ /* AzureCoreInstanceDiscovery off */ ] };",
+        ] {
+            assert_eq!(settings(text), [1, 1], "{text}");
+            assert_eq!(slash_settings(text), settings(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_comment_that_holds_a_backslash_is_not_skipped() {
+        // Escapes in a string aren't read, so a comment that holds one leaves the
+        // list reported, as before: in a string, `\n` or `*\/` can end the comment
+        // before a host.
+        for text in [
+            "s = \"knownAuthorities: [ // none\\n]\";\nconst next = 1;",
+            "s = \"knownAuthorities: [ // none\\n 'localhost:7402'\n]\";",
+            "s = \"knownAuthorities: [ /* x *\\/ 'localhost:7402' */ ]\";",
+            "knownAuthorities: [ // see C:\\repos\n]",
+        ] {
+            assert_eq!(slash_settings(text), [1], "{text}");
         }
     }
 
