@@ -244,6 +244,8 @@ The factory builds services in parallel and publishes them in dependency order. 
 
 The first pull request targets the project's base branch. Each later pull request targets the preceding branch, so reviewers see only that change. Agents can prepare later changes before earlier ones merge. Permission to open a stack does not authorize merging it.
 
+Each layer merges by squash, as [how a pull request merges](../../CONTRIBUTING.md#how-a-pull-request-merges) says, so it lands on its target as one new commit. The branches above it still hold the merged layer's original commits, which the target no longer has. Rebase each layer above onto the new target so it keeps only its own commits: use the stack's rebase action on GitHub, or run `git rebase --onto <new target> <old tip of the merged layer> <layer>` from the bottom up. A rebase gives the layer's commits new IDs, so record them with `runner act --supersedes`, as the [evidence check](../../factory/checks/evidence/README.md) describes.
+
 A service pull request shows how the factory built it. For each workflow run, its description includes the output of `runner summary`: the runner commands in the order they ran, the state the run ended in, and each action taken after it ended with the commit that action produced. The [evidence check](../../factory/checks/evidence/README.md) compares the description with the run's record and the pull request's commits.
 
 ![The output of runner summary for a run that has not finished: the four commands that ran, in order, with their times, then a terminal state of not finished at step build-the-fake and no actions after the run ended.](../images/factory-runner-summary-in-progress.png)
