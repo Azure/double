@@ -6,6 +6,7 @@
 //! claims the head, and it edits that comment into the review when the review is done. Another
 //! watcher skips a head with a review or a recent claim, and waits a random time before it
 //! claims, so two watchers seldom claim the same head.
+mod api;
 mod claim;
 #[path = "../../checks/pr-dispatch/src/gh.rs"]
 mod gh;
@@ -390,7 +391,7 @@ impl Watcher {
                 if prepared.contract < maintainer::FROM {
                     log(&format!(
                         "#{number}: left the `{}` label alone, the trusted branch reviews with contract {}, and a report says whether it needs a maintainer only from contract {}; read the review and set the label by hand",
-                        github::LABEL,
+                        api::LABEL,
                         prepared.contract,
                         maintainer::FROM
                     ));
@@ -489,7 +490,7 @@ impl Post<'_> {
         needed: bool,
         superseded: impl Fn() -> Result<bool, String>,
     ) -> Result<(), String> {
-        let (number, name) = (self.number, github::LABEL);
+        let (number, name) = (self.number, api::LABEL);
         let set = || {
             if github::labeled(number)? == needed {
                 return Ok(());
@@ -513,7 +514,7 @@ impl Post<'_> {
                 github::label(number)?;
                 "added"
             } else {
-                github::unlabel(number)?;
+                api::unlabel(number)?;
                 "removed"
             };
             log(&format!("#{number}: {done} the `{name}` label"));

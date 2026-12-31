@@ -149,7 +149,7 @@ Before you post the report on a pull request, check that the head and base it na
 
 If the report has any other result, don't post it. Run the review again. After you post the report, [set the label](#set-the-label).
 
-An approval has no conditions: it means that nothing is left for a maintainer to decide. Never approve with a report that has the maintainer line or an open question. A maintainer other than the author reads the change, answers the open questions, and then approves the current head. An agent submits that approval only when the maintainer tells it to approve that head.
+An approval has no conditions: it means that nothing is left for a maintainer to decide. Never approve with a report that has the maintainer line or an open question. A maintainer other than the author reads the change, answers the open questions, and then approves the current head. An agent submits that approval only when the maintainer tells it to approve that head. The [human-review skill](../../../factory/skills/human-review/SKILL.md) says how to ask the maintainer and post what they decide.
 
 A comment doesn't replace an earlier approval or request for changes from the same account. The comment makes two kinds of that account's reviews out of date: approvals and requests for changes that posted an earlier report, and approvals of earlier heads. If you're a maintainer, or act for one, and can dismiss reviews, dismiss those and leave the account's other reviews in place. Otherwise dismiss nothing, and tell a maintainer which reviews are out of date.
 
