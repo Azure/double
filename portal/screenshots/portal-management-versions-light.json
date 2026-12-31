@@ -6,5 +6,5 @@
   "inputs": [
     "tests/clients/azure-devops/review-scenario.json"
   ],
-  "fingerprint": "012f029f33d1f8a2ee355d3808190b34"
+  "fingerprint": "eafea8dfab92ccac211da3053c93b1a4"
 }

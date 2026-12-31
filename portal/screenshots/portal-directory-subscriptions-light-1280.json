@@ -3,5 +3,8 @@
   "doc": "docs/portal.md",
   "page": "directory.html",
   "script": "portal/scripts/capture-directory-screenshots.mjs",
-  "inputs": ["portal/tests/management/fixtures/contoso-tenant.json"]
+  "inputs": [
+    "portal/tests/management/fixtures/contoso-tenant.json"
+  ],
+  "fingerprint": "c489ef108e806d9f07206a8637d8fe05"
 }
