@@ -2592,3 +2592,67 @@ fn resource_manager_may_not_depend_on_a_providers_crate() {
         assert!(output.contains(finding), "{finding}\n{output}");
     }
 }
+
+/// A new workspace whose Resource Manager depends on each of `names`.
+fn manager_depending_on(label: &str, names: &[&str]) -> Scratch {
+    let scratch = Scratch::new(label);
+    scratch.stage("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+    let dependencies: String = names.iter().copied().map(path_dependency).collect();
+    member(
+        &scratch,
+        "azure-double-arm",
+        &format!("[dependencies]\n{dependencies}"),
+    );
+    for name in names {
+        member(&scratch, name, "");
+    }
+    scratch
+}
+
+#[test]
+fn a_routes_path_is_read_from_the_constant_it_names() {
+    let scratch = manager_depending_on(
+        "boundary-named-constant",
+        &["azure-double-gadgets", "azure-double-widgets"],
+    );
+    let widget = format!("pub const PATH: &str = {WIDGET};\n");
+    let health = "pub const PATH: &str = \"/healthz\";\n";
+    // `paths::PATH` is a resource type's path, though `probes` has a `PATH` too.
+    for (file, text) in [
+        (
+            "lib.rs",
+            "mod paths;\nmod probes;\nmod routes;\n".to_owned(),
+        ),
+        ("paths.rs", widget.clone()),
+        ("probes.rs", health.to_owned()),
+        (
+            "routes.rs",
+            format!("use crate::paths;\n{}", manager_route("GET", "paths::PATH")),
+        ),
+    ] {
+        scratch.stage(&format!("crates/azure-double-widgets/src/{file}"), &text);
+    }
+    // `crate::health::PATH` isn't, though `widgets` has a resource type's `PATH`.
+    for (file, text) in [
+        (
+            "lib.rs",
+            "mod health;\nmod routes;\nmod widgets;\n".to_owned(),
+        ),
+        ("health.rs", health.to_owned()),
+        ("routes.rs", manager_route("GET", "crate::health::PATH")),
+        ("widgets.rs", widget),
+    ] {
+        scratch.stage(&format!("crates/azure-double-gadgets/src/{file}"), &text);
+    }
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for finding in [
+        "error: crates/azure-double-arm/Cargo.toml:7: azure-double-arm depends on azure-double-widgets, whose route template at crates/azure-double-widgets/src/routes.rs:4 declares a Resource Manager resource type.",
+        "The tracked files break the content rules in 1 place.",
+    ] {
+        assert!(output.contains(finding), "{finding}\n{output}");
+    }
+}
