@@ -1060,10 +1060,10 @@ pub(crate) fn later_base_ignores_inherited_git_settings() {
     assert_eq!(clones, [expected; 10]);
 }
 
-/// A run on the `double` outcome whose build reported the block `reason`, with the run's exit
-/// output, the block it stopped on, and the target base it recorded.
-fn blocked_build(name: &str, run: &str, reason: &str) -> (Walk, Value, String) {
-    let answers = [("build-the-fake", vec![json!(format!("Blocked: {reason}"))])];
+/// A run on the `double` outcome in which the agent of `step` reported the block `reason`, with
+/// the block the run stopped on and the target base it recorded.
+fn blocked_at(name: &str, run: &str, step: &str, reason: &str) -> (Walk, Value, String) {
+    let answers = [(step, vec![json!(format!("Blocked: {reason}"))])];
     let walk = Walk::new(name, &fixture("references"), &answers);
     let base = git(&walk.tree.work(), &["rev-parse", "HEAD"]);
     let recorded = walk.tree.root.join("files/target-base.txt");
@@ -1071,7 +1071,7 @@ fn blocked_build(name: &str, run: &str, reason: &str) -> (Walk, Value, String) {
     let out = checked(&walk.run_copilot(run));
     assert_eq!(out.code, Some(3), "{}{}", out.stdout, out.stderr);
     let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
-    assert_eq!(blocked["blocked"]["step"], "build-the-fake", "{blocked}");
+    assert_eq!(blocked["blocked"]["step"], step, "{blocked}");
     (walk, blocked["blocked"].clone(), base)
 }
 
@@ -1093,7 +1093,7 @@ fn corrected_base(walk: &Walk, run: &str, to: &str) -> Checked {
 pub(crate) fn blocked_run_takes_a_corrected_base() {
     let run = "rg-corrected";
     let reason = "the product code outside the service's paths needs a new target-base";
-    let (walk, blocked, base) = blocked_build("walk-corrected", run, reason);
+    let (walk, blocked, base) = blocked_at("walk-corrected", run, "build-the-fake", reason);
     assert_eq!(blocked["cause"], "missing-input", "{blocked}");
     let work = walk.tree.work();
     let branch = git(&work, &["branch", "--show-current"]);
@@ -1145,12 +1145,31 @@ pub(crate) fn blocked_run_takes_a_corrected_base() {
 /// update itself descends from the recorded base.
 pub(crate) fn corrected_base_needs_a_block_on_target_base() {
     let run = "rg-other-block";
-    let (walk, blocked, _) = blocked_build("walk-other-block", run, "the scenarios are wrong");
+    let reason = "the scenarios are wrong";
+    let (walk, blocked, _) = blocked_at("walk-other-block", run, "build-the-fake", reason);
     assert_eq!(blocked["cause"], "attempts", "{blocked}");
+    refuses_a_later_commit(&walk, run);
+}
+
+/// A run blocked with `missing-input` on another input can't take a corrected target base, even
+/// when the agent's reason, which the block quotes, mentions `target-base`.
+pub(crate) fn corrected_base_needs_the_block_to_name_target_base() {
+    let run = "rg-other-input";
+    let reason = "the use-case names no operation, though the target-base is fine";
+    let (walk, blocked, _) = blocked_at("walk-other-input", run, "select-scope", reason);
+    assert_eq!(blocked["cause"], "missing-input", "{blocked}");
+    let when = blocked["resume_when"].as_str().unwrap();
+    assert!(when.starts_with("a corrected `use-case`: "), "{blocked}");
+    refuses_a_later_commit(&walk, run);
+}
+
+/// Commits a change above the target base and asserts that the update check refuses it for `run`
+/// because of the run's block.
+fn refuses_a_later_commit(walk: &Walk, run: &str) {
     let work = walk.tree.work();
     fs::write(work.join("src/lib.rs"), "//! Changed.\n").unwrap();
     let later = commit_all(&work, "Change the product code");
-    let refused = corrected_base(&walk, run, &later);
+    let refused = corrected_base(walk, run, &later);
     refused.names("target-base-update: run-not-blocked-on-target-base: ");
 }
 

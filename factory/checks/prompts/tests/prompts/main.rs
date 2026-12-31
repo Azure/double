@@ -1582,6 +1582,10 @@ const TESTS: &[harness::Test] = &[
         walk::corrected_base_needs_a_block_on_target_base,
     ),
     (
+        "corrected_base_needs_the_block_to_name_target_base",
+        walk::corrected_base_needs_the_block_to_name_target_base,
+    ),
+    (
         "target_base_update_takes_only_commit_ids",
         walk::target_base_update_takes_only_commit_ids,
     ),
