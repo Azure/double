@@ -168,10 +168,19 @@ pub(super) struct Container {
 }
 
 /// The container's program. The script's path is its argument `$1`, never a part of its source.
+/// The image has no `diff`, so Node compares the builds.
 const STEPS: &str = "\
-cp -r dist \"$HOME/committed\"
+digest() {
+  node -e 'const fs = require(\"fs\"), hash = require(\"crypto\");
+for (const name of fs.readdirSync(\"dist\", { recursive: true }).sort()) {
+  const path = \"dist/\" + name;
+  if (fs.statSync(path).isFile())
+    console.log(name, hash.createHash(\"sha256\").update(fs.readFileSync(path)).digest(\"hex\"));
+}'
+}
+committed=$(digest)
 npm run build
-diff -r \"$HOME/committed\" dist >/dev/null || \
+[ \"$(digest)\" = \"$committed\" ] || \
   { echo 'portal/dist is stale: run npm run build in portal' >&2; exit 1; }
 rm -f ../docs/images/*.png ../docs/images/*.gif ../docs/services/*/images/*
 AZURE_DOUBLE_STARTS=\"$HOME/starts\" node \"$1\"
