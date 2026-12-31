@@ -3,5 +3,8 @@
   "doc": "docs/portal.md",
   "page": "management.html",
   "script": "portal/scripts/capture-management-screenshots.mjs",
-  "inputs": ["tests/clients/azure-devops/review-scenario.json"]
+  "inputs": [
+    "tests/clients/azure-devops/review-scenario.json"
+  ],
+  "fingerprint": "012f029f33d1f8a2ee355d3808190b34"
 }

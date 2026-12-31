@@ -217,6 +217,25 @@ fn the_command_takes_what_the_change_affects() {
 }
 
 #[test]
+fn the_command_takes_an_affected_picture_whose_record_has_no_fingerprint() {
+    let repository = Repository::new();
+    let mut files = Files::new(repository.root(), Source::Tree).expect("the files are listed");
+    let mut record = files.records().expect("the records are read")[RECORD].clone();
+    record.fingerprint = None;
+    repository.write(RECORD, &record.render().expect("the record is written"));
+    repository.git(&["commit", "--all", "--quiet", "--message", "Unrecorded"]);
+    repository.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let mut fake = repository.fake(false);
+    let unchanged = repository.command(&mut fake).expect("nothing to take");
+    assert!(unchanged.contains("affects no picture"), "{unchanged}");
+
+    repository.write(PAGE_SCRIPT, "draw(2);\n");
+    let taken = repository.command(&mut fake).expect("the picture is taken");
+
+    assert!(taken.contains(&format!("Wrote {PICTURE}")), "{taken}");
+}
+
+#[test]
 fn the_command_resolves_a_conflicted_record_and_deletes_an_unused_picture() {
     let repository = Repository::new();
     let record = repository.read(RECORD);

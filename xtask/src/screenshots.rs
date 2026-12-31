@@ -157,7 +157,12 @@ fn affected(
                     let now = files.fingerprint(&record)?;
                     now != *recorded && now != base.fingerprint(&record)?
                 }
-                None => before.get(&path).is_none_or(|old| old.file != record.file),
+                None => match before.get(&path) {
+                    Some(old) if old.file == record.file => {
+                        files.fingerprint(&record)? != base.fingerprint(&record)?
+                    }
+                    _ => true,
+                },
             };
         if changed {
             selected.insert(path, record);

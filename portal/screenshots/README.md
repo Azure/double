@@ -8,6 +8,9 @@ Each `.json` file in this folder records one picture in the documentation. It is
 | `doc` | The documentation page that shows the picture. |
 | `page` | The portal page in the picture, such as `management.html`. |
 | `script` | The capture script that takes the picture. |
-| `inputs` | Optional. Other files and folders that the picture draws on, such as a fixture that the script reads. |
+| `inputs` | Optional. Other files and folders that the picture draws on, such as the data that the script seeds. |
+| `uncovered` | Optional. `true` when no script takes the picture. |
+| `portal` | Optional. `false` for a picture of something other than the portal. |
+| `fingerprint` | Written by the command. Don't edit it. |
 
-To retake a picture, read the capture script that its record names, and run it.
+[`cargo xtask screenshots`](../../docs/xtask.md#cargo-xtask-screenshots) retakes the pictures from the real `azure-double` executable.

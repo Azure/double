@@ -2,5 +2,6 @@
   "file": "docs/images/portal-management-dark-1280.png",
   "doc": "docs/portal.md",
   "page": "management.html",
-  "script": "portal/scripts/capture-management-screenshots.mjs"
+  "script": "portal/scripts/capture-management-screenshots.mjs",
+  "fingerprint": "d4d38abe7ff9898c193398c747d949d1"
 }
