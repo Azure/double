@@ -7,9 +7,8 @@ through its claims_challenge argument. With client_capabilities, MSAL adds the a
 and sends the same claims parameter. With instance_discovery set to the authority's discovery
 address, MSAL asks Azure Double about the authority and keeps authority validation on.
 
-Run it in an Azure Linux container with only the loopback interface, with azure-double on PATH
-and the packages in requirements.txt installed. It starts Azure Double with an HTTPS authority,
-then, with an unmodified MSAL ConfidentialClientApplication:
+The entra acceptance suite runs it in a container with only the loopback interface. It starts
+Azure Double with an HTTPS authority, then, with an unmodified MSAL ConfidentialClientApplication:
 
 - acquire_token_for_client with the voluntary claims gets a token;
 - initiate_auth_code_flow with the voluntary claims builds an address whose claims parameter holds
@@ -19,18 +18,17 @@ then, with an unmodified MSAL ConfidentialClientApplication:
 """
 
 import json
-import os
 from pathlib import Path
 import secrets
-import select
-import subprocess
-import tempfile
+import sys
 from urllib.parse import parse_qs, urlsplit
 
 import msal
 import requests
 
-from authorize_error import CALLBACK, CLIENT, TENANT, browse, tenant, token_requests
+sys.path.append(str(Path(__file__).resolve().parents[1] / "arm"))
+from locations_product import Product  # noqa: E402
+from authorize_error import CALLBACK, CLIENT, TENANT, browse, tenant, token_requests  # noqa: E402
 
 VOLUNTARY = {"id_token": {
     claim: {"essential": False} for claim in ("signin_state", "login_hint", "tenant_region_sub_scope")
@@ -39,8 +37,9 @@ ESSENTIAL = {"id_token": {"acr": {"essential": True}}}
 CAPABILITIES = {"access_token": {"xms_cc": {"values": ["cp1"]}}}
 
 
-def check(authority, root, secret, password, log):
-    origin = authority.removesuffix("/")
+def check(product, secret, password):
+    root = str(product.root)
+    origin = product.endpoints["authority"].removesuffix("/")
     app = msal.ConfidentialClientApplication(
         CLIENT, client_credential=secret, authority=f"{origin}/{TENANT}", verify=root,
         instance_discovery=f"{origin}/common/discovery/instance", client_capabilities=["cp1"])
@@ -50,7 +49,7 @@ def check(authority, root, secret, password, log):
     except requests.exceptions.ConnectionError:
         # After a refusal, MSAL looks up the authority's aliases on login.microsoftonline.com.
         result = {}
-    assert token_requests(log) == [200], f"client credentials: token endpoint answered {token_requests(log)}"
+    assert token_requests(product) == [200], f"client credentials: token endpoint answered {token_requests(product)}"
     assert "access_token" in result, sorted(result)
     print("client credentials: token endpoint answered 200")
 
@@ -62,45 +61,27 @@ def check(authority, root, secret, password, log):
     assert "code" in response, response
     redeemed = app.acquire_token_by_auth_code_flow(flow, response)
     assert "id_token_claims" in redeemed, {k: v for k, v in redeemed.items() if "token" not in k}
-    assert token_requests(log) == [200, 200], token_requests(log)
+    assert token_requests(product) == [200, 200], token_requests(product)
     print("authorization code: token endpoint answered 200")
 
     flow = app.initiate_auth_code_flow(
         ["api://synthetic/read"], redirect_uri=CALLBACK, claims_challenge=json.dumps(ESSENTIAL))
     result = app.acquire_token_by_auth_code_flow(flow, browse(flow, root, password, "query"))
     assert result.get("error") == "unsupported_operation", sorted(result)
-    assert token_requests(log) == [200, 200], token_requests(log)
+    assert token_requests(product) == [200, 200], token_requests(product)
     print("essential claim: authorize returned", result["error"])
 
 
-def main():
+def voluntary_claims():
     if {device.name for device in Path("/sys/class/net").iterdir()} != {"lo"}:
         raise RuntimeError("Run this test in a container with networking disabled.")
     assert msal.__version__ == "1.40.0", msal.__version__
-    with tempfile.TemporaryDirectory() as home:
-        env = {"PATH": os.environ["PATH"], "HOME": home, "XDG_STATE_HOME": home}
-        secret, password = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
-        seed = Path(home, "tenant.json")
-        seed.write_text(json.dumps(tenant(secret, password)))
-        log = Path(home, "requests.jsonl")
-        command = [
-            "azure-double", "start", "--output", "json", "--seed", str(seed), "--request-log", str(log),
-            "--portal-port", "0", "--resource-manager-port", "0", "--graph-port", "0", "--key-vault-port", "0",
-            "--authority-origin", "https://localhost:0",
-        ]
-        with subprocess.Popen(command, env=env, stdout=subprocess.PIPE) as server:
-            try:
-                if not select.select([server.stdout], [], [], 10)[0]:
-                    raise TimeoutError("Azure Double did not report readiness")
-                authority = json.loads(server.stdout.readline())["endpoints"]["authority"]
-                root = Path(home, "root.pem")
-                root.write_bytes(subprocess.check_output(
-                    ["azure-double", "certificate", "export"], env=env, timeout=10))
-                check(authority, str(root), secret, password, log)
-            finally:
-                server.terminate()
+    secret, password = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+    with Product() as product:
+        product.manage("POST", "tenants", {"document": tenant(secret, password)})
+        check(product, secret, password)
     print("MSAL for Python", msal.__version__, "got tokens with voluntary ID token claims requested.")
 
 
 if __name__ == "__main__":
-    main()
+    voluntary_claims()
