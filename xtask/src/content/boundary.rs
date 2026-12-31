@@ -161,20 +161,25 @@ fn resource_type_route(
     let Some(folder) = manifest.path.strip_suffix("Cargo.toml") else {
         return Ok(None);
     };
-    let src = format!("{folder}src/");
-    let mut files = BTreeMap::new();
+    // The routes are read under `src`, and a module declaration may leave it and come back.
+    let (mut files, mut outside) = (BTreeMap::new(), BTreeMap::new());
     for path in paths {
-        if path.starts_with(&src)
+        if let Some(rest) = path.strip_prefix(folder)
             && Path::new(path)
                 .extension()
                 .is_some_and(|extension| extension == "rs")
             && let Some(text) = read(path)?
         {
-            files.insert(path.clone(), text);
+            let map = if rest.starts_with("src/") {
+                &mut files
+            } else {
+                &mut outside
+            };
+            map.insert(path.clone(), text);
         }
     }
     let manifests = BTreeMap::from([(manifest.path.clone(), manifest.text.clone())]);
-    let tests = cloud_names::test_only(&files, &manifests);
+    let tests = cloud_names::test_only(&files, &manifests, &outside);
     // Each production file with its tokens and the lines of its test code. The cloud name rule
     // reports a file that isn't Rust tokens.
     let production: Vec<_> = files

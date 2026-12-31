@@ -25,12 +25,10 @@ use std::path::{Component, Path};
 use std::str::FromStr;
 
 use azure_double_cloud::{CloudProfile, MSAL_DISCOVERY_HOST};
-use proc_macro2::{Literal, TokenStream};
+use proc_macro2::{LexError, Literal, TokenStream};
 
 use super::Finding;
-use crate::rust_modules::{
-    Build, File, Item, Module, inline_folders, module_folder, modules, walk,
-};
+use crate::rust_modules::{Build, File, Item, Module, inline_folders, module_folder, walk};
 
 /// The cloud profile crate, which writes the public cloud's names down.
 const PROFILES: &str = "crates/azure-double-cloud/";
@@ -81,27 +79,73 @@ pub(super) fn check(
     let hosts = public_hosts();
     let applications = applications();
     let mut findings = Vec::new();
-    let mut declarations = Vec::new();
+    let declared = declarations(sources, manifests, outside, |path, item| match item {
+        Ok(Item::Literal(literal)) => {
+            findings.extend(finding(path, &hosts, &applications, literal));
+        }
+        Ok(_) => {}
+        Err(error) => findings.push(Finding::error(
+            path,
+            error.span().start().line,
+            "The cloud name rule can't read this file as Rust tokens.",
+        )),
+    });
+    let test = test_files(
+        sources,
+        outside,
+        &declared.roots,
+        &declared.untold,
+        &declared.modules,
+    );
+    findings.retain(|finding| !test.contains(&finding.path));
+    findings
+}
+
+/// The files among `files`, one workspace member's Rust files under `src`, that only test code
+/// compiles, as this rule decides them. `manifests` maps the member's `Cargo.toml` to its text, and
+/// `outside` maps each of its other Rust files to its text.
+pub(super) fn test_only(
+    files: &BTreeMap<String, String>,
+    manifests: &BTreeMap<String, String>,
+    outside: &BTreeMap<String, String>,
+) -> BTreeSet<String> {
+    let declared = declarations(files, manifests, outside, |_, _| {});
+    test_files(
+        files,
+        outside,
+        &declared.roots,
+        &declared.untold,
+        &declared.modules,
+    )
+}
+
+/// The `mod name;` declarations of one or more crates, with the roots of their Cargo targets and
+/// the crates whose targets can't be told.
+struct Declarations<'a> {
+    modules: Vec<(&'a str, Module)>,
+    roots: BTreeSet<String>,
+    untold: BTreeSet<String>,
+}
+
+/// Reads the declarations in `sources`, the files under `src`, and in each file in `outside` that
+/// production code may load. `visit` gets each other item of each file in `sources`, or the error
+/// that keeps the file from being read as Rust tokens.
+fn declarations<'a>(
+    sources: &'a BTreeMap<String, String>,
+    manifests: &BTreeMap<String, String>,
+    outside: &'a BTreeMap<String, String>,
+    mut visit: impl FnMut(&str, Result<Item<'_>, LexError>),
+) -> Declarations<'a> {
+    let mut modules = Vec::new();
     let (roots, mut untold) = targets(sources, outside, manifests);
     for (path, text) in sources {
-        let tokens = match TokenStream::from_str(text) {
-            Ok(tokens) => tokens,
-            Err(error) => {
-                findings.push(Finding::error(
-                    path,
-                    error.span().start().line,
-                    "The cloud name rule can't read this file as Rust tokens.",
-                ));
-                continue;
-            }
-        };
-        walk(tokens, &mut |item| match item {
-            Item::Literal(literal) => {
-                findings.extend(finding(path, &hosts, &applications, literal));
-            }
-            Item::Module(module) => declarations.push((path.as_str(), module)),
-            Item::Test(_) => {}
-        });
+        match TokenStream::from_str(text) {
+            Ok(tokens) => walk(tokens, &mut |item| match item {
+                Item::Module(module) => modules.push((path.as_str(), module)),
+                item => visit(path, Ok(item)),
+            }),
+            Err(error) => visit(path, Err(error)),
+        }
     }
     // Modules can leave `src` and come back, so the rule follows each declaration outside a
     // test-only item, from every file under `src` and every root outside it, into each file outside
@@ -113,7 +157,7 @@ pub(super) fn check(
         .map(|(path, _)| path.as_str())
         .collect();
     let mut followed: BTreeSet<&str> = queue.iter().copied().collect();
-    for (path, module) in &declarations {
+    for (path, module) in &modules {
         follow(outside, &roots, path, module, &mut followed, &mut queue);
     }
     while let Some(path) = queue.pop() {
@@ -129,29 +173,14 @@ pub(super) fn check(
         });
         for module in found {
             follow(outside, &roots, path, &module, &mut followed, &mut queue);
-            declarations.push((path, module));
+            modules.push((path, module));
         }
     }
-    let test = test_files(sources, outside, &roots, &untold, &declarations);
-    findings.retain(|finding| !test.contains(&finding.path));
-    findings
-}
-
-/// The files among `files`, one workspace member's Rust files by path, that only test code
-/// compiles, as this rule decides them. `manifests` maps the member's `Cargo.toml` to its text.
-pub(super) fn test_only(
-    files: &BTreeMap<String, String>,
-    manifests: &BTreeMap<String, String>,
-) -> BTreeSet<String> {
-    let (roots, untold) = targets(files, &BTreeMap::new(), manifests);
-    let mut declarations = Vec::new();
-    for (path, text) in files {
-        // A file that isn't Rust tokens declares no module.
-        for module in modules(text).unwrap_or_default() {
-            declarations.push((path.as_str(), module));
-        }
+    Declarations {
+        modules,
+        roots,
+        untold,
     }
-    test_files(files, &BTreeMap::new(), &roots, &untold, &declarations)
 }
 
 /// Queues each file in `outside` that `module`, declared in `from` outside a test-only item, may
