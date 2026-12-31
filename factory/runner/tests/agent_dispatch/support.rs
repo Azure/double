@@ -1,6 +1,6 @@
 //! A private run directory, and helpers that run `runner` and `agent-dispatch` as separate
 //! processes with this test binary standing in for the agent program.
-use crate::stand_in;
+use crate::{executable_copy::copy_executable, stand_in};
 use serde_json::Value;
 use std::{
     cell::Cell,
@@ -342,7 +342,7 @@ fn copilot_copy(dir: &Path) -> PathBuf {
     };
     fs::create_dir_all(dir).unwrap();
     let copy = dir.join(name);
-    fs::copy(env::current_exe().unwrap(), &copy).unwrap();
+    copy_executable(&env::current_exe().unwrap(), &copy);
     copy
 }
 
