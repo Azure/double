@@ -356,6 +356,53 @@ fn a_service_is_complete_only_at_its_newest_version_with_no_api_left_out() {
 }
 
 #[test]
+fn a_pin_that_counts_part_of_a_file_checks_off_its_operations_but_not_the_service() {
+    let scratch = Scratch::new("part-of-a-file");
+    implement_get_secret(&scratch);
+    let file = "specification/vault/stable/7.5/secrets.json";
+    let pin = |path: &str| {
+        format!("{REGISTRY}      unpinned: []\n      only_paths:\n        {file}: [{path}]\n")
+    };
+    scratch.write("docs/services/services.yaml", &pin("/secrets"));
+    let mut snapshot: serde_json::Value = serde_json::from_str(SNAPSHOT).unwrap();
+    snapshot["services"][0]["newer_stable"] = serde_json::json!([]);
+    snapshot["services"][0]["only_paths"] = serde_json::json!({file: ["/secrets"]});
+    scratch.write("docs/services/specs.json", &snapshot.to_string());
+
+    let written = scratch.coverage(&[]);
+
+    assert!(written.status.success(), "{}", stderr(&written));
+    let left_out = "Only the operations of `secrets.json` under `/secrets` are counted.";
+    let page = scratch.read("docs/services/vault/README.md");
+    assert!(page.contains(left_out), "{page}");
+    assert!(page.contains("implements 2 of 2 operations"), "{page}");
+    for (test, operation) in [
+        ("sets_a_secret", "SetSecret"),
+        ("gets_a_secret", "GetSecret"),
+    ] {
+        assert!(
+            page.contains(&format!(
+                "| [✅](../../../crates/server/tests/vault.rs \"{test}\") | [{operation}]("
+            )),
+            "{page}"
+        );
+    }
+    let coverage = scratch.read("docs/services.md");
+    let row = coverage
+        .lines()
+        .find(|line| line.contains("[Vault]"))
+        .expect("the service has a row");
+    assert!(row.starts_with("| 🟡 |"), "{row}");
+    assert!(row.contains(left_out), "{row}");
+
+    scratch.write("docs/services/services.yaml", &pin("/keys"));
+    assert_eq!(
+        failed_check(&scratch),
+        "docs/services/specs.json doesn't match the spec pin of vault in docs/services/services.yaml. Run `cargo xtask coverage --refresh`.\n"
+    );
+}
+
+#[test]
 fn the_check_fails_on_stale_counts() {
     let scratch = Scratch::written("stale-counts");
     let page = scratch.read("docs/services.md");

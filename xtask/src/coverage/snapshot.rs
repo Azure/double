@@ -2,12 +2,13 @@
 //! repository and checked in, so the coverage check runs offline.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
 use serde_json::{Value, json};
 
-use super::pins::Pin;
+use super::pins::{Pin, under};
 
 /// The raw file host of the specs repository.
 const RAW: &str = "https://raw.githubusercontent.com/Azure/azure-rest-api-specs";
@@ -34,6 +35,8 @@ pub(crate) struct Spec {
     pub(crate) commit: String,
     pub(crate) api_version: String,
     pub(crate) files: Vec<String>,
+    /// The paths whose operations the entry holds, for each file that the pin counts in part.
+    pub(crate) only_paths: BTreeMap<String, Vec<String>>,
     /// The files that the pin leaves out of a stable version newer than a pinned file's own, in the
     /// same surface at the pinned commit.
     pub(crate) newer_stable: Vec<String>,
@@ -41,12 +44,13 @@ pub(crate) struct Spec {
 }
 
 impl Spec {
-    /// Whether the snapshot entry was read for `pin`'s commit, version, and files.
+    /// Whether the snapshot entry was read for `pin`'s commit, version, files, and paths.
     pub(crate) fn matches(&self, pin: &Pin) -> bool {
         self.short == pin.short
             && self.commit == pin.commit
             && self.api_version == pin.api_version
             && self.files == pin.files
+            && self.only_paths == pin.only_paths
     }
 }
 
@@ -68,14 +72,18 @@ pub(crate) fn to_text(specs: &[Spec]) -> String {
                     })
                 })
                 .collect();
-            json!({
+            let mut service = json!({
                 "short": spec.short,
                 "commit": spec.commit,
                 "api_version": spec.api_version,
                 "files": spec.files,
                 "newer_stable": spec.newer_stable,
                 "operations": operations,
-            })
+            });
+            if !spec.only_paths.is_empty() {
+                service["only_paths"] = json!(spec.only_paths);
+            }
+            service
         })
         .collect();
     let text = serde_json::to_string_pretty(&json!({ "services": services }))
@@ -119,6 +127,12 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
                     .collect::<Option<Vec<_>>>()
             };
             let files = strings("files").ok_or_else(malformed)?;
+            let only_paths = match &service["only_paths"] {
+                Value::Null => BTreeMap::new(),
+                paths => serde_json::from_value(paths.clone())
+                    .ok()
+                    .ok_or_else(malformed)?,
+            };
             let newer_stable = strings("newer_stable").ok_or_else(malformed)?;
             // The page names each of these files with its version and says that it isn't pinned.
             if newer_stable
@@ -133,6 +147,7 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
                 api_version: string(service, "api_version").ok_or_else(malformed)?,
                 newer_stable,
                 files,
+                only_paths,
                 operations,
             })
         })
@@ -153,7 +168,7 @@ pub(crate) fn refresh(
             let mut newer_stable: Vec<String> = Vec::new();
             for file in &pin.files {
                 let text = fetch(&format!("{RAW}/{}/{file}", pin.commit))?;
-                operations.extend(operations_in(file, &text)?);
+                operations.extend(counted_in(pin, file, &text)?);
                 let folder = location(file).ok_or_else(|| {
                     format!(
                         "The specification file {file} isn't in a `stable/<version>/` or `preview/<version>/` folder."
@@ -170,11 +185,34 @@ pub(crate) fn refresh(
                 commit: pin.commit.clone(),
                 api_version: pin.api_version.clone(),
                 files: pin.files.clone(),
+                only_paths: pin.only_paths.clone(),
                 newer_stable,
                 operations,
             })
         })
         .collect()
+}
+
+/// The operations of `file`, whose text is `text`, that `pin` counts, in file order. A path in the
+/// pin's `only_paths` without an operation is an error, so that a mistyped path can't leave
+/// operations out unseen.
+fn counted_in(pin: &Pin, file: &str, text: &str) -> Result<Vec<Operation>, String> {
+    let mut operations = operations_in(file, text)?;
+    let empty = pin.only_paths.get(file).and_then(|paths| {
+        paths.iter().find(|only| {
+            !operations
+                .iter()
+                .any(|operation| under(only, &operation.path))
+        })
+    });
+    if let Some(only) = empty {
+        return Err(format!(
+            "The spec pin of {} gives {file} the path `{only}` in `only_paths`, but the file has no operation there.",
+            pin.short
+        ));
+    }
+    operations.retain(|operation| pin.counts(file, &operation.path));
+    Ok(operations)
 }
 
 /// The files that `pin` leaves out of the newest stable version that is newer than `folder`'s own
@@ -421,6 +459,7 @@ mod tests {
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "7.5".to_owned(),
             files: vec!["specification/vault/stable/7.5/secrets.json".to_owned()],
+            only_paths: BTreeMap::new(),
             optional_version: Vec::new(),
             endpoint_paths: Vec::new(),
             unpinned: Some(Vec::new()),
@@ -507,6 +546,52 @@ mod tests {
         assert_eq!(specs[0].operations.len(), 3);
         assert!(specs[0].matches(&pin()));
         assert_eq!(from_text(&to_text(&specs)).unwrap(), specs);
+    }
+
+    #[test]
+    fn refresh_keeps_only_the_operations_under_the_pins_paths() {
+        let file = pin().files.remove(0);
+        let document = r#"{"paths": {
+"/secrets/{name}": {"get": {
+"operationId": "GetSecret"}},
+"/keys/{name}": {"get": {
+"operationId": "GetKey"}}}}"#;
+        let fetch = |url: &str| -> Result<String, String> {
+            Ok(if url.starts_with(RAW) {
+                document
+            } else {
+                r#"[{"name":"7.5","type":"dir"}]"#
+            }
+            .to_owned())
+        };
+        let only = |paths: &[&str]| {
+            let mut pin = pin();
+            let paths = paths.iter().map(ToString::to_string).collect();
+            pin.only_paths = BTreeMap::from([(file.clone(), paths)]);
+            pin
+        };
+
+        let specs = refresh(&[only(&["/keys"])], &fetch).unwrap();
+
+        let ids: Vec<&str> = specs[0]
+            .operations
+            .iter()
+            .map(|one| one.id.as_str())
+            .collect();
+        assert_eq!(ids, ["GetKey"]);
+        assert_eq!(from_text(&to_text(&specs)).unwrap(), specs);
+        let shapeless = to_text(&specs).replace("\"/keys\"\n", "7\n");
+        assert_eq!(
+            from_text(&shapeless).unwrap_err(),
+            "The operations snapshot doesn't have the shape `cargo xtask coverage --refresh` writes. Run it again."
+        );
+        assert!(specs[0].matches(&only(&["/keys"])));
+        assert!(!specs[0].matches(&only(&["/keys", "/secrets"])));
+        assert!(!specs[0].matches(&pin()));
+        assert_eq!(
+            refresh(&[only(&["/keys", "/certificates"])], &fetch).unwrap_err(),
+            "The spec pin of vault gives specification/vault/stable/7.5/secrets.json the path `/certificates` in `only_paths`, but the file has no operation there."
+        );
     }
 
     #[test]
@@ -734,6 +819,7 @@ mod tests {
                 commit: pin().commit,
                 api_version: "7.5".to_owned(),
                 files: pin().files,
+                only_paths: BTreeMap::new(),
                 newer_stable: vec![file.to_owned()],
                 operations: Vec::new(),
             }]);

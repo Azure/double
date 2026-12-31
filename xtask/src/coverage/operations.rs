@@ -207,6 +207,7 @@ mod tests {
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "7.5".to_owned(),
             files: Vec::new(),
+            only_paths: BTreeMap::new(),
             newer_stable: Vec::new(),
             operations: operations
                 .iter()

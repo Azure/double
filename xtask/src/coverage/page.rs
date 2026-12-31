@@ -118,7 +118,8 @@ pub(crate) struct Coverage {
     implemented: usize,
     total: usize,
     /// Each pinned file's API, with the count of its operations alone, then the sentences about
-    /// newer stable versions and about the APIs that no pinned file holds.
+    /// newer stable versions, about the files counted in part, and about the APIs that no pinned
+    /// file holds.
     apis: Vec<String>,
     /// Whether all of the service is implemented.
     complete: bool,
@@ -233,7 +234,7 @@ impl Surface {
 }
 
 /// `parts` joined as an English list: `a and b`, or `a, b, and c`.
-fn joined(parts: &[String]) -> String {
+pub(super) fn joined(parts: &[String]) -> String {
     match parts {
         [] => String::new(),
         [one] => one.clone(),
@@ -274,6 +275,8 @@ pub(crate) fn replace_coverage(page: &str, block: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::super::snapshot::Operation;
     use super::*;
 
@@ -291,6 +294,7 @@ mod tests {
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "7.5".to_owned(),
             files: vec!["specification/vault/stable/7.5/secrets.json".to_owned()],
+            only_paths: BTreeMap::new(),
             newer_stable: (newest != "7.5")
                 .then(|| format!("specification/vault/stable/{newest}/secrets.json"))
                 .into_iter()
@@ -310,6 +314,7 @@ mod tests {
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "7.5".to_owned(),
             files: Vec::new(),
+            only_paths: BTreeMap::new(),
             optional_version: Vec::new(),
             endpoint_paths: Vec::new(),
             unpinned: Some(Vec::new()),
@@ -407,6 +412,24 @@ mod tests {
                 "The service may have more APIs, which aren't counted.".to_owned()
             )
         );
+    }
+
+    #[test]
+    fn a_complete_count_is_partial_while_the_pin_counts_part_of_a_file() {
+        let named = BTreeSet::from(["SetSecret", "GetSecret"]);
+        let mut pin = pin();
+        pin.only_paths = BTreeMap::from([(
+            "specification/vault/stable/7.5/secrets.json".to_owned(),
+            vec!["/secrets".to_owned()],
+        )]);
+        let left_out = "Only the operations of `secrets.json` under `/secrets` are counted.";
+
+        let row = coverage_row(&pin, &spec("7.5"), &named);
+
+        assert_eq!(row.icon(), "🟡");
+        assert_eq!(row.apis[1..], [left_out]);
+        let text = render(&pin, &spec("7.5"), &named, &[]);
+        assert!(text.contains(&format!(" {left_out}\n")), "{text}");
     }
 
     #[test]
