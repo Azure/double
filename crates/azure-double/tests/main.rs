@@ -5,6 +5,7 @@
 
 mod support;
 
+mod add_password;
 mod addressing;
 mod app_configuration;
 mod app_configuration_access;

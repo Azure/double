@@ -75,6 +75,8 @@ pub(crate) struct ClientSecret {
     pub(crate) secret: String,
     pub(crate) start: Option<String>,
     pub(crate) end: Option<String>,
+    /// The `keyId` of a secret the directory generated, which no document holds.
+    pub(crate) generated: Option<String>,
 }
 
 /// One version of a tenant: everything in it at one moment. A change to the directory makes a new
@@ -282,11 +284,53 @@ impl Tenant {
             .unwrap_or_default()
     }
 
+    /// Keeps each generated secret of `previous` whose `keyId` the application with the same
+    /// object id still has without a `secretText`, with the dates the application has now. The
+    /// application's `appId` may differ from the one it had.
+    pub(crate) fn keep_generated_secrets(&mut self, previous: &Tenant) {
+        for (old_app_id, secrets) in &previous.client_secrets {
+            let application = previous
+                .application_by_app_id(old_app_id)
+                .and_then(|old| self.resource(Collection::Applications, old.id()));
+            let Some(application) = application else {
+                continue;
+            };
+            let Some(app_id) = application.graph.get("appId").and_then(Value::as_str) else {
+                continue;
+            };
+            let app_id = app_id.to_ascii_lowercase();
+            let kept: Vec<ClientSecret> = secrets
+                .iter()
+                .filter_map(|secret| {
+                    let key_id = secret.generated.as_deref()?;
+                    let credential = application
+                        .document
+                        .get("passwordCredentials")?
+                        .as_array()?
+                        .iter()
+                        .find(|credential| {
+                            credential["keyId"] == key_id && credential["secretText"].is_null()
+                        })?;
+                    let text = |name: &str| credential[name].as_str().map(str::to_owned);
+                    Some(ClientSecret {
+                        secret: secret.secret.clone(),
+                        start: text("startDateTime"),
+                        end: text("endDateTime"),
+                        generated: secret.generated.clone(),
+                    })
+                })
+                .collect();
+            if !kept.is_empty() {
+                self.client_secrets.entry(app_id).or_default().extend(kept);
+            }
+        }
+    }
+
     /// Reports whether `secret` is one of the `secretText` values the document gives the
-    /// application whose `appId` is `app_id`. When `now` is an RFC 3339 UTC time, such as
-    /// `2026-12-12T02:42:30Z`, a credential counts only from its `startDateTime` to its
-    /// `endDateTime`; the times compare as text, so give them in UTC with a `Z`. The comparison
-    /// takes the same time wherever the secrets differ.
+    /// application whose `appId` is `app_id`, or one the directory generated for it. When `now`
+    /// is an RFC 3339 UTC time, such as `2026-12-12T02:42:30Z`, a credential counts only from its
+    /// `startDateTime` to its `endDateTime`; the times compare as text, so give them in UTC with
+    /// a `Z`. The comparison takes the same time wherever the secrets differ.
     #[must_use]
     pub fn verify_client_secret(&self, app_id: &str, secret: &str, now: Option<&str>) -> bool {
         let Some(secrets) = self.client_secrets.get(&app_id.to_ascii_lowercase()) else {
@@ -302,7 +346,8 @@ impl Tenant {
     }
 
     /// The tenant as a tenant document, with each collection's resources in id order. Importing
-    /// it gives the same tenant.
+    /// it gives the same tenant, except for the secrets the directory generated, which no
+    /// document holds.
     #[must_use]
     pub fn document(&self) -> Map<String, Value> {
         let mut document = Map::new();

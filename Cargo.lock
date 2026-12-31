@@ -247,6 +247,7 @@ dependencies = [
 name = "azure-double-directory"
 version = "0.1.0"
 dependencies = [
+ "azure-double-ambient",
  "azure-double-guid",
  "azure-double-provider",
  "azure-double-state",
@@ -254,6 +255,7 @@ dependencies = [
  "ring",
  "serde_json",
  "shuttle",
+ "time",
 ]
 
 [[package]]

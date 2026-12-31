@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use azure_double_provider::registry::{Built, Declaration, Handle};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, Handle};
 
 use crate::{Directory, Management};
 
@@ -18,13 +18,18 @@ pub fn declaration() -> Declaration {
     Declaration::new(
         "directory",
         "The tenant store, and the tenant management operations.",
-        |_| {
+        |handles| {
             let directory = Arc::new(Directory::new());
+            let clock = handles.require(&CLOCK)?;
             Ok(Built::new()
-                .provider(Box::new(Management::new(Arc::clone(&directory))))
+                .provider(Box::new(Management::with_clock(
+                    Arc::clone(&directory),
+                    clock,
+                )))
                 .offer(&DIRECTORY, directory))
         },
     )
+    .needs(&CLOCK)
     .offers(&DIRECTORY)
     .management(&["tenants"])
 }

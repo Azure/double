@@ -269,7 +269,7 @@ eachTheme("management_areas_list_what_the_instance_declares", async (t, theme) =
   }
   const expected = [...groups].map(([area, n]) =>
     `${area[0].toUpperCase()}${area.slice(1)} · ${n} management operation${n === 1 ? "" : "s"}`);
-  assert.ok(expected.includes("Tenant · 8 management operations"), expected.join("; "));
+  assert.ok(expected.includes("Tenant · 9 management operations"), expected.join("; "));
   assert.deepEqual(await areas().getByRole("listitem").allInnerTexts(), expected);
   assert.equal(await areas().getByText("No management areas").count(), 0);
 
