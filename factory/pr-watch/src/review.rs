@@ -65,6 +65,8 @@ pub(crate) struct Prepared {
     texts: [PathBuf; 4],
     /// The step contract that the trusted branch's workflow holds the review to.
     pub(crate) contract: u8,
+    /// The base that the review compares the head with: where it left the target branch.
+    pub(crate) base: String,
 }
 
 /// What preparing a review found.
@@ -177,6 +179,7 @@ pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Pre
         input,
         texts,
         contract,
+        base,
     }))
 }
 
@@ -290,8 +293,8 @@ fn fetch_earlier(
         &["fetch", "--quiet", "--no-tags", setup.source, &reference],
     );
     let found = fetched.and_then(|()| {
-        let base = earlier_base(mirror, &earlier, target)?;
         let head = format!("review-{number}");
+        let base = earlier_base(mirror, &earlier, target, &head)?;
         let args = [
             "--base",
             target,
@@ -325,7 +328,7 @@ fn fetch_earlier(
         }),
         Err(error) => {
             crate::log(&format!(
-                "#{number}: reviewing from the start, because the earlier head {} can't be read: {error}",
+                "#{number}: reviewing from the start, because the earlier review of {} can't be compared: {error}",
                 earlier.head
             ));
             None
@@ -335,8 +338,14 @@ fn fetch_earlier(
 
 /// The base the earlier review read: the one its report names, when that commit is in the
 /// earlier head's history, even if the target branch was rewritten since, or else where the
-/// earlier head left the target branch.
-fn earlier_base(mirror: &Path, earlier: &Earlier, target: &str) -> Result<String, String> {
+/// earlier head left the target branch. A review of the `current` head has no such second choice: it
+/// read another base, and comparing the head with itself would show no change.
+fn earlier_base(
+    mirror: &Path,
+    earlier: &Earlier,
+    target: &str,
+    current: &str,
+) -> Result<String, String> {
     let named = earlier
         .report
         .split_once(" against base `")
@@ -353,6 +362,9 @@ fn earlier_base(mirror: &Path, earlier: &Earlier, target: &str) -> Result<String
         if held.0 == Some(0) {
             return Ok(base.to_owned());
         }
+    }
+    if text("git", &["rev-parse", current], Some(mirror))? == earlier.head {
+        return Err("it read another base, which isn't in the head's history".to_owned());
     }
     text("git", &["merge-base", &earlier.head, target], Some(mirror))
 }

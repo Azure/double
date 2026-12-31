@@ -3,7 +3,9 @@
 use crate::api::{HOST, LABEL, pages};
 use crate::claim::{Comment, User};
 use crate::gh::{self, REPOSITORY};
+use crate::process;
 use serde::Deserialize;
+use serde_json::Value;
 use std::path::Path;
 
 /// What the review needs from a pull request.
@@ -65,6 +67,31 @@ pub(crate) fn opener(number: u64) -> Result<Opener, String> {
         HOST[0],
         HOST[1],
     ])
+}
+
+/// Where `head` left `base`, a branch or a commit, or `None` when GitHub knows no such base.
+pub(crate) fn merge_base(base: &str, head: &str) -> Result<Option<String>, String> {
+    // A branch's name can hold these characters, which a URL gives another meaning.
+    let base = base.replace('%', "%25").replace('#', "%23");
+    let list = format!("repos/{REPOSITORY}/compare/{base}...{head}");
+    let (code, out) = process::output(
+        "gh",
+        &["api", &list, HOST[0], HOST[1]],
+        None,
+        &[("GH_PROMPT_DISABLED", "1"), ("GH_TELEMETRY", "0")],
+    )?;
+    let answer: Value = serde_json::from_slice(&out).unwrap_or_default();
+    if code != Some(0) {
+        return if answer["status"] == "404" {
+            Ok(None)
+        } else {
+            Err(format!("GitHub couldn't compare {base} with {head}"))
+        };
+    }
+    answer["merge_base_commit"]["sha"]
+        .as_str()
+        .map(|sha| Some(sha.to_owned()))
+        .ok_or_else(|| format!("GitHub returned no merge base of {base} and {head}"))
 }
 
 #[derive(Deserialize)]
