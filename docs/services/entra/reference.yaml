@@ -9,27 +9,31 @@
 #   summary          One line for the page's table.
 #   in_full          The item in full, where the page shows it shortened.
 #   status           A label from `statuses` below.
+#   note             A label from `notes` below, which narrows the status.
 #   behavior         What the authority does for the route.
 #   local_check      What the check ran and what it found.
 #   open_validation  The open validation's name, what is known, and its source.
 #
-# The page shows each entry's operation or scenario, summary and status, and links here for the rest. See
+# The page shows each entry's operation or scenario, summary, status and note, and links here for the rest. See
 # docs/xtask.md#tables-from-yaml-files for the format.
 statuses:
+  - label: ✅
+    meaning: Implemented, and automated tests in this repository check it.
+  - label: 🟡
+    meaning: Works, with the limit that the note names.
+  - label: ❌
+    meaning: The route returns `unsupported_operation`.
   - label: served
     meaning: The authority serves the route.
-  - label: unsupported
-    meaning: The route returns `unsupported_operation`.
   - label: passed
     meaning: A released-client run passed; CI doesn't run it.
-  - label: tested
-    meaning: Automated tests in this repository check the behavior.
-  - label: test-setting
-    meaning: Passes only with a test-environment setting, outside the application's code.
   - label: gap
     meaning: The released client can't validate Azure Double's authority.
   - label: open
     meaning: Validation is open; its expected result isn't replaced with a guess.
+notes:
+  - label: test setting
+    meaning: Passes only with a test-environment setting, outside the application's code.
 operations:
   routes:
     heading: Method and path
@@ -111,7 +115,7 @@ operations:
           - method: POST
             path: /{tenant}/oauth2/token
         summary: Listed in the v1.0 metadata; clients use the v2.0 endpoints.
-        status: unsupported
+        status: ❌
         behavior: Listed in the v1.0 metadata; return `unsupported_operation`. Clients use the v2.0 endpoints
 scenarios:
   local-coverage:
@@ -127,15 +131,15 @@ scenarios:
         local_check: Passed. One selection returned the browser to the application (HTTP 302) and redemption succeeded (HTTP 200). A separate observer verified the home account's object and tenant IDs, the inviting tenant's guest object and tenant IDs, and both issuers.
       - scenario: '[Guest account picker](../../../crates/azure-double/tests/entra_tenancy.rs)'
         summary: HTTP tests check the picker, `client_info` and the inviting tenant's claims.
-        status: tested
+        status: ✅
         local_check: The HTTP tests submit the local picker, compare `client_info` on the callback and code redemption with the home account, and verify the inviting tenant's token claims and the ID token's `idp`. They also check a mismatched home tenant and the home member choice at both aliases.
       - scenario: Unregistered redirect URI ([browser](../../../portal/tests/management/signin.test.mjs), [HTTP](../../../crates/azure-double/tests/entra_tenancy.rs))
         summary: An unregistered `redirect_uri` gets HTTP 400 and never reaches the callback.
-        status: tested
+        status: ✅
         local_check: 'An authorization request''s `redirect_uri` [must exactly match a registered redirect URI](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow#request-an-authorization-code). The browser test, in Edge 159.0.4402.55, opens the request at the tenant endpoint and gets the HTTP 400 page with an alert, focus on the heading, and no request to the callback. It retries with the registered address and checks that the original state returns once. The HTTP tests check the page and the JSON `invalid_request` response at `organizations` and `common`. They also send a GET with `Sec-Fetch-Dest: empty` and a form POST with `Sec-Fetch-Dest: document`, and check that both still receive HTTP 400 JSON.'
       - scenario: '[Authorization errors](README.md#authorization-errors) ([tenant](../../../crates/azure-double/tests/entra.rs), [aliases](../../../crates/azure-double/tests/entra_alias.rs))'
         summary: HTTP tests check that refusals reach registered callbacks only.
-        status: tested
+        status: ✅
         local_check: The HTTP tests check `query` redirects and `form_post` forms for refused flows and missing grants, with and without `state`. They also check that unsupported modes, response types that default to `fragment` outside `form_post`, unregistered clients or callbacks, and applications that are not multitenant at `organizations` receive HTTP 400 JSON without a `Location` header. The tests check that callbacks with an unsupported scheme or a fragment receive that response for authorization and sign-out, without a form. A signed-in browser receives a missing-grant error and `state` at the registered callback at the tenant and `organizations` endpoints.
       - scenario: '[Authorization error with released MSAL for Python 1.40.0](../../../tests/acceptance/entra/authorize_error.py)'
         summary: MSAL reads the callback error without requesting a token.
@@ -155,11 +159,12 @@ scenarios:
         local_check: Passed in an Azure Linux 4 container with only the loopback interface, with `--addressing named --name-suffix team.localhost`. An unmodified `ConfidentialClientApplication` asked for `User.Read` through `initiate_auth_code_flow`, the script posted the member's password to the address MSAL built, and `acquire_token_by_auth_code_flow` redeemed the code. `acquire_token_silent` with `force_refresh=True` then redeemed the cached refresh token. Both access tokens were v1.0 tokens for `https://graph.team.localhost` from `https://sts.team.localhost/{tenant-id}/`, and Microsoft Graph returned the member for each.
       - scenario: '[v1.0 issuer and bare scope in both setups](../../../crates/azure-double/tests/addressing.rs)'
         summary: HTTP tests check v1.0 tokens under the default cloud and Azure Double's own.
-        status: tested
+        status: ✅
         local_check: The HTTP tests sign in for `User.Read offline_access` and refresh for `User.Read` under the default and under Azure Double's own cloud, and check each token's `ver`, `aud` and `iss` and Microsoft Graph's answer. They also check that Resource Manager and Key Vault accept a v1.0 token from `sts.<suffix>`.
       - scenario: '[Azure CLI 2.94.1 with `AZURE_CORE_INSTANCE_DISCOVERY=false`](../../../crates/azure-double/tests/cloud_register.rs)'
         summary: The Azure CLI signs in with instance discovery turned off.
-        status: test-setting
+        status: 🟡
+        note: test setting
         local_check: 'The test signs the Azure CLI in at the registered authority with this setting in its environment and reads a subscription. Under `--addressing named` with every default, it registers the cloud from the settings `azure-double cloud settings` prints, signs in as a service principal, and lists the tenant''s users through Microsoft Graph with `az ad user list`. It then repeats the sign-in and the list in the cloud that `az cloud register` discovers from Resource Manager''s address alone. In both clouds the Azure CLI connects only to names under the name suffix, and each token it holds is for Resource Manager''s or Microsoft Graph''s audience under the suffix and names no host outside it. The tests build only with the `engine` feature and run outside `cargo xtask ci`: `cargo test --locked -p azure-double --features engine --test cloud_register -- --test-threads=1`. A setting in the test environment, outside the code, so acceptable; it turns off instance discovery and authority validation, as [Instance discovery](README.md#instance-discovery) shows, and [#389](https://github.com/Azure/double/issues/389) reviews it.'
       - scenario: MSAL for Python 1.40.0 (documented options), Azure Identity, MSAL.NET 4.93.0
         summary: None can validate Azure Double's authority.
