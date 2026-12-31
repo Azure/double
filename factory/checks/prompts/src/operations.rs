@@ -397,7 +397,14 @@ impl<'a> Task<'a> {
         if output.status.success() {
             return None;
         }
-        let text = printed(&output.stdout, &output.stderr);
+        // The task prints its findings to standard output and their count to standard error. A
+        // repair task keeps the end, so the findings follow standard error.
+        let text = [&output.stderr, &output.stdout]
+            .map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned())
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
         Some(defect(
             "content-lint",
             if text.is_empty() {

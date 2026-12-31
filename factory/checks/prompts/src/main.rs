@@ -19,7 +19,7 @@
 //!   usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 54` to every step, the official-integration
+//!   The service-build workflow passes `--contract 56` to every step, the official-integration
 //!   workflow `--contract 52`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
@@ -218,6 +218,10 @@
 //!   A run that started under contract 52 or earlier keeps `crates`, a crate for every protocol
 //!   other than HTTP, and a listener for every one with a default port, except, from contract 16,
 //!   a protocol whose every answered operation sets `served_in`.
+//!
+//!   From contract 56, select-scope fails `matrix-wording` when the text the coverage matrix
+//!   copies breaks a content wording rule of `cargo xtask lint-content`: the `experience`,
+//!   `tradeoffs`, and `sources` of each experience whose `choice` is `not-emulated`.
 //!
 //!   A test-client-view output a run retains cites, as each scenario's `artifact`, only files
 //!   that attempt wrote in the run's `client-view` folder, failing `client-file-missing` or
@@ -513,7 +517,7 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
     "package-record-missing",
 ];
 
-/// The newest step contract this check knows, [`late::NOT_EMULATED`]. Contract 19 adds
+/// The newest step contract this check knows, [`docs::MATRIX_WORDING`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
@@ -530,9 +534,11 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// evaluation that records a repair for the builder to the build and carries its follow-ups to
 /// the published result, contract 52, [`official::COMMITTED`], takes the official
 /// integration only as a commit, contract 53, [`crates::REGISTERED`], records where each
-/// protocol is implemented in the protocol registry, and contract 54, [`late::NOT_EMULATED`],
-/// lets a build remove its own service from the services that aren't emulated.
-const CURRENT: u8 = late::NOT_EMULATED;
+/// protocol is implemented in the protocol registry, contract 54, [`late::NOT_EMULATED`], lets a
+/// build remove its own service from the services that aren't emulated, and contract 56,
+/// [`docs::MATRIX_WORDING`], holds the scope text the coverage matrix copies to the content wording
+/// rules.
+const CURRENT: u8 = docs::MATRIX_WORDING;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
@@ -1116,6 +1122,9 @@ fn routed<'v>(
         }
         if contract >= crates::REGISTERED {
             defects.extend(crates::retired(value));
+        }
+        if contract >= docs::MATRIX_WORDING {
+            defects.extend(docs::wording(value));
         }
     } else {
         let conditions = workflow::ambient_conditions(workflow)?;

@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-markdown"
 version = "0.1.0"
-description = "Reads a Markdown page for the checks of its links and tables."
+description = "Reads a Markdown page for the checks of its links, tables, and wording."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

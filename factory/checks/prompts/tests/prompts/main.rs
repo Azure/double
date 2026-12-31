@@ -134,6 +134,10 @@ const TESTS: &[harness::Test] = &[
         image::docs_check_runs_the_content_lint_in_the_build_image,
     ),
     (
+        "docs_repair_prompt_keeps_the_content_lint_finding",
+        image::docs_repair_prompt_keeps_the_content_lint_finding,
+    ),
+    (
         "draft_check_skips_what_needs_the_build_image",
         image::draft_check_skips_what_needs_the_build_image,
     ),
@@ -689,6 +693,10 @@ const TESTS: &[harness::Test] = &[
     (
         "unknown_runner_outcome_is_a_rejection",
         contract::unknown_runner_outcome_is_a_rejection,
+    ),
+    (
+        "scope_wording_the_matrix_copies_is_checked",
+        coverage::scope_wording_the_matrix_copies_is_checked,
     ),
     (
         "operations_join_on_method_and_path",

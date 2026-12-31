@@ -57,6 +57,10 @@ const PAGES: &str = "docs/services";
 /// The file name of a service's root page in its folder.
 const ROOT_PAGE: &str = "README.md";
 
+/// The step contract from which select-scope passes the content wording rules in the text the
+/// matrix copies from its output.
+pub(crate) const MATRIX_WORDING: u8 = 56;
+
 /// Text copied from a step output into one matrix cell. The outputs link repository files from
 /// the repository root, so each such link is rewritten to resolve from a folder in [`PAGES`].
 fn copied(value: &str) -> String {
@@ -472,6 +476,36 @@ fn unsupported(scope: &Value, scenarios: &Value) -> Vec<(String, String)> {
         }
     }
     rows
+}
+
+/// The content wording rules that the text the matrix copies from `scope` breaks: each
+/// experience the double doesn't emulate, with its tradeoffs and sources. A docs attempt can't
+/// change that text, so select-scope fixes it.
+pub(crate) fn wording(scope: &Value) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    for (index, experience) in items(scope, "experiences").iter().enumerate() {
+        if text(experience, "choice") != "not-emulated" {
+            continue;
+        }
+        let sources = items(experience, "sources")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("; ");
+        for (field, value) in [
+            ("experience", text(experience, "experience")),
+            ("tradeoffs", text(experience, "tradeoffs")),
+            ("sources", &sources),
+        ] {
+            for finding in azure_double_markdown::wording::check(&copied(value)) {
+                defects.push(defect(
+                    "matrix-wording",
+                    format!("experiences[{index}].{field}: {finding}"),
+                ));
+            }
+        }
+    }
+    defects
 }
 
 /// One Markdown link or image in a page.

@@ -78,6 +78,8 @@ Think through each experience a user will want to test: a deployment script, the
 - `tradeoffs`: what the choice gains and costs, and the [design principle](../../../docs/design/principles.md) it applies, such as [Support only proven behavior](../../../docs/design/principles.md#p3-support-only-proven-behavior) or [Evidence decides](../../../docs/design/principles.md#p13-evidence-decides).
 - `sources`: the public pages that show the surface exists and how it behaves. Each source starts with the page's `https://` URL, or with the path of a file in this repository, such as `docs/design/principles.md`.
 
+{contract:56}The service page's coverage matrix copies the `experience`, `tradeoffs`, and `sources` of each `not-emulated` experience word for word, so write them under the documentation's [wording rules](../../../.github/instructions/documentation.instructions.md). The step check fails `matrix-wording` for a word that dates a statement, such as "yet" or "currently", for "There is" or "There are" at the start of a sentence, for a curly quote or an em dash, and for the words the instructions avoid.
+
 Base each choice on what the sources show. When the sources don't settle a choice, record it in `gaps`.
 
 ### Worked example: Azure App Service
