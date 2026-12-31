@@ -914,16 +914,17 @@ pub(crate) const NOT_EMULATED: u8 = 54;
 
 /// A defect when the build changes the services page outside the coverage table, which the check
 /// reads by its markers, other than, from contract [`NOT_EMULATED`], to remove its own service from
-/// the table of services that aren't emulated. Every service shares the page. `cargo xtask coverage`
-/// writes only the coverage table, and its check fails while a registered service is listed as not
-/// emulated.
+/// the table of services that aren't emulated, and, on a `rebuild`, to change its own service's
+/// row of the services list, which the docs step adds. Every service shares the page.
+/// `cargo xtask coverage` writes only the coverage table, and its check fails while a registered
+/// service is listed as not emulated.
 pub(crate) fn services_page(
     build: &Value,
     scenarios: Option<&Value>,
     registry: &Registry,
     root: &Path,
     contract: u8,
-    documented: Option<&str>,
+    rebuild: bool,
 ) -> Vec<Defect> {
     let base = text(build, "base");
     let commit = text(build, "commit");
@@ -933,13 +934,13 @@ pub(crate) fn services_page(
     }
     // `owned` reports missing scenarios and an unregistered service.
     let removes = contract >= NOT_EMULATED;
-    let service = scenarios
+    let short = scenarios.and_then(|scenarios| registry.serving(text(scenarios, "service")));
+    let service = short
         .filter(|_| removes)
-        .and_then(|scenarios| registry.serving(text(scenarios, "service")))
         .and_then(|short| registry.name(short));
-    // A rebuild keeps the page as the docs step left it, and may change only the table since.
-    let since = documented.unwrap_or(base);
-    ownership::services_page(root, since, commit, removes, service, &|_| false)
+    let own =
+        |row: &str| rebuild && short.is_some_and(|short| ownership::own_row(registry, short, row));
+    ownership::services_page(root, base, commit, removes, service, &own)
         .into_iter()
         .collect()
 }

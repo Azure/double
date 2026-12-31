@@ -1411,7 +1411,7 @@ fn build_the_fake<'v>(
                 &registry,
                 &root,
                 contract,
-                documented.as_deref(),
+                documented.is_some(),
             ));
         }
         if contract >= credentials::FROM {

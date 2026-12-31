@@ -176,6 +176,28 @@ pub(crate) fn services_page(
     Some(defect("table-not-owned", detail))
 }
 
+/// Whether `row` of the services list is the service's: its first cell links to the service's
+/// documentation or names the service.
+pub(crate) fn own_row(registry: &Registry, short: &str, row: &str) -> bool {
+    let cell = row.trim_start_matches('|').split('|').next().unwrap_or("");
+    let cell = cell.trim();
+    let (name, target) = cell
+        .strip_prefix('[')
+        .and_then(|link| link.split_once("]("))
+        .map_or((cell, ""), |(name, target)| (name, target));
+    let name = name
+        .split(" (")
+        .next()
+        .unwrap_or(name)
+        .trim()
+        .to_lowercase();
+    target.starts_with(&format!("services/{short}/"))
+        || registry
+            .forms(short)
+            .iter()
+            .any(|form| form.to_lowercase() == name)
+}
+
 /// The services page around its coverage table once `service` isn't listed as not emulated.
 fn emulates((before, after): &(String, String), service: &str) -> (String, String) {
     (without(before, service), without(after, service))
