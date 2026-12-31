@@ -372,7 +372,10 @@ fn sdk_container(args: &[String]) -> ExitCode {
         .filter_map(|words| named(words))
         .any(|file| file.starts_with('-'))
     {
-        say(&mut io::stdout(), "MSBUILD : error MSB1001: Unknown switch.");
+        say(
+            &mut io::stdout(),
+            "MSBUILD : error MSB1001: Unknown switch.",
+        );
         return ExitCode::from(1);
     }
     if [restore, build]

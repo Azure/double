@@ -11,7 +11,7 @@ pub(crate) const DOTNET_SDK: &str = "/dotnet/sdk:";
 
 /// The `engine` command that restores the .NET project in the folder `project` of `tree` in the
 /// SDK image `sdk`, and runs `command` on it. `file` names the project file to restore in a
-/// folder that can hold several, and `command` can use it as `"$2"`. The project can use every
+/// folder that can hold several, and `command` can use it as `"./$2"`. The project can use every
 /// file in `tree`. The command writes to `/output`, which is `output` when it's given. `project`
 /// is a path in the Linux container, so it has `/` on every host.
 pub(crate) fn dotnet_run(
@@ -41,20 +41,25 @@ pub(crate) fn dotnet_run(
 }
 
 /// What the SDK's container runs for [`dotnet_run`]: `$1` is the project's folder, and `$2`,
-/// when it's given, the project file.
+/// when it's given, the project file. `dotnet` would read a file name that starts with `-` as an
+/// option, so the script names the file as `./$2`, and `command` has to as well.
 pub(crate) fn dotnet_script(command: &str) -> String {
     format!(
-        "cp -r /source /build && cd \"/build/$1\" && dotnet restore --locked-mode ${{2:+\"$2\"}} \
-         && {command}"
+        "cp -r /source /build && cd \"/build/$1\" && dotnet restore --locked-mode \
+         ${{2:+\"./$2\"}} && {command}"
     )
 }
 
-/// The first image of `repository`, such as [`DOTNET_SDK`], that a Containerfile builds from.
+/// The first image of `repository`, such as [`DOTNET_SDK`], that a `FROM` instruction of a
+/// Containerfile names. It reads no image that a build argument gives.
 pub(crate) fn pinned_image<'a>(containerfile: &'a str, repository: &str) -> Option<&'a str> {
     containerfile
         .lines()
-        .filter_map(|line| line.strip_prefix("FROM "))
-        .filter_map(|rest| rest.split_whitespace().next())
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            words.next()?.eq_ignore_ascii_case("FROM").then_some(())?;
+            words.find(|word| !word.starts_with("--"))
+        })
         .find(|image| image.contains(repository))
 }
 
