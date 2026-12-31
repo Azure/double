@@ -14,11 +14,11 @@ This suite ports tests of [Azurite](https://github.com/Azure/Azurite/tree/b84d40
 
 The suite holds Azurite Blob and Queue Storage tests that Azure Double passes and that show the behavior they name. It is a selection, not every such test. It leaves out tests that need an operation Azure Double answers with `501 NotImplemented`, and tests that pass without showing the behavior they name, such as one whose body sends no request. One of these is `blobclient.download should success when internal stream unexpected ends at the stream end`: it asks the library to fail the download stream after the last data arrives, so nothing fails. A failure in the middle of the stream makes the library resume with a ranged download, which Azure Double answers with `501 NotImplemented`.
 
-Three tests of `queue/apis/messages.test.ts` fail against Azure Double, so the suite leaves them out:
+The suite leaves out three tests of `queue/apis/messages.test.ts`. The first two fail against Azure Double, and the third needs answers that no recording holds:
 
 - `enqueue, peek, dequeue and clear message with all parameters` sends a `messageTimeToLive` of `Number.MAX_SAFE_INTEGER` seconds. Azure Double refuses a `messagettl` that large.
 - `enqueue negative with 65537B(64KB+1B) characters size which is computed after encoding` expects the error message "The request body is too large and exceeds the maximum permissible limit." Azure Double answers "The message exceeds the maximum allowed size."
-- `enqueue,dequeue,update message with invalid visibilityTimeout` expects the error message "One of the query parameters specified in the request URI is outside the permissible range." Azure Double answers with a message that names the parameter.
+- `enqueue,dequeue,update message with invalid visibilityTimeout` expects `OutOfRangeQueryParameterValue` for a `visibilityTimeout` outside its range in a send, a receive, and an update. The recording holds Azure's answer for `numofmessages` only.
 
 ## Run the Suite
 
@@ -33,6 +33,26 @@ Run the Blob and Queue cases against a temporary Azure storage account with [`ca
 ## Table Storage
 
 [table.mjs](table.mjs) uses the locked `@azure/data-tables` 13.3.2 release to test table and entity lifecycles, conditional deletion, and account isolation. The same suite starts Azure Double with the opt-in Table HTTPS listener and provisions fictional `StorageV2` accounts through local Resource Manager. Node.js 24 trusts the installation root from the client image and keeps certificate validation enabled. These cases run only in the local suite, not in the suite's optional Azure mode.
+
+## Compare with Azure's Exchanges
+
+A run against Azure Double also compares each exchange of a test with Azure's. An exchange is one request a Storage client sent and the response to it. [exchanges.mjs](exchanges.mjs) records them through Node's diagnostics channels, `http.client.request.created` and `http.client.response.finish`, so the clients run unchanged. It records the headers that Node sent, without the value of `Authorization`, and the runner writes each test's exchanges in its results. A run against Azure that passes saves them in [azure-exchanges.json](azure-exchanges.json), as [the recording](../../../../docs/run-suites-against-azure.md#the-recording) describes. It holds 34 tests, and lists each local Table case as skipped with the reason that [run.mjs](run.mjs) gives. The last run against Azure was before the Table cases, so those entries were added from that reason, and the next run records its own. In a run against Azure Double, the [acceptance check](../../../../factory/checks/acceptance/README.md#exchanges) fails a test whose exchanges differ from the saved ones and prints each difference, with Azure's value and Azure Double's. A run of a single test records nothing. An exchange whose response the client didn't read to its end is left out in both runs, so the comparison doesn't check one that neither run read.
+
+To settle a difference, change Azure Double so that it answers as Azure does. [exchange-rules.json](exchange-rules.json) holds what changes in an exchange before it is saved or compared, in both runs:
+
+| Field | Holds |
+|---|---|
+| `redact` | The headers whose values are never saved. |
+| `bodiless` | The statuses of an answer whose `Content-Length` isn't recorded. `204` is the only one: Azure Storage states `Content-Length: 0` on it, and the HTTP library of Azure Double leaves the header out. |
+| `connection` | The headers that belong to one connection and aren't recorded: `Transfer-Encoding`, `Host`, and `Connection`. |
+| `patterns` | The values that change from run to run, each with the text that replaces it. The 18 digits that end each name or text a test makes up become `{unique}`. The MD5 and the CRC64 of content that holds those digits become `{md5}` and `{crc64}`, through a pattern whose `body` is `{unique}`, and those of other content are compared, a pop receipt becomes `{pop-receipt}`, and the sign-in address of the `WWW-Authenticate` challenge becomes `{authority}`. The others are dates, request IDs, ETag values, the signature that a refusal quotes, and the clients' `User-Agent`. |
+| `headers` | The headers whose values the recording may hold. A run against Azure saves nothing when another header has a value that isn't only a placeholder. |
+| `fixed` | The recorded values that look like a secret or an identifier and are the same in every run, each with what it is. A run against Azure saves nothing when it finds another one. The last run against Azure recorded only that a request or an answer had an MD5 or a CRC64. The values in the recording were computed from the bodies, which are the same in every run, and the next run against Azure records Azure's own. |
+| `known` | The answers that differ on purpose, each with its reason: Azure encrypts every blob and says so, and Azure Double doesn't encrypt blobs and answers `false`. They apply to the comparison, not to the recording. |
+
+The runner's results also name the addresses of the account's Blob and Queue Storage and the account's name, which become `{blob}`, `{queue}`, and `{account}`.
+
+Two parts of the suite keep both runs the same. [fixture.mjs](fixture.mjs) gives each client its own pipeline options, because the Queue client writes its default `timeout` into the options object it is given. `blockblob-upload-file` uploads 15 MiB of repeatable bytes, from `bytes()` in [fixture.mjs](fixture.mjs), instead of random ones, so both runs send the same content.
 
 ## Update the Tests
 

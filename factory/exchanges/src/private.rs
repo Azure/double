@@ -77,7 +77,8 @@ impl Search {
                     r"(?i)[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){3,}|[0-9a-f]{2,4}::[0-9a-f]{0,4}",
                     "an IP address",
                 ),
-                (r"[^\s@]+@[^\s@]+", "an email address"),
+                // A domain starts with a letter or a digit, `[` before an IP address, or a placeholder.
+                (r"[^\s@]+@[\p{L}\p{N}\[{][^\s@]*", "an email address"),
                 // Any name with dots, because an internal network can use any ending.
                 (
                     r"(?i)[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.(?:xn--[a-z0-9-]+|[a-z]{2,})\b",

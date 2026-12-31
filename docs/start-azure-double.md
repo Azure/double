@@ -466,7 +466,7 @@ The variable changes no listener and no connection. Key Vault leaves the header 
 
 ## Show secrets in signature errors
 
-When Blob Storage refuses a Shared Key signature, the error quotes the string that was signed, as Azure's does, so you can compare it with the string your client signed. By default, Azure Double [redacts the secrets](services/storage/README.md#answers-in-azures-recorded-form) in that string, such as an encryption key, and the error says so. To show them while you debug a signature, set `AZURE_DOUBLE_SHOW_SECRETS` to `1`:
+When Blob or Queue Storage refuses a Shared Key signature, the error quotes the string that was signed, as Azure's does, so you can compare it with the string your client signed. By default, Azure Double [redacts the secrets](services/storage/README.md#answers-in-azures-recorded-form) in that string, such as an encryption key, and the error says so. To show them while you debug a signature, set `AZURE_DOUBLE_SHOW_SECRETS` to `1`:
 
 ```console
 $ AZURE_DOUBLE_SHOW_SECRETS=1 azure-double start

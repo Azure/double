@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using Azure.Core;
 using Azure.Core.Pipeline;
 
-// Records each exchange of the running case, which is one request the Blob client sends and the
+// Records each exchange of the running case, which is one request a Storage client sends and the
 // response to it, and the status and error code of each response. It reads a response's body before
 // the client does and gives the client the same bytes. It keeps no Authorization value. The
 // acceptance check and the run against Azure replace the other values that a recording mustn't hold.

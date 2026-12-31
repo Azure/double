@@ -31,3 +31,4 @@ args = ["--results", "/tmp/results-queue.json"]
 env = { QUEUE_ENDPOINT = "http://127.0.0.1:7406/queueacceptance" }
 versions = { "Azure.Storage.Common" = "12.29.1", "Azure.Storage.Queues" = "12.28.2" }
 version_command = ["dotnet", "/acceptance/QueueAcceptance.dll", "--versions"]
+exchanges = true

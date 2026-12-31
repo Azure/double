@@ -115,8 +115,8 @@ fn network(address: IpAddr) -> Option<HeaderValue> {
 /// Adds the headers every Key Vault answer carries: the ones that keep an answer out of caches,
 /// the vault's region from `settings` in lowercase without spaces, the service's version, the
 /// caller's IPv4 address as `space` has it when the server names the connection, and the client's
-/// request identifier when the request asks for it back with
-/// `x-ms-return-client-request-id: true`.
+/// request identifier when the request has one. Azure sends it back whether or not the request
+/// asks with `x-ms-return-client-request-id`.
 pub(crate) fn headers(call: &Call<'_>, space: &Space, settings: &Value, response: &mut Response) {
     let region = settings["location"]
         .as_str()
@@ -128,11 +128,7 @@ pub(crate) fn headers(call: &Call<'_>, space: &Space, settings: &Value, response
         .extensions()
         .get::<Peer>()
         .and_then(|peer| network(space.network_address(peer.0.ip(), None)));
-    let sent = call.request.headers();
-    let returned = sent
-        .get("x-ms-return-client-request-id")
-        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"true"));
-    let identifier = sent.get("x-ms-client-request-id").filter(|_| returned);
+    let identifier = call.request.headers().get("x-ms-client-request-id");
     let headers = response.headers_mut();
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     headers.insert(PRAGMA, HeaderValue::from_static("no-cache"));

@@ -37,9 +37,13 @@ def run_test(root, test, command, timeout, exchanges=None):
     """Runs one named test in its own process from the suite's folder.
 
     The test finds the file `exchanges` in `ACCEPTANCE_EXCHANGES`, and can write its exchanges there.
+    Without `exchanges`, the test doesn't get the variable, even if this process has it.
     """
     method = test.split("::")[1]
-    environment = dict(os.environ, ACCEPTANCE_EXCHANGES=str(exchanges)) if exchanges else None
+    environment = dict(os.environ)
+    environment.pop("ACCEPTANCE_EXCHANGES", None)
+    if exchanges:
+        environment["ACCEPTANCE_EXCHANGES"] = str(exchanges)
     try:
         finished = subprocess.run(command(method), cwd=root, capture_output=True, text=True,
                                   timeout=timeout, check=False, env=environment)
@@ -56,16 +60,18 @@ def recorded(file, replacements):
     for placeholder, value in written["replacements"].items():
         if replacements.setdefault(placeholder, value) != value:
             raise ValueError(f"Two tests of one case give {placeholder} different values, "
-                             "so the case's exchanges can't be compared.")
+                             "so its exchanges can't be compared.")
     return written["exchanges"]
 
 
-def run_suite(root, results, suffix, command, judge, timeout, skip=None):
+def run_suite(root, results, suffix, command, judge, timeout, skip=None, unrecorded=()):
     """Runs every case that has a named test in a file ending with `suffix`, and writes the results.
 
     `command(method)` gives the command that runs one test. `judge(case, runs)` gives the case's
     failures, a list of text that is empty when the case passed, and its detail. `skip(case)` gives
     the reason a case can't run in this client, which reports it as an error without running it.
+    `unrecorded` names the cases whose exchanges can't be compared, and their tests record none. In
+    any other case, exchanges that can't be read or joined make the outcome an error.
     A case without a named test for this client has no result here, and the check reports it.
     """
     root = Path(root)
@@ -86,15 +92,16 @@ def run_suite(root, results, suffix, command, judge, timeout, skip=None):
             # A folder of its own, so that no test can read or replace what another test wrote.
             with tempfile.TemporaryDirectory() as folder:
                 file = Path(folder) / "exchanges.json"
-                runs.append(run_test(root, test, command, timeout, file))
+                target = None if case["id"] in unrecorded else file
+                runs.append(run_test(root, test, command, timeout, target))
                 try:
                     exchanges += recorded(file, replacements)
                 except ValueError as error:
                     unusable = str(error)
         failures, detail = judge(case, runs)
-        outcome = "failed" if failures else "passed"
+        outcome = "failed" if failures else "error" if unusable else "passed"
         if unusable:
-            outcome, detail, exchanges = "error", unusable, []
+            detail, exchanges = f"{detail} {unusable}".strip(), []
         cases.append({"id": case["id"], "outcome": outcome,
                       "detail": detail, "tests": tests, "exchanges": exchanges,
                       "replacements": replacements})

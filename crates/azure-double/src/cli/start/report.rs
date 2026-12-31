@@ -68,8 +68,8 @@ Set AZURE_DOUBLE_NETWORK_ADDRESS to an IP address to choose the address that ser
 each caller's, as Key Vault does in x-ms-keyvault-network-info. Without it, they report the
 address each connection comes from. It changes no listener and no connection.
 
-Set AZURE_DOUBLE_SHOW_SECRETS=1 to debug a refused Blob Storage signature. The error quotes the
-string that was signed, and without the variable it redacts the secrets in it.
+Set AZURE_DOUBLE_SHOW_SECRETS=1 to debug a refused Blob or Queue Storage signature. The error
+quotes the string that was signed, and without the variable it redacts the secrets in it.
 
 An origin is https://<host> or https://<host>:<port>, with port 443 by default. Names are
 restricted to localhost, 127.0.0.1, and names under the name suffix, such as

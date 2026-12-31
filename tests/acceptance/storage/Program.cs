@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Azure;
 using Azure.Core;
 using Azure.Core.Pipeline;
@@ -37,13 +39,15 @@ var skippedOnAzure = new Dictionary<string, string>
 };
 if (args is [("--results" or "--lifecycle-results"), var results])
 {
+    var endpoint = new Uri(Setting("QUEUE_ENDPOINT"));
+    Responses.Endpoint = endpoint;
     var started = AzureKey() == null ? (DateTimeOffset?)null : WaitForAccount();
     var selected = args[0] == "--lifecycle-results"
         ? new Dictionary<string, Action> { ["queue-recreate-isolation"] = test_queue_recreate_isolation }
         : tests;
     var cases = selected.Select(test =>
     {
-        Responses.Seen.Clear();
+        Responses.Clear();
         if (started != null && skippedOnAzure.TryGetValue(test.Key, out var reason))
             return Result(test.Key, "skipped", reason);
         try
@@ -67,11 +71,18 @@ if (args is [("--results" or "--lifecycle-results"), var results])
             return Result(test.Key, "failed", error.GetType().Name);
         }
     }).ToArray();
+    // What the exchanges hold of this run, which the reader replaces with each name.
+    var replacements = new Dictionary<string, string>
+    {
+        ["{endpoint}"] = endpoint.ToString().TrimEnd('/'),
+        ["{account}"] = Account(endpoint),
+    };
     object report = started == null
-        ? new { cases }
+        ? new { replacements, cases }
         : new
         {
             started,
+            replacements,
             versions = new[] { "Azure.Storage.Queues", "Azure.Storage.Common" }.ToDictionary(name => name, Version),
             cases,
         };
@@ -81,13 +92,17 @@ if (args is [("--results" or "--lifecycle-results"), var results])
 tests.Single(test => TestName(test.Key) == args.Single()).Value();
 
 static string TestName(string id) => "test_" + id.Replace('-', '_');
-static object Result(string id, string outcome, string detail)
+static Case Result(string id, string outcome, string detail)
 {
     var tests = new[] { $"tests/acceptance/storage/Program.cs::{TestName(id)}" };
     return AzureKey() == null
-        ? new { id, outcome, detail, tests }
-        : new { id, outcome, detail, tests, responses = Responses.Seen.ToArray() };
+        ? new Case(id, outcome, detail, tests, exchanges: Responses.Exchanges.ToArray())
+        : new Case(id, outcome, detail, tests, Responses.Seen.ToArray(), Responses.Exchanges.ToArray());
 }
+
+// The account's name. Azure Double's address is path-style, and Azure's has the name in the host.
+static string Account(Uri endpoint) =>
+    AzureKey() == null ? endpoint.AbsolutePath.Trim('/') : endpoint.Host.Split('.')[0];
 
 static string Version(string assembly) =>
     Assembly.Load(assembly).GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
@@ -144,6 +159,7 @@ static QueueServiceClient LocalService(string? key)
     Check(account.Length > 0 && !account.Contains('/'), "Use a path-style endpoint with the account path.");
     var options = new QueueClientOptions();
     options.Retry.MaxRetries = 0;
+    options.AddPolicy(new Responses(), HttpPipelinePosition.PerRetry);
     key ??= AccountKey(account);
     return new QueueServiceClient(
         $"DefaultEndpointsProtocol=http;AccountName={account};AccountKey={key};QueueEndpoint={endpoint}",
@@ -502,17 +518,13 @@ static class Keys
     public static readonly Dictionary<string, string> ByAccount = [];
 }
 
-// Records the status and error code of each response in the running case.
-sealed class Responses : HttpPipelineSynchronousPolicy
-{
-    public static readonly List<string> Seen = [];
-
-    public override void OnReceivedResponse(HttpMessage message)
-    {
-        var code = message.Response.Headers.TryGetValue("x-ms-error-code", out var value) ? $" {value}" : "";
-        Seen.Add($"{message.Request.Method} {message.Response.Status}{code}");
-    }
-}
+// One case's result, with its exchanges. A run against Azure also reports the responses.
+#pragma warning disable IDE1006
+sealed record Case(
+    string id, string outcome, string detail, string[] tests,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? responses = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonObject[]? exchanges = null);
+#pragma warning restore IDE1006
 
 interface IServiceClock : IDisposable
 {

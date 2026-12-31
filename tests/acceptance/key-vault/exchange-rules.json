@@ -66,7 +66,7 @@
       "placeholder": "resource=\"{resource}\""
     },
     {
-      "pattern": "^azsdk-net-Security\\.KeyVault\\.Secrets/.*$",
+      "pattern": "^azsdk-(net-Security\\.KeyVault\\.Secrets|python-keyvault-secrets)/.*$",
       "placeholder": "{user-agent}"
     },
     {

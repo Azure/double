@@ -2578,11 +2578,10 @@
           "name": "Client request ID returned without being asked for",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Unresolved: every recorded request has x-ms-return-client-request-id: true, and Azure returns x-ms-client-request-id in each answer. No published Key Vault contract states the answer to a request without it. Azure Double leaves the header out.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
-            "result": "none",
+            "result": "not-recorded",
             "clients": []
           }
         },

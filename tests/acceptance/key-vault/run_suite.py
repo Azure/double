@@ -67,6 +67,11 @@ def judge(case, runs):
     return failures, detail
 
 
+# This case's two tests use different vaults and check the client's token requests, so their
+# exchanges can't be compared as one case. No run against Azure records the case.
+UNRECORDED = {"python-https-and-http-authentication"}
+
+
 def skip(case):
     if (case.get("client") or {}).get("version") == "4.7.0":
         return "The pinned Python 4.7.0 image is unavailable."
@@ -89,4 +94,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     root = Path(__file__).parent
     sys.exit(run_suite(root, args.results, ".cs" if args.client == "dotnet" else ".py",
-                       command(args.client, root), judge, TIMEOUT, skip))
+                       command(args.client, root), judge, TIMEOUT, skip, UNRECORDED))

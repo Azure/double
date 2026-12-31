@@ -61,3 +61,4 @@ args = ["--results", "/tmp/results-javascript.json"]
 env = { BLOB_ENDPOINT = "http://127.0.0.1:7407/azuriteacceptance", QUEUE_ENDPOINT = "http://127.0.0.1:7406/azuriteacceptance", TABLE_ORIGIN = "https://localhost:7410" }
 versions = { "@azure/storage-blob" = "12.34.0", "@azure/storage-queue" = "12.32.0", "@azure/data-tables" = "13.3.2" }
 version_command = ["node", "/acceptance/run.mjs", "--versions"]
+exchanges = true

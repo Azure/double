@@ -600,6 +600,7 @@ fn build_harness(context: &Path, suite: &Path) -> Result<(), Box<dyn Error>> {
     dotnet(
         suite,
         &suite.join("dotnet"),
+        "",
         &context.join("dotnet"),
         "dotnet build --no-restore --output /output",
     )
@@ -612,14 +613,23 @@ fn make_certificates(context: &Path) -> Result<(), Box<dyn Error>> {
     dotnet(
         &program,
         &program,
+        "",
         &context.join("fixture"),
         "dotnet run --no-restore -- --certificates /output",
     )
 }
 
-/// Restores the .NET project in `source` and runs `command` on it, in the SDK image that the
-/// Containerfile in `suite` names. The command writes to `/output`.
-fn dotnet(suite: &Path, source: &Path, output: &Path, command: &str) -> Result<(), Box<dyn Error>> {
+/// Restores the .NET project in the folder `project` of `tree` and runs `command` on it, in the SDK
+/// image that the Containerfile in `suite` names. The project can use every file in `tree`. The
+/// command writes to `/output`. `project` is a path in the Linux container, so it has `/` on every
+/// host.
+fn dotnet(
+    suite: &Path,
+    tree: &Path,
+    project: &str,
+    output: &Path,
+    command: &str,
+) -> Result<(), Box<dyn Error>> {
     let containerfile = fs::read_to_string(suite.join("Client.Containerfile"))?;
     let sdk = pinned_image(&containerfile, DOTNET_SDK)
         .ok_or("the Containerfile names no .NET SDK image")?;
@@ -628,14 +638,19 @@ fn dotnet(suite: &Path, source: &Path, output: &Path, command: &str) -> Result<(
         Command::new(ENGINE)
             .args(["run", "--rm", "--env", "DOTNET_CLI_TELEMETRY_OPTOUT=1"])
             .arg("--volume")
-            .arg(mount(source, "/source:ro"))
+            .arg(mount(tree, "/source:ro"))
             .arg("--volume")
             .arg(mount(output, "/output"))
             .arg(sdk)
             .args(["bash", "-euc"])
-            .arg(format!(
-                "cp -r /source /build && cd /build && dotnet restore --locked-mode && {command}"
-            )),
+            .arg(dotnet_script(project, command)),
+    )
+}
+
+/// What the SDK's container runs for [`dotnet`].
+fn dotnet_script(project: &str, command: &str) -> String {
+    format!(
+        "cp -r /source /build && cd /build/{project} && dotnet restore --locked-mode && {command}"
     )
 }
 

@@ -502,6 +502,129 @@ fn the_items_of_an_unordered_list_are_compared_in_the_order_of_their_comparable_
     );
 }
 
+/// HTTP gives a 204 answer no body. Azure states a length of 0 for it, and the HTTP library of
+/// another server leaves the length out, so rules that name the status don't record the length.
+#[test]
+fn the_length_of_an_answer_without_a_body_isnt_recorded_when_the_rules_name_its_status() {
+    let answer = |status: u64, headers: Value| {
+        json!({
+            "request": {"method": "DELETE", "target": "/box", "headers": {}, "length": 0, "body": ""},
+            "response": {"status": status, "headers": headers, "length": 0, "body": ""},
+        })
+    };
+    let rules = Rules::parse(
+        r#"{"description": "", "redact": [], "connection": [], "patterns": [], "bodiless": [204]}"#,
+    )
+    .unwrap();
+    let recorded = |raw: &Value| rules.exchange(raw, &Run::default()).unwrap();
+    let stated = recorded(&answer(204, json!({"Content-Length": "0"})));
+    assert_eq!(stated, recorded(&answer(204, json!({}))));
+    assert_eq!(stated["response"]["headers"], json!({}));
+    // An answer with another status keeps its length.
+    let created = recorded(&answer(201, json!({"Content-Length": "0"})));
+    assert_eq!(created["response"]["headers"]["content-length"], "0");
+    // Rules that name no status keep the length of a 204 too.
+    let kept = Rules::parse(RULES)
+        .unwrap()
+        .exchange(
+            &answer(204, json!({"Content-Length": "0"})),
+            &Run::default(),
+        )
+        .unwrap();
+    assert_eq!(kept["response"]["headers"]["content-length"], "0");
+}
+
+#[test]
+fn a_digest_is_replaced_only_for_a_body_that_differs_in_each_run() {
+    let rules = Rules::parse(
+        r#"{
+            "description": "Made-up rules.",
+            "redact": [],
+            "connection": [],
+            "patterns": [
+                {"pattern": "[0-9]{18}", "placeholder": "{unique}"},
+                {"pattern": "^[a-z]{8}$", "placeholder": "{digest}", "body": "{unique}"}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let headers = |sent: &str, received: &str| {
+        let message = |body: &str| json!({"headers": {"digest": "abcdefgh"}, "body": body});
+        let raw = json!({"request": message(sent), "response": message(received)});
+        let exchange = rules.exchange(&raw, &Run::default()).unwrap();
+        ["request", "response"].map(|side| exchange[side]["headers"]["digest"].clone())
+    };
+    let changing = "text 123456789012345678";
+    assert_eq!(headers("text", "abcdefgh"), ["abcdefgh", "abcdefgh"]);
+    assert_eq!(headers(changing, ""), ["{digest}", "{digest}"]);
+    assert_eq!(headers("", changing), ["{digest}", "{digest}"]);
+}
+
+/// The rules of the Queue Storage suites replace a pop receipt only when the whole value has one of
+/// the two forms that Azure gave, so the comparison sees any other value as the client sent it.
+/// The shorter form holds 20 bytes, so the character before its `=` ends in two zero bits. Queue
+/// Storage refuses a receipt with other bits there, because it isn't Base64 text.
+#[test]
+fn only_a_whole_pop_receipt_of_an_observed_form_is_replaced() {
+    let digits = "bcdefghijklmnopq";
+    let received = format!("AgAAAAMAAAAAAAAA{}o=", &digits[..10]);
+    let updated = format!("AwAAAAMAAAAAAAAA{digits}");
+    let escaped = received.replace('=', "%3D").replace('b', "%2F");
+    for text in [
+        include_str!("../../../tests/acceptance/storage/exchange-rules.json"),
+        include_str!("../../../tests/acceptance/storage/javascript/exchange-rules.json"),
+    ] {
+        let rules = Rules::parse(text).unwrap();
+        let places = |receipt: &str| {
+            let mut exchange = raw("Azure", &format!("<PopReceipt>{receipt}</PopReceipt>"));
+            exchange["response"]["headers"]["x-ms-popreceipt"] = json!(receipt);
+            let mut kept = Vec::new();
+            for rest in ["", "&visibilitytimeout=0"] {
+                exchange["request"]["target"] = json!(format!("/m?popreceipt={receipt}{rest}"));
+                let run = run("http://account-q", "account-q");
+                let normal = rules.exchange(&exchange, &run).unwrap();
+                let target = normal["request"]["target"].as_str().unwrap();
+                let value = target.strip_prefix("/m?popreceipt=").unwrap();
+                kept.push(value.strip_suffix(rest).unwrap().to_owned());
+                kept.push(text_of(&normal["response"]["headers"]["x-ms-popreceipt"]));
+                let body = text_of(&normal["response"]["body"]);
+                let body = body.strip_prefix("<PopReceipt>").unwrap();
+                kept.push(body.strip_suffix("</PopReceipt>").unwrap().to_owned());
+            }
+            kept
+        };
+        for receipt in [&received, &updated] {
+            assert_eq!(places(receipt), ["{pop-receipt}"; 6], "{receipt}");
+        }
+        // A client escapes a receipt in an address only.
+        assert_eq!(places(&escaped)[0], "{pop-receipt}");
+        assert_eq!(places(&escaped)[3], "{pop-receipt}");
+        for last in ["p", "q", "r"] {
+            let malformed = received.replace("o=", &format!("{last}="));
+            assert_eq!(places(&malformed), [malformed.as_str(); 6]);
+            let malformed = escaped.replace("o%3D", &format!("{last}%3D"));
+            assert_eq!(places(&malformed), [malformed.as_str(); 6]);
+        }
+        for receipt in [
+            updated[..31].to_owned(),
+            format!("{updated}r"),
+            format!("{updated}="),
+            received[..27].to_owned(),
+            format!("{}=", &received[..26]),
+            format!("{received}="),
+            format!("{received}r"),
+            updated.replacen("Aw", "Bw", 1),
+            "invalid".to_owned(),
+        ] {
+            assert_eq!(places(&receipt), [receipt.as_str(); 6]);
+        }
+    }
+}
+
+fn text_of(value: &Value) -> String {
+    value.as_str().unwrap().to_owned()
+}
+
 #[test]
 fn a_rules_file_with_an_unknown_field_or_a_bad_pattern_is_refused() {
     let unknown = RULES.replace("\"redact\"", "\"exceptions\": [], \"redact\"");
@@ -683,6 +806,8 @@ fn a_recording_holds_no_value_that_looks_private() {
         ("addr=2001:db8:0:1::7;", "an IP address"),
         ("addr=2001:db8::7;", "an IP address"),
         ("by someone@example", "an email address"),
+        ("by someone@{endpoint}", "an email address"),
+        ("by someone%40%65xample", "an email address"),
         ("https://made-up.vault.azure.net/", "a host name"),
         ("https://made-up:8080/", "a host name"),
         ("from made-up.blob.core.windows.net", "a host name"),
@@ -708,6 +833,8 @@ fn a_recording_holds_no_value_that_looks_private() {
             "{body}"
         );
     }
+    // No domain starts with a symbol.
+    assert_eq!(found("the symbols !@#$%^&*()", &[]), Ok(()));
 }
 
 /// Every text of a recording is checked, and a header with a value only if the rules list it.

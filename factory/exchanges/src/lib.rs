@@ -39,7 +39,7 @@ struct File {
     _description: String,
     redact: Vec<String>,
     connection: Vec<String>,
-    patterns: Vec<Pattern>,
+    patterns: Vec<Replacement>,
     #[serde(default)]
     headers: Vec<String>,
     #[serde(default)]
@@ -50,6 +50,9 @@ struct File {
     repeats: Repeats,
     #[serde(default)]
     pages: Option<Pages>,
+    /// The statuses of answers that HTTP gives no body, whose `Content-Length` isn't recorded.
+    #[serde(default)]
+    bodiless: BTreeSet<u64>,
 }
 
 /// The two members of an answer that holds one page of a list: the page's items and the link to
@@ -193,9 +196,31 @@ enum Repeats {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Pattern {
+struct Replacement {
     pattern: String,
     placeholder: String,
+    /// A placeholder that the request's or the answer's body must hold, such as `{unique}`. The
+    /// pattern then replaces header values only, such as the digest of a body that differs in each
+    /// run. The digest of any other body is recorded and compared.
+    #[serde(default)]
+    body: Option<String>,
+}
+
+/// A pattern of values that change from run to run.
+#[derive(Debug)]
+struct Changing {
+    pattern: Regex,
+    placeholder: String,
+    /// The placeholder that a body must hold for the pattern to replace the exchange's headers.
+    body: Option<String>,
+}
+
+impl Changing {
+    fn replace(&self, text: &str) -> String {
+        self.pattern
+            .replace_all(text, NoExpand(&self.placeholder))
+            .into_owned()
+    }
 }
 
 /// A place where Azure Double answers something else than Azure on purpose, because Azure's answer
@@ -236,7 +261,7 @@ pub struct Rules {
     /// Finds a private value, in an exchange and in a recording.
     search: Search,
     /// The patterns of values that change from run to run.
-    patterns: Vec<(Regex, String)>,
+    patterns: Vec<Changing>,
     /// The headers whose values a recording may hold.
     headers: BTreeSet<String>,
     /// The values that look like a secret or an identifier but are the same in every run, each with
@@ -245,6 +270,7 @@ pub struct Rules {
     known: Vec<Known>,
     repeats: Repeats,
     pages: Option<Pages>,
+    bodiless: BTreeSet<u64>,
 }
 
 impl Rules {
@@ -262,7 +288,11 @@ impl Rules {
             .into_iter()
             .map(|rule| {
                 Regex::new(&rule.pattern)
-                    .map(|pattern| (pattern, rule.placeholder))
+                    .map(|pattern| Changing {
+                        pattern,
+                        placeholder: rule.placeholder,
+                        body: rule.body,
+                    })
                     .map_err(|e| format!("invalid pattern: {e}"))
             })
             .collect::<Result<_, _>>()?;
@@ -289,6 +319,7 @@ impl Rules {
             known: file.known,
             repeats: file.repeats,
             pages: file.pages,
+            bodiless: file.bodiless,
         })
     }
 
@@ -353,8 +384,28 @@ impl Rules {
         let request = &raw["request"];
         let response = &raw["response"];
         let target = request["target"].as_str().unwrap_or_default();
-        let (sent, sent_headers) = self.message("request", request, run)?;
-        let (received, received_headers) = self.message("response", response, run)?;
+        let (sent, mut sent_headers) = self.message("request", request, run)?;
+        let (received, mut received_headers) = self.message("response", response, run)?;
+        // A service may state the length of an answer that HTTP gives no body, and a server's
+        // HTTP library may leave it out.
+        if response["status"]
+            .as_u64()
+            .is_some_and(|status| self.bodiless.contains(&status))
+        {
+            received_headers.remove("content-length");
+        }
+        for changing in &self.patterns {
+            if let Some(body) = &changing.body
+                && (sent.contains(body) || received.contains(body))
+            {
+                for value in sent_headers
+                    .values_mut()
+                    .chain(received_headers.values_mut())
+                {
+                    *value = Value::from(changing.replace(value.as_str().unwrap_or_default()));
+                }
+            }
+        }
         Ok(json!({
             "request": {
                 "method": request["method"],
@@ -430,10 +481,8 @@ impl Rules {
                 text = text.replace(value.as_str(), placeholder);
             }
         }
-        for (pattern, placeholder) in &self.patterns {
-            text = pattern
-                .replace_all(&text, NoExpand(placeholder))
-                .into_owned();
+        for changing in self.patterns.iter().filter(|one| one.body.is_none()) {
+            text = changing.replace(&text);
         }
         Ok(text)
     }

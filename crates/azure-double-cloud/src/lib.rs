@@ -141,6 +141,9 @@ pub struct CloudProfile {
     ///
     /// [`AzureEnvironmentConstants`]: https://github.com/Azure/azure-powershell-common/blob/653d8bf90f56c6a910a430c1bea457fcb1846b41/src/Authentication.Abstractions/AzureEnvironmentConstants.cs#L140
     pub key_vault_audience: String,
+    /// Storage's audience, which a Storage account's challenge names as its resource:
+    /// `https://storage.azure.com` in the public cloud.
+    pub storage_audience: String,
     /// Key Vault's application ID audience.
     pub key_vault_app_id: &'static str,
 }
@@ -166,6 +169,7 @@ impl CloudProfile {
             graph_resource_id: "https://graph.microsoft.com/".to_owned(),
             graph_app_id: GRAPH_APP_ID,
             key_vault_audience: "https://vault.azure.net".to_owned(),
+            storage_audience: "https://storage.azure.com".to_owned(),
             key_vault_app_id: KEY_VAULT_APP_ID,
         }
     }
@@ -197,6 +201,7 @@ impl CloudProfile {
             graph_resource_id: format!("https://{}/", name("graph")),
             graph_app_id: GRAPH_APP_ID,
             key_vault_audience: format!("https://{}", name("vault")),
+            storage_audience: format!("https://{}", name("storage")),
             key_vault_app_id: KEY_VAULT_APP_ID,
         })
     }

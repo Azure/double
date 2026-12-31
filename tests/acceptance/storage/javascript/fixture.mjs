@@ -2,7 +2,6 @@
 // key. In a run against Azure Double, the account is created through Azure Resource Manager as an
 // application does in Azure. A run against Azure gets the account that `cargo xtask` created.
 import assert from "node:assert";
-import { subscribe } from "node:diagnostics_channel";
 import { setTimeout } from "node:timers/promises";
 import * as blob from "@azure/storage-blob";
 import * as queue from "@azure/storage-queue";
@@ -86,34 +85,22 @@ export function key() {
   return accountKey;
 }
 
-// The pipeline options that Azurite's tests give each client.
-const OPTIONS = { retryOptions: { maxTries: 1 }, keepAliveOptions: { enable: false } };
+// The pipeline options that Azurite's tests give each client. Each client gets its own, because the
+// Queue client writes its default timeout into the options it is given.
+const options = () => ({ retryOptions: { maxTries: 1 }, keepAliveOptions: { enable: false } });
 
 export async function blobService({ name = ACCOUNT, secret, credential } = {}) {
   // Every test creates the account first, so a test that expects a refusal runs against a
   // product that holds the account.
   const real = await key();
   credential ??= new blob.StorageSharedKeyCredential(name, secret ?? real);
-  return new blob.BlobServiceClient(BLOB_ENDPOINT, blob.newPipeline(credential, OPTIONS));
+  return new blob.BlobServiceClient(BLOB_ENDPOINT, blob.newPipeline(credential, options()));
 }
 
 export async function queueService({ name = ACCOUNT, secret, credential } = {}) {
   const real = await key();
   credential ??= new queue.StorageSharedKeyCredential(name, secret ?? real);
-  return new queue.QueueServiceClient(QUEUE_ENDPOINT, queue.newPipeline(credential, OPTIONS));
-}
-
-// The method, status, and error code of each response that the clients got since the last call. Node
-// reports the responses, so the clients run unchanged.
-let responses = [];
-subscribe("http.client.response.finish", ({ request, response }) => {
-  const code = response.headers["x-ms-error-code"];
-  responses.push(`${request.method} ${response.statusCode}${code ? ` ${code}` : ""}`);
-});
-export function takeResponses() {
-  const taken = responses;
-  responses = [];
-  return taken;
+  return new queue.QueueServiceClient(QUEUE_ENDPOINT, queue.newPipeline(credential, options()));
 }
 
 // A new Azure account's host names and key take a while to work everywhere. Returns Azure's time of
@@ -126,11 +113,27 @@ export async function waitForAccount() {
       await (await queueService()).getProperties();
       return date;
     } catch (error) {
-      if (Date.now() > deadline) throw error;
-      console.error(`Waiting for the new account: status ${error.statusCode ?? 0} ${error.code ?? ""}`);
+      // The client's error can name the account's host, which a run doesn't print.
+      const answer = `status ${error.statusCode ?? 0} ${error.code ?? ""}`;
+      if (Date.now() > deadline) throw new Error(`The new account didn't work in time: ${answer}`);
+      console.error(`Waiting for the new account: ${answer}`);
       await setTimeout(5000);
     }
   }
+}
+
+// Bytes that look random and are the same in every run, so a run against Azure and a run against
+// Azure Double send the same content. `length` is a multiple of 4.
+export function bytes(length) {
+  const content = Buffer.alloc(length);
+  let state = 0x9e3779b9;
+  for (let offset = 0; offset < length; offset += 4) {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    content.writeUInt32LE(state >>> 0, offset);
+  }
+  return content;
 }
 
 let counter = 0;

@@ -715,7 +715,7 @@ describe("this repository's services", () => {
     const page = await readPage("docs/services/key-vault/README.md");
     assertEveryRow(page);
     assert.equal(page.coverage.length, 52);
-    assert.equal(page.coverage.filter((entry) => entry.state === "emulated").length, 32);
+    assert.equal(page.coverage.filter((entry) => entry.state === "emulated").length, 33);
     const provided = page.coverage.filter((entry) => entry.reason?.startsWith("Provided by Microsoft Entra ID."));
     assert.deepEqual(provided.map((entry) => entry.name), ["POST /{tenant}/oauth2/v2.0/token", "GET /{tenant}/v2.0/.well-known/openid-configuration", "GET /{tenant}/.well-known/openid-configuration"]);
     const resourceManager = page.coverage.filter((entry) => entry.reason?.startsWith("Provided by Azure Resource Manager."));

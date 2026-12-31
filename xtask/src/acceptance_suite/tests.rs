@@ -1,17 +1,17 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use factory_exchanges::{RECORDING, RULES, Recording, Rules};
 use yaml_rust2::YamlLoader;
 
 use crate::scratch::Scratch;
 
-use super::azure::{Client, Fixture, Program};
+use super::azure::{Client, Fixture, Program, staged};
 use super::{
-    DOTNET_SDK, ROOT, SUITES, TOOLS, Target, copy_tree, exit_status, has_addresses, parse, pin,
-    pinned_image, prepare, suite_directory, tools_tag,
+    DOTNET_SDK, ROOT, SUITES, TOOLS, Target, copy_tree, dotnet_script, exit_status, has_addresses,
+    parse, pin, pinned_image, prepare, suite_directory, tools_tag,
 };
 use crate::workspace_root;
 
@@ -140,7 +140,7 @@ fn recordings_hold_only_what_their_rules_allow() {
             // The recording has the header's name in the same JSON form.
             assert!(text.contains(&format!("{header}: ")), "{header}");
         }
-        for value in rules["fixed"].as_object().expect("the fixed values").keys() {
+        for (value, _) in rules["fixed"].as_object().into_iter().flatten() {
             assert!(text.contains(value), "{value}");
         }
     }
@@ -365,6 +365,77 @@ fn every_suite_that_runs_against_azure_requires_a_test_tenant() {
         let error = parse(args).err().expect("refused");
         assert!(error.contains("--test-tenant <tenant-id>"), "{error}");
     }
+}
+
+/// The projects in `directory` and its folders, without what a local build leaves there.
+fn projects(directory: &Path, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(directory).expect("a readable directory") {
+        let path = entry.expect("a directory entry").path();
+        if path.is_dir() {
+            projects(&path, found);
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "csproj")
+        {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn a_program_for_azure_is_built_with_every_file_its_project_includes() {
+    let mut shared = 0;
+    for suite in SUITES.iter().filter(|suite| suite.azure.is_some()) {
+        let work = Scratch::new("xtask", "staged-suite");
+        let staged = staged(workspace_root(), suite, &work.path("work")).expect("a staged suite");
+        let source = staged.source();
+        assert!(source.join("suite.toml").is_file(), "{}", suite.name);
+        let mut found = Vec::new();
+        projects(&source, &mut found);
+        for project in found {
+            let text = fs::read_to_string(&project).expect("a project");
+            for include in text.split("Include=\"../").skip(1) {
+                let name = include.split('"').next().expect("a path");
+                let folder = project.parent().and_then(Path::parent).expect("a folder");
+                assert!(folder.join(name).is_file(), "{} needs {name}", suite.name);
+                assert!(
+                    folder.starts_with(&staged.tree),
+                    "{} needs {name}",
+                    suite.name
+                );
+                shared += 1;
+            }
+        }
+    }
+    assert!(shared > 0, "a project shares a file with another");
+}
+
+/// The script runs in a Linux container, so its paths have `/` also when the host is Windows.
+#[test]
+fn a_program_for_azure_is_built_in_its_projects_folder() {
+    let scratch = Scratch::new("xtask", "suite-project");
+    for (name, folder) in [
+        ("storage", "/build/."),
+        ("storage/blob", "/build/blob/."),
+        ("key-vault", "/build/dotnet"),
+    ] {
+        let suite = SUITES.iter().find(|suite| suite.name == name).expect(name);
+        let client = suite.azure.as_ref().expect(name);
+        let project = client.programs.iter().find_map(|program| match program {
+            Program::Dotnet { folder, .. } => Some(*folder),
+            _ => None,
+        });
+        let work = scratch.path(name);
+        let staged = staged(workspace_root(), suite, &work).expect("a copy");
+        assert_eq!(
+            dotnet_script(&staged.project(project.expect(name)), "dotnet publish"),
+            format!(
+                "cp -r /source /build && cd {folder} && dotnet restore --locked-mode && \
+                 dotnet publish"
+            )
+        );
+    }
+    scratch.remove().expect("the scratch folder is removed");
 }
 
 #[test]

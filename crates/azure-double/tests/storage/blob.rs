@@ -6,7 +6,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ring::hmac;
 
-use super::queue::create_account;
+use super::queue::{create_account, create_accounts};
 use super::{BIN, Instance, send};
 use crate::support::instance::Answer;
 
@@ -351,6 +351,23 @@ fn a_request_without_an_authorization_header_is_refused() {
         let answer = send(server.port("blob"), method, path, &headers, b"");
         assert_error(&answer, 401, "NoAuthenticationInformation");
         assert_eq!(answer.body.is_empty(), method == "HEAD", "{method} {path}");
+        // Azure's recorded refusal, with where a caller signs in to the tenant of the account's
+        // creator.
+        assert!(
+            method == "HEAD"
+                || answer.text().contains(
+                    "<Message>Server failed to authenticate the request. Please refer to the \
+                     information in the www-authenticate header.\n"
+                ),
+            "{}",
+            answer.text()
+        );
+        let challenge = answer.header("www-authenticate").expect("a challenge");
+        assert!(
+            challenge.starts_with("Bearer authorization_uri=http://localhost:")
+                && challenge.ends_with("/oauth2/authorize resource_id=https://storage.azure.com"),
+            "{challenge}"
+        );
     }
     assert_eq!(
         signed("GET", blob, &[]),
@@ -449,7 +466,21 @@ fn listing_limits_and_prefixes_a_listing_cannot_carry_are_refused() {
             ("many", "InvalidQueryParameterValue"),
         ] {
             let path = format!("{list}&maxresults={limit}");
-            assert_error(&call("GET", &path, &[], b""), 400, code);
+            let refused = call("GET", &path, &[], b"");
+            assert_error(&refused, 400, code);
+            // The body names the parameter and its value, and the least value when the value is
+            // a number.
+            let named = format!(
+                "</Message><QueryParameterName>maxresults</QueryParameterName>\
+                 <QueryParameterValue>{limit}</QueryParameterValue>"
+            );
+            let text = refused.text();
+            assert!(text.contains(&named), "{text}");
+            assert_eq!(
+                text.contains("<MinimumAllowed>1</MinimumAllowed><MaximumAllowed>"),
+                code == "OutOfRangeQueryParameterValue",
+                "{text}"
+            );
         }
     }
     for name in ["a%01b", "a%0Db"] {
@@ -842,22 +873,36 @@ fn lists_have_the_form_of_azures_recorded_lists() {
 /// A refusal says that the signature differs only when the listener compared it.
 #[test]
 fn a_refusal_without_a_comparison_does_not_blame_the_signature() {
-    let (server, key) = start();
+    let server = Instance::start(BIN, &["--blob-port", "0"]);
+    let [keys, _] = create_accounts(&server, [ACCOUNT, "secondaccount"]);
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
     let undated = format!("GET{}/{ACCOUNT}/{ACCOUNT}\ncomp:list", "\n".repeat(12));
     let signature = STANDARD.encode(hmac::sign(&key, undated.as_bytes()));
     let own = format!("SharedKey {ACCOUNT}:{signature}");
     let other = format!("SharedKey anotheraccount:{signature}");
+    let second = format!("SharedKey secondaccount:{signature}");
     let date = ("x-ms-date", DATE);
-    for (account, headers) in [
-        (ACCOUNT, vec![("Authorization", own.as_str())]),
-        (ACCOUNT, vec![date, ("Authorization", &other)]),
-        ("anotheraccount", vec![date, ("Authorization", &other)]),
+    for (account, headers, unknown) in [
+        (ACCOUNT, vec![("Authorization", own.as_str())], false),
+        (ACCOUNT, vec![date, ("Authorization", &other)], true),
+        (ACCOUNT, vec![date, ("Authorization", &second)], false),
+        (
+            "anotheraccount",
+            vec![date, ("Authorization", &other)],
+            true,
+        ),
     ] {
         let path = format!("/{account}?comp=list");
         let refused = send(server.port("blob"), "GET", &path, &headers, b"");
         assert_error(&refused, 403, "AuthenticationFailed");
         let text = refused.text();
-        assert!(!text.contains("AuthenticationErrorDetail"), "{text}");
+        for part in [
+            "AuthenticationErrorDetail",
+            "Cannot find the claimed account",
+        ] {
+            assert_eq!(text.contains(part), unknown, "{part}: {text}");
+        }
+        assert!(!text.contains("MAC signature"), "{text}");
     }
 }
 

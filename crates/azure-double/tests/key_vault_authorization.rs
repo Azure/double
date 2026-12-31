@@ -309,13 +309,28 @@ fn an_answer_has_the_form_of_azures_recorded_answer() {
         &[
             ("Authorization", &authorization),
             ("x-ms-client-request-id", "a-client-request"),
-            ("x-ms-return-client-request-id", "true"),
         ],
         b"",
     );
     assert_eq!(
         asked.header("x-ms-client-request-id"),
         Some("a-client-request")
+    );
+    // The .NET client also asks for it back, and gets the same answer.
+    let asked_back = send(
+        server.port("keyVault"),
+        "GET",
+        "/secrets?api-version=2026-04-01",
+        &[
+            ("Authorization", &authorization),
+            ("x-ms-client-request-id", "another-request"),
+            ("x-ms-return-client-request-id", "true"),
+        ],
+        b"",
+    );
+    assert_eq!(
+        asked_back.header("x-ms-client-request-id"),
+        Some("another-request")
     );
     let text = body(&asked);
     assert!(
