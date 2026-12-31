@@ -339,7 +339,7 @@ pub(crate) fn checked_out(root: &Path, commit: &str) -> Option<Defect> {
 /// checkout, which [`scratch`] verifies: a file Git ignores in the service
 /// worktree or in the checkout this check was built from, which the documented upgrade makes the
 /// same, such as a local `.cargo/config.toml`, can't change what it reads.
-struct Snapshot(PathBuf);
+pub(crate) struct Snapshot(pub(crate) PathBuf);
 
 impl Drop for Snapshot {
     fn drop(&mut self) {
@@ -440,7 +440,7 @@ fn scratch(root: &Path) -> Result<Scratch, Defect> {
 /// Copies the files of `commit` in the repository at `root` into a new snapshot under `parent`.
 /// Git writes them through an index of the snapshot's own, so the repository's index, `HEAD` and
 /// worktree stay as they are and no hook runs.
-fn snapshot(parent: &Path, root: &Path, commit: &str) -> Result<Snapshot, String> {
+pub(crate) fn snapshot(parent: &Path, root: &Path, commit: &str) -> Result<Snapshot, String> {
     let copy = Snapshot(create_new(parent, &commit[..12])?);
     let index = copy.0.with_extension("index");
     for args in [

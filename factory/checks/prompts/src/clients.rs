@@ -1,0 +1,114 @@
+//! From contract [`CLIENT_TESTS`] the build-the-fake check compiles each released-client test
+//! program the service's acceptance suite holds, so one that doesn't compile is repaired in the
+//! step that builds the fake. It compiles .NET programs as `cargo xtask acceptance-suite` does,
+//! in the SDK image the suite's `Client.Containerfile` pins. It compiles no program in another
+//! language and runs no test. A suite without a `Client.Containerfile` uses the Key Vault
+//! suite's image.
+
+use crate::dotnet::{DOTNET_SDK, dotnet_run, pinned_image};
+use crate::late::git;
+use crate::{Defect, defect};
+use std::{fs, path::Path, process::Stdio};
+
+/// The contract from which the build-the-fake check compiles the client test programs.
+pub(crate) const CLIENT_TESTS: u8 = 58;
+
+/// The defect code of a test program that the check can't compile.
+pub(crate) const CODE: &str = "client-tests-build-failed";
+
+/// The directory that holds every acceptance suite.
+const SUITES: &str = "tests/acceptance";
+
+/// The suite whose Containerfile names the SDK image for a program whose suite has none: the
+/// one whose .NET harness `cargo xtask acceptance-suite` compiles.
+const DEFAULT_SUITE: &str = "tests/acceptance/key-vault";
+
+/// A [`CODE`] defect for each .NET project that `commit` holds under [`SUITES`] in the paths
+/// `patterns` gives the service, and that doesn't compile. Each compiles in a copy of the
+/// committed files, so nothing uncommitted takes part.
+pub(crate) fn build(root: &Path, commit: &str, patterns: &[String]) -> Vec<Defect> {
+    compile(root, commit, patterns).unwrap_or_else(|error| vec![defect(CODE, error)])
+}
+
+fn compile(root: &Path, commit: &str, patterns: &[String]) -> Result<Vec<Defect>, String> {
+    let listing = git(
+        root,
+        &[
+            "-c",
+            "core.quotepath=off",
+            "ls-tree",
+            "-r",
+            "--full-tree",
+            "--name-only",
+            commit,
+            "--",
+            SUITES,
+        ],
+    )?;
+    let listing = String::from_utf8_lossy(&listing);
+    let projects: Vec<&str> = listing
+        .lines()
+        .filter(|file| {
+            file.ends_with(".csproj")
+                && patterns
+                    .iter()
+                    .any(|pattern| crate::registry::matches(pattern, file))
+        })
+        .collect();
+    if projects.is_empty() {
+        return Ok(Vec::new());
+    }
+    let scratch = crate::crates::temporary_directory("factory-client-tests")?;
+    let copy = crate::crates::snapshot(&scratch.0, root, commit)?;
+    Ok(projects
+        .into_iter()
+        .filter_map(|project| {
+            program(&copy.0, project)
+                .err()
+                .map(|error| defect(CODE, format!("{project}: {error}")))
+        })
+        .collect())
+}
+
+/// Compiles the project at `project` in the files at `tree`.
+fn program(tree: &Path, project: &str) -> Result<(), String> {
+    let folder = project.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let sdk = sdk(tree, folder).ok_or_else(|| {
+        format!(
+            "no `Client.Containerfile` in its folder, a folder above it in its suite, or \
+             {DEFAULT_SUITE} builds from a .NET SDK image"
+        )
+    })?;
+    let output = dotnet_run(
+        "podman",
+        &sdk,
+        tree,
+        folder,
+        None,
+        "dotnet build --no-restore",
+    )
+    .stdin(Stdio::null())
+    .output()
+    .map_err(|error| format!("cannot run podman: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "`dotnet restore --locked-mode && dotnet build --no-restore` failed with {}:\n{}",
+        output.status,
+        crate::operations::printed(&output.stdout, &output.stderr)
+    ))
+}
+
+/// The SDK image of the nearest `Client.Containerfile` that names one, from `folder` up to the
+/// suite's own folder, or of [`DEFAULT_SUITE`]'s for a suite that has none yet.
+fn sdk(tree: &Path, folder: &str) -> Option<String> {
+    Path::new(folder)
+        .ancestors()
+        .take_while(|folder| folder.starts_with(SUITES) && *folder != Path::new(SUITES))
+        .chain([Path::new(DEFAULT_SUITE)])
+        .find_map(|folder| {
+            let text = fs::read_to_string(tree.join(folder).join("Client.Containerfile")).ok()?;
+            pinned_image(&text, DOTNET_SDK).map(str::to_owned)
+        })
+}

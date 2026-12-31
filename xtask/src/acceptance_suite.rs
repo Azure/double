@@ -18,11 +18,12 @@ use std::path::{Path, PathBuf};
 use std::process::{self, Command, ExitCode, Stdio};
 
 use crate::{cargo, engine, package, succeeded, workspace_root};
+#[cfg(test)]
+use dotnet::dotnet_script;
+use dotnet::{DOTNET_SDK, dotnet_run, mount, pinned_image};
 
 const USAGE: &str = "Usage: cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription> --test-tenant <tenant-id>]";
 const ENGINE: &str = "podman";
-/// The repository of the image that .NET programs are built in.
-const DOTNET_SDK: &str = "/dotnet/sdk:";
 /// The directory that holds every suite, relative to the workspace root.
 const ROOT: &str = "tests/acceptance";
 /// The name the suite files give the acceptance check's tools image.
@@ -665,40 +666,14 @@ fn dotnet(
     let sdk = pinned_image(&containerfile, DOTNET_SDK)
         .ok_or("the Containerfile names no .NET SDK image")?;
     fs::create_dir_all(output)?;
-    stream(
-        Command::new(ENGINE)
-            .args(["run", "--rm", "--env", "DOTNET_CLI_TELEMETRY_OPTOUT=1"])
-            .arg("--volume")
-            .arg(mount(tree, "/source:ro"))
-            .arg("--volume")
-            .arg(mount(output, "/output"))
-            .arg(sdk)
-            .args(["bash", "-euc"])
-            .arg(dotnet_script(project, command)),
-    )
-}
-
-/// What the SDK's container runs for [`dotnet`].
-fn dotnet_script(project: &str, command: &str) -> String {
-    format!(
-        "cp -r /source /build && cd /build/{project} && dotnet restore --locked-mode && {command}"
-    )
-}
-
-/// The first image of `repository`, such as [`DOTNET_SDK`], that a Containerfile builds from.
-fn pinned_image<'a>(containerfile: &'a str, repository: &str) -> Option<&'a str> {
-    containerfile
-        .lines()
-        .filter_map(|line| line.strip_prefix("FROM "))
-        .filter_map(|rest| rest.split_whitespace().next())
-        .find(|image| image.contains(repository))
-}
-
-fn mount(source: &Path, target: &str) -> OsString {
-    let mut mount = source.as_os_str().to_owned();
-    mount.push(":");
-    mount.push(target);
-    mount
+    stream(&mut dotnet_run(
+        ENGINE,
+        sdk,
+        tree,
+        project,
+        Some(output),
+        command,
+    ))
 }
 
 /// Builds an image and returns its ID. It takes no name, which a later build could move.
@@ -872,5 +847,6 @@ fn copy_tree(source: &Path, target: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 mod azure;
+mod dotnet;
 #[cfg(test)]
 mod tests;

@@ -695,7 +695,7 @@ fn due(mut found: Vec<String>, waiting: &[(String, String)]) -> Vec<String> {
 }
 
 /// The text a task printed: its standard error, or its standard output when it printed no error.
-fn printed(stdout: &[u8], stderr: &[u8]) -> String {
+pub(crate) fn printed(stdout: &[u8], stderr: &[u8]) -> String {
     let stderr = String::from_utf8_lossy(stderr);
     if stderr.trim().is_empty() {
         String::from_utf8_lossy(stdout).trim().to_owned()

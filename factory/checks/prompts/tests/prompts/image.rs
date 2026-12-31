@@ -684,15 +684,20 @@ const SDK: &str = "mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389
 
 /// Runs the check under `contract` on a Graph build whose Rust package compiles and whose suite
 /// holds a .NET test program with the statement `statement`. As in the Key Vault suite, the
-/// program sits in a folder below the Containerfile that names its SDK image.
-fn check_client_program(tree: &Tree, statement: &str, contract: &str) -> Checked {
-    let (base, _) = package_graph(tree, COMPILES);
+/// program sits in a folder below the Containerfile that names its SDK image, which the suite
+/// `image` holds.
+fn check_client_program(tree: &Tree, image: &str, statement: &str, contract: &str) -> Checked {
     let work = tree.work();
-    let containerfile = format!("FROM {SDK} AS dotnet\n");
+    let containerfile = work
+        .join("tests/acceptance")
+        .join(image)
+        .join("Client.Containerfile");
+    fs::create_dir_all(containerfile.parent().unwrap()).unwrap();
+    fs::write(containerfile, format!("FROM {SDK} AS dotnet\n")).unwrap();
+    let (base, _) = package_graph(tree, COMPILES);
     let suite = work.join("tests/acceptance/graph");
     fs::create_dir_all(suite.join("dotnet")).unwrap();
     for (path, contents) in [
-        ("Client.Containerfile", containerfile.as_str()),
         (
             "dotnet/Client.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\" />\n",
@@ -719,7 +724,7 @@ fn sdk_containers(tree: &Tree) -> Vec<String> {
 pub(crate) fn a_client_test_program_that_does_not_compile_fails() {
     let tree = Tree::new("client-broken");
     tree.install_engine();
-    let result = check_client_program(&tree, CSHARP_ERROR, "58");
+    let result = check_client_program(&tree, "graph", CSHARP_ERROR, "58");
     assert_eq!(result.code, Some(1), "{}", result.stderr);
     assert!(
         result.stderr.contains(
@@ -729,14 +734,27 @@ pub(crate) fn a_client_test_program_that_does_not_compile_fails() {
         result.stderr
     );
     assert!(result.stderr.contains("error CS0029"), "{}", result.stderr);
-    assert!(!result.stderr.contains("package-failed"), "{}", result.stderr);
+    assert!(
+        !result.stderr.contains("package-failed"),
+        "{}",
+        result.stderr
+    );
 }
 
 /// A .NET test program that compiles passes, compiled in the SDK image its suite pins.
 pub(crate) fn a_client_test_program_that_compiles_passes() {
     let tree = Tree::new("client-compiles");
     tree.install_engine();
-    let result = check_client_program(&tree, "int answer = 42;", "58");
+    let result = check_client_program(&tree, "graph", "int answer = 42;", "58");
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK]);
+}
+
+/// A suite with no `Client.Containerfile` yet compiles in the image the Key Vault suite pins.
+pub(crate) fn a_client_test_program_of_a_suite_without_an_image_compiles() {
+    let tree = Tree::new("client-no-image");
+    tree.install_engine();
+    let result = check_client_program(&tree, "key-vault", "int answer = 42;", "58");
     assert_eq!(result.code, Some(0), "{}", result.stderr);
     assert_eq!(sdk_containers(&tree), [SDK]);
 }
@@ -745,7 +763,7 @@ pub(crate) fn a_client_test_program_that_compiles_passes() {
 pub(crate) fn an_earlier_contract_compiles_no_client_test_program() {
     let tree = Tree::new("client-earlier");
     tree.install_engine();
-    let result = check_client_program(&tree, CSHARP_ERROR, "57");
+    let result = check_client_program(&tree, "graph", CSHARP_ERROR, "57");
     assert_eq!(result.code, Some(0), "{}", result.stderr);
     assert_eq!(sdk_containers(&tree), Vec::<String>::new());
 }

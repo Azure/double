@@ -155,6 +155,10 @@ const TESTS: &[harness::Test] = &[
         image::a_client_test_program_that_compiles_passes,
     ),
     (
+        "a_client_test_program_of_a_suite_without_an_image_compiles",
+        image::a_client_test_program_of_a_suite_without_an_image_compiles,
+    ),
+    (
         "an_earlier_contract_compiles_no_client_test_program",
         image::an_earlier_contract_compiles_no_client_test_program,
     ),
