@@ -2,11 +2,11 @@
 use crate::github::Revision;
 use std::path::PathBuf;
 
-pub(crate) const USAGE: &str = "usage: human-review wait --state DIR [--once] [--interval SECONDS]
-       human-review post NUMBER --head SHA --base BRANCH --merge-base SHA --decision approve|request-changes --body FILE --state DIR [--answers COMMENT]... [--dismiss REVIEW]...
-       human-review answer NUMBER --head SHA --base BRANCH --merge-base SHA --answers COMMENT... --body FILE --state DIR
-       human-review skip NUMBER --head SHA --base BRANCH --merge-base SHA --state DIR [--for-good]
-       human-review skip NUMBER --comment COMMENT --state DIR [--for-good]";
+pub(crate) const USAGE: &str = "usage: human-review wait [--state DIR] [--once] [--interval SECONDS]
+       human-review post NUMBER --head SHA --base BRANCH --merge-base SHA --decision approve|request-changes --body FILE [--state DIR] [--answers COMMENT]... [--dismiss REVIEW]...
+       human-review answer NUMBER --head SHA --base BRANCH --merge-base SHA --answers COMMENT... --body FILE [--state DIR]
+       human-review skip NUMBER --head SHA --base BRANCH --merge-base SHA [--state DIR] [--for-good]
+       human-review skip NUMBER --comment COMMENT [--state DIR] [--for-good]";
 
 /// The shortest `--interval`, so waiting doesn't call GitHub in a tight loop.
 const SHORTEST: u64 = 30;
@@ -63,8 +63,8 @@ pub(crate) enum Decision {
     RequestChanges,
 }
 
-/// Parses the arguments after the program's name.
-pub(crate) fn parse(args: &[String]) -> Result<Options, String> {
+/// Parses the arguments after the program's name. Without `--state`, the state folder is `default`.
+pub(crate) fn parse(args: &[String], default: Option<PathBuf>) -> Result<Options, String> {
     let mut args = args.iter();
     let name = args.next().map_or("", String::as_str);
     let number = match name {
@@ -114,7 +114,9 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, String> {
             _ => return Err(format!("`{arg}` isn't an option of `{name}`")),
         }
     }
-    let state = state.ok_or("`--state DIR` is missing")?;
+    let state = state.or(default).ok_or(
+        "`--state DIR` is missing, and no cache folder is set in the environment, so add `--state DIR`",
+    )?;
     let command = match name {
         "wait" => Command::Wait { once, interval },
         "skip" => Command::Skip {

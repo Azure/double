@@ -24,7 +24,7 @@ Every `human-review` command exits with 2, and prints the usage, when its argume
 ## Wait for pull requests
 
 ```text
-human-review wait --state DIR [--once] [--interval SECONDS]
+human-review wait [--state DIR] [--once] [--interval SECONDS]
 ```
 
 `wait` looks at the open pull requests, and exits with 0 as soon as at least one waits for you. Until then it looks again after each interval. A pull request waits for you when either is true:
@@ -55,7 +55,7 @@ The list has the most `customers` first, then the most `blocks`, then the oldest
 
 | Option | Meaning |
 |---|---|
-| `--state DIR` | Required by every command. The folder where the program keeps its records. |
+| `--state DIR` | The folder where the program keeps its records, for every command. The default is in [your cache folder](#the-state-folder). |
 | `--once` | Look once, and print `[]` when nothing waits. |
 | `--interval SECONDS` | How long to wait between looks, plus up to a quarter more at random. The default is 300, and the shortest is 30. |
 
@@ -64,7 +64,7 @@ One look reads every open pull request, with the latest 100 comments, reviews, a
 ## Post a decision
 
 ```text
-human-review post NUMBER --head SHA --base BRANCH --merge-base SHA --decision approve|request-changes --body FILE --state DIR [--answers COMMENT]... [--dismiss REVIEW]...
+human-review post NUMBER --head SHA --base BRANCH --merge-base SHA --decision approve|request-changes --body FILE [--state DIR] [--answers COMMENT]... [--dismiss REVIEW]...
 ```
 
 `post` submits the text in `FILE` as a review of the commit `SHA`, and prints the review's address. It adds a hidden first line, `<!-- human-review -->`, which marks the review as a person's decision, `Head:`, `Base:`, and `Merge base:` lines that say what you read, an `Answers:` line for each comment given with `--answers`, and a note that an AI agent posted it on your behalf.
@@ -89,7 +89,7 @@ An approval can meet the last condition for a merge. When auto-merge is on, GitH
 ## Answer a question
 
 ```text
-human-review answer NUMBER --head SHA --base BRANCH --merge-base SHA --answers COMMENT... --body FILE --state DIR
+human-review answer NUMBER --head SHA --base BRANCH --merge-base SHA --answers COMMENT... --body FILE [--state DIR]
 ```
 
 `answer` posts the text in `FILE` as a comment, and prints its address. The comment has the same added lines and note as a decision. It works on your own pull requests, and it doesn't change the label or any review. Give `--answers` once for each question that it answers.
@@ -99,13 +99,25 @@ It posts nothing, and exits with 1, when the pull request isn't open, its head, 
 ## Skip a pull request
 
 ```text
-human-review skip NUMBER --head SHA --base BRANCH --merge-base SHA --state DIR [--for-good]
-human-review skip NUMBER --comment COMMENT --state DIR [--for-good]
+human-review skip NUMBER --head SHA --base BRANCH --merge-base SHA [--state DIR] [--for-good]
+human-review skip NUMBER --comment COMMENT [--state DIR] [--for-good]
 ```
 
 `skip` leaves a pull request's review or a comment out of the list on this machine for a day, or always with `--for-good`. A pull request comes back whenever its diff changes, even with `--for-good`. Skipping it doesn't skip the questions on it. To bring one back yourself, delete its file.
 
 ## The state folder
+
+Every command keeps its records in your cache folder, unless you give another folder with `--state DIR`. Give the same one to every command, because a command doesn't see what another folder holds. The default is `$XDG_CACHE_HOME/azure-double/human-review` when `XDG_CACHE_HOME` is an absolute path, and otherwise:
+
+| System | Default folder |
+|---|---|
+| macOS | `~/Library/Caches/azure-double/human-review` |
+| Linux | `~/.cache/azure-double/human-review` |
+| Windows | `%LOCALAPPDATA%\azure-double-cache\human-review` |
+
+If you used another folder before, such as `~/human-review`, move its contents to the default one to keep what you skipped, or keep passing `--state` with it.
+
+If you delete this folder, everything you skipped comes back, even with `--for-good`, and the records of what the program sent or tried to send are gone. What it posted stays on GitHub.
 
 | Path | What it holds |
 |---|---|

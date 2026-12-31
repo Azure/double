@@ -102,6 +102,10 @@ const TESTS: &[harness::Test] = &[
         one_maintainers_answer_settles_a_question_to_the_team,
     ),
     (
+        "without_a_state_folder_it_uses_the_cache",
+        without_a_state_folder_it_uses_the_cache,
+    ),
+    (
         "a_failed_comparison_hides_only_its_pull_request",
         a_failed_comparison_hides_only_its_pull_request,
     ),
@@ -197,14 +201,22 @@ impl Case {
     }
 
     fn command(&self, now: u64, args: &[&str]) -> Command {
+        let mut command = self.without_state(now, args);
+        command.arg("--state").arg(self.dir.path("state"));
+        command
+    }
+
+    /// The command without `--state`, and without the variables that name a folder to use instead.
+    fn without_state(&self, now: u64, args: &[&str]) -> Command {
         let answers = serde_json::to_string(&self.answers).unwrap();
         fs::write(self.dir.path("answers"), answers).unwrap();
         let mut command = Command::new(program("human-review"));
         command
             .args(args)
-            .arg("--state")
-            .arg(self.dir.path("state"))
             .env("PATH", programs())
+            .env_remove("XDG_CACHE_HOME")
+            .env_remove("HOME")
+            .env_remove("LOCALAPPDATA")
             .env(ANSWERS, &self.dir.0)
             .env("HUMAN_REVIEW_CLOCK", now.to_string())
             .env("HUMAN_REVIEW_SEED", "1");
@@ -457,6 +469,39 @@ fn wait_puts_customers_and_blockers_first() {
         order,
         [(9, 2, 0), (8, 1, 0), (6, 0, 2), (4, 0, 0), (5, 0, 0)]
     );
+}
+
+fn without_a_state_folder_it_uses_the_cache() {
+    let skip = [&["skip", "7"][..], &READ].concat();
+    let (home, caches) = if cfg!(windows) {
+        ("LOCALAPPDATA", "azure-double-cache")
+    } else if cfg!(target_os = "macos") {
+        ("HOME", "Library/Caches/azure-double")
+    } else {
+        ("HOME", ".cache/azure-double")
+    };
+    for (name, cache, caches) in [
+        ("absolute", Some("cache"), "../cache/azure-double"),
+        ("relative", None, caches),
+    ] {
+        let case = Case::new(name);
+        let cache = cache.map_or_else(|| PathBuf::from("cache"), |cache| case.dir.path(cache));
+        let folders = [("XDG_CACHE_HOME", cache), (home, case.dir.path("home"))];
+        fs::create_dir(case.dir.path("home")).unwrap();
+        let run = |mut command: Command| {
+            let out = command.envs(folders.clone()).output().unwrap();
+            assert_eq!(out.status.code(), Some(0), "{name}: {}", text(&out.stderr));
+            text(&out.stdout)
+        };
+        // `--state` wins over the cache, so what it skips isn't skipped there.
+        run(case.command(NOW, &skip));
+        let wait = ["wait", "--once"];
+        assert_ne!(run(case.without_state(NOW, &wait)).trim(), "[]", "{name}");
+        run(case.without_state(NOW, &skip));
+        assert_eq!(run(case.without_state(NOW, &wait)).trim(), "[]", "{name}");
+        let state = case.dir.path("home").join(caches);
+        assert!(state.join("human-review/skipped/7").is_file(), "{name}");
+    }
 }
 
 fn wait_brings_unanswered_questions() {
@@ -875,12 +920,13 @@ fn wrong_arguments_show_the_usage() {
         rejected(&case, &[&*whole, &more].concat());
     }
     assert_eq!(case.calls(), [] as [String; 0]);
-    let out = Command::new(program("human-review"))
-        .args(["wait", "--once"])
-        .output()
-        .unwrap();
+    // With no `--state` and no folder to use instead, it asks for one.
+    let mut command = case.without_state(NOW, &["wait", "--once"]);
+    let out = command.env("XDG_CACHE_HOME", "cache").output().unwrap();
     assert_eq!(out.status.code(), Some(2));
-    assert!(text(&out.stderr).contains("`--state DIR` is missing"));
+    let error = text(&out.stderr);
+    assert!(error.contains("`--state DIR` is missing"), "{error}");
+    assert_eq!(case.calls(), [] as [String; 0]);
 }
 
 /// Checks that the program refuses `args` before it calls GitHub.
