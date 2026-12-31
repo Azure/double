@@ -10,10 +10,12 @@ use factory_exchanges::{RECORDING, Recording};
 use serde_json::{Value, json};
 
 use super::super::{ROOT, Suite};
+#[cfg(unix)]
+use super::results;
 use super::{
     Account, Case, Client, Conclusion, Fixture, Names, Program, REGION, Results, Rules, Run, START,
     announce_and_create, cli_command, in_test_tenant, private, problems, recording, required,
-    results, secrets, silent, test_command, with_fixture, with_token,
+    secrets, silent, test_command, with_fixture, with_token,
 };
 use crate::scratch::Scratch;
 
