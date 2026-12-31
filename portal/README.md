@@ -19,6 +19,8 @@ The lockfile pins the [Fluent UI](https://github.com/microsoft/fluentui) web com
    exit 0
    $ ls dist
    about.html
+   activity-log.html
+   activity-log.js
    devops.html
    devops.js
    directory.html
@@ -79,6 +81,7 @@ npm run test:management
 Each test starts a real executable on free loopback ports and drives the built pages through the browser:
 
 - **Management** builds a form from every declared operation. Changing an item on the page and then with the matching `azure-double` command gives the same result, and every request the page sends matches an operation and a command in the reference table.
+- **Activity log** checks an empty log, successful and failed Resource Manager writes, filtering by resource group, and a refresh after a delete that returned `202 Accepted`. It compares the rows with the management API and checks keyboard access in each theme.
 - **Directory** imports the seed tenant, then edits its settings, users with passwords, a guest from another tenant, nested groups, groups that share a name, applications with redirect URIs and a certificate, and a service principal with an app role assignment and consent. Each change is sent as a resource in its published Microsoft Graph shape. With a stored group that holds an integer outside the safe range, it lists and changes the other resources, offers no editor for that group, refuses Delete tenant, and leaves the group unchanged.
 - **Faults** creates, changes, and deletes a Microsoft Graph throttling rule, and shows why a rule is refused. With a stored rule that holds an integer outside the safe range, it changes another rule, refuses to edit that one, and leaves it unchanged.
 - **Feature flags** checks that the table matches what the API lists, reads each switch's and Refresh's description when it has focus, and uses Tab and Space to turn `test` on and off and read it back through the CLI. It holds responses to check that writes and Refresh do not overlap, and checks that after a failed readback only a successful Refresh clears the refusal and enables editing.

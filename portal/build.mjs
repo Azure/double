@@ -26,6 +26,7 @@ const pages = [
     `<p>Every change the installed services can make, each with the command that makes the same change.</p>
       <p id="operations-summary" role="status" aria-live="polite" data-state="loading">Loading the management operations…</p>
       <div id="operations"></div>`, "management"],
+  ["activity-log.html", "Activity log", status, "activity-log"],
   ["directory.html", "Directory",
     `<p>The tenants, users, groups, applications, and service principals the directory service holds, in their Microsoft Graph form, and the Azure subscriptions in each tenant.</p>
       ${status}`, "directory"],

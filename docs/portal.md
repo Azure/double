@@ -43,7 +43,7 @@ exit 1
 
 ## Pages, navigation, and status
 
-The portal has eight pages: **Overview**, **Services**, **Management**, **Directory**, **Faults**, **Feature flags**, **Azure DevOps**, and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page loads its document. Direct requests to `/`, `/about`, and each page's file name, such as `/directory.html`, open the matching page. [Manage the emulated services](#manage-the-emulated-services) describes the management pages. See [Install and run Request Review](services/azure-devops/extensions.md) for local VSIX installation and the reviewer tab.
+The portal has nine pages: **Overview**, **Services**, **Management**, **Activity log**, **Directory**, **Faults**, **Feature flags**, **Azure DevOps**, and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page loads its document. Direct requests to `/`, `/about`, and each page's file name, such as `/directory.html`, open the matching page. [Manage the emulated services](#manage-the-emulated-services) describes the management pages. See [Install and run Request Review](services/azure-devops/extensions.md) for local VSIX installation and the reviewer tab.
 
 The runtime status shows the product version, the loopback address, and available CLI capabilities. It comes from `GET /api/status`, which returns JSON with `status`, `version`, `portal.status`, `portal.address`, `capabilities`, `addressing`, `endpoints`, and `bindAddresses` fields. `addressing` is `named` when the instance serves Azure Double's own cloud and `localhost` under the default. `endpoints` maps each running listener, such as `resourceManager` or `keyVault`, to the origin it serves at. `bindAddresses` maps the same listener names to their bound IP addresses. [`azure-double status`](cli.md#check-readiness) reads these fields to check each name and certificate without sending a DNS lookup. When Resource Manager, sign-in, and Microsoft Graph are running, a `cloud` field gives the cloud they make up: its `name`, the `resourceManager`, `authority`, and `graph` addresses the running instance serves, the `resourceManagerAudience`, and, when the Key Vault origin is a wildcard such as `https://*.vault.azure-double.localhost:7404/`, the `keyVaultDnsSuffix`. `azure-double cloud register` reads this field, so it registers the addresses of the instance that is running. The endpoint reports **ready** only after the listener accepts requests. It reports `directory check` as an available capability; it does not claim that a service emulator is running.
 
@@ -132,6 +132,10 @@ To see when a write needs a version, start a fresh instance with `azure-double s
 ![Fictional data: the import command (1) follows the file picker. The fault update (2) checks version 1.](images/portal-management-versions-light.png)
 
 ![The same fictional import (1) and version check (2) in the dark theme.](images/portal-management-versions-dark.png)
+
+### Activity log
+
+Use [Activity log](management.md#read-the-activity-log) to check which Resource Manager writes succeeded or failed. The page reads the recorded events when you open it or refresh. It makes no changes to resources.
 
 ### Directory
 
@@ -231,6 +235,7 @@ Each portal action sends the request in the **Request** column, which is the req
 | Management | **Run** on an operation's form | The operation's request, as the **Management operations** table lists it | The command under **Command** |
 | Management | **Run** on the `azure-double request list` form | `GET /api/management/requests?host=<host>&status=<status>&since=<time>&limit=<count>&after=<sequence>`, with only the fields filled in | `azure-double request list --host <host> --status <status> --since <time> --limit <count> --after <sequence>` |
 | Management | **Run** on the `azure-double request show` form | `GET /api/management/requests/<sequence>` | `azure-double request show --sequence <sequence>` |
+| Activity log | Open the page or choose **Refresh**. A blank **Resource group** leaves out the filter. | `GET /api/management/monitor/activity-log` with optional `resourceGroupName=<name>` | `azure-double monitor activity-log list` with optional `--resource-group-name <name>` |
 | Directory | Open the page, or choose a **Tenant** | `GET /api/management/tenants`, then the collection lists in the next row | `azure-double tenant list`, then the next row's command |
 | Directory | Choose a **Collection** | `GET /api/management/tenants/{tenant}/{collection}`, for the chosen collection and for the users, groups, and service principals that the editors offer | `azure-double tenant resource list --tenant <tenant> --collection users` |
 | Directory | Open a resource's address, such as a user principal name link | `GET /api/management/tenants`, then `GET /api/management/tenants/{tenant}/{collection}` for the address's tenant and collection; the editor starts from the listed item | `azure-double tenant list`, then `azure-double tenant resource list --tenant <tenant> --collection users` |

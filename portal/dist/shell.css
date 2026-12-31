@@ -998,6 +998,7 @@ details pre {
   border-inline-start: .25rem solid var(--colorStatusSuccessBorderActive);
 }
 @media (forced-colors: active) {
+  :focus-visible, .rail fluent-link:focus-visible { outline-color: CanvasText; }
   header { border-block-end: var(--strokeWidthThin) solid CanvasText; }
   .rail [aria-current] { border-inline-start-color: Highlight; }
   [data-outcome=error], [data-state=error], .notice[data-outcome=ok] { border-inline-start-color: CanvasText; }
