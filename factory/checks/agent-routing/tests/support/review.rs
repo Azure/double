@@ -276,6 +276,13 @@ const RESULTS: [&str; 3] = [
     "changes needed",
 ];
 
+/// The warning that a report has under its title when the change touches workflows or agent rules.
+const WARNING: [&str; 2] = [
+    "> [!CAUTION]",
+    "> **THIS PULL REQUEST MODIFIES WORKFLOWS OR AGENT RULES.** A maintainer other than the \
+     author must read and approve it before it merges.",
+];
+
 /// The sections a report can have.
 const SECTIONS: [&str; 3] = ["What to fix", "Follow-ups", "Checks"];
 
@@ -287,14 +294,20 @@ fn section(line: &str) -> Option<&str> {
 
 /// What keeps the report of a review against `base` from following the report format. The title
 /// gives a known result, the line under it names the base, the only headings are the level-three
-/// ones of `SECTIONS`, Checks is one of them, and a table belongs to one of them.
+/// ones of `SECTIONS`, Checks is one of them, and a table belongs to one of them. The whole
+/// workflow warning can stand between the title and the line that names the base.
 pub fn format_problems(report: &str, base: &str) -> Vec<String> {
-    let mut lines = report
+    let lines: Vec<&str> = report
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty());
+        .filter(|line| !line.is_empty())
+        .collect();
     let mut problems = Vec::new();
-    let title = lines.next().unwrap_or_default();
+    let (title, rest) = match lines.split_first() {
+        Some((title, rest)) => (*title, rest),
+        None => ("", &[][..]),
+    };
+    let mut lines = rest.strip_prefix(&WARNING).unwrap_or(rest).iter().copied();
     let result = title.strip_prefix("Contribution review: ");
     if !result.is_some_and(|result| RESULTS.contains(&result)) {
         problems.push(format!("the title gives no known result: {title}"));

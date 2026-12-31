@@ -17,6 +17,7 @@
 //! [`header_cell_labels`] gives the rendered text of header cells with autolinks replaced by spaces.
 //! [`top_level`] gives the headings and paragraphs that no other block holds.
 //! [`between`] splits a page at the two comments that mark a generated block.
+//! [`wording::check`] applies the documentation's wording rules to one line.
 //!
 //! The crate's tests establish which anchors a page has in these cases, and the crate claims
 //! nothing beyond them; GitHub's own renderer can read unusual Markdown differently:
@@ -104,6 +105,7 @@ mod lines;
 mod percent;
 mod tables;
 mod top_level;
+pub mod wording;
 
 pub use anchors::{Heading, anchors, definition, headings};
 pub use blocks::between;

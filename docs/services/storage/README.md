@@ -397,7 +397,7 @@ Azure validation remains open. The missing-header case shows the existing Resour
 Use `StorageAccounts_Update` at `api-version=2026-09-01` to replace or clear an account's tags and switch between `Standard_LRS` and `Standard_GRS`. PATCH preserves omitted fields, account keys, and existing Blob and Queue contents. Account GET and both lists show the updated document. [Account Metadata Updates](account-updates.md) describes the request limits, client commands, and separate 13-case suite.
 
 <!-- operations:start -->
-Azure Double implements 19 of 86 operations of Azure Storage 2026-10-06, from [azure-rest-api-specs at a0af72e](https://github.com/Azure/azure-rest-api-specs/tree/a0af72e72c4467678f58e404670c18a3f00ce2e1).
+Azure Double implements 19 of 86 operations of Azure Storage 2026-10-06, from [azure-rest-api-specs at a0af72e](https://github.com/Azure/azure-rest-api-specs/tree/a0af72e72c4467678f58e404670c18a3f00ce2e1). `blob.json` at the newer stable version 2026-06-06 isn't pinned. `generated_blob.json` at the newer stable version 2026-06-06 isn't pinned. More APIs have no pinned specification and aren't counted: Table Storage, File Storage, Data Lake Storage, Storage resource provider.
 
 ✅ Implemented; the icon links to its test. ❌ Not implemented.
 

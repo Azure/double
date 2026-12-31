@@ -122,11 +122,20 @@ fn opted(variable: &str) -> bool {
 /// differs from its operation, an operation without a covering test, a stale table, and the rest.
 /// The build fixes them before the docs step runs. In the build image, the check carries out a
 /// finding's remedy that the task names, refreshing the snapshot or writing the tables, so the
-/// build's agent never starts the image itself. With `package`, a `package-failed` defect when
-/// [`PACKAGE`] fails on the committed tree.
-pub(crate) fn build(root: &Path, place: Place, coverage: bool, package: bool) -> Vec<Defect> {
-    let found = Task::new(root, place)
-        .and_then(|task| task.settle(|task| built(task, coverage, package), Vec::is_empty));
+/// build's agent never starts the image itself. The `waiting` operations, each as a service's short
+/// name and an operation ID, need no covering test yet. With `package`, a `package-failed` defect
+/// when [`PACKAGE`] fails on the committed tree.
+pub(crate) fn build(
+    root: &Path,
+    place: Place,
+    coverage: bool,
+    waiting: &[(String, String)],
+    package: bool,
+) -> Vec<Defect> {
+    let found = Task::new(root, place).and_then(|mut task| {
+        task.waiting = waiting;
+        task.settle(|task| built(task, coverage, package), Vec::is_empty)
+    });
     found.unwrap_or_else(|error| {
         [("operations-check", coverage), ("package-failed", package)]
             .into_iter()
@@ -233,6 +242,13 @@ const REFRESH: &str = "`cargo xtask coverage --refresh`";
 /// The task's remedy that writes the operations tables.
 const WRITE: &str = "`cargo xtask coverage`";
 
+/// The task's finding for an operation without a test, after its file and line, as the task's
+/// source formats it.
+const MISSING_MARKER: &str = "names the operation {op}, but no test has a `{MARKER} {} {op}` marker. Mark the HTTP test that sends it.";
+
+/// What starts the comment by which a test names an operation it covers.
+const MARKER: &str = "// covers:";
+
 /// What a mode of the task may change: nothing for `--check`, and `docs/services` and
 /// `docs/services.md` for the write modes. Only `--refresh`, which reads the pinned
 /// specifications, may use the network.
@@ -257,6 +273,8 @@ fn access(flag: Option<&str>) -> Access {
 struct Task<'a> {
     root: &'a Path,
     image: Option<(Cargo, factory_build_image::Build)>,
+    /// The operations that need no covering test yet.
+    waiting: &'a [(String, String)],
 }
 
 impl<'a> Task<'a> {
@@ -268,7 +286,11 @@ impl<'a> Task<'a> {
                     .map_err(|error| format!("cannot provision the build image: {error}"))?,
             ),
         };
-        Ok(Self { root, image })
+        Ok(Self {
+            root,
+            image,
+            waiting: &[],
+        })
     }
 
     /// What `run` gives, after it runs again when it `passed` with a reuse scope's build cache
@@ -375,7 +397,14 @@ impl<'a> Task<'a> {
         if output.status.success() {
             return None;
         }
-        let text = printed(&output.stdout, &output.stderr);
+        // The task prints its findings to standard output and their count to standard error. A
+        // repair task keeps the end, so the findings follow standard error.
+        let text = [&output.stderr, &output.stdout]
+            .map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned())
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
         Some(defect(
             "content-lint",
             if text.is_empty() {
@@ -466,12 +495,7 @@ impl<'a> Task<'a> {
                 output.status
             ));
         }
-        Ok(text
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_owned)
-            .collect())
+        Ok(due(lines(&text), self.waiting))
     }
 
     /// `found` after the check carries out, in the build image, each remedy the findings name:
@@ -492,21 +516,57 @@ impl<'a> Task<'a> {
         };
         for flag in modes {
             let shown = flag.map_or_else(|| WRITE.to_owned(), |_| REFRESH.to_owned());
+            // Quietly, so cargo's own progress lines don't read as findings.
             let output = self
-                .command(false, *flag)?
+                .command(true, *flag)?
                 .stdin(Stdio::null())
                 .output()
                 .map_err(|error| format!("cannot run {shown}: {error}"))?;
             if !output.status.success() {
-                return Err(format!(
-                    "the check ran {shown} in the build image to carry out a finding's remedy, and it failed with {}: {}",
-                    output.status,
-                    printed(&output.stdout, &output.stderr)
-                ));
+                let text = printed(&output.stdout, &output.stderr);
+                // The task writes no table while a waiting operation has no test.
+                let found = lines(&text);
+                if found.is_empty() || !due(found, self.waiting).is_empty() {
+                    return Err(format!(
+                        "the check ran {shown} in the build image to carry out a finding's remedy, and it failed with {}: {text}",
+                        output.status
+                    ));
+                }
             }
         }
         Ok(found.into_iter().map(|line| carried(&line)).collect())
     }
+}
+
+/// The lines of `text` that say something.
+fn lines(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `found` without what only the `waiting` operations cause: no covering test, and so a stale
+/// table, which the task won't write meanwhile. The build commit's task can be older than this
+/// check, so the check reads its findings rather than asking it to skip them.
+fn due(mut found: Vec<String>, waiting: &[(String, String)]) -> Vec<String> {
+    let count = found.len();
+    found.retain(|line| {
+        !waiting.iter().any(|(short, operation)| {
+            let missing = MISSING_MARKER
+                .replace("{op}", operation)
+                .replace("{MARKER}", MARKER)
+                .replace("{}", short);
+            line.ends_with(&missing)
+        })
+    });
+    if found.len() < count {
+        found.retain(|line| {
+            !(line.contains(" has a stale ") && line.ends_with("Run `cargo xtask coverage`."))
+        });
+    }
+    found
 }
 
 /// The text a task printed: its standard error, or its standard output when it printed no error.
@@ -562,4 +622,38 @@ pub(crate) fn coverage(flag: Option<&str>) -> Result<ExitCode, String> {
         Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         None => ExitCode::from(2),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MARKER, MISSING_MARKER, due};
+
+    #[test]
+    fn only_what_a_waiting_operation_causes_is_dropped() {
+        let missing = |operation: &str| {
+            format!(
+                "crates/arm/src/lib.rs:1 names the operation {operation}, but no test has a `// covers: arm {operation}` marker. Mark the HTTP test that sends it."
+            )
+        };
+        let stale = "docs/services.md has a stale coverage table. Run `cargo xtask coverage`.";
+        let found = vec![
+            missing("Groups_Get"),
+            missing("Groups_List"),
+            stale.to_owned(),
+        ];
+        let waiting = [("arm".to_owned(), "Groups_Get".to_owned())];
+
+        assert_eq!(due(found, &waiting), [missing("Groups_List")]);
+        assert_eq!(due(vec![stale.to_owned()], &waiting), [stale]);
+    }
+
+    /// Rewording the task's finding would leave the check failing for a waiting operation.
+    #[test]
+    fn the_dropped_finding_is_worded_as_the_task_words_it() {
+        let check = include_str!("../../../../xtask/src/coverage/check.rs");
+        let sources = include_str!("../../../../xtask/src/coverage/sources.rs");
+
+        assert!(check.contains(&format!("\"{{}}:{{}} {MISSING_MARKER}\"")));
+        assert!(sources.contains(&format!("const MARKER: &str = \"{MARKER}\";")));
+    }
 }

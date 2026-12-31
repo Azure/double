@@ -62,6 +62,10 @@ const TESTS: &[harness::Test] = &[
         image::build_the_fake_runs_coverage_in_the_build_image,
     ),
     (
+        "a_refresh_is_carried_out_past_a_waiting_operation",
+        image::a_refresh_is_carried_out_past_a_waiting_operation,
+    ),
+    (
         "host_coverage_names_the_remedy",
         image::host_coverage_names_the_remedy,
     ),
@@ -128,6 +132,10 @@ const TESTS: &[harness::Test] = &[
     (
         "docs_check_runs_the_content_lint_in_the_build_image",
         image::docs_check_runs_the_content_lint_in_the_build_image,
+    ),
+    (
+        "docs_repair_prompt_keeps_the_content_lint_finding",
+        image::docs_repair_prompt_keeps_the_content_lint_finding,
     ),
     (
         "draft_check_skips_what_needs_the_build_image",
@@ -407,6 +415,14 @@ const TESTS: &[harness::Test] = &[
         walk::scenarios_question_routes_back_and_resumes,
     ),
     (
+        "build_question_routes_back_past_uncovered_operations",
+        walk::build_question_routes_back_past_uncovered_operations,
+    ),
+    (
+        "partly_waiting_operation_still_needs_a_test",
+        walk::partly_waiting_operation_still_needs_a_test,
+    ),
+    (
         "no_request_client_routes_back_to_scope",
         walk::no_request_client_routes_back_to_scope,
     ),
@@ -677,6 +693,10 @@ const TESTS: &[harness::Test] = &[
     (
         "unknown_runner_outcome_is_a_rejection",
         contract::unknown_runner_outcome_is_a_rejection,
+    ),
+    (
+        "scope_wording_the_matrix_copies_is_checked",
+        coverage::scope_wording_the_matrix_copies_is_checked,
     ),
     (
         "operations_join_on_method_and_path",
@@ -1184,6 +1204,10 @@ const TESTS: &[harness::Test] = &[
     (
         "build_may_change_only_its_own_spec_pin",
         owned::build_may_change_only_its_own_spec_pin,
+    ),
+    (
+        "build_may_not_claim_every_api",
+        owned::build_may_not_claim_every_api,
     ),
     (
         "build_may_change_only_the_coverage_table",

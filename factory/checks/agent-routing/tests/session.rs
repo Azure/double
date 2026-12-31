@@ -209,6 +209,18 @@ fn report_helpers_accept_the_report_format() {
 
     assert_eq!(review::format_problems(&clean, BASE), [] as [String; 0]);
     assert_eq!(review::format_problems(&full, BASE), [] as [String; 0]);
+
+    let skill = include_str!("../../../../.github/skills/contribution-review/SKILL.md");
+    let start = skill
+        .find("> [!CAUTION]")
+        .expect("the skill has the warning");
+    let (warning, _) = skill[start..]
+        .split_once("\n\n")
+        .expect("a blank line ends the warning");
+    let warned = clean.replacen("\n\n", &format!("\n\n{warning}\n\n"), 1);
+    assert_eq!(review::format_problems(&warned, BASE), [] as [String; 0]);
+    let cut_warning = clean.replacen("\n\n", "\n\n> [!CAUTION]\n\n", 1);
+    assert_eq!(review::format_problems(&cut_warning, BASE).len(), 1);
 }
 
 #[test]

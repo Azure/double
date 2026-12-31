@@ -9,7 +9,7 @@
 //! both from the Rust sources under each `src` folder in `crates`. A test marks each operation it
 //! sends over HTTP with a `// covers: <service> <OperationId>` comment, which the task reads from
 //! each `tests` folder in `crates`. The task writes each service page's operations table between
-//! its markers, and one table that counts the implemented operations of every pinned file in
+//! its markers, and one table that counts the implemented operations of every pinned service in
 //! `docs/services.md`. `--check` fails instead when a table is stale, when a route, a marker, a
 //! page, or the snapshot disagrees, or when `docs/services.md` lists a registered service as not
 //! emulated.
@@ -30,20 +30,21 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use self::check::{REGISTRY, SNAPSHOT};
-use self::page::{COVERAGE_END, COVERAGE_START, END, START};
+use self::page::{END, START};
 use self::pins::Pin;
 use self::snapshot::Spec;
 use self::sources::{Marker, NamedRoute};
 use crate::rust_files::rust_files;
 use crate::workspace_root;
+use azure_double_service_registry::coverage::{END as COVERAGE_END, START as COVERAGE_START};
 
 const USAGE: &str = "Usage: cargo xtask coverage [--check | --refresh] [<root>]";
 /// The folder whose Rust sources hold the routes and the tests.
 const SOURCES: &str = "crates";
 /// The folder that holds a folder for each service's pages.
 const PAGES: &str = "docs/services";
-/// The services page, which counts the implemented operations of every pinned specification file.
-const COVERAGE: &str = "docs/services.md";
+/// The services page, which counts the implemented operations of every pinned service.
+pub(crate) const COVERAGE: &str = "docs/services.md";
 
 /// What the task does with the tables it renders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,7 +165,7 @@ fn tables(
             .filter(|route| pin.contains(&route.file))
             .map(|route| route.operation.as_str())
             .collect();
-        rows.extend(page::coverage_rows(pin, spec, &named));
+        rows.push(page::coverage_row(pin, spec, &named));
         let file = format!("{PAGES}/{}/README.md", pin.short);
         if !root.join(&file).is_file() {
             findings.push(format!(
@@ -186,7 +187,7 @@ fn tables(
             Some(_) => {}
         }
     }
-    // The check reports a pin without its snapshot entry, and the table would lack its rows.
+    // The check reports a pin without its snapshot entry, and the table would lack its row.
     if unmatched {
         return Ok((stale, findings));
     }

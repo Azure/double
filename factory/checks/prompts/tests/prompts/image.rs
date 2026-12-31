@@ -8,23 +8,25 @@ use crate::engine::{
     BREAK, CHECKED, FAIL_CREATED, MOVE, PROVISIONED, STAND_IN_IMAGE, committed_pins, options,
 };
 use crate::owned::{
-    check_claim, check_claim_under, check_claim_with, check_under, commit, git, pin_graph,
+    check_claim, check_claim_under, check_claim_with, check_under, check_waiting, commit, git,
+    pin_graph,
 };
 use crate::support::{Checked, Tree, repo};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
-    fs,
+    env, fs,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 /// The task's check, as the container and the host's cargo receive it.
 const CHECK: [&str; 5] = ["--quiet", "--locked", "xtask", "coverage", "--check"];
 
 /// The task's refresh, which the check runs to carry out a finding's remedy.
-const REFRESH: [&str; 4] = ["--locked", "xtask", "coverage", "--refresh"];
+const REFRESH: [&str; 5] = ["--quiet", "--locked", "xtask", "coverage", "--refresh"];
 
 /// The task's table write, which the check runs to carry out a finding's remedy.
-const WRITE: [&str; 3] = ["--locked", "xtask", "coverage"];
+const WRITE: [&str; 4] = ["--quiet", "--locked", "xtask", "coverage"];
 
 /// The copy's root as the engine's host sees it.
 fn root(tree: &Tree) -> PathBuf {
@@ -244,6 +246,39 @@ pub(crate) fn build_the_fake_runs_coverage_in_the_build_image() {
     assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
 }
 
+/// The write modes fail while a waiting operation has no test. The check still tells the build to
+/// commit the refreshed snapshot, and reports neither the missing marker nor the failed write.
+pub(crate) fn a_refresh_is_carried_out_past_a_waiting_operation() {
+    let tree = Tree::new("image-refresh-waiting");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    fs::write(tree.work().join("uncovered"), "graph Users_Get").unwrap();
+    fs::write(
+        tree.work().join("findings"),
+        "docs/services/specs.json has no entry for the spec pin of graph. Run `cargo xtask coverage --refresh`.\n\
+         crates/graph/src/lib.rs:1 names the operation Users_Get, but no test has a `// covers: graph Users_Get` marker. Mark the HTTP test that sends it.\n",
+    )
+    .unwrap();
+    let result = check_waiting(&tree, &base, &own, "Users_Get");
+    let found: Vec<&str> = result
+        .stderr
+        .lines()
+        .filter(|line| line.starts_with("build-the-fake: operations-check: "))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "build-the-fake: operations-check: docs/services/specs.json has no entry for the spec pin of graph. The check ran `cargo xtask coverage --refresh` in the build image, which left its changes under `docs/services` and in `docs/services.md` in the worktree; commit them."
+        ],
+        "{}",
+        result.stderr
+    );
+    assert_eq!(
+        fs::read_to_string(tree.work().join("docs/services/specs.json")).unwrap(),
+        "[\"coverage\", \"--refresh\"]\n"
+    );
+}
+
 /// With the host's cargo the check carries out no remedy, so a finding keeps the task's own.
 pub(crate) fn host_coverage_names_the_remedy() {
     let tree = Tree::new("image-host-remedy");
@@ -392,8 +427,16 @@ pub(crate) fn docs_check_runs_the_content_lint_in_the_build_image() {
     tree.check_env(Some("14"), step, &docs, &[], &[])
         .passes(step);
     tree.commit_all();
-    tree.check_env(Some("14"), step, &docs, &[], &[])
-        .names("write-service-docs: content-lint: docs/services/graph/README.md:3: a broken link");
+    let failed = tree.check_env(Some("14"), step, &docs, &[], &[]);
+    failed.names("write-service-docs: content-lint: The tracked files break the content rules.");
+    assert!(
+        failed
+            .stderr
+            .lines()
+            .any(|line| line == "  docs/services/graph/README.md:3: a broken link"),
+        "{}",
+        failed.stderr
+    );
     assert_eq!(lint_containers(&tree).len(), 3);
     assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
 
@@ -421,6 +464,88 @@ pub(crate) fn docs_check_runs_the_content_lint_in_the_build_image() {
     assert_eq!(lint_containers(&tree).len(), 3);
 }
 
+/// The repair prompt of a docs step that failed the content lint keeps the line that names the
+/// file, line, and rule, however much the lint printed on standard error before it.
+pub(crate) fn docs_repair_prompt_keeps_the_content_lint_finding() {
+    let step = "write-service-docs";
+    let docs = crate::support::fixture(step);
+    let finding = "error: docs/services/graph/README.md:3: \"yet\" dates the statement.";
+    let tree = Tree::new("image-lint-repair");
+    tree.install_engine();
+    let work = tree.work();
+    fs::write(work.join("lint-findings"), format!("{finding}\n")).unwrap();
+    fs::write(
+        work.join("lint-log"),
+        "warning: a line the lint logs\n".repeat(300),
+    )
+    .unwrap();
+    let mut validation = tree.step_args(Some("14"), step, &docs, &[], &[]);
+    let at = validation.iter().position(|arg| arg == "--output").unwrap();
+    "{output}".clone_into(&mut validation[at + 1]);
+    validation.insert(0, "prompts".to_owned());
+    let flow = json!({
+        "name": "lint-flow",
+        "inputs": ["scope"],
+        "required_checks": ["docs"],
+        "start": step,
+        "steps": [{
+            "id": step,
+            "kind": "agent",
+            "agent": "Rowan",
+            "inputs": ["scope"],
+            "output_schema": "lint-flow.schema.json",
+            "validation": validation,
+            "checks": ["docs"],
+            "transitions": { "success": "complete", "failure": step },
+            "limits": { "attempts": 2, "minutes": 5, "spending": 5 },
+            "after_interruption": { "mode": "rerun" }
+        }]
+    });
+    fs::write(work.join("lint-flow.yaml"), flow.to_string()).unwrap();
+    fs::write(work.join("lint-flow.schema.json"), r#"{"type":"object"}"#).unwrap();
+    let prompts = work.join("factory/prompts/lint-flow");
+    fs::create_dir_all(&prompts).unwrap();
+    fs::write(
+        prompts.join(format!("{step}.md")),
+        "Write `{input:scope}`.\n",
+    )
+    .unwrap();
+    tree.commit_all();
+    let script = tree.write("answers", &json!({ step: [docs] }));
+    let scope = tree.write_text("scope", "graph\n");
+    let mut command = Command::new(crate::walk::build_runner());
+    tree.environment(&mut command);
+    command
+        .env("HOME", &tree.root)
+        .env("USERPROFILE", &tree.root)
+        .current_dir(&work)
+        .args(["run", "--run", "lint", "--state"])
+        .arg(tree.root.join("state"))
+        .args(["--workflow", "lint-flow.yaml", "--budget", "100"])
+        .arg("--workdir")
+        .arg(&work)
+        .args(["--input", &format!("scope={}", scope.display())])
+        .arg("--")
+        .arg(env::current_exe().unwrap())
+        .arg("dispatch")
+        .arg(&script);
+    let out = command.output().unwrap();
+    let orders = fs::read_to_string(script.with_extension("json.log")).unwrap_or_default();
+    let second: Value = serde_json::from_str(
+        orders
+            .lines()
+            .nth(1)
+            .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&out.stderr))),
+    )
+    .unwrap();
+    let prompt = fs::read_to_string(second["prompt"].as_str().unwrap()).unwrap();
+    assert!(prompt.contains(finding), "{prompt}");
+    assert!(
+        prompt.contains("earlier bytes of finding details omitted]"),
+        "{prompt}"
+    );
+}
+
 /// With `--draft` the docs check reports the defects a full run reports, except the ones that need
 /// the build image: it lists the content lint as skipped and runs no container and no host cargo.
 pub(crate) fn draft_check_skips_what_needs_the_build_image() {
@@ -442,7 +567,7 @@ pub(crate) fn draft_check_skips_what_needs_the_build_image() {
 
     let full = tree.check_env(Some("20"), step, &docs, &[], &[]);
     full.names("write-service-docs: services-unlinked: docs/services/resource-groups/README.md");
-    full.names("write-service-docs: content-lint: docs/services/graph/README.md:3: a broken link");
+    full.names("write-service-docs: content-lint: The tracked files break the content rules.");
     let image_backed = tree.engine_commands().len();
     assert!(image_backed > 0);
 
@@ -491,7 +616,7 @@ const STARTED: &str = "pub fn answer() -> u32 {\n    0\n}\n";
 
 /// Writes the lock file of the workspace at `work`.
 fn lock(work: &Path) {
-    let locked = std::process::Command::new(env!("CARGO"))
+    let locked = Command::new(env!("CARGO"))
         .args(["generate-lockfile", "--offline"])
         .current_dir(work)
         .output()
@@ -560,7 +685,7 @@ pub(crate) fn driver_defect_excuses_a_failed_package_only_for_a_waiting_scenario
     tree.install_engine();
     let (base, own) = package_graph(&tree, BROKEN);
     let routed = |waits: bool| {
-        move |output: &mut serde_json::Value| {
+        move |output: &mut Value| {
             let entry = output["scenarios"]
                 .as_array_mut()
                 .unwrap()

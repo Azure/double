@@ -166,9 +166,13 @@ fn asked(build: &Value) -> Vec<&Value> {
     .collect()
 }
 
-/// Whether a question in `asked` names a scenario that exists and that the build leaves not
-/// implemented, so the package may fail while it waits for the answer.
-fn waiting(build: &Value, asked: &[&Value], cases: &BTreeMap<&str, &Value>) -> bool {
+/// The scenarios that exist, that a question in `asked` names, and that the build leaves not
+/// implemented: they wait for the answer, so the package may fail meanwhile.
+fn waiting<'a>(
+    build: &Value,
+    asked: &[&'a Value],
+    cases: &BTreeMap<&str, &Value>,
+) -> BTreeSet<&'a str> {
     let open = |id: &str| {
         items(build, "scenarios")
             .iter()
@@ -178,7 +182,28 @@ fn waiting(build: &Value, asked: &[&Value], cases: &BTreeMap<&str, &Value>) -> b
         .iter()
         .flat_map(|question| items(question, "scenarios"))
         .filter_map(Value::as_str)
-        .any(|id| cases.contains_key(id) && open(id))
+        .filter(|id| cases.contains_key(id) && open(id))
+        .collect()
+}
+
+/// The operations that need no covering test yet: a waiting scenario covers each, and so does no
+/// other locked scenario. A scenario that isn't locked can't be implemented.
+fn waiting_operations<'a>(build: &Value, scenarios: &'a Value) -> BTreeSet<&'a str> {
+    let cases = by_id(Some(scenarios));
+    let waiting = waiting(build, &asked(build), &cases);
+    let mut held = BTreeSet::new();
+    let mut due = BTreeSet::new();
+    for (id, case) in &cases {
+        let covers = items(case, "covers").iter().filter_map(Value::as_str);
+        if waiting.contains(id) {
+            held.extend(covers);
+        } else if locked(case) {
+            due.extend(covers);
+        }
+    }
+    // `covers` also names experiences, in prose; an operation ID has no space.
+    held.retain(|name| !due.contains(name) && !name.contains(char::is_whitespace));
+    held
 }
 
 /// Whether the build's package may fail: during a review, or while a question waits for a
@@ -188,7 +213,7 @@ pub(crate) fn package_may_fail(build: &Value, scenarios: Option<&Value>) -> bool
         return true;
     };
     build["scenario_review"].as_bool() == Some(true)
-        || waiting(build, &asked(build), &by_id(Some(scenarios)))
+        || !waiting(build, &asked(build), &by_id(Some(scenarios))).is_empty()
 }
 
 /// A defect for each scenario a question names that doesn't exist, and, unless the check builds
@@ -211,7 +236,7 @@ fn package(
     if !checked
         && text(&build["package"], "result") != "passed"
         && !review
-        && !waiting(build, asked, cases)
+        && waiting(build, asked, cases).is_empty()
     {
         defects.push(defect("package-failed", text(&build["package"], "command")));
     }
@@ -862,7 +887,8 @@ pub(crate) fn declared_crate(root: &Path, base: &str, directory: &str) -> Result
 }
 
 /// A defect for each change to the registry or the operations snapshot beyond the service's
-/// own `spec` pin and snapshot entry.
+/// own `spec` pin and snapshot entry, for an empty `unpinned` list that the build adds to the pin
+/// or keeps with other specification files, and for a wrong `complete_as_of`.
 fn pin_changes(
     root: &Path,
     base: &str,
@@ -879,11 +905,15 @@ fn pin_changes(
             text_at(root, base, path).and_then(|before| Ok((before, text_at(root, commit, path)?)));
         let detail = match texts {
             Err(error) => Some(error),
-            Ok((before, after)) if path == pins::REGISTRY => pins::registry_change(
-                short,
-                before.as_deref().unwrap_or_default(),
-                after.as_deref().unwrap_or_default(),
-            ),
+            Ok((before, after)) if path == pins::REGISTRY => match text_at(root, base, SERVICES) {
+                Err(error) => Some(error),
+                Ok(page) => pins::registry_change(
+                    short,
+                    page.as_deref().unwrap_or_default(),
+                    before.as_deref().unwrap_or_default(),
+                    after.as_deref().unwrap_or_default(),
+                ),
+            },
             Ok((before, after)) => {
                 pins::snapshot_change(short, before.as_deref(), after.as_deref())
             }
@@ -1037,7 +1067,11 @@ pub(crate) fn owned(
             .map(|file| defect("path-not-owned", file)),
     );
     if let Some(place) = place {
-        defects.extend(tasks(root, commit, (short, page), place, package));
+        let waiting: Vec<(String, String)> = waiting_operations(build, scenarios)
+            .iter()
+            .map(|operation| (short.to_owned(), (*operation).to_owned()))
+            .collect();
+        defects.extend(tasks(root, commit, (short, page), &waiting, place, package));
     }
     defects
 }
@@ -1045,12 +1079,14 @@ pub(crate) fn owned(
 /// The defects of the tasks the check runs at the build commit, in `place`: the findings of
 /// `cargo xtask coverage --check` when the service has a `spec` pin there or the build changes the
 /// services `page`, whose table counts every pinned service, and, with `package`, whether the
-/// package builds and passes its tests. The tasks run in the working directory, or
-/// the build image's clone of its `HEAD`, so that directory must be at the build commit.
+/// package builds and passes its tests. The `waiting` operations need no covering test. The tasks
+/// run in the working directory, or the build image's clone of its `HEAD`, so that directory must
+/// be at the build commit.
 fn tasks(
     root: &Path,
     commit: &str,
     (short, page): (&str, bool),
+    waiting: &[(String, String)],
     place: Place,
     package: bool,
 ) -> Vec<Defect> {
@@ -1089,7 +1125,9 @@ fn tasks(
     }
     match git(root, &["rev-parse", "HEAD"]) {
         Ok(head) if String::from_utf8_lossy(&head).trim() == commit => {
-            defects.extend(crate::operations::build(root, place, coverage, package));
+            defects.extend(crate::operations::build(
+                root, place, coverage, waiting, package,
+            ));
         }
         Ok(head) => failed(&mut defects, &|task| {
             format!(

@@ -22,8 +22,7 @@ These pages are for people who change Azure Double.
 |---|---|
 | [Providers](docs/providers.md) | The contract a provider implements to emulate an Azure service: its hosts, routes, calls, command group, and management operations, and how to add one |
 | [Service registry](docs/registry.md) | How a provider declares its hosts, dependencies, and services, and how the runtime selects providers |
-| [Resource provider control plane](docs/design/arm-control-plane.md) | How Resource Manager handles resource operations and how a test starts with defaults or restores a local environment directly |
-| [Provider dispatch design](docs/design/arm-provider-dispatch.md) | How Resource Manager learns which provider owns a resource type, calls it in-process as the caller, checks access once, and what the deployments service builds on |
+| [Resource Manager control plane](docs/design/arm-control-plane.md) | How providers plug into Resource Manager through routes and a manifest, how it dispatches to a provider in-process and checks access once, how role-based access and Azure Policy work, what deployments build on, and how a test starts with defaults or restores a local environment |
 | [Emulator architecture](docs/architecture.md) | The Rust workspace, its crates and how they relate, the building blocks catalog that names one home for each recurring job, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
 | [Portal extensions design](docs/design/portal-extensions.md) | The tabs, pages, header actions, and search providers an installed provider can add |
 | [Portal extension host design](docs/design/portal-extension-host.md) | How the browser loads provider pages and what happens when it refuses an extension |
@@ -133,11 +132,12 @@ Except for a [format-only Markdown change](#format-only-markdown), the contribut
 
 - For a format-only Markdown change that has no contribution review, the recorded checks pass on the current head and base, and the person who merges confirms that the change qualifies. For any other change, the latest contribution review names the current head and base. Either it reports `no problems found`, or every undisputed [required finding](.github/skills/contribution-review/SKILL.md#return-the-report) is fixed, and a maintainer other than the author records a decision on each disputed required finding and answers each open question on the current head, then approves that head. [Post the report](.github/skills/contribution-review/SKILL.md#post-the-report) says which review event each result gets and who can approve.
 - If a maintainer asked to review, that maintainer approved the current head.
+- If it changes [workflows or agent rules](.github/skills/contribution-review/SKILL.md#review-the-contribution), a maintainer other than the author read the change and approved the current head. An agent doesn't approve it on its own. An agent or auto-merge can merge it only after that approval.
 - The CLA check and the CI checks pass, and the branch is up to date with its base.
 
-After the first review, each later review is a *re-review* that checks only the fixes. The [re-review rules](.github/skills/contribution-review/SKILL.md#review-the-contribution) say what it covers, which problems become linked follow-up issues instead of blocking the merge, and which findings block in any round.
+After the first review, each later review is a *re-review* that checks only the fixes, and repeats the scan of a fork's change on the whole pull request. The [re-review rules](.github/skills/contribution-review/SKILL.md#review-the-contribution) say what it covers, which problems become linked follow-up issues instead of blocking the merge, and which findings block in any round.
 
-When a pull request is ready for review, [CODEOWNERS](.github/CODEOWNERS) on its target branch has GitHub request a review from the `@Azure/double` team. That request doesn't block the merge. Only people with write access merge, and they check the conditions above. A contributor without write access asks a maintainer to merge.
+When a pull request is ready for review, [CODEOWNERS](.github/CODEOWNERS) on its target branch has GitHub request a review from the `@Azure/double` team. That request doesn't block the merge. Merging needs write access. Whoever merges a pull request or turns on auto-merge for it, a person or an agent, checks the conditions above. A contributor without write access asks a maintainer to merge.
 
 [Branch rules](docs/continuous-integration.md#branch-rules) lists the rules for `main` and says how a repository admin applies them.
 

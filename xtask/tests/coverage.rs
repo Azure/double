@@ -27,7 +27,7 @@ const SNAPSHOT: &str = r#"{
       "api_version": "7.5",
       "commit": "0123456789abcdef0123456789abcdef01234567",
       "files": ["specification/vault/stable/7.5/secrets.json"],
-      "newest_stable": "7.6",
+      "newer_stable": ["specification/vault/stable/7.6/secrets.json"],
       "operations": [
         {"file": "specification/vault/stable/7.5/secrets.json", "id": "SetSecret", "line": 5, "method": "PUT", "path": "/secrets/{name}"},
         {"file": "specification/vault/stable/7.5/secrets.json", "id": "GetSecret", "line": 9, "method": "GET", "path": "/secrets/{name}"}
@@ -112,6 +112,21 @@ impl Drop for Scratch {
     }
 }
 
+/// Adds a route and a covering test for `GetSecret`, the operation that the workspace lacks.
+fn implement_get_secret(scratch: &Scratch) {
+    let set = ROUTES.trim_end().trim_end_matches("]\n}");
+    scratch.write(
+        "crates/vault-provider/src/lib.rs",
+        &format!(
+            "{set}, Route {{ id: \"get\", host: Host::KeyVault, method: Method::GET, path: \"/secrets/{{name}}\", operation: Some(\"GetSecret\") }}]\n}}\n"
+        ),
+    );
+    scratch.write(
+        "crates/server/tests/vault.rs",
+        &format!("{TEST}\n// covers: vault GetSecret\n#[test]\nfn gets_a_secret() {{}}\n"),
+    );
+}
+
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
@@ -131,7 +146,7 @@ fn the_task_writes_the_table_and_the_check_then_passes() {
     assert!(written.status.success(), "{}", stderr(&written));
     let page = scratch.read("docs/services/vault/README.md");
     assert!(
-        page.contains("Azure Double implements 1 of 2 operations of Vault secrets 7.5, from [azure-rest-api-specs at 0123456](https://github.com/Azure/azure-rest-api-specs/tree/0123456789abcdef0123456789abcdef01234567). The pinned specifications also publish the newer stable version 7.6.\n"),
+        page.contains("Azure Double implements 1 of 2 operations of Vault secrets 7.5, from [azure-rest-api-specs at 0123456](https://github.com/Azure/azure-rest-api-specs/tree/0123456789abcdef0123456789abcdef01234567). `secrets.json` at the newer stable version 7.6 isn't pinned. The service may have more APIs, which aren't counted.\n"),
         "{page}"
     );
     assert!(
@@ -154,12 +169,15 @@ fn the_task_writes_the_table_and_the_check_then_passes() {
 }
 
 #[test]
-fn a_preview_pin_names_no_older_stable_version_as_newer() {
+fn a_preview_pin_is_counted_at_its_preview_version() {
     let scratch = Scratch::new("preview");
     let preview = |text: &str| {
         text.replace("stable/7.5", "preview/2026-05-01-preview")
             .replace("\"7.5\"", "\"2026-05-01-preview\"")
-            .replace("\"7.6\"", "\"2026-04-01\"")
+            .replace(
+                r#""newer_stable": ["specification/vault/stable/7.6/secrets.json"]"#,
+                r#""newer_stable": []"#,
+            )
     };
     scratch.write("docs/services/services.yaml", &preview(REGISTRY));
     scratch.write("docs/services/specs.json", &preview(SNAPSHOT));
@@ -169,7 +187,7 @@ fn a_preview_pin_names_no_older_stable_version_as_newer() {
     assert!(written.status.success(), "{}", stderr(&written));
     let page = scratch.read("docs/services/vault/README.md");
     assert!(
-        page.contains("Azure Double implements 1 of 2 operations of Vault secrets 2026-05-01-preview, from [azure-rest-api-specs at 0123456](https://github.com/Azure/azure-rest-api-specs/tree/0123456789abcdef0123456789abcdef01234567).\n"),
+        page.contains("Azure Double implements 1 of 2 operations of Vault secrets 2026-05-01-preview, from [azure-rest-api-specs at 0123456](https://github.com/Azure/azure-rest-api-specs/tree/0123456789abcdef0123456789abcdef01234567). The service may have more APIs, which aren't counted.\n"),
         "{page}"
     );
     assert!(
@@ -214,7 +232,7 @@ fn the_check_fails_on_a_route_without_a_covering_test() {
 }
 
 #[test]
-fn the_task_writes_the_counts_of_each_pinned_file() {
+fn the_task_writes_one_row_for_a_service_with_two_pinned_files() {
     let scratch = Scratch::new("counts");
     let secrets = "specification/vault/stable/7.5/secrets.json";
     let data = "specification/vault/data-plane/Secrets/stable/7.5/secrets.json";
@@ -235,6 +253,7 @@ fn the_task_writes_the_counts_of_each_pinned_file() {
             "file": vaults, "id": "Vaults_Get", "line": 3, "method": "GET", "path": "/vaults/{name}"
         }));
     scratch.write("docs/services/specs.json", &snapshot.to_string());
+    implement_get_secret(&scratch);
 
     let written = scratch.coverage(&[]);
 
@@ -242,15 +261,54 @@ fn the_task_writes_the_counts_of_each_pinned_file() {
     assert_eq!(
         scratch.read("docs/services.md"),
         "# Coverage\n\n<!-- coverage:start -->\n\
-         |  | Service | API | Surface | Specification version | Implemented operations |\n\
-         |---|---|---|---|---|---|\n\
-         | 🟡 | [Vault](services/vault/README.md) | [Secrets](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/data-plane/Secrets/stable/7.5/secrets.json) | Data plane | 7.5 | 1 of 2 |\n\
-         | ❌ | [Vault](services/vault/README.md) | [Contoso.Vault](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/resource-manager/Contoso.Vault/stable/2026-05-15/openapi.json) | Resource Manager | 2026-05-15 | 0 of 1 |\n\
+         |  | Service | Implemented operations | By API |\n\
+         |---|---|---|---|\n\
+         | 🟡 | [Vault](services/vault/README.md) | 2 of 3 | [Secrets](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/data-plane/Secrets/stable/7.5/secrets.json) 7.5 (data plane): 2 of 2<br>[Contoso.Vault](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/resource-manager/Contoso.Vault/stable/2026-05-15/openapi.json) 2026-05-15 (Resource Manager): 0 of 1<br>`secrets.json` at the newer stable version 7.6 isn't pinned.<br>The service may have more APIs, which aren't counted. |\n\
          <!-- coverage:end -->\n\nAfter the counts.\n\n\
          <!-- not-emulated:start -->\n| Area | Services |\n|---|---|\n| Messaging | [Service Bus](https://example.com/bus), Event Grid, foundry |\n<!-- not-emulated:end -->\n"
     );
     let checked = scratch.coverage(&["--check"]);
     assert!(checked.status.success(), "{}", stderr(&checked));
+}
+
+/// A service has a ✅ only when its pin says that it leaves out no API and no file has a
+/// newer stable version. Without the ✅, it has a 🚧 when its pin names an earlier version at which
+/// it was complete.
+#[test]
+fn a_service_is_complete_only_at_its_newest_version_with_no_api_left_out() {
+    let scratch = Scratch::new("complete");
+    implement_get_secret(&scratch);
+    let row = |pin: &str, newer: Option<&str>| {
+        scratch.write("docs/services/services.yaml", &format!("{REGISTRY}{pin}"));
+        let mut snapshot: serde_json::Value =
+            serde_json::from_str(&scratch.read("docs/services/specs.json")).unwrap();
+        let entry = &mut snapshot["services"][0];
+        entry["newer_stable"] = serde_json::json!([]);
+        if let Some(newer) = newer {
+            entry["newer_stable"] =
+                serde_json::json!([format!("specification/vault/stable/{newer}/secrets.json")]);
+        }
+        scratch.write("docs/services/specs.json", &snapshot.to_string());
+        let written = scratch.coverage(&[]);
+        assert!(written.status.success(), "{}", stderr(&written));
+        let page = scratch.read("docs/services.md");
+        page.lines()
+            .find(|line| line.contains("[Vault]"))
+            .expect("the service has a row")
+            .chars()
+            .nth(2)
+            .expect("the row has an icon")
+    };
+
+    assert_eq!(row("", None), '🟡');
+    assert_eq!(row("      unpinned: [Keys]\n", None), '🟡');
+    assert_eq!(row("      unpinned: []\n", Some("7.6")), '🟡');
+    assert_eq!(row("      unpinned: []\n", None), '✅');
+    assert_eq!(row("      complete_as_of: \"7.4\"\n", None), '🚧');
+    assert_eq!(
+        row("      unpinned: []\n      complete_as_of: \"7.4\"\n", None),
+        '✅'
+    );
 }
 
 #[test]

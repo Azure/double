@@ -945,6 +945,42 @@ fn a_test_file_needs_one_owner_in_the_registry() {
     assert_eq!(owned.status.code(), Some(0), "{}", text(&owned));
 }
 
+/// The staged check leaves the icon alone, because a service build commits the coverage table
+/// before a later step writes the row.
+#[test]
+fn a_service_marked_implemented_needs_a_complete_row_in_the_coverage_table() {
+    let scratch = Scratch::new("service-icons");
+    fs::create_dir_all(scratch.dir.join("docs")).unwrap();
+    let page = |icon: &str| {
+        format!(
+            "# Services\n\n|  | Service |\n|---|---|\n| ✅ | Vault, [secrets](services/vault/README.md) |\n\n<!-- coverage:start -->\n|  | Service |\n|---|---|\n| {icon} | [Vault](services/vault/README.md) |\n<!-- coverage:end -->\n"
+        )
+    };
+    scratch.stage("docs/services/vault/README.md", "# Vault\n");
+    scratch.stage("docs/services.md", &page("🟡"));
+
+    let refused = scratch.xtask(&["lint-content"]);
+    let staged = scratch.xtask(&["lint-content", "--staged"]);
+
+    let output = text(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("error: docs/services.md:5: The row has a ✅, but the service has no ✅ in the generated table under API Coverage. Use 🟡 when part of the service is implemented, or ❌ when nothing is."),
+        "{output}"
+    );
+    assert!(
+        output.contains("break the content rules in 1 place"),
+        "{output}"
+    );
+    assert_eq!(staged.status.code(), Some(0), "{}", text(&staged));
+
+    scratch.stage("docs/services.md", &page("✅"));
+
+    let allowed = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(allowed.status.code(), Some(0), "{}", text(&allowed));
+}
+
 #[test]
 fn a_test_file_that_two_owners_match_is_reported_with_both() {
     let scratch = Scratch::new("owners-two");
@@ -1534,25 +1570,37 @@ fn the_cloud_name_rule_reads_each_file_an_unsettled_path_may_name() {
 
 /// An inline module's `path` attribute names the folder of the modules declared inside it, so the
 /// production `product` module loads `wrapper/shared.rs`, the file the test-only `wrapper` module
-/// loads too, and the rule reads it.
+/// loads too, and the rule reads it. The attribute may be written before the module or inside it.
 #[test]
 fn the_cloud_name_rule_reads_a_file_an_inline_module_path_loads() {
-    let scratch = Scratch::new("cloud-inline-path");
-    scratch.stage(
-        "crates/a/src/lib.rs",
-        "#[cfg(test)]\nmod wrapper {\n    mod shared;\n}\n\
-         #[cfg(not(test))]\n#[path = \"wrapper\"]\nmod product {\n    mod shared;\n}\n",
-    );
-    scratch.stage("crates/a/src/wrapper/shared.rs", PUBLIC_HOST);
+    for (name, product) in [
+        (
+            "cloud-inline-path",
+            "#[path = \"wrapper\"]\nmod product {\n    mod shared;\n}\n",
+        ),
+        (
+            "cloud-inline-inner-path",
+            "mod product {\n    #![path = \"wrapper\"]\n    mod shared;\n}\n",
+        ),
+    ] {
+        let scratch = Scratch::new(name);
+        scratch.stage(
+            "crates/a/src/lib.rs",
+            &format!(
+                "#[cfg(test)]\nmod wrapper {{\n    mod shared;\n}}\n#[cfg(not(test))]\n{product}"
+            ),
+        );
+        scratch.stage("crates/a/src/wrapper/shared.rs", PUBLIC_HOST);
 
-    let tree = scratch.xtask(&["lint-content"]);
+        let tree = scratch.xtask(&["lint-content"]);
 
-    let output = text(&tree);
-    assert_eq!(tree.status.code(), Some(1), "{output}");
-    assert!(
-        output.contains(&cloud_finding("crates/a/src/wrapper/shared.rs")),
-        "{output}"
-    );
+        let output = text(&tree);
+        assert_eq!(tree.status.code(), Some(1), "{name}: {output}");
+        assert!(
+            output.contains(&cloud_finding("crates/a/src/wrapper/shared.rs")),
+            "{name}: {output}"
+        );
+    }
 }
 
 /// In a module file that isn't a crate root or `mod.rs`, an inline module's `path` attribute is

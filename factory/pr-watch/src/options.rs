@@ -1,11 +1,8 @@
 //! The watcher's command line.
 use std::path::PathBuf;
 
-pub(crate) const USAGE: &str = "usage: pr-watch review NUMBER --state DIR [--source URL] [--trusted-branch BRANCH] [--trust LOGIN]... [--dry-run] -- AGENT [ARG]...
-       pr-watch watch --state DIR [--source URL] [--trusted-branch BRANCH] [--trust LOGIN]... [--dry-run] [--once] [--interval SECONDS] [--wait SECONDS] -- AGENT [ARG]...";
-
-/// The branch whose workflow, prompt, agent, and checks the watcher runs by default.
-const TRUSTED_BRANCH: &str = "main";
+pub(crate) const USAGE: &str = "usage: pr-watch review NUMBER --state DIR [--source URL] [--trust LOGIN]... [--dry-run] -- AGENT [ARG]...
+       pr-watch watch --state DIR [--source URL] [--trust LOGIN]... [--dry-run] [--once] [--interval SECONDS] [--wait SECONDS] -- AGENT [ARG]...";
 
 /// The shortest `--interval`, so a watcher doesn't call GitHub in a tight loop.
 const SHORTEST: u64 = 30;
@@ -18,8 +15,6 @@ pub(crate) struct Options {
     pub(crate) command: Command,
     pub(crate) state: PathBuf,
     pub(crate) source: String,
-    /// The branch the run's repository comes from, whatever branch the pull request merges into.
-    pub(crate) trusted_branch: String,
     /// Logins whose markers the watcher reads whatever their association with the repository.
     pub(crate) trust: Vec<String>,
     pub(crate) dry_run: bool,
@@ -62,7 +57,6 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, String> {
         command,
         state: PathBuf::new(),
         source: SOURCE.to_owned(),
-        trusted_branch: TRUSTED_BRANCH.to_owned(),
         trust: Vec::new(),
         dry_run: false,
         once: false,
@@ -80,7 +74,6 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, String> {
         match arg.as_str() {
             "--state" => options.state = PathBuf::from(value()?),
             "--source" => options.source = value()?,
-            "--trusted-branch" => options.trusted_branch = value()?,
             "--trust" => options.trust.push(value()?),
             "--dry-run" => options.dry_run = true,
             "--once" if watching => options.once = true,
@@ -148,6 +141,8 @@ mod tests {
             "review 12 -- copilot",
             "review 12 --state s --once -- copilot",
             "review 12 --state s --trust -- copilot",
+            "review 12 --state s --trusted-branch feature -- copilot",
+            "watch --state s --trusted-branch main -- copilot",
             "watch --state s --interval soon -- copilot",
             "watch --state s --interval 29 -- copilot",
             "watch --state -- copilot",

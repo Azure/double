@@ -3,12 +3,14 @@
 //! occupy, and may name its provider crate. The factory's `prompts` check and
 //! `cargo xtask coverage` read the registry with this crate, so both accept the same file and
 //! patterns, match a file the same way, and accept the same `spec` pins. Both also read the
-//! services page's table of services that aren't emulated, with [`not_emulated`].
+//! services page's coverage table, with [`coverage`], and its table of services that aren't
+//! emulated, with [`not_emulated`].
 //!
 //! No shipped crate depends on this crate.
 
 use yaml_rust2::{Yaml, YamlLoader};
 
+pub mod coverage;
 pub mod not_emulated;
 
 /// The service entries of the registry text `text`, in file order. Each caller reads the fields
@@ -146,6 +148,12 @@ pub struct Spec {
     pub optional_version: Vec<String>,
     /// Each operation group with the path a request sends before the operation's path.
     pub endpoint_paths: Vec<(String, String)>,
+    /// The names of the service's APIs that the pin leaves out, or `None` when the pin doesn't
+    /// say. An empty list says that `files` hold every API of the service.
+    pub unpinned: Option<Vec<String>>,
+    /// The last API version at which all of the service was implemented, or `None` when it never
+    /// was or the pin has no earlier version to name.
+    pub complete_as_of: Option<String>,
 }
 
 /// The `spec` pin of a registry entry, or `None` when the entry has no `spec`.
@@ -178,6 +186,8 @@ pub fn spec(service: &Yaml) -> Result<Option<Spec>, String> {
         api_version: field("api_version")?,
         optional_version: list(spec, "optional_version", &short)?,
         endpoint_paths: endpoint_paths(spec, &short)?,
+        unpinned: unpinned(spec, &short)?,
+        complete_as_of: complete_as_of(spec, &short)?,
         commit,
         files,
         short,
@@ -197,6 +207,39 @@ fn list(spec: &Yaml, key: &str, short: &str) -> Result<Vec<String>, String> {
             })
         })
         .collect()
+}
+
+/// The names in the `unpinned` list of the `spec` entry of `short`, or `None` without the field. A
+/// value that isn't a list is an error, so that it can't pass for an empty one, and so is a blank
+/// name.
+fn unpinned(spec: &Yaml, short: &str) -> Result<Option<Vec<String>>, String> {
+    match &spec["unpinned"] {
+        Yaml::BadValue => Ok(None),
+        Yaml::Array(_) => {
+            let names = list(spec, "unpinned", short)?;
+            if names.iter().any(|name| name.trim().is_empty()) {
+                return Err(format!(
+                    "The spec pin of {short} has a blank name in `unpinned`. Name the API, or remove the item."
+                ));
+            }
+            Ok(Some(names))
+        }
+        _ => Err(format!(
+            "The spec pin of {short} has an `unpinned` that isn't a list. List the APIs of the service that `files` leave out, or write `[]` when they leave out none."
+        )),
+    }
+}
+
+/// The version in `complete_as_of` of the `spec` entry of `short`, or `None` without the field. A
+/// value that isn't a string is an error, because YAML reads an unquoted `7.10` as a number.
+fn complete_as_of(spec: &Yaml, short: &str) -> Result<Option<String>, String> {
+    match &spec["complete_as_of"] {
+        Yaml::BadValue => Ok(None),
+        Yaml::String(version) if !version.trim().is_empty() => Ok(Some(version.clone())),
+        _ => Err(format!(
+            "The spec pin of {short} has a `complete_as_of` that isn't an API version. Quote a value such as `7.5`."
+        )),
+    }
 }
 
 /// The group and path of each item in the `endpoint_paths` mapping of the `spec` entry of `short`,
@@ -242,6 +285,56 @@ mod tests {
 
     fn entry(text: &str) -> Yaml {
         YamlLoader::load_from_str(text).expect("YAML").remove(0)
+    }
+
+    #[test]
+    fn a_pin_says_which_apis_it_leaves_out() {
+        let read = |field: &str| {
+            spec(&entry(&format!(
+                "short: vault\nspec:\n  name: Vault\n  commit: 0123456789abcdef0123456789abcdef01234567\n  api_version: '7.5'\n  files: [a.json]\n{field}"
+            )))
+            .map(|spec| spec.expect("a pin").unpinned)
+        };
+
+        assert_eq!(read(""), Ok(None));
+        assert_eq!(read("  unpinned: []\n"), Ok(Some(Vec::new())));
+        assert_eq!(
+            read("  unpinned: [Keys]\n"),
+            Ok(Some(vec!["Keys".to_owned()]))
+        );
+        assert_eq!(
+            read("  unpinned: [Keys, ' ']\n"),
+            Err("The spec pin of vault has a blank name in `unpinned`. Name the API, or remove the item.".to_owned())
+        );
+        for field in ["  unpinned:\n", "  unpinned: none\n"] {
+            assert_eq!(
+                read(field),
+                Err("The spec pin of vault has an `unpinned` that isn't a list. List the APIs of the service that `files` leave out, or write `[]` when they leave out none.".to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn a_pin_names_the_last_version_the_service_was_complete_at() {
+        let read = |field: &str| {
+            spec(&entry(&format!(
+                "short: vault\nspec:\n  name: Vault\n  commit: 0123456789abcdef0123456789abcdef01234567\n  api_version: '7.6'\n  files: [a.json]\n{field}"
+            )))
+            .map(|spec| spec.expect("a pin").complete_as_of)
+        };
+
+        assert_eq!(read(""), Ok(None));
+        assert_eq!(
+            read("  complete_as_of: '7.5'\n"),
+            Ok(Some("7.5".to_owned()))
+        );
+        for field in ["", " 7.5", " ' '", " ['7.5']"] {
+            assert_eq!(
+                read(&format!("  complete_as_of:{field}\n")),
+                Err("The spec pin of vault has a `complete_as_of` that isn't an API version. Quote a value such as `7.5`.".to_owned()),
+                "{field}"
+            );
+        }
     }
 
     #[test]
