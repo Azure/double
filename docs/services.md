@@ -8,7 +8,7 @@ Each row names an emulated service, its status, the listener that receives its r
 
 |  | Service | Status | Listener | Operations |
 |---|---|---|---|---|
-| 🟡 | [Azure App Configuration](services/app-configuration/README.md) | Key-values with labels, locks and revisions | App Configuration, off unless selected | [Operations](services/app-configuration/README.md#operations) |
+| 🟡 | [Azure App Configuration](services/app-configuration/README.md) | Key-values with labels, locks and revisions | App Configuration, off unless selected | [Operations](services/app-configuration/README.md#full-app-configuration-operation-reference) |
 | 🟡 | [Azure Compute](services/compute/README.md) | Create, replace, read, list and delete Uniform virtual machine scale sets | Resource Manager | [Operation coverage](services/compute/README.md#coverage) |
 | 🟡 | [Azure DevOps](services/azure-devops/README.md) | Local client compatibility only; not reference-validated | Azure DevOps, off unless selected | [Operation coverage](services/azure-devops/operations.md) |
 | 🟡 | [Azure Event Hubs](services/event-hubs/README.md) | Publishing events and reading them by partition over AMQP 1.0, and the namespaces, event hubs and consumer groups that hold them | Resource Manager; Event Hubs, off unless `--event-hubs-port` or `--event-hubs-origin` selects it | [Coverage](services/event-hubs/README.md#coverage) |

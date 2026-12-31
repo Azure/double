@@ -247,6 +247,26 @@ pub(crate) fn replace(page: &str, block: &str) -> Option<String> {
     crate::pages::between(page, START, END, block)
 }
 
+/// The title of the section that holds the operations table of `pin`'s service page.
+pub(crate) fn section(pin: &Pin) -> String {
+    let service = pin.service.strip_prefix("Azure ").unwrap_or(&pin.service);
+    format!("Full {service} Operation Reference")
+}
+
+/// Whether the last heading of `page` before its [`START`] marker is a level-2 heading titled
+/// `section`. A page without the marker has no table outside its section.
+pub(crate) fn in_section(page: &str, section: &str) -> bool {
+    let Some((before, _)) = page.split_once(START) else {
+        return true;
+    };
+    let marker = before.matches('\n').count() + 1;
+    azure_double_markdown::headings(page)
+        .into_iter()
+        .filter(|heading| heading.line < marker)
+        .max_by_key(|heading| heading.line)
+        .is_some_and(|heading| heading.level == 2 && heading.title == section)
+}
+
 /// The page with `block` between its coverage markers, or `None` when it lacks either marker.
 pub(crate) fn replace_coverage(page: &str, block: &str) -> Option<String> {
     crate::pages::between(page, COVERAGE_START, COVERAGE_END, block)

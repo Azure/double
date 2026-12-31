@@ -75,6 +75,42 @@ Lists come in pages of 100 items, Azure Double's own choice, because Azure's pag
 
 A request must send `api-version=2026-04-01`. A request with no version, another version, or two different versions answers the `400` that [Versioning](https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-versioning) documents. The store doesn't model the `tags` filter, the `snapshot` parameter, `Accept-Datetime`, `If-Match` and `If-None-Match` on `GET /kv`, or `Range` on `GET /revisions`, and a request that sends one answers `501` with an error that names it. A repeated `key`, `label`, `$select`, or `after` parameter answers `400`. The store ignores `Sync-Token`, because every read already sees every earlier write.
 
+## Full App Configuration Operation Reference
+
+<!-- operations:start -->
+Azure Double implements 7 of 21 operations of Azure App Configuration 2026-04-01, from [azure-rest-api-specs at 609f05e](https://github.com/Azure/azure-rest-api-specs/tree/609f05e331fd1b5b71ed2c476f0d356d25053c9a). More APIs have no pinned specification and aren't counted: App Configuration resource provider.
+
+✅ Implemented; the icon links to a test. ❌ Not implemented.
+
+### Data Plane
+
+7 of 21 implemented.
+
+|  | Operation |
+|---|---|
+| [✅](../../../crates/azure-double/tests/app_configuration.rs "filters_follow_the_documented_wildcards_and_refuse_the_rest") | [GetKeyValues](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L208)<br>`GET /kv` |
+| [✅](../../../crates/azure-double/tests/app_configuration.rs "a_condition_names_a_key_value_only_by_its_whole_etag") | [GetKeyValue](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L601)<br>`GET /kv/{key}` |
+| [✅](../../../crates/azure-double/tests/app_configuration.rs "a_condition_names_a_key_value_only_by_its_whole_etag") | [PutKeyValue](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L790)<br>`PUT /kv/{key}` |
+| [✅](../../../crates/azure-double/tests/app_configuration.rs "a_condition_names_a_key_value_only_by_its_whole_etag") | [DeleteKeyValue](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L895)<br>`DELETE /kv/{key}` |
+| [✅](../../../crates/azure-double/tests/app_configuration.rs "a_condition_names_a_key_value_only_by_its_whole_etag") | [PutLock](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1360)<br>`PUT /locks/{key}` |
+| [✅](../../../crates/azure-double/tests/app_configuration.rs "a_condition_names_a_key_value_only_by_its_whole_etag") | [DeleteLock](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1448)<br>`DELETE /locks/{key}` |
+| [✅](../../../crates/azure-double/tests/app_configuration.rs "a_description_is_kept_by_reads_locks_and_revisions") | [GetRevisions](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1579)<br>`GET /revisions` |
+| ❌ | [GetKeys](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L65)<br>`GET /keys` |
+| ❌ | [CheckKeys](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L140)<br>`HEAD /keys` |
+| ❌ | [CheckKeyValues](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L408)<br>`HEAD /kv` |
+| ❌ | [CheckKeyValue](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L984)<br>`HEAD /kv/{key}` |
+| ❌ | [GetLabels](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1162)<br>`GET /labels` |
+| ❌ | [CheckLabels](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1266)<br>`HEAD /labels` |
+| ❌ | [GetOperationDetails](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1538)<br>`GET /operations` |
+| ❌ | [CheckRevisions](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1753)<br>`HEAD /revisions` |
+| ❌ | [GetSnapshots](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1917)<br>`GET /snapshots` |
+| ❌ | [CheckSnapshots](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L2119)<br>`HEAD /snapshots` |
+| ❌ | [GetSnapshot](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L2172)<br>`GET /snapshots/{name}` |
+| ❌ | [CreateSnapshot](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L2360)<br>`PUT /snapshots/{name}` |
+| ❌ | [UpdateSnapshot](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L2443)<br>`PATCH /snapshots/{name}` |
+| ❌ | [CheckSnapshot](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L2542)<br>`HEAD /snapshots/{name}` |
+<!-- operations:end -->
+
 ## Point a client at the emulator
 
 `Azure.Data.AppConfiguration` 1.11.2 reaches the emulator through the store endpoint or connection string you give `ConfigurationClient`: `new ConfigurationClient(connectionString)` with the `connectionString` the management API returns, or `new ConfigurationClient(new Uri(endpoint), credential)` with the store's `endpoint`. The [client library README](https://github.com/Azure/azure-sdk-for-net/blob/92c506049feaca60c6700b5f6cab6d46f79974f2/sdk/appconfiguration/Azure.Data.AppConfiguration/README.md) documents both constructors. Leave `ConfigurationClientOptions.Audience` unset: for a `localhost` endpoint the client asks for `https://appconfig.azure.com/.default`, which the store accepts.
@@ -200,7 +236,7 @@ $ curl -s --cacert "$ROOT" -X GET "$ENDPOINT/kv/checkout:theme?label=staging&api
 - `Azure.Identity` for .NET 1.21.0 can't validate Azure Double's authority, as [Differences from Azure](../entra/README.md#differences-from-azure) for Microsoft Entra ID describes.
 - No App Configuration scenario asserts that the other services keep working with this listener selected; their own acceptance suites check it.
 - The store never answers with an `insufficient_claims` challenge, so a client never fetches a new token in response to one. A failed token answers `401` with `error="invalid_token"`.
-- The listener doesn't serve snapshots, the labels list, configuration stores in Azure Resource Manager, replicas, private endpoints, or the configuration provider's refresh loop. The operations table below marks each unserved specification operation as not implemented.
+- The listener doesn't serve snapshots, the labels list, configuration stores in Azure Resource Manager, replicas, private endpoints, or the configuration provider's refresh loop. The [operations table](#full-app-configuration-operation-reference) marks each unserved specification operation as not implemented.
 - Azure refuses an HMAC-signed request dated more than 15 minutes from its own time, as [HMAC authentication](https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-authentication-hmac) describes. The emulator checks only the date's form, because clients sign with the host's time while a test can move the [service clock](../../management.md#service-time).
 - Azure grants data access by role assignment, as [authorize access with Microsoft Entra ID](https://learn.microsoft.com/en-us/azure/azure-app-configuration/concept-enable-rbac) describes. The emulator has no role assignments. The grants a store is created with take their place, for the two built-in data roles only.
 - In Azure a store [inherits the roles assigned](https://learn.microsoft.com/en-us/azure/role-based-access-control/scope-overview) at its resource group, subscription, and management groups. An emulated store isn't a Resource Manager resource and has no such parents, so each store needs its own grants. A grant applies at once, where Azure can take up to 15 minutes.
@@ -230,39 +266,3 @@ No scenario here has run against an Azure store. These answers follow Microsoft'
 - **Repeated locks.** No page says what a lock of a locked key-value, or an unlock of an unlocked one, changes. The store treats each as a change: the key-value gets a new ETag and last-modified time, and a new revision.
 - **Empty key filter.** No page says what `key=` with no text matches. The store lists nothing.
 - **Request bodies.** No page says what Azure answers to a tag whose value is `null`, or to a write whose `Content-Type` isn't JSON. The store keeps the `null`, and doesn't check the `Content-Type`.
-
-## Operations
-
-<!-- operations:start -->
-Azure Double implements 7 of 21 operations of Azure App Configuration 2026-04-01, from [azure-rest-api-specs at 609f05e](https://github.com/Azure/azure-rest-api-specs/tree/609f05e331fd1b5b71ed2c476f0d356d25053c9a). More APIs have no pinned specification and aren't counted: App Configuration resource provider.
-
-✅ Implemented; the icon links to a test. ❌ Not implemented.
-
-### Data Plane
-
-7 of 21 implemented.
-
-|  | Operation |
-|---|---|
-| [✅](../../../crates/azure-double/tests/app_configuration.rs "filters_follow_the_documented_wildcards_and_refuse_the_rest") | [GetKeyValues](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L208)<br>`GET /kv` |
-| [✅](../../../crates/azure-double/tests/app_configuration.rs "a_condition_names_a_key_value_only_by_its_whole_etag") | [GetKeyValue](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L601)<br>`GET /kv/{key}` |
-| [✅](../../../crates/azure-double/tests/app_configuration.rs "a_condition_names_a_key_value_only_by_its_whole_etag") | [PutKeyValue](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L790)<br>`PUT /kv/{key}` |
-| [✅](../../../crates/azure-double/tests/app_configuration.rs "a_condition_names_a_key_value_only_by_its_whole_etag") | [DeleteKeyValue](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L895)<br>`DELETE /kv/{key}` |
-| [✅](../../../crates/azure-double/tests/app_configuration.rs "a_condition_names_a_key_value_only_by_its_whole_etag") | [PutLock](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1360)<br>`PUT /locks/{key}` |
-| [✅](../../../crates/azure-double/tests/app_configuration.rs "a_condition_names_a_key_value_only_by_its_whole_etag") | [DeleteLock](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1448)<br>`DELETE /locks/{key}` |
-| [✅](../../../crates/azure-double/tests/app_configuration.rs "a_description_is_kept_by_reads_locks_and_revisions") | [GetRevisions](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1579)<br>`GET /revisions` |
-| ❌ | [GetKeys](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L65)<br>`GET /keys` |
-| ❌ | [CheckKeys](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L140)<br>`HEAD /keys` |
-| ❌ | [CheckKeyValues](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L408)<br>`HEAD /kv` |
-| ❌ | [CheckKeyValue](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L984)<br>`HEAD /kv/{key}` |
-| ❌ | [GetLabels](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1162)<br>`GET /labels` |
-| ❌ | [CheckLabels](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1266)<br>`HEAD /labels` |
-| ❌ | [GetOperationDetails](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1538)<br>`GET /operations` |
-| ❌ | [CheckRevisions](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1753)<br>`HEAD /revisions` |
-| ❌ | [GetSnapshots](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L1917)<br>`GET /snapshots` |
-| ❌ | [CheckSnapshots](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L2119)<br>`HEAD /snapshots` |
-| ❌ | [GetSnapshot](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L2172)<br>`GET /snapshots/{name}` |
-| ❌ | [CreateSnapshot](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L2360)<br>`PUT /snapshots/{name}` |
-| ❌ | [UpdateSnapshot](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L2443)<br>`PATCH /snapshots/{name}` |
-| ❌ | [CheckSnapshot](https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json#L2542)<br>`HEAD /snapshots/{name}` |
-<!-- operations:end -->

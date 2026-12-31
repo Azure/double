@@ -10,8 +10,9 @@
 //! sends over HTTP with a `// covers: <service> <OperationId>` comment, which the task reads from
 //! each `tests` folder in `crates`. The task writes each service page's operations table between
 //! its markers, and one table that counts the implemented operations of every pinned service in
-//! `docs/services.md`. `--check` fails instead when a table is stale, when a route, a marker, a
-//! page, or the snapshot disagrees, or when `docs/services.md` lists a registered service as not
+//! `docs/services.md`. A service page's table must sit in the page's operation reference section.
+//! `--check` fails instead when a table is stale, when a route, a marker, a page, or the snapshot
+//! disagrees, or when `docs/services.md` lists a registered service as not
 //! emulated.
 
 mod check;
@@ -143,7 +144,8 @@ fn table_in(file: &str) -> &'static str {
 type Tables = (Vec<(String, String)>, Vec<String>);
 
 /// Each pinned service page, and the services page, whose table differs from the rendered one, with
-/// its new text, and a finding for each page that doesn't exist or lacks the markers.
+/// its new text, and a finding for each page that doesn't exist, lacks the markers, or has
+/// them outside their section.
 fn tables(
     root: &Path,
     pins: &[Pin],
@@ -167,9 +169,10 @@ fn tables(
             .collect();
         rows.push(page::coverage_row(pin, spec, &named));
         let file = format!("{PAGES}/{}/README.md", pin.short);
+        let section = page::section(pin);
         if !root.join(&file).is_file() {
             findings.push(format!(
-                "{file} doesn't exist. Create the service page with the `{START}` and `{END}` markers."
+                "{file} doesn't exist. Create the service page with the `{START}` and `{END}` markers under a `## {section}` heading."
             ));
             continue;
         }
@@ -179,9 +182,14 @@ fn tables(
             .filter(|marker| marker.service == pin.short)
             .cloned()
             .collect();
+        if !page::in_section(&current, &section) {
+            findings.push(format!(
+                "{file} has its operations table outside the `## {section}` section. Put the `{START}` and `{END}` markers under that heading."
+            ));
+        }
         match page::replace(&current, &page::render(pin, spec, &named, &own)) {
             None => findings.push(format!(
-                "{file} has no `{START}` and `{END}` markers. Add them where the operations table belongs."
+                "{file} has no `{START}` and `{END}` markers. Add them under a `## {section}` heading."
             )),
             Some(updated) if updated != current => stale.push((file, updated)),
             Some(_) => {}
