@@ -1060,6 +1060,119 @@ pub(crate) fn later_base_ignores_inherited_git_settings() {
     assert_eq!(clones, [expected; 10]);
 }
 
+/// A run on the `double` outcome in which the agent of `step` reported the block `reason`, with
+/// the block the run stopped on and the target base it recorded.
+fn blocked_at(name: &str, run: &str, step: &str, reason: &str) -> (Walk, Value, String) {
+    let answers = [(step, vec![json!(format!("Blocked: {reason}"))])];
+    let walk = Walk::new(name, &fixture("references"), &answers);
+    let base = git(&walk.tree.work(), &["rev-parse", "HEAD"]);
+    let recorded = walk.tree.root.join("files/target-base.txt");
+    fs::write(recorded, format!("{base}\n")).unwrap();
+    let out = checked(&walk.run_copilot(run));
+    assert_eq!(out.code, Some(3), "{}{}", out.stdout, out.stderr);
+    let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(blocked["blocked"]["step"], step, "{blocked}");
+    (walk, blocked["blocked"].clone(), base)
+}
+
+/// Runs the update check with `--blocked-on-target-base` for `run` and the update `to`.
+fn corrected_base(walk: &Walk, run: &str, to: &str) -> Checked {
+    let file = walk.tree.root.join("files/corrected.txt");
+    fs::write(&file, format!("{to}\n")).unwrap();
+    let (state, file) = (walk.state(), file.display().to_string());
+    let mut args = vec!["--target-base-update", "--blocked-on-target-base"];
+    args.extend(["--state", &state, "--run", run, "--to", &file]);
+    walk.tree.prompts(&args)
+}
+
+/// A run blocked because its build needs a corrected target base takes a later commit that
+/// changes product code, which the check lists. The run then keeps the steps that don't read
+/// `target-base` and runs the others again from the corrected base. An update that isn't a full
+/// commit ID, doesn't descend from the recorded base, or is that base is refused, as is any
+/// update once the run is no longer blocked.
+pub(crate) fn blocked_run_takes_a_corrected_base() {
+    let run = "rg-corrected";
+    let reason = "the product code outside the service's paths needs a new target-base";
+    let (walk, blocked, base) = blocked_at("walk-corrected", run, "build-the-fake", reason);
+    assert_eq!(blocked["cause"], "missing-input", "{blocked}");
+    let work = walk.tree.work();
+    let branch = git(&work, &["branch", "--show-current"]);
+    git(&work, &["checkout", "--quiet", "--detach", &base]);
+    fs::write(work.join("src/lib.rs"), "//! Corrected.\n").unwrap();
+    fs::write(work.join("src/added.rs"), "//! Added.\n").unwrap();
+    let corrected = commit_all(&work, "Correct the product code");
+    let tree = format!("{base}^{{tree}}");
+    let unrelated = git(&work, &["commit-tree", "-m", "Unrelated", &tree]);
+    git(&work, &["checkout", "--quiet", &branch]);
+
+    let check = |to: &str| corrected_base(&walk, run, to);
+    check(&unrelated).names("target-base-update: update-not-descendant");
+    check(&base).names("target-base-update: update-not-later");
+    check(&corrected[..12]).names("target-base-update: target-base-not-commit: --to: ");
+    let passed = check(&corrected);
+    assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
+    let listed: Vec<&str> = passed.stdout.lines().skip(1).map(str::trim).collect();
+    assert_eq!(listed, ["src/added.rs", "src/lib.rs"], "{}", passed.stdout);
+
+    git(&work, &["switch", "--quiet", "-C", &branch, &corrected]);
+    let supplied = format!(
+        "target-base={}",
+        walk.tree.root.join("files/corrected.txt").display()
+    );
+    walk.runner(run, "supply", &["--input", &supplied]);
+    check(&corrected).names("target-base-update: run-not-blocked-on-target-base: ");
+    for step in &AGENT_STEPS[..3] {
+        walk.runner(run, "revalidate", &["--step", step]);
+    }
+    walk.start_builds_at(&corrected);
+    let ran = walk.steps().len();
+    let out = walk
+        .runner_command()
+        .args(["run", "--state", &walk.state(), "--run", run])
+        .args(["--stop-before", "build-the-fake", "--"])
+        .arg(env::current_exe().unwrap())
+        .arg("dispatch")
+        .arg(&walk.script)
+        .output()
+        .unwrap();
+    let out = checked(&out);
+    assert_eq!(out.code, Some(4), "{}{}", out.stdout, out.stderr);
+    assert_eq!(walk.steps()[ran..], ["build-protocol-crates"]);
+    assert_eq!(kept(&walk, run, "register-service")["base"], corrected);
+}
+
+/// A run blocked for another cause can't take a corrected target base this way, even when the
+/// update itself descends from the recorded base.
+pub(crate) fn corrected_base_needs_a_block_on_target_base() {
+    let run = "rg-other-block";
+    let reason = "the scenarios are wrong";
+    let (walk, blocked, _) = blocked_at("walk-other-block", run, "build-the-fake", reason);
+    assert_eq!(blocked["cause"], "attempts", "{blocked}");
+    refuses_a_later_commit(&walk, run);
+}
+
+/// A run blocked with `missing-input` on another input can't take a corrected target base, even
+/// when the agent's reason, which the block quotes, mentions `target-base`.
+pub(crate) fn corrected_base_needs_the_block_to_name_target_base() {
+    let run = "rg-other-input";
+    let reason = "the use-case names no operation, though the target-base is fine";
+    let (walk, blocked, _) = blocked_at("walk-other-input", run, "select-scope", reason);
+    assert_eq!(blocked["cause"], "missing-input", "{blocked}");
+    let when = blocked["resume_when"].as_str().unwrap();
+    assert!(when.starts_with("a corrected `use-case`: "), "{blocked}");
+    refuses_a_later_commit(&walk, run);
+}
+
+/// Commits a change above the target base and asserts that the update check refuses it for `run`
+/// because of the run's block.
+fn refuses_a_later_commit(walk: &Walk, run: &str) {
+    let work = walk.tree.work();
+    fs::write(work.join("src/lib.rs"), "//! Changed.\n").unwrap();
+    let later = commit_all(&work, "Change the product code");
+    let refused = corrected_base(walk, run, &later);
+    refused.names("target-base-update: run-not-blocked-on-target-base: ");
+}
+
 /// The update check takes only full commit IDs. A branch name resolves to wherever the branch
 /// is when the check runs, so a run whose target base is `main` would be compared with the
 /// branch's later tip, which already holds the update: the check refuses it, a shortened ID,
