@@ -43,7 +43,14 @@ For a pull request, take the [contributor instructions](../../../AGENTS.md), thi
    **Documentation claims.** In every changed document, check added or changed claims against their sources, and check new or changed links and anchors. Compare the destinations of unchanged links with the base instead of requesting them again. Leave unrelated documentation alone, except for a security, data-loss, legal, or licensing finding.
 4. Flag changes to workflows, agent definitions, skills, contributor instructions, permissions, principles, or other project rules with the maintainer line at the top of the report. Its sentence says what the change affects. When principles change, check their numbering, test questions, exceptions, and references against the values and the rest of the repository. For changes to factory agent roles, check the definitions, routing table, and startup evidence against the [factory design](../../../docs/factory/README.md#agents-and-session-start).
 
-   **Workflows and agent rules.** When a pull request adds, changes, or deletes one of these files, also put the workflow warning directly under the report's heading, in every round: any file under `.github/`; an agent definition, skill, or hook, including the ones in `.githooks/`; the factory's plugin, prompts, or workflows, or their guides under `docs/factory/`; the root `action.yml`, which CI runs; an `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, or `SKILL.md` file; a file under a `.claude`, `.claude-plugin`, or `.cursor` directory; an `.mcp.json` file; the principles or the values; or `CONTRIBUTING.md`. When you can't tell whether a file sets rules for agents, treat it as one that does. A maintainer other than the author reads the change and approves the current head. An agent doesn't approve such a pull request on its own. An agent or auto-merge can merge it only after that approval.
+   **Workflows and agent rules.** When a pull request adds, changes, or deletes one of these files, also put the workflow warning directly under the report's heading, in every round. The warning says which kind changed:
+
+   - **Workflows** are the files that GitHub runs or enforces: any file under `.github/workflows/` or `.github/aw/`, `.github/dependabot.yml`, `.github/CODEOWNERS`, a ruleset under `.github/rulesets/`, and the root `action.yml`, which CI runs.
+   - **Agent rules** are any other file under `.github/`; an agent definition, skill, or hook, including the ones in `.githooks/`; the factory's plugin, prompts, or workflows, such as `factory/workflows/service-build.yaml`, or their guides under `docs/factory/`; an `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, or `SKILL.md` file; a file under a `.claude`, `.claude-plugin`, or `.cursor` directory; an `.mcp.json` file; the principles or the values; and `CONTRIBUTING.md`. When you can't tell whether a file sets rules for agents, treat it as one that does.
+
+   A Markdown file under `.github/workflows/`, such as `consistency-audit.md`, is both, because it holds an agent's instructions.
+
+   When a pull request changes workflows or agent rules, a maintainer other than the author reads the change and approves the current head. An agent doesn't approve such a pull request on its own. An agent or auto-merge can merge it only after that approval.
 5. For Rust source, manifests, lockfiles, or Rust tool configuration, apply the [code instructions](../../instructions/code.instructions.md) and the [Rust conventions](references/rust-conventions.md). For other changes, skip the Rust checks.
 6. Check that the pull request title describes the change clearly. The [release workflow](../../../docs/releases.md) generates notes from merged pull requests; do not require a checked-in changelog entry.
 7. Check the writing in the pull request title, the description, each changed document, and each changed code comment or error message that a user reads. Apply the plain-language rules in the [documentation instructions](../../instructions/documentation.instructions.md) to every changed document, including one in a pull request that also changes code. Report a sentence that breaks one of the rules below as a needs-attention finding, with the sentence's `path:line` (or "description") and a rewrite. Report it as a required change only when a reader would take the wrong action or get a wrong fact from it. In the pages that the documentation instructions cover, the `content` step of `cargo xtask lint` reports words that date a statement, sentences that open with `There is`, `There's`, or `There are`, and curly quotes. Rely on its result for the text it reads there. Check those items by hand everywhere else that the rules apply: in a changed document outside those pages, such as a skill or an instructions file; in the passages that the step skips, such as quoted lines, when they hold the project's own prose; and in the title, the description, code comments, and messages.
@@ -68,7 +75,7 @@ Every report uses the same format, whoever runs the review. Work through every s
 ### Contribution review: <result>
 
 > [!CAUTION]
-> **THIS PULL REQUEST MODIFIES WORKFLOWS OR AGENT RULES.** A maintainer other than the author must read and approve it before it merges.
+> **THIS PULL REQUEST MODIFIES <WHAT CHANGED>.** A maintainer other than the author must read and approve it before it merges.
 
 Reviewed head `<full head SHA>` against base `<full base SHA>`.
 
@@ -107,7 +114,7 @@ Fill in the format as follows:
 - **Result.** Use `changes needed` if What to fix has a required row, including one for an earlier finding that isn't fixed. Use `ready for maintainer review` if it has no required row but has the maintainer line. Otherwise use `no problems found`. Advisory rows and follow-ups never change the result.
 - **Revision line.** Give both full SHAs. For a local change, name the base and say whether the review covers commits, staged changes, or new files. For a feature request, name the request. For selected Rust files, name the files and the revision.
 - **Re-review sentence.** Include it only for a re-review. Start it with "Since" and the full SHA of the previously reviewed head, say what the fix diff changed, and count the earlier findings, for example "Since `<SHA>`, the error message names the file. 2 earlier findings are fixed, a maintainer settled 1, and 1 remains." Don't list a fixed or settled finding, and never repeat a settled one as a row. Repeat each finding that remains as a row in What to fix, with its earlier icon and `Required:` or `Advisory:`, followed by "Not fixed:" and what remains. Omit the sentence for a first review.
-- **Workflow warning.** Copy the `[!CAUTION]` block exactly as shown when the pull request changes a file that step 4 lists under workflows and agent rules, and include the maintainer line too. Omit the block otherwise.
+- **Workflow warning.** When the pull request changes a file that step 4 lists under workflows and agent rules, copy the `[!CAUTION]` block and include the maintainer line too. Replace only `<WHAT CHANGED>`: write `WORKFLOWS` when only workflows change, `AGENT RULES` when only agent rules change, and `WORKFLOWS AND AGENT RULES` when both do. The [labels](#set-the-label) follow from these words. Omit the block otherwise.
 - **Maintainer line.** A review needs a maintainer when step 4 flags the change or the report has an open question for the maintainer. Include the line in exactly those reports, whatever the result, and omit it otherwise. Copy its bold text exactly, because the [label](#set-the-label) follows from this line. Its sentence says what the change affects or what the maintainer must decide.
 - **What to fix.** Copy the four-column header and separator exactly as shown; the other tables have fewer columns. The row in the format is an example finding, not a prompt: replace it with your own findings in the same shape. Write one row per finding, with the status icon, location, problem, and fix in separate cells. In the Where cell, put a repository path with forward slashes and a line in backticks, such as `docs/services.md:5`, or "PR title", "PR description", or "Feature request" when the finding has no file. Write a row for each principle that fails, and for each one that is unclear because evidence is missing. A conflict between principles that only a maintainer can settle is a question. End the Fix cell with the rule or principle in italics. Use the needs-a-change icon for a required change. Use the needs-attention icon for missing evidence, and say in Fix what would settle the question. In a re-review, apply the re-review rules above to decide which problems become rows. Omit the section when there are no findings.
 - **Required and advisory.** Start each Problem cell in What to fix with `Required:` or `Advisory:`, because the needs-attention icon covers both. A required finding blocks the pull request. It is a required change, or missing evidence without which a claimed behavior is unproven or a project rule is unmet. Every row with the needs-a-change icon is required, and so is every security, data-loss, legal, or licensing finding. Any other finding is advisory, such as a suggested improvement or evidence that would only add confidence. An advisory finding stays in the report and doesn't block the pull request.
@@ -157,7 +164,7 @@ The [hosted command trial](../../../docs/contribution-review-workflows.md#when-i
 
 ### Set the label
 
-The `needs human review` label marks a pull request whose latest review needs a maintainer. The `modifies workflows` label marks one that changes workflows or agent rules. Whoever posts the report sets the labels; the reviewer that writes the report doesn't. Set them after every report you post, first review or re-review:
+The `needs human review` label marks a pull request whose latest review needs a maintainer. The `modifies workflows` label marks one that changes workflows, and the `modifies agent rules` label marks one that changes agent rules. Whoever posts the report sets the labels; the reviewer that writes the report doesn't. Set them after every report you post, first review or re-review:
 
 1. Check that the pull request's head is still the one the report names, and that nobody posted a newer report. Otherwise, leave the labels alone: the newer review sets them.
 2. If the report has the maintainer line, add the `needs human review` label, even when the result is `changes needed`. Otherwise, remove it. Adding a label that is already there, or removing one that isn't, changes nothing:
@@ -167,15 +174,21 @@ The `needs human review` label marks a pull request whose latest review needs a 
    gh pr edit NUMBER --repo Azure/double --remove-label 'needs human review'
    ```
 
-3. If the report has the workflow warning, also add the `modifies workflows` label. Only a maintainer removes it, when the pull request no longer changes those files. The warning holds with or without the label:
+3. If the report has the workflow warning, also add the label for each kind of change it names, so a warning that names both gets both labels. Only a maintainer removes one, when the pull request no longer changes those files. The warning holds with or without the labels. For workflows:
 
    ```shell
    gh pr edit NUMBER --repo Azure/double --add-label 'modifies workflows'
    ```
 
+   For agent rules:
+
+   ```shell
+   gh pr edit NUMBER --repo Azure/double --add-label 'modifies agent rules'
+   ```
+
 4. If GitHub refuses the change, leave the posted report in place and tell a maintainer which label change is missing. Changing a label takes at least the triage role on the repository. Don't sign in to another account or widen a token's permissions to get past it.
 
-The [pull request watcher](../../../docs/factory/pr-watch.md) sets the `needs human review` label itself, but not the `modifies workflows` label, so a maintainer adds that one. The hosted command can't set either, so whoever ran the command sets both.
+The [pull request watcher](../../../docs/factory/pr-watch.md) sets the `needs human review` label itself, but not the `modifies workflows` and `modifies agent rules` labels, so a maintainer adds those. The hosted command can't set any label, so whoever ran the command sets them.
 
 ### Approve waiting workflow runs
 
@@ -221,7 +234,7 @@ The report comes from an agent that read the fork's text, so it can be wrong or 
    gh api --paginate "repos/Azure/double/actions/runs?head_sha=HEAD_SHA&per_page=100" --jq '.workflow_runs[] | select(.status == "action_required" or .conclusion == "action_required") | {id, name, event, actor: .actor.login, head_sha, head_repo: .head_repository.full_name, head_branch}'
    ```
 
-4. Check that the runs belong to this pull request. The `pull_requests` field of a fork's run can be empty, as it was for #1106, so compare the head repository and branch, and rule out every other pull request from that branch, open or closed. Read the pull request, and check that its `head_sha` is still `HEAD_SHA`, that its `base` is `main`, that its `author` is `AUTHOR`, that its `labels` don't include `modifies workflows`, and that its `head_repo` and `head_branch` aren't empty or `null` and match every run:
+4. Check that the runs belong to this pull request. The `pull_requests` field of a fork's run can be empty, as it was for #1106, so compare the head repository and branch, and rule out every other pull request from that branch, open or closed. Read the pull request, and check that its `head_sha` is still `HEAD_SHA`, that its `base` is `main`, that its `author` is `AUTHOR`, that its `labels` include neither `modifies workflows` nor `modifies agent rules`, and that its `head_repo` and `head_branch` aren't empty or `null` and match every run:
 
    ```shell
    gh api repos/Azure/double/pulls/NUMBER --jq '{head_sha: .head.sha, author: .user.login, base: .base.ref, head_repo: .head.repo.full_name, head_branch: .head.ref, labels: [.labels[].name]}'
