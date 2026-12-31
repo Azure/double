@@ -101,7 +101,7 @@ pub(crate) fn findings(
             .any(|route| route.operation == marker.operation && pin.contains(&route.file));
         if !named {
             findings.push(format!(
-                "{at} has a `{MARKER} {} {}` marker, but no route of {} names that operation.",
+                "{at} has a `{MARKER} {} {}` marker, but no route of {} names that operation. Write one marker per operation, with the ID that its route names.",
                 marker.service, marker.operation, marker.service
             ));
         }
@@ -205,7 +205,7 @@ fn against_spec(pin: &Pin, spec: &Spec, route: &NamedRoute) -> Option<String> {
         path: sent_path(pin, operation),
         ..operation.clone()
     };
-    (!answers(method, path, route.resource_manager, optional, &sent)).then(|| {
+    (!answers(method, path, route.any_case, optional, &sent)).then(|| {
         let sends = if sent.path == operation.path {
             String::new()
         } else {
@@ -349,7 +349,7 @@ mod tests {
             operation: operation.to_owned(),
             method: Some(method.to_owned()),
             path: Some(path.to_owned()),
-            resource_manager: true,
+            any_case: true,
             file: file.to_owned(),
             line: 3,
         }
@@ -979,7 +979,7 @@ services:
         assert_eq!(
             findings(&[pin("arm")], &[subscriptions()], &routes, &markers),
             [
-                "crates/server/tests/t.rs:9 has a `// covers: arm Subscriptions_Get` marker, but no route of arm names that operation."
+                "crates/server/tests/t.rs:9 has a `// covers: arm Subscriptions_Get` marker, but no route of arm names that operation. Write one marker per operation, with the ID that its route names."
             ]
         );
     }

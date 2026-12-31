@@ -17,8 +17,8 @@ pub(crate) struct NamedRoute {
     pub(crate) method: Option<String>,
     /// The path template, when the source writes it as a string.
     pub(crate) path: Option<String>,
-    /// Whether the route is on the Resource Manager host, whose paths ignore ASCII case.
-    pub(crate) resource_manager: bool,
+    /// Whether the route is on a host whose paths ignore ASCII case.
+    pub(crate) any_case: bool,
     /// The file, relative to the workspace, with `/` between folders.
     pub(crate) file: String,
     pub(crate) line: usize,
@@ -125,12 +125,21 @@ fn add_declared_routes(file: &str, declaration: TokenStream, found: &mut Vec<Nam
                 operation,
                 method: Some(method.to_string()),
                 path: literal_name(path.iter().cloned().collect()),
-                resource_manager: *host == "ResourceManager",
+                any_case: ignores_case(&host.to_string()),
                 file: file.to_owned(),
                 line: name.span().start().line,
             });
         }
     }
+}
+
+/// Whether the server compares the literal text of a path on `host`, a variant of the provider
+/// crate's `Host`, without regard to ASCII case, as
+/// [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes) describes. The task
+/// reads routes as source text, so this list repeats the one in the server's
+/// `crates/azure-double/src/server/routes.rs`. Change both together.
+fn ignores_case(host: &str) -> bool {
+    matches!(host, "ResourceManager" | "DevOps")
 }
 
 /// The keywords that can come right before a group without naming it, as in `match (a, b)`.
@@ -215,7 +224,7 @@ fn route_literal(file: &str, line: usize, fields: TokenStream) -> Option<NamedRo
         operation: String::new(),
         method: None,
         path: None,
-        resource_manager: false,
+        any_case: false,
         file: file.to_owned(),
         line,
     };
@@ -247,7 +256,7 @@ fn route_literal(file: &str, line: usize, fields: TokenStream) -> Option<NamedRo
                 route.operation = literal_name(arguments.stream())?;
             }
             "method" => route.method = method_name(value),
-            "host" => route.resource_manager = last_ident().as_deref() == Some("ResourceManager"),
+            "host" => route.any_case = last_ident().as_deref().is_some_and(ignores_case),
             "path" => route.path = literal_name(value.iter().cloned().collect()),
             _ => {}
         }
@@ -256,9 +265,10 @@ fn route_literal(file: &str, line: usize, fields: TokenStream) -> Option<NamedRo
 }
 
 /// Returns each `// covers: <service> <OperationId>` marker in the test source `source`, which
-/// `file` names, with the test function it comes before. A marker that names no service and
-/// operation, or that comes before anything but a function with a `#[test]` attribute, is an
-/// error.
+/// `file` names, with the test function it comes before. The operation ID is the rest of the line
+/// after the service, because an ID can hold spaces, such as `Pull Requests_Get Pull Request`. A
+/// marker that names no service and operation, or that comes before anything but a function with a
+/// `#[test]` attribute, is an error.
 pub(crate) fn markers_in(file: &str, source: &str) -> Result<Vec<Marker>, String> {
     let lines: Vec<&str> = source.lines().collect();
     let mut found = Vec::new();
@@ -267,15 +277,14 @@ pub(crate) fn markers_in(file: &str, source: &str) -> Result<Vec<Marker>, String
             continue;
         };
         let at = format!("{file}:{}", index + 1);
-        let words: Vec<&str> = rest.split_whitespace().collect();
-        let [service, operation] = words[..] else {
+        let Some((service, operation)) = rest.trim().split_once(char::is_whitespace) else {
             return Err(format!(
                 "{at} has a `{MARKER}` marker without one service and one operation. Write one marker per operation, such as `{MARKER} key-vault GetSecret`."
             ));
         };
         found.push(Marker {
             service: service.to_owned(),
-            operation: operation.to_owned(),
+            operation: operation.trim_start().to_owned(),
             file: file.to_owned(),
             line: index + 1,
             test: match test_after(&lines[index + 1..]) {
@@ -381,7 +390,7 @@ mod tests {
                 operation: "Subscriptions_List".to_owned(),
                 method: Some("GET".to_owned()),
                 path: Some("/subscriptions".to_owned()),
-                resource_manager: true,
+                any_case: true,
                 file: "crates/arm/src/lib.rs".to_owned(),
                 line: 7,
             }]
@@ -416,7 +425,7 @@ mod tests {
             operation: operation.to_owned(),
             method: Some(method.to_owned()),
             path: path.map(str::to_owned),
-            resource_manager: true,
+            any_case: true,
             file: "crates/arm/src/lib.rs".to_owned(),
             line,
         };
@@ -430,7 +439,7 @@ mod tests {
                 route("Items_List", "GET", Some("/items/"), 8),
                 route("Items_Create", "PUT", None, 12),
                 NamedRoute {
-                    resource_manager: false,
+                    any_case: false,
                     ..route("GetKey", "GET", Some("/keys/{key}"), 18)
                 },
             ]
@@ -511,6 +520,45 @@ mod tests {
                 None,
             ]
         );
+    }
+
+    #[test]
+    fn a_path_ignores_case_only_on_the_hosts_that_do() {
+        for (host, any_case) in [
+            ("ResourceManager", true),
+            ("DevOps", true),
+            ("KeyVault", false),
+        ] {
+            let source = format!(
+                r#"
+                    const ROUTE: Route = Route {{ id: "a", host: Host::{host}, method: Method::GET, path: "/items", operation: Some("Items_List") }};
+                    routes! {{
+                        enum Items on {host} {{
+                            #[route(GET, "/items", operation = "Items_List")]
+                            List,
+                        }}
+                    }}
+                "#
+            );
+
+            let found: Vec<bool> = routes_in("crates/items/src/lib.rs", &source)
+                .unwrap()
+                .iter()
+                .map(|route| route.any_case)
+                .collect();
+
+            assert_eq!(found, [any_case, any_case], "{host}");
+        }
+    }
+
+    #[test]
+    fn a_marker_can_name_an_operation_with_spaces() {
+        let source = "// covers: devops  Pull Requests_Get Pull Request \n#[test]\nfn gets() {}\n";
+
+        let found = markers_in("crates/server/tests/devops.rs", source).unwrap();
+
+        assert_eq!(found[0].service, "devops");
+        assert_eq!(found[0].operation, "Pull Requests_Get Pull Request");
     }
 
     #[test]
