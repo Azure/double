@@ -201,6 +201,22 @@ const TESTS: &[harness::Test] = &[
         a_pull_request_that_moves_during_the_review_keeps_its_label,
     ),
     (
+        "a_pull_request_that_moves_during_the_run_withdraws_the_claim",
+        a_pull_request_that_moves_during_the_run_withdraws_the_claim,
+    ),
+    (
+        "a_pull_request_whose_head_cant_be_read_after_the_run_withdraws_the_claim",
+        a_pull_request_whose_head_cant_be_read_after_the_run_withdraws_the_claim,
+    ),
+    (
+        "a_dry_run_doesnt_read_the_head_after_the_run",
+        a_dry_run_doesnt_read_the_head_after_the_run,
+    ),
+    (
+        "watch_once_logs_an_unreadable_head_after_the_run",
+        watch_once_logs_an_unreadable_head_after_the_run,
+    ),
+    (
         "a_label_that_cant_be_set_leaves_the_review_posted",
         a_label_that_cant_be_set_leaves_the_review_posted,
     ),
@@ -624,8 +640,8 @@ fn a_pull_request_that_moves_during_the_review_keeps_its_label() {
         .iter()
         .position(|answer| answer.0 == "pr view 7")
         .unwrap();
-    // The two reads before the claim see the reviewed head; the read after the review doesn't.
-    answers[view].3 = 2;
+    // The reads before the claim and review edit see the head; the label-time read doesn't.
+    answers[view].3 = 3;
     let moved = answers[view].1.replace(&case.head, &case.base);
     answers.insert(view + 1, ("pr view 7".to_owned(), moved, 0, 0));
     case.answer_times("gh", &answers);
@@ -637,6 +653,182 @@ fn a_pull_request_that_moves_during_the_review_keeps_its_label() {
         case.base
     )));
     assert_eq!(case.label_changes(), Vec::<String>::new());
+}
+
+fn a_pull_request_that_moves_during_the_run_withdraws_the_claim() {
+    let case = Case::new("run-moved");
+    case.reviewed("ready for maintainer review", true);
+    let mut answers = case.answers_of("gh");
+    let view = answers
+        .iter()
+        .position(|answer| answer.0 == "pr view 7")
+        .unwrap();
+    answers[view].3 = 2;
+    let moved = answers[view].1.replace(&case.head, &case.base);
+    answers.insert(view + 1, ("pr view 7".to_owned(), moved, 0, 0));
+    case.answer_times("gh", &answers);
+
+    let out = case.run(&["review", "7"]);
+    let calls = case.calls();
+    let reads: Vec<usize> = calls
+        .iter()
+        .enumerate()
+        .filter_map(|(index, call)| call.contains(" pr view 7 ").then_some(index))
+        .collect();
+    assert_eq!(reads.len(), 3, "{calls:?}");
+    let run = calls
+        .iter()
+        .position(|call| call.starts_with("runner run "))
+        .unwrap();
+    let status = calls
+        .iter()
+        .position(|call| call.starts_with("runner status "))
+        .unwrap();
+    assert!(
+        reads[1] < run && run < status && status < reads[2],
+        "{calls:?}"
+    );
+    assert!(
+        case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments/55"),
+        "{calls:?}"
+    );
+    let deleted = calls
+        .iter()
+        .position(|call| call.contains("api -X DELETE repos/Azure/double/issues/comments/55"))
+        .unwrap();
+    assert!(reads[2] < deleted, "{calls:?}");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let log = text(&out.stderr);
+    assert!(
+        log.contains(&case.head) && log.contains(&case.base) && log.contains("moved"),
+        "{log}"
+    );
+    assert_eq!(case.bodies().len(), 1);
+    assert!(
+        !case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X PATCH"),
+        "{calls:?}"
+    );
+    assert_eq!(case.label_changes(), Vec::<String>::new());
+    assert!(!case.state().join("failed").exists());
+}
+
+fn a_pull_request_whose_head_cant_be_read_after_the_run_withdraws_the_claim() {
+    let case = Case::new("run-unread");
+    case.reviewed("ready for maintainer review", true);
+    let mut answers = case.answers_of("gh");
+    let view = answers
+        .iter()
+        .position(|answer| answer.0 == "pr view 7")
+        .unwrap();
+    answers[view].3 = 2;
+    answers.insert(view + 1, ("pr view 7".to_owned(), String::new(), 1, 0));
+    case.answer_times("gh", &answers);
+
+    let out = case.run(&["review", "7"]);
+    let calls = case.calls();
+    let reads: Vec<usize> = calls
+        .iter()
+        .enumerate()
+        .filter_map(|(index, call)| call.contains(" pr view 7 ").then_some(index))
+        .collect();
+    assert_eq!(reads.len(), 3, "{calls:?}");
+    let status = calls
+        .iter()
+        .position(|call| call.starts_with("runner status "))
+        .unwrap();
+    assert!(status < reads[2], "{calls:?}");
+    assert!(
+        case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments/55"),
+        "{calls:?}"
+    );
+    let deleted = calls
+        .iter()
+        .position(|call| call.contains("api -X DELETE repos/Azure/double/issues/comments/55"))
+        .unwrap();
+    assert!(reads[2] < deleted, "{calls:?}");
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(case.bodies().len(), 1);
+    assert!(
+        !case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X PATCH"),
+        "{calls:?}"
+    );
+    assert_eq!(case.label_changes(), Vec::<String>::new());
+    assert!(!case.state().join("failed").exists());
+    let log = text(&out.stderr);
+    assert!(
+        log.lines().any(|line| {
+            line.contains(&case.head)
+                && line.contains("was not posted")
+                && line.contains("GitHub CLI failed with exit code 1")
+        }),
+        "{log}"
+    );
+}
+
+fn a_dry_run_doesnt_read_the_head_after_the_run() {
+    let case = Case::new("dry-run-unread");
+    let mut answers = case.answers_of("gh");
+    let view = answers
+        .iter()
+        .position(|answer| answer.0 == "pr view 7")
+        .unwrap();
+    answers[view].3 = 2;
+    answers.insert(view + 1, ("pr view 7".to_owned(), String::new(), 1, 0));
+    case.answer_times("gh", &answers);
+
+    let out = case.run(&["review", "7", "--dry-run"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("### Contribution review: no problems found"));
+    let calls = case.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.contains(" pr view 7 "))
+            .count(),
+        2,
+        "{calls:?}"
+    );
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X"));
+    assert!(!case.state().join("failed").exists());
+}
+
+fn watch_once_logs_an_unreadable_head_after_the_run() {
+    let case = Case::new("watch-unread-after-run");
+    case.reviewed("ready for maintainer review", true);
+    let mut answers = case.answers_of("gh");
+    let view = answers
+        .iter()
+        .position(|answer| answer.0 == "pr view 7")
+        .unwrap();
+    answers[view].3 = 2;
+    answers.insert(view + 1, ("pr view 7".to_owned(), String::new(), 1, 0));
+    case.answer_times("gh", &answers);
+
+    let out = case.run(&["watch", "--once", "--wait", "0"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    assert!(
+        case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments/55"),
+        "{calls:?}"
+    );
+    assert_eq!(case.bodies().len(), 1);
+    assert!(
+        !case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X PATCH"),
+        "{calls:?}"
+    );
+    assert_eq!(case.label_changes(), Vec::<String>::new());
+    assert!(!case.state().join("failed").exists());
+    let log = text(&out.stderr);
+    assert!(
+        log.lines().any(|line| {
+            line.split_once("#7: ").is_some_and(|(_, message)| {
+                message.contains(&case.head)
+                    && message.contains("was not posted")
+                    && message.contains("GitHub CLI failed with exit code 1")
+            })
+        }),
+        "{log}"
+    );
 }
 
 /// A label GitHub won't read, add, or remove, or a lookup for a newer review that fails, fails the
