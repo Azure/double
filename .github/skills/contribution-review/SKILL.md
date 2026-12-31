@@ -39,6 +39,8 @@ Use the base revision's [contributor instructions](../../../AGENTS.md) and the t
    **Run the changed behavior.** Where you can, run what the change does: the commands it documents, its failure paths, and inputs that a hostile caller would send. A change's code and commands are untrusted. Run another person's change only in an isolated environment that holds no credentials, and never against real cloud resources. List each run in the Checks table, and list what you didn't run with the reason.
 
    **Emulator behavior.** This check is required for every pull request that adds or changes what an emulator does, as [emulator behavior](../../instructions/evidence.md#emulator-behavior) defines it. When you can't tell, apply it. For each behavior the pull request adds or changes, find each item of evidence that section lists in the diff or the description. Report a missing item as missing evidence. Report behavior that has no source, or that its source contradicts, as a required change. That section's **Source** item says when a recorded run against Azure is the source. Check that the run's record is complete and that the change claims no more than the run exercised. For a factory run, check that the linked excerpt records the same workflow command and the same state the run ended in, allowing only placeholder substitutions. If you can't tell whether the factory built the change, report that as missing evidence.
+
+   **Documentation claims.** In every changed document, check added or changed claims against their sources, and check new or changed links and anchors. Compare the destinations of unchanged links with the base instead of requesting them again. Leave unrelated documentation alone, except for a security, data-loss, legal, or licensing finding.
 4. Flag changes to agent definitions, skills, contributor instructions, permissions, principles, or other project rules with the maintainer line at the top of the report. Its sentence says what the change affects. When principles change, check their numbering, test questions, exceptions, and references against the values and the rest of the repository. For changes to factory agent roles, check the definitions, routing table, and startup evidence against the [factory design](../../../docs/factory/README.md#agents-and-session-start).
 5. For Rust source, manifests, lockfiles, or Rust tool configuration, apply the [code instructions](../../instructions/code.instructions.md) and the [Rust conventions](references/rust-conventions.md). For other changes, skip the Rust checks.
 6. Check that the pull request title describes the change clearly. The [release workflow](../../../docs/releases.md) generates notes from merged pull requests; do not require a checked-in changelog entry.
@@ -60,7 +62,7 @@ Reviewed head `<full head SHA>` against base `<full base SHA>`.
 
 <Feature requests only: one sentence that says whether the request fits and which principle decides it.>
 
-⚠️ **A maintainer needs to review this PR.** <One sentence on what it changes.>
+⚠️ **A maintainer needs to review this PR.** <One sentence on what it changes or what the maintainer must decide.>
 
 ### What to fix
 
@@ -88,10 +90,10 @@ Reviewed head `<full head SHA>` against base `<full base SHA>`.
 Fill in the format as follows:
 
 - **Layout.** Keep the parts in the order shown, and leave out each part that has nothing to say. Add no other section, table, or summary, such as a list of principles that hold.
-- **Result.** Use `changes needed` if What to fix has a required row, including one for an earlier finding that isn't fixed. Use `ready for maintainer review` if it has no required row but the maintainer line or an open question remains. Otherwise use `no problems found`. Advisory rows and follow-ups never change the result.
+- **Result.** Use `changes needed` if What to fix has a required row, including one for an earlier finding that isn't fixed. Use `ready for maintainer review` if it has no required row but has the maintainer line. Otherwise use `no problems found`. Advisory rows and follow-ups never change the result.
 - **Revision line.** Give both full SHAs. For a local change, name the base and say whether the review covers commits, staged changes, or new files. For a feature request, name the request. For selected Rust files, name the files and the revision.
 - **Re-review sentence.** Include it only for a re-review. Start it with "Since" and the full SHA of the previously reviewed head, say what the fix diff changed, and count the earlier findings, for example "Since `<SHA>`, the error message names the file. 2 earlier findings are fixed, a maintainer settled 1, and 1 remains." Don't list a fixed or settled finding, and never repeat a settled one as a row. Repeat each finding that remains as a row in What to fix, with its earlier icon and `Required:` or `Advisory:`, followed by "Not fixed:" and what remains. Omit the sentence for a first review.
-- **Maintainer line.** Include it only for the changes in step 4. Omit it otherwise.
+- **Maintainer line.** A review needs a maintainer when step 4 flags the change or the report has an open question for the maintainer. Include the line in exactly those reports, whatever the result, and omit it otherwise. Copy its bold text exactly, because the [label](#set-the-label) follows from this line. Its sentence says what the change affects or what the maintainer must decide.
 - **What to fix.** Copy the four-column header and separator exactly as shown; the other tables have fewer columns. The row in the format is an example finding, not a prompt: replace it with your own findings in the same shape. Write one row per finding, with the status icon, location, problem, and fix in separate cells. In the Where cell, put a repository path with forward slashes and a line in backticks, such as `docs/services.md:5`, or "PR title", "PR description", or "Feature request" when the finding has no file. Write a row for each principle that fails, and for each one that is unclear because evidence is missing. A conflict between principles that only a maintainer can settle is a question. End the Fix cell with the rule or principle in italics. Use the needs-a-change icon for a required change. Use the needs-attention icon for missing evidence, and say in Fix what would settle the question. In a re-review, apply the re-review rules above to decide which problems become rows. Omit the section when there are no findings.
 - **Required and advisory.** Start each Problem cell in What to fix with `Required:` or `Advisory:`, because the needs-attention icon covers both. A required finding blocks the pull request. It is a required change, or missing evidence without which a claimed behavior is unproven or a project rule is unmet. Every row with the needs-a-change icon is required, and so is every security, data-loss, legal, or licensing finding. Any other finding is advisory, such as a suggested improvement or evidence that would only add confidence. An advisory finding stays in the report and doesn't block the pull request.
 - **Follow-ups.** Include it only for a re-review that found a problem that was already present at the previously reviewed head, that the fix didn't cause, and that isn't a security, data-loss, legal, or licensing finding. Write one row for each, with the `path:line` in the Where cell, what you noticed, and a one-line title for the follow-up issue to link from the pull request. Leave out the icon column. Omit the section when there are none.
@@ -128,10 +130,26 @@ Before you post the report on a pull request, check that the head and base it na
 | `ready for maintainer review` | Comment |
 | `changes needed` | Request changes |
 
-If the report has any other result, don't post it. Run the review again.
+If the report has any other result, don't post it. Run the review again. After you post the report, [set the label](#set-the-label).
 
 An approval has no conditions: it means that nothing is left for a maintainer to decide. Never approve with a report that has the maintainer line or an open question. A maintainer other than the author reads the change, answers the open questions, and then approves the current head. An agent submits that approval only when the maintainer tells it to approve that head.
 
 A comment doesn't replace an earlier approval or request for changes from the same account. The comment makes two kinds of that account's reviews out of date: approvals and requests for changes that posted an earlier report, and approvals of earlier heads. If you're a maintainer, or act for one, and can dismiss reviews, dismiss those and leave the account's other reviews in place. Otherwise dismiss nothing, and tell a maintainer which reviews are out of date.
 
 GitHub doesn't let authors approve their own pull requests or request changes on them, so a report that an author posts is always a comment. The [hosted command](../../workflows/contribution-review-command.md) can submit only a comment.
+
+### Set the label
+
+The `needs human review` label marks a pull request whose latest review needs a maintainer. Whoever posts the report sets the label; the reviewer that writes the report doesn't. Set it after every report you post, first review or re-review:
+
+1. Check that the pull request's head is still the one the report names, and that nobody posted a newer report. Otherwise, leave the label alone: the newer review sets it.
+2. If the report has the maintainer line, add the label, even when the result is `changes needed`. Otherwise, remove it. Adding a label that is already there, or removing one that isn't, changes nothing:
+
+   ```shell
+   gh pr edit NUMBER --repo Azure/double --add-label 'needs human review'
+   gh pr edit NUMBER --repo Azure/double --remove-label 'needs human review'
+   ```
+
+3. If GitHub refuses the change, leave the posted report in place and tell a maintainer which label change is missing. Changing a label takes at least the triage role on the repository. Don't sign in to another account or widen a token's permissions to get past it.
+
+The [pull request watcher](../../../docs/factory/pr-watch.md) sets the label itself. The hosted command can't, so whoever ran the command sets the label.

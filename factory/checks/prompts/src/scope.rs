@@ -475,8 +475,8 @@ fn specification(discovery: &Value) -> Option<Defect> {
 
 /// The defect of a `service` the registry doesn't serve whose name has a parenthesized part, with
 /// the name without it. Registration derives the service's short name, crate, and test module
-/// from the whole name, so `Azure Compute (Microsoft.Compute)` would register
-/// `compute-microsoft-compute`. This step refuses it because it can still change the name.
+/// from the whole name, so `Azure Contoso (Microsoft.Contoso)` would register
+/// `contoso-microsoft-contoso`. This step refuses it because it can still change the name.
 fn parenthesized(service: &str, registry: &Registry) -> Option<Defect> {
     if !service.contains('(') || registry.serving(service).is_some() {
         return None;

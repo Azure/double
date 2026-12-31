@@ -4,6 +4,7 @@ mod calls;
 mod changes;
 mod evidence;
 mod finish;
+mod halt;
 mod interruption;
 mod pins;
 mod process;
@@ -20,10 +21,8 @@ pub(crate) use progress::Progress;
 use process::{limit, outcome};
 
 use super::record::{Block, Cause, Change, Pending, Record, Route, Status, StepResult, Store};
-use crate::schema::{
-    workflow::{BLOCKED, Kind, Step, Workflow},
-    yaml,
-};
+use crate::schema::workflow::{BLOCKED, Kind, Step, Workflow};
+use factory_schemas::yaml;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},

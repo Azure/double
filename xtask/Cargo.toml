@@ -64,13 +64,15 @@ azure-double-markdown = { version = "0.1.0", path = "../crates/azure-double-mark
 azure-double-service-registry = { version = "0.1.0", path = "../crates/azure-double-service-registry" }
 # The Table benchmark signs requests with the same existing workspace libraries as Storage.
 base64 = { workspace = true }
+# Makes a suite's exchanges with Azure comparable before the Azure run records them.
+factory-exchanges = { path = "../factory/exchanges" }
 flate2 = { workspace = true }
 # Tokenizes Rust sources for the feature flag check, so a comment or a string isn't a flag read.
 # serde_derive already builds it, so it adds no crate, and it saves writing a Rust lexer.
 # span-locations gives each token its line.
 proc-macro2 = { version = "1.0.107", default-features = false, features = ["span-locations"] }
 # The pinned version rule finds images and `latest` runners by pattern.
-regex = "1.13.2"
+regex = { workspace = true }
 ring = { workspace = true }
 # The package registry rule parses NuGet configuration, and finds a lockfile source's line from its raw JSON.
 roxmltree = { workspace = true }

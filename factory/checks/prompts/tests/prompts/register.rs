@@ -6,7 +6,7 @@
 use crate::{
     executable::write_executable,
     owned::{Based, UNBUILT, check_based, check_under, commit, git},
-    support::{Checked, Tree, WORKFLOW, fixture, repo},
+    support::{BEFORE_REGISTERED, Checked, REGISTERED, Tree, WORKFLOW, fixture, repo},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs};
@@ -20,7 +20,27 @@ const LINKED: &[&str] = &[
     "crates/azure-double/tests/registry.rs",
 ];
 
-const SERVICE: &str = "Azure Container Registry";
+/// A service the registry doesn't serve. The product is made up, so no later registration can make
+/// it a served service.
+const SERVICE: &str = "Azure Contoso Widgets";
+
+/// The short name registration derives from [`SERVICE`].
+const SHORT: &str = "contoso-widgets";
+
+/// The test module registration derives from [`SERVICE`].
+const MODULE: &str = "contoso_widgets";
+
+/// A protocol registry with one protocol that runs in the server and one that runs in the browser.
+const PROTOCOLS: &str = "protocols:
+  - name: amqp
+    runtime: server
+    requires: [listener]
+    implementation: crates/azure-double-amqp
+  - name: xdm
+    runtime: browser
+    requires: []
+    implementation: portal/protocols/xdm.js
+";
 
 /// A Git repository with the workspace files registration edits, at the commit the protocol
 /// crates step returned.
@@ -175,8 +195,8 @@ pub(crate) fn new_service_build_passes_ownership_after_registration() {
         output,
         json!({
             "service": SERVICE,
-            "short": "container-registry",
-            "provider_crate": "azure-double-container-registry",
+            "short": SHORT,
+            "provider_crate": format!("azure-double-{SHORT}"),
             "base": base,
             "commit": registration,
         })
@@ -190,10 +210,10 @@ pub(crate) fn new_service_build_passes_ownership_after_registration() {
         listed.lines().collect::<Vec<_>>(),
         [
             "Cargo.lock",
-            "crates/azure-double-container-registry/Cargo.toml",
-            "crates/azure-double-container-registry/src/lib.rs",
+            &format!("crates/azure-double-{SHORT}/Cargo.toml"),
+            &format!("crates/azure-double-{SHORT}/src/lib.rs"),
             "crates/azure-double/Cargo.toml",
-            "crates/azure-double/tests/container_registry.rs",
+            &format!("crates/azure-double/tests/{MODULE}.rs"),
             "crates/azure-double/tests/main.rs",
             "crates/azure-double/tests/registry.rs",
             "docs/services/services.yaml",
@@ -202,30 +222,30 @@ pub(crate) fn new_service_build_passes_ownership_after_registration() {
 
     for (path, contents) in [
         (
-            "crates/azure-double-container-registry/src/lib.rs",
+            format!("crates/azure-double-{SHORT}/src/lib.rs"),
             "//! Routes.\n",
         ),
         (
-            "crates/azure-double/tests/container_registry.rs",
+            format!("crates/azure-double/tests/{MODULE}.rs"),
             "//! Tests.\n",
         ),
         (
-            "crates/azure-double/tests/container_registry/blobs.rs",
+            format!("crates/azure-double/tests/{MODULE}/blobs.rs"),
             "//! Blobs.\n",
         ),
         (
-            "docs/services/container-registry/README.md",
-            "# Azure Container Registry\n",
+            format!("docs/services/{SHORT}/README.md"),
+            "# Azure Contoso Widgets\n",
         ),
         (
-            "tests/acceptance/container-registry/suite.toml",
-            "client = \"oras\"\n",
+            format!("tests/acceptance/{SHORT}/suite.toml"),
+            "client = \"curl\"\n",
         ),
-        ("Cargo.lock", "# changed\n"),
+        ("Cargo.lock".to_owned(), "# changed\n"),
     ] {
-        write(&tree, path, contents);
+        write(&tree, &path, contents);
     }
-    let build = commit(&tree.work(), "Build the Container Registry fake");
+    let build = commit(&tree.work(), "Build the new service's fake");
     check_under(&tree, &registration, &build, SERVICE, UNBUILT, &[]).passes("build-the-fake");
 
     let unrelated = "crates/azure-double/src/cli/start.rs";
@@ -237,6 +257,72 @@ pub(crate) fn new_service_build_passes_ownership_after_registration() {
         checked.stderr.trim(),
         format!("build-the-fake: path-not-owned: {unrelated}")
     );
+}
+
+/// From contract 53 the build of a new service that uses a protocol that runs in the browser
+/// changes its own portal module, the module's built files and the module's test. It changes no
+/// other file of the portal, and a service whose protocols run in the server changes none.
+pub(crate) fn browser_protocol_build_owns_its_portal_module() {
+    let step = "build-the-fake";
+    let (tree, _) = workspace("register-portal");
+    let work = tree.work();
+    write(&tree, "factory/protocols.yaml", PROTOCOLS);
+    let base = commit(&work, "Register the protocols");
+    let registration = registered(&register(&tree, SERVICE, &base));
+    let own: [&str; 4] = [
+        &format!("portal/extensions/{SHORT}/module.json"),
+        &format!("portal/extensions/{SHORT}/page.js"),
+        &format!("portal/extensions/modules/{SHORT}/page.js"),
+        &format!("portal/extensions/tests/{SHORT}.test.mjs"),
+    ];
+    let others = [
+        "portal/build.mjs",
+        &format!("portal/dist/{SHORT}.js"),
+        "portal/extensions/build.mjs",
+        "portal/extensions/catalog/catalog.js",
+        "portal/extensions/modules/catalog/data/all.json",
+        "portal/extensions/tests/host.test.mjs",
+        &format!("portal/pages/{SHORT}.js"),
+        "portal/protocols/xdm.js",
+    ];
+    for path in own.iter().chain(&others) {
+        write(&tree, path, "// Changed.\n");
+    }
+    let head = commit(&work, "Build the new service's page");
+    let mut build = fixture(step);
+    build["base"] = registration["commit"].clone();
+    build["commit"] = json!(head);
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenarios["service"] = json!(SERVICE);
+    let scope = scope(SERVICE);
+    let discovery = fixture("discover-behavior");
+    let refused = |contract: &str, protocol: &str| -> BTreeSet<String> {
+        let crates = json!({
+            "base": base,
+            "commit": base,
+            "protocols": [{ "protocol": protocol, "origin": "existing" }]
+        });
+        let inputs = [
+            ("select-scope", &scope),
+            ("write-and-validate-scenarios", &scenarios),
+            ("discover-behavior", &discovery),
+            ("build-protocol-crates", &crates),
+            ("register-service", &registration),
+        ];
+        tree.check_draft(contract, step, &build, &inputs)
+            .stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix("build-the-fake: path-not-owned: "))
+            .map(str::to_owned)
+            .collect()
+    };
+    let others: BTreeSet<String> = others.map(str::to_owned).into();
+    let mut every: BTreeSet<String> = own.map(str::to_owned).into();
+    every.extend(others.iter().cloned());
+
+    assert_eq!(refused(REGISTERED, "xdm"), others);
+    assert_eq!(refused(REGISTERED, "amqp"), every);
+    assert_eq!(refused(BEFORE_REGISTERED, "xdm"), every);
 }
 
 /// A second run for the service the first run registered writes nothing and prints the same
@@ -372,8 +458,8 @@ pub(crate) fn pinned_build_needs_no_registration() {
     // Without registration a new service's build owns nothing, so its check fails as it did.
     write(
         &tree,
-        "docs/services/container-registry/README.md",
-        "# ACR\n",
+        &format!("docs/services/{SHORT}/README.md"),
+        "# Contoso Widgets\n",
     );
     let build = commit(&tree.work(), "Build a new service");
     let checked = check_under(&tree, &base, &build, SERVICE, "19", &[]);
@@ -423,8 +509,8 @@ pub(crate) fn contract_21_build_starts_from_the_registration() {
     assert_ne!(registration, base);
     write(
         &tree,
-        "docs/services/container-registry/README.md",
-        "# ACR\n",
+        &format!("docs/services/{SHORT}/README.md"),
+        "# Contoso Widgets\n",
     );
     let build = commit(&tree.work(), "Build");
     let workflow: u8 = contract(&tree).parse().unwrap();
@@ -473,7 +559,7 @@ pub(crate) fn registration_refuses_each_unready_tree() {
     let (tree, _) = workspace("register-crate");
     write(
         &tree,
-        "crates/azure-double-container-registry/README.md",
+        &format!("crates/azure-double-{SHORT}/README.md"),
         "# Taken\n",
     );
     let base = commit(&tree.work(), "Take the crate");
@@ -482,7 +568,7 @@ pub(crate) fn registration_refuses_each_unready_tree() {
     let (tree, _) = workspace("register-module");
     write(
         &tree,
-        "crates/azure-double/tests/container_registry.rs",
+        &format!("crates/azure-double/tests/{MODULE}.rs"),
         "//! Taken.\n",
     );
     let base = commit(&tree.work(), "Take the test module");
@@ -627,7 +713,9 @@ pub(crate) fn registration_check_refuses_each_hand_made_registration() {
     output["commit"] = json!(amended(&tree, |tree| edit(
         tree,
         "crates/azure-double/Cargo.toml",
-        "azure-double-container-registry = { version = \"0.1.0\", path = \"../azure-double-container-registry\" }",
+        &format!(
+            "azure-double-{SHORT} = {{ version = \"0.1.0\", path = \"../azure-double-{SHORT}\" }}"
+        ),
         "",
     )));
     let checked = validate(&tree, &output, SERVICE, &base);
@@ -638,13 +726,13 @@ pub(crate) fn registration_check_refuses_each_hand_made_registration() {
     let (tree, base, mut output) = registered_in("register-check-differs");
     output["commit"] = json!(amended(&tree, |tree| write(
         tree,
-        "crates/azure-double-container-registry/src/lib.rs",
+        &format!("crates/azure-double-{SHORT}/src/lib.rs"),
         "//! Routes.\n",
     )));
-    validate(&tree, &output, SERVICE, &base).names(
+    validate(&tree, &output, SERVICE, &base).names(&format!(
         "register-service: registration-differs: \
-         crates/azure-double-container-registry/src/lib.rs at ",
-    );
+         crates/azure-double-{SHORT}/src/lib.rs at "
+    ));
 
     let (tree, base, output) = registered_in("register-check-output");
     let registration = head(&tree);

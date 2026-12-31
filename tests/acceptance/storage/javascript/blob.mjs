@@ -2,13 +2,12 @@
 // b84d407df0df5901a4ab8cb2141db6bbde408d8d), Copyright (c) Microsoft Corporation, MIT license in
 // LICENSE beside this file. Each group names its Azurite file, and pack.json links each test's line.
 import assert from "node:assert";
-import { randomBytes } from "node:crypto";
 import { createWriteStream, promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { AnonymousCredential } from "@azure/storage-blob";
-import { assertNoCredential, blobService, refusal, uniqueName, withContainer } from "./fixture.mjs";
+import { assertNoCredential, blobService, bytes, refusal, uniqueName, withContainer } from "./fixture.mjs";
 
 const CONTENT = "Hello World";
 
@@ -227,7 +226,7 @@ export const tests = {
       try {
         const source = join(folder, "upload");
         const target = join(folder, "download");
-        await fs.writeFile(source, randomBytes(15 * 1024 * 1024));
+        await fs.writeFile(source, bytes(15 * 1024 * 1024));
         await blockBlobClient.uploadFile(source, { blockSize: 4 * 1024 * 1024, concurrency: 20 });
         const response = await blockBlobClient.download(0);
         await pipeline(response.readableStreamBody, createWriteStream(target));

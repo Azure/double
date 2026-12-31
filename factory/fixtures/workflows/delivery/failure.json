@@ -1,5 +1,5 @@
 {
-  "description": "The plan fails its check on both allowed attempts, so the run stops for diagnosis without publishing.",
+  "description": "The plan returns the same output and fails its check the same way on both allowed attempts, so the run stops for diagnosis without publishing, and the second failure blocks instead of taking the failure transition.",
   "budget": 10,
   "inputs": {"scope": "files/scope.txt", "style": "files/style-plain.txt"},
   "actions": [
@@ -12,6 +12,6 @@
     {"budget": {"spent": 4, "reserved": 0}},
     {"run": {"argv": ["git", "rev-parse", "--verify", "--quiet", "HEAD"], "exit": 1}}
   ],
-  "transitions": ["plan -> plan (failed)", "plan -> plan (failed)"],
+  "transitions": ["plan -> plan (failed)", "plan -> blocked (failed)"],
   "repairs": ["plan#1 -> Sage", "plan#2 -> Sage"]
 }

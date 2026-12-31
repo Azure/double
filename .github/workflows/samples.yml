@@ -16,6 +16,7 @@ on:
       - factory/**
       - portal/dist/**
       - portal/extensions/dist/**
+      - portal/extensions/modules/**
       - xtask/**
   push:
     branches:
@@ -31,6 +32,7 @@ on:
       - factory/**
       - portal/dist/**
       - portal/extensions/dist/**
+      - portal/extensions/modules/**
       - xtask/**
   workflow_dispatch:
 

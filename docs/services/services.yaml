@@ -22,9 +22,10 @@
 # `shared` lists the files that every service build may change, in the same path form: the files
 # that belong to no one service. The service-build workflow's build-the-fake check reads it from
 # contract 25. It holds the shared program and manifest files, the generated management page,
-# the services page, of which a build may change only the generated coverage table, and the test
-# files no single service owns: the command line, the certificate and trust commands, the management API, the
-# tests that cover several services, and the test support code.
+# the services page, of which a build may change only the generated coverage table and, from
+# contract 54, its own service's entry under Not Emulated, which it removes, and the test files no
+# single service owns: the command line, the certificate and trust commands, the management API,
+# the tests that cover several services, and the test support code.
 # `cargo xtask lint-content` checks that each file under crates/azure-double/tests/ matches the
 # `paths` of exactly one service or `shared`.
 shared:
@@ -210,9 +211,27 @@ services:
     provider_crate: azure-double-app-configuration
     paths:
       - crates/azure-double/tests/app_configuration.rs
+      - crates/azure-double/tests/app_configuration_access.rs
       - crates/azure-double/tests/app_configuration/**
       - docs/services/app-configuration/**
       - tests/acceptance/app-configuration/**
+    # The specification's host template `{endpoint}` is the store's endpoint, and Azure Double
+    # serves each store path-style under the listener's origin, so each operation's request path
+    # starts with the store's name.
+    spec:
+      name: Azure App Configuration
+      commit: 609f05e331fd1b5b71ed2c476f0d356d25053c9a
+      api_version: "2026-04-01"
+      files:
+        - specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json
+      endpoint_paths:
+        GetKeyValues: /{store}
+        GetKeyValue: /{store}
+        PutKeyValue: /{store}
+        DeleteKeyValue: /{store}
+        PutLock: /{store}
+        DeleteLock: /{store}
+        GetRevisions: /{store}
   - short: service-bus
     name: Azure Service Bus
     aliases: []

@@ -1,16 +1,18 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use factory_exchanges::{RECORDING, RULES, Recording, Rules};
 use yaml_rust2::YamlLoader;
 
 use crate::scratch::Scratch;
 
-use super::azure::{Client, Fixture, Program};
+use super::azure::{Client, Fixture, Program, staged};
 use super::{
-    DOTNET_SDK, ROOT, SUITES, TOOLS, Target, copy_tree, exit_status, has_addresses, parse, pin,
-    pinned_image, prepare, suite_directory, tools_tag,
+    DOTNET_SDK, GRAPH_UNRECORDED, IDENTITY_UNRECORDED, ROOT, SUITES, Suite, TOOLS, Target,
+    copy_tree, dotnet_script, exit_status, has_addresses, parse, pin, pinned_image, prepare,
+    suite_directory, tools_tag,
 };
 use crate::workspace_root;
 
@@ -73,6 +75,113 @@ fn continuous_integration_runs_every_suite_that_is_not_waiting() {
     assert_eq!(run, expected);
 }
 
+/// The suites that run against Azure and aren't compared with Azure's exchanges. A maintainer
+/// decides whether a suite can be here. Each gives its reason in `not_compared`.
+const NOT_COMPARED: &[&str] = &[
+    "event-hubs",
+    "graph",
+    "graph/python",
+    "managed-identity",
+    "service-bus",
+];
+
+/// Each suite that runs against Azure and isn't compared with Azure's exchanges, with its reason.
+fn exceptions(suites: &[Suite]) -> Vec<(&'static str, &'static str)> {
+    suites
+        .iter()
+        .filter_map(|suite| Some((suite.name, suite.azure.as_ref()?.not_compared?)))
+        .collect()
+}
+
+/// Only the listed suites leave the comparison out, each with a reason. None of them has rules, a
+/// recording, or a client that sets `exchanges`, so a suite that gets them leaves the list.
+#[test]
+fn only_the_listed_suites_are_not_compared() {
+    let mut found = Vec::new();
+    for (suite, reason) in exceptions(SUITES) {
+        found.push(suite);
+        assert!(reason.ends_with('.'), "{suite} needs a reason");
+        let folder = workspace_root().join(ROOT).join(suite);
+        for file in [RULES, RECORDING] {
+            assert!(!folder.join(file).exists(), "{suite} has {file}");
+        }
+        let table: toml::Table = toml::from_str(&suite_file(suite)).expect("valid TOML");
+        for client in table["client"].as_array().expect("clients") {
+            assert!(client.get("exchanges").is_none(), "{suite}");
+        }
+    }
+    found.sort_unstable();
+    assert_eq!(found, NOT_COMPARED);
+}
+
+/// The suites that the acceptance check must compare with Azure's exchanges: each that runs against
+/// Azure and gives no reason in `not_compared`.
+fn compared(suites: &[Suite]) -> Vec<&'static str> {
+    suites
+        .iter()
+        .filter(|suite| {
+            suite
+                .azure
+                .as_ref()
+                .is_some_and(|azure| azure.not_compared.is_none())
+        })
+        .map(|suite| suite.name)
+        .collect()
+}
+
+/// Every other suite that runs against Azure has rules and a recording with exchanges of every
+/// case in it, and each of its clients sets `exchanges`, so the acceptance check compares every
+/// client with Azure.
+#[test]
+fn a_suite_that_runs_against_azure_compares_every_client_with_azures_exchanges() {
+    for suite in compared(SUITES) {
+        let read = |file: &str| {
+            fs::read_to_string(workspace_root().join(ROOT).join(suite).join(file))
+                .unwrap_or_else(|error| panic!("{suite} needs {file}: {error}"))
+        };
+        Rules::parse(&read(RULES)).expect("rules");
+        let recording = Recording::parse(&read(RECORDING)).expect("a recording");
+        assert_eq!(recording.suite, suite);
+        assert!(
+            !recording.cases.is_empty() && recording.cases.values().all(|case| !case.is_empty()),
+            "{suite} has a recording without an exchange, or a case without one"
+        );
+        let table: toml::Table = toml::from_str(&suite_file(suite)).expect("valid TOML");
+        for client in table["client"].as_array().expect("clients") {
+            assert_eq!(
+                client.get("exchanges").and_then(toml::Value::as_bool),
+                Some(true),
+                "the client {} of {suite} sets no `exchanges = true`",
+                client["name"]
+            );
+        }
+    }
+}
+
+/// Runs against Azure are opt-in, so a new suite without one needs no recording, reason, or entry
+/// in a list here. The same suite is compared once it runs against Azure.
+#[test]
+fn a_new_suite_needs_nothing_about_azure() {
+    let new = |azure| Suite {
+        name: "new",
+        product: "new/Product.Containerfile",
+        clients: &[],
+        input: None,
+        azure,
+    };
+    let without = [new(None)];
+    assert_eq!(compared(&without), [""; 0]);
+    assert_eq!(exceptions(&without), [("", ""); 0]);
+    let with = [new(Some(Client {
+        programs: &[Program::Node("run.mjs")],
+        fixture: Fixture::BlobAccount,
+        skips: None,
+        not_compared: None,
+    }))];
+    assert_eq!(compared(&with), ["new"]);
+    assert_eq!(exceptions(&with), [("", ""); 0]);
+}
+
 /// An image ID names a build on one machine, so a suite file that holds one runs nowhere else.
 #[test]
 fn suite_files_name_the_images_this_task_builds() {
@@ -100,6 +209,50 @@ fn containerfiles_exist() {
             assert!(path.is_file(), "{}", path.display());
         }
     }
+}
+
+/// A program on a virtual machine or in an App Service app writes its results to a file there and
+/// prints them, and an error can quote them, so no such suite may record exchanges.
+#[test]
+fn no_suite_on_a_virtual_machine_records_exchanges() {
+    let mut machines = 0;
+    for suite in SUITES {
+        let on_a_machine = |client: &Client| client.fixture == Fixture::MachineAndApp;
+        if suite.azure.as_ref().is_some_and(on_a_machine) {
+            machines += 1;
+            let rules = workspace_root().join(ROOT).join(suite.name).join(RULES);
+            assert!(!rules.exists(), "{}", suite.name);
+        }
+    }
+    assert_ne!(machines, 0);
+}
+
+/// A recording in the repository is public, so each follows its rules, and the rules allow nothing
+/// that the recording doesn't hold.
+#[test]
+fn recordings_hold_only_what_their_rules_allow() {
+    let mut recordings = 0;
+    for suite in SUITES {
+        let folder = workspace_root().join(ROOT).join(suite.name);
+        let Ok(text) = fs::read_to_string(folder.join(RECORDING)) else {
+            continue;
+        };
+        recordings += 1;
+        let rules = fs::read_to_string(folder.join(RULES)).expect("the suite's rules");
+        let recording = Recording::parse(&text).expect("a recording");
+        let checked = recording.check(&Rules::parse(&rules).expect("rules"), &[]);
+        assert_eq!(checked, Ok(()), "{}", suite.name);
+
+        let rules: serde_json::Value = serde_json::from_str(&rules).expect("JSON");
+        for header in rules["headers"].as_array().expect("the listed headers") {
+            // The recording has the header's name in the same JSON form.
+            assert!(text.contains(&format!("{header}: ")), "{header}");
+        }
+        for (value, _) in rules["fixed"].as_object().into_iter().flatten() {
+            assert!(text.contains(value), "{value}");
+        }
+    }
+    assert_ne!(recordings, 0);
 }
 
 /// The check gets the images the run built, so a name that another build takes can't change them.
@@ -193,6 +346,7 @@ const IDENTITY: Client = Client {
     ],
     fixture: Fixture::MachineAndApp,
     skips: None,
+    not_compared: Some(IDENTITY_UNRECORDED),
 };
 
 #[test]
@@ -204,6 +358,7 @@ fn arguments() {
         }],
         fixture: Fixture::QueueAccount,
         skips: None,
+        not_compared: None,
     };
     const BLOB: Client = Client {
         programs: &[Program::Dotnet {
@@ -212,11 +367,13 @@ fn arguments() {
         }],
         fixture: Fixture::BlobAccount,
         skips: None,
+        not_compared: None,
     };
     const JAVASCRIPT: Client = Client {
         programs: &[Program::Node("run.mjs")],
         fixture: Fixture::BlobAndQueue,
         skips: None,
+        not_compared: None,
     };
     const DIRECTORY: Client = Client {
         programs: &[Program::Dotnet {
@@ -225,6 +382,7 @@ fn arguments() {
         }],
         fixture: Fixture::Directory,
         skips: None,
+        not_compared: Some(GRAPH_UNRECORDED),
     };
     const VAULT: Client = Client {
         programs: &[
@@ -239,6 +397,7 @@ fn arguments() {
         ],
         fixture: Fixture::Vault,
         skips: None,
+        not_compared: None,
     };
     const PYTHON: Client = Client {
         programs: &[Program::Python {
@@ -247,6 +406,7 @@ fn arguments() {
         }],
         fixture: Fixture::Directory,
         skips: None,
+        not_compared: Some(GRAPH_UNRECORDED),
     };
     let parse = |args: &[&str]| parse(args.iter().map(OsString::from));
     let options = parse(&["graph/python", "--executable", "bin"]).expect("valid");
@@ -320,6 +480,77 @@ fn every_suite_that_runs_against_azure_requires_a_test_tenant() {
         let error = parse(args).err().expect("refused");
         assert!(error.contains("--test-tenant <tenant-id>"), "{error}");
     }
+}
+
+/// The projects in `directory` and its folders, without what a local build leaves there.
+fn projects(directory: &Path, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(directory).expect("a readable directory") {
+        let path = entry.expect("a directory entry").path();
+        if path.is_dir() {
+            projects(&path, found);
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "csproj")
+        {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn a_program_for_azure_is_built_with_every_file_its_project_includes() {
+    let mut shared = 0;
+    for suite in SUITES.iter().filter(|suite| suite.azure.is_some()) {
+        let work = Scratch::new("xtask", "staged-suite");
+        let staged = staged(workspace_root(), suite, &work.path("work")).expect("a staged suite");
+        let source = staged.source();
+        assert!(source.join("suite.toml").is_file(), "{}", suite.name);
+        let mut found = Vec::new();
+        projects(&source, &mut found);
+        for project in found {
+            let text = fs::read_to_string(&project).expect("a project");
+            for include in text.split("Include=\"../").skip(1) {
+                let name = include.split('"').next().expect("a path");
+                let folder = project.parent().and_then(Path::parent).expect("a folder");
+                assert!(folder.join(name).is_file(), "{} needs {name}", suite.name);
+                assert!(
+                    folder.starts_with(&staged.tree),
+                    "{} needs {name}",
+                    suite.name
+                );
+                shared += 1;
+            }
+        }
+    }
+    assert!(shared > 0, "a project shares a file with another");
+}
+
+/// The script runs in a Linux container, so its paths have `/` also when the host is Windows.
+#[test]
+fn a_program_for_azure_is_built_in_its_projects_folder() {
+    let scratch = Scratch::new("xtask", "suite-project");
+    for (name, folder) in [
+        ("storage", "/build/."),
+        ("storage/blob", "/build/blob/."),
+        ("key-vault", "/build/dotnet"),
+    ] {
+        let suite = SUITES.iter().find(|suite| suite.name == name).expect(name);
+        let client = suite.azure.as_ref().expect(name);
+        let project = client.programs.iter().find_map(|program| match program {
+            Program::Dotnet { folder, .. } => Some(*folder),
+            _ => None,
+        });
+        let work = scratch.path(name);
+        let staged = staged(workspace_root(), suite, &work).expect("a copy");
+        assert_eq!(
+            dotnet_script(&staged.project(project.expect(name)), "dotnet publish"),
+            format!(
+                "cp -r /source /build && cd {folder} && dotnet restore --locked-mode && \
+                 dotnet publish"
+            )
+        );
+    }
+    scratch.remove().expect("the scratch folder is removed");
 }
 
 #[test]

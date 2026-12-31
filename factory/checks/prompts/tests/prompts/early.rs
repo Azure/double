@@ -43,13 +43,33 @@ pub(crate) fn every_step_fixture_passes() {
             let discovery = fixture("discover-behavior");
             let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
             tree.check_with(step, &output, &inputs).passes(step);
-            let checked = tree.check(step, &output);
-            checked.names(&format!("{step}: target-base-unresolved: "));
-            assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+            // Only a new target base fixes these findings, so the check exits 5 and names the
+            // input on standard output.
+            let unknown = json!("refs/heads/no-such-branch");
+            let inputs = [("discover-behavior", &discovery), ("target-base", &unknown)];
+            for checked in [
+                tree.check_with(step, &output, &inputs),
+                tree.check(step, &output),
+            ] {
+                assert_eq!(checked.code, Some(5), "{}", checked.stderr);
+                assert!(
+                    checked
+                        .stderr
+                        .starts_with(&format!("{step}: target-base-unresolved: ")),
+                    "{}",
+                    checked.stderr
+                );
+                assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+                assert_eq!(checked.stdout, "target-base\n");
+            }
+            // Before contract 53 the step lists its protocols in `crates`.
+            let mut legacy = output.clone();
+            legacy["crates"] = legacy["protocols"].take();
+            legacy.as_object_mut().unwrap().remove("protocols");
             let checked = tree.check_lacking(
                 Some("12"),
                 step,
-                &output,
+                &legacy,
                 &[("target-base", &target)],
                 &["discover-behavior"],
             );
@@ -131,6 +151,10 @@ pub(crate) fn usage_errors_exit_2() {
     assert_eq!(missing.code, Some(2), "{}", missing.stderr);
     let bare = tree.prompts(&[]);
     assert_eq!(bare.code, Some(2), "{}", bare.stderr);
+    let misplaced = tree.prompts(&["--service-links", "docs/services", "--before-build"]);
+    assert_eq!(misplaced.code, Some(2), "{}", misplaced.stderr);
+    let message = "`--before-build` doesn't apply here";
+    assert!(misplaced.stderr.contains(message), "{}", misplaced.stderr);
 }
 
 /// An experience served by a Microsoft emulator or local runtime routes the whole build to

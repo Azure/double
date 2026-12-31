@@ -154,6 +154,7 @@ fn workspace(root: &Path, paths: &[String]) -> Result<Vec<Finding>, Box<dyn Erro
     findings.extend(layout(root, scope, paths)?);
     findings.extend(generated_pages(root, scope, paths)?);
     findings.extend(authority::stale(paths));
+    findings.extend(authority_projects(root, paths)?);
     // The registry gives each test file its owner. A repository without one has none to check.
     if paths.iter().any(|path| path == owners::REGISTRY)
         && let Some(registry) = read(root, scope, owners::REGISTRY)?
@@ -168,6 +169,25 @@ fn workspace(root: &Path, paths: &[String]) -> Result<Vec<Finding>, Box<dyn Erro
         findings.push(Finding::error(path, 1, message));
     }
     Ok(findings)
+}
+
+/// Checks that the C# project beside each listed C# test compiles its settings only for tests. The
+/// list names this repository's files, so a repository without the list's file has none to check.
+fn authority_projects(root: &Path, paths: &[String]) -> Result<Vec<Finding>, Box<dyn Error>> {
+    if !paths.iter().any(|path| path == authority::LIST) {
+        return Ok(Vec::new());
+    }
+    let mut projects = Vec::new();
+    for project in authority::projects(authority::ALLOWED, paths) {
+        if let Some(bytes) = read(root, Scope::Tree, project)? {
+            projects.push((project, String::from_utf8_lossy(&bytes).into_owned()));
+        }
+    }
+    Ok(authority::check_projects(
+        authority::ALLOWED,
+        paths,
+        &projects,
+    ))
 }
 
 /// Runs every rule on the files that `scope` selects in the repository at

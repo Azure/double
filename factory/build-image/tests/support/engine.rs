@@ -22,7 +22,9 @@
 //! Cargo settings copied into the provisioning container, and `commit` prints [`PROVISIONED`] as
 //! the committed image's ID. With [`BREAK`] set to a command and a folder, the stand-in turns
 //! each provisioning log in that folder into a folder once that command has succeeded, so the
-//! check's next write to the log fails. Copied or linked as `cargo` ahead of every other directory on
+//! check's next write to the log fails. Its provisioning container's `rpm -qa` lists the packages
+//! [`PACKAGES`] names, and its `ps` lists the container [`IN_USE`] names as running with whatever
+//! volume the filter names. Copied or linked as `cargo` ahead of every other directory on
 //! `PATH`, it records that the host's cargo ran and fails.
 
 use std::env;
@@ -90,6 +92,12 @@ pub(crate) const LABEL: &str = "org.azure.double.acceptance";
 pub(crate) const MOVE: &str = "BUILD_IMAGE_TEST_MOVE";
 /// The ID the stand-in toolchain image has.
 pub(crate) const CHECKED: &str = "sha256:stand-in";
+/// The ID the stand-in toolchain image has in place of [`CHECKED`].
+pub(crate) const IMAGE_ID: &str = "BUILD_IMAGE_TEST_IMAGE_ID";
+/// When set, `cargo clean` fails as Cargo does when it can't remove an artifact.
+pub(crate) const CLEAN_FAILS: &str = "BUILD_IMAGE_TEST_CLEAN_FAILS";
+/// What the failed `cargo clean` prints.
+pub(crate) const NOT_REMOVED: &str = "error: failed to remove file `/cargo-target/debug/held`";
 /// The ID of the image the moved tag names.
 const MOVED: &str = "sha256:moved";
 /// The Cargo settings file the `system` step rewrites.
@@ -103,6 +111,13 @@ pub(crate) const FAIL_RM: &str = "BUILD_IMAGE_TEST_FAIL_RM";
 /// `rustc` or `cargo`: the stand-in engine creates that container, then fails before `--rm`
 /// removes it.
 pub(crate) const FAIL_CREATED: &str = "BUILD_IMAGE_TEST_FAIL_CREATED";
+
+/// The packages the provisioning container's `rpm -qa` lists, in place of [`INSTALLED`].
+pub(crate) const PACKAGES: &str = "BUILD_IMAGE_TEST_PACKAGES";
+/// The package the provisioning container has installed.
+const INSTALLED: &str = "stand-in-package-1";
+/// The running container that mounts the volume a `ps` filter names; unset, none does.
+pub(crate) const IN_USE: &str = "BUILD_IMAGE_TEST_IN_USE";
 
 /// Plays the stand-in this test binary was started as, if any: the engine when its name is
 /// `podman`, or the host's cargo, which records that it ran and fails, when its name is `cargo`.
@@ -203,25 +218,10 @@ fn podman(args: &[String]) -> ExitCode {
             say(&mut io::stdout(), "1000");
             ExitCode::SUCCESS
         }
+        ["exec", _, "rpm", "-qa"] | ["ps", "--filter", ..] => listed(words[0]),
         ["run", ..] if fails_created(args, &words) => ExitCode::from(125),
         ["run", "--pull=never", "--rm", .., "rustc", "--version"] => rustc(),
-        ["run", "--rm", ..] => {
-            let at = words.iter().position(|word| *word == "cargo").unwrap();
-            if words[at + 1..]
-                .windows(2)
-                .any(|pair| pair == ["xtask", "run"])
-            {
-                say(&mut io::stderr(), REFUSED);
-                return ExitCode::from(1);
-            }
-            let mut cargo = fixture_cargo();
-            // A container in the image's clone runs in the clone the check copied in.
-            if options(args, "--workdir") == ["/build"] {
-                cargo.current_dir(fs::read_to_string(state("record", "build")).unwrap());
-            }
-            let status = cargo.args(&words[at + 1..]).status().unwrap();
-            ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1))
-        }
+        ["run", "--rm", ..] => cargo_container(args, &words),
         ["container" | "image" | "volume", "exists", name] => {
             ExitCode::from(u8::from(!state(words[0], name).exists()))
         }
@@ -276,6 +276,62 @@ fn podman(args: &[String]) -> ExitCode {
             ExitCode::from(125)
         }
     }
+}
+
+/// Prints what the engine lists: for `exec`, the packages the provisioning container's `rpm -qa`
+/// reports, [`PACKAGES`] or [`INSTALLED`]; for `ps`, the running container that mounts the volume
+/// the filter names, [`IN_USE`] or none.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn listed(command: &str) -> ExitCode {
+    let listed = match command {
+        "exec" => Some(env::var(PACKAGES).unwrap_or_else(|_| INSTALLED.to_owned())),
+        _ => env::var(IN_USE).ok(),
+    };
+    if let Some(listed) = listed {
+        say(&mut io::stdout(), &listed);
+    }
+    ExitCode::SUCCESS
+}
+
+/// Runs the cargo container that `args`, `words` as text, describes with the fixture's cargo, in
+/// the clone the check copied in when the container works in the image's clone. It refuses
+/// `xtask run`. It removes nothing for `cargo clean`: the stand-in has no build cache to clean, and
+/// the fixture's cargo would clean the test's own.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn cargo_container(args: &[String], words: &[&str]) -> ExitCode {
+    let at = words.iter().position(|word| *word == "cargo").unwrap();
+    if words[at + 1] == "clean" {
+        if env::var_os(CLEAN_FAILS).is_some() {
+            say(&mut io::stderr(), NOT_REMOVED);
+            return ExitCode::from(101);
+        }
+        return ExitCode::SUCCESS;
+    }
+    if words[at + 1..]
+        .windows(2)
+        .any(|pair| pair == ["xtask", "run"])
+    {
+        say(&mut io::stderr(), REFUSED);
+        return ExitCode::from(1);
+    }
+    let mut cargo = fixture_cargo();
+    if words[at + 1] == "metadata" {
+        cargo.env("CARGO_NET_OFFLINE", "true");
+    }
+    // A container in the image's clone runs in the clone the check copied in. It mounts no part
+    // of the worktree, which tells it apart from one in a worktree that is itself at `/build`.
+    let worktree = options(args, "--volume").iter().any(|v| v.ends_with(":ro"));
+    if options(args, "--workdir") == ["/build"] && !worktree {
+        cargo.current_dir(fs::read_to_string(state("record", "build")).unwrap());
+    }
+    let status = cargo.args(&words[at + 1..]).status().unwrap();
+    ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1))
 }
 
 /// Whether the run that `args`, `words` as text, describes fails after the engine created its
@@ -475,7 +531,7 @@ fn toolchain(image: &str) -> ExitCode {
             })
         });
         serde_json::json!([{
-            "Id": CHECKED,
+            "Id": env::var(IMAGE_ID).unwrap_or_else(|_| CHECKED.to_owned()),
             "RootFS": { "Layers": layers },
             "Config": { "Labels": labels },
         }])

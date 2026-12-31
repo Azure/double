@@ -21,6 +21,9 @@ pub(crate) struct Attempt {
     /// When the attempt began: the runner writes the attempt's prompt then. `None` when the
     /// record cites no prompt for the attempt.
     pub(crate) began: Option<SystemTime>,
+    /// Whether the record already accepts the output, so this check revalidates it. The runner
+    /// records a live output only after its check.
+    pub(crate) accepted: bool,
 }
 
 impl Attempt {
@@ -60,7 +63,13 @@ pub(crate) fn attempt(output: &Path, step: &str) -> Option<Attempt> {
     let began = entry
         .and_then(|entry| entry["prompt"].as_str())
         .and_then(|prompt| fs::metadata(state.join(prompt)).ok()?.modified().ok());
-    Some(Attempt { state, run, began })
+    let accepted = recorded.is_some_and(|result| result["passed"] == true);
+    Some(Attempt {
+        state,
+        run,
+        began,
+        accepted,
+    })
 }
 
 /// The state directory, the run's folder relative to it, and the newest record of the run whose

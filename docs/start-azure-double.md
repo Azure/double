@@ -17,7 +17,7 @@ The following table lists the listeners. Each one uses a fixed port by default, 
 | Blob Storage | The Azure Blob Storage data plane, as the [Azure Storage page](services/storage/README.md) describes. | Off unless selected | `--blob-port <port>` or `--blob-origin <https-origin>` |
 | Queue Storage | The Azure Queue Storage data plane, for storage accounts created through [Resource Manager](services/storage/README.md#use-queue-storage-in-azure-double). | Off unless selected | `--queue-port <port>` or `--queue-origin <https-origin>` |
 | Table Storage | The [Azure Table Storage data plane](services/storage/README.md#use-table-storage-in-azure-double), for storage accounts created through Resource Manager. | Off unless selected | `--table-port <port>` or `--table-origin <https-origin>` |
-| App Configuration | The Azure App Configuration data plane. Its provider serves no routes, so it answers `501`. | Off unless selected | `--app-configuration-port <port>` or `--app-configuration-origin <https-origin>` |
+| App Configuration | The Azure App Configuration data plane: key-values, locks, and revisions of the stores the management API creates, as [Azure App Configuration](services/app-configuration/README.md) describes. | Off unless selected | `--app-configuration-port <port>` or `--app-configuration-origin <https-origin>` |
 
 Each listener serves the routes of the [providers](providers.md) built into the executable for its service. A path that no route matches gets `501` on every listener but the portal, which serves its own pages for it, as the [provider guide](providers.md#matching-order) describes.
 
@@ -453,6 +453,26 @@ The Resource Manager listener can't listen on 192.0.2.1: Cannot assign requested
 $ echo "exit $?"
 exit 1
 ```
+
+## Choose the caller's address that services report
+
+Key Vault's secrets answers report the caller's IPv4 address in `x-ms-keyvault-network-info`. By default, it is the address the request's connection comes from. Set `AZURE_DOUBLE_NETWORK_ADDRESS` to an IP address to report that address for every request instead:
+
+```console
+$ AZURE_DOUBLE_NETWORK_ADDRESS=203.0.113.7 azure-double start
+```
+
+The variable changes no listener and no connection. Key Vault leaves the header out when the address is an IPv6 address. A value that isn't an IP address stops `start` before any listener starts, with status `1`.
+
+## Show secrets in signature errors
+
+When Blob or Queue Storage refuses a Shared Key signature, the error quotes the string that was signed, as Azure's does, so you can compare it with the string your client signed. By default, Azure Double [redacts the secrets](services/storage/README.md#answers-in-azures-recorded-form) in that string, such as an encryption key, and the error says so. To show them while you debug a signature, set `AZURE_DOUBLE_SHOW_SECRETS` to `1`:
+
+```console
+$ AZURE_DOUBLE_SHOW_SECRETS=1 azure-double start
+```
+
+Any other value stops `start` before any listener starts, with status `1`.
 
 ## Register with the Azure CLI
 

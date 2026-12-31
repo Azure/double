@@ -3,6 +3,8 @@
 //! `podman save --format docker-archive` and compressed with gzip. `podman load` and
 //! `docker load` read the file as it is.
 
+use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::error::Error;
 
 use serde_json::Value;
@@ -43,6 +45,54 @@ pub fn image_name(version: &str, target: &str) -> String {
 /// `0.1.0-dev-0123456789ab`.
 pub fn image_tag(version: &str) -> String {
     format!("localhost/{PACKAGE}:{}", version.replace('+', "-"))
+}
+
+/// The docker-archive `tar` of one image, naming the image `tag` instead of the name it was saved
+/// under. Both files that can name the image change: `manifest.json`, and `repositories`, which
+/// older readers use and the archive may leave out.
+///
+/// # Errors
+///
+/// Returns an error when `tar` isn't a tar archive, or doesn't hold exactly one image with one
+/// name.
+pub fn rename_image(tar: &[u8], tag: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+    let (repository, version) = tag
+        .rsplit_once(':')
+        .ok_or_else(|| format!("{tag} is not an image name with a tag"))?;
+    let found = Cell::new(false);
+    let renamed = archive::with_changed_entries(tar, |entry| {
+        let problem = || format!("{} doesn't name one image once", entry.path);
+        match (entry.kind, entry.path.as_str()) {
+            (b'0', "manifest.json") => {
+                let mut manifest: Value = serde_json::from_slice(&entry.data)?;
+                let Some([image]) = manifest.as_array_mut().map(Vec::as_mut_slice) else {
+                    return Err(problem().into());
+                };
+                if image["RepoTags"].as_array().map(Vec::len) != Some(1) {
+                    return Err(problem().into());
+                }
+                image["RepoTags"] = serde_json::json!([tag]);
+                found.set(true);
+                Ok(Some(serde_json::to_vec(&manifest)?))
+            }
+            (b'0', "repositories") => {
+                let names: BTreeMap<String, BTreeMap<String, String>> =
+                    serde_json::from_slice(&entry.data)?;
+                let mut layers = names.values().flat_map(BTreeMap::values);
+                let (Some(layer), None) = (layers.next(), layers.next()) else {
+                    return Err(problem().into());
+                };
+                let renamed = BTreeMap::from([(repository, BTreeMap::from([(version, layer)]))]);
+                Ok(Some(serde_json::to_vec(&renamed)?))
+            }
+            _ => Ok(None),
+        }
+    })?;
+    if found.get() {
+        Ok(renamed)
+    } else {
+        Err("the image's archive holds no manifest.json".into())
+    }
 }
 
 /// Checks that `bytes`, the file `name`, is the image of `version` for `target` around
@@ -480,6 +530,91 @@ mod tests {
             image_tag("0.1.0-dev+0123456789ab.dirty"),
             "localhost/azure-double:0.1.0-dev-0123456789ab.dirty"
         );
+    }
+
+    #[test]
+    fn rename_image_changes_only_the_names() {
+        let (bytes, id) = test_image_of(&Parts {
+            tags: json!(["localhost/azure-double-build:7"]),
+            ..Parts::default()
+        });
+        let saved = archive::gunzip(&bytes).expect("the archive");
+        // Podman also writes `repositories`, and may put a PAX header before an entry.
+        let mut with_repositories = saved[..saved.len() - 2 * BLOCK].to_vec();
+        append(
+            &mut with_repositories,
+            "PaxHeaders/repositories",
+            0o644,
+            b'x',
+            b"20 mtime=1700000.25\n",
+        )
+        .expect("the PAX header");
+        append(
+            &mut with_repositories,
+            "repositories",
+            0o444,
+            b'0',
+            br#"{"localhost/azure-double-build":{"7":"layer"}}"#,
+        )
+        .expect("the names");
+        with_repositories.resize(with_repositories.len() + 2 * BLOCK, 0);
+        for tar in [saved, with_repositories] {
+            let renamed = rename_image(&tar, "localhost/azure-double:1.2.3").expect("the names");
+            let mut gzip = GzBuilder::new().write(Vec::new(), Compression::fast());
+            gzip.write_all(&renamed).expect("the image is compressed");
+            let bytes = gzip.finish().expect("the gzip stream ends");
+            assert_eq!(
+                check_image("file", &bytes, "1.2.3", MUSL, b"exe").expect("the image"),
+                id
+            );
+            let before = archive::tar_entries(&tar).expect("the saved entries");
+            let after = archive::tar_entries(&renamed).expect("the renamed entries");
+            assert_eq!(before.len(), after.len());
+            for (before, after) in before.iter().zip(&after) {
+                match after.path.as_str() {
+                    "manifest.json" => {}
+                    "repositories" => assert_eq!(
+                        after.data,
+                        br#"{"localhost/azure-double":{"1.2.3":"layer"}}"#
+                    ),
+                    _ => assert_eq!(before, after),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rename_image_refuses_an_archive_without_one_named_image() {
+        let manifest = |tags: Value| json!([{"Config": "c.json", "RepoTags": tags}]).to_string();
+        for (path, data, problem) in [
+            ("other", String::new(), "holds no manifest.json"),
+            (
+                "manifest.json",
+                "[]".to_owned(),
+                "manifest.json doesn't name",
+            ),
+            (
+                "manifest.json",
+                manifest(json!(null)),
+                "manifest.json doesn't name",
+            ),
+            (
+                "manifest.json",
+                manifest(json!(["a:1", "b:1"])),
+                "manifest.json doesn't name",
+            ),
+            (
+                "repositories",
+                r#"{"a":{"1":"x","2":"x"}}"#.to_owned(),
+                "repositories doesn't name",
+            ),
+        ] {
+            let tar = test_tar(&[(path, 0o444, b'0', data.into_bytes())]);
+            let error = rename_image(&tar, "localhost/azure-double:1.2.3")
+                .expect_err("the archive is refused")
+                .to_string();
+            assert!(error.contains(problem), "{error}");
+        }
     }
 
     #[test]

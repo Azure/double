@@ -67,6 +67,7 @@ macro_rules! shared {
             replies::question_without_a_route_back_fails_as_a_question,
             replies::question_after_the_result_keeps_no_output,
             replies::question_reply_fails_the_attempt,
+            replies::blocked_reply_reports_the_block,
             dispatch::agent_reply_stays_out_of_the_report,
             dispatch::step_without_a_prompt_is_refused,
             dispatch::absent_agent_program_spends_nothing,

@@ -85,6 +85,10 @@ pub struct Client {
     pub ready: Option<u16>,
     /// The file in a runner's container that holds its scenario results.
     pub results: Option<String>,
+    /// Whether the check compares the runner's exchanges with Azure's recorded ones, which are
+    /// in a file beside the suite file.
+    #[serde(default)]
+    pub exchanges: bool,
 }
 
 const fn ready_seconds() -> u64 {

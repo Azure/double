@@ -857,8 +857,9 @@ fn specification(target: &str) -> Option<(&str, &str)> {
 /// With `generated`, `cargo xtask coverage` writes the page's operations table, which links each
 /// operation at the commit the service registry pins. The scope can lack that commit or differ
 /// from it, so only the links outside the table must match the scope's. A link in the table
-/// documents an operation when it matches. Without `generated`, a person wrote every row, so
-/// every link must match.
+/// documents an operation when it matches. An older scope can name an operation by its method and
+/// path, so a row also names the operation whose full route it stands for. Without `generated`, a
+/// person wrote every row, so every link must match.
 fn scope_rules(page: &str, scope: &Value, discovery: &Value, generated: bool) -> Vec<Defect> {
     let mut defects = Vec::new();
     let external_links = |line: &str| -> Vec<String> {
@@ -879,9 +880,19 @@ fn scope_rules(page: &str, scope: &Value, discovery: &Value, generated: bool) ->
     } else {
         [page, ""]
     };
+    let rows = if generated {
+        crate::operations::rows(page)
+    } else {
+        Vec::new()
+    };
     for operation in items(scope, "operations") {
         let name = text(operation, "name");
-        let targets = naming(page, name);
+        let mut targets = naming(page, name);
+        targets.extend(
+            rows.iter()
+                .filter(|(_, route)| route == name)
+                .flat_map(|(row, _)| external_links(row)),
+        );
         let pinned = specification(text(&operation["source"], "location"));
         let mismatched = written
             .iter()

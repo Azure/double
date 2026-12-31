@@ -45,6 +45,18 @@ const SERVICE_BUS_SKIPS: [&str; 7] = [
     "management-link-queue-delete",
 ];
 
+/// Why the Service Bus and Event Hubs suites aren't compared with Azure's recorded exchanges.
+const OVER_AMQP: &str = "Its client sends and receives over AMQP, and a recording holds HTTP requests. \
+                         Only its sign-in and management requests are HTTP.";
+
+/// Why the Graph suites aren't compared with Azure's recorded exchanges.
+const GRAPH_UNRECORDED: &str = "Its program doesn't record the headers and bodies of its \
+                                requests to Microsoft Graph and of the answers.";
+
+/// Why the managed identity suite isn't compared with Azure's recorded exchanges.
+const IDENTITY_UNRECORDED: &str = "Its programs don't record the headers and bodies of their \
+                                   requests and of the answers. Most answers hold access tokens.";
+
 /// What a suite's build context needs beyond the product and the suite's own files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Input {
@@ -109,6 +121,7 @@ const SUITES: &[Suite] = &[
             }],
             fixture: azure::Fixture::Directory,
             skips: None,
+            not_compared: Some(GRAPH_UNRECORDED),
         }),
     },
     Suite {
@@ -126,6 +139,7 @@ const SUITES: &[Suite] = &[
             }],
             fixture: azure::Fixture::Directory,
             skips: None,
+            not_compared: Some(GRAPH_UNRECORDED),
         }),
     },
     Suite {
@@ -144,6 +158,7 @@ const SUITES: &[Suite] = &[
             }],
             fixture: azure::Fixture::EventHubs,
             skips: None,
+            not_compared: Some(OVER_AMQP),
         }),
     },
     Suite {
@@ -182,6 +197,7 @@ const SUITES: &[Suite] = &[
             ],
             fixture: azure::Fixture::Vault,
             skips: None,
+            not_compared: None,
         }),
     },
     Suite {
@@ -212,6 +228,7 @@ const SUITES: &[Suite] = &[
             ],
             fixture: azure::Fixture::MachineAndApp,
             skips: None,
+            not_compared: Some(IDENTITY_UNRECORDED),
         }),
     },
     Suite {
@@ -230,6 +247,7 @@ const SUITES: &[Suite] = &[
             }],
             fixture: azure::Fixture::ServiceBus,
             skips: Some(&SERVICE_BUS_SKIPS),
+            not_compared: Some(OVER_AMQP),
         }),
     },
     Suite {
@@ -259,6 +277,7 @@ const SUITES: &[Suite] = &[
             }],
             fixture: azure::Fixture::QueueAccount,
             skips: None,
+            not_compared: None,
         }),
     },
     Suite {
@@ -274,6 +293,7 @@ const SUITES: &[Suite] = &[
             programs: &[azure::Program::Node("run.mjs")],
             fixture: azure::Fixture::BlobAndQueue,
             skips: None,
+            not_compared: None,
         }),
     },
     Suite {
@@ -337,7 +357,26 @@ const SUITES: &[Suite] = &[
             }],
             fixture: azure::Fixture::BlobAccount,
             skips: None,
+            not_compared: None,
         }),
+    },
+    Suite {
+        name: "app-configuration",
+        product: "app-configuration/Product.Containerfile",
+        clients: &[
+            Client {
+                image: "localhost/app-configuration-client",
+                containerfile: "Client.Containerfile",
+                from_product: true,
+            },
+            Client {
+                image: "localhost/app-configuration-java-client",
+                containerfile: "java/Client.Containerfile",
+                from_product: true,
+            },
+        ],
+        input: None,
+        azure: None,
     },
 ];
 
@@ -582,6 +621,7 @@ fn build_harness(context: &Path, suite: &Path) -> Result<(), Box<dyn Error>> {
     dotnet(
         suite,
         &suite.join("dotnet"),
+        "",
         &context.join("dotnet"),
         "dotnet build --no-restore --output /output",
     )
@@ -594,14 +634,23 @@ fn make_certificates(context: &Path) -> Result<(), Box<dyn Error>> {
     dotnet(
         &program,
         &program,
+        "",
         &context.join("fixture"),
         "dotnet run --no-restore -- --certificates /output",
     )
 }
 
-/// Restores the .NET project in `source` and runs `command` on it, in the SDK image that the
-/// Containerfile in `suite` names. The command writes to `/output`.
-fn dotnet(suite: &Path, source: &Path, output: &Path, command: &str) -> Result<(), Box<dyn Error>> {
+/// Restores the .NET project in the folder `project` of `tree` and runs `command` on it, in the SDK
+/// image that the Containerfile in `suite` names. The project can use every file in `tree`. The
+/// command writes to `/output`. `project` is a path in the Linux container, so it has `/` on every
+/// host.
+fn dotnet(
+    suite: &Path,
+    tree: &Path,
+    project: &str,
+    output: &Path,
+    command: &str,
+) -> Result<(), Box<dyn Error>> {
     let containerfile = fs::read_to_string(suite.join("Client.Containerfile"))?;
     let sdk = pinned_image(&containerfile, DOTNET_SDK)
         .ok_or("the Containerfile names no .NET SDK image")?;
@@ -610,14 +659,19 @@ fn dotnet(suite: &Path, source: &Path, output: &Path, command: &str) -> Result<(
         Command::new(ENGINE)
             .args(["run", "--rm", "--env", "DOTNET_CLI_TELEMETRY_OPTOUT=1"])
             .arg("--volume")
-            .arg(mount(source, "/source:ro"))
+            .arg(mount(tree, "/source:ro"))
             .arg("--volume")
             .arg(mount(output, "/output"))
             .arg(sdk)
             .args(["bash", "-euc"])
-            .arg(format!(
-                "cp -r /source /build && cd /build && dotnet restore --locked-mode && {command}"
-            )),
+            .arg(dotnet_script(project, command)),
+    )
+}
+
+/// What the SDK's container runs for [`dotnet`].
+fn dotnet_script(project: &str, command: &str) -> String {
+    format!(
+        "cp -r /source /build && cd /build/{project} && dotnet restore --locked-mode && {command}"
     )
 }
 
@@ -725,6 +779,12 @@ fn check(
     let copy = work.join("suite");
     fs::create_dir_all(&copy)?;
     fs::copy(source.join("pack.json"), copy.join("pack.json"))?;
+    // The check reads a suite's recording and rules beside its suite file.
+    for name in [factory_exchanges::RECORDING, factory_exchanges::RULES] {
+        if source.join(name).is_file() {
+            fs::copy(source.join(name), copy.join(name))?;
+        }
+    }
     let file = copy.join("suite.toml");
     fs::write(&file, prepared.suite)?;
     command.arg("--suite").arg(file).arg("--report").arg(report);

@@ -8,7 +8,7 @@ use azure_double_provider::http::StatusCode;
 use azure_double_provider::{Ask, Call, Decision, Host, Plane, Response, Route, routes};
 
 use crate::vaults::VaultRoute;
-use crate::{KeyVault, authentication, backup, paging, store, vault_origin, vaults};
+use crate::{KeyVault, authentication, backup, paging, store, vault_origin, vaults, wire};
 
 pub(crate) fn routes() -> Vec<Route> {
     let mut routes = SecretRoute::routes();
@@ -81,19 +81,41 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
     serve(vault, call, route)
 }
 
+/// Answers a request to `vault`'s secrets, with the headers every such answer carries.
 fn serve(vault: &KeyVault, call: &Call<'_>, route: SecretRoute<'_>) -> Response {
     // One snapshot serves the vault-name check, authorization and the response, so a configuration
     // change during the request can't pair one configuration's name with another's grants.
     let configuration = vault.settings().unwrap_or_default();
+    let mut response = answer(vault, call, route, &configuration);
+    if !response.headers().contains_key("x-ms-request-id") {
+        response.headers_mut().insert(
+            "x-ms-request-id",
+            vault
+                .request_id()
+                .parse()
+                .expect("request identifiers are valid header values"),
+        );
+    }
+    wire::headers(call, &vault.space, &configuration, &mut response);
+    response
+}
+
+fn answer(
+    vault: &KeyVault,
+    call: &Call<'_>,
+    route: SecretRoute<'_>,
+    configuration: &serde_json::Value,
+) -> Response {
     // A created vault answers only at its own name, which `vaults::created` already matched.
     if vault.home.is_none()
-        && let Some(response) = other_vault(call, &configuration)
+        && let Some(response) = other_vault(call, configuration)
     {
         return response;
     }
     #[cfg(test)]
     tests::between_the_name_check_and_authorization();
-    let (action, verdict) = authentication::judge(vault, call, route, &configuration, vault.now());
+    let (action, verdict, grant) =
+        authentication::judge(vault, call, route, configuration, vault.now());
     if let Decision::Deny { response, .. } = call.gate.decide(Ask {
         plane: Plane::Data,
         host: Host::KeyVault,
@@ -104,30 +126,40 @@ fn serve(vault: &KeyVault, call: &Call<'_>, route: SecretRoute<'_>) -> Response 
     }) {
         return response;
     }
-    if let Some(response) = unsupported_version(vault, call) {
-        return response;
-    }
+    let mut response = unsupported_version(vault, call)
+        .unwrap_or_else(|| dispatch(vault, call, route, configuration));
+    wire::allowed_by(grant.as_deref(), &mut response);
+    response
+}
+
+/// Answers a request the vault allowed, by its route.
+fn dispatch(
+    vault: &KeyVault,
+    call: &Call<'_>,
+    route: SecretRoute<'_>,
+    configuration: &serde_json::Value,
+) -> Response {
     match route {
-        SecretRoute::Set { name } => store::set(vault, call, &configuration, name),
-        SecretRoute::Get { name } => store::get(vault, call, &configuration, name, None),
+        SecretRoute::Set { name } => store::set(vault, call, configuration, name),
+        SecretRoute::Get { name } => store::get(vault, call, configuration, name, None),
         SecretRoute::GetVersion { name, version } => {
-            store::get(vault, call, &configuration, name, Some(version))
+            store::get(vault, call, configuration, name, Some(version))
         }
-        SecretRoute::Update { name } => store::update(vault, call, &configuration, name, None),
+        SecretRoute::Update { name } => store::update(vault, call, configuration, name, None),
         SecretRoute::UpdateVersion { name, version } => {
-            store::update(vault, call, &configuration, name, Some(version))
+            store::update(vault, call, configuration, name, Some(version))
         }
-        SecretRoute::List => paging::list(vault, call, &configuration, false, None),
+        SecretRoute::List => paging::list(vault, call, configuration, false, None),
         SecretRoute::ListVersions { name } => {
-            paging::list(vault, call, &configuration, true, Some(name))
+            paging::list(vault, call, configuration, true, Some(name))
         }
-        SecretRoute::Delete { name } => store::delete(vault, call, &configuration, name),
+        SecretRoute::Delete { name } => store::delete(vault, call, configuration, name),
         SecretRoute::Backup { name } => backup::backup(vault, name),
-        SecretRoute::Restore => backup::restore(vault, call, &configuration),
-        SecretRoute::ListDeleted => store::deleted(vault, call, &configuration, None),
-        SecretRoute::GetDeleted { name } => store::deleted(vault, call, &configuration, Some(name)),
-        SecretRoute::Recover { name } => store::recover(vault, call, &configuration, name),
-        SecretRoute::Purge { name } => store::purge(vault, &configuration, name),
+        SecretRoute::Restore => backup::restore(vault, call, configuration),
+        SecretRoute::ListDeleted => store::deleted(vault, call, configuration, None),
+        SecretRoute::GetDeleted { name } => store::deleted(vault, call, configuration, Some(name)),
+        SecretRoute::Recover { name } => store::recover(vault, call, configuration, name),
+        SecretRoute::Purge { name } => store::purge(vault, configuration, name),
     }
 }
 

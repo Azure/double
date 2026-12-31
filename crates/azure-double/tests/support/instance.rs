@@ -40,6 +40,8 @@ impl Instance {
                 .args(["--output", "json"])
                 .env_remove("AZURE_DOUBLE_GRAPH_AUTHORITY")
                 .env_remove("AZURE_DOUBLE_GRAPH_SEED")
+                .env_remove("AZURE_DOUBLE_NETWORK_ADDRESS")
+                .env_remove("AZURE_DOUBLE_SHOW_SECRETS")
                 .envs(variables.iter().copied()),
         );
         let ready = child.ready();

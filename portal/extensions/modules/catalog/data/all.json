@@ -2509,6 +2509,98 @@
         },
         {
           "service": "key-vault",
+          "id": "answer-headers-and-body-form",
+          "name": "Answer headers and body form",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "recorded-error-messages",
+          "name": "Recorded error messages",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "bearer-challenge-without-a-scope",
+          "name": "Bearer challenge without a scope",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "vault-region-in-an-answer",
+          "name": "Vault region in an answer",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "region-of-a-vault-whose-location-is-a-display-name",
+          "name": "Region of a vault whose location is a display name",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "client-request-id-returned-without-being-asked-for",
+          "name": "Client request ID returned without being asked for",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "network-description-of-an-ipv6-caller",
+          "name": "Network description of an IPv6 caller",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The recording shows only the IPv4 form of x-ms-keyvault-network-info, so the answer to an IPv6 caller leaves the header out. The provider test an_answer_to_an_ipv6_caller_has_no_network_description checks it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
           "id": "list-vaults-inspect-or-purge-deleted-vaults-update-access-po",
           "name": "List vaults; inspect or purge deleted vaults; update access policies.",
           "apiVersion": null,
@@ -2997,6 +3089,422 @@
           "surface": "data-plane",
           "state": "discovered",
           "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
+    },
+    "app-configuration": {
+      "schema": 1,
+      "service": "app-configuration",
+      "title": "Azure App Configuration",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/app-configuration/README.md",
+        "tests/acceptance/app-configuration/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 24,
+        "passedRecorded": 24,
+        "clients": [
+          "Azure.Data.AppConfiguration 1.11.2",
+          "azure-data-appconfiguration 1.12.2"
+        ]
+      },
+      "entries": [
+        {
+          "service": "app-configuration",
+          "id": "appconfig-set-and-get-setting-metadata",
+          "name": "Appconfig set and get setting metadata",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-same-key-different-labels",
+          "name": "Appconfig same key different labels",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-add-if-absent",
+          "name": "Appconfig add if absent",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-update-if-match",
+          "name": "Appconfig update if match",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-read-if-changed",
+          "name": "Appconfig read if changed",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-list-filters-pages-select",
+          "name": "Appconfig list filters pages select",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-delete-then-not-found",
+          "name": "Appconfig delete then not found",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-read-only-lock",
+          "name": "Appconfig read only lock",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-list-revisions",
+          "name": "Appconfig list revisions",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-typed-settings",
+          "name": "Appconfig typed settings",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-hmac-wrong-secret",
+          "name": "Appconfig hmac wrong secret",
+          "apiVersion": "2026-04-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-entra-token-flow",
+          "name": "Appconfig entra token flow",
+          "apiVersion": "2026-04-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-entra-token-rejected",
+          "name": "Appconfig entra token rejected",
+          "apiVersion": "2026-04-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-entra-write-without-role",
+          "name": "Appconfig entra write without role",
+          "apiVersion": "2026-04-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-entra-write-as-reader",
+          "name": "Appconfig entra write as reader",
+          "apiVersion": "2026-04-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-entra-role-through-group",
+          "name": "Appconfig entra role through group",
+          "apiVersion": "2026-04-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-entra-write-from-another-tenant",
+          "name": "Appconfig entra write from another tenant",
+          "apiVersion": "2026-04-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-page-of-another-store",
+          "name": "Appconfig page of another store",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-weak-etag",
+          "name": "Appconfig weak etag",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-quoted-wildcard",
+          "name": "Appconfig quoted wildcard",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-whole-etag",
+          "name": "Appconfig whole etag",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-lock-before-condition",
+          "name": "Appconfig lock before condition",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-invalid-key",
+          "name": "Appconfig invalid key",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "appconfig-dot-keys",
+          "name": "Appconfig dot keys",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "opt-in-listener",
+          "name": "Opt in listener",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "No scenario asserts that the other services keep working while this listener runs, because the released client reaches only App Configuration operations. The other services' own acceptance suites check them. Every scenario here runs against the opt-in listener.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "bearer-token-after-claims-challenge",
+          "name": "Bearer token after claims challenge",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "The client resends with a new token only after a 401 whose Bearer challenge has error=\"insufficient_claims\" and base64 claims. App Configuration's documented 401s carry only error=\"invalid_token\", so the store never sends the challenge that starts this exchange.",
+          "source": "https://github.com/Azure/azure-sdk-for-net/blob/8523f10892616eea21961bae699420ddd2366b6a/sdk/core/Azure.Core/src/Pipeline/BearerTokenAuthenticationPolicy.cs#L151-L187",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "a-user-works-with-snapshots-the-labels-list-configuration-st",
+          "name": "A user works with snapshots, the labels list, configuration stores in Azure Resource Manager, replicas, private endpoints, or the configuration provider's refresh loop.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The listener serves key-values, locks, and revisions. It answers 501 to the specification's other operations, and Resource Manager serves no configuration stores.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/609f05e331fd1b5b71ed2c476f0d356d25053c9a/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "token",
+          "name": "Token",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "openidconfiguration",
+          "name": "OpenIdConfiguration",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "app-configuration",
+          "id": "instancediscovery",
+          "name": "InstanceDiscovery",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
           "source": null,
           "acceptance": {
             "result": "none",

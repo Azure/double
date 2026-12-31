@@ -1,11 +1,13 @@
 //! The rules a schema can't state for the pr-review workflow's `review` step: the review reads
-//! the head and base its input gives, and its report says so.
-use crate::{Defect, defect};
+//! the head and base its input gives, and its report says so and has the maintainer line when its
+//! result needs one.
+pub(crate) use crate::maintainer::FROM;
+use crate::{Defect, defect, maintainer};
 use serde_json::Value;
 
 /// The defects in a `review` output. `pull_request` is the step's input; a missing input skips
 /// the rules that compare with it.
-pub(crate) fn check(output: &Value, pull_request: Option<&Value>) -> Vec<Defect> {
+pub(crate) fn check(output: &Value, pull_request: Option<&Value>, contract: u8) -> Vec<Defect> {
     let text = |value: &Value, name: &str| value[name].as_str().unwrap_or_default().to_owned();
     let (head, base, result, report) = (
         text(output, "head"),
@@ -18,6 +20,19 @@ pub(crate) fn check(output: &Value, pull_request: Option<&Value>) -> Vec<Defect>
         defects.push(defect(
             "review-heading",
             format!("the report starts with `### Contribution review: {result}`, its result"),
+        ));
+    }
+    let line = match (result.as_str(), maintainer::needed(&report)) {
+        ("ready for maintainer review", false) => Some("has"),
+        ("no problems found", true) => Some("doesn't have"),
+        _ => None,
+    };
+    if contract >= FROM
+        && let Some(line) = line
+    {
+        defects.push(defect(
+            "review-maintainer",
+            format!("a report whose result is `{result}` {line} the maintainer line before its first table"),
         ));
     }
     let revision = format!("Reviewed head `{head}` against base `{base}`.");

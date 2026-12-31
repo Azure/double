@@ -10,6 +10,7 @@ use crate::{
     scope::{items, text},
     sources::{self, normalize},
 };
+use azure_double_service_registry::not_emulated::without;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -338,6 +339,99 @@ pub(crate) fn evaluate(
     defects
 }
 
+/// From this contract, an evaluation that records a repair for the builder fails, so the run
+/// returns to the build with it, and the result carries each follow-up the evaluation records.
+pub(crate) const REPAIRS_ROUTE_FROM: u8 = 51;
+
+/// From [`REPAIRS_ROUTE_FROM`], each repair the evaluation records for the builder fails it as
+/// `repair-open`, so the run returns to the build with it. A repair that names no design principle
+/// or value it breaks doesn't block. `builder` holds the builder's names, which [`buildable`]
+/// compares with the repair's role. The runner returns an evaluation only for defects in its own
+/// output and sends every other failure to the build, so failing a repair for any other role would
+/// loop on a build that can't make it until its attempts run out. [`follow_ups`] holds the
+/// published result to carrying each repair that passes.
+pub(crate) fn repairs(evaluation: &Value, builder: &[String]) -> Vec<Defect> {
+    items(evaluation, "repairs")
+        .iter()
+        .filter(|repair| blocks(repair, builder))
+        .map(|repair| {
+            defect(
+                "repair-open",
+                format!(
+                    "{}: {} (breaks: {}; evidence: {})",
+                    text(repair, "role"),
+                    text(repair, "defect"),
+                    text(repair, "principle"),
+                    text(repair, "evidence")
+                ),
+            )
+        })
+        .collect()
+}
+
+/// Whether `repair` fails the evaluation: the builder can make it, and it names the design
+/// principle or value the defect breaks.
+fn blocks(repair: &Value, builder: &[String]) -> bool {
+    buildable(repair, builder) && !text(repair, "principle").trim().is_empty()
+}
+
+/// Whether `repair`'s role is the builder: every word of it is one of the `builder` names or
+/// `the`, whatever its case, as in `Rowan` and `the builder (Rowan)`. A role that only mentions the
+/// builder, such as `scenario review after the builder`, is another role.
+fn buildable(repair: &Value, builder: &[String]) -> bool {
+    let role = text(repair, "role");
+    let mut words = role
+        .split(|c: char| !c.is_alphanumeric() && c != '-')
+        .filter(|word| !word.is_empty() && !word.eq_ignore_ascii_case("the"))
+        .peekable();
+    words.peek().is_some()
+        && words.all(|word| builder.iter().any(|name| word.eq_ignore_ascii_case(name)))
+}
+
+/// From [`REPAIRS_ROUTE_FROM`], the published result copies each follow-up the evaluation recorded
+/// unchanged, its `item`, `reason`, and `source` alike, so the pull request carries what the build
+/// can't do. It also carries each repair [`repairs`] passes, one for another role than the
+/// builder's or one that names no principle, as a follow-up whose `item` is the repair's `defect`
+/// and whose `source` is its `evidence`. Each published follow-up answers one of these alone, so two
+/// repairs with the same defect need two follow-ups. A dropped or rewritten follow-up is named by
+/// its `item`, and a dropped repair by its `defect`.
+pub(crate) fn follow_ups(
+    result: &Value,
+    evaluation: Option<&Value>,
+    builder: &[String],
+) -> Vec<Defect> {
+    let Some(evaluation) = evaluation else {
+        return vec![defect("input-missing", "check-and-repair")];
+    };
+    let mut published: Vec<&Value> = items(result, "follow_ups").iter().collect();
+    let mut take = |matches: &dyn Fn(&Value) -> bool| match published
+        .iter()
+        .position(|entry| matches(entry))
+    {
+        Some(index) => {
+            published.swap_remove(index);
+            true
+        }
+        None => false,
+    };
+    let mut defects = Vec::new();
+    for entry in items(evaluation, "follow_ups") {
+        if !take(&|published| published == entry) {
+            defects.push(defect("follow-up-dropped", text(entry, "item")));
+        }
+    }
+    let passed = items(evaluation, "repairs")
+        .iter()
+        .filter(|repair| !blocks(repair, builder));
+    for repair in passed {
+        let (item, source) = (text(repair, "defect"), text(repair, "evidence"));
+        if !take(&|entry| text(entry, "item") == item && text(entry, "source") == source) {
+            defects.push(defect("follow-up-dropped", item));
+        }
+    }
+    defects
+}
+
 /// Whether a string or number field of `document` holds the generated `value`: the field equals
 /// it, or holds it as a whole token, with no letter or digit on either side. So a value copied
 /// into a message is seen, and `18` inside the identifier `0B18` isn't.
@@ -654,18 +748,26 @@ pub(crate) fn unlisted(
 /// The files the build's commit changed since the commit it started from, in the repository
 /// at `root`. Renames count as a removal and an addition, so both paths are checked.
 pub(crate) fn changed(root: &Path, base: &str, commit: &str) -> Result<Vec<String>, String> {
-    let output = git(
-        root,
-        &[
-            "-c",
-            "core.quotepath=off",
-            "diff",
-            "--name-only",
-            "--no-renames",
-            &format!("{base}...{commit}"),
-            "--",
-        ],
-    )?;
+    diffed(root, base, commit, &[])
+}
+
+/// The files of [`changed`] that `commit` adds or changes, without the ones it deletes.
+pub(crate) fn kept(root: &Path, base: &str, commit: &str) -> Result<Vec<String>, String> {
+    diffed(root, base, commit, &["--diff-filter=d"])
+}
+
+fn diffed(root: &Path, base: &str, commit: &str, filter: &[&str]) -> Result<Vec<String>, String> {
+    let range = format!("{base}...{commit}");
+    let mut args = vec![
+        "-c",
+        "core.quotepath=off",
+        "diff",
+        "--name-only",
+        "--no-renames",
+    ];
+    args.extend_from_slice(filter);
+    args.extend([range.as_str(), "--"]);
+    let output = git(root, &args)?;
     Ok(String::from_utf8_lossy(&output)
         .lines()
         .filter(|line| !line.is_empty())
@@ -791,10 +893,22 @@ fn pin_changes(
     defects
 }
 
+/// The step contract from which a build removes its own service from the services page's table of
+/// services that aren't emulated.
+pub(crate) const NOT_EMULATED: u8 = 54;
+
 /// A defect when the build changes the services page outside the coverage table, which the check
-/// reads by its markers. Every service shares the page, and `cargo xtask coverage` writes only
-/// the table.
-pub(crate) fn services_page(build: &Value, root: &Path) -> Vec<Defect> {
+/// reads by its markers, other than, from contract [`NOT_EMULATED`], to remove its own service from
+/// the table of services that aren't emulated. Every service shares the page. `cargo xtask coverage`
+/// writes only the coverage table, and its check fails while a registered service is listed as not
+/// emulated.
+pub(crate) fn services_page(
+    build: &Value,
+    scenarios: Option<&Value>,
+    registry: &Registry,
+    root: &Path,
+    contract: u8,
+) -> Vec<Defect> {
     let base = text(build, "base");
     let commit = text(build, "commit");
     // `owned` reports a missing commit and a comparison that fails.
@@ -807,6 +921,12 @@ pub(crate) fn services_page(build: &Value, root: &Path) -> Vec<Defect> {
     if !files.iter().any(|file| file == SERVICES) {
         return Vec::new();
     }
+    // `owned` reports missing scenarios and an unregistered service.
+    let removes = contract >= NOT_EMULATED;
+    let own = scenarios
+        .filter(|_| removes)
+        .and_then(|scenarios| registry.serving(text(scenarios, "service")))
+        .and_then(|short| registry.name(short));
     let texts = text_at(root, base, SERVICES)
         .and_then(|before| Ok((before, text_at(root, commit, SERVICES)?)));
     let detail = match texts {
@@ -818,15 +938,28 @@ pub(crate) fn services_page(build: &Value, root: &Path) -> Vec<Defect> {
                     .map(|(before, after)| (before.to_owned(), after.to_owned()))
             };
             match (around(&before), around(&after)) {
-                (Some(before), Some(after)) if before == after => return Vec::new(),
+                (Some(before), Some(after))
+                    if before == after
+                        || own.is_some_and(|own| emulates(&before, own) == after) =>
+                {
+                    return Vec::new();
+                }
                 (_, None) => {
                     format!("{SERVICES} doesn't hold one coverage table between its markers")
                 }
+                _ if removes => format!(
+                    "{SERVICES}: the build changes more than the coverage table and its own service's entry under Not Emulated"
+                ),
                 _ => format!("{SERVICES}: the build changes more than the coverage table"),
             }
         }
     };
     vec![defect("table-not-owned", detail)]
+}
+
+/// The services page around its coverage table once `service` isn't listed as not emulated.
+fn emulates((before, after): &(String, String), service: &str) -> (String, String) {
+    (without(before, service), without(after, service))
 }
 
 /// The build changes only the files of the service the scenarios describe, its registered

@@ -166,6 +166,30 @@ const TESTS: &[harness::Test] = &[
         image::build_the_fake_runs_the_package_build_in_the_build_image,
     ),
     (
+        "a_reused_build_cache_ignores_an_uncommitted_manifest",
+        image::a_reused_build_cache_ignores_an_uncommitted_manifest,
+    ),
+    (
+        "a_pass_with_a_scopes_build_cache_runs_again_from_an_empty_one",
+        image::a_pass_with_a_scopes_build_cache_runs_again_from_an_empty_one,
+    ),
+    (
+        "the_run_from_an_empty_build_cache_decides",
+        image::the_run_from_an_empty_build_cache_decides,
+    ),
+    (
+        "xtask_coverage_exits_with_the_status_from_an_empty_build_cache",
+        image::xtask_coverage_exits_with_the_status_from_an_empty_build_cache,
+    ),
+    (
+        "a_failure_with_a_scopes_build_cache_runs_once",
+        image::a_failure_with_a_scopes_build_cache_runs_once,
+    ),
+    (
+        "a_reused_build_cache_drops_an_excluded_path_dependency",
+        image::a_reused_build_cache_drops_an_excluded_path_dependency,
+    ),
+    (
         "draft_build_check_skips_the_package_build",
         image::draft_build_check_skips_the_package_build,
     ),
@@ -425,6 +449,22 @@ const TESTS: &[harness::Test] = &[
     (
         "failed_scenario_fails_the_evaluation",
         late::failed_scenario_fails_the_evaluation,
+    ),
+    (
+        "repair_for_another_role_becomes_a_follow_up",
+        late::repair_for_another_role_becomes_a_follow_up,
+    ),
+    (
+        "repair_without_a_principle_becomes_a_follow_up",
+        late::repair_without_a_principle_becomes_a_follow_up,
+    ),
+    (
+        "recorded_repair_fails_the_evaluation",
+        late::recorded_repair_fails_the_evaluation,
+    ),
+    (
+        "follow_up_reaches_the_published_result",
+        late::follow_up_reaches_the_published_result,
     ),
     (
         "open_scenario_result_is_not_a_failure",
@@ -759,6 +799,10 @@ const TESTS: &[harness::Test] = &[
         protocols::protocol_crate_is_checked_before_cargo_runs,
     ),
     (
+        "protocol_crates_start_from_the_official_integration",
+        protocols::protocol_crates_start_from_the_official_integration,
+    ),
+    (
         "defective_protocol_crate_report_never_runs_cargo",
         protocols::defective_protocol_crate_report_never_runs_cargo,
     ),
@@ -841,6 +885,34 @@ const TESTS: &[harness::Test] = &[
     (
         "listener_serves_each_protocol",
         protocols::listener_serves_each_protocol,
+    ),
+    (
+        "listener_follows_the_protocol_registry",
+        protocols::listener_follows_the_protocol_registry,
+    ),
+    (
+        "protocol_registry_records_each_implementation",
+        protocols::protocol_registry_records_each_implementation,
+    ),
+    (
+        "new_protocol_brings_new_implementation",
+        protocols::new_protocol_brings_new_implementation,
+    ),
+    (
+        "http_only_report_needs_a_valid_registry",
+        protocols::http_only_report_needs_a_valid_registry,
+    ),
+    (
+        "new_protocol_changes_only_its_own",
+        protocols::new_protocol_changes_only_its_own,
+    ),
+    (
+        "registered_protocol_starts_from_the_official_integration",
+        protocols::registered_protocol_starts_from_the_official_integration,
+    ),
+    (
+        "repository_protocol_registry_is_valid",
+        protocols::repository_protocol_registry_is_valid,
     ),
     (
         "listener_follows_the_scope_operation",
@@ -1003,6 +1075,10 @@ const TESTS: &[harness::Test] = &[
         register::new_service_build_passes_ownership_after_registration,
     ),
     (
+        "browser_protocol_build_owns_its_portal_module",
+        register::browser_protocol_build_owns_its_portal_module,
+    ),
+    (
         "registration_is_idempotent",
         register::registration_is_idempotent,
     ),
@@ -1112,6 +1188,10 @@ const TESTS: &[harness::Test] = &[
     (
         "build_may_change_only_the_coverage_table",
         owned::build_may_change_only_the_coverage_table,
+    ),
+    (
+        "build_may_remove_only_itself_from_not_emulated",
+        owned::build_may_remove_only_itself_from_not_emulated,
     ),
     (
         "build_without_a_pin_may_not_change_a_count",
@@ -1232,6 +1312,10 @@ const TESTS: &[harness::Test] = &[
     (
         "operations_table_links_the_registry_commit",
         docs::operations_table_links_the_registry_commit,
+    ),
+    (
+        "a_generated_row_documents_a_route_in_the_name",
+        docs::a_generated_row_documents_a_route_in_the_name,
     ),
     (
         "operations_comments_exempt_only_a_pinned_service",
@@ -1446,6 +1530,30 @@ const TESTS: &[harness::Test] = &[
         walk::resumed_run_builds_on_a_verified_factory_update,
     ),
     (
+        "stopped_run_takes_a_later_base_before_it_builds",
+        walk::stopped_run_takes_a_later_base_before_it_builds,
+    ),
+    (
+        "later_base_needs_a_clean_working_directory",
+        walk::later_base_needs_a_clean_working_directory,
+    ),
+    (
+        "later_base_needs_a_run_that_built_nothing",
+        walk::later_base_needs_a_run_that_built_nothing,
+    ),
+    (
+        "later_base_must_be_on_the_official_main",
+        walk::later_base_must_be_on_the_official_main,
+    ),
+    (
+        "later_base_needs_a_change_that_targets_main",
+        walk::later_base_needs_a_change_that_targets_main,
+    ),
+    (
+        "later_base_ignores_inherited_git_settings",
+        walk::later_base_ignores_inherited_git_settings,
+    ),
+    (
         "target_base_update_takes_only_commit_ids",
         walk::target_base_update_takes_only_commit_ids,
     ),
@@ -1458,12 +1566,24 @@ const TESTS: &[harness::Test] = &[
         walk::pinned_build_starts_from_the_target_base,
     ),
     (
+        "pinned_48_publishes_without_the_evaluation",
+        walk::pinned_48_publishes_without_the_evaluation,
+    ),
+    (
         "pinned_build_skips_listeners_and_runners",
         walk::pinned_build_skips_listeners_and_runners,
     ),
     (
         "pinned_run_gets_its_contract_instructions",
         walk::pinned_run_gets_its_contract_instructions,
+    ),
+    (
+        "accepted_integration_revalidates_after_later_commits",
+        walk::accepted_integration_revalidates_after_later_commits,
+    ),
+    (
+        "return_step_retries_an_uncommitted_integration",
+        walk::return_step_retries_an_uncommitted_integration,
     ),
     (
         "both_outcome_builds_the_double_after_the_emulator",
@@ -1646,6 +1766,10 @@ const TESTS: &[harness::Test] = &[
         official::runner_dispatches_each_step_with_its_prompt,
     ),
     (
+        "contract_22_asks_the_return_step_for_no_commit",
+        official::contract_22_asks_the_return_step_for_no_commit,
+    ),
+    (
         "call_step_takes_the_returned_result",
         official::call_step_takes_the_returned_result,
     ),
@@ -1663,12 +1787,20 @@ const TESTS: &[harness::Test] = &[
         review::report_that_disagrees_with_its_fields_fails,
     ),
     (
+        "result_agrees_with_the_maintainer_line",
+        review::result_agrees_with_the_maintainer_line,
+    ),
+    (
         "re_review_names_the_earlier_head",
         review::re_review_names_the_earlier_head,
     ),
     (
         "runner_runs_the_review_with_its_prompt",
         review::runner_runs_the_review_with_its_prompt,
+    ),
+    (
+        "runner_sends_back_a_review_without_the_maintainer_line",
+        review::runner_sends_back_a_review_without_the_maintainer_line,
     ),
     (
         "prompt_reads_the_rules_from_the_trusted_checkout",
@@ -1690,6 +1822,14 @@ const TESTS: &[harness::Test] = &[
     (
         "runner_blocks_a_malformed_input_before_the_agent",
         review::runner_blocks_a_malformed_input_before_the_agent,
+    ),
+    (
+        "call_step_takes_only_a_committed_integration",
+        official::call_step_takes_only_a_committed_integration,
+    ),
+    (
+        "return_step_returns_only_a_committed_integration",
+        official::return_step_returns_only_a_committed_integration,
     ),
     ("package_fixtures_pass", official::package_fixtures_pass),
     (
@@ -1785,6 +1925,9 @@ const TESTS: &[harness::Test] = &[
     reason = "the test harness owns its environment, arguments, and scratch directories"
 )]
 fn main() -> ExitCode {
+    if stand_in::started_as_git() {
+        return stand_in::git();
+    }
     if stand_in::started_as_cargo() {
         return stand_in::cargo();
     }

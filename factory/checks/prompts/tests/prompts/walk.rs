@@ -8,19 +8,24 @@ use crate::{
     external::scope_with_arm_operations,
     questions::{DECLINED, asked, declined_question},
     rerun::prior,
+    stand_in::{self, retain_evidence},
     support::{
-        Tree, WORKFLOW, authorized, both_scope, checked, fixture, official_scope, repo, scenario,
+        CONTRACT, Checked, Tree, WORKFLOW, authorized, both_scope, checked, fixture,
+        official_scope, repo, scenario,
     },
 };
 use serde_json::{Map, Value, json};
 use std::{
+    collections::BTreeSet,
     env, fs,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
 
-/// The contract the shipped workflow pins; most tests check under an older one.
-const WORKFLOW_CONTRACT: &str = "48";
+/// What the evaluation prompt says, from contract 51, about follow-ups in a later evaluation.
+const LATER_FOLLOW_UPS: &str = "In a later evaluation, also record again a follow-up that still \
+    stands, because only the last evaluation is published. Raise no new follow-up in code that \
+    hasn't changed, unless a test, scenario, or acceptance run fails.";
 
 const AGENT_STEPS: &[&str] = &[
     "select-scope",
@@ -109,23 +114,38 @@ impl Walk {
         script_acceptance(&tree, 0, &fixture("run-acceptance"));
         package_stand_in(&tree.work());
         let base = commit_all(&tree.work(), "Base");
+        let integration = integrated(&tree.work(), &base, answers);
+        let start = integration.as_deref().unwrap_or(&base);
         let runner = build_runner();
         let mut script = Map::new();
         for step in AGENT_STEPS {
             let given = answers.iter().find(|(name, _)| name == step);
             let mut outputs =
                 given.map_or_else(|| vec![fixture(step)], |(_, outputs)| outputs.clone());
-            if matches!(*step, "build-protocol-crates" | "build-the-fake") {
-                for output in outputs.iter_mut().filter(|output| output.is_object()) {
-                    output["commit"] = json!(base);
-                    output["base"] = json!(base);
+            for output in outputs.iter_mut().filter(|output| output.is_object()) {
+                if matches!(*step, "build-protocol-crates" | "build-the-fake") {
+                    output["commit"] = json!(start);
+                    output["base"] = json!(start);
+                } else if let (true, Some(integration), Some(official)) = (
+                    *step == "publish-results",
+                    &integration,
+                    output.get_mut("official"),
+                ) {
+                    committed_at(official, &base, integration);
                 }
             }
             script.insert((*step).to_owned(), Value::Array(outputs));
         }
         for (step, outputs) in answers {
             if !AGENT_STEPS.contains(step) {
-                script.insert((*step).to_owned(), Value::Array(outputs.clone()));
+                let mut outputs = outputs.clone();
+                if let (Some(integration), true) = (&integration, step.ends_with("/return-result"))
+                {
+                    for output in &mut outputs {
+                        committed_at(output, &base, integration);
+                    }
+                }
+                script.insert((*step).to_owned(), Value::Array(outputs));
             }
         }
         let script_path = tree.write("answers", &Value::Object(script));
@@ -327,9 +347,61 @@ fn package_stand_in(work: &Path) {
     }
 }
 
+/// When `answers` script an official integration, commits the files its returned result lists
+/// in `tests` and `documentation` and its controls list in `files` on `base`, as the
+/// integration's last step does, leaves the worktree at that commit with the target base `main`
+/// still at `base`, and returns the commit's full ID.
+fn integrated(work: &Path, base: &str, answers: &[(&str, Vec<Value>)]) -> Option<String> {
+    let (_, outputs) = answers
+        .iter()
+        .find(|(step, _)| step.ends_with("/return-result"))?;
+    let returned = outputs.iter().find(|output| output.is_object())?;
+    let controls = answers
+        .iter()
+        .filter(|(step, _)| step.ends_with("/expose-controls"))
+        .flat_map(|(_, outputs)| outputs)
+        .map(|output| &output["files"]);
+    let mut changed = BTreeSet::new();
+    for files in [&returned["tests"], &returned["documentation"]]
+        .into_iter()
+        .chain(controls)
+    {
+        changed.extend(
+            files
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|file| file.as_str().unwrap()),
+        );
+    }
+    git(work, &["checkout", "--quiet", "--detach", base]);
+    for file in changed {
+        let file = Path::new(file);
+        let path = work.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut text = fs::read_to_string(&path).unwrap_or_default();
+        // A comment under the page's title, so its sections and lists stay as the docs check
+        // reads them.
+        if file.extension().is_some_and(|extension| extension == "md") {
+            let at = text.find('\n').map_or(text.len(), |end| end + 1);
+            text.insert_str(at, "\n<!-- The official emulator's integration. -->\n");
+        } else {
+            text.push_str("\n// The official emulator's integration.\n");
+        }
+        fs::write(path, text).unwrap();
+    }
+    Some(commit_all(work, "Integrate the official emulator"))
+}
+
+/// Records `integration`, committed on `base`, as returned official result `result`'s commit.
+fn committed_at(result: &mut Value, base: &str, integration: &str) {
+    result["base"] = json!(base);
+    result["commit"] = json!(integration);
+}
+
 /// Commits everything in `dir`, making it a Git repository first if needed, and returns the
 /// commit's full ID. The identity is set here, so no Git configuration is read or written.
-fn commit_all(dir: &Path, message: &str) -> String {
+pub(crate) fn commit_all(dir: &Path, message: &str) -> String {
     if !dir.join(".git").exists() {
         git(dir, &["init", "--quiet"]);
     }
@@ -341,7 +413,7 @@ fn commit_all(dir: &Path, message: &str) -> String {
     git(dir, &["rev-parse", "HEAD"])
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args([
             "-c",
@@ -405,6 +477,13 @@ pub(crate) fn production_run_completes_without_a_reference() {
             .unwrap();
         fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap()
     };
+    let publish = prompt("publish-results");
+    assert!(
+        publish.contains("- Every entry of `follow_ups` in the result you return"),
+        "{publish}"
+    );
+    let evaluate = prompt("check-and-repair");
+    assert!(evaluate.contains(LATER_FOLLOW_UPS), "{evaluate}");
     let scope = prompt("select-scope");
     assert!(
         scope.contains(&format!("Check the result under contract {contract}.")),
@@ -426,7 +505,7 @@ pub(crate) fn production_run_completes_without_a_reference() {
     );
     let build = prompt("build-the-fake");
     for line in [
-        "Choose a served transport for each non-HTTP protocol an implemented scenario uses.",
+        "Choose a served transport for each protocol other than HTTP that an implemented scenario uses and whose entry in `factory/protocols.yaml` `requires` a `listener`.",
         "Record its protocol, one listed port, and the service hostname.",
         "Record each listener under `listeners`, with the fields `protocol`, `port`, `host` and `tls`.",
         "Record the runner that has them in the scenario's `runner`",
@@ -507,7 +586,7 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     // The first workflow passed no contract and gave select-scope no use case or request to
     // check against.
     let pinned = current
-        .replace(&format!(", --contract, \"{WORKFLOW_CONTRACT}\""), "")
+        .replace(&format!(", --contract, \"{CONTRACT}\""), "")
         .replace(", --input, use-case, \"{input:use-case}\"", "")
         .replace(", --input, service, \"{input:service}\"", "");
     assert_ne!(pinned, current);
@@ -595,6 +674,11 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
 
 /// The checked output a step's latest attempt kept in run `run`.
 fn kept(walk: &Walk, run: &str, step: &str) -> Value {
+    serde_json::from_slice(&fs::read(kept_path(walk, run, step)).unwrap()).unwrap()
+}
+
+/// The file that holds the checked output a step's latest attempt kept in run `run`.
+fn kept_path(walk: &Walk, run: &str, step: &str) -> PathBuf {
     let runs = walk.tree.root.join("state/runs");
     let dir = runs.join(run).join("steps").join(step);
     let latest = fs::read_dir(&dir)
@@ -602,8 +686,7 @@ fn kept(walk: &Walk, run: &str, step: &str) -> Value {
         .filter_map(|entry| entry.unwrap().file_name().to_str()?.parse::<u32>().ok())
         .max()
         .unwrap();
-    let bytes = fs::read(dir.join(latest.to_string())).unwrap();
-    serde_json::from_slice(&bytes).unwrap()
+    dir.join(latest.to_string())
 }
 
 /// An all-HTTP run that passed build-protocol-crates takes newer prompts as a new target base
@@ -693,6 +776,288 @@ pub(crate) fn resumed_run_builds_on_a_verified_factory_update() {
     git(&work, &ancestor);
     assert_eq!(git(&work, &["rev-parse", "HEAD"]), registered);
     assert_eq!(fs::read_to_string(&prompt).unwrap(), newer);
+}
+
+/// `path` as Git's configuration and command line both take it on every platform.
+fn slashed(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
+/// A run on the `double` outcome that stopped before build-protocol-crates, with its working
+/// directory at the target base it recorded.
+struct Stopped {
+    walk: Walk,
+    base: String,
+    /// The official repository, whose `main` has moved on to `later` with a change to the
+    /// service's source.
+    official: PathBuf,
+    later: String,
+    /// A commit above `later` that only the run's own `main` has.
+    own: String,
+}
+
+impl Stopped {
+    const RUN: &str = "rg-later";
+
+    fn new(name: &str) -> Self {
+        let walk = Walk::new(name, &fixture("references"), &[]);
+        stand_in::install_git(&walk.tree);
+        let work = walk.tree.work();
+        let base = git(&work, &["rev-parse", "HEAD"]);
+        let official = walk.tree.root.join("official.git");
+        let recorded = walk.tree.root.join("files/target-base.txt");
+        fs::write(recorded, format!("{base}\n")).unwrap();
+        walk.start(Self::RUN, false);
+        let mut stopped = Self {
+            walk,
+            base,
+            official,
+            later: String::new(),
+            own: String::new(),
+        };
+        stopped.run_until("build-protocol-crates");
+        assert_eq!(stopped.walk.steps(), AGENT_STEPS[..3]);
+        assert_eq!(git(&work, &["rev-parse", "HEAD"]), stopped.base);
+
+        let source = work.join("src/lib.rs");
+        fs::write(&source, "//! Changed on the trunk.\n").unwrap();
+        stopped.later = commit_all(&work, "Change the service on the trunk");
+        let copy = stopped.official.display().to_string();
+        git(&work, &["clone", "--quiet", "--bare", ".", &copy]);
+        fs::write(&source, "//! Changed only here.\n").unwrap();
+        stopped.own = commit_all(&work, "Change the service in the run");
+        git(&work, &["checkout", "--quiet", "--detach", &stopped.base]);
+        stopped
+    }
+
+    fn run_until(&self, step: &str) {
+        let out = self
+            .walk
+            .runner_command()
+            .args(["run", "--state", &self.walk.state(), "--run", Self::RUN])
+            .args(["--stop-before", step, "--"])
+            .arg(env::current_exe().unwrap())
+            .arg("dispatch")
+            .arg(&self.walk.script)
+            .output()
+            .unwrap();
+        let out = checked(&out);
+        assert_eq!(out.code, Some(4), "{}{}", out.stdout, out.stderr);
+    }
+
+    /// A target base file that names `commit`.
+    fn target(&self, commit: &str) -> String {
+        let file = self.walk.tree.root.join(format!("files/{commit}.txt"));
+        fs::write(&file, format!("{commit}\n")).unwrap();
+        file.display().to_string()
+    }
+
+    /// Runs the update check with `--before-build` for `run` and the update `to`, with the
+    /// repository at `official` standing in for the official one and `vars` in the environment.
+    fn update(&self, run: &str, to: &str, official: &Path, vars: &[(&str, &str)]) -> Checked {
+        stand_in::serve_official(&self.walk.tree, &slashed(official));
+        let (state, to) = (self.walk.state(), self.target(to));
+        let mut args = vec!["--target-base-update", "--before-build", "--target", "main"];
+        args.extend(["--state", &state, "--run", run, "--to", &to]);
+        self.walk.tree.prompts_env(&args, vars)
+    }
+
+    fn updated(&self, to: &str) -> Checked {
+        self.update(Self::RUN, to, &self.official, &[])
+    }
+}
+
+/// A run that stopped before build-protocol-crates takes a later commit of `main` as its target
+/// base although that commit changes the service's source, which the update check refuses without
+/// `--before-build`. The scope, discovery, and scenarios are reused and pass their checks again on
+/// the later tree, and build-protocol-crates and register-service start from the later commit.
+pub(crate) fn stopped_run_takes_a_later_base_before_it_builds() {
+    let stopped = Stopped::new("walk-later");
+    let (walk, later) = (&stopped.walk, stopped.later.as_str());
+    let work = walk.tree.work();
+    let (recorded, later_file) = (stopped.target(&stopped.base), stopped.target(later));
+    let update = ["--target-base-update", "--from", &recorded, "--to"];
+    let refused = walk.tree.prompts(&[&update[..], &[&later_file]].concat());
+    refused.names("target-base-update: path-not-factory: src/lib.rs");
+    let passed = stopped.updated(later);
+    assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
+
+    git(&work, &["checkout", "--quiet", "-B", "main", later]);
+    let supplied = format!("target-base={later_file}");
+    walk.runner(Stopped::RUN, "supply", &["--input", &supplied]);
+    for step in &AGENT_STEPS[..3] {
+        walk.runner(Stopped::RUN, "revalidate", &["--step", step]);
+    }
+    walk.start_builds_at(later);
+    stopped.run_until("build-the-fake");
+
+    assert_eq!(walk.steps(), AGENT_STEPS[..4]);
+    let order = walk.orders().pop().unwrap();
+    let given = order["inputs"]["target-base"].as_str().unwrap();
+    assert_eq!(fs::read_to_string(given).unwrap().trim(), later);
+    let crates = kept(walk, Stopped::RUN, "build-protocol-crates");
+    assert_eq!(crates["base"], later);
+    assert_eq!(crates["commit"], later);
+    let registration = kept(walk, Stopped::RUN, "register-service");
+    assert_eq!(registration["base"], later);
+}
+
+/// With `--before-build` the working directory must be at the recorded base with nothing changed:
+/// a changed file, an untracked file that Git is told not to show, and a `HEAD` above the base are
+/// each refused.
+pub(crate) fn later_base_needs_a_clean_working_directory() {
+    let stopped = Stopped::new("walk-later-clean");
+    let work = stopped.walk.tree.work();
+    let source = work.join("src/lib.rs");
+    let before = fs::read_to_string(&source).unwrap();
+    fs::write(&source, "//! Changed by hand.\n").unwrap();
+    let changed = stopped.updated(&stopped.later);
+    changed.names("target-base-update: worktree-changed: src/lib.rs");
+    fs::write(&source, &before).unwrap();
+
+    let notes = work.join("notes");
+    fs::create_dir(&notes).unwrap();
+    fs::write(notes.join("one.txt"), "One.\n").unwrap();
+    git(&work, &["config", "status.showUntrackedFiles", "no"]);
+    let untracked = stopped.updated(&stopped.later);
+    untracked.names("target-base-update: worktree-changed: notes/one.txt");
+    fs::remove_dir_all(&notes).unwrap();
+
+    git(&work, &["checkout", "--quiet", "--detach", &stopped.later]);
+    stopped.updated(&stopped.later).names(&format!(
+        "target-base-update: work-above-base: HEAD is {}, not the run's target base {}",
+        stopped.later, stopped.base
+    ));
+}
+
+/// With `--before-build` the run's record must show a run that waits to begin
+/// build-protocol-crates on the `double` outcome: another outcome, a run that is at another step,
+/// one that has begun the building step, and one that already ran it are each refused, and a run
+/// without a record fails.
+pub(crate) fn later_base_needs_a_run_that_built_nothing() {
+    let stopped = Stopped::new("walk-later-unbuilt");
+    let refused = |code: &str| {
+        let prefix = format!("target-base-update: {code}");
+        stopped.updated(&stopped.later).names(&prefix);
+    };
+    let kept_scope = kept_path(&stopped.walk, Stopped::RUN, "select-scope");
+    let scope = fs::read(&kept_scope).unwrap();
+    for outcome in ["both", "official"] {
+        let mut other: Value = serde_json::from_slice(&scope).unwrap();
+        other["outcome"] = json!(outcome);
+        fs::write(&kept_scope, other.to_string()).unwrap();
+        refused("outcome-not-double: ");
+    }
+    let mut named: Value = serde_json::from_slice(&scope).unwrap();
+    named["outcome"] = json!("double");
+    fs::write(&kept_scope, named.to_string()).unwrap();
+    let passed = stopped.updated(&stopped.later);
+    assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
+    fs::write(&kept_scope, scope).unwrap();
+
+    let absent = stopped.update("rg-absent", &stopped.later, &stopped.official, &[]);
+    assert_eq!(absent.code, Some(2), "{}", absent.stderr);
+    let reason = "cannot read the run's record";
+    assert!(absent.stderr.contains(reason), "{}", absent.stderr);
+
+    stopped.walk.start("rg-new", false);
+    let new = stopped.update("rg-new", &stopped.later, &stopped.official, &[]);
+    new.names("target-base-update: run-not-stopped: run `rg-new` isn't waiting to begin");
+    stopped.walk.runner(Stopped::RUN, "next", &[]);
+    refused("run-not-stopped: run `rg-later` isn't waiting to begin");
+    stopped.run_until("build-the-fake");
+    refused("run-not-stopped: run `rg-later` already ran step `build-protocol-crates`");
+}
+
+/// With `--before-build` the update must be a later commit of the official `main`: the recorded
+/// base itself, a commit that doesn't descend from it, and one that only the run's own `main` has
+/// are refused, and the check fails when it can't read the official repository.
+pub(crate) fn later_base_must_be_on_the_official_main() {
+    let stopped = Stopped::new("walk-later-main");
+    let work = stopped.walk.tree.work();
+    let tree = format!("{}^{{tree}}", stopped.base);
+    let unrelated = git(&work, &["commit-tree", "-m", "Unrelated", &tree]);
+    let back = stopped.updated(&unrelated);
+    back.names("target-base-update: update-not-descendant");
+    let same = stopped.updated(&stopped.base);
+    same.names("target-base-update: update-not-later");
+    let own = stopped.updated(&stopped.own);
+    own.names("target-base-update: update-not-on-main");
+    let unread = stopped.update(Stopped::RUN, &stopped.later, &work.join("absent"), &[]);
+    assert_eq!(unread.code, Some(2), "{}", unread.stderr);
+    let reason = "cannot read `main` of https://github.com/Azure/double";
+    assert!(unread.stderr.contains(reason), "{}", unread.stderr);
+}
+
+/// With `--before-build` the operator must name the branch the run's change targets, and any
+/// branch but `main` is refused, even when the update is a commit of the official `main`.
+pub(crate) fn later_base_needs_a_change_that_targets_main() {
+    let stopped = Stopped::new("walk-later-target");
+    stand_in::serve_official(&stopped.walk.tree, &slashed(&stopped.official));
+    let (state, to) = (stopped.walk.state(), stopped.target(&stopped.later));
+    let update = |target: &[&str]| {
+        let mut args = vec!["--target-base-update", "--before-build"];
+        args.extend(["--state", &state, "--run", Stopped::RUN, "--to", &to]);
+        args.extend(target);
+        stopped.walk.tree.prompts(&args)
+    };
+    let passed = update(&["--target", "main"]);
+    assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
+    for other in ["release/1.0", "Main", "refs/heads/main", "main ", ""] {
+        let refused = update(&["--target", other]);
+        refused.names("target-base-update: target-not-main");
+        assert!(refused.stderr.contains(other), "{}", refused.stderr);
+    }
+    let unnamed = update(&[]);
+    assert_eq!(unnamed.code, Some(2), "{}", unnamed.stderr);
+    let message = "`--target` is required";
+    assert!(unnamed.stderr.contains(message), "{}", unnamed.stderr);
+}
+
+/// The update check clones the official address and reads that clone, whatever Git settings it
+/// inherits. Here a user configuration file and `GIT_CONFIG_` variables each replace the address
+/// with the run's own repository, and `GIT_DIR` names that repository, whose `main` has a commit
+/// the official one doesn't.
+pub(crate) fn later_base_ignores_inherited_git_settings() {
+    let stopped = Stopped::new("walk-later-settings");
+    let work = slashed(&stopped.walk.tree.work());
+    let served = slashed(&stopped.official);
+    let files = stopped.walk.tree.root.join("files");
+    let user = files.join(".gitconfig");
+    let shared = files.join("git/config");
+    // The stand-in replaces the official address before Git reads it, so both are redirected.
+    let official = stand_in::OFFICIAL;
+    let planted = format!("[url \"{work}\"]\n\tinsteadOf = {official}\n\tinsteadOf = {served}\n");
+    fs::create_dir_all(files.join("git")).unwrap();
+    fs::write(&user, &planted).unwrap();
+    fs::write(&shared, &planted).unwrap();
+    let (user, home) = (slashed(&user), slashed(&files));
+    let empty = slashed(&stopped.walk.tree.root.join("no-home"));
+    let key = format!("url.{work}.insteadOf");
+    let own_repository = format!("{work}/.git");
+    let settings: [&[(&str, &str)]; 5] = [
+        // Git finds the user's file through each of these when no variable names one.
+        &[("HOME", &home), ("XDG_CONFIG_HOME", &empty)],
+        &[("HOME", &empty), ("XDG_CONFIG_HOME", &home)],
+        &[("GIT_CONFIG_GLOBAL", &user)],
+        &[
+            ("GIT_CONFIG_COUNT", "2"),
+            ("GIT_CONFIG_KEY_0", &key),
+            ("GIT_CONFIG_VALUE_0", official),
+            ("GIT_CONFIG_KEY_1", &key),
+            ("GIT_CONFIG_VALUE_1", &served),
+        ],
+        &[("GIT_DIR", &own_repository)],
+    ];
+    for vars in settings {
+        let update = |to: &str| stopped.update(Stopped::RUN, to, &stopped.official, vars);
+        update(&stopped.own).names("target-base-update: update-not-on-main");
+        let passed = update(&stopped.later);
+        assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
+    }
+    let clones = stand_in::git_clones(&stopped.walk.tree);
+    let expected = "clone --quiet --bare --filter=tree:0 --single-branch --branch main https://github.com/Azure/double main";
+    assert_eq!(clones, [expected; 10]);
 }
 
 /// The update check takes only full commit IDs. A branch name resolves to wherever the branch
@@ -793,6 +1158,15 @@ pub(crate) fn pinned_publication_skips_the_inventory() {
     assert!(prompt.contains("Copy the required count"), "{prompt}");
 }
 
+/// The crate step's answer for a run pinned before contract 53, which lists its protocols in
+/// `crates`.
+fn crates_before_registry() -> (&'static str, Vec<Value>) {
+    let mut output = fixture("build-protocol-crates");
+    output["crates"] = output["protocols"].take();
+    output.as_object_mut().unwrap().remove("protocols");
+    ("build-protocol-crates", vec![output])
+}
+
 /// `workflow` with every step's validation passing `contract`.
 fn pinned_to(workflow: &str, contract: u32) -> String {
     let flag = "--contract, \"";
@@ -815,7 +1189,11 @@ fn pinned_to(workflow: &str, contract: u32) -> String {
 /// working copy's workflow passes, and scope and discovery aren't asked for what contract 16
 /// checks.
 pub(crate) fn pinned_run_gets_its_contract_instructions() {
-    let walk = Walk::new("walk-contract-15", &fixture("references"), &[]);
+    let walk = Walk::new(
+        "walk-contract-15",
+        &fixture("references"),
+        &[crates_before_registry()],
+    );
     let workflow = walk.tree.work().join(WORKFLOW);
     let current = fs::read_to_string(&workflow).unwrap();
     let pinned = pinned_to(&current, 15);
@@ -856,7 +1234,11 @@ pub(crate) fn pinned_run_gets_its_contract_instructions() {
 /// listener, privileged-test, and listener and runner output instructions its check doesn't
 /// apply, and with the rest of the build instructions.
 pub(crate) fn pinned_build_skips_listeners_and_runners() {
-    let walk = Walk::new("walk-contract-16", &fixture("references"), &[]);
+    let walk = Walk::new(
+        "walk-contract-16",
+        &fixture("references"),
+        &[crates_before_registry()],
+    );
     let workflow = walk.tree.work().join(WORKFLOW);
     let current = fs::read_to_string(&workflow).unwrap();
     let pinned = pinned_to(&current, 16);
@@ -881,6 +1263,52 @@ pub(crate) fn pinned_build_skips_listeners_and_runners() {
     assert!(prompt.contains("Return one JSON object"), "{prompt}");
 }
 
+/// A run pinned to the contract 48 workflow, whose publish-results check takes no
+/// `--input check-and-repair`, still publishes when the newer check judges it: contract 48
+/// neither reads the evaluation there nor asks the publish prompt for its follow-ups.
+pub(crate) fn pinned_48_publishes_without_the_evaluation() {
+    let walk = Walk::new(
+        "walk-contract-48",
+        &fixture("references"),
+        &[crates_before_registry()],
+    );
+    let workflow = walk.tree.work().join(WORKFLOW);
+    let current = fs::read_to_string(&workflow).unwrap();
+    let evaluation =
+        "--input, check-and-repair, \"{input:check-and-repair}\", --input, discover-behavior";
+    assert_eq!(current.matches(evaluation).count(), 1, "{current}");
+    let pinned = pinned_to(&current, 48).replace(evaluation, "--input, discover-behavior");
+    fs::write(&workflow, &pinned).unwrap();
+    walk.start_builds_at(&commit_all(
+        &walk.tree.work(),
+        "Pin the contract 48 workflow",
+    ));
+    let out = checked(&walk.run("rg-48"));
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    let orders = walk.orders();
+    let publish = orders
+        .iter()
+        .find(|order| order["step"] == "publish-results")
+        .unwrap();
+    let prompt = fs::read_to_string(publish["prompt"].as_str().unwrap()).unwrap();
+    assert!(!prompt.contains("{contract"), "{prompt}");
+    assert!(!prompt.contains("follow_ups"), "{prompt}");
+    let evaluate = orders
+        .iter()
+        .find(|order| order["step"] == "check-and-repair")
+        .unwrap();
+    let prompt = fs::read_to_string(evaluate["prompt"].as_str().unwrap()).unwrap();
+    assert!(
+        prompt.contains("A wrong expectation goes to scenario review"),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("follow_ups"), "{prompt}");
+    assert!(
+        !prompt.contains("a follow-up that still stands"),
+        "{prompt}"
+    );
+}
+
 /// A run pinned to a workflow without the protocol crate step dispatches the newer build prompt
 /// with the instruction to start from the target base and record it, and without the
 /// instructions that need the protocol crates.
@@ -888,7 +1316,7 @@ pub(crate) fn pinned_build_starts_from_the_target_base() {
     let walk = Walk::new("walk-build-6", &fixture("references"), &[]);
     let workflow = walk.tree.work().join(WORKFLOW);
     let current = fs::read_to_string(&workflow).unwrap();
-    let start = current.find("  # 4. Build the shared crate").unwrap();
+    let start = current.find("  # 4. Build protocol crates").unwrap();
     let end = current.find("  # 6. Build the fake").unwrap();
     let pinned = format!("{}{}", &current[..start], &current[end..])
         .replace("success: build-protocol-crates", "success: build-the-fake")
@@ -904,10 +1332,7 @@ pub(crate) fn pinned_build_starts_from_the_target_base() {
             ", --input, register-service, \"{input:register-service}\"",
             "",
         )
-        .replace(
-            &format!("--contract, \"{WORKFLOW_CONTRACT}\""),
-            "--contract, \"19\"",
-        );
+        .replace(&format!("--contract, \"{CONTRACT}\""), "--contract, \"19\"");
     assert!(!pinned.contains("build-protocol-crates"), "{pinned}");
     assert!(!pinned.contains("register-service"), "{pinned}");
     fs::write(&workflow, &pinned).unwrap();
@@ -1014,15 +1439,134 @@ pub(crate) fn both_outcome_builds_the_double_after_the_emulator() {
     assert_eq!(walk.steps(), expected);
     for order in walk.orders() {
         let given = order["inputs"].get("integrate-before-double").is_some();
-        let reads = ["write-and-validate-scenarios", "publish-results"]
-            .contains(&order["step"].as_str().unwrap());
+        let reads = [
+            "write-and-validate-scenarios",
+            "build-protocol-crates",
+            "publish-results",
+        ]
+        .contains(&order["step"].as_str().unwrap());
         assert_eq!(given, reads, "{order}");
     }
+    let crates = walk
+        .orders()
+        .into_iter()
+        .find(|order| order["step"] == "build-protocol-crates")
+        .unwrap();
+    let prompt = fs::read_to_string(crates["prompt"].as_str().unwrap()).unwrap();
+    assert!(
+        prompt.contains("start instead from the `commit` in the official implementation's"),
+        "{prompt}"
+    );
+}
+
+/// A walk under the `both` outcome that ran as run `run` until `before` would begin.
+fn both_until(test: &str, run: &str, before: &str) -> Walk {
+    let called = official_answers(
+        "integrate-before-double",
+        &fixture("integrate-before-double"),
+    );
+    let given = [("select-scope", vec![both_scope()])];
+    let answers = answers(&given, &called);
+    let walk = Walk::requesting(test, BOTH, &fixture("references"), &answers);
+    walk.start(run, false);
+    let out = walk
+        .runner_command()
+        .args(["run", "--state", &walk.state(), "--run", run])
+        .args(["--stop-before", before, "--"])
+        .arg(env::current_exe().unwrap())
+        .arg("dispatch")
+        .arg(&walk.script)
+        .output()
+        .unwrap();
+    let out = checked(&out);
+    assert_eq!(out.code, Some(4), "{}{}", out.stdout, out.stderr);
+    walk
+}
+
+/// Once the run accepted the integration, the double's steps commit on it. Revalidating
+/// return-result and its call step then passes with the worktree at a later commit and work
+/// uncommitted, and still fails a result whose commit no longer holds: here, one whose target
+/// base moved.
+pub(crate) fn accepted_integration_revalidates_after_later_commits() {
+    let run = "rg-later";
+    let walk = both_until("walk-both-later", run, "build-the-fake");
+    let work = walk.tree.work();
+    let call = "integrate-before-double";
+    let integration = kept(&walk, run, call)["commit"].clone();
+    fs::write(work.join("src/lib.rs"), "//! The double.\n").unwrap();
+    let later = commit_all(&work, "Build the double");
+    assert_ne!(integration, later);
+    fs::write(work.join("src/lib.rs"), "//! Unfinished.\n").unwrap();
+    let last = format!("{call}/return-result");
+    for step in [last.as_str(), call] {
+        walk.runner(run, "revalidate", &["--step", step]);
+    }
+
+    git(&work, &["branch", "--force", "main", &later]);
+    let out = walk
+        .runner_command()
+        .args(["revalidate", "--state", &walk.state(), "--run", run])
+        .args(["--step", call])
+        .output()
+        .unwrap();
+    let out = checked(&out);
+    assert_ne!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    let status = walk.runner(run, "status", &[]);
+    assert!(status.contains("base-mismatch"), "{status}");
+    assert!(!status.contains("worktree-unchecked"), "{status}");
+}
+
+/// A result that return-result's agent didn't commit fails that step's own check, which runs the
+/// step again, so the call step, which has one attempt, takes only the committed result.
+pub(crate) fn return_step_retries_an_uncommitted_integration() {
+    let run = "rg-retry";
+    let call = "integrate-before-double";
+    let last = format!("{call}/return-result");
+    let walk = both_until("walk-both-retry", run, &last);
+    let work = walk.tree.work();
+    let base = git(&work, &["rev-parse", "main"]);
+    git(&work, &["reset", "--quiet", "--mixed", &base]);
+    let next = || -> Value { serde_json::from_str(&walk.runner(run, "next", &[])).unwrap() };
+    let submit = |commit: &str| {
+        let order = next();
+        assert_eq!(order["step"], last.as_str());
+        let mut result = fixture(call);
+        committed_at(&mut result, &base, commit);
+        retain_evidence(&order, &mut result);
+        let file = walk.tree.write("returned", &result).display().to_string();
+        let args = ["--step", &last, "--output", &file, "--spent", "1"];
+        walk.runner(run, "submit", &args);
+    };
+    submit(&base);
+    let status = walk.runner(run, "status", &[]);
+    assert!(status.contains("integration-uncommitted"), "{status}");
+
+    let integration = commit_all(&work, "Integrate the official emulator");
+    submit(&integration);
+    assert_eq!(next()["step"], "discover-behavior");
+    assert_eq!(kept(&walk, run, call)["commit"], integration);
+    let record: Value = serde_json::from_str(&walk.runner(run, "status", &[])).unwrap();
+    let results: Vec<(&str, bool)> = record["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| {
+            (
+                result["step"].as_str().unwrap(),
+                result["passed"].as_bool().unwrap(),
+            )
+        })
+        .filter(|(step, _)| [call, &last].contains(step))
+        .collect();
+    assert_eq!(
+        results,
+        [(last.as_str(), false), (&last, true), (call, true)]
+    );
 }
 
 /// When the double's scenarios leave out a required scenario the official emulator failed,
 /// each attempt at the scenarios fails its check, and the run blocks before the double is
-/// built, so it can't complete.
+/// built, so it can't complete. A second attempt that repeats the first is the last.
 pub(crate) fn both_outcome_blocks_without_the_takeover() {
     let renamed = |value: Value| -> Value {
         let text = value
@@ -1049,7 +1593,7 @@ pub(crate) fn both_outcome_blocks_without_the_takeover() {
     let mut expected = vec!["select-scope".to_owned()];
     expected.extend(called.iter().map(|(step, _)| step.clone()));
     expected.push("discover-behavior".to_owned());
-    expected.extend(vec!["write-and-validate-scenarios".to_owned(); 3]);
+    expected.extend(vec!["write-and-validate-scenarios".to_owned(); 2]);
     assert_eq!(walk.steps(), expected);
     let status = walk.runner("rg-short", "status", &[]);
     assert!(
@@ -2454,7 +2998,8 @@ pub(crate) fn discovery_following_the_list_passes_on_attempt_one() {
 
 /// The emulator doesn't serve the selected `ResourceGroups_Delete` operation, so the double
 /// covers it. Scenarios that list the operation as unsupported on the double's side as well fail
-/// each attempt, and the run blocks before the double is built.
+/// each attempt, and the run blocks before the double is built, after a second attempt that
+/// repeats the first.
 pub(crate) fn both_outcome_blocks_when_both_sides_leave_an_operation_out() {
     let mut scenarios = fixture("write-and-validate-scenarios");
     let sources = scenarios["unsupported"][0]["sources"].clone();
@@ -2483,7 +3028,7 @@ pub(crate) fn both_outcome_blocks_when_both_sides_leave_an_operation_out() {
     let mut expected = vec!["select-scope".to_owned()];
     expected.extend(called.iter().map(|(step, _)| step.clone()));
     expected.push("discover-behavior".to_owned());
-    expected.extend(vec!["write-and-validate-scenarios".to_owned(); 3]);
+    expected.extend(vec!["write-and-validate-scenarios".to_owned(); 2]);
     assert_eq!(walk.steps(), expected);
     let status = walk.runner("rg-unserved", "status", &[]);
     assert!(

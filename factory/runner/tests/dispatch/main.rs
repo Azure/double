@@ -6,6 +6,7 @@
 //! `<this binary> judge <expected> <actual>` is a check program that a test can replace.
 //! `<this binary> listed <expected> <actual>` is a check program that exits 3 for an empty list.
 //! `<this binary> noisy <expected> <actual>` is a check program that prints a long log on failure.
+//! `<this binary> needs <expected> <actual>` is a check program that exits 5 naming a run input.
 //! A plain test harness lets one binary play both parts.
 #![expect(
     clippy::unwrap_used,
@@ -20,6 +21,7 @@ mod executable;
 #[path = "../../../../xtask/tests/support/executable_copy.rs"]
 mod executable_copy;
 mod folder;
+mod halt;
 #[path = "../shared/harness.rs"]
 mod harness;
 mod harness_options;
@@ -376,6 +378,10 @@ const TESTS: &[harness::Test] = &[
         shipped::agent_runs_the_step_check_on_its_draft,
     ),
     (
+        "steps_that_commit_go_to_an_agent_with_a_shell",
+        shipped::steps_that_commit_go_to_an_agent_with_a_shell,
+    ),
+    (
         "agent_with_a_shell_gets_the_draft_check",
         shipped::agent_with_a_shell_gets_the_draft_check,
     ),
@@ -386,6 +392,10 @@ const TESTS: &[harness::Test] = &[
     (
         "build_agent_gets_the_draft_check",
         shipped::build_agent_gets_the_draft_check,
+    ),
+    (
+        "build_removes_its_not_emulated_entry_from_contract_54",
+        shipped::build_removes_its_not_emulated_entry_from_contract_54,
     ),
     (
         "build_without_a_shell_or_before_contract_20_gets_no_draft_check",
@@ -402,6 +412,10 @@ const TESTS: &[harness::Test] = &[
     (
         "build_defect_findings_still_route_to_the_build",
         shipped::build_defect_findings_still_route_to_the_build,
+    ),
+    (
+        "builder_repair_reaches_the_build_work_order",
+        shipped::builder_repair_reaches_the_build_work_order,
     ),
     (
         "target_base_notes_do_not_repeat_the_crate_step",
@@ -492,6 +506,26 @@ const TESTS: &[harness::Test] = &[
         pins::check_found_after_start_is_pinned_when_needed,
     ),
     (
+        "input_only_finding_blocks_on_the_input",
+        halt::input_only_finding_blocks_on_the_input,
+    ),
+    (
+        "repeated_output_and_findings_stop_retrying",
+        halt::repeated_output_and_findings_stop_retrying,
+    ),
+    (
+        "repeated_own_output_failure_stops_retrying",
+        halt::repeated_own_output_failure_stops_retrying,
+    ),
+    (
+        "fixable_finding_still_retries",
+        halt::fixable_finding_still_retries,
+    ),
+    (
+        "blocked_reply_naming_an_input_blocks_on_it",
+        halt::blocked_reply_naming_an_input_blocks_on_it,
+    ),
+    (
         "worker_count_forms_select_the_same_tests",
         harness_options::worker_count_forms_select_the_same_tests,
     ),
@@ -547,6 +581,11 @@ fn main() -> ExitCode {
         && mode == "noisy"
     {
         return stand_in::noisy(expected, actual);
+    }
+    if let [mode, expected, actual] = args.as_slice()
+        && mode == "needs"
+    {
+        return stand_in::needs(expected, actual);
     }
     if let [mode, file] = args.as_slice()
         && mode == "heartbeat"

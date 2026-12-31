@@ -3,6 +3,7 @@
 //! output a real Microsoft Graph build returned is replayed against a Git repository whose
 //! commit changes the same paths that build's commit changed.
 use crate::support::{CONTRACT, Checked, Tree, WORKFLOW, WRONG_COUNT, repo};
+use azure_double_service_registry::not_emulated::{END, START};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -1033,12 +1034,18 @@ fn startup_credentials(test: &str, path: &str, contract: &str, source: &str) -> 
     let mut build = recorded();
     build["base"] = json!(base);
     build["commit"] = json!(head);
-    let registration = json!({ "service": "graph", "base": base, "commit": base });
+    draft(&tree, &build, contract)
+}
+
+/// Checks the Graph `build` as a draft under `contract`, which leaves the package build out.
+fn draft(tree: &Tree, build: &Value, contract: &str) -> Checked {
+    let registration =
+        json!({ "service": "graph", "base": build["base"], "commit": build["base"] });
     let based = Based {
-        crates: &base,
+        crates: build["base"].as_str().unwrap(),
         registration: Some(&registration),
     };
-    let mut args = arguments(&tree, &build, &build, contract, "graph", &based);
+    let mut args = arguments(tree, build, build, contract, "graph", &based);
     args.push("--draft".to_owned());
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     tree.prompts(&args)
@@ -1285,6 +1292,101 @@ pub(crate) fn build_may_change_only_the_coverage_table() {
         .names(&format!("build-the-fake: table-not-owned: {markers}"));
 }
 
+/// A build removes its own service from the table of services that aren't emulated, alone in its
+/// row or not. It can't remove or change another service's entry, reword its own, or change
+/// other text with the removal. A run pinned to contract 53 or earlier can't remove any entry.
+pub(crate) fn build_may_remove_only_itself_from_not_emulated() {
+    let graph = "[Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview)";
+    let table = |rows: &str| {
+        let page = content(SERVICES, "count");
+        format!("{page}\n{START}\n| Area | Services |\n|---|---|\n{rows}{END}\n")
+    };
+    let outside = "docs/services.md: the build changes more than the coverage table and its own service's entry under Not Emulated";
+    let shared = table(&format!(
+        "| Identity | Azure Files, {graph}, Azure Batch |\n"
+    ));
+    let alone = table(&format!(
+        "| Identity | {graph} |\n| Other | Azure Batch |\n"
+    ));
+    let tree = Tree::new("owned-not-emulated");
+    tree.install_engine();
+    history(&tree, &["crates/azure-double/src/graph.rs", SERVICES]);
+    let mut build = recorded();
+    for (change, before, after, accepted) in [
+        (
+            "own entry among others",
+            &shared,
+            table("| Identity | Azure Files, Azure Batch |\n"),
+            true,
+        ),
+        (
+            "own entry alone in its row",
+            &alone,
+            table("| Other | Azure Batch |\n"),
+            true,
+        ),
+        (
+            "another entry",
+            &shared,
+            table(&format!("| Identity | Azure Files, {graph} |\n")),
+            false,
+        ),
+        (
+            "own and another entry",
+            &shared,
+            table("| Identity | Azure Batch |\n"),
+            false,
+        ),
+        (
+            "another entry reworded with the removal",
+            &shared,
+            table("| Identity | Azure File Storage, Azure Batch |\n"),
+            false,
+        ),
+        (
+            "own entry reworded",
+            &shared,
+            shared.replace(graph, "Microsoft Graph"),
+            false,
+        ),
+        (
+            "text changed with the removal",
+            &shared,
+            table("| Identity | Azure Files, Azure Batch |\n").replace("# Services\n", "# All\n"),
+            false,
+        ),
+        (
+            "markers removed with the entry",
+            &shared,
+            table("| Identity | Azure Files, Azure Batch |\n").replace(START, ""),
+            false,
+        ),
+    ] {
+        write(&tree, SERVICES, before);
+        build["base"] = json!(commit(&tree.work(), "Base page"));
+        write(&tree, SERVICES, &after);
+        build["commit"] = json!(commit(&tree.work(), change));
+        let result = draft(&tree, &build, "54");
+        if accepted {
+            assert_eq!(result.code, Some(0), "{change}: {}", result.stderr);
+            let pinned = draft(&tree, &build, "53");
+            assert_eq!(pinned.code, Some(1), "{change}: {}", pinned.stderr);
+            assert_eq!(
+                defects(&pinned),
+                "build-the-fake: table-not-owned: docs/services.md: the build changes more than the coverage table",
+                "{change}"
+            );
+        } else {
+            assert_eq!(result.code, Some(1), "{change}: {}", result.stderr);
+            assert_eq!(
+                defects(&result),
+                format!("build-the-fake: table-not-owned: {outside}"),
+                "{change}"
+            );
+        }
+    }
+}
+
 /// Writes `count` as the services page's coverage table and commits only that page, not what the
 /// check left in the worktree. Returns the commit.
 fn commit_count(tree: &Tree, count: &str) -> String {
@@ -1443,6 +1545,17 @@ pub(crate) fn check_claim(
     check_claim_with(tree, (base, head), claim, flags, |_| {})
 }
 
+/// Runs the check as [`check_claim`] does, with `vars` in its environment.
+pub(crate) fn check_claim_under(
+    tree: &Tree,
+    base: &str,
+    head: &str,
+    claim: &str,
+    vars: &[(&str, &str)],
+) -> Checked {
+    claimed(tree, (base, head), claim, (&[], vars), |_| {})
+}
+
 /// Runs the check as [`check_claim`] does, after `change` edits the build's output. The
 /// scenarios still lock each scenario the recorded build implemented.
 pub(crate) fn check_claim_with(
@@ -1450,6 +1563,16 @@ pub(crate) fn check_claim_with(
     (base, head): (&str, &str),
     claim: &str,
     flags: &[&str],
+    change: impl Fn(&mut Value),
+) -> Checked {
+    claimed(tree, (base, head), claim, (flags, &[]), change)
+}
+
+fn claimed(
+    tree: &Tree,
+    (base, head): (&str, &str),
+    claim: &str,
+    (flags, vars): (&[&str], &[(&str, &str)]),
     change: impl Fn(&mut Value),
 ) -> Checked {
     let mut build = recorded();
@@ -1466,7 +1589,7 @@ pub(crate) fn check_claim_with(
     let mut args = arguments(tree, &output, &build, &current(tree), "graph", &based);
     args.extend(flags.iter().map(|flag| (*flag).to_owned()));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    tree.prompts_env(&args, &[])
+    tree.prompts_env(&args, vars)
 }
 
 fn refuses(result: &Checked, path: &str) {

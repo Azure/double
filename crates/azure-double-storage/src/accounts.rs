@@ -6,7 +6,7 @@
 use std::sync::{Arc, Weak};
 
 use azure_double_provider::Access;
-use azure_double_provider::http::StatusCode;
+use azure_double_provider::http::{HeaderMap, StatusCode};
 use azure_double_provider::resources::{self, Admission, Holdings, Resources};
 use azure_double_provider::{
     Ask, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Stage, Verdict,
@@ -91,6 +91,7 @@ pub(super) fn access(route: AccountRoute<'_>) -> Access {
 pub(super) struct Accounts {
     store: Arc<Store<Created>>,
     resources: Resources,
+    show_secrets: bool,
 }
 
 /// One storage account: its Resource Manager ID and location, its keys, and the incarnation of the
@@ -101,6 +102,8 @@ struct Created {
     location: String,
     document: Arc<Value>,
     incarnation: Arc<Incarnation>,
+    /// The tenant of the caller that created the account, when Resource Manager knew one.
+    tenant: Option<String>,
     admission: Admission,
 }
 
@@ -117,6 +120,8 @@ pub(super) struct Incarnation {
 /// The parts of a create request that the account keeps.
 struct Input {
     location: String,
+    /// The tenant of the caller, when Resource Manager knew one.
+    tenant: Option<String>,
     sku: &'static str,
     tags: Option<Value>,
 }
@@ -139,10 +144,23 @@ impl Holdings for Held {
 impl Accounts {
     /// No accounts, registered with the instance's resource index, so Resource Manager sees an
     /// account in a resource group it's asked to delete.
-    pub(super) fn new(resources: Resources) -> Self {
+    /// `show_secrets` turns off the redaction of secrets in a refused signature's answer.
+    pub(super) fn new(resources: Resources, show_secrets: bool) -> Self {
         let store = Arc::new(Store::new());
         resources.register("storage", Arc::new(Held(Arc::downgrade(&store))));
-        Self { store, resources }
+        Self {
+            store,
+            resources,
+            show_secrets,
+        }
+    }
+
+    /// The account `name`, unless its resource group is deleted.
+    fn held(&self, name: &str) -> Option<Versioned<Created>> {
+        self.store.get(name).filter(|entry| {
+            self.resources
+                .reachable(&entry.value.id, &entry.value.admission)
+        })
     }
 
     /// Verifies the signature and returns the same account incarnation for the data request.
@@ -154,32 +172,30 @@ impl Accounts {
         account: &str,
         query: &Query,
     ) -> Result<Arc<Incarnation>, Response> {
-        let error = if host == super::table::HOST {
-            super::table::error
-        } else {
-            wire::error
-        };
-        let result = self
-            .store
-            .get(account)
+        let entry = self.held(account);
+        let result = entry
+            .as_ref()
             .filter(|entry| {
-                self.resources
-                    .reachable(&entry.value.id, &entry.value.admission)
-                    && entry.value.incarnation.account.verifies(call.request, host, account, query)
+                entry
+                    .value
+                    .incarnation
+                    .account
+                    .verifies(call.request, host, account, query)
             })
             .map(|entry| Arc::clone(&entry.value.incarnation))
-            .ok_or_else(|| if call.request.headers().contains_key("authorization") {
-                error(
-                    StatusCode::FORBIDDEN,
-                    "AuthenticationFailed",
-                    "Server failed to authenticate the request. Make sure the Authorization header is formed correctly.",
-                )
-            } else {
-                error(
-                    StatusCode::UNAUTHORIZED,
-                    "NoAuthenticationInformation",
-                    "Server failed to authenticate the request. Sign it with Shared Key, the only authorization that Azure Double accepts for Storage.",
-                )
+            .ok_or_else(|| {
+                if call.request.headers().contains_key("authorization") {
+                    // Without the account, no signature was compared.
+                    let compared = entry.as_ref().and_then(|_| {
+                        wire::compared(call.request, host, account, query, self.show_secrets)
+                    });
+                    self.refused_signature(host, call.request.headers(), compared)
+                } else {
+                    let tenant = entry
+                        .as_ref()
+                        .and_then(|entry| entry.value.tenant.as_deref());
+                    unsigned(call, host, tenant)
+                }
             });
         let verdict = match &result {
             Ok(_) => Verdict::Accepted(Principal::verified(account.to_owned(), None)),
@@ -202,6 +218,45 @@ impl Accounts {
         }
     }
 
+    /// Refuses a request whose `Authorization` header doesn't verify, with the message Azure
+    /// sends. A Shared Key signature for an account that doesn't exist is refused for the
+    /// account. `compared` is what [`wire::compared`] says of the comparison, if the listener made
+    /// one. The answer then has both texts, as the recorded answers in `tests/acceptance/storage`
+    /// show. Table Storage gives no detail, because no recording holds its answer.
+    fn refused_signature(
+        &self,
+        host: Host,
+        headers: &HeaderMap,
+        compared: Option<String>,
+    ) -> Response {
+        if host == super::table::HOST {
+            return super::table::error(
+                StatusCode::FORBIDDEN,
+                "AuthenticationFailed",
+                "Server failed to authenticate the request. Make sure the Authorization header is formed correctly.",
+            );
+        }
+        let mut response = wire::error(
+            StatusCode::FORBIDDEN,
+            "AuthenticationFailed",
+            "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+        );
+        let claimed = wire::header(headers, "authorization")
+            .strip_prefix("SharedKey ")
+            .and_then(|value| value.split_once(':'))
+            .map(|(name, _)| name);
+        let detail = match claimed {
+            Some(name) if self.held(name).is_none() => Some(format!(
+                "Cannot find the claimed account when trying to GetProperties for the account {name}."
+            )),
+            _ => compared,
+        };
+        if let Some(failure) = response.extensions_mut().get_mut::<wire::Failure>() {
+            failure.detail = detail;
+        }
+        response
+    }
+
     /// Answers a request that passed the checks [`access`] declares.
     pub(super) fn handle(&self, call: &Call<'_>, route: AccountRoute<'_>) -> Response {
         let path = call.request.uri().path();
@@ -209,7 +264,13 @@ impl Accounts {
             AccountRoute::CheckName { .. } => self.check_name(call.request.body()),
             AccountRoute::Create {
                 accountName: name, ..
-            } => self.create(path, name, call.request.body(), call.origins),
+            } => {
+                let tenant = call
+                    .admitted
+                    .as_ref()
+                    .and_then(|caller| caller.tenant_id.clone());
+                self.create(path, name, call.request.body(), call.origins, tenant)
+            }
             AccountRoute::Update {
                 accountName: name, ..
             } => self.update(path, name, call.request.body(), wire::query(call.request)),
@@ -255,7 +316,14 @@ impl Accounts {
 
     /// Creates the account `name` at resource ID `id`, or updates its SKU and tags and keeps its
     /// keys and queues. An account name names one account across every subscription.
-    fn create(&self, id: &str, name: &str, body: &[u8], origins: &Origins) -> Response {
+    fn create(
+        &self,
+        id: &str,
+        name: &str,
+        body: &[u8],
+        origins: &Origins,
+        tenant: Option<String>,
+    ) -> Response {
         if !valid_name(name) {
             return error(
                 StatusCode::BAD_REQUEST,
@@ -264,7 +332,7 @@ impl Accounts {
             );
         }
         let input = match input(body) {
-            Ok(input) => input,
+            Ok(input) => Input { tenant, ..input },
             Err(refused) => return refused,
         };
         let incarnation = match generate(name) {
@@ -359,6 +427,10 @@ impl Accounts {
             id: id.to_owned(),
             location: input.location.clone(),
             document: Arc::clone(&document),
+            tenant: current
+                .as_ref()
+                .and_then(|entry| entry.value.tenant.clone())
+                .or_else(|| input.tenant.clone()),
             incarnation: current.map_or_else(
                 || Arc::clone(incarnation),
                 |entry| Arc::clone(&entry.value.incarnation),
@@ -495,6 +567,45 @@ impl Accounts {
             .collect();
         response::json(StatusCode::OK, &json!({ "keys": keys }))
     }
+}
+
+/// Refuses a request without an `Authorization` header as Azure does, with where a caller
+/// signs in to the account's tenant. Azure Double accepts only Shared Key for Storage, and
+/// knows the tenant of an account whose creator signed in. For any other account it sends no
+/// `WWW-Authenticate` header, and its message says to use Shared Key instead. Table Storage
+/// always answers so, because no recording holds its answer.
+fn unsigned(call: &Call<'_>, host: Host, tenant: Option<&str>) -> Response {
+    const SHARED_KEY: &str = "Server failed to authenticate the request. Sign it with Shared Key, the only authorization that Azure Double accepts for Storage.";
+    if host == super::table::HOST {
+        return super::table::error(
+            StatusCode::UNAUTHORIZED,
+            "NoAuthenticationInformation",
+            SHARED_KEY,
+        );
+    }
+    let refused = |message| {
+        wire::error(
+            StatusCode::UNAUTHORIZED,
+            "NoAuthenticationInformation",
+            message,
+        )
+    };
+    let (Some(tenant), Some(authority)) = (tenant, call.origins.get(Host::Authority)) else {
+        return refused(SHARED_KEY);
+    };
+    let mut response = refused(
+        "Server failed to authenticate the request. Please refer to the information in the www-authenticate header.",
+    );
+    wire::set_header(
+        &mut response,
+        "www-authenticate",
+        &format!(
+            "Bearer authorization_uri={}/{tenant}/oauth2/authorize resource_id={}",
+            authority.trim_end_matches('/'),
+            call.origins.cloud().storage_audience
+        ),
+    );
+    response
 }
 
 /// The answer to one create: the account's document, or an error's status, code and message.
@@ -634,6 +745,7 @@ fn input(body: &[u8]) -> Result<Input, Response> {
     }
     Ok(Input {
         location: location.to_owned(),
+        tenant: None,
         sku,
         tags: tags(body.remove("tags"))?,
     })
@@ -761,6 +873,7 @@ fn error(status: StatusCode, code: &str, message: &str) -> Response {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use azure_double_provider::http::HeaderValue;
     use azure_double_provider::resources::Scopes;
 
     use super::*;
@@ -800,7 +913,7 @@ mod tests {
     fn patch_retracts_its_version_when_the_group_refuses_confirmation() {
         let resources = Resources::default();
         resources.govern("arm", Arc::new(Group::default()));
-        let accounts = Accounts::new(resources);
+        let accounts = Accounts::new(resources, false);
         let name = "contosoqueues";
         let id = "/subscriptions/s/resourceGroups/g/providers/Microsoft.Storage/storageAccounts/contosoqueues";
         let created = accounts.create(
@@ -808,11 +921,75 @@ mod tests {
             name,
             br#"{"location":"eastus","kind":"StorageV2","sku":{"name":"Standard_LRS"}}"#,
             &Origins::default(),
+            None,
         );
         assert_eq!(created.status(), StatusCode::OK);
 
         let patched = accounts.update(id, name, br#"{"tags":{"team":"ops"}}"#, Some(Query::new()));
         assert_eq!(patched.status(), StatusCode::NOT_FOUND);
         assert!(accounts.store.get(name).is_none());
+    }
+
+    #[test]
+    fn an_account_keeps_the_tenant_of_its_creator() {
+        let accounts = Accounts::new(Resources::default(), false);
+        let name = "contosoqueues";
+        let id = "/subscriptions/s/resourceGroups/g/providers/Microsoft.Storage/storageAccounts/contosoqueues";
+        let put = |tenant: Option<&str>| {
+            let body = br#"{"location":"eastus","kind":"StorageV2","sku":{"name":"Standard_LRS"}}"#;
+            let tenant = tenant.map(str::to_owned);
+            accounts.create(id, name, body, &Origins::default(), tenant)
+        };
+        let tenant = || {
+            let entry = accounts.store.get(name).expect("an account");
+            entry.value.tenant.clone()
+        };
+        for caller in [Some("creator"), Some("another"), None] {
+            assert_eq!(put(caller).status(), StatusCode::OK);
+            assert_eq!(tenant().as_deref(), Some("creator"), "{caller:?}");
+        }
+        let patched = accounts.update(id, name, br#"{"tags":{"team":"ops"}}"#, Some(Query::new()));
+        assert_eq!(patched.status(), StatusCode::OK);
+        assert_eq!(tenant().as_deref(), Some("creator"));
+    }
+
+    /// A group whose delete finished after it admitted an account.
+    struct Gone;
+
+    impl Scopes for Gone {
+        fn refuse_write(&self, _: &str, _: &Resources) -> Option<Response> {
+            None
+        }
+
+        fn reachable(&self, _: &str, _: &Admission, _: &Resources) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn an_account_of_a_deleted_group_is_refused_as_unknown() {
+        let name = "contosoqueues";
+        let id = "/subscriptions/s/resourceGroups/g/providers/Microsoft.Storage/storageAccounts/contosoqueues";
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "authorization",
+            HeaderValue::from_static("SharedKey contosoqueues:c2lnbmF0dXJl"),
+        );
+        for gone in [false, true] {
+            let resources = Resources::default();
+            if gone {
+                resources.govern("arm", Arc::new(Gone));
+            }
+            let accounts = Accounts::new(resources, false);
+            let body = br#"{"location":"eastus","kind":"StorageV2","sku":{"name":"Standard_LRS"}}"#;
+            accounts.create(id, name, body, &Origins::default(), None);
+            assert!(accounts.store.get(name).is_some());
+            assert_eq!(accounts.held(name).is_none(), gone);
+            let refused = accounts.refused_signature(Host::Queue, &headers, None);
+            let failure = refused.extensions().get::<wire::Failure>();
+            let detail = failure.expect("a failure").detail.as_deref();
+            let unknown = detail.is_some_and(|text| text.starts_with("Cannot find the claimed"));
+            assert_eq!(unknown, gone, "{detail:?}");
+        }
     }
 }

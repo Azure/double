@@ -281,6 +281,51 @@ fn an_invalid_graph_seed_stops_start() {
     );
 }
 
+/// An `AZURE_DOUBLE_NETWORK_ADDRESS` that isn't an IP address stops `start`, and the message names
+/// the variable. Commands that answer no requests ignore it.
+#[test]
+fn an_invalid_network_address_stops_only_start() {
+    let run = |args: &[&str]| {
+        let (status, stdout, stderr) = Child::spawn(
+            unseeded::command(BIN)
+                .args(args)
+                .env("AZURE_DOUBLE_NETWORK_ADDRESS", "localhost"),
+        )
+        .exit_within(HANG_LIMIT);
+        (status.code(), stdout, stderr)
+    };
+
+    let (status, stdout, stderr) = run(&["start", "--portal-port", "0"]);
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(stdout.is_empty(), "no ready line is printed");
+    assert!(
+        stderr.contains("AZURE_DOUBLE_NETWORK_ADDRESS is localhost, which isn't an IP address."),
+        "{stderr}"
+    );
+
+    let (status, _, stderr) = run(&["--version"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
+}
+
+/// An `AZURE_DOUBLE_SHOW_SECRETS` other than `1` stops `start`, so a mistyped value never decides
+/// silently whether errors show secrets.
+#[test]
+fn an_invalid_show_secrets_stops_start() {
+    let (status, stdout, stderr) = Child::spawn(
+        unseeded::command(BIN)
+            .args(["start", "--portal-port", "0"])
+            .env("AZURE_DOUBLE_SHOW_SECRETS", "true"),
+    )
+    .exit_within(HANG_LIMIT);
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(stdout.is_empty(), "no ready line is printed");
+    assert!(
+        stderr.contains("AZURE_DOUBLE_SHOW_SECRETS is true, which isn't 1."),
+        "{stderr}"
+    );
+}
+
 /// An `AZURE_DOUBLE_GRAPH_SEED` that isn't a whole number matters only to `start`: commands that
 /// answer no requests still run and succeed.
 #[test]

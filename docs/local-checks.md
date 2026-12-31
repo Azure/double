@@ -170,6 +170,16 @@ AZURE_DOUBLE_LINUX_BINARY=target/release/azure-double cargo test --locked -p xta
 
 The target reports `test result: ok. 1 passed`.
 
+## Azure run's container test
+
+The [`engine_tests`](../xtask/src/acceptance_suite/azure/engine_tests.rs) module checks that a [run against Azure](run-suites-against-azure.md#the-recording) leaves no unchecked exchange behind. It builds only with the `engine` feature of `xtask`, so `cargo xtask ci` doesn't run it, and the `exchange capture` CI job does. It starts the container that a run starts, with a script that writes a synthetic exchange in the program's place, and needs no Azure. For a run that finishes, one that is refused, and one that is interrupted, it checks that the engine's log, the container's files, and the mounted folder don't hold the exchange, and that the container is removed. Run it after a change to how a run starts its test program:
+
+```shell
+DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --bin xtask engine_tests
+```
+
+The target reports `test result: ok. 1 passed`.
+
 ## Factory prompt-check tests
 
 The [factory prompt-check tests](../factory/checks/prompts/tests/prompts/support.rs) use temporary storage for inputs and reports, not executables. They run the Cargo-built `runner` directly and link the `acceptance` stand-in beside the test executable, so the workflows can run with execution disabled in the temporary directory.
@@ -178,7 +188,7 @@ The [factory prompt-check tests](../factory/checks/prompts/tests/prompts/support
 
 The pre-commit hook in [.githooks/pre-commit](../.githooks/pre-commit) runs rustfmt and Clippy at the workspace lint levels before each commit, then [cargo xtask lint --staged](xtask.md#cargo-xtask-lint-content), which checks the staged files' content, such as their final newlines. It stops the commit when any check fails. Clippy runs with the same arguments as the `clippy` step of `cargo xtask ci`. The hook checks a copy of the staged files in `target/pre-commit/staged`, so unstaged edits and untracked files don't change the result. Each commit writes only the files that changed in that copy, so Cargo rebuilds only what they affect. The first commit in a worktree builds the whole workspace. Two commits at once in one worktree aren't supported. Each worktree builds in its own `target/pre-commit` and ignores `CARGO_TARGET_DIR`, because a build directory shared with another worktree or clone can hold a newer result for the same path and hide a finding. It uses the toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml). On Windows, the hook checks the tests that compile for Windows. Platform-specific tests are left out, such as those that run shell-script stand-ins, use Unix permissions or signals, or check a Linux release target. The release-artifact tests in [xtask/src/artifact_check.rs](../xtask/src/artifact_check.rs) create symbolic links, so running them on Windows needs Developer Mode or the permission to create symbolic links.
 
-Git doesn't run hooks from a fresh clone. To turn on the hook for a clone and its linked worktrees, run this command once from the repository:
+Git doesn't run hooks from a fresh clone. If the [pull request instructions](../.github/instructions/pull-requests.instructions.md) require hook setup, run this command once from the repository to turn on the hook for the clone and its linked worktrees:
 
 ```shell
 cargo xtask hooks

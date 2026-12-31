@@ -1,11 +1,12 @@
 //! Builds the container image file of a release as `cargo xtask image`. The task reads the static
 //! Linux archive for the architecture of Podman's machine from a directory that `cargo xtask
 //! package` wrote, builds the image that `container/Containerfile` describes around its
-//! executable, saves it with `podman save --format docker-archive`, compresses it with gzip, and
-//! adds the file and its line to the directory's `SHA256SUMS`.
+//! executable, saves it with `podman save --format docker-archive`, gives the saved image the
+//! release name, compresses it with gzip, and adds the file and its line to the directory's
+//! `SHA256SUMS`.
 
 use std::error::Error;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ use flate2::{Compression, GzBuilder};
 
 use crate::artifact_check::{self, ENGINE};
 use crate::package::{self, SUMS};
+use crate::watcher::{Watcher, unique_folder, unique_suffix};
 use crate::{release, workspace_root};
 
 const USAGE: &str = "Usage: cargo xtask image [--dir <directory>]";
@@ -25,7 +27,7 @@ const USAGE: &str = "Usage: cargo xtask image [--dir <directory>]";
 ///
 /// Returns an error when the arguments are invalid, Podman can't build or save the image, the
 /// archive doesn't match `SHA256SUMS` or isn't this version's, the directory already holds the
-/// image file, Podman already has an image with the image's tag, or a file can't be written.
+/// image file, or a file can't be written.
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     let dir = parse(args)?;
     let arch = artifact_check::engine_arch(ENGINE)?;
@@ -39,17 +41,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     let executable = checked_executable(&dir, version, target)?;
     let name = package::image_name(version, target);
     let tag = package::image_tag(version);
-    if artifact_check::image_exists(ENGINE, &tag)? {
-        return Err(format!(
-            "Podman already has {tag}. Remove it with `podman rmi {tag}`, so the task can build \
-             the image under that name."
-        )
-        .into());
-    }
-    let context = metadata
-        .target_dir
-        .join("image")
-        .join(format!("{arch}-{}", std::process::id()));
+    let context = unique_folder(&metadata.target_dir.join("image"), arch)?;
     let saved = build_and_save(&context, &executable, target, &tag);
     let _ = fs::remove_dir_all(&context);
     let tar = saved?;
@@ -107,16 +99,22 @@ fn checked_executable(dir: &Path, version: &str, target: &str) -> Result<Vec<u8>
     Ok(package::check_archive(&archive, &bytes, version, target)?.executable)
 }
 
-/// Builds the image in `context` with `tag`, around `executable`, for the architecture of
-/// `target`, and returns the docker-archive that `podman save` writes for it. The build copies
-/// the executable into an empty image and runs nothing, so it needs no network.
+/// A new name for one run to build under.
+fn build_name() -> String {
+    format!("localhost/azure-double-build:{}", unique_suffix())
+}
+
+/// Builds the image in the empty folder `context`, around `executable`, for the architecture of
+/// `target`, and returns its docker-archive, which names it `tag`. Podman's storage is shared with
+/// other runs, so there the image only has this run's build name, and the archive gets `tag` after
+/// the save. The build copies the executable into an empty image and runs nothing, so it needs no
+/// network.
 fn build_and_save(
     context: &Path,
     executable: &[u8],
     target: &str,
     tag: &str,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
-    fs::create_dir_all(context)?;
     fs::write(context.join("azure-double"), executable)?;
     let containerfile = workspace_root().join("container/Containerfile");
     let platform = format!("linux/{}", package::image_arch(target));
@@ -126,6 +124,7 @@ fn build_and_save(
     else {
         return Err("the image's paths are not UTF-8".into());
     };
+    let build = build_name();
     engine(&[
         "build",
         "--network",
@@ -135,24 +134,28 @@ fn build_and_save(
         "--file",
         containerfile,
         "--tag",
-        tag,
+        &build,
         context_path,
     ])?;
-    // The build created the name, which didn't exist before, so the task removes it whether or
-    // not the save works. `rmi` without `--force` untags an image that has other names, and
-    // `--no-prune` keeps the layers it shares with other images.
+    // A kill from here on would leave the image. The watcher removes it then, by the name that is
+    // this run's own. It starts only now: a failed build made no image.
+    let remove = ["rmi", "--no-prune", &build];
+    let watcher = Watcher::start(&[ENGINE, remove[0], remove[1], remove[2]].map(OsStr::new));
     let saved_result = engine(&[
         "save",
         "--format",
         "docker-archive",
         "--output",
         saved_path,
-        tag,
+        &build,
     ]);
-    let removed = engine(&["rmi", "--no-prune", tag]);
+    // `rmi` with a name and without `--force` removes only that name when the image has another,
+    // and `--no-prune` keeps the layers the image shares with other images.
+    let removed = engine(&remove);
+    watcher.release();
     saved_result?;
     removed?;
-    Ok(fs::read(&saved)?)
+    package::rename_image(&fs::read(&saved)?, tag)
 }
 
 /// Runs Podman with `args`, its output on standard error, and fails naming the command.
@@ -192,6 +195,16 @@ mod tests {
             &["--dir", "a", "--dir", "b"],
         ] {
             assert_eq!(parse(args(wrong)), Err(USAGE.to_owned()), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn each_build_name_is_new_in_one_process() {
+        let names = [build_name(), build_name()];
+        assert_ne!(names[0], names[1]);
+        let prefix = format!("localhost/azure-double-build:{}-", std::process::id());
+        for name in names {
+            assert!(name.starts_with(&prefix), "{name}");
         }
     }
 

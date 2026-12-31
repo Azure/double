@@ -12,7 +12,9 @@
 #[path = "support/https.rs"]
 mod support;
 
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+#[cfg(unix)]
+use std::io::ErrorKind;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Command, Output};
 use std::sync::Arc;
@@ -21,6 +23,7 @@ use rustls::pki_types::ServerName;
 use rustls::{ClientConnection, StreamOwned};
 use serde_json::Value;
 
+#[cfg(unix)]
 use support::child::Child;
 use support::{BIN, HANG_LIMIT, Scratch, Server, client, export_root, unseeded};
 

@@ -44,6 +44,7 @@ harness = false
 [dependencies]
 azure-double-ambient = { path = "../../crates/azure-double-ambient" }
 boon = { workspace = true }
+factory-schemas = { path = "../schemas" }
 percent-encoding = { workspace = true }
 regex-syntax = { workspace = true, features = ["std", "unicode"] }
 serde = { workspace = true }

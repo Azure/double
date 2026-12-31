@@ -10,6 +10,7 @@
 //! comment's `author_association`, and the logins the watcher is told to trust. It never reads
 //! the markers of the pull request's author, who could otherwise hold off a review of their own
 //! pull request.
+use azure_double_markdown::{Block, top_level};
 use serde::{Deserialize, Serialize};
 
 /// The start of a marker line.
@@ -21,6 +22,12 @@ const CLOSE: &str = " -->";
 /// How far ahead of the watcher's clock a claim may be dated, in seconds, for clocks that differ.
 /// A claim dated later can't hold a head.
 const SKEW: u64 = 5 * 60;
+
+/// The start of a contribution report's heading, before its result.
+const HEADING: &str = "### Contribution review: ";
+
+/// The start of the paragraph in a report's header that says which head the report read.
+const REVISION: &str = "Reviewed head `";
 
 /// The start of the note that ends each comment.
 const NOTE_START: &str = "\n\n---\n";
@@ -64,7 +71,7 @@ impl Marker {
     }
 }
 
-/// A comment on the pull request, as GitHub returns it.
+/// A comment on the pull request, or a review submitted on it, as GitHub returns it.
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Comment {
     pub(crate) id: u64,
@@ -73,6 +80,68 @@ pub(crate) struct Comment {
     pub(crate) user: Option<User>,
     #[serde(default)]
     pub(crate) author_association: String,
+    /// When the comment was created or the review was submitted. GitHub writes every time in the
+    /// same UTC format, so times compare as text.
+    #[serde(default, alias = "submitted_at")]
+    pub(crate) created_at: String,
+    /// When the comment last changed. A submitted review has none.
+    #[serde(default)]
+    pub(crate) updated_at: Option<String>,
+    /// The head a review was submitted on, which can be newer than the head it read. A comment has
+    /// none.
+    #[serde(default)]
+    pub(crate) commit_id: Option<String>,
+}
+
+impl Comment {
+    /// When the comment's review was posted. A watcher edits its claim into the review, and only
+    /// the marker of such a comment says `reviewed`, so that review dates from the edit. Any other
+    /// review dates from when it was created, because a later edit, such as a fixed typo, doesn't
+    /// make it a newer review.
+    fn posted(&self) -> &str {
+        let edited = self.updated_at.as_deref().filter(|_| {
+            Marker::read(&self.body).is_some_and(|marker| marker.state == State::Reviewed)
+        });
+        edited.unwrap_or(&self.created_at)
+    }
+
+    /// Whether the comment holds a contribution report of `head`. The report's `Reviewed head`
+    /// paragraph says which head it read. Only a submitted review without that paragraph counts for
+    /// the head it was submitted on.
+    fn reports(&self, head: &str) -> bool {
+        header(&self.body).is_some_and(|paragraphs| {
+            paragraphs
+                .iter()
+                .find_map(|paragraph| paragraph.strip_prefix(REVISION))
+                .map_or(self.commit_id.as_deref() == Some(head), |read| {
+                    read.strip_prefix(head)
+                        .is_some_and(|rest| rest.starts_with('`'))
+                })
+        })
+    }
+}
+
+/// The paragraphs under the heading of the contribution report in `body`, up to the next `#`
+/// heading. Only headings and paragraphs that no other block holds count, so one that a code block,
+/// a block quote, a list, or an HTML comment holds is passed over. The report's heading must be the
+/// first `#` heading, and other text can come before it. Text underlined with `-` or `=` is passed
+/// over too, because a line of `-` meant as a rule makes the text above it a heading.
+fn header(body: &str) -> Option<Vec<&str>> {
+    let mut blocks = top_level(body)
+        .into_iter()
+        .filter(|block| !matches!(block, Block::Heading(text) if !text.starts_with('#')))
+        .skip_while(|block| matches!(block, Block::Paragraph(_)));
+    let Some(Block::Heading(first)) = blocks.next() else {
+        return None;
+    };
+    first.starts_with(HEADING).then(|| {
+        blocks
+            .map_while(|block| match block {
+                Block::Paragraph(text) => Some(text),
+                Block::Heading(_) => None,
+            })
+            .collect()
+    })
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -133,26 +202,27 @@ pub(crate) struct Reading<'a> {
     pub(crate) author: &'a str,
 }
 
+impl Reading<'_> {
+    /// Whether the watcher reads `comment`: a trusted author wrote it, who isn't the pull
+    /// request's author.
+    fn reads(&self, comment: &Comment) -> bool {
+        self.trust.trusts(comment)
+            && !comment
+                .user
+                .as_ref()
+                .is_some_and(|user| user.login.eq_ignore_ascii_case(self.author))
+    }
+}
+
 /// Decides from the pull request's `comments` whether to review `head`. A claim of the head
 /// that is `stale` seconds old or older is taken over: its watcher stopped, or its run took
 /// longer than any run should. A claim dated more than `SKEW` ahead of `now` doesn't count. The
 /// earlier review is the newest review of another head.
 pub(crate) fn decide(comments: &[Comment], head: &str, reading: &Reading<'_>) -> Decision {
-    let Reading {
-        now,
-        stale,
-        trust,
-        author,
-    } = *reading;
+    let Reading { now, stale, .. } = *reading;
     let markers: Vec<(Marker, &Comment)> = comments
         .iter()
-        .filter(|comment| {
-            trust.trusts(comment)
-                && !comment
-                    .user
-                    .as_ref()
-                    .is_some_and(|user| user.login.eq_ignore_ascii_case(author))
-        })
+        .filter(|comment| reading.reads(comment))
         .filter_map(|comment| Marker::read(&comment.body).map(|marker| (marker, comment)))
         .collect();
     let mut claimed = false;
@@ -194,6 +264,24 @@ pub(crate) fn outranked(
         .cloned()
         .collect();
     matches!(decide(&earlier, head, reading), Decision::Skip(_))
+}
+
+/// Whether `comments` hold a contribution review of `head` that is newer than the watcher's own,
+/// comment `mine`, which it posted at `posted`. A review from the same second counts as newer,
+/// because nothing says which came first.
+pub(crate) fn superseded(
+    comments: &[Comment],
+    head: &str,
+    mine: u64,
+    posted: &str,
+    reading: &Reading<'_>,
+) -> bool {
+    comments.iter().any(|comment| {
+        comment.id != mine
+            && comment.posted() >= posted
+            && reading.reads(comment)
+            && comment.reports(head)
+    })
 }
 
 /// The report in a review comment's `body`: the text between the marker line and the note.
@@ -259,6 +347,9 @@ mod tests {
                 login: login.to_owned(),
             }),
             author_association: association.to_owned(),
+            created_at: String::new(),
+            updated_at: None,
+            commit_id: None,
         }
     }
 
@@ -402,5 +493,145 @@ mod tests {
         ];
         assert!(outranked(&comments, HEAD, 5, &reading));
         assert!(!outranked(&comments, HEAD, 4, &reading));
+    }
+
+    #[test]
+    fn only_a_trusted_newer_report_of_the_head_supersedes_mine() {
+        let trust = Trust { logins: Vec::new() };
+        let reading = Reading {
+            now: 10,
+            stale: HOUR,
+            trust: &trust,
+            author: "author",
+        };
+        let (before, posted, after) = (
+            "2026-12-30T09:59:59Z",
+            "2026-12-30T10:00:00Z",
+            "2026-12-30T10:00:01Z",
+        );
+        let report = |head: &str| {
+            format!(
+                "### Contribution review: changes needed\n\nReviewed head `{head}` against base `{OLDER}`."
+            )
+        };
+        let prefixed = format!("Human review required\r\n\r\n{}", report(HEAD));
+        for (id, body, login, association, at, expected) in [
+            (6, report(HEAD), "someone", "MEMBER", after, true),
+            (6, prefixed, "someone", "MEMBER", after, true),
+            (6, report(HEAD), "someone", "MEMBER", posted, true),
+            (6, report(HEAD), "someone", "MEMBER", before, false),
+            (5, report(HEAD), "someone", "MEMBER", posted, false),
+            (6, report(OLD), "someone", "MEMBER", after, false),
+            (
+                6,
+                claim(HEAD, 9, "a", "copilot"),
+                "someone",
+                "MEMBER",
+                after,
+                false,
+            ),
+            (6, report(HEAD), "stranger", "NONE", after, false),
+            (6, report(HEAD), "Author", "MEMBER", after, false),
+        ] {
+            let mut comment = by(id, body, login, association);
+            at.clone_into(&mut comment.created_at);
+            let found = superseded(std::slice::from_ref(&comment), HEAD, 5, posted, &reading);
+            assert_eq!(found, expected, "{comment:?}");
+        }
+    }
+
+    #[test]
+    fn a_review_without_its_head_line_counts_for_the_head_it_was_submitted_on() {
+        let trust = Trust { logins: Vec::new() };
+        let reading = Reading {
+            now: 10,
+            stale: HOUR,
+            trust: &trust,
+            author: "author",
+        };
+        let longer = format!("{HEAD}0");
+        for (line, commit, expected) in [
+            (None, Some(HEAD), true),
+            (None, Some(OLD), false),
+            (None, None, false),
+            (Some(HEAD), Some(OLD), true),
+            (Some(OLD), Some(HEAD), false),
+            (Some(longer.as_str()), Some(HEAD), false),
+        ] {
+            let read = line.map_or_else(
+                || "It adds a thing.".to_owned(),
+                |head| format!("Reviewed head `{head}` against base `{OLDER}`."),
+            );
+            let body = format!("### Contribution review: changes needed\n\n{read}");
+            let mut review = by(6, body, "someone", "MEMBER");
+            review.commit_id = commit.map(str::to_owned);
+            let found = superseded(std::slice::from_ref(&review), HEAD, 5, "", &reading);
+            assert_eq!(found, expected, "{review:?}");
+        }
+    }
+
+    #[test]
+    fn only_an_edited_claim_dates_from_its_edit() {
+        let (created, edited) = ("2026-12-30T09:59:59Z", "2026-12-30T10:00:01Z");
+        let review = reviewed(HEAD, 9, "The report.", "a", "copilot");
+        for (body, updated, expected) in [
+            (review.clone(), Some(edited), edited),
+            (review, None, created),
+            (claim(HEAD, 9, "a", "copilot"), Some(edited), created),
+            ("The report.".to_owned(), Some(edited), created),
+        ] {
+            let mut comment = by(6, body, "someone", "MEMBER");
+            created.clone_into(&mut comment.created_at);
+            comment.updated_at = updated.map(str::to_owned);
+            assert_eq!(comment.posted(), expected, "{comment:?}");
+        }
+    }
+
+    #[test]
+    fn a_report_starts_at_the_first_heading() {
+        let report = "### Contribution review: changes needed\n\nIt adds a thing.";
+        for (before, after, expected) in [
+            ("", "", true),
+            ("Human review required: Decide.\r\n\r\n", "", true),
+            ("<!-- a marker -->\nThanks.\n\n#12 is fixed.\n\n", "", true),
+            (
+                "See <https://example.com>:\n\n<https://example.com>\n\n",
+                "",
+                true,
+            ),
+            ("Run this:\n\n    # a comment\n\n", "", true),
+            ("```sh\n# a comment\n```\n\n", "", true),
+            // The line under another heading isn't in the report's header.
+            ("", "\n\n### Checks\n\nReviewed head `0`", true),
+            ("", "\n\nReviewed head `0`", false),
+            // Neither is one that another block holds.
+            ("", "\n\n```text\nReviewed head `0`\n```", true),
+            ("", "\n\n    Reviewed head `0`", true),
+            ("", "\n\n<!--\nReviewed head `0`\n-->", true),
+            ("", "\n\n<!--\n\nReviewed head `0`\n\n-->", true),
+            ("", "\n\n<div>\nReviewed head `0`\n</div>", true),
+            ("", "\n\n> Reviewed head `0`", true),
+            ("", "\n\n- Reviewed head `0`", true),
+            ("", "\n\n1. Item\n\n   Reviewed head `0`", true),
+            ("", "\n\n[^1]: Reviewed head `0`", true),
+            ("", "\n\n| Head |\n|---|\n| Reviewed head `0` |", true),
+            ("", "\n\n[head]: # (\nReviewed head `0`\n)", true),
+            ("", " <!--\nReviewed head `0`\n-->", true),
+            ("For example:\n\n```markdown\n", "\n```", false),
+            ("For example:\n\n~~~\n", "\n~~~", false),
+            ("<pre>\n", "\n</pre>", false),
+            ("<!--\n", "\n-->", false),
+            ("> ", "", false),
+            ("> ### Contribution review: ready\n\n", "", true),
+            ("Status\n---\n\n", "", true),
+            ("- # Item\n\n", "", true),
+            ("", "\n\n> ### Old\n\nReviewed head `0`", false),
+            ("### Status\n\n", "", false),
+        ] {
+            let body = format!("{before}{report}{after}");
+            let mut review = by(6, body, "someone", "MEMBER");
+            review.commit_id = Some(HEAD.to_owned());
+            assert_eq!(review.reports(HEAD), expected, "{review:?}");
+        }
     }
 }

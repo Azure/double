@@ -70,6 +70,14 @@ pub type Request = http::Request<Bytes>;
 /// A provider's complete response.
 pub type Response = http::Response<Bytes>;
 
+/// The address a request's connection comes from.
+///
+/// The server adds it to each request it reads, as an extension of the request. A provider whose
+/// service names the caller's address passes this one to `Space::network_address`, which applies
+/// the environment's override. A request built any other way carries none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Peer(pub std::net::SocketAddr);
+
 /// A service emulated by Azure Double.
 pub trait Provider: Send + Sync {
     /// The routes this provider serves. The server reads them once, when it starts.

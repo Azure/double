@@ -5,14 +5,14 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use azure_double_ambient::ServiceClock;
+use azure_double_ambient::{ServiceClock, Space};
 use azure_double_directory::Directory;
 use azure_double_keyvault::KeyVault;
 use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::http::header::WWW_AUTHENTICATE;
 use azure_double_provider::{
-    Ask, Authorizer, Bytes, Call, Decision, Gate, Host, Manage, Origins, Provider, Reason, Record,
-    Refusal, Reply, Request, Response, Verdict, http,
+    Ask, Authorizer, Bytes, Call, Decision, Gate, Host, Manage, Origins, Peer, Provider, Reason,
+    Record, Refusal, Reply, Request, Response, Verdict, http,
 };
 use serde_json::{Map, Value, json};
 
@@ -124,6 +124,46 @@ fn body(response: &Response) -> Value {
 /// A vault with an empty tenant store, on a clock of its own.
 fn vault() -> KeyVault {
     KeyVault::with_clock(Arc::new(Directory::new()), ServiceClock::new())
+}
+
+/// What `vault` says of the caller's network in its answer to a request from `connection`.
+fn network(vault: &KeyVault, connection: &str) -> Option<String> {
+    let mut request = get();
+    let peer = Peer(connection.parse().expect("a socket address"));
+    request.extensions_mut().insert(peer);
+    let response = send(
+        vault,
+        &Gate::new(Arc::new(LetsRefusalsThrough)),
+        "get-secret",
+        &request,
+    );
+    assert_eq!(request.extensions().get::<Peer>(), Some(&peer));
+    let network = response.headers().get("x-ms-keyvault-network-info")?;
+    Some(network.to_str().expect("text").to_owned())
+}
+
+#[test]
+fn an_answer_names_the_callers_address_as_the_environment_has_it() {
+    let described = |address| format!("conn_type=Ipv4;addr={address};act_addr_fam=InterNetwork;");
+    let connection = "192.0.2.1:50000";
+    assert_eq!(network(&vault(), connection), Some(described("192.0.2.1")));
+
+    let mut space = Space::default();
+    space.set_network_address("198.51.100.7".parse().expect("an address"));
+    assert_eq!(
+        network(&vault().with_space(space), connection),
+        Some(described("198.51.100.7"))
+    );
+}
+
+/// Azure's recording shows no IPv6 caller, so the header's form for one isn't known.
+#[test]
+fn an_answer_to_an_ipv6_caller_has_no_network_description() {
+    assert_eq!(network(&vault(), "[2001:db8::1]:50000"), None);
+    assert_eq!(
+        network(&vault(), "[::ffff:192.0.2.1]:50000").as_deref(),
+        Some("conn_type=Ipv4;addr=192.0.2.1;act_addr_fam=InterNetwork;")
+    );
 }
 
 /// A directory with the tenant imported.
@@ -304,7 +344,7 @@ fn the_standard_gate_gives_a_request_without_a_token_the_vaults_own_challenge() 
         challenge,
         concat!(
             r#"Bearer authorization="http://localhost/common", "#,
-            r#"resource="http://127.0.0.1", scope="http://127.0.0.1/.default""#
+            r#"resource="http://127.0.0.1""#
         )
     );
     assert_eq!(body(&response)["error"]["code"], "Unauthorized");
@@ -357,9 +397,7 @@ fn a_vault_under_another_suffix_challenges_for_that_suffix() {
         .to_str()
         .expect("text");
     assert!(
-        challenge.contains(
-            r#"resource="https://vault.other.localhost:7404", scope="https://vault.other.localhost:7404/.default""#
-        ),
+        challenge.contains(r#"resource="https://vault.other.localhost:7404""#),
         "{challenge}"
     );
 }
@@ -399,7 +437,7 @@ fn a_vault_challenges_for_the_dns_suffix_its_wildcard_registers() {
         .expect("text");
     assert!(
         challenge.contains(&format!(
-            r#"resource="https://{0}", scope="https://{0}/.default""#,
+            r#"resource="https://{0}""#,
             origins
                 .key_vault_dns_suffix()
                 .expect("a wildcard origin has a DNS suffix")
@@ -603,9 +641,7 @@ fn a_wildcard_vault_challenges_for_the_parent_resource_and_a_rename_moves_it() {
         "the challenge names the configured authority: {challenge}"
     );
     assert!(
-        challenge.ends_with(
-            r#"resource="https://vault.azure-double.localhost:7404", scope="https://vault.azure-double.localhost:7404/.default""#
-        ),
+        challenge.ends_with(r#"resource="https://vault.azure-double.localhost:7404""#),
         "vaults under the wildcard share its parent resource: {challenge}"
     );
 

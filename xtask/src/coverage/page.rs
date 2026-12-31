@@ -1,4 +1,4 @@
-//! Writes the operations table of a service page and the coverage table of every pinned service.
+//! Writes the operations block of a service page and the coverage table of every pinned service.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -17,11 +17,9 @@ pub(crate) const COVERAGE_START: &str = "<!-- coverage:start -->";
 /// The comment after the generated coverage table.
 pub(crate) const COVERAGE_END: &str = "<!-- coverage:end -->";
 /// The specs repository on GitHub.
-const SPECS: &str = "https://github.com/Azure/azure-rest-api-specs";
-/// The path from a service page to the workspace root.
-const ROOT: &str = "../../../";
+pub(super) const SPECS: &str = "https://github.com/Azure/azure-rest-api-specs";
 
-/// The text between the markers: the summary sentence and one row per operation of `spec`.
+/// The text between the markers: the summary sentence and the tables of the operations of `spec`.
 /// `named` holds the operations that the service's routes name, and `markers` the service's
 /// test markers. When the pinned files carry more than one API version, the sentence counts
 /// each file's operations at its own version and names the surface that serves them.
@@ -69,34 +67,8 @@ pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[
             spec.newest_stable
         );
     }
-    text.push_str(
-        "\n\n| Operation | Method and path | Status | Covering test |\n| --- | --- | --- | --- |\n",
-    );
-    for operation in &spec.operations {
-        let (status, tests) = if named.contains(operation.id.as_str()) {
-            let tests: BTreeSet<String> = markers
-                .iter()
-                .filter(|marker| marker.operation == operation.id)
-                .map(|marker| format!("[`{}`]({ROOT}{})", marker.test, marker.file))
-                .collect();
-            (
-                "Implemented",
-                tests.into_iter().collect::<Vec<_>>().join(", "),
-            )
-        } else {
-            ("Not implemented", "None".to_owned())
-        };
-        let _ = writeln!(
-            text,
-            "| [{id}]({SPECS}/blob/{commit}/{file}#L{line}) | `{method} {path}` | {status} | {tests} |",
-            id = operation.id,
-            commit = spec.commit,
-            file = operation.file,
-            line = operation.line,
-            method = operation.method,
-            path = operation.path,
-        );
-    }
+    text.push_str("\n\n");
+    text.push_str(&super::operations::tables(spec, named, markers));
     text
 }
 
@@ -114,52 +86,92 @@ fn counted(spec: &Spec, named: &BTreeSet<&str>, file: Option<&str>) -> (usize, u
     (implemented, total)
 }
 
-/// The coverage table's rows for one pinned service: one for each specification file, with the
-/// count of that file's operations alone.
-pub(crate) fn coverage_rows(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>) -> Vec<[String; 5]> {
+/// A row of the coverage table: a specification file and the count of its operations alone.
+pub(crate) struct Coverage {
+    service: String,
+    api: String,
+    surface: &'static str,
+    version: String,
+    implemented: usize,
+    total: usize,
+}
+
+impl Coverage {
+    /// The icon for whether all, some, or none of the operations are implemented.
+    const fn icon(&self) -> &'static str {
+        if self.implemented == 0 {
+            "❌"
+        } else if self.implemented == self.total {
+            "✅"
+        } else {
+            "🟡"
+        }
+    }
+
+    /// Orders the row with the larger implemented share first. A row without operations has a
+    /// share of zero.
+    fn by_share(&self, other: &Self) -> Ordering {
+        (other.implemented * self.total.max(1)).cmp(&(self.implemented * other.total.max(1)))
+    }
+}
+
+/// The coverage table's rows for one pinned service: one for each specification file.
+pub(crate) fn coverage_rows(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>) -> Vec<Coverage> {
     spec.files
         .iter()
         .map(|file| {
             let (implemented, total) = counted(spec, named, Some(file));
-            [
-                format!("[{}](services/{}/README.md)", pin.service, pin.short),
-                format!(
+            Coverage {
+                service: format!("[{}](services/{}/README.md)", pin.service, pin.short),
+                api: format!(
                     "[{}]({SPECS}/blob/{}/{file})",
                     api_title(file).unwrap_or_else(|| file.clone()),
                     spec.commit
                 ),
-                Surface::of(file).map_or("", Surface::name).to_owned(),
-                file_version(file).unwrap_or(&spec.api_version).to_owned(),
-                format!("{implemented} of {total}"),
-            ]
+                surface: Surface::of(file).map_or("", Surface::name),
+                version: file_version(file).unwrap_or(&spec.api_version).to_owned(),
+                implemented,
+                total,
+            }
         })
         .collect()
 }
 
-/// The text between the coverage markers: the table with `rows`.
-pub(crate) fn coverage(rows: Vec<[String; 5]>) -> String {
+/// The text between the coverage markers: the table with `rows`, the most implemented first.
+pub(crate) fn coverage(mut rows: Vec<Coverage>) -> String {
+    rows.sort_by(Coverage::by_share);
     crate::pages::table(
         [
+            "",
             "Service",
             "API",
             "Surface",
             "Specification version",
             "Implemented operations",
         ],
-        rows,
+        rows.into_iter().map(|row| {
+            [
+                row.icon().to_owned(),
+                row.service,
+                row.api,
+                row.surface.to_owned(),
+                row.version,
+                format!("{} of {}", row.implemented, row.total),
+            ]
+        }),
     )
 }
 
 /// The surface that serves the operations of a specification file.
 #[derive(Clone, Copy)]
-enum Surface {
+pub(super) enum Surface {
     ResourceManager,
     DataPlane,
 }
 
 impl Surface {
     /// The surface of `file`, from its path, or none when the path names neither.
-    fn of(file: &str) -> Option<Self> {
+    pub(super) fn of(file: &str) -> Option<Self> {
         if file.contains("/resource-manager/") {
             Some(Self::ResourceManager)
         } else if file.contains("/data-plane/") {
@@ -256,8 +268,61 @@ mod tests {
         }
     }
 
+    fn row(version: &str, implemented: usize, total: usize) -> Coverage {
+        Coverage {
+            service: "Vault".to_owned(),
+            api: "Secrets".to_owned(),
+            surface: "Data plane",
+            version: version.to_owned(),
+            implemented,
+            total,
+        }
+    }
+
     #[test]
-    fn the_table_lists_each_operation_with_its_status_and_tests() {
+    fn the_coverage_table_starts_with_the_most_implemented_api() {
+        let text = coverage(vec![
+            row("none", 0, 3),
+            row("a fifth", 2, 10),
+            row("none, later", 0, 9),
+            row("half", 1, 2),
+            row("all", 4, 4),
+        ]);
+
+        let rows: Vec<&str> = text.lines().skip(2).collect();
+        assert_eq!(
+            rows,
+            [
+                "| ✅ | Vault | Secrets | Data plane | all | 4 of 4 |",
+                "| 🟡 | Vault | Secrets | Data plane | half | 1 of 2 |",
+                "| 🟡 | Vault | Secrets | Data plane | a fifth | 2 of 10 |",
+                "| ❌ | Vault | Secrets | Data plane | none | 0 of 3 |",
+                "| ❌ | Vault | Secrets | Data plane | none, later | 0 of 9 |",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_api_without_operations_sorts_as_not_implemented() {
+        let text = coverage(vec![
+            row("none", 0, 1),
+            row("empty", 0, 0),
+            row("all", 1, 1),
+        ]);
+
+        let rows: Vec<&str> = text.lines().skip(2).collect();
+        assert_eq!(
+            rows,
+            [
+                "| ✅ | Vault | Secrets | Data plane | all | 1 of 1 |",
+                "| ❌ | Vault | Secrets | Data plane | none | 0 of 1 |",
+                "| ❌ | Vault | Secrets | Data plane | empty | 0 of 0 |",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_block_lists_each_operation_with_its_status_and_tests() {
         let named = BTreeSet::from(["SetSecret"]);
         let markers = [marker(
             "SetSecret",
@@ -271,10 +336,16 @@ mod tests {
             text,
             "Azure Double implements 1 of 2 operations of Vault secrets 7.5, from [azure-rest-api-specs at 0123456](https://github.com/Azure/azure-rest-api-specs/tree/0123456789abcdef0123456789abcdef01234567).\n\
              \n\
-             | Operation | Method and path | Status | Covering test |\n\
-             | --- | --- | --- | --- |\n\
-             | [SetSecret](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json#L5) | `PUT /secrets/{name}` | Implemented | [`sets_a_secret`](../../../crates/server/tests/vault.rs) |\n\
-             | [GetSecret](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json#L8) | `GET /secrets/{name}` | Not implemented | None |\n"
+             ✅ Implemented; the icon links to its test. ❌ Not implemented.\n\
+             \n\
+             ### Other Operations\n\
+             \n\
+             1 of 2 implemented.\n\
+             \n\
+             |  | Operation |\n\
+             |---|---|\n\
+             | [✅](../../../crates/server/tests/vault.rs \"sets_a_secret\") | [SetSecret](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json#L5)<br>`PUT /secrets/{name}` |\n\
+             | ❌ | [GetSecret](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json#L8)<br>`GET /secrets/{name}` |\n"
         );
     }
 

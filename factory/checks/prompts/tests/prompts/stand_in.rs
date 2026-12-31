@@ -11,6 +11,10 @@
 //!   directory it runs in, in `cargo.log` beside itself, and the `RUSTUP_TOOLCHAIN` it was given,
 //!   or `unset`, in `cargo.toolchain.log`, then runs it with the Cargo that built the tests, so
 //!   `cargo xtask deny` is the shipped task.
+//! - Linked into a directory on `PATH` as `git`, this binary runs the Git that follows it on `PATH`
+//!   with the same arguments, except that a clone of the official repository's address clones the
+//!   repository that `git.official` beside it names. It records the arguments of each clone in
+//!   `git.clones`. The check itself has no way to choose another repository.
 //! - Started as `<this binary> dispatch <script> <order>`, it is the runner's dispatch program:
 //!   the script maps each step to a list of outputs, and the Nth dispatch of a step writes the
 //!   Nth output, or the last one, and reports one unit spent. It appends each order to
@@ -51,6 +55,73 @@ pub(crate) fn started_as_cargo() -> bool {
             .parent()
             .and_then(Path::file_name)
             .is_some_and(|dir| dir.to_string_lossy().ends_with("-engine"))
+}
+
+/// The address of the official repository, which the update check clones.
+pub(crate) const OFFICIAL: &str = "https://github.com/Azure/double";
+
+/// Whether this process was started under the name `git`.
+pub(crate) fn started_as_git() -> bool {
+    env::current_exe()
+        .unwrap()
+        .file_stem()
+        .is_some_and(|stem| stem == "git")
+}
+
+/// Installs this binary as the tree's `git` stand-in.
+pub(crate) fn install_git(tree: &Tree) {
+    tree.install_tool(&env::current_exe().unwrap(), "git");
+}
+
+/// Makes the tree's `git` stand-in clone `repository` for the official one.
+pub(crate) fn serve_official(tree: &Tree, repository: &str) {
+    fs::write(tree.tool_dir().unwrap().join("git.official"), repository).unwrap();
+}
+
+/// The arguments of each clone the tree's `git` stand-in ran, one line each.
+pub(crate) fn git_clones(tree: &Tree) -> Vec<String> {
+    let log = tree.tool_dir().unwrap().join("git.clones");
+    fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Runs the Git after this binary on `PATH`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+pub(crate) fn git() -> ExitCode {
+    let exe = env::current_exe().unwrap();
+    let dir = exe.parent().unwrap();
+    let mut args: Vec<_> = env::args_os().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "clone") {
+        let shown: Vec<_> = args.iter().map(|arg| arg.to_string_lossy()).collect();
+        let mut log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("git.clones"))
+            .unwrap();
+        writeln!(log, "{}", shown.join(" ")).unwrap();
+        for arg in &mut args {
+            if arg == OFFICIAL {
+                *arg = fs::read_to_string(dir.join("git.official")).unwrap().into();
+            }
+        }
+    }
+    let path = env::var_os("PATH").unwrap();
+    // Paths are resolved first, so a link to this directory never makes the stand-in run itself.
+    let own = dir.canonicalize().unwrap();
+    let rest = env::split_paths(&path)
+        .filter(|entry| entry.canonicalize().map_or(true, |entry| entry != own));
+    let status = Command::new("git")
+        .args(args)
+        .env("PATH", env::join_paths(rest).unwrap())
+        .status()
+        .unwrap();
+    ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1))
 }
 
 /// Installs this binary as the tree's `cargo` stand-in.
@@ -245,7 +316,7 @@ fn move_client_runs(value: &mut Value, run: &str) {
 
 /// The evaluating agent's and the client test's part: writes, under the order's run, each file
 /// the scripted evaluation or client test cites, and cites it there.
-fn retain_evidence(order: &Value, output: &mut Value) {
+pub(crate) fn retain_evidence(order: &Value, output: &mut Value) {
     let (Some(output_path), Some(run)) = (order["output"].as_str(), order["run"].as_str()) else {
         return;
     };
