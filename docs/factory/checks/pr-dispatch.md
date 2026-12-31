@@ -13,6 +13,8 @@ $ cargo run --locked -p factory-pr-dispatch
 
 The command makes two read requests through GitHub CLI: one for the signed-in login and one for up to 100 open pull requests in `Azure/double`. Both calls set `GH_PROMPT_DISABLED=1`, which turns off prompts, and `GH_TELEMETRY=0`, the telemetry opt-out that the [GitHub CLI environment documentation](https://cli.github.com/manual/gh_help_environment) describes. GitHub CLI [release 2.91.0](https://github.com/cli/cli/releases/tag/v2.91.0) and later collect telemetry unless it's turned off. No argument names a repository, so the dispatcher can't read another one. With `--waiting` or `--triage-report`, it serves [review triage](../workflows/review-triage.md): `--waiting` reads the open pull requests, then reads once, for each author of a comment or review whom GitHub associates with the repository (`OWNER`, `MEMBER`, or `COLLABORATOR`), [that author's permission](https://docs.github.com/rest/collaborators/collaborators#get-repository-permissions-for-a-user) on it, and prints the pull requests that wait for a person, and `--triage-report` renders the report from three files without calling GitHub.
 
+A contribution review report is a comment or review with the heading line `### Contribution review: <result>`, where the result is `no problems found`, `changes needed`, or `ready for maintainer review`. A report from any author counts, with or without write access.
+
 The dispatcher prints a compact JSON array with each eligible pull request's `number`, `head` commit SHA, and `checks` result. The result is `passed` when every completed check run concluded with `SUCCESS`, `NEUTRAL`, or `SKIPPED` and every commit status is `SUCCESS`, and `failed` otherwise. An empty queue is `[]`. The result reflects the checks GitHub reports at the time of the request, not whether branch protection permits a merge.
 
 The dispatcher leaves a pull request out of the queue in these cases:
@@ -35,8 +37,8 @@ The queue can miss candidates in two cases, and the command warns on standard er
 
 | Exit code | Meaning |
 |---|---|
-| 0 | The queue is on standard output. Standard error holds any warnings. |
-| 1 | A GitHub CLI request failed, GitHub CLI couldn't start, its output wasn't the expected JSON, or GitHub returned no login. The reason is on standard error, such as `GitHub CLI failed with exit code 4.`, and nothing is on standard output. The command also exits with 1 when it can't write the queue to standard output. Then the last line on standard error starts with `cannot write the queue:`, and standard output may hold part of the queue. |
+| 0 | The queue, list, or report is on standard output. Standard error holds any warnings. |
+| 1 | A GitHub CLI request failed, GitHub CLI couldn't start, its output wasn't the expected JSON, or GitHub returned no login. With `--waiting`, 100 or more pull requests are open. With `--triage-report`, an input file can't be read or isn't JSON. The reason is on standard error, such as `GitHub CLI failed with exit code 4.`, and nothing is on standard output. The command also exits with 1 when it can't write the queue, list, or report to standard output. Then the last line on standard error starts with `cannot write the queue:`, and standard output may hold part of the queue, list, or report. |
 | 2 | The arguments match no command. The usage line is on standard error, and no request was made. |
 
 Use the [contribution review agent](../../../CONTRIBUTING.md#review-your-change-with-the-contribution-review-agent) to draft a review for a selected pull request. Before posting it, run `gh pr view <number> --repo Azure/double --json headRefOid` and check that its `headRefOid` matches the queue's `head`. Then [post the report](../../../.github/skills/contribution-review/SKILL.md#post-the-report) with the event for its result.

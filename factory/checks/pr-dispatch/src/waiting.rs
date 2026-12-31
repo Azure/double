@@ -12,6 +12,11 @@ pub(crate) const FIELDS: &str = "author,baseRefName,body,comments,headRefName,he
 /// The label that says a pull request waits for a person.
 const LABEL: &str = "needs human review";
 
+const READY: &str = "ready for maintainer review";
+
+/// The results a contribution review report can have.
+const RESULTS: [&str; 3] = ["no problems found", "changes needed", READY];
+
 /// The associations of the authors who can maintain the repository, so no other author is looked
 /// up. The association alone says nothing about access: every member of the organization is a
 /// `MEMBER`.
@@ -174,12 +179,16 @@ fn entry(remark: Remark) -> Entry {
     }
 }
 
-fn is_report(body: &str) -> bool {
-    body.lines().any(|line| {
-        line.trim_start_matches('#')
-            .trim_start()
-            .starts_with("Contribution review: ")
+/// The result in the heading of a contribution review report. Any author's report counts.
+fn report_result(body: &str) -> Option<&str> {
+    body.lines().find_map(|line| {
+        let result = line.trim_end().strip_prefix("### Contribution review: ")?;
+        RESULTS.contains(&result).then_some(result)
     })
+}
+
+fn is_report(body: &str) -> bool {
+    report_result(body).is_some()
 }
 
 fn asks_outright(body: &str) -> bool {
@@ -189,9 +198,7 @@ fn asks_outright(body: &str) -> bool {
 fn asks_for_a_person(entries: &[Entry]) -> bool {
     let report = entries.iter().rev().find(|entry| is_report(&entry.body));
     report.is_some_and(|report| {
-        report
-            .body
-            .contains("Contribution review: ready for maintainer review")
+        report_result(&report.body) == Some(READY)
             || report.body.contains("A maintainer needs to review this PR")
     }) || entries.iter().any(|entry| asks_outright(&entry.body))
 }

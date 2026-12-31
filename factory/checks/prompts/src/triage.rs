@@ -57,6 +57,19 @@ fn sorted(output: &Value, waiting: &Value, root: &Path) -> Vec<Defect> {
                 ),
             ));
         }
+        for other in list(&item["also_waiting"]) {
+            if outcome != "human"
+                || other == number
+                || !pulls.iter().any(|pull| &pull["number"] == other)
+            {
+                defects.push(defect(
+                    "triage-also-waiting",
+                    format!(
+                        "item {id} names #{other} in `also_waiting`: only a `human` item names other waiting pull requests"
+                    ),
+                ));
+            }
+        }
         for (needs, field) in [("human", "brief"), ("follow-up", "follow_up")] {
             if outcome == needs && !item[field].is_object() {
                 defects.push(defect(
@@ -67,10 +80,10 @@ fn sorted(output: &Value, waiting: &Value, root: &Path) -> Vec<Defect> {
         }
     }
     for pull in pulls {
-        if !items
-            .iter()
-            .any(|item| item["pull_request"] == pull["number"])
-        {
+        if !items.iter().any(|item| {
+            item["pull_request"] == pull["number"]
+                || list(&item["also_waiting"]).contains(&pull["number"])
+        }) {
             defects.push(defect(
                 "triage-missing",
                 format!("#{} has no item", pull["number"]),
@@ -81,7 +94,9 @@ fn sorted(output: &Value, waiting: &Value, root: &Path) -> Vec<Defect> {
 }
 
 /// Whether `citation` is a rules file, with an optional `#anchor`, or an entry of the input. An
-/// agent's or an author's own words settle nothing. `author` wrote the item's pull request.
+/// author's own words settle nothing. That an agent's words, such as a contribution review
+/// report, settle nothing is for the second agent's prompt to check. `author` wrote the item's
+/// pull request.
 fn cited(citation: &str, outcome: &str, author: &Value, waiting: &Value, root: &Path) -> bool {
     let path = citation.split('#').next().unwrap_or_default();
     if RULES.iter().any(|rules| path.starts_with(rules)) && !path.contains("..") {

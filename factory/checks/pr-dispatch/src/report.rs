@@ -55,6 +55,14 @@ pub(crate) fn render(waiting: &Value, sorted: &Value, confirmed: &Value) -> Resu
         }
         if outcome == "human" {
             open.entry(number).or_insert_with(|| line(item, "question"));
+            let others = item["also_waiting"].as_array().into_iter().flatten();
+            for other in others.filter_map(Value::as_u64) {
+                open.entry(other).or_insert_with(|| line(item, "question"));
+                let _ = write!(
+                    entry,
+                    "\nAlso waits on this answer: [#{other}](https://github.com/{repository}/pull/{other})\n"
+                );
+            }
             brief(&mut entry, &item["brief"]);
         }
         if outcome == "follow-up" {

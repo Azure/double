@@ -438,6 +438,126 @@ fn the_waiting_list_holds_only_pull_requests_that_ask_for_a_person() {
     assert_eq!(github.calls(), [WAITING_CALL, &permission_call("keeper")]);
 }
 
+/// Reports posted as reviews are ordered by when they were submitted: the latest one decides
+/// whether the pull request waits, and it's the only report the list keeps.
+fn the_latest_contribution_review_decides_whether_a_pull_request_waits() {
+    let github = GitHub::new("reviews");
+    let remark = |id: &str, login: &str, association: &str, field: &str, day: u32, body: &str| {
+        serde_json::json!({ "id": id, "author": { "login": login },
+            "authorAssociation": association, "body": body,
+            field: format!("2030-01-0{day}T00:00:00Z") })
+    };
+    let review = |id: &str, day: u32, result: &str| {
+        let body = format!("### Contribution review: {result}\r\n\r\nDetails.");
+        remark(id, "bot", "NONE", "submittedAt", day, &body)
+    };
+    let kept =
+        |id: &str, day: u32| remark(id, "keeper", "MEMBER", "createdAt", day, "Keep the name.");
+    let pull = |number: u32, comments: Vec<serde_json::Value>, reviews: [serde_json::Value; 2]| {
+        serde_json::json!({ "number": number, "title": "t", "body": "d",
+            "author": { "login": "contributor" }, "labels": [], "headRefName": "h",
+            "headRefOid": format!("{number:040x}"), "baseRefName": "main", "isDraft": false,
+            "reviewDecision": "", "comments": comments, "reviews": reviews })
+    };
+    let pulls = serde_json::json!([
+        pull(
+            1,
+            vec![kept("c1", 3)],
+            [
+                review("r1-new", 2, "no problems found"),
+                review("r1-old", 1, "ready for maintainer review"),
+            ],
+        ),
+        pull(
+            2,
+            vec![
+                kept("c2", 3),
+                remark("c2-other", "passer", "NONE", "createdAt", 4, "Nice."),
+            ],
+            [
+                review("r2-new", 2, "ready for maintainer review"),
+                review("r2-old", 1, "no problems found"),
+            ],
+        ),
+        // A line that only starts like a report isn't one, so the earlier report still stands.
+        pull(
+            3,
+            vec![remark(
+                "c3",
+                "passer",
+                "NONE",
+                "createdAt",
+                3,
+                "Contribution review: no problems found\n### Contribution review: pending",
+            )],
+            [
+                review("r3-old", 1, "changes needed"),
+                review("r3-new", 2, "ready for maintainer review"),
+            ],
+        ),
+    ]);
+    github.answer("pr", &pulls.to_string());
+    github.answer("permission-keeper", r#"{"permission":"write"}"#);
+    let out = github.run(&["--waiting"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let entries = |name: &str| -> Vec<(u64, Vec<String>)> {
+        list[name]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                let ids = item["entries"].as_array().unwrap().iter();
+                (
+                    item["number"].as_u64().unwrap(),
+                    ids.map(|entry| entry["id"].as_str().unwrap().to_owned())
+                        .collect(),
+                )
+            })
+            .collect()
+    };
+    let ids = |ids: &[&str]| ids.iter().map(|&id| id.to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        entries("items"),
+        [(2, ids(&["r2-new", "c2"])), (3, ids(&["r3-new"]))]
+    );
+    assert_eq!(entries("context"), [(1, ids(&["c1"]))]);
+}
+
+/// A question shared by a stack is open on each pull request it names, so none of them is
+/// reported as ready to lose its label.
+fn a_decision_stays_open_on_every_pull_request_that_waits_for_it() {
+    let github = GitHub::new("shared-question");
+    let write = |name: &str, json: &str| {
+        let path = github.dir.join(name);
+        fs::write(&path, json).unwrap();
+        path.display().to_string()
+    };
+    let waiting = write(
+        "waiting",
+        r#"{"repository":"Azure/double","items":[{"number":1,"labelled":true},{"number":2,"labelled":true}],"context":[]}"#,
+    );
+    let sorted = write(
+        "sorted",
+        r#"{"items":[
+            {"id":1,"pull_request":1,"also_waiting":[2],"head":"h","question":"Which name?",
+                "outcome":"human","reason":"r","citation":"docs/a.md"},
+            {"id":2,"pull_request":2,"head":"h","question":"Fix the typo.",
+                "outcome":"fix","reason":"r","citation":"docs/a.md"}]}"#,
+    );
+    let confirmed = write(
+        "confirmed",
+        r#"{"verdicts":[{"id":2,"agrees":true,"reason":"yes"}]}"#,
+    );
+    let out = github.run(&["--triage-report", &waiting, &sorted, &confirmed]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let body = report["report"].as_str().unwrap();
+    assert!(body.contains("| #1 | yes | Which name? |"), "{body}");
+    assert!(body.contains("| #2 | yes | Which name? |"), "{body}");
+    assert_eq!(report["human"], 1);
+}
+
 fn permission_call(login: &str) -> String {
     format!(
         "GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 [api] [repos/Azure/double/collaborators/{login}/permission] [--hostname] [github.com]"
@@ -587,6 +707,14 @@ fn an_item_the_second_check_rejects_or_skips_is_reported_as_a_decision() {
 
 /// Each test, by name.
 const TESTS: &[harness::Test] = &[
+    (
+        "the_latest_contribution_review_decides_whether_a_pull_request_waits",
+        the_latest_contribution_review_decides_whether_a_pull_request_waits,
+    ),
+    (
+        "a_decision_stays_open_on_every_pull_request_that_waits_for_it",
+        a_decision_stays_open_on_every_pull_request_that_waits_for_it,
+    ),
     (
         "only_an_author_with_write_access_is_a_maintainer",
         only_an_author_with_write_access_is_a_maintainer,

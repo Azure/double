@@ -14,6 +14,7 @@
         "properties": {
           "id": { "type": "integer", "minimum": 1 },
           "pull_request": { "type": "integer", "minimum": 1 },
+          "also_waiting": { "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 1 } },
           "head": { "$ref": "common.schema.json#/$defs/sha" },
           "question": { "$ref": "common.schema.json#/$defs/text" },
           "outcome": { "enum": ["settled", "fix", "follow-up", "human"] },

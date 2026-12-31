@@ -91,6 +91,40 @@ pub(crate) fn review_triage_refuses_an_unsupported_sort() {
         assert!(out.stderr.contains(code), "{change}: {}", out.stderr);
     }
 
+    // A shared question covers the other waiting pull requests it names, and only a `human`
+    // item shares one.
+    let mut stack = waiting.clone();
+    let mut upper = stack["items"][0].clone();
+    upper["number"] = json!(2);
+    stack["items"].as_array_mut().unwrap().push(upper);
+    let mut shared = good.clone();
+    shared["items"][0]["outcome"] = json!("human");
+    shared["items"][0]["brief"] = json!({ "what": "w", "options": ["a", "b"],
+        "recommendation": "a" });
+    for (outcome, also, code) in [
+        ("human", json!([2]), None),
+        ("human", json!([]), Some("triage-missing")),
+        ("human", json!([2, 1]), Some("triage-also-waiting")),
+        ("human", json!([2, 9]), Some("triage-also-waiting")),
+        ("fix", json!([2]), Some("triage-also-waiting")),
+    ] {
+        let mut output = shared.clone();
+        output["items"][0]["outcome"] = json!(outcome);
+        output["items"][0]["also_waiting"] = also.clone();
+        let out = check(&tree, "sort-waiting", &output, "waiting", &stack);
+        assert_eq!(
+            out.code,
+            Some(i32::from(code.is_some())),
+            "{outcome} {also}: {}",
+            out.stderr
+        );
+        assert!(
+            out.stderr.contains(code.unwrap_or_default()),
+            "{outcome} {also}: {}",
+            out.stderr
+        );
+    }
+
     // Entries on another author's pull request, in `context`.
     let entry = |id: &str, author: &str, maintainer: bool| {
         json!({ "id": id, "author": author, "maintainer": maintainer,
