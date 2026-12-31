@@ -36,8 +36,11 @@ pub struct ManifestType {
     pub capabilities: &'static str,
 }
 
-/// A resource for the default resource group. Startup checks that the service's routes can `PUT`
-/// it, and creates nothing from it.
+/// A resource for the default resource group.
+///
+/// Startup checks only that the manifest lists its type and that one of the service's routes
+/// answers `PUT` on a resource of that type in a resource group. It doesn't read the name or
+/// create the resource.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DefaultResource {
     /// The resource's type below the manifest's namespace, one of its `resource_types`, such as
