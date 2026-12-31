@@ -713,7 +713,10 @@ fn check_client_project(
         .join(image)
         .join("Client.Containerfile");
     fs::create_dir_all(containerfile.parent().unwrap()).unwrap();
-    fs::write(containerfile, [from.as_ref(), b" AS dotnet\n"].concat()).unwrap();
+    // A test that puts a link there keeps it.
+    if !containerfile.is_symlink() {
+        fs::write(containerfile, [from.as_ref(), b" AS dotnet\n"].concat()).unwrap();
+    }
     let (base, _) = package_graph(tree, COMPILES);
     let project = work.join("tests/acceptance/graph").join(project);
     let folder = project.parent().unwrap();
@@ -885,6 +888,58 @@ pub(crate) fn an_unreadable_client_containerfile_is_refused() {
     refuses_containerfile("client-unreadable", &containerfile);
 }
 
+/// A Containerfile that is a link is refused, whether it leads to a pinned one or nowhere: a
+/// link can lead out of the committed files.
+#[cfg(unix)]
+pub(crate) fn a_client_containerfile_that_is_a_link_is_refused() {
+    for (name, target) in [
+        ("client-link", "../key-vault/Client.Containerfile"),
+        ("client-dangling-link", "missing"),
+    ] {
+        let tree = Tree::new(name);
+        tree.install_engine();
+        let suites = tree.work().join("tests/acceptance");
+        for suite in ["graph", "key-vault"] {
+            fs::create_dir_all(suites.join(suite)).unwrap();
+        }
+        fs::write(
+            suites.join("key-vault/Client.Containerfile"),
+            format!("FROM {SDK}\n"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(target, suites.join("graph/Client.Containerfile")).unwrap();
+        let result = check_client_program(&tree, "graph", "int answer = 42;", "58");
+        assert_refused(&tree, name, "graph", &result);
+    }
+}
+
+/// The Containerfile of the suite that stands in isn't read through a linked folder either.
+#[cfg(unix)]
+pub(crate) fn a_client_containerfile_in_a_linked_folder_is_refused() {
+    let tree = Tree::new("client-linked-folder");
+    tree.install_engine();
+    let suites = tree.work().join("tests/acceptance");
+    fs::create_dir_all(suites.join("images")).unwrap();
+    std::os::unix::fs::symlink("images", suites.join("key-vault")).unwrap();
+    // The project is the Graph suite's, which has no Containerfile of its own.
+    let result = check_client_program(&tree, "key-vault", "int answer = 42;", "58");
+    assert_refused(&tree, "client-linked-folder", "key-vault", &result);
+}
+
+/// Asserts that the check failed, naming the suite's Containerfile, and compiled in no image.
+fn assert_refused(tree: &Tree, name: &str, suite: &str, result: &Checked) {
+    assert_eq!(result.code, Some(1), "{name}: {}", result.stderr);
+    assert!(
+        result.stderr.contains("client-tests-build-failed")
+            && result
+                .stderr
+                .contains(&format!("tests/acceptance/{suite}/Client.Containerfile")),
+        "{name}: {}",
+        result.stderr
+    );
+    assert_eq!(sdk_containers(tree), [""; 0], "{name}");
+}
+
 /// Asserts that the check refuses the image `sdk` that `instruction` names, naming the
 /// Containerfile, and compiles in no image at all.
 fn refuses_sdk(name: &str, instruction: &str, sdk: &str) {
@@ -911,16 +966,7 @@ fn refuses_containerfile(name: &str, containerfile: &[u8]) {
         "int answer = 42;",
         "58",
     );
-    assert_eq!(result.code, Some(1), "{name}: {}", result.stderr);
-    assert!(
-        result.stderr.contains("client-tests-build-failed")
-            && result
-                .stderr
-                .contains("tests/acceptance/graph/Client.Containerfile"),
-        "{name}: {}",
-        result.stderr
-    );
-    assert_eq!(sdk_containers(&tree), [""; 0], "{name}");
+    assert_refused(&tree, name, "graph", &result);
 }
 
 /// A .NET test program that doesn't compile fails the check with the compiler's output.

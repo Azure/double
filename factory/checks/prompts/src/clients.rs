@@ -118,7 +118,19 @@ fn sdk(tree: &Path, folder: &str) -> Result<(String, String), String> {
                  {DEFAULT_SUITE}"
             )
         })?;
-    let text = fs::read_to_string(tree.join(&containerfile))
+    // A link, at the end of the path or along it, can lead out of the committed files.
+    let file = tree.join(&containerfile);
+    let regular = fs::symlink_metadata(&file).is_ok_and(|found| found.is_file())
+        && matches!(
+            (fs::canonicalize(tree), fs::canonicalize(&file)),
+            (Ok(tree), Ok(found)) if found == tree.join(&containerfile)
+        );
+    if !regular {
+        return Err(format!(
+            "`{containerfile}` must be a regular file, with no link in its path"
+        ));
+    }
+    let text = fs::read_to_string(file)
         .map_err(|error| format!("cannot read `{containerfile}`: {error}"))?;
     let image = pinned_image(&text, DOTNET_SDK.trim_end_matches(':'))
         .filter(|image| !image.contains('$'))

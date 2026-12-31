@@ -214,6 +214,16 @@ const TESTS: &[harness::Test] = &[
         "an_unreadable_client_containerfile_is_refused",
         image::an_unreadable_client_containerfile_is_refused,
     ),
+    #[cfg(unix)]
+    (
+        "a_client_containerfile_that_is_a_link_is_refused",
+        image::a_client_containerfile_that_is_a_link_is_refused,
+    ),
+    #[cfg(unix)]
+    (
+        "a_client_containerfile_in_a_linked_folder_is_refused",
+        image::a_client_containerfile_in_a_linked_folder_is_refused,
+    ),
     (
         "an_unpinned_client_sdk_image_never_reaches_the_engine",
         image::an_unpinned_client_sdk_image_never_reaches_the_engine,
