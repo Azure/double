@@ -20,7 +20,7 @@
 # docs/xtask.md#tables-from-yaml-files for the format.
 statuses:
   - label: ✅
-    meaning: Implemented, and a test checks it.
+    meaning: Works, and was tested.
   - label: 🟡
     meaning: Works, with the limit that the note names.
   - label: ❌
