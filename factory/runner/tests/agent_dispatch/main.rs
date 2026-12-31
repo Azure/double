@@ -14,6 +14,8 @@
 mod claude;
 mod claude_stand_in;
 mod dispatch;
+#[path = "../../../../xtask/tests/support/executable_copy.rs"]
+mod executable_copy;
 #[path = "../shared/harness.rs"]
 mod harness;
 mod models;
