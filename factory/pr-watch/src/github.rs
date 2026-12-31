@@ -1,11 +1,9 @@
 //! The watcher's GitHub CLI calls: a pull request, its comments, the comments the watcher posts,
-//! edits, and deletes, and the label it adds and removes.
+//! edits, and deletes, and the label it reads and adds.
+use crate::api::{HOST, LABEL, pages};
 use crate::claim::{Comment, User};
 use crate::gh::{self, REPOSITORY};
 use serde::Deserialize;
-
-/// The host every API call goes to, whatever `GH_HOST` or the current repository says.
-const HOST: [&str; 2] = ["--hostname", "github.com"];
 use std::path::Path;
 
 /// What the review needs from a pull request.
@@ -32,9 +30,6 @@ pub(crate) struct Opener {
     #[serde(default)]
     pub(crate) author_association: String,
 }
-
-/// The label of a pull request whose latest review needs a maintainer.
-pub(crate) const LABEL: &str = "needs human review";
 
 /// A label on a pull request.
 #[derive(Deserialize)]
@@ -85,19 +80,6 @@ pub(crate) fn comments(number: u64) -> Result<Vec<Comment>, String> {
 /// Every review submitted on the pull request `number`, oldest first.
 pub(crate) fn reviews(number: u64) -> Result<Vec<Comment>, String> {
     pages(&format!("pulls/{number}/reviews"))
-}
-
-/// Every comment or review that the repository's `list` holds.
-fn pages(list: &str) -> Result<Vec<Comment>, String> {
-    let pages: Vec<Vec<Comment>> = gh::json(&[
-        "api",
-        "--paginate",
-        "--slurp",
-        &format!("repos/{REPOSITORY}/{list}"),
-        HOST[0],
-        HOST[1],
-    ])?;
-    Ok(pages.into_iter().flatten().collect())
 }
 
 /// Posts the comment in `body`, a JSON file with a `body` field, and returns its ID.
@@ -171,22 +153,6 @@ pub(crate) fn label(number: u64) -> Result<(), String> {
         &format!("repos/{REPOSITORY}/issues/{number}/labels"),
         "-f",
         &format!("labels[]={LABEL}"),
-        HOST[0],
-        HOST[1],
-    ])
-    .map(drop)
-}
-
-/// Removes [`LABEL`] from the pull request `number`.
-pub(crate) fn unlabel(number: u64) -> Result<(), String> {
-    gh::run(&[
-        "api",
-        "-X",
-        "DELETE",
-        &format!(
-            "repos/{REPOSITORY}/issues/{number}/labels/{}",
-            LABEL.replace(' ', "%20")
-        ),
         HOST[0],
         HOST[1],
     ])

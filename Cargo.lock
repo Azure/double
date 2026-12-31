@@ -908,6 +908,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-human-review"
+version = "0.1.0"
+dependencies = [
+ "azure-double-ambient",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "factory-plugin-checks"
 version = "0.1.0"
 
