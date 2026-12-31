@@ -47,6 +47,9 @@ fn runner_dir() -> PathBuf {
     env::temp_dir().join(format!("factory-prompts-runner-{}", std::process::id()))
 }
 
+/// The file beside the copies that names the folder where Cargo built the originals.
+const BUILD_OUTPUT: &str = "build-output";
+
 /// The runner the tests start, with `agent-dispatch` beside it: the copy that
 /// [`copy_runner`] made.
 pub(crate) fn build_runner() -> PathBuf {
@@ -101,6 +104,11 @@ pub(crate) fn copy_runner() {
         let name = format!("{name}{}", env::consts::EXE_SUFFIX);
         fs::copy(built.with_file_name(&name), dir.join(&name)).unwrap();
     }
+    fs::write(
+        dir.join(BUILD_OUTPUT),
+        built.parent().unwrap().to_str().unwrap(),
+    )
+    .unwrap();
 }
 
 /// Removes the folder that [`copy_runner`] made.
@@ -111,21 +119,21 @@ pub(crate) fn remove_runner_copy() {
 /// Another Cargo command that selects different features replaces the binaries in the target
 /// directory, so the tests must not start them from there.
 pub(crate) fn harness_runner_starts_without_the_build_output() {
-    /// Puts the moved binary back, also when the test fails.
-    struct Moved(PathBuf, PathBuf);
-    impl Drop for Moved {
-        fn drop(&mut self) {
-            let _ = fs::rename(&self.1, &self.0);
-        }
-    }
     let runner = build_runner();
+    let output = fs::read_to_string(runner.with_file_name(BUILD_OUTPUT)).unwrap();
     for name in ["runner", "agent-dispatch"] {
         let name = format!("{name}{}", env::consts::EXE_SUFFIX);
-        let built = Path::new(env!("CARGO_BIN_EXE_prompts")).with_file_name(&name);
-        let aside = built.with_file_name(format!("{name}-{}", std::process::id()));
-        fs::rename(&built, &aside).unwrap();
-        let _moved = Moved(built, aside);
-        Command::new(runner.with_file_name(&name))
+        let started = runner.with_file_name(&name);
+        assert_ne!(
+            started.parent(),
+            Some(Path::new(&output)),
+            "{name} starts from the build output"
+        );
+        assert!(
+            fs::symlink_metadata(&started).is_ok_and(|file| file.is_file()),
+            "{name} isn't a file of its own"
+        );
+        Command::new(started)
             .stdin(Stdio::null())
             .output()
             .unwrap_or_else(|error| panic!("{name} didn't start: {error}"));
