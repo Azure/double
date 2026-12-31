@@ -34,7 +34,7 @@ A provider installed later, or a resource type nobody planned for, appears with 
 
 ### Attribution
 
-A request log entry carries the listener that received the request and, when a service's route matches it, that `service`, even if a fault rule answered first. A request ends at the box of the `service` the entry names, if that service is running. Otherwise it ends at the only running service on its listener. When neither identifies one, such as an unmatched request on a listener that several services share, the dot ends at **Unrouted**. Requests on the portal's own listener get no dot, so the view's polling never draws itself.
+A request log entry carries the listener that received the request and, when a service's route matches it, that `service`, even if a fault rule answered first. A dot ends at the running service that the entry names, or else at the only running service on its listener, or else at **Unrouted**, such as when no running service serves that listener or several share it. The recorded status alone sets the dot's color, green below 400 and red otherwise. Requests on the portal's own listener get no dot, so the view's polling never draws itself.
 
 A Resource Manager request goes through the Resource Manager box on its way. A request on any other listener, including one the view has no name for, goes straight from **Clients**. The view never picks a service without that evidence. A service named `clients`, `arm` or `unrouted` gets the node id `service:<name>`, so it never collides with the view's own boxes.
 
