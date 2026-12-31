@@ -26,7 +26,7 @@ A general-purpose local runtime, such as the [Azure Functions](https://learn.mic
 
 The three outcomes and the start-time choice follow three ideas:
 
-- **Easy things are easy.** `azure-double start` with no implementation option serves every released client of the service and needs nothing installed beyond Azure Double ([No environment setup beyond install](principles.md#p5-no-environment-setup-beyond-install)).
+- **Easy things are easy** ([Easy things easy, hard things possible](principles.md#p22-easy-things-easy-hard-things-possible)). `azure-double start` with no implementation option serves every released client of the service and needs nothing installed beyond Azure Double ([No environment setup beyond install](principles.md#p5-no-environment-setup-beyond-install)).
 - **Hard things are possible.** A person who relies on the official emulator selects it with one start option, and a person who builds Azure Double picks the outcome that fits the service.
 - **People choose, and nothing is chosen for them.** The factory doesn't pick an outcome, and `azure-double start` doesn't replace the chosen implementation with the other one. An error says what to change instead ([Ergonomic for agents, clear to people](principles.md#p6-ergonomic-for-agents-clear-to-people), [Least astonishment](principles.md#p15-least-astonishment)).
 

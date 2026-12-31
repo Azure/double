@@ -195,3 +195,46 @@ When something fails, find out why and change the thing that caused it. A retry 
 **When it may bend:** A safeguard can land first when the failure is wasting money or blocking other work. Its pull request links the issue for the real fix, and that issue stays open until the cause is fixed.
 
 **Test:** After this change, does the failure still happen, with a safeguard catching it each time?
+## P19: Pit of success
+
+The right thing is the easy, nearly automatic one. The wrong thing is impossible, or fails with a message saying what to do instead. Where breaking a rule would matter, a check enforces it, rather than relying on anyone to follow written advice. A weaker agent gets it right too.
+
+**Why:** People and agents act before they read, and often never read the guide at all. A rule that a check enforces holds for every contributor, however much they read.
+
+**When it may bend:** When no check can tell a right result from a wrong one, such as the clarity of a sentence, written guidance does the job.
+
+**Test:** What happens if someone does the obvious thing without reading anything? If this rule is broken, what stops it?
+
+## P20: Safe to share
+
+Anything the project or an agent publishes protects people's privacy, and can be quoted, shown or copied anywhere as it is.
+
+Examples, tests, screenshots and recordings use made-up names and values. A recording of Azure replaces anything not known to be safe before it's written.
+
+Public text gives the reader what they need: the change, the choice or the question. It leaves out private conversations, how a decision was reached, and guesses about products or people.
+
+**Why:** Published text, examples and recordings are copied, quoted and indexed for years, and can't be taken back.
+
+**When it may bend:** Never.
+
+**Test:** Does this expose anyone? Would the person whose name is on it be happy to see it quoted anywhere?
+
+## P21: Contributing feels welcome
+
+No contributor is made to wait or redo work needlessly, look at fault, or find something posted in their name that they didn't choose. A welcome never lowers the evidence required.
+
+**Why:** Contributors give their time. A project that wastes it, blames them, or speaks for them loses them.
+
+**When it may bend:** A contributor still waits for the checks and decisions their change needs.
+
+**Test:** Does this make a contributor wait, redo work, look at fault, or find something posted in their name that they didn't choose, when it could be avoided?
+
+## P22: Easy things easy, hard things possible
+
+The default works with no options and behaves like Azure, with its safety on. Anything looser, stricter or unusual is a named option you can see.
+
+**Why:** Most people run the default and never read the options, so the default has to be the one that is safe and behaves like Azure.
+
+**When it may bend:** When Azure's own default conflicts with a higher principle, such as [Stay on the machine](#p1-stay-on-the-machine), the higher principle sets the default.
+
+**Test:** Does the default work with no options and behave like Azure, with its safety on? Is every looser, stricter or unusual behavior a named option?
