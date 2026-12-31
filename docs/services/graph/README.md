@@ -2,22 +2,6 @@
 
 The Microsoft Graph emulator in Azure Double answers the directory reads that a .NET application makes through the [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview) v1.0 API: users, groups, service principals, their direct and nested memberships, and the membership check actions. Each request reads the tenant that its access token's `tid` claim names. A test loads that tenant through the [management API](../../management.md#tenants), so the test controls every user, group, and membership the application sees. [Microsoft Graph in the `azure-double` executable](routes.md) describes the routes, query options, and local token validation in detail.
 
-## Status labels
-
-Each row's details in [reference.yaml](reference.yaml) say more about its status.
-
-<!-- table:statuses:start -->
-| Status | Meaning |
-| --- | --- |
-| Graph listener | The Microsoft Graph listener serves the operation. |
-| Entra listener | The Microsoft Entra authority listener serves the operation. |
-| Supported | Azure Double supports the behavior. The row's details give its evidence. |
-| Not implemented | Azure Double doesn't implement the behavior. The row's details say why. |
-| Unsupported | Azure Double doesn't support the behavior. The row's details say why. |
-| Open | No live Azure tenant has confirmed the behavior. |
-| Partly unresolved | Part of the behavior is unresolved against Azure. |
-<!-- table:statuses:end -->
-
 ## What it emulates
 
 The emulator serves Microsoft Graph API version `v1.0` on the listener that `azure-double start` reports as `graph`. The last six operations in the table are sign-in authority requests that the application makes before it calls Microsoft Graph. The emulator doesn't serve them.
@@ -238,6 +222,22 @@ The [required list](../../../tests/acceptance/graph/suite.toml) and [locked expe
 
 </details>
 <!-- table:coverage:end -->
+
+### Status labels
+
+Each row's details in [reference.yaml](reference.yaml) say more about its status.
+
+<!-- table:statuses:start -->
+| Status | Meaning |
+| --- | --- |
+| Graph listener | The Microsoft Graph listener serves the operation. |
+| Entra listener | The Microsoft Entra authority listener serves the operation. |
+| Supported | Azure Double supports the behavior. The row's details give its evidence. |
+| Not implemented | Azure Double doesn't implement the behavior. The row's details say why. |
+| Unsupported | Azure Double doesn't support the behavior. The row's details say why. |
+| Open | No live Azure tenant has confirmed the behavior. |
+| Partly unresolved | Part of the behavior is unresolved against Azure. |
+<!-- table:statuses:end -->
 
 ### Coverage details
 

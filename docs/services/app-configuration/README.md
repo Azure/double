@@ -249,7 +249,7 @@ $ curl -s --cacert "$ROOT" -X GET "$ENDPOINT/kv/checkout:theme?label=staging&api
 - [Key-value revisions](https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-revisions) says both that leaving `label` out matches any label and that it matches only key-values without one. The emulator matches any label.
 - On the same page, revisions expire after 7 days in Free and Developer tier stores and after 30 days in Standard and Premium tier stores, and the answer has an `Accept-Ranges: items` header. The emulator keeps every revision until it stops, and it sends no `Accept-Ranges` header because it answers `501` to `Range`.
 
-### Answers not checked against Azure
+## Answers not checked against Azure
 
 No scenario here has run against an Azure store. These answers follow Microsoft's documentation where it says something, and are otherwise Azure Double's own choice. [#1117](https://github.com/Azure/double/issues/1117) tracks checking them:
 
