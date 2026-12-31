@@ -51,6 +51,7 @@ struct Operation {
     also: Option<Vec<Route>>,
     summary: String,
     status: Option<String>,
+    note: Option<String>,
     behavior: Option<Text>,
     status_notes: Option<Text>,
     evidence: Option<Text>,
@@ -85,6 +86,7 @@ struct Scenario {
     name: String,
     summary: String,
     status: Option<String>,
+    note: Option<String>,
     /// The scenario in full, where the page shows it shortened.
     in_full: Option<String>,
     behavior: Option<Text>,
@@ -116,6 +118,7 @@ struct Behavior {
     name: String,
     summary: String,
     status: Option<String>,
+    note: Option<String>,
     in_full: Option<String>,
     evidence: Option<Text>,
     contract: Option<Text>,

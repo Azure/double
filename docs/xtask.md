@@ -738,25 +738,26 @@ A service page can keep its reference tables in YAML while its prose stays in Ma
 
 The task writes the table between its markers and changes nothing else on the page. It ignores a marker inside a fenced code block, so a page can show one as an example. To change a row, edit the YAML file, run the task and commit both files. [xtask/src/operations.rs](../xtask/src/operations.rs) and its modules write these tables, and the task finds each YAML file, so a new one needs no code.
 
-The YAML file holds status labels and entries grouped by their kind, and the task fails, naming the file and line, on any other key:
+The YAML file holds status labels, notes and entries grouped by their kind, and the task fails, naming the file and line, on any other key:
 
 - `statuses`: a list of status labels, each with a `label` and its `meaning`. The table that lists them goes between the markers named `statuses`. Keep each meaning short: the rule on [table cells](#cargo-xtask-lint-content) limits a cell to 80 characters.
+- `notes`: a list in the same form, of short notes that narrow a status, such as `in-process`. The table that lists them goes between the markers named `notes`.
 - `operations`, `cases`, `behaviors`, `scenarios`, `clients`, `settings`, `dependencies` and `contributions`: each a mapping from each table's name to the items of that kind that it shows.
 
 Each table has a `heading` for its first column, an optional `prefix`, which the page names before the table as the start of each path in it, and `items`. Each kind of item has a schema, a type in [xtask/src/operations/schema.rs](../xtask/src/operations/schema.rs), which refuses a field that it doesn't declare and an item without a field that it requires:
 
 | Kind | Item | Optional fields |
 |---|---|---|
-| `operations` | `method` and `path`, `name`, or all | `anchor`, `also`, `status`, `in_full`, and notes |
+| `operations` | `method` and `path`, `name`, or all | `anchor`, `also`, `status`, `note`, `in_full`, and other text |
 | `cases` | `request` | `in_full`, `answer`, `source` |
-| `behaviors` | `behavior` | `status`, `in_full`, and notes |
-| `scenarios` | `scenario` | `status`, `in_full`, `behavior`, `source`, and notes |
+| `behaviors` | `behavior` | `status`, `note`, `in_full`, and other text |
+| `scenarios` | `scenario` | `status`, `note`, `in_full`, `behavior`, `source`, and other text |
 | `clients` | `name` | `in_full`, `version`, `setting`, `request`, `source` |
 | `settings` | `name` | `in_full`, and what the setting holds or accepts |
 | `dependencies` | `dependency` | None. `use` is required |
 | `contributions` | `contribution` | None. `target` and `context` are required |
 
-Every item needs a one-line `summary`, and what the first column shows must be one line of text too. An operation under [docs/services/azure-devops](services/azure-devops) also needs a `behavior`. The YAML file also holds other fields, such as the `behavior` of an operation or the `evidence` for it, each a string or a list of strings, except `also`. A `method` can list several methods, and `also` adds further methods and paths to an operation. The page shows one line per item, with its item, the summary, the status when any item in the table has one, and a `Details` link to the item's first line in the YAML file, such as `operations.yaml#L43`. A table that another program reads in its own layout, such as the portal's service catalog, adds a `contract` with a `summary`, an optional `marker`, and `columns`, each mapping a heading to a field of the items, with at least one column. The `item` column shows what the page's table shows, or `in_full` for an item that is shortened there. The task writes that table, with all its items, under a collapsed `<details>` element, between `<!-- <marker>:start -->` and `<!-- <marker>:end -->` comments when the contract names a marker.
+Every item needs a one-line `summary`, and what the first column shows must be one line of text too. An operation under [docs/services/azure-devops](services/azure-devops) also needs a `behavior`. The YAML file also holds other fields, such as the `behavior` of an operation or the `evidence` for it, each a string or a list of strings, except `also`. A `method` can list several methods, and `also` adds further methods and paths to an operation. The page shows one line per item, with its item, the summary, the status and the note, each in its own column when any item in the table has one, and a `Details` link to the item's first line in the YAML file, such as `operations.yaml#L43`. A table that another program reads in its own layout, such as the portal's service catalog, adds a `contract` with a `summary`, an optional `marker`, and `columns`, each mapping a heading to a field of the items, with at least one column. The `item` column shows what the page's table shows, or `in_full` for an item that is shortened there. The task writes that table, with all its items, under a collapsed `<details>` element, between `<!-- <marker>:start -->` and `<!-- <marker>:end -->` comments when the contract names a marker.
 
 The YAML file is plain YAML without anchors, aliases, tags, or several documents, and its comments are for its readers. A link to a heading on the page names the page, such as `operations.md#policy`, so that it works in the YAML file, and a table on the page shows it as a fragment, such as `#policy`. The wording and link rules of [cargo xtask lint-content](#cargo-xtask-lint-content) apply to the YAML file as they apply to Markdown under `docs/`.
 
