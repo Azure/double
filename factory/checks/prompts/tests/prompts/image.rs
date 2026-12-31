@@ -687,26 +687,40 @@ const SDK: &str = "mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389
 /// program sits in a folder below the Containerfile that names its SDK image, which the suite
 /// `image` holds.
 fn check_client_program(tree: &Tree, image: &str, statement: &str, contract: &str) -> Checked {
+    check_client_project(
+        tree,
+        image,
+        SDK,
+        "dotnet/Client.csproj",
+        statement,
+        contract,
+    )
+}
+
+/// [`check_client_program`] with the project at `project` below the Graph suite, in the image
+/// `sdk`.
+fn check_client_project(
+    tree: &Tree,
+    image: &str,
+    sdk: &str,
+    project: &str,
+    statement: &str,
+    contract: &str,
+) -> Checked {
     let work = tree.work();
     let containerfile = work
         .join("tests/acceptance")
         .join(image)
         .join("Client.Containerfile");
     fs::create_dir_all(containerfile.parent().unwrap()).unwrap();
-    fs::write(containerfile, format!("FROM {SDK} AS dotnet\n")).unwrap();
+    fs::write(containerfile, format!("FROM {sdk} AS dotnet\n")).unwrap();
     let (base, _) = package_graph(tree, COMPILES);
-    let suite = work.join("tests/acceptance/graph");
-    fs::create_dir_all(suite.join("dotnet")).unwrap();
-    for (path, contents) in [
-        (
-            "dotnet/Client.csproj",
-            "<Project Sdk=\"Microsoft.NET.Sdk\" />\n",
-        ),
-        ("dotnet/packages.lock.json", "{}\n"),
-        ("dotnet/Program.cs", statement),
-    ] {
-        fs::write(suite.join(path), contents).unwrap();
-    }
+    let project = work.join("tests/acceptance/graph").join(project);
+    let folder = project.parent().unwrap();
+    fs::create_dir_all(folder).unwrap();
+    fs::write(&project, "<Project Sdk=\"Microsoft.NET.Sdk\" />\n").unwrap();
+    fs::write(folder.join("packages.lock.json"), "{}\n").unwrap();
+    fs::write(folder.join("Program.cs"), statement).unwrap();
     let own = commit(&work, "Write the client test program");
     check_under(tree, &base, &own, "graph", contract, &[])
 }
@@ -716,8 +730,79 @@ fn sdk_containers(tree: &Tree) -> Vec<String> {
     tree.engine_commands()
         .into_iter()
         .filter(|args| args.iter().any(|arg| arg.contains("dotnet build")))
-        .map(|args| args[args.len() - 4].clone())
+        .map(|args| {
+            let script = args.iter().position(|arg| arg == "-euc").unwrap();
+            args[script - 2].clone()
+        })
         .collect()
+}
+
+/// A project in a folder with a space in its name compiles.
+pub(crate) fn a_client_test_program_in_a_folder_with_a_space_compiles() {
+    let tree = Tree::new("client-space");
+    tree.install_engine();
+    let result = check_client_project(
+        &tree,
+        "graph",
+        SDK,
+        "client tests/Client.csproj",
+        "int answer = 42;",
+        "58",
+    );
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK]);
+}
+
+/// A project file with a quote in its name compiles.
+pub(crate) fn a_client_test_program_with_a_quote_in_its_name_compiles() {
+    let tree = Tree::new("client-quote");
+    tree.install_engine();
+    let result = check_client_project(
+        &tree,
+        "graph",
+        SDK,
+        "dotnet/Client's.csproj",
+        "int answer = 42;",
+        "58",
+    );
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK]);
+}
+
+/// An SDK image without both a tag and a digest fails the check, naming the Containerfile, and
+/// never reaches the engine.
+pub(crate) fn an_unpinned_client_sdk_image_never_reaches_the_engine() {
+    let (tagged, digest) = SDK.split_once('@').unwrap();
+    let untagged = format!("mcr.microsoft.com/dotnet/sdk@{digest}");
+    for (name, sdk) in [("client-tag", tagged), ("client-digest", &untagged)] {
+        let tree = Tree::new(name);
+        tree.install_engine();
+        let result = check_client_project(
+            &tree,
+            "graph",
+            sdk,
+            "dotnet/Client.csproj",
+            "int answer = 42;",
+            "58",
+        );
+        assert_eq!(result.code, Some(1), "{sdk}: {}", result.stderr);
+        assert!(
+            result.stderr.contains("client-tests-build-failed")
+                && result
+                    .stderr
+                    .contains("tests/acceptance/graph/Client.Containerfile"),
+            "{sdk}: {}",
+            result.stderr
+        );
+        assert!(
+            !tree
+                .engine_commands()
+                .iter()
+                .flatten()
+                .any(|arg| arg == sdk),
+            "the engine received {sdk}"
+        );
+    }
 }
 
 /// A .NET test program that doesn't compile fails the check with the compiler's output.

@@ -163,6 +163,18 @@ const TESTS: &[harness::Test] = &[
         image::two_client_test_programs_in_one_folder_compile,
     ),
     (
+        "a_client_test_program_in_a_folder_with_a_space_compiles",
+        image::a_client_test_program_in_a_folder_with_a_space_compiles,
+    ),
+    (
+        "a_client_test_program_with_a_quote_in_its_name_compiles",
+        image::a_client_test_program_with_a_quote_in_its_name_compiles,
+    ),
+    (
+        "an_unpinned_client_sdk_image_never_reaches_the_engine",
+        image::an_unpinned_client_sdk_image_never_reaches_the_engine,
+    ),
+    (
         "a_client_test_program_of_a_suite_without_an_image_compiles",
         image::a_client_test_program_of_a_suite_without_an_image_compiles,
     ),
