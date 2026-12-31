@@ -7,7 +7,6 @@
 //   node --test --test-concurrency=1 extensions/tests/observability.test.mjs
 
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
 import { after, before, describe, test } from "node:test";
 import { SCHEMES, WAIT, accessibleNodes, axeViolations, contrastOf, launch, openPortal } from "./harness.mjs";
 import { installed, pageAddress } from "./samples.mjs";
@@ -22,7 +21,6 @@ const OBSERVABILITY = {
   search: [],
 };
 const VIEW = pageAddress("observability", "view");
-const SHOTS = process.env.OBSERVABILITY_SHOTS;
 
 let browser;
 before(async () => { browser = await launch(); });
@@ -669,7 +667,6 @@ for (const scheme of SCHEMES) {
         assert.ok(ratio >= 4.5, `${scheme} ${id} label contrast ${ratio.toFixed(2)}`);
       }
       assert.equal(await stage.count(), 1);
-      if (SHOTS) { await mkdir(SHOTS, { recursive: true }); await page.screenshot({ path: `${SHOTS}/observability-${scheme}.png` }); }
     });
   });
 }

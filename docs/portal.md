@@ -89,7 +89,7 @@ The platform core always runs, so **Running services** always has rows. **Integr
 
 ## Observe services
 
-Run `azure-double start`, open the portal URL it prints and select **Observe services** in the header, or **Monitoring** > **Observability** in the navigation. Blue boxes are running services. Dashed gray boxes say **Not loaded**. Turn on **Hide services that are not loaded** to see only the services in this run.
+Run `azure-double start`, open the portal URL it prints and select **Observe services** in the header, or **Monitoring** > **Observability** in the navigation. Blue boxes are running services. Dashed gray boxes say **Not loaded**. Turn on **Hide services that are not loaded** to see only the services in this run. The graph's lines group traffic by listener, and a request for a service doesn't pass through Entra.
 
 Send a request from your application after the graph appears. A dot travels to the service that answered and returns. It is green for a status below 400 and red for an error. With reduced motion, the dot stays at the receiver. A request that no service's route matches ends, in red, at the service when only one serves that listener, and at a hub when several share it. The portal's own requests don't appear.
 

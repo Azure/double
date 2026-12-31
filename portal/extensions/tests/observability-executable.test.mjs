@@ -4,17 +4,14 @@
 // fixture.
 //
 // Run from the portal folder with AZURE_DOUBLE_EXAMPLE set to the
-// azure-double-example-with-faults executable; portal/browser.mjs chooses the browser. Set
-// OBSERVABILITY_SHOTS to a folder to keep a screenshot per color scheme:
+// azure-double-example-with-faults executable; portal/browser.mjs chooses the browser:
 //   node --test --test-concurrency=1 extensions/tests/observability-executable.test.mjs
 
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
 import { after, before, describe, test } from "node:test";
 import { SCHEMES, WAIT, launch } from "./harness.mjs";
 import { startInstance } from "../../tests/management/harness.mjs";
 
-const SHOTS = process.env.OBSERVABILITY_SHOTS;
 const RESOURCE = "/subscriptions/00000000-0000-4000-8000-000000000001/resourceGroups/demo/providers/Contoso.Example/widgets/alpha";
 
 let browser;
@@ -62,11 +59,6 @@ for (const scheme of SCHEMES) {
       await resource.waitFor();
       assert.equal(await resource.locator("title").textContent(), "Contoso.Example/widgets");
       assert.ok(await node("example").locator("[data-resource]").count() >= 1, "the resource is inside the example's box");
-
-      if (SHOTS) {
-        await mkdir(SHOTS, { recursive: true });
-        await page.screenshot({ path: `${SHOTS}/observability-real-${scheme}.png` });
-      }
 
       // Choosing a dot opens the raw trace of the request it stands for.
       await page.locator(".og-dot").first().dispatchEvent("click");

@@ -13,7 +13,8 @@ const ACTIVITY = "/api/management/monitor/activity-log";
 const TENANTS = "/api/management/tenants";
 const GONE = "The request log no longer holds this request";
 
-const WHAT_IT_SHOWS = "Every Azure Double service is a box, and a line joins each client call to the service that answers it, through the Resource Manager and Entra boxes. "
+const WHAT_IT_SHOWS = "Every Azure Double service is a box, and a line joins each client call to the service that answers it. "
+  + "The lines run through the Resource Manager and Entra boxes to group traffic by listener, and a request for a service doesn't pass through Entra. "
   + "A dot travels the line for each request, slowed so you can follow it, rests at the receiver, and flows back.";
 const COLORS = "A blue box is a service that is loaded and running. A gray box with a dashed outline is a service that is installed but not loaded. "
   + "A dot turns green when the answer is a success (status 100 to 399) and red when it is an error (400 and above).";
