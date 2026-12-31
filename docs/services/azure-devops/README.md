@@ -97,7 +97,7 @@ Azure Double implements 15 of 42 operations of Azure DevOps 7.1, from [vsts-rest
 Start Azure Double with `azure-double start --devops-port 7499`. The organization URL is the listener's address followed by a fictional organization, such as `http://127.0.0.1:7499/fabrikam/`. Sign in with the fictional marker `azure-double-local`, never a real token. [Start Azure DevOps](projects.md) describes the marker and Microsoft Entra tokens.
 
 - `azure-devops-node-api` 17.0.2: pass the organization URL and `getBearerHandler("azure-double-local")` to the [`WebApi` constructor](https://github.com/microsoft/azure-devops-node-api#get-started). `getPersonalAccessTokenHandler` takes the same marker.
-- Stock Git: pass the repository's HTTPS URL to [`git clone`](https://git-scm.com/docs/git-clone), such as `https://localhost:7499/fabrikam/Workshop/_git/Library`. Start the listener with `--devops-origin https://localhost:7499` instead of `--devops-port`, and set [`http.sslCAInfo`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-httpsslCAInfo) to the installation root. [Clone and fetch over HTTPS](git.md#clone-and-fetch-over-https) lists the scenarios.
+- Stock Git: start the listener with `--devops-origin https://localhost:7499` instead of `--devops-port`, and set [`http.sslCAInfo`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-httpsslCAInfo) to the installation root. [Create the project](projects.md#create-and-read-a-project), then [create the repository and push its first commit](git.md) through REST, because a clone returns `404` until both exist. Then pass the repository's HTTPS URL to [`git clone`](https://git-scm.com/docs/git-clone), such as `https://localhost:7499/fabrikam/Workshop/_git/Library`. [Clone and fetch over HTTPS](git.md#clone-and-fetch-over-https) lists the scenarios.
 - Azure Pipelines agent 5.282.0: pass the HTTPS organization URL as `--url` to [`config.sh`](https://learn.microsoft.com/en-us/azure/devops/pipelines/agents/linux-agent?view=azure-devops#unattended-config). [Run a self-hosted agent](agents.md) gives the full command and how the agent trusts the certificate.
 - `azure-devops-extension-sdk` 4.2.0 and `azure-devops-extension-api` 5.282.0: neither needs an endpoint setting. An extension installed in the portal gets the local address from its host through the SDK's [location service](https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-api/ilocationservice). [Install and run Request Review](extensions.md) shows one and gives the limits, such as the API versions that Azure Double refuses.
 
@@ -107,7 +107,7 @@ The [full operation reference](#full-devops-operation-reference) links each impl
 
 ## Seed and inspect data
 
-Run these commands in one Bash session, with Azure Double started on its default ports and the DevOps listener on port 7499:
+Start a fresh instance with `azure-double start --devops-port 7499`. A restart discards earlier projects and pipelines, so the name `Workshop` is free and the pipeline and run both get ID `1`. Then run these commands in one Bash session:
 
 ```text
 export DEVOPS=http://127.0.0.1:7499/fabrikam
