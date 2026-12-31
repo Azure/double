@@ -51,8 +51,9 @@ impl Running {
         } else {
             "POST"
         };
+        let path = format!("{}/{path}?api-version=7.1", self.plan);
         self.organization
-            .call(method, &format!("{}/{path}", self.plan), &self.token, body)
+            .call(method, &path, &self.token, body)
             .status
     }
 
@@ -69,6 +70,10 @@ impl Running {
     }
 }
 
+// covers: azure-devops Events_Post Event
+// covers: azure-devops Logs_Append Log Content
+// covers: azure-devops Logs_Create
+// covers: azure-devops Records_Update
 #[test]
 fn a_finished_job_keeps_what_its_worker_reported() {
     let job = Running::start();
@@ -85,7 +90,7 @@ fn a_finished_job_keeps_what_its_worker_reported() {
 
     let log = job.organization.json(
         "POST",
-        &format!("{}/logs", job.plan),
+        &format!("{}/logs?api-version=7.1", job.plan),
         &job.token,
         &json!({"path": "logs/step"}),
     );

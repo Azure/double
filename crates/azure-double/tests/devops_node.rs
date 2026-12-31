@@ -64,6 +64,8 @@ const PAT: &str = "Basic VnN0c0FnZW50OmF6dXJlLWRvdWJsZS1sb2NhbA==";
 // covers: azure-devops Repositories_Get Repository
 // covers: azure-devops Repositories_List
 // covers: azure-devops Runs_List
+// covers: azure-devops Tags_Add Build Tag
+// covers: azure-devops Tags_Get Build Tags
 #[test]
 fn released_node_client_scenarios() {
     let scenarios = Path::new(env!("CARGO_MANIFEST_DIR"))

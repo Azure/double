@@ -477,9 +477,17 @@ pub(crate) fn in_area(file: &str) -> bool {
 
 /// The title of the API that `file` specifies, from the folder that holds its `stable` or `preview`
 /// folder, or from its area's folder: its words apart and capitalized, without a `Microsoft.`
-/// prefix, such as `Blob Storage` for `Microsoft.BlobStorage`.
+/// prefix, such as `Blob Storage` for `Microsoft.BlobStorage`. An area can have several files, so
+/// one whose name differs from its area's adds that name, such as `Distributed Task: Task Agent`.
 pub(crate) fn api_title(file: &str) -> Option<String> {
-    Some(folder_title(location(file)?.surface))
+    let location = location(file)?;
+    let title = folder_title(location.surface);
+    let name = file.rsplit('/').next().unwrap_or(file);
+    let part = folder_title(name.strip_suffix(".json").unwrap_or(name));
+    if location.kind == Kind::Area && part != title {
+        return Some(format!("{title}: {part}"));
+    }
+    Some(title)
 }
 
 /// The folder of the area that `file` specifies, such as `specification/git`, or none when the
@@ -615,10 +623,17 @@ mod tests {
             let file = format!("specification/{folder}/stable/2026-04-06/api.json");
             assert_eq!(api_title(&file).as_deref(), Some(title), "{file}");
         }
-        assert_eq!(
-            api_title("specification/distributedTask/7.1/api.json").as_deref(),
-            Some("Distributed Task")
-        );
+        for (file, title) in [
+            ("git/7.1/git.json", "Git"),
+            ("distributedTask/7.1/task.json", "Distributed Task: Task"),
+            (
+                "distributedTask/7.1/taskAgent.json",
+                "Distributed Task: Task Agent",
+            ),
+        ] {
+            let file = format!("specification/{file}");
+            assert_eq!(api_title(&file).as_deref(), Some(title), "{file}");
+        }
         assert_eq!(api_title("specification/api.json"), None);
     }
 
