@@ -214,6 +214,8 @@ Examples, tests, screenshots and recordings use made-up names and values. A reco
 
 Public text gives the reader what they need: the change, the choice or the question. It leaves out private conversations, how a decision was reached, and guesses about products or people.
 
+An agent's name and signature in a pull request description, issue or comment that the agent writes on a person's behalf, such as `NAME@example.local`, is not covered by this rule, as long as the part after `@` isn't the name of a real host; it shows readers that the person didn't write it directly.
+
 **Why:** Published text, examples and recordings are copied, quoted and indexed for years, and can't be taken back.
 
 **When it may bend:** Never.
