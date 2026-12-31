@@ -45,7 +45,7 @@ const ROUTES: &str = r#"pub fn routes() -> Vec<Route> {
 
 const TEST: &str = "// covers: vault SetSecret\n#[test]\nfn sets_a_secret() {}\n";
 
-const PAGE: &str = "# Vault\n\n<!-- operations:start -->\n<!-- operations:end -->\n\nAfter.\n";
+const PAGE: &str = "# Vault\n\n## Full Vault Operation Reference\n\n<!-- operations:start -->\n<!-- operations:end -->\n\nAfter.\n";
 
 const SUMMARY: &str = "# Coverage\n\n<!-- coverage:start -->\n<!-- coverage:end -->\n\nAfter the counts.\n\n<!-- not-emulated:start -->\n| Area | Services |\n|---|---|\n| Messaging | [Service Bus](https://example.com/bus), Event Grid, foundry |\n<!-- not-emulated:end -->\n";
 
@@ -392,8 +392,41 @@ fn a_page_without_markers_is_refused() {
     assert_eq!(written.status.code(), Some(1));
     assert_eq!(
         stderr(&written),
-        "docs/services/vault/README.md has no `<!-- operations:start -->` and `<!-- operations:end -->` markers. Add them where the operations table belongs.\n"
+        "docs/services/vault/README.md has no `<!-- operations:start -->` and `<!-- operations:end -->` markers. Add them under a `## Full Vault Operation Reference` heading.\n"
     );
+}
+
+#[test]
+fn an_operations_table_outside_its_section_is_refused() {
+    let scratch = Scratch::written("heading");
+    let page = scratch.read("docs/services/vault/README.md");
+    let heading = "## Full Vault Operation Reference\n";
+    for section in [
+        "",
+        "## Operations\n",
+        "### Full Vault Operation Reference\n",
+        "## Full Vault Operation Reference\n\n### Updates\n",
+        "```markdown\n## Full Vault Operation Reference\n```\n",
+    ] {
+        scratch.write(
+            "docs/services/vault/README.md",
+            &page.replace(heading, section),
+        );
+
+        assert_eq!(
+            failed_check(&scratch),
+            "docs/services/vault/README.md has its operations table outside the `## Full Vault Operation Reference` section. Put the `<!-- operations:start -->` and `<!-- operations:end -->` markers under that heading.\n",
+            "{section}"
+        );
+    }
+
+    let intro = format!("{heading}\nThe tables list each operation.\n");
+    scratch.write(
+        "docs/services/vault/README.md",
+        &page.replace(heading, &intro),
+    );
+    let checked = scratch.coverage(&["--check"]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
 }
 
 #[test]
@@ -407,7 +440,7 @@ fn a_pinned_service_without_a_page_is_refused() {
     assert_eq!(checked.status.code(), Some(1));
     assert_eq!(
         stderr(&checked),
-        "docs/services/vault/README.md doesn't exist. Create the service page with the `<!-- operations:start -->` and `<!-- operations:end -->` markers.\n"
+        "docs/services/vault/README.md doesn't exist. Create the service page with the `<!-- operations:start -->` and `<!-- operations:end -->` markers under a `## Full Vault Operation Reference` heading.\n"
     );
 }
 
