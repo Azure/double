@@ -14,18 +14,22 @@ const COPIED: [&str; 3] = [
     "docs/clients/README.md",
 ];
 /// The sources of the `COPIED` pages that aren't in the task itself.
-const SOURCES: [&str; 5] = [
+const SOURCES: [&str; 6] = [
     "tests/acceptance/client-endpoints/cases.json",
     "crates/azure-double/src/cli/cloud/options.json",
     "docs/clients/clients.yaml",
     "docs/services/services.yaml",
     "tests/acceptance/arm/suite.toml",
+    SAMPLE,
 ];
+const SAMPLE: &str = "tests/acceptance/arm/azure-cli-sign-in.sh";
+const AZURE_CLI: &str = "docs/clients/azure-cli.md";
 const ARM: &str = "docs/services/arm/README.md";
 const ARCHITECTURE: &str = "docs/architecture.md";
 
 /// A workspace with this repository's copy of each of `SOURCES`, none of the `COPIED` pages, one
-/// crate, and a service page and an architecture page whose tables are empty, removed when dropped.
+/// crate, and a client page, a service page, and an architecture page whose generated parts are
+/// empty, removed when dropped.
 struct Scratch {
     dir: PathBuf,
 }
@@ -48,6 +52,10 @@ impl Scratch {
             (
                 "crates/tool/Cargo.toml",
                 "[package]\nname = \"tool\"\ndescription = \"Does one job.\"\n",
+            ),
+            (
+                AZURE_CLI,
+                "# Azure CLI\n\n<!-- sample:start -->\n<!-- sample:end -->\n",
             ),
             (
                 ARM,
@@ -95,7 +103,7 @@ fn repository() -> PathBuf {
 fn each_page(line: &str) -> String {
     COPIED
         .iter()
-        .chain([&ARM, &ARCHITECTURE])
+        .chain([&AZURE_CLI, &ARM, &ARCHITECTURE])
         .map(|page| line.replace("{page}", page) + "\n")
         .collect()
 }
@@ -122,17 +130,23 @@ fn pages_writes_each_page_from_its_sources_and_then_finds_it_current() {
             "the committed {page} is the one its sources give"
         );
     }
-    let clients = |page: &str| {
-        let (_, rest) = page.split_once("<!-- clients:start -->").expect("a start");
-        let (table, _) = rest.split_once("<!-- clients:end -->").expect("an end");
-        table.replace("\r\n", "\n")
-    };
-    let committed = fs::read_to_string(repository().join(ARM)).expect("the page is readable");
-    assert_eq!(
-        scratch.page(ARM).as_deref().map(clients),
-        Some(clients(&committed)),
-        "the committed client table is the one its sources give"
-    );
+    for (page, name) in [(AZURE_CLI, "sample"), (ARM, "clients")] {
+        let generated = |page: &str| {
+            let (_, rest) = page
+                .split_once(&format!("<!-- {name}:start -->"))
+                .expect("a start");
+            let (block, _) = rest
+                .split_once(&format!("<!-- {name}:end -->"))
+                .expect("an end");
+            block.replace("\r\n", "\n")
+        };
+        let committed = fs::read_to_string(repository().join(page)).expect("the page is readable");
+        assert_eq!(
+            scratch.page(page).as_deref().map(generated),
+            Some(generated(&committed)),
+            "the committed text between the {name} comments of {page} is the one its sources give"
+        );
+    }
     assert_eq!(
         scratch.page(ARCHITECTURE).as_deref(),
         Some(
@@ -170,6 +184,57 @@ fn pages_refuses_a_service_page_without_client_markers_or_clients() {
         "{}",
         text(&unmarked)
     );
+}
+
+#[test]
+fn pages_check_refuses_a_client_page_whose_sample_is_stale_missing_or_unmarked() {
+    let scratch = Scratch::new("sample");
+    let written = scratch.pages(&[]);
+    assert!(written.status.success(), "{}", text(&written));
+    let refused = |problem: &str| {
+        let output = scratch.pages(&["--check"]);
+        assert!(!output.status.success());
+        let problem = format!("{AZURE_CLI}: {problem}");
+        assert!(text(&output).contains(&problem), "{}", text(&output));
+    };
+
+    let sample = scratch.dir.join(SAMPLE);
+    let current = fs::read_to_string(&sample).expect("the sample is readable");
+    fs::write(&sample, format!("{current}az account show\n")).expect("the sample is written");
+    refused("The page differs from what its sources give.");
+    fs::remove_file(&sample).expect("the sample is removed");
+    refused(&format!(
+        "The page can't be generated from its sources: {SAMPLE}: "
+    ));
+    fs::write(&sample, current).expect("the sample is written");
+
+    let clients = scratch.dir.join("docs/clients/clients.yaml");
+    let listed = fs::read_to_string(&clients).expect("the clients are readable");
+    fs::write(&clients, listed.replace("  sample: ", "  # ")).expect("the clients are written");
+    refused(
+        "The page can't be generated from its sources: docs/clients/clients.yaml gives no client with the setup `azure-cli.md` a `sample`",
+    );
+    fs::write(&clients, listed).expect("the clients are written");
+
+    fs::write(scratch.dir.join(AZURE_CLI), "# Azure CLI\n").expect("the page is written");
+    refused(
+        "The page can't be generated from its sources: the page has no `<!-- sample:start -->` and `<!-- sample:end -->` markers",
+    );
+}
+
+#[test]
+fn pages_copies_a_sample_without_a_file_extension() {
+    let scratch = Scratch::new("bare-sample");
+    let bare = SAMPLE.strip_suffix(".sh").expect("a shell script");
+    fs::rename(scratch.dir.join(SAMPLE), scratch.dir.join(bare)).expect("the sample is renamed");
+    let clients = scratch.dir.join("docs/clients/clients.yaml");
+    let listed = fs::read_to_string(&clients).expect("the clients are readable");
+    fs::write(&clients, listed.replace(SAMPLE, bare)).expect("the clients are written");
+
+    let output = scratch.pages(&[]);
+    assert!(output.status.success(), "{}", text(&output));
+    let page = scratch.page(AZURE_CLI).expect("the page is readable");
+    assert!(page.contains("\n```\n#!/bin/sh\n"), "{page}");
 }
 
 #[test]
