@@ -1,4 +1,4 @@
-// The header action: a prominent button in the portal's top navigation that opens the
+// The header action: a button in the portal's top navigation that opens the
 // observability page. The icon is drawn here, so the portal's own icon set stays untouched.
 
 const PAGE = "#page?provider=observability&id=view";
@@ -24,7 +24,8 @@ function glyph() {
 
 export function mount(root, context) {
   const { h } = context.ui;
-  const open = h("fluent-button", { appearance: "primary", title: "Watch requests flow between Azure Double services", "data-action": "observability" }, glyph(), "Observe services");
+  // Subtle, like the other header actions: a primary button's label is under 4.5:1 in Windows high contrast.
+  const open = h("fluent-button", { appearance: "subtle", title: "Watch requests flow between Azure Double services", "data-action": "observability" }, glyph(), "Observe services");
   open.addEventListener("click", () => context.navigate(PAGE));
   root.append(open);
   return () => open.remove();

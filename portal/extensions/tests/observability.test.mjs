@@ -83,12 +83,12 @@ const node = (page, id) => page.locator(`.og-node[data-node='${id}']`);
 const dot = (page, sequence, result) => page.locator(`.og-dot[data-dot='${sequence}']${result ? `[data-result='${result}']` : ""}`);
 
 describe("the header action and the page", () => {
-  test("is a prominent button in the top navigation that opens the page", async (t) => {
+  test("is a button in the top navigation that opens the page", async (t) => {
     const world = newWorld();
     const { page, context } = await openPortal(browser, t, serverFor(world));
     const action = page.locator("header [data-extension-slot='observability/observe'] fluent-button");
     await action.waitFor();
-    assert.equal(await action.getAttribute("appearance"), "primary");
+    assert.equal(await action.getAttribute("appearance"), "subtle");
     assert.equal((await action.textContent()).trim(), "Observe services");
     assert.ok((await accessibleNodes(page, context)).includes("button: Observe services"), "the button's accessible name is its visible text");
     await action.click();
