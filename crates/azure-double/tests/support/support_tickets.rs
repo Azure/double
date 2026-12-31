@@ -14,7 +14,8 @@ use serde_json::json;
 
 const API_VERSION: &str = "2024-04-01";
 
-// The namespace has no location, and a ticket has neither a location nor tags.
+// A ticket is a ProxyResource with no location or tags. The empty locations and the `None`
+// capabilities are placeholders, not Azure's recorded answer.
 const MANIFEST: Manifest = Manifest {
     namespace: "Microsoft.Support",
     resource_types: &[ManifestType {

@@ -738,11 +738,12 @@ pub(crate) fn build(cargo: &OsStr, extra: &[&str]) -> Result<PathBuf, Box<dyn Er
     run_build(build_command(cargo, extra), PACKAGE)
 }
 
-/// The Cargo command that builds the release profile of the package with `extra` arguments.
+/// The Cargo command that builds the release executable of the package with `extra` arguments.
 fn build_command(cargo: &OsStr, extra: &[&str]) -> Command {
     let mut command = Command::new(cargo);
     command
         .args(["build", "--release", "--locked", "--package", PACKAGE])
+        .args(["--bin", PACKAGE])
         .args(extra);
     command
 }
@@ -1147,6 +1148,8 @@ mod tests {
                 "--locked",
                 "--package",
                 PACKAGE,
+                "--bin",
+                PACKAGE,
                 "--target",
                 DEFAULT_TARGET,
                 "--features",
@@ -1418,6 +1421,8 @@ mod tests {
                 "--release",
                 "--locked",
                 "--package",
+                PACKAGE,
+                "--bin",
                 PACKAGE,
                 "--target",
                 "x86_64-unknown-linux-musl"
