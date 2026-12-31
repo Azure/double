@@ -170,7 +170,7 @@ The following table lists what a `Call` holds.
 | `route` | The `id` of the route that matched |
 | `params` | Every segment that the route's `{name}` segments captured, as `&[(&'static str, String)]` pairs of name and segment in template order, still percent-encoded as the client sent them |
 | `param(name)` | The segment that `{name}` captured, still percent-encoded as the client sent it, or `None` if the route has no such segment |
-| `request` | The request as an `http::Request<Bytes>`, with its body read in full |
+| `request` | The request as an `http::Request<Bytes>`, with its body read in full. Its extensions hold `Peer`, the address the request's connection comes from, which the server adds. To report the caller's address, pass it to [`Space::network_address`](ambient-sources.md#space) of the `SPACE` handle. |
 | `origins` | The origin of every running host, as an `&Origins`, which the [hosts](#hosts) section describes. `origins.fetch(url)` calls another host, as [call another host](#call-another-host) describes. |
 | `gate` | The one authorization point, as a `&Gate`. A provider that decides who may call it asks the gate, as [ask the authorization point](#ask-the-authorization-point) describes. |
 | `resource_manager` | Resource Manager as the provider reaches it in-process, as a `&dyn ResourceManager`, whose `dispatch` sends a request to another provider's Resource Manager route, as [call a Resource Manager route](#call-a-resource-manager-route) describes |

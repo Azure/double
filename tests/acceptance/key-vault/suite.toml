@@ -47,6 +47,7 @@ name = "dotnet-secrets"
 image = "localhost/key-vault-client"
 results = "/tmp/results-dotnet.json"
 args = ["--client", "dotnet", "--results", "/tmp/results-dotnet.json"]
+exchanges = true
 versions = { "Azure.Security.KeyVault.Secrets" = "4.12.0", "Azure.Identity" = "1.21.0", "Azure.Core" = "1.64.0" }
 version_command = ["/locked/bin/python", "-c", '''
 import json, sys

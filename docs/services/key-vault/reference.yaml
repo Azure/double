@@ -487,6 +487,41 @@ behaviors:
         status: Not implemented
         coverage: Not implemented
         evidence: General Microsoft token-validation guidance does not establish Azure Key Vault's own metadata-selection algorithm for v1 tokens, so the vault validates tokens against the configured authority's discovery metadata and signing keys instead of reproducing it. Acceptance of the listener-derived audience and the application ID alias `cfa8b339-82a2-471a-a3c9-0fc0be7a4093` is tested in `key-vault-audience-alias`.
+      - behavior: Answer headers and body form
+        summary: 'Answers with the headers and member order that Azure''s recorded answers have.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Source: the [recording from Azure](../../../tests/acceptance/key-vault/azure-exchanges.json), made with `Azure.Security.KeyVault.Secrets` 4.12.0. The suite compares every exchange of the .NET client with it, and the [HTTP test](../../../crates/azure-double/tests/key_vault_authorization.rs) `an_answer_has_the_form_of_azures_recorded_answer` checks the headers and the order. See [Secret state and client checks](secrets.md).'
+      - behavior: Recorded error messages
+        summary: 'Refuses with Azure''s recorded error messages.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Source: the [recording from Azure](../../../tests/acceptance/key-vault/azure-exchanges.json), made with `Azure.Security.KeyVault.Secrets` 4.12.0. The suite compares every exchange of the .NET client with it, and the [HTTP test](../../../crates/azure-double/tests/key_vault_authorization.rs) `a_refusal_has_the_message_of_azures_recorded_refusal` checks the messages, `a_disabled_version_is_refused_as_azure_refuses_it` checks a disabled version''s, and the [backup test](../../../crates/azure-double/tests/key_vault_backup.rs) `malformed_backup_does_not_create_a_secret` checks a malformed backup''s. See [Secret state and client checks](secrets.md).'
+      - behavior: Bearer challenge without a scope
+        summary: 'The `401` challenge names an authority and a resource, and no `scope`.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Source: the [recording from Azure](../../../tests/acceptance/key-vault/azure-exchanges.json), made with `Azure.Security.KeyVault.Secrets` 4.12.0. The suite compares every exchange of the .NET client with it, and the [HTTP test](../../../crates/azure-double/tests/key_vault_authorization.rs) `a_request_without_a_valid_token_gets_the_documented_401_and_challenge` checks the whole challenge.'
+      - behavior: Vault region in an answer
+        summary: '`x-ms-keyvault-region` is `eastus` for the configured vault, as recorded.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Source: the [recording from Azure](../../../tests/acceptance/key-vault/azure-exchanges.json), whose vault is in East US and whose answers all have `x-ms-keyvault-region: eastus`. The suite compares every exchange of the .NET client with it.'
+      - behavior: Region of a vault whose location is a display name
+        summary: A local choice. `West US 2` becomes `westus2`, without confirmed Azure parity.
+        status: Supported
+        coverage: Supported
+        evidence: 'A local choice without confirmed Azure parity: Azure Double puts the vault''s location in lowercase and leaves out its spaces. The recording shows `eastus` only, and no published Key Vault contract describes the header. The [HTTP test](../../../crates/azure-double/tests/key_vault_endpoint.rs) `a_created_vault_answers_from_its_own_region` checks Azure Double''s conversion, not Azure''s answer.'
+      - behavior: Client request ID returned without being asked for
+        summary: 'Unresolved. No recorded request leaves out `x-ms-return-client-request-id`.'
+        status: Not implemented
+        coverage: Not implemented
+        evidence: 'Unresolved: every recorded request has `x-ms-return-client-request-id: true`, and Azure returns `x-ms-client-request-id` in each answer. No published Key Vault contract states the answer to a request without it. Azure Double leaves the header out.'
+      - behavior: Network description of an IPv6 caller
+        summary: '`x-ms-keyvault-network-info` is left out for an IPv6 caller.'
+        status: Unsupported
+        coverage: Unsupported
+        evidence: 'The recording shows only the IPv4 form of `x-ms-keyvault-network-info`, so the answer to an IPv6 caller leaves the header out. The [provider test](../../../crates/azure-double-keyvault/tests/gate.rs) `an_answer_to_an_ipv6_caller_has_no_network_description` checks it.'
       - behavior: Vaults_CreateOrUpdate
         summary: Checked at api-version `2026-05-15`.
         status: Supported

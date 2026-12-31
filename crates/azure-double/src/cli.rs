@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 
+use azure_double_ambient::Space;
 use azure_double_provider::registry::Registry;
 use azure_double_provider::{CommandGroup, usage_error};
 
@@ -127,7 +128,7 @@ fn dispatch(
         catalog,
         services,
         ..
-    } = match Assembly::new(registry, &[], false, false) {
+    } = match Assembly::new(registry, &[], false, Space::default(), false) {
         Ok(assembly) => assembly,
         Err(message) => {
             writeln!(io::stderr().lock(), "{message}")?;

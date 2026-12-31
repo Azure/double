@@ -34,7 +34,11 @@ try
 {
   if (args[0] == "test_certificate_trace") await Tests.TestCertificateTrace();
   else if (args[0] == "test_azure_case_answers") await Tests.TestAzureCaseAnswers();
-  else await Tests.Run(args[0]);
+  else
+  {
+    await Tests.Run(args[0]);
+    Tests.WriteExchanges();
+  }
 }
 catch (Exception error)
 {
@@ -119,6 +123,7 @@ static partial class Tests
     options.Transport = new HttpClientTransport(http);
     options.Retry.MaxRetries = 3;
     var client = new SecretClient(new Uri(server.Vault), credential, options);
+    RecordVault(new Uri(server.Vault), Authority.Tenant);
     if (VersionedTests.TryGetValue(test, out var versioned))
     {
       await EachVersion(client, version => new SecretClient(new Uri(server.Vault), credential,
@@ -269,7 +274,9 @@ static partial class Tests
             .Where(field => field.StartsWith("scope=", StringComparison.Ordinal))
             .Select(field => WebUtility.UrlDecode(field[6..]).Split(' ')[0]).SingleOrDefault()));
       }
+      var sent = await Sent(request, cancellationToken);
       var response = await base.SendAsync(request, cancellationToken);
+      await Record(request, sent, response, cancellationToken);
       Responses.Add((request.RequestUri!, request.Method.Method,
           request.Headers.Contains("Authorization"), (int)response.StatusCode,
           response.Headers.TryGetValues("WWW-Authenticate", out var challenges) ? string.Join(", ", challenges) : null));

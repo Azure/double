@@ -4,12 +4,12 @@
 
 use std::sync::Arc;
 
-use azure_double_ambient::ServiceClock;
+use azure_double_ambient::{ServiceClock, Space};
 use azure_double_directory::{DIRECTORY, Directory};
 use azure_double_flags::{FEATURE_FLAGS, Flags};
 use azure_double_monitor::{CAPTURE, Capture};
 use azure_double_provider::registry::{
-    Built, CLOCK, Declaration, Handle, Handles, Registry, SHOW_SECRETS,
+    Built, CLOCK, Declaration, Handle, Handles, Registry, SHOW_SECRETS, SPACE,
 };
 use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::{ADMISSION, Provider, Standard};
@@ -54,8 +54,8 @@ impl Assembly {
     /// Starts the services `selection` names, or every service when it's empty, and assembles
     /// what they serve with the parts every instance has. Nothing listens yet. `listening` says
     /// whether the command goes on to answer requests on their listeners, and offers
-    /// [`LISTENING`] when it does. The services read whether errors show secrets from
-    /// `show_secrets`.
+    /// [`LISTENING`] when it does. The services read where the environment is from `space`, and
+    /// whether errors show secrets from `show_secrets`.
     ///
     /// # Errors
     ///
@@ -65,6 +65,7 @@ impl Assembly {
         registry: Registry,
         selection: &[&str],
         listening: bool,
+        space: Space,
         show_secrets: bool,
     ) -> Result<Self, String> {
         let endpoints = registry.endpoints().map_err(|error| error.to_string())?;
@@ -78,7 +79,8 @@ impl Assembly {
             .with(&FEATURE_FLAGS, flags.clone())
             .with(&LISTENERS, listeners.clone())
             .with(&RESOURCES, resources.clone())
-            .with(&SHOW_SECRETS, show_secrets);
+            .with(&SHOW_SECRETS, show_secrets)
+            .with(&SPACE, space);
         let platform = if listening {
             platform.with(&LISTENING, ())
         } else {
@@ -129,6 +131,7 @@ impl Assembly {
 
 #[cfg(test)]
 mod tests {
+    use azure_double_ambient::Space;
     use azure_double_flags::{FEATURE_FLAGS, Flags, TEST};
     use azure_double_provider::http::Method;
     use azure_double_provider::{
@@ -215,8 +218,14 @@ mod tests {
             Ok(Built::new().provider(Box::new(FlagReader(handles.require(&FEATURE_FLAGS)?))))
         })
         .needs(&FEATURE_FLAGS);
-        let assembly = Assembly::new(Registry::new(vec![clock(), provider]), &[], false, false)
-            .unwrap_or_else(|error| panic!("the test provider starts with FEATURE_FLAGS: {error}"));
+        let assembly = Assembly::new(
+            Registry::new(vec![clock(), provider]),
+            &[],
+            false,
+            Space::default(),
+            false,
+        )
+        .unwrap_or_else(|error| panic!("the test provider starts with FEATURE_FLAGS: {error}"));
         let catalog = &assembly.catalog;
 
         assert!(!flag_value(catalog, &Method::GET, READ_FLAG, Map::new()));

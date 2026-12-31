@@ -12,6 +12,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use azure_double_ambient::Space;
 use azure_double_provider::authority::listener_host;
 use azure_double_provider::registry::{Endpoint, Protocol, Registry, Roster};
 use azure_double_provider::{Host, Origins, usage_error};
@@ -251,6 +252,31 @@ fn selection<'a>(options: &'a [String], variable: Option<&'a str>) -> (Vec<&'a s
     }
 }
 
+/// The environment's [`Space`], whose network address is `variable`, the value of
+/// `AZURE_DOUBLE_NETWORK_ADDRESS`, when it's set.
+///
+/// # Errors
+///
+/// Returns a message that says how to set the variable when its value isn't an IP address.
+fn space(variable: Option<&OsStr>) -> Result<Space, String> {
+    let mut space = Space::default();
+    if let Some(value) = variable {
+        let address = value
+            .to_str()
+            .and_then(|text| text.parse().ok())
+            .ok_or_else(|| {
+                format!(
+                    "{} is {}, which isn't an IP address. Set it to an address such as \
+                     203.0.113.7, or unset it to report the address of each connection.",
+                    Variable::NetworkAddress.name(),
+                    value.to_string_lossy()
+                )
+            })?;
+        space.set_network_address(address);
+    }
+    Ok(space)
+}
+
 /// Whether errors show secrets: `variable`, the value of `AZURE_DOUBLE_SHOW_SECRETS`, is `1`.
 ///
 /// # Errors
@@ -280,18 +306,20 @@ fn assemble(
         .get(Variable::Services)
         .map(OsStr::to_string_lossy);
     let (selection, from_variable) = selection(&plan.services, variable.as_deref());
+    let space = space(environment.get(Variable::NetworkAddress))?;
     let show_secrets = show_secrets(environment.get(Variable::ShowSecrets))?;
-    let assembly = Assembly::new(registry, &selection, true, show_secrets).map_err(|error| {
-        if from_variable {
-            format!(
-                "{error} {} chose the services: {}.",
-                Variable::Services.name(),
-                selection.join(", ")
-            )
-        } else {
-            error
-        }
-    })?;
+    let assembly =
+        Assembly::new(registry, &selection, true, space, show_secrets).map_err(|error| {
+            if from_variable {
+                format!(
+                    "{error} {} chose the services: {}.",
+                    Variable::Services.name(),
+                    selection.join(", ")
+                )
+            } else {
+                error
+            }
+        })?;
     let seeds = seed::Seeds::choose(&plan.seeds, environment.get(Variable::Seed));
     let seeding = seed::Seeding {
         tenants: seed::import(assembly.directory.as_deref(), &seeds)?,

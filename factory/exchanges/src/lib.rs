@@ -13,7 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
 
 use regex::{NoExpand, Regex};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
 mod private;
@@ -45,6 +46,149 @@ struct File {
     fixed: BTreeMap<String, String>,
     #[serde(default)]
     known: Vec<Known>,
+    #[serde(default)]
+    repeats: Repeats,
+    #[serde(default)]
+    pages: Option<Pages>,
+}
+
+/// The two members of an answer that holds one page of a list: the page's items and the link to
+/// the next page, which is null on the last page.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pages {
+    items: String,
+    next: String,
+    /// Patterns of the request targets of lists whose items come in an order that differs from
+    /// run to run, such as the order of identifiers that a service makes up.
+    #[serde(default, deserialize_with = "expressions")]
+    unordered: Vec<Regex>,
+}
+
+/// Reads a list of regular expressions.
+fn expressions<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Regex>, D::Error> {
+    Vec::<String>::deserialize(deserializer)?
+        .iter()
+        .map(|pattern| Regex::new(pattern).map_err(serde::de::Error::custom))
+        .collect()
+}
+
+impl Pages {
+    /// The text of each item of the page in `body` and the text of its link, or `None` when the
+    /// body isn't a page: a JSON object with these two members only.
+    fn page(&self, body: &str) -> Option<(Vec<String>, String)> {
+        let mut members: BTreeMap<String, Box<RawValue>> = serde_json::from_str(body).ok()?;
+        let items = members.remove(&self.items)?;
+        let next = members.remove(&self.next)?;
+        let items: Vec<Box<RawValue>> = serde_json::from_str(items.get()).ok()?;
+        let items = items.iter().map(|item| item.get().to_owned()).collect();
+        members.is_empty().then(|| (items, next.get().to_owned()))
+    }
+
+    /// The exchanges as a driver wrote them, with the pages of each list joined into one exchange.
+    /// The pages are joined before any value is replaced, while each body is still JSON. The
+    /// items of an unordered list are then put in the order of `comparable`, their text as it is
+    /// compared, so two runs give them in the same order.
+    fn lists(&self, raw: &[Value], comparable: impl Fn(&str) -> String) -> Vec<Value> {
+        let mut kept: Vec<Value> = Vec::new();
+        for exchange in raw {
+            let joined = kept.last().and_then(|list| self.joined(list, exchange));
+            match (joined, kept.last_mut()) {
+                (Some(joined), Some(last)) => *last = joined,
+                _ => kept.push(exchange.clone()),
+            }
+        }
+        for list in &mut kept {
+            let unordered = list["request"]["target"]
+                .as_str()
+                .is_some_and(|target| self.unordered.iter().any(|one| one.is_match(target)));
+            let page = list["response"]["body"]
+                .as_str()
+                .filter(|_| unordered)
+                .and_then(|body| self.page(body));
+            if let Some((mut items, next)) = page {
+                items.sort_by_cached_key(|item| comparable(item));
+                list["response"]["body"] = Value::from(self.body(&items, &next));
+            }
+        }
+        kept
+    }
+
+    /// The text of a list's answer with `items` and the link `next`.
+    fn body(&self, items: &[String], next: &str) -> String {
+        format!(
+            "{{{}:[{}],{}:{next}}}",
+            Value::from(self.items.as_str()),
+            items.join(","),
+            Value::from(self.next.as_str()),
+        )
+    }
+
+    /// `page`, the exchange that asks for the next page of the list `list` holds so far, joined
+    /// to it: the list's request, and the page's answer with the items of both. `None` when
+    /// `page` doesn't ask for what `list` links to.
+    fn joined(&self, list: &Value, page: &Value) -> Option<Value> {
+        let (mut items, link) = self.page(list["response"]["body"].as_str()?)?;
+        let link: String = serde_json::from_str(&link).ok()?;
+        let target = page["request"]["target"].as_str()?;
+        let asked = list["request"]["method"] == page["request"]["method"]
+            && !target.is_empty()
+            && link.ends_with(target);
+        let (more, next) = self.page(page["response"]["body"].as_str().filter(|_| asked)?)?;
+        items.extend(more);
+        let body = self.body(&items, &next);
+        let mut joined = page.clone();
+        joined["request"] = list["request"].clone();
+        for (name, length) in joined["response"]["headers"]
+            .as_object_mut()
+            .into_iter()
+            .flatten()
+        {
+            if name.eq_ignore_ascii_case("content-length") {
+                *length = Value::from(body.len().to_string());
+            }
+        }
+        joined["response"]["length"] = Value::from(body.len());
+        joined["response"]["body"] = Value::from(body);
+        Some(joined)
+    }
+}
+
+/// Whether `next` asks again what `before` asked, as a driver wrote both: the same method,
+/// target, body or its digest, and header names, before any value is replaced. So reads of two
+/// versions aren't one request, and neither are a request without a token and the same request
+/// with one.
+/// A `GET` asked again is a client that waits for an answer to change. Any other request counts
+/// only after an answer that says to try again, a `429` or a `5xx` status, so two equal writes
+/// that both took effect stay two exchanges.
+fn asked_again(before: &Value, next: &Value) -> bool {
+    let names = |exchange: &Value| -> BTreeSet<String> {
+        let headers = exchange["request"]["headers"].as_object();
+        headers
+            .into_iter()
+            .flat_map(|headers| headers.keys())
+            .map(|name| name.to_lowercase())
+            .collect()
+    };
+    let same = ["method", "target", "body", "digest"]
+        .iter()
+        .all(|part| before["request"][part] == next["request"][part])
+        && names(before) == names(next);
+    let status = before["response"]["status"].as_u64().unwrap_or_default();
+    same && (next["request"]["method"] == "GET" || status == 429 || status >= 500)
+}
+
+/// Which exchanges are kept when a client sends the same request several times in a row.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Repeats {
+    /// Every exchange.
+    #[default]
+    All,
+    /// The last one, of a read asked again or of any request asked again after an answer that
+    /// says to try again. A client that polls or tries again gets its lasting answer last, and
+    /// how often it asked before that differs from run to run.
+    Last,
 }
 
 #[derive(Deserialize)]
@@ -99,6 +243,8 @@ pub struct Rules {
     /// what it is.
     fixed: BTreeMap<String, String>,
     known: Vec<Known>,
+    repeats: Repeats,
+    pages: Option<Pages>,
 }
 
 impl Rules {
@@ -141,7 +287,55 @@ impl Rules {
             headers: lower(file.headers),
             fixed: file.fixed,
             known: file.known,
+            repeats: file.repeats,
+            pages: file.pages,
         })
+    }
+
+    /// The exchanges of one case as they are recorded and compared, from the exchanges as a
+    /// driver wrote them, in order. With `"repeats": "last"` in the rules, a request that the
+    /// client asks again leaves only the last exchange, also when it asks for one page of a list
+    /// again. With `pages` in the rules, the pages of
+    /// one list are one exchange that holds every item, because a service chooses where a page
+    /// ends, and the items of a list that `pages` names as unordered are in the order of their
+    /// comparable text.
+    ///
+    /// # Errors
+    ///
+    /// When a part of an exchange holds a secret of the run. The error names the part.
+    pub fn case(&self, raw: &[Value], run: &Run) -> Result<Vec<Value>, String> {
+        // An item that holds a secret is refused when its exchange is made comparable.
+        let comparable = |item: &str| {
+            self.normal("item", item, run)
+                .unwrap_or_else(|_| item.to_owned())
+        };
+        // Only the last answer to a request asked again is kept, and a joined list keeps only the
+        // last page's headers and link, so every exchange is checked for secrets first.
+        for raw in raw {
+            self.exchange(raw, run)?;
+        }
+        // A page asked again is dropped before the pages are joined, so a retry between two pages
+        // doesn't split their list. A whole list asked again is dropped after.
+        let mut kept = self.lasting(raw);
+        if let Some(pages) = &self.pages {
+            kept = self.lasting(&pages.lists(&kept, comparable));
+        }
+        kept.iter().map(|raw| self.exchange(raw, run)).collect()
+    }
+
+    /// `raw` without each exchange that the client asked again right after, when the rules keep
+    /// only the last.
+    fn lasting(&self, raw: &[Value]) -> Vec<Value> {
+        let mut kept: Vec<Value> = Vec::new();
+        for raw in raw {
+            match kept.last_mut() {
+                Some(last) if self.repeats == Repeats::Last && asked_again(last, raw) => {
+                    *last = raw.clone();
+                }
+                _ => kept.push(raw.clone()),
+            }
+        }
+        kept
     }
 
     /// One exchange as it is recorded and compared, from the exchange as a driver wrote it.

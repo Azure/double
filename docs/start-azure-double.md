@@ -454,6 +454,16 @@ $ echo "exit $?"
 exit 1
 ```
 
+## Choose the caller's address that services report
+
+Key Vault's secrets answers report the caller's IPv4 address in `x-ms-keyvault-network-info`. By default, it is the address the request's connection comes from. Set `AZURE_DOUBLE_NETWORK_ADDRESS` to an IP address to report that address for every request instead:
+
+```console
+$ AZURE_DOUBLE_NETWORK_ADDRESS=203.0.113.7 azure-double start
+```
+
+The variable changes no listener and no connection. Key Vault leaves the header out when the address is an IPv6 address. A value that isn't an IP address stops `start` before any listener starts, with status `1`.
+
 ## Show secrets in signature errors
 
 When Blob Storage refuses a Shared Key signature, the error quotes the string that was signed, as Azure's does, so you can compare it with the string your client signed. By default, Azure Double [redacts the secrets](services/storage/README.md#answers-in-azures-recorded-form) in that string, such as an encryption key, and the error says so. To show them while you debug a signature, set `AZURE_DOUBLE_SHOW_SECRETS` to `1`:

@@ -27,7 +27,12 @@ pub struct Case {
     /// Each request the scenario's client sent and the response to it, as the runner saw them.
     #[serde(default)]
     exchanges: Vec<Value>,
-    /// The values of the runner's run that its exchanges hold, from the top of its file.
+    /// The values this scenario's exchanges hold that differ from the ones at the top of the
+    /// runner's file, for a runner that starts the service again for each scenario.
+    #[serde(default)]
+    replacements: BTreeMap<String, String>,
+    /// The values of the runner's run that this scenario's exchanges hold: the ones at the top of
+    /// its file, then the scenario's own.
     #[serde(skip)]
     run: Run,
     /// The harness records this from the container it read, not the runner's file.
@@ -60,6 +65,7 @@ pub fn parse(text: &str, runner: Option<&Runner>) -> Result<Vec<Case>, String> {
     for case in &mut results.cases {
         case.runner = runner.cloned();
         case.run = results.run.clone();
+        case.run.replacements.append(&mut case.replacements);
     }
     Ok(results.cases)
 }
@@ -111,12 +117,8 @@ fn compare_runner(
         if case.outcome != "passed" {
             continue;
         }
-        let own: Result<Vec<_>, _> = case
-            .exchanges
-            .iter()
-            .map(|raw| rules.exchange(raw, &case.run))
-            .collect();
-        let differences = recording.differences(rules, &case.id, &own?, &runner.versions);
+        let own = rules.case(&case.exchanges, &case.run)?;
+        let differences = recording.differences(rules, &case.id, &own, &runner.versions);
         let Some(first) = differences.first() else {
             continue;
         };
@@ -305,7 +307,7 @@ results = "/tmp/results.json"
         };
         let recorded = json!({
             "suite": "sample", "region": "eastus", "versions": {}, "skipped": {},
-            "cases": {"first": [exchange(200)], "second": [exchange(200)]},
+            "cases": {"first": [exchange(200)], "second": [exchange(200)], "own": [exchange(200)]},
         });
         let recording = Recording::parse(&recorded.to_string()).unwrap();
         let runner = |name: &str| Runner {
@@ -320,11 +322,15 @@ results = "/tmp/results.json"
                 "response": {"status": status, "headers": {}, "length": 0, "body": ""},
             })
         };
+        let mut started_again = raw(200);
+        started_again["request"]["target"] = json!("/another");
         let results = json!({
             "replacements": {"name": "account"},
             "cases": [
                 {"id": "first", "outcome": "passed", "exchanges": [raw(200)]},
                 {"id": "second", "outcome": "passed", "exchanges": [raw(404)]},
+                {"id": "own", "outcome": "passed", "exchanges": [started_again],
+                    "replacements": {"name": "another"}},
             ],
         })
         .to_string();
@@ -333,6 +339,7 @@ results = "/tmp/results.json"
         compare_runner("runner", &rules, &recording, &mut cases).unwrap();
         assert_eq!(cases[0].outcome, "passed");
         assert_eq!(cases[1].outcome, "failed");
+        assert_eq!(cases[2].outcome, "passed", "{}", cases[2].detail);
         assert_eq!(
             cases[1].detail,
             "Differences from Azure's recorded exchanges: 1. The first: exchange 1 (GET /name) \

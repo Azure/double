@@ -2509,6 +2509,99 @@
         },
         {
           "service": "key-vault",
+          "id": "answer-headers-and-body-form",
+          "name": "Answer headers and body form",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "recorded-error-messages",
+          "name": "Recorded error messages",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "bearer-challenge-without-a-scope",
+          "name": "Bearer challenge without a scope",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "vault-region-in-an-answer",
+          "name": "Vault region in an answer",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "region-of-a-vault-whose-location-is-a-display-name",
+          "name": "Region of a vault whose location is a display name",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "client-request-id-returned-without-being-asked-for",
+          "name": "Client request ID returned without being asked for",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Unresolved: every recorded request has x-ms-return-client-request-id: true, and Azure returns x-ms-client-request-id in each answer. No published Key Vault contract states the answer to a request without it. Azure Double leaves the header out.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "network-description-of-an-ipv6-caller",
+          "name": "Network description of an IPv6 caller",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The recording shows only the IPv4 form of x-ms-keyvault-network-info, so the answer to an IPv6 caller leaves the header out. The provider test an_answer_to_an_ipv6_caller_has_no_network_description checks it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
           "id": "list-vaults-inspect-or-purge-deleted-vaults-update-access-po",
           "name": "List vaults; inspect or purge deleted vaults; update access policies.",
           "apiVersion": null,

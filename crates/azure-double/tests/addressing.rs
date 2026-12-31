@@ -1330,9 +1330,7 @@ fn challenges_only_for_its_vault(trusts_root: &Arc<ClientConfig>, server: &Serve
     );
     assert_eq!(status, 401, "{head}");
     assert!(
-        head.contains(&format!(
-            r#"resource="https://vault.{suffix}:7404", scope="https://vault.{suffix}:7404/.default""#
-        )),
+        head.contains(&format!(r#"resource="https://vault.{suffix}:7404""#)),
         "a vault under {suffix} challenges for vault.{suffix}: {head}"
     );
     let (status, head, body) = exchange_at(
