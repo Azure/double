@@ -61,7 +61,8 @@ impl Run {
         };
         // When the step's own command failed, its validation doesn't run.
         let retained = output.is_some().then_some(bytes.as_slice());
-        let (failure, status, named) = self.outcome(step, &validation, retained, held, failure)?;
+        let validated = self.outcome(step, &validation, retained, held, failure)?;
+        let (failure, status, named) = (validated.failure, validated.status, validated.named);
         let unlisted = status == Some(UNLISTED);
         let own_output = status == Some(OWN_OUTPUT);
         let asked = failure
@@ -108,6 +109,7 @@ impl Run {
             asked_again: asked.is_some(),
             head: pending.head.clone(),
             asked_about: asked,
+            reports: validated.reports,
             revalidated: None,
             route,
         });

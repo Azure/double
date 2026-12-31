@@ -1,0 +1,12 @@
+{
+  "issues": [
+    {
+      "title": "Flaky test: `tests::late` in `crates/a/tests/late.rs`",
+      "body": "`tests::late` in `crates/a/tests/late.rs` failed in the package check of a factory run and passed when the same command ran again."
+    },
+    {
+      "title": "Flaky test: `next` in `crates/b/src/next.rs` or `crates/c/src/next.rs`",
+      "body": "`next` in `crates/b/src/next.rs` or `crates/c/src/next.rs` failed in the package check of a factory run and passed when the same command ran again."
+    }
+  ]
+}

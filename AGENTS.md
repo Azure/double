@@ -58,3 +58,5 @@ Read the instructions for your task before you start it. When a task spans rows,
 ## Agent routing
 
 With the [factory plugin](factory/README.md) installed, hand a bounded task to the agent that fits it. The plugin loads the [routing table](factory/com.github.copilot/hooks/routing.md), which gives each agent's role, when a session starts. Select the agent with `/agent`, or start a session with `copilot --agent azure-double:<name>`.
+
+When a factory run you started ends, [ask before you file an issue for a flaky test](docs/factory/one-shot.md#ask-before-you-file-an-issue-for-a-flaky-test). The run only drafts those issues.

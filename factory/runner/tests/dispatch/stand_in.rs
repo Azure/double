@@ -361,17 +361,18 @@ pub(crate) fn listed(expected: &str, actual: &str) -> ExitCode {
 }
 
 /// A check program, run as `noisy noisy <expected> <actual>`: exits 0 when the file `expected`,
-/// read from the working directory, has the same bytes as `actual`. Otherwise it writes the file
-/// `check-stderr.txt` from the working directory to standard error, as a check that prints a
-/// long setup log before its verdict, and exits 1.
+/// read from the working directory, has the same bytes as `actual`, and 1 otherwise. Either way it
+/// first writes the file `check-stderr.txt` from the working directory to standard error, as a
+/// check that prints a long setup log before its verdict.
 pub(crate) fn noisy(expected: &str, actual: &str) -> ExitCode {
-    if fs::read(expected).unwrap() == fs::read(actual).unwrap() {
-        return ExitCode::SUCCESS;
-    }
     std::io::stderr()
         .write_all(&fs::read("check-stderr.txt").unwrap())
         .unwrap();
-    ExitCode::FAILURE
+    if fs::read(expected).unwrap() == fs::read(actual).unwrap() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 /// A check program, run as `needs needs <expected> <actual>`: exits 0 when the file `expected`,

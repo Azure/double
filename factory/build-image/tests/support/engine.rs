@@ -24,8 +24,10 @@
 //! each provisioning log in that folder into a folder once that command has succeeded, so the
 //! check's next write to the log fails. Its provisioning container's `rpm -qa` lists the packages
 //! [`PACKAGES`] names, and its `ps` lists the container [`IN_USE`] names as running with whatever
-//! volume the filter names. Copied or linked as `cargo` ahead of every other directory on
-//! `PATH`, it records that the host's cargo ran and fails.
+//! volume the filter names. Once the file [`NO_CARGO`] names exists, a cargo container that builds
+//! the package fails as the engine does when the image has no `cargo`, with status 127. Copied or
+//! linked as `cargo` ahead of every other directory on `PATH`, it records that the host's cargo
+//! ran and fails.
 
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -111,6 +113,12 @@ pub(crate) const FAIL_RM: &str = "BUILD_IMAGE_TEST_FAIL_RM";
 /// `rustc` or `cargo`: the stand-in engine creates that container, then fails before `--rm`
 /// removes it.
 pub(crate) const FAIL_CREATED: &str = "BUILD_IMAGE_TEST_FAIL_CREATED";
+/// A file. Once it exists, the stand-in engine can't start `cargo` in a container that builds the
+/// package and runs its tests: it prints [`NOT_FOUND`] and exits with 127, as Podman does. The
+/// first such container creates the file, so without it only the later ones fail.
+pub(crate) const NO_CARGO: &str = "BUILD_IMAGE_TEST_NO_CARGO";
+/// What the stand-in engine prints when it can't start `cargo`.
+pub(crate) const NOT_FOUND: &str = "Error: crun: executable file `cargo` not found in $PATH: No such file or directory: OCI runtime attempted to invoke a command that was not found";
 
 /// The packages the provisioning container's `rpm -qa` lists, in place of [`INSTALLED`].
 pub(crate) const PACKAGES: &str = "BUILD_IMAGE_TEST_PACKAGES";
@@ -298,13 +306,23 @@ fn listed(command: &str) -> ExitCode {
 
 /// Runs the cargo container that `args`, `words` as text, describes with the fixture's cargo, in
 /// the clone the check copied in when the container works in the image's clone. It refuses
-/// `xtask run`. It removes nothing for `cargo clean`: the stand-in has no build cache to clean, and
-/// the fixture's cargo would clean the test's own.
+/// `xtask run`, and it can't start the package build once the file [`NO_CARGO`] names exists. It
+/// removes nothing for `cargo clean`: the stand-in has no build cache to clean, and the fixture's
+/// cargo would clean the test's own.
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"
 )]
 fn cargo_container(args: &[String], words: &[&str]) -> ExitCode {
+    if words.ends_with(&["test", "--workspace", "--locked"])
+        && let Some(gone) = env::var_os(NO_CARGO)
+    {
+        if Path::new(&gone).exists() {
+            say(&mut io::stderr(), NOT_FOUND);
+            return ExitCode::from(127);
+        }
+        fs::write(gone, "").unwrap();
+    }
     let at = words.iter().position(|word| *word == "cargo").unwrap();
     if words[at + 1] == "clean" {
         if env::var_os(CLEAN_FAILS).is_some() {

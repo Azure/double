@@ -34,6 +34,10 @@ Commands, in the order they ran:
 
 Terminal state: completed.
 
+Reported by the run's checks:
+
+- `select-scope`, attempt 1: `cargo test` failed once and passed when run again
+
 Actions after the run ended:
 
 1. Operator, after the run failed:

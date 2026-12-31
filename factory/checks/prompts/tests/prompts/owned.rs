@@ -202,17 +202,21 @@ fn validate_shared(
 ) -> Checked {
     let registration =
         json!({ "service": service, "base": build["base"], "commit": build["base"] });
+    let base = build["base"].as_str().unwrap_or_default();
     let based = Based {
-        crates: build["base"].as_str().unwrap_or_default(),
+        target: base,
+        crates: base,
         registration: Some(&registration),
     };
     let passed = Passed { vars, shared };
     validate_based(tree, build, listed, contract, service, &passed, &based)
 }
 
-/// The commits a build-the-fake check reads the build's start from: the protocol crates'
-/// commit, and the registration's output, or `none` for no registration.
+/// The commits a build-the-fake check reads the build's start from: the target base, or an empty
+/// string to leave that input out, the protocol crates' commit, and the registration's output, or
+/// `none` for no registration.
 pub(crate) struct Based<'a> {
+    pub(crate) target: &'a str,
     pub(crate) crates: &'a str,
     pub(crate) registration: Option<&'a Value>,
 }
@@ -286,6 +290,13 @@ fn arguments(
         "input-build-protocol-crates",
         &json!({ "base": based.crates, "commit": based.crates, "crates": [] }),
     );
+    let target = if based.target.is_empty() {
+        "none".to_owned()
+    } else {
+        let text = format!("{}\n", based.target);
+        let file = tree.write_text("input-target-base", &text);
+        file.display().to_string()
+    };
     let registration = based.registration.map_or_else(
         || "none".to_owned(),
         |registration| {
@@ -303,6 +314,7 @@ fn arguments(
             "{input:select-scope}" => scope.display().to_string(),
             "{input:build-protocol-crates}" => crates.display().to_string(),
             "{input:register-service}" => registration.clone(),
+            "{input:target-base}" => target.clone(),
             _ => arg,
         })
         .collect();
@@ -1043,6 +1055,7 @@ fn draft(tree: &Tree, build: &Value, contract: &str) -> Checked {
     let registration =
         json!({ "service": "graph", "base": build["base"], "commit": build["base"] });
     let based = Based {
+        target: build["base"].as_str().unwrap(),
         crates: build["base"].as_str().unwrap(),
         registration: Some(&registration),
     };
@@ -1717,7 +1730,8 @@ pub(crate) fn check_claim_under(
     claim: &str,
     vars: &[(&str, &str)],
 ) -> Checked {
-    claimed(tree, (base, head), claim, (&[], vars), |_| {})
+    let based = (base, base, base);
+    claimed(tree, based, head, (claim, &[]), |_| {}, vars)
 }
 
 /// Runs the check as [`check_claim`] does, after `change` edits the build's output. The
@@ -1729,15 +1743,39 @@ pub(crate) fn check_claim_with(
     flags: &[&str],
     change: impl Fn(&mut Value),
 ) -> Checked {
-    claimed(tree, (base, head), claim, (flags, &[]), change)
+    let based = (base, base, base);
+    claimed(tree, based, head, (claim, flags), change, &[])
 }
 
+/// Runs the check as [`check_claim`] does on a run whose earlier steps committed `base` on top of
+/// the target base `target`.
+pub(crate) fn check_claim_from(tree: &Tree, target: &str, base: &str, head: &str) -> Checked {
+    let based = (target, target, base);
+    claimed(tree, based, head, ("passed", &[]), |_| {}, &[])
+}
+
+/// Runs the check as [`check_claim`] does on a run whose integration step committed `integrated`,
+/// where the protocol crates and the build start, and whose `target-base` input is `target`.
+pub(crate) fn check_claim_integrated(
+    tree: &Tree,
+    target: &str,
+    integrated: &str,
+    head: &str,
+) -> Checked {
+    let based = (target, integrated, integrated);
+    claimed(tree, based, head, ("passed", &[]), |_| {}, &[])
+}
+
+/// Runs the check as [`check_claim_with`] does on a run with the target base `target`, whose
+/// protocol crates start from `crates` and whose build starts from `base`, with `vars` in its
+/// environment.
 fn claimed(
     tree: &Tree,
-    (base, head): (&str, &str),
-    claim: &str,
-    (flags, vars): (&[&str], &[(&str, &str)]),
+    (target, crates, base): (&str, &str, &str),
+    head: &str,
+    (claim, flags): (&str, &[&str]),
     change: impl Fn(&mut Value),
+    vars: &[(&str, &str)],
 ) -> Checked {
     let mut build = recorded();
     build["base"] = json!(base);
@@ -1747,7 +1785,8 @@ fn claimed(
     change(&mut output);
     let registration = json!({ "service": "graph", "base": base, "commit": base });
     let based = Based {
-        crates: base,
+        target,
+        crates,
         registration: Some(&registration),
     };
     let mut args = arguments(tree, &output, &build, &current(tree), "graph", &based);

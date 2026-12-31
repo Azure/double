@@ -4,7 +4,7 @@ When Azure Double doesn't do something you need, you can ask a coding agent to h
 
 ## Write the request
 
-The example's request, tidied from the wording the example run used. The lines about publishing a stack and fixing findings by hand were added after that run:
+The example's request, tidied from the wording the example run used. The lines about flaky tests, publishing a stack, and fixing findings by hand were added after that run:
 
 ```text
 Build the first slice of Azure/double#394 (Azure Pipelines) with the latest factory.
@@ -22,6 +22,8 @@ unless a factory defect makes it unavoidable.
 
 When the run ends:
 - File an issue for each factory defect, with evidence from the run.
+- Show me the drafts of issues for flaky tests and ask which to file, following "Ask before you
+  file an issue for a flaky test" in docs/factory/one-shot.md. File only those.
 - Publish any usable code as a stack of pull requests, following "Publish the result as a stack" in
   docs/factory/one-shot.md. You may fix review findings by hand for this.
 - Comment once on #394 with the runner summary, whether the build ran unattended, and links to the stack.
@@ -149,7 +151,20 @@ Start the run where nothing stops `runner run` before the run ends, such as a te
 
 ## Read the result
 
-`runner summary --state ../factory-state --run my-feature-1` prints the commands, how the run ended, and the actions recorded afterwards. It replaces most host paths with placeholders, so check it for other paths before you paste it. A completed run leaves its commits on the working directory's branch. Fetch them into your checkout with `git fetch ../factory-work factory/my-feature:factory/my-feature`, review them, and publish them.
+`runner summary --state ../factory-state --run my-feature-1` prints the commands, how the run ended, and the actions recorded afterwards. It replaces most host paths with placeholders, so check it for other paths before you paste it. When it lists a flaky test under `Reported by the run's checks:`, keep that line in the pull request description, and [ask before you file an issue for it](#ask-before-you-file-an-issue-for-a-flaky-test). A completed run leaves its commits on the working directory's branch. Fetch them into your checkout with `git fetch ../factory-work factory/my-feature:factory/my-feature`, review them, and publish them.
+
+## Ask before you file an issue for a flaky test
+
+A flaky test here is one that failed and then passed in the build's check, and that the run hadn't added or changed when it failed. The run drafts an issue for each one and files none, so nobody finds an issue under their name that they didn't agree to. These steps are for the agent that runs the factory, whichever agent that is, and for a person who runs it without one:
+
+1. When the run ends, look in the folder of its steps in the state folder, `../factory-state/runs/RUN/steps`, where `RUN` is the run's ID. When another workflow called the service build, look in the calling step's folder there instead, such as `resolve-difference` for a [version check](workflows/version-update.md). When the folder has no `draft-flaky-test-issues` folder, the run drafted nothing, so stop here. Otherwise make the drafts again from the run's current record, because `runner revalidate` can report a flaky test after the run made its own. From the run's working directory, run `prompts --draft-flaky-test-issues --input build-the-fake FILE`, where `FILE` is the highest-numbered file in the `build-the-fake` folder beside it. It files nothing, and prints an `issues` list with a `title` and a `body` for each flaky test. When the list is empty, stop here. After a later `runner revalidate`, start again from this step.
+2. Look for an open issue with the same title. When one exists, leave that draft out and give the person the link.
+3. Show the person each remaining draft. Say that the run hadn't changed the test when it failed, so the failure isn't their fault, and that an issue is filed under their own `gh` sign-in. Ask which drafts to file, if any.
+4. File only the drafts the person chooses, with the draft's title and body as they are. A shell runs text between backticks, so put the title in single quotes, and write the body to a file outside the repository: `gh issue create --repo Azure/double --title 'TITLE' --body-file FILE`. Link each issue on its own line below the test's report in the pull request description.
+
+When the person says no or doesn't answer, file nothing. An unattended session has nobody to answer, so it files nothing either. Permission given before the run, such as a request to file an issue for each factory defect, isn't an answer to this question. The pull request description still reports the flaky test, and a maintainer can file the issue.
+
+Don't fix the flaky test in the same change, because a contribution stays about one thing. A failing test that the build added or changed is the build's to fix, and the build's check fails until it passes.
 
 ## Publish the result as a stack
 

@@ -56,6 +56,7 @@ fn an_empty_description_lists_everything_missing() {
         "command 7",
         "command 8",
         "terminal state",
+        "report 1",
         "action 1",
         "action 2",
     ];
@@ -178,6 +179,163 @@ fn a_run_that_has_not_ended_fails() {
             "`build-the-fake`",
         ],
     );
+}
+
+/// What a check reported must be in the description. An issue linked below it doesn't get in the
+/// way.
+#[test]
+fn a_missing_report_fails() {
+    let case = Case::new("report");
+    let shown = "- `select-scope`, attempt 1: `cargo test` failed once and passed when run again";
+    assert!(case.body().contains(shown));
+    let linked = case.body().replace(shown, &format!("{shown}\n  - #1"));
+    let (code, report) = case.check(&linked, "base", "HEAD");
+    assert_eq!(code, Some(0), "{report:#}");
+    fails_with(
+        &case.check(&without(&case.body(), shown), "base", "HEAD"),
+        "report",
+        "report 1",
+        &[shown],
+    );
+}
+
+/// A report counts only where a reader of the run's section sees it, so its exact line anywhere
+/// else is a missing report.
+#[test]
+fn a_hidden_report_fails() {
+    let case = Case::new("hidden-report");
+    let shown = "- `select-scope`, attempt 1: `cargo test` failed once and passed when run again";
+    let full = case.body();
+    let missing = without(&full, shown);
+    let elsewhere = |heading: &str| missing.replace(heading, &format!("{heading}\n\n{shown}\n"));
+    for body in [
+        full.replace(shown, &format!("<!--\n{shown}\n-->")),
+        full.replace(shown, &format!("<!-- Not shown:\n\n{shown}\n\n-->")),
+        full.replace(shown, &format!("<!--\n{shown}")),
+        full.replace(shown, &format!("```text\n{shown}\n```")),
+        full.replace(shown, &format!("[^1]: {shown}")),
+        full.replace(shown, &format!("> {shown}")),
+        full.replace(shown, &format!("- Checks:\n  {shown}")),
+        full.replace(
+            shown,
+            &format!("<details>\n<summary>More</summary>\n\n{shown}\n\n</details>"),
+        ),
+        full.replace(
+            shown,
+            &format!("<div><!--\n\n{shown}\n\n<div>--></div></div>"),
+        ),
+        elsewhere("## Validation"),
+        elsewhere("## Checklist"),
+        format!("{missing}\n### Reported by the run's checks\n\n{shown}\n"),
+    ] {
+        fails_with(
+            &case.check(&body, "base", "HEAD"),
+            "report",
+            "report 1",
+            &["outside any comment or `<details>` element", shown],
+        );
+    }
+}
+
+/// A report inside a `<details>` element is hidden until the element's real closing tag. HTML that
+/// the check doesn't know, such as a tag with an attribute, is named with its line.
+#[test]
+fn a_report_after_unknown_html_fails() {
+    let case = Case::new("unknown-html");
+    let shown = "- `select-scope`, attempt 1: `cargo test` failed once and passed when run again";
+    let full = case.body();
+    let quoted = "<a title=\"</details>\">x</a>";
+    let start = full.find(shown).unwrap();
+    let after = |html: &str| format!("{}{html}\n\n{}", &full[..start], &full[start..]);
+    for (html, offset) in [
+        (format!("<details>\n{quoted}"), 1),
+        (format!("<details>\n\n{quoted}"), 2),
+        ("<div title=\"".to_owned(), 0),
+        ("<details>\n\n| a |\n|---|\n| </details> |".to_owned(), 4),
+        (
+            "| a |\n|---|\n| b |\n<br>\n```\n<details>\n```".to_owned(),
+            3,
+        ),
+        (
+            "Results:\nTest | Result\n---|---\na | b\n<br>\nThe `<details>` element".to_owned(),
+            2,
+        ),
+        (
+            "Results:\nTest | Result\n---|---\na | `b\n<br>\nc` `<!--`".to_owned(),
+            2,
+        ),
+        ("See https://example.com/a`<details>`".to_owned(), 0),
+        ("<source title=\"".to_owned(), 0),
+        (
+            "Results:\nTest | Result\n---|---\n`x | </table><details>`".to_owned(),
+            2,
+        ),
+        ("<details>\n\n[^1]: A note\n\n    </details>".to_owned(), 4),
+    ] {
+        let line = full[..start].matches('\n').count() + 1 + offset;
+        fails_with(
+            &case.check(&after(&html), "base", "HEAD"),
+            "report",
+            "report 1",
+            &[shown, &format!("Change line {line}, or")],
+        );
+    }
+    for html in [
+        "<details>\n\nx\n\n</details>",
+        "| a |\n|---|\n| b<br>c |\n<code>d</code> |",
+    ] {
+        let (code, report) = case.check(&after(html), "base", "HEAD");
+        assert_eq!(code, Some(0), "{html}\n{report:#}");
+    }
+    let below = full.replace("## Checklist", &format!("{quoted}\n\n## Checklist"));
+    let (code, report) = case.check(&below, "base", "HEAD");
+    assert_eq!(code, Some(0), "{report:#}");
+}
+
+/// A byte order mark doesn't hide the run's heading, and doesn't let a comment hide the reports.
+#[test]
+fn a_byte_order_mark_is_ignored() {
+    let case = Case::new("byte-order-mark");
+    let start = case.body().find("### Workflow run").unwrap();
+    let marked = format!("\u{feff}{}", &case.body()[start..]);
+    let (code, report) = case.check(&marked, "base", "HEAD");
+    assert_eq!(code, Some(0), "{report:#}");
+    let commented = format!("\u{feff}<!-- a\n\n{}\n-->", case.body());
+    let (code, report) = case.check(&commented, "base", "HEAD");
+    assert_eq!(code, Some(1), "{report:#}");
+}
+
+/// GitHub and the parser split lines differently at some control characters, so a description with
+/// one can't be checked.
+#[test]
+fn a_control_character_cannot_be_checked() {
+    let case = Case::new("control-character");
+    for (character, name) in [("\r", r"\r"), ("\u{b}", r"\u{b}"), ("\u{c}", r"\u{c}")] {
+        let body = format!("One\n{character}two\n{}", case.body());
+        let (code, report) = case.check(&body, "base", "HEAD");
+        assert_eq!(code, Some(1), "{report:#}");
+        let error = report["error"].as_str().unwrap();
+        let expected = format!("has the control character \"{name}\" on line 2: remove it");
+        assert!(error.ends_with(&expected), "{error}");
+    }
+}
+
+/// A report that a reader sees passes, whatever is hidden or collapsed around it.
+#[test]
+fn a_visible_report_passes() {
+    let case = Case::new("visible-report");
+    let shown = "- `select-scope`, attempt 1: `cargo test` failed once and passed when run again";
+    for around in [
+        format!("<!--\n{shown}\n-->\n\n{shown}"),
+        format!("<details>\n<summary>Log</summary>\n\n{shown}\n\n</details>\n\n{shown}"),
+        format!("#### Checks\n\n{shown}"),
+        format!("[^1]: A note\n{shown}"),
+        format!("- `another`, attempt 1: passed\n{shown}"),
+    ] {
+        let body = case.body().replace(shown, &around);
+        let (code, report) = case.check(&body, "base", "HEAD");
+        assert_eq!(code, Some(0), "{body}\n{report:#}");
+    }
 }
 
 /// Leaving out an action fails and names it, with its commit.

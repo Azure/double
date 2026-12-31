@@ -1004,8 +1004,8 @@ fn emulates((before, after): &(String, String), service: &str) -> (String, Strin
 /// The build changes only the files of the service the scenarios describe, its registered
 /// and declared crate, the `shared` files every service build may change, the crate table of the
 /// architecture page, its own suites' entries in the lists of suites, and its own entry and
-/// record in the portal's service catalog. With `package`, the check also builds the package and
-/// runs its tests at the build commit, in `place`.
+/// record in the portal's service catalog. With `package`, the target base's commit, the check
+/// also builds the package and runs its tests at the build commit, in `place`.
 pub(crate) fn owned(
     build: &Value,
     scenarios: Option<&Value>,
@@ -1013,7 +1013,7 @@ pub(crate) fn owned(
     root: &Path,
     shared: &[String],
     place: Option<Place>,
-    package: bool,
+    package: Option<&str>,
 ) -> Vec<Defect> {
     let base = text(build, "base");
     let commit = text(build, "commit");
@@ -1097,7 +1097,7 @@ fn tasks(
     (short, page): (&str, bool),
     waiting: &[(String, String)],
     place: Place,
-    package: bool,
+    package: Option<&str>,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
     let coverage = match text_at(root, commit, pins::REGISTRY) {
@@ -1120,7 +1120,7 @@ fn tasks(
             ),
             (
                 "package-failed",
-                package,
+                package.is_some(),
                 "the check can't build the package",
             ),
         ] {
@@ -1129,7 +1129,7 @@ fn tasks(
             }
         }
     };
-    if !coverage && !package {
+    if !coverage && package.is_none() {
         return defects;
     }
     match git(root, &["rev-parse", "HEAD"]) {

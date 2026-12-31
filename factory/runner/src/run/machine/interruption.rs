@@ -93,6 +93,7 @@ impl Run {
             asked_again: false,
             head: pending.head,
             asked_about: None,
+            reports: Vec::new(),
             revalidated: None,
             route: None,
         });

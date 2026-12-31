@@ -5,7 +5,7 @@ use super::{
     calls::{beside, caller},
     finish::failure_target,
     pins::Started,
-    process::{checked, limit, locate},
+    process::{checked, limit, locate, reports},
     reask::{OWN_OUTPUT, exit_status},
 };
 use crate::run::{
@@ -83,6 +83,7 @@ impl Run {
                 }
             };
             let own_output = exit_status(&ended) == Some(OWN_OUTPUT);
+            let reported = reports(&ended);
             let failure = checked(&step.id, &argv, ended).1;
             let next = failure
                 .as_ref()
@@ -95,6 +96,12 @@ impl Run {
                 passed: failure.is_none(),
                 next: next.clone(),
             });
+            let kept = &mut self.record.results[index].reports;
+            for report in reported {
+                if !kept.contains(&report) {
+                    kept.push(report);
+                }
+            }
             if let (Some(actual), Some(next)) = (failure, next) {
                 let reset = self.reject(index, &argv, actual, &next);
                 let change = Change::Revalidate { steps, reset };
