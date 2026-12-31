@@ -216,6 +216,8 @@ A snapshot stores the seed and the position in its sequence. A restored environm
 
 The seeds that the factory's generated tests record are separate, as [reference models and generated tests](../factory/README.md#reference-models-and-generated-tests) describes.
 
+`azure-double start` [sets and reports the seed](../start-azure-double.md#reproduce-generated-identifiers).
+
 **Checks.** Tests cover these cases:
 
 - Two environments with the same seed that receive the same requests in the same order generate the same identifiers and random delays.

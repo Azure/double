@@ -101,10 +101,15 @@ Generated values, such as object identifiers, come from the environment's `Rando
 | `Randomness::from_seed(seed)` | Creates a source that starts the sequence for `seed`. |
 | `seed()` | Returns the seed, so a scenario can record it. |
 | `set_seed(seed)` | Restarts the environment's sequence from `seed`. |
+| `stream(name)` | Returns the source for the sequence that `name` names under the seed, so each service draws its own identifiers and one service's requests don't change another's. |
 | `next_guid()` | Returns the next generated identifier as a `Guid`. |
 | `Randomness::guid_at(seed, position)` | Returns the identifier at `position` for `seed` without a source to step. The seed and the position stay separate inputs to a 128-bit permutation, so different pairs give different values before the version and variant bits are set. Setting those bits drops six bits, so different pairs can still give the same identifier. Graph's request identifiers use it. |
 
 A generated `Guid` carries the version and variant bits of a random UUID, as [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-4) defines them. The `Guid` type and its text, 32 lowercase hexadecimal digits in groups of 8, 4, 4, 4, and 12, separated by hyphens, live in [azure-double-guid](../crates/azure-double-guid/src/lib.rs), the one place where the shipped crates parse and format GUIDs, so generating one stays separate from reading and writing one.
+
+A `Sequence` holds a seed and a position, and many threads draw `Randomness::guid_at` identifiers from it, each at the next position.
+
+The running server offers the environment's `Randomness` to services as the `RANDOMNESS` platform handle, defined in [registry.rs](../crates/azure-double-provider/src/registry.rs). Each service's declaration requires the handle and takes its own `stream`, so service code never calls `Randomness::new`. [`azure-double start` reads the seed from `AZURE_DOUBLE_RANDOM_SEED`](start-azure-double.md#reproduce-generated-identifiers), draws one without it, and reports it as `seed` with `--output json`.
 
 The sequence comes from the SplitMix64 algorithm. The same seed gives the same values in the same order, and anyone who knows the seed can predict every value. Keys, secrets, and any other value that must be unpredictable never come from `Randomness`. Code that generates them reads the operating system's random source through `ring::rand::SystemRandom`, under a narrowly scoped `#[expect(clippy::disallowed_methods, reason = "...")]` attribute whose reason names the key or secret. Identifiers, such as a response's request identifier, aren't secrets, so they come from a seed.
 
