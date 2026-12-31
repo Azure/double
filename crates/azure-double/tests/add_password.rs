@@ -219,6 +219,7 @@ fn add_password_refuses_what_it_cannot_add() {
         json!({"displayName": 1}),
         json!({"endDateTime": "tomorrow"}),
         json!({"secretText": "chosen-by-the-caller"}),
+        json!({"displayname": null}),
     ] {
         let refused = add_password(
             &server,
