@@ -4,6 +4,20 @@ The pull request watcher reviews each open pull request in `Azure/double` whose 
 
 Several people can run a watcher at the same time, and nobody has to. A watcher claims a head before it reviews it, and other watchers skip a claimed head. It also skips a head that a person or another tool reviewed, and reviews the pull request again after a push. Reviews seldom repeat this way. When two reviews of the same head are posted at the same moment, the pull request gets both, which does no harm.
 
+## Start it from a checkout
+
+From the root of a checkout of `main`, start the watcher with GitHub Copilot CLI, or give `claude` for Claude Code:
+
+```console
+cargo xtask watch pr-watch copilot
+```
+
+The task builds the factory programs and starts `pr-watch watch`. [cargo xtask watch](../xtask.md#cargo-xtask-watch) describes it.
+
+Start the watcher this way or directly in a terminal, not by asking an agent session to run it. The watcher and its review agents never ask a question, but a session around them can turn a question in a posted review into one for you.
+
+The task passes no arguments to the agent program. To give it a model or an effort, or to use other options of the watcher, [run it](#run-it) yourself. That section also says which account to sign GitHub CLI in to, and whose pull requests the watcher reviews.
+
 ## Run it
 
 The watcher needs [GitHub CLI](https://cli.github.com/) signed in to `github.com`, Git (2.40 or later for re-reviews), the agent program, and the factory programs on `PATH`. Claude Code must be [version 2.1.248 or later](agent-dispatch/claude.md#steps-that-only-read). From the checkout root, build them with `cargo build --locked -p factory-pr-watch -p factory-pr-dispatch -p factory-runner -p factory-prompts-check -p factory-contribution-review-check`, and put `target/debug` on `PATH`. On Windows, `pr-watch` finds the other programs beside it in `target\debug`, so only `pr-watch` needs a full path. Build them together: before it claims a head, the watcher asks `agent-dispatch` whether it [supports steps that only read](agent-dispatch.md#steps-that-only-read), and it reviews nothing with one that doesn't.

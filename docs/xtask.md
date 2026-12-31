@@ -948,3 +948,13 @@ On success the task exits with status 0. After the dependency reports, the last 
 | `roots[].targets[]` | Each listed function by its production path, with its mode and result |
 
 On failure the task exits with status 1 and prints the cause to standard error. Each verification failure starts with the root's package and manifest, such as `azure-double-state-proof (crates/azure-double-state/verus/Cargo.toml):`. The task still runs the other roots, so it reports every failing root at once.
+
+## cargo xtask watch
+
+```console
+cargo xtask watch pr-watch <copilot | claude>
+```
+
+This task starts the [pull request watcher](factory/pr-watch.md) with GitHub Copilot CLI or Claude Code. It builds the watcher's programs from this checkout, puts their folder first on `PATH`, and runs the watcher unattended in this terminal until it ends. The watcher starts the agent program itself for each review, and never asks a question. It keeps its state in `pr-watch-copilot` or `pr-watch-claude` in your home folder, so you can run one with each agent program.
+
+Run it from a checkout of `main` that you keep for the watcher. On another branch the task starts nothing and exits with status 1, because the programs come from the checkout. It checks only the branch's name, so keep your own changes out of that checkout. The task doesn't pull, so run `git pull` there to get a newer watcher. On Windows, a running watcher keeps its programs from being built again.
