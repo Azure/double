@@ -62,6 +62,10 @@ const TESTS: &[harness::Test] = &[
         image::build_the_fake_runs_coverage_in_the_build_image,
     ),
     (
+        "a_refresh_is_carried_out_past_a_waiting_operation",
+        image::a_refresh_is_carried_out_past_a_waiting_operation,
+    ),
+    (
         "host_coverage_names_the_remedy",
         image::host_coverage_names_the_remedy,
     ),
@@ -405,6 +409,14 @@ const TESTS: &[harness::Test] = &[
     (
         "scenarios_question_routes_back_and_resumes",
         walk::scenarios_question_routes_back_and_resumes,
+    ),
+    (
+        "build_question_routes_back_past_uncovered_operations",
+        walk::build_question_routes_back_past_uncovered_operations,
+    ),
+    (
+        "partly_waiting_operation_still_needs_a_test",
+        walk::partly_waiting_operation_still_needs_a_test,
     ),
     (
         "no_request_client_routes_back_to_scope",

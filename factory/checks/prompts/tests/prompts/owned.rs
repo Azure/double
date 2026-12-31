@@ -59,6 +59,7 @@ fn scenarios_for(build: &Value) -> Value {
         .map(|entry| {
             json!({
                 "case": { "id": entry["id"], "expected_result": entry["expected_result"] },
+                "covers": entry["covers"],
                 "locked": entry["status"] == "implemented",
                 "required": true
             })
@@ -1543,6 +1544,23 @@ pub(crate) fn check_claim(
     flags: &[&str],
 ) -> Checked {
     check_claim_with(tree, (base, head), claim, flags, |_| {})
+}
+
+/// Runs the check as [`check_under`] does under contract 14, on a build that leaves its first
+/// scenario, which covers `operation`, waiting on a question for discovery.
+pub(crate) fn check_waiting(tree: &Tree, base: &str, head: &str, operation: &str) -> Checked {
+    let mut build = recorded();
+    build["base"] = json!(base);
+    build["commit"] = json!(head);
+    let waiting = &mut build["scenarios"][0];
+    waiting["status"] = json!("not-implemented");
+    waiting["reason"] = json!("It waits on a question for discovery.");
+    let id = waiting["id"].clone();
+    build["needs_evidence"] =
+        json!({ "discover-behavior": [{ "question": "What happens?", "scenarios": [id] }] });
+    let mut listed = build.clone();
+    listed["scenarios"][0]["covers"] = json!([operation]);
+    validate_against(tree, &build, &listed, "14", "graph", &[])
 }
 
 /// Runs the check as [`check_claim`] does, with `vars` in its environment.

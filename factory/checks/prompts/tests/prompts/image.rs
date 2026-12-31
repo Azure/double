@@ -8,7 +8,8 @@ use crate::engine::{
     BREAK, CHECKED, FAIL_CREATED, MOVE, PROVISIONED, STAND_IN_IMAGE, committed_pins, options,
 };
 use crate::owned::{
-    check_claim, check_claim_under, check_claim_with, check_under, commit, git, pin_graph,
+    check_claim, check_claim_under, check_claim_with, check_under, check_waiting, commit, git,
+    pin_graph,
 };
 use crate::support::{Checked, Tree, repo};
 use serde_json::json;
@@ -21,10 +22,10 @@ use std::{
 const CHECK: [&str; 5] = ["--quiet", "--locked", "xtask", "coverage", "--check"];
 
 /// The task's refresh, which the check runs to carry out a finding's remedy.
-const REFRESH: [&str; 4] = ["--locked", "xtask", "coverage", "--refresh"];
+const REFRESH: [&str; 5] = ["--quiet", "--locked", "xtask", "coverage", "--refresh"];
 
 /// The task's table write, which the check runs to carry out a finding's remedy.
-const WRITE: [&str; 3] = ["--locked", "xtask", "coverage"];
+const WRITE: [&str; 4] = ["--quiet", "--locked", "xtask", "coverage"];
 
 /// The copy's root as the engine's host sees it.
 fn root(tree: &Tree) -> PathBuf {
@@ -242,6 +243,39 @@ pub(crate) fn build_the_fake_runs_coverage_in_the_build_image() {
         "[\"coverage\"]\n"
     );
     assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+}
+
+/// The write modes fail while a waiting operation has no test. The check still tells the build to
+/// commit the refreshed snapshot, and reports neither the missing marker nor the failed write.
+pub(crate) fn a_refresh_is_carried_out_past_a_waiting_operation() {
+    let tree = Tree::new("image-refresh-waiting");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    fs::write(tree.work().join("uncovered"), "graph Users_Get").unwrap();
+    fs::write(
+        tree.work().join("findings"),
+        "docs/services/specs.json has no entry for the spec pin of graph. Run `cargo xtask coverage --refresh`.\n\
+         crates/graph/src/lib.rs:1 names the operation Users_Get, but no test has a `// covers: graph Users_Get` marker. Mark the HTTP test that sends it.\n",
+    )
+    .unwrap();
+    let result = check_waiting(&tree, &base, &own, "Users_Get");
+    let found: Vec<&str> = result
+        .stderr
+        .lines()
+        .filter(|line| line.starts_with("build-the-fake: operations-check: "))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "build-the-fake: operations-check: docs/services/specs.json has no entry for the spec pin of graph. The check ran `cargo xtask coverage --refresh` in the build image, which left its changes under `docs/services` and in `docs/services.md` in the worktree; commit them."
+        ],
+        "{}",
+        result.stderr
+    );
+    assert_eq!(
+        fs::read_to_string(tree.work().join("docs/services/specs.json")).unwrap(),
+        "[\"coverage\", \"--refresh\"]\n"
+    );
 }
 
 /// With the host's cargo the check carries out no remedy, so a finding keeps the task's own.

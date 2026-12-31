@@ -10,8 +10,8 @@ use crate::{
     rerun::prior,
     stand_in::{self, retain_evidence},
     support::{
-        CONTRACT, Checked, Tree, WORKFLOW, authorized, both_scope, checked, fixture,
-        official_scope, repo, scenario,
+        CONTRACT, Checked, NEXT_BUILD_COVERS, Tree, WORKFLOW, authorized, both_scope, checked,
+        fixture, official_scope, repo, scenario,
     },
 };
 use serde_json::{Map, Value, json};
@@ -2582,6 +2582,110 @@ pub(crate) fn scenarios_question_routes_back_and_resumes() {
             .is_none(),
         "the question was read as earlier scenarios: {}",
         orders[4]
+    );
+}
+
+/// The fixture's build with each of `waiting` left not implemented while discovery is asked
+/// [`LIST_QUESTION`].
+fn build_waiting_on_discovery(waiting: &[&str]) -> Value {
+    let mut build = fixture("build-the-fake");
+    let source = build["scenarios"][1]["sources"][0].clone();
+    for id in waiting {
+        let entry = scenario(&mut build, id);
+        let tests = entry["tests"].take();
+        entry["tests"] = json!([]);
+        entry["status"] = json!("not-implemented");
+        entry["reason"] = json!(LIST_QUESTION);
+        entry["sources"] = json!([source]);
+        build["tests"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|test| !tests.as_array().unwrap().contains(test));
+    }
+    build["needs_evidence"] = json!({
+        "discover-behavior": [{ "question": LIST_QUESTION, "scenarios": waiting }]
+    });
+    build
+}
+
+/// A walk whose first build asks discovery about `waiting` while the coverage task finds no test
+/// for each of `uncovered`.
+fn walk_uncovered(test: &str, waiting: &[&str], uncovered: &[&str]) -> Walk {
+    let answers = [
+        (
+            "discover-behavior",
+            vec![
+                fixture("discover-behavior"),
+                discovery_answering_the_list_question(),
+            ],
+        ),
+        (
+            "build-the-fake",
+            vec![
+                build_waiting_on_discovery(waiting),
+                fixture("build-the-fake"),
+            ],
+        ),
+    ];
+    let walk = Walk::new(test, &fixture("references"), &answers);
+    // The stand-in's file isn't part of the build, so Git ignores it.
+    fs::write(walk.tree.work().join(".git/info/exclude"), "uncovered\n").unwrap();
+    fs::write(walk.tree.work().join("uncovered"), uncovered.join("\n")).unwrap();
+    walk
+}
+
+/// A build whose question leaves every scenario of an operation waiting passes coverage for that
+/// operation, so the run routes the question to discovery and builds again with the answer. An
+/// open scenario that isn't locked can't be implemented, so it doesn't hold the operation back.
+pub(crate) fn build_question_routes_back_past_uncovered_operations() {
+    let walk = walk_uncovered(
+        "walk-uncovered-waiting",
+        &[
+            "rg-create-or-update",
+            "rg-check-existence-absent",
+            "rg-check-existence-present",
+        ],
+        &[
+            NEXT_BUILD_COVERS,
+            "arm ResourceGroups_CreateOrUpdate",
+            "arm ResourceGroups_CheckExistence",
+        ],
+    );
+    let out = checked(&walk.run_copilot("rg-uncovered-waiting"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    let mut expected = vec![
+        "select-scope",
+        "discover-behavior",
+        "write-and-validate-scenarios",
+        "build-protocol-crates",
+        "build-the-fake",
+        "discover-behavior",
+        "build-the-fake",
+    ];
+    expected.extend(AFTER_BUILD);
+    assert_eq!(walk.steps(), expected);
+}
+
+/// An operation with a scenario that doesn't wait still needs its covering test.
+pub(crate) fn partly_waiting_operation_still_needs_a_test() {
+    let walk = walk_uncovered(
+        "walk-uncovered-partly",
+        &["rg-check-existence-absent"],
+        &["arm ResourceGroups_CheckExistence"],
+    );
+    let out = checked(&walk.run_copilot("rg-uncovered-partly"));
+    assert_eq!(out.code, Some(3), "{}{}", out.stdout, out.stderr);
+    let status = walk.runner("rg-uncovered-partly", "status", &[]);
+    assert!(
+        status.contains("`// covers: arm ResourceGroups_CheckExistence`"),
+        "{status}"
+    );
+    assert_eq!(
+        walk.steps()
+            .iter()
+            .filter(|step| *step == "discover-behavior")
+            .count(),
+        1
     );
 }
 
