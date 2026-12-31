@@ -708,14 +708,16 @@ fn an_inactive_alias_of_a_patched_dependency_is_not_counted() {
 }
 
 #[test]
-fn a_patched_dependency_shared_with_an_optional_alias_is_ambiguous() {
+fn a_non_optional_dependency_is_read_though_an_optional_alias_shares_it() {
     let pair = patching_support_twice(
         "binary-patched-shared",
         "support/extra",
         "",
         "\"support/extra\"",
     );
-    assert_ambiguous(&pair, "support/extra");
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
 }
 
 #[test]
