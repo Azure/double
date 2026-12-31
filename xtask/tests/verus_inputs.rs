@@ -217,6 +217,131 @@ fn a_cfg_attr_whose_condition_is_unsettled_names_the_declaration() {
     );
 }
 
+/// Lists `source`, a copy of the sample's library, as the proof source under `module` and runs
+/// the input check. The check has passed once it asks for the solver.
+fn check_copy(pair: &Scratch, library: &str, source: &str, module: &str) -> String {
+    pair.write(&format!("crates/proof-sample/{source}"), library);
+    pair.write(
+        SAMPLE_PROOF,
+        &pair
+            .read(SAMPLE_PROOF)
+            .replace("../src/lib.rs", &format!("../{source}")),
+    );
+    pair.write(
+        PINS,
+        &pair
+            .read(PINS)
+            .replace("proof-sample/src/lib.rs", &format!("proof-sample/{source}"))
+            .replace(SAMPLE_TARGET, &format!("proof_sample::{module}::larger")),
+    );
+    let output = pair
+        .command()
+        .env_remove("VERUS_Z3_PATH")
+        .output()
+        .expect("xtask starts");
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn follows_the_folder_that_an_inline_module_path_selects() {
+    // Each case declares `copy` in an inline module, in the library or in a module file of it.
+    for (name, declaring, text, selected, unselected, module) in [
+        (
+            "outer",
+            "src/lib.rs",
+            "#[path = \"other\"]\nmod outer {\n    mod copy;\n}\n",
+            "src/other/copy.rs",
+            "src/outer/copy.rs",
+            "outer::copy",
+        ),
+        (
+            "inner-attribute",
+            "src/lib.rs",
+            "mod outer {\n    #![path = \"other\"]\n    mod copy;\n}\n",
+            "src/other/copy.rs",
+            "src/outer/copy.rs",
+            "outer::copy",
+        ),
+        // The outermost path starts at the declaring file's folder, not at `src/declaring`.
+        (
+            "module-file",
+            "src/declaring.rs",
+            "#[path = \"other\"]\nmod outer {\n    mod copy;\n}\n",
+            "src/other/copy.rs",
+            "src/declaring/other/copy.rs",
+            "declaring::outer::copy",
+        ),
+        // A nested path starts at the folder of the inline module around it.
+        (
+            "nested",
+            "src/declaring.rs",
+            "mod outer {\n    #[path = \"../other\"]\n    mod inner {\n        mod copy;\n    }\n}\n",
+            "src/declaring/other/copy.rs",
+            "src/declaring/outer/inner/copy.rs",
+            "declaring::outer::inner::copy",
+        ),
+    ] {
+        for (source, accepted) in [(unselected, false), (selected, true)] {
+            let pair = Scratch::pair(&format!("inline-path-{name}-{accepted}"));
+            let library = pair.read(SAMPLE);
+            if declaring == "src/lib.rs" {
+                pair.write(SAMPLE, &format!("{library}\n{text}"));
+            } else {
+                pair.write(SAMPLE, &format!("{library}\nmod declaring;\n"));
+                pair.write(&format!("crates/proof-sample/{declaring}"), text);
+            }
+            let stderr = check_copy(&pair, &library, source, module);
+            let expected = if accepted {
+                "VERUS_Z3_PATH".to_owned()
+            } else {
+                format!("crates/proof-sample/{source} is not a module of proof-sample")
+            };
+            assert!(stderr.contains(&expected), "{name}: {stderr}");
+        }
+    }
+}
+
+#[test]
+fn reports_an_inline_module_path_that_it_cannot_settle() {
+    let conditional = "is behind cfg_attr(feature = \"copy\", path = \"other\")";
+    let unreadable = "can't tell which folder holds mod copy;";
+    for (name, attribute, source, expected) in [
+        // The check doesn't decode escapes, so it can't tell what this names.
+        (
+            "escaped",
+            "path = \"oth\\x65r\"",
+            "src/outer/copy.rs",
+            unreadable,
+        ),
+        (
+            "conditional-default",
+            "cfg_attr(feature = \"copy\", path = \"other\")",
+            "src/outer/copy.rs",
+            conditional,
+        ),
+        (
+            "conditional-named",
+            "cfg_attr(feature = \"copy\", path = \"other\")",
+            "src/other/copy.rs",
+            conditional,
+        ),
+    ] {
+        let pair = Scratch::pair(&format!("inline-path-{name}"));
+        let library = pair.read(SAMPLE);
+        pair.write(
+            SAMPLE,
+            &format!("{library}\n#[{attribute}]\nmod outer {{\n    mod copy;\n}}\n"),
+        );
+        let stderr = check_copy(&pair, &library, source, "outer::copy");
+        let line = library.lines().count() + 4;
+        assert!(
+            stderr.contains(&format!("crates/proof-sample/src/lib.rs:{line}: ")),
+            "{name}: {stderr}"
+        );
+        assert!(stderr.contains(expected), "{name}: {stderr}");
+    }
+}
+
 /// Preparation reads the listed manifests one per line, so the pins can't give a manifest path a
 /// line break. The listing and the check both refuse one and name its proof.
 fn rejects_a_manifest_path_with_a_line_break(name: &str, args: &[&str]) {
