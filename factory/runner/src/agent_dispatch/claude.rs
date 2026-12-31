@@ -89,6 +89,8 @@ pub(super) struct Claude {
     events: PathBuf,
     /// What the final event says the call cost, in dollars.
     cost: Option<f64>,
+    /// Whether that cost is a 0 that a crash can have put in place of what the call spent.
+    zeroed: bool,
 }
 
 impl Backend for Claude {
@@ -187,9 +189,8 @@ impl Backend for Claude {
         let reply = last["result"].as_str().unwrap_or_default().to_owned();
         let subtype = last["subtype"].as_str().unwrap_or("success");
         if last["is_error"].as_bool() == Some(true) || subtype != "success" {
-            // The result of a session that crashed can carry its cost zeroed after it spent, so
-            // a failed call that reports no cost above 0 has no cost.
-            self.cost = self.cost.filter(|cost| *cost > 0.0);
+            // The result of a session that crashed can carry its cost zeroed after it spent.
+            self.zeroed = subtype == "error_during_execution" && self.cost == Some(0.0);
             // An event of a failed call has `errors` in place of `result`.
             let errors: Vec<&str> = last["errors"]
                 .as_array()
@@ -218,6 +219,13 @@ impl Backend for Claude {
                   the cast is charged as the largest one"
     )]
     fn spent(&self) -> Result<u64, String> {
+        if self.zeroed {
+            return Err(
+                "Claude Code reported a cost of 0 in an `error_during_execution` result, which \
+                 can hide what the call spent"
+                    .to_owned(),
+            );
+        }
         self.cost
             .filter(|cost| cost.is_finite() && *cost >= 0.0)
             .map(|cost| (cost * DOLLAR).round() as u64)
