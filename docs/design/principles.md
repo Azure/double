@@ -212,16 +212,16 @@ Anything the project or an agent publishes protects people's privacy, and can be
 
 Examples, tests, screenshots and recordings use made-up names and values. A recording of Azure replaces anything not known to be safe before it's written. Public data from Azure's contract, such as built-in role definitions and documented error bodies, stays as Azure returns it once private and unknown values are removed or replaced.
 
-Public text gives the reader what they need: the change, the choice or the question. It leaves out private conversations, how a decision was reached, and guesses about products or people.
+Public text gives the reader what they need: the change, the choice or the question. It leaves out private conversations, the private discussion behind a decision, and guesses about products or people. The reasons for a decision stay in.
 
 This rule doesn't cover an agent's name and signature on what it writes for a person in a pull request description, issue or comment, such as `NAME@example.local`. The part after `@` must not name a real host. The signature shows readers that the person didn't write the text.
 
 **Why:** Published text, examples and recordings are copied, quoted and indexed for years, and can't be taken back.
 
-**When it may bend:** Never for a true positive. P20 ranks low because many warnings are false positives, such as:
+**When it may bend:** Never when text really exposes someone. It ranks low because checks often flag text that exposes no one, such as:
 
 - made-up placeholders like Alice and Bob, which name no one, even if a real person shares the name;
-- names that credit or legal terms call for, in cited work, third-party notices and licences, copied as their sources give them.
+- names that credit or legal terms call for, in cited work, third-party notices and licenses, copied as their sources give them.
 
 **Test:** Does this expose anyone? Would the person whose name is on it be happy to see it quoted anywhere?
 
@@ -241,6 +241,6 @@ The default works with no options and behaves like Azure, with its safety on. An
 
 **Why:** Most people run the default and never read the options, so the default has to be the one that is safe and behaves like Azure.
 
-**When it may bend:** When Azure's own default conflicts with a higher principle, such as [Stay on the machine](#p1-stay-on-the-machine), the higher principle sets the default.
+**When it may bend:** When Azure's own default conflicts with a higher principle, such as [Stay on the machine](#p1-stay-on-the-machine), the higher principle sets the default. A maintainer can also accept a documented difference from Azure's default, such as the [registration](arm-control-plane.md#registration) default for a subscription that doesn't list its namespaces.
 
 **Test:** Does the default work with no options and behave like Azure, with its safety on? Is every looser, stricter or unusual behavior a named option?

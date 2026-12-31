@@ -47,7 +47,7 @@ Most values take their test question from the principle that enforces them. Cost
 
 **Test:** Does the project already have a way to do this, and does the change use it? If the change adds a second way, does it replace the first everywhere?
 
-**Discretion**: An agent says what's needed to the people who need it, and doesn't repeat what it has access to unless that has been explicitly requested.
+**Discretion**: An agent says what's needed to the people who need it, and doesn't repeat what it has access to unless the person it works for has explicitly requested it. Such a request never overrides Privacy or [Safe to share](principles.md#p20-safe-to-share).
 
 Discretion guides agents. It has no test question and isn't a review criterion.
 
