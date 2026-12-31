@@ -721,6 +721,40 @@ fn a_non_optional_dependency_is_read_though_an_optional_alias_shares_it() {
 }
 
 #[test]
+fn a_dependency_for_an_inactive_target_does_not_borrow_an_aliass_features() {
+    let pair = patching_support(
+        "binary-patched-inactive-target",
+        "support/extra",
+        "[dependencies]\n\
+         secondary = { package = \"support\", version = \"=0.1.0\", optional = true }\n\
+         [target.'cfg(any())'.dependencies]\nsupport = \"=0.1.0\"\n\
+         [features]\ndefault = [\"secondary/extra\"]\n",
+    );
+    name_library_secondary(&pair, "crates/proof-sample/support/Cargo.toml");
+    assert_ambiguous(&pair, "support/extra");
+}
+
+#[test]
+fn a_binary_with_ambiguous_features_does_not_rule_out_the_library() {
+    let pair = patching_support_twice(
+        "binary-patched-alias-library",
+        "secondary/extra",
+        "",
+        "\"support/extra\"",
+    );
+    pair.write(SAMPLE, "//! The sample library.\n\nmod copy;\n");
+    pair.write(
+        PINS,
+        &pair
+            .read(PINS)
+            .replace("sample_tool::copy::larger", "proof_sample::copy::larger"),
+    );
+    let output = pair.command().env_remove("VERUS_Z3_PATH").output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
+}
+
+#[test]
 fn two_optional_declarations_of_a_patched_dependency_are_ambiguous() {
     let pair = patching_support_twice(
         "binary-patched-optional",

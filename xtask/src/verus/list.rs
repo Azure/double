@@ -224,28 +224,35 @@ pub(super) fn check(root: &Path, proof: &Proof) -> Result<(Vec<Target>, Inputs)>
     }
     if prefixes.is_empty() {
         let mut unfollowed = None;
-        for (binary, from, required) in &skipped {
+        for (binary, from, reason) in &skipped {
             match modules(root, from, &source) {
                 Some(Ok(_)) => {
-                    return Err(format!(
-                        "{} is a module of {} only through binary {binary}, whose \
-                         required-features {required:?} a default build doesn't enable",
-                        proof.source, proof.production
-                    )
+                    return Err(match reason {
+                        SkipReason::Disabled(required) => format!(
+                            "{} is a module of {} only through binary {binary}, whose \
+                             required-features {required:?} a default build doesn't enable",
+                            proof.source, proof.production
+                        ),
+                        SkipReason::Unresolved(error) => error.clone(),
+                    }
                     .into());
                 }
                 Some(Err(error)) => {
-                    unfollowed.get_or_insert((binary, error));
+                    unfollowed.get_or_insert_with(|| match reason {
+                        SkipReason::Disabled(_) => format!(
+                            "couldn't follow binary {binary}, which a default build skips: {error}"
+                        ),
+                        SkipReason::Unresolved(features) => {
+                            format!("couldn't follow binary {binary}: {error}; {features}")
+                        }
+                    });
                 }
                 None => {}
             }
         }
         let missing = format!("{} is not a module of {}", proof.source, proof.production);
         return Err(match unfollowed {
-            Some((binary, error)) => format!(
-                "{missing} as far as the check can tell: it couldn't follow binary {binary}, \
-                 which a default build skips: {error}"
-            ),
+            Some(reason) => format!("{missing} as far as the check can tell: it {reason}"),
             None => missing,
         }
         .into());
@@ -293,9 +300,14 @@ fn library(root: &Path, manifest: &str, name: &str) -> Result<(String, PathBuf, 
 /// A production crate's name and canonical root source.
 type Crate = (String, PathBuf);
 
-/// A binary that doesn't count as production: its target name, canonical root source and the
-/// `required-features` that a default build doesn't all enable.
-type Skipped = (String, PathBuf, Vec<String>);
+/// A binary that doesn't count as production: its target name, canonical root source and why
+/// the check didn't count it.
+type Skipped = (String, PathBuf, SkipReason);
+
+enum SkipReason {
+    Disabled(Vec<String>),
+    Unresolved(String),
+}
 
 /// The crates of a production package that a default build compiles, its library and the
 /// binaries whose required features that build enables, and the binaries left out.
@@ -318,19 +330,27 @@ fn crates(root: &Path, package: &Value, name: &str) -> Result<(Vec<Crate>, Vec<S
             .collect::<Option<_>>()
             .ok_or("a required feature isn't a string")?;
         let mut skip = false;
+        let mut unresolved = None;
         if binary && !required.is_empty() {
             let default = match &mut resolved {
                 Some(default) => default,
                 empty => empty.insert(DefaultBuild::resolve(root, name)?),
             };
             for feature in &required {
-                skip |= !default
-                    .enables(root, package, feature)
-                    .map_err(|error| format!("binary {krate} requires {feature:?}: {error}"))?;
+                match default.enables(root, package, feature) {
+                    Ok(enabled) => skip |= !enabled,
+                    Err(error) => {
+                        unresolved = Some(format!("binary {krate} requires {feature:?}: {error}"));
+                        break;
+                    }
+                }
             }
         }
-        if skip {
-            skipped.push((krate.to_owned(), source, required));
+        let reason = unresolved
+            .map(SkipReason::Unresolved)
+            .or_else(|| skip.then_some(SkipReason::Disabled(required)));
+        if let Some(reason) = reason {
+            skipped.push((krate.to_owned(), source, reason));
         } else {
             built.push((krate.replace('-', "_"), source));
         }
@@ -467,7 +487,9 @@ fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<
         if own.peek().is_none() {
             continue;
         }
-        if declarations.len() > 1 && own.all(|entry| entry["optional"] == true) {
+        if declarations.len() > 1
+            && !own.any(|entry| entry["optional"] == false && entry["target"].is_null())
+        {
             let quoted: Vec<_> = declarations.into_iter().collect();
             return Err(format!(
                 "the declarations `{}` share one resolved dependency, so the check can't tell \
@@ -500,10 +522,10 @@ fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<
 /// doesn't apply to a path declaration, which claims only strictly.
 ///
 /// Declarations by more than one name can claim one dependency, strictly or loosely. Cargo
-/// accepts them all enabled together, and the resolve data doesn't say which of them are. A
-/// non-optional declaration is always one of them, so `named_packages` reads the dependency
-/// through its name, and stops rather than guess through a name declared only as optional. One
-/// name declared for two kinds or targets is one dependency to `required-features`.
+/// accepts them all enabled together, and the resolve data doesn't say which of them are. An
+/// unconditional, non-optional declaration is always one of them. A target-specific declaration
+/// can be inactive even if it isn't optional. One name declared for two kinds or targets is one
+/// dependency to `required-features`.
 fn claimants<'a>(declared: &[&'a Value], linked: &Value, found: &Value) -> Result<Vec<&'a Value>> {
     let version = Version::parse(found["version"].as_str().ok_or("missing package version")?)?;
     let mut loose = Vec::new();
