@@ -112,7 +112,7 @@ fn sdk(tree: &Path, folder: &str) -> Option<(String, String)> {
         .find_map(|folder| {
             let containerfile = format!("{}/Client.Containerfile", folder.display());
             let text = fs::read_to_string(tree.join(&containerfile)).ok()?;
-            let image = pinned_image(&text, DOTNET_SDK.trim_end_matches(':'))?.to_owned();
+            let image = pinned_image(&text, DOTNET_SDK.trim_end_matches(':'))?;
             Some((containerfile, image))
         })
 }

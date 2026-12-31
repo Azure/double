@@ -52,15 +52,34 @@ pub(crate) fn dotnet_script(command: &str) -> String {
 
 /// The first image of `repository`, such as [`DOTNET_SDK`], that a `FROM` instruction of a
 /// Containerfile names. It reads no image that a build argument gives.
-pub(crate) fn pinned_image<'a>(containerfile: &'a str, repository: &str) -> Option<&'a str> {
-    containerfile
+pub(crate) fn pinned_image(containerfile: &str, repository: &str) -> Option<String> {
+    instructions(containerfile).iter().find_map(|instruction| {
+        let mut words = instruction.split_whitespace();
+        words.next()?.eq_ignore_ascii_case("FROM").then_some(())?;
+        let image = words.find(|word| !word.starts_with("--"))?;
+        image.contains(repository).then(|| image.to_owned())
+    })
+}
+
+/// The instructions of a Containerfile, each as one line. As the Dockerfile reference describes,
+/// a line that ends in `\` continues on the next, and comment and empty lines are left out, also
+/// from the middle of an instruction.
+fn instructions(containerfile: &str) -> Vec<String> {
+    let mut instructions = Vec::new();
+    let mut instruction = String::new();
+    let lines = containerfile
         .lines()
-        .filter_map(|line| {
-            let mut words = line.split_whitespace();
-            words.next()?.eq_ignore_ascii_case("FROM").then_some(())?;
-            words.find(|word| !word.starts_with("--"))
-        })
-        .find(|image| image.contains(repository))
+        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'));
+    for line in lines {
+        if let Some(part) = line.trim_end().strip_suffix('\\') {
+            instruction.push_str(part);
+        } else {
+            instruction.push_str(line);
+            instructions.push(std::mem::take(&mut instruction));
+        }
+    }
+    instructions.push(instruction);
+    instructions
 }
 
 /// The `--volume` value that mounts `source` at `target`.

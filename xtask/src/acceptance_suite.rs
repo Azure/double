@@ -666,7 +666,7 @@ fn dotnet(
     fs::create_dir_all(output)?;
     stream(&mut dotnet_run(
         ENGINE,
-        sdk,
+        &sdk,
         tree,
         project,
         None,

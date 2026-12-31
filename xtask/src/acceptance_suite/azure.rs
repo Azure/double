@@ -145,7 +145,7 @@ impl Program {
                     Command::new(ENGINE)
                         .args(["run", "--rm", "--workdir", "/acceptance", "--volume"])
                         .arg(mount(output, "/acceptance"))
-                        .args(["--entrypoint", "npm", image, "ci"])
+                        .args(["--entrypoint", "npm", image.as_str(), "ci"])
                         .args(["--ignore-scripts", "--no-audit", "--no-fund"]),
                 )?;
                 image
@@ -158,12 +158,12 @@ impl Program {
                     Command::new(ENGINE)
                         .args(["run", "--rm", "--volume"])
                         .arg(mount(output, "/acceptance"))
-                        .args([image, "bash", "-euc", PYTHON_PACKAGES]),
+                        .args([image.as_str(), "bash", "-euc", PYTHON_PACKAGES]),
                 )?;
                 image
             }
         };
-        Ok(image.to_owned())
+        Ok(image)
     }
 
     /// The program that starts it, and its file.
