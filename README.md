@@ -31,6 +31,12 @@ If you installed the Linux CLI, run `azure-double start`. The [startup guide](do
 
 Open the [local portal](http://127.0.0.1:7400/). If you started Azure Double in a container, follow [Getting Started](docs/getting-started.md) to sign in and list a test subscription. To remove the Podman container and its test state, run `podman rm -f double`.
 
+## Services
+
+Azure Double emulates parts of Azure services. [Emulated Services](docs/services.md#emulated-services) shows each service's status, and [API Coverage](docs/services.md#api-coverage) counts the REST operations it implements for each pinned specification. [Not Emulated](docs/services.md#not-emulated) lists well-known services without an emulator.
+
+✅ Implemented · 🚧 Implemented for an earlier API version · 🟡 Partially implemented · ❌ Not implemented
+
 ## Documentation
 
 - **Learn:** [Why Azure Double?](docs/motivation.md), [Getting Started](docs/getting-started.md), [Services](docs/services.md), [Clients](docs/clients/README.md), [Samples](docs/samples/contoso-dotnet.md)
