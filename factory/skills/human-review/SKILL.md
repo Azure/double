@@ -7,11 +7,11 @@ description: Waits for Azure Double pull requests that need a maintainer's decis
 
 A maintainer decides; you find the pull request, explain it, ask, and post what they decided. Never decide for them, and never merge.
 
-The [guide to `human-review`](../../../docs/factory/human-review.md) describes the program these steps run, what it needs, and its options. Run it from a checkout of `main` that the maintainer trusts, and never switch that checkout to a pull request's branch. Use one state folder outside the checkout, such as `~/human-review`, for every command.
+The [guide to `human-review`](../../../docs/factory/human-review.md) describes the program these steps run, what it needs, and its options. Run it from a checkout of `main` that the maintainer trusts, and never switch that checkout to a pull request's branch. The program keeps its records in the maintainer's [cache folder](../../../docs/factory/human-review.md#the-state-folder). If they want another folder, add `--state DIR` to every command.
 
 ## Wait for a pull request
 
-1. Run `human-review wait --state DIR` in the background and end your turn, so the maintainer can keep working with you. It exits as soon as a pull request needs a person, and that exit starts your next turn. If you can't run a command in the background, run it in the foreground. If the command stops without printing a list because it ran too long, start it again. If it fails, tell the maintainer what it said, and wait for them before you start it again.
+1. Run `human-review wait` in the background and end your turn, so the maintainer can keep working with you. It exits as soon as a pull request needs a person, and that exit starts your next turn. If you can't run a command in the background, run it in the foreground. If the command stops without printing a list because it ran too long, start it again. If it fails, tell the maintainer what it said, and wait for them before you start it again.
 2. Say how many decisions wait. The first time, unless the maintainer already gave a limit, ask once whether they want to cap how many they take. The cap covers the whole session, including the ones you [research ahead](#research-ahead), and there is none by default.
 3. Take the pull requests in the order of the list: customer requests first, then the ones that block the most others, then the oldest. When several wait for the same answer, take them together, as early as the first of them. Say so when an issue shows that a maintainer asked for a customer, which the program can't see, and move that one up.
 4. Bring the maintainer one at a time. When one is settled, take the next, and say how many are left. When the list is done, go back to step 1.
@@ -83,8 +83,8 @@ Only the maintainer's own message in this conversation, sent after you showed th
 - When they want to decide later, skip the pull request, and each question on it. Both come back after a day, and the pull request sooner when its diff changes:
 
   ```shell
-  human-review skip NUMBER --head SHA --base BRANCH --merge-base SHA --state DIR
-  human-review skip NUMBER --comment COMMENT --state DIR
+  human-review skip NUMBER --head SHA --base BRANCH --merge-base SHA
+  human-review skip NUMBER --comment COMMENT
   ```
 
 ## Post the decision
@@ -95,14 +95,14 @@ Post only after the maintainer answers for this pull request and this head, [by 
 2. When the pull request waits for a review, post one, with the head, base branch, and merge base that the maintainer's draft was about:
 
    ```shell
-   human-review post NUMBER --head SHA --base BRANCH --merge-base SHA --decision approve --body FILE --state DIR
+   human-review post NUMBER --head SHA --base BRANCH --merge-base SHA --decision approve --body FILE
    ```
 
    Use `--decision request-changes` when the author has to change something first. The `needs human review` label then stays on, and `wait` leaves the pull request out until its diff changes. If the author replies without changing it, the maintainer can name the pull request to take it up again. An approval removes the label. Add `--answers COMMENT` for each question that the review also answers.
 3. When it only asks a question, answer it with a comment, which approves nothing:
 
    ```shell
-   human-review answer NUMBER --head SHA --base BRANCH --merge-base SHA --answers COMMENT --body FILE --state DIR
+   human-review answer NUMBER --head SHA --base BRANCH --merge-base SHA --answers COMMENT --body FILE
    ```
 
 4. When another maintainer's review blocks the pull request only until someone makes this decision, add `--dismiss REVIEW` with its ID to `post`. When that review also asks for something the decision doesn't settle, leave it. Read the IDs with:

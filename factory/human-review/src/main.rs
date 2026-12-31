@@ -64,7 +64,7 @@ struct Question {
 }
 
 fn main() -> ExitCode {
-    let options = match options::parse(&arguments()) {
+    let options = match options::parse(&arguments(), default_state()) {
         Ok(options) => options,
         Err(error) => {
             log(&format!("{error}\n{}", options::USAGE));
@@ -470,6 +470,35 @@ fn arguments() -> Vec<String> {
         .skip(1)
         .map(|arg: OsString| arg.to_string_lossy().into_owned())
         .collect()
+}
+
+/// The state folder without `--state`: `azure-double/human-review` in the person's cache folder.
+/// That is `$XDG_CACHE_HOME`, or else the system's own. A path that isn't absolute is ignored, as
+/// the XDG Base Directory Specification says. Windows has no separate folder for caches, and
+/// Azure Double keeps its installation root in `%LOCALAPPDATA%\azure-double`, so the name differs
+/// there.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
+fn default_state() -> Option<PathBuf> {
+    let absolute = |name| {
+        env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let cache = absolute("XDG_CACHE_HOME")
+        .map(|cache| cache.join("azure-double"))
+        .or_else(|| {
+            if cfg!(windows) {
+                absolute("LOCALAPPDATA").map(|local| local.join("azure-double-cache"))
+            } else if cfg!(target_os = "macos") {
+                absolute("HOME").map(|home| home.join("Library/Caches/azure-double"))
+            } else {
+                absolute("HOME").map(|home| home.join(".cache/azure-double"))
+            }
+        })?;
+    Some(cache.join("human-review"))
 }
 
 /// The whole number in the environment variable `name`, if it's set.
