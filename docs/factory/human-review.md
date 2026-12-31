@@ -15,6 +15,8 @@ You need [GitHub CLI](https://cli.github.com/) signed in to `github.com` as your
 
 The agent says how many decisions wait, and asks whether you want to cap how many you take. You can also say so when you start, for example "walk me through five". Then it presents them one at a time, while sub-agents research the next ones. Ask about anything that isn't clear, or tell it to change the draft. It posts only after you decide. When none is left, it keeps looking in the background until you tell it to stop, or you reach the cap.
 
+Waiting uses no model, so it costs nothing however long it takes. The conversation itself costs more with each turn, because the agent sends all of it again. To keep it small, sub-agents read the pull requests and return only a draft. After every five decisions, and when none is left, the agent reminds you that you can say `fresh session`, and then gives you a message to start a new one with. What you skipped is in [the state folder](#the-state-folder), what you decided is on GitHub, and the message lists what you discussed but didn't decide. The new session researches the rest again.
+
 When the project's values, principles, or recorded decisions already answer a question, the agent doesn't ask it. It shows all of those in one table, with each answer and what settles it, and you approve the table or name the rows you don't agree with. Security, spending, breaking changes, and changes to the project's rules never go in the table.
 
 Issues that need a decision aren't part of this; [#1252](https://github.com/Azure/double/issues/1252) tracks them.
