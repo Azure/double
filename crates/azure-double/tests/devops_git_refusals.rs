@@ -111,6 +111,7 @@ fn unsupported(answer: &Answer, message: &str) {
     refused(answer, 501, "AzureDoubleUnsupported", message);
 }
 
+// covers: azure-devops Repositories_Create
 #[test]
 fn a_repository_needs_a_usable_name_and_its_own_project() {
     let organization = Organization::start();
@@ -328,6 +329,8 @@ fn a_push_that_cannot_apply_adds_nothing() {
     assert_eq!(repository.state(), before);
 }
 
+// covers: azure-devops Pushes_Create
+// covers: azure-devops Pushes_Get
 #[test]
 fn a_push_and_a_read_of_it_accept_the_largest_counts() {
     let repository = Repository::start();
@@ -419,6 +422,8 @@ fn pull_request(title: &str, source: &str, target: &str) -> Value {
     json!({"title": title, "sourceRefName": source, "targetRefName": target})
 }
 
+// covers: azure-devops Pull Requests_Create
+// covers: azure-devops Refs_Update Refs
 #[test]
 fn a_pull_request_needs_a_usable_title_and_two_existing_branches() {
     let repository = with_topic();
@@ -454,6 +459,8 @@ fn a_pull_request_needs_a_usable_title_and_two_existing_branches() {
     assert_eq!(created.status, 201, "{}", created.text());
 }
 
+// covers: azure-devops Pull Request Reviewers_Create Pull Request Reviewers
+// covers: azure-devops Pull Request Reviewers_List
 #[test]
 fn a_reviewer_assignment_that_cannot_apply_changes_no_reviewer() {
     let repository = with_topic();
