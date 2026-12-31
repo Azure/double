@@ -327,8 +327,11 @@ pub(crate) const CSHARP_ERROR: &str = "int answer = \"forty-two\";";
 
 /// Plays the SDK container that restores and compiles the .NET program in the folder its `script`
 /// names, of the tree mounted at `/source`: it fails when a C# source there holds
-/// [`CSHARP_ERROR`].
+/// [`CSHARP_ERROR`]. As the engine and `dotnet` do, it prints pull progress to standard error
+/// and compile errors to standard output, needs a project named in a folder with several, and
+/// compiles what `#if AZURE_DOUBLE_TEST` holds only in the `Test` configuration.
 fn sdk_container(args: &[String], script: &str) -> ExitCode {
+    say(&mut io::stderr(), "Trying to pull the SDK image...");
     let volumes = options(args, "--volume");
     let source = volumes
         .iter()
@@ -336,11 +339,27 @@ fn sdk_container(args: &[String], script: &str) -> ExitCode {
         .unwrap();
     let (_, project) = script.split_once("cd /build/").unwrap();
     let project = Path::new(source).join(project.split_once(" &&").unwrap().0);
-    for entry in fs::read_dir(project).unwrap() {
-        let file = entry.unwrap().path();
-        if file.extension().is_some_and(|extension| extension == "cs")
-            && fs::read_to_string(&file).unwrap().contains(CSHARP_ERROR)
+    let files: Vec<_> = fs::read_dir(project)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    let has = |file: &Path, wanted: &str| file.extension().is_some_and(|found| found == wanted);
+    let projects = files.iter().filter(|file| has(file, "csproj")).count();
+    if projects > 1 && !script.contains(".csproj") {
+        say(
+            &mut io::stdout(),
+            "MSBUILD : error MSB1011: more than one project file",
+        );
+        return ExitCode::from(1);
+    }
+    for file in files.iter().filter(|file| has(file, "cs")) {
+        let mut source = fs::read_to_string(file).unwrap();
+        if !script.contains("-c Test")
+            && let Some((before, _)) = source.split_once("#if AZURE_DOUBLE_TEST")
         {
+            source = before.to_owned();
+        }
+        if source.contains(CSHARP_ERROR) {
             say(
                 &mut io::stdout(),
                 "Program.cs(1,14): error CS0029: Cannot implicitly convert type 'string' to 'int'",

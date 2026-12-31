@@ -750,6 +750,33 @@ pub(crate) fn a_client_test_program_that_compiles_passes() {
     assert_eq!(sdk_containers(&tree), [SDK]);
 }
 
+/// Code that only the `Test` configuration compiles, which the suites that define it publish,
+/// is compiled too.
+pub(crate) fn a_client_test_program_compiles_its_test_configuration() {
+    let tree = Tree::new("client-test-configuration");
+    tree.install_engine();
+    let statement = format!("#if AZURE_DOUBLE_TEST\n{CSHARP_ERROR}\n#endif\n");
+    let result = check_client_program(&tree, "graph", &statement, "58");
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert!(result.stderr.contains("error CS0029"), "{}", result.stderr);
+}
+
+/// Each of two programs in one folder compiles, since the command names its project file.
+pub(crate) fn two_client_test_programs_in_one_folder_compile() {
+    let tree = Tree::new("client-two-projects");
+    tree.install_engine();
+    let folder = tree.work().join("tests/acceptance/graph/dotnet");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("Other.csproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk\" />\n",
+    )
+    .unwrap();
+    let result = check_client_program(&tree, "graph", "int answer = 42;", "58");
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK, SDK]);
+}
+
 /// A suite with no `Client.Containerfile` yet compiles in the image the Key Vault suite pins.
 pub(crate) fn a_client_test_program_of_a_suite_without_an_image_compiles() {
     let tree = Tree::new("client-no-image");
