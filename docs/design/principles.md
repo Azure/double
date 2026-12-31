@@ -209,7 +209,7 @@ The right thing is the easy, nearly automatic one. The wrong thing is impossible
 
 Anything the project or an agent publishes protects people's privacy, and can be quoted, shown or copied anywhere as it is.
 
-Examples, tests, screenshots and recordings use made-up names and values. A recording of Azure replaces anything not known to be safe before it's written.
+Examples, tests, screenshots and recordings use made-up names and values. A recording of Azure replaces anything not known to be safe before it's written. Public data from Azure's contract, such as built-in role definitions and documented error bodies, stays as Azure returns it once private and unknown values are removed or replaced.
 
 Public text gives the reader what they need: the change, the choice or the question. It leaves out private conversations, how a decision was reached, and guesses about products or people.
 
@@ -227,7 +227,7 @@ No contributor is made to wait or redo work needlessly, look at fault, or find s
 
 **When it may bend:** A contributor still waits for the checks and decisions their change needs.
 
-**Test:** Does this make a contributor wait, redo work, look at fault, or find something posted in their name that they didn't choose, when it could be avoided?
+**Test:** Does this make a contributor wait, redo work, be blamed, or find something posted in their name that they didn't choose, when it could be avoided?
 
 ## P22: Easy things easy, hard things possible
 
