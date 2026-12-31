@@ -1232,8 +1232,7 @@ pub(crate) fn build_may_change_only_its_own_spec_pin() {
     );
 }
 
-/// A build changes its service's snapshot entry only together with the `commit`, `api_version`,
-/// or `files` of its `spec` pin.
+/// A build changes its service's snapshot entry only together with what its `spec` pin reads.
 pub(crate) fn build_changes_its_snapshot_entry_only_with_its_pin() {
     let tree = Tree::new("owned-snapshot-entry");
     tree.install_engine();
@@ -1278,7 +1277,7 @@ pub(crate) fn build_changes_its_snapshot_entry_only_with_its_pin() {
         assert_eq!(result.code, Some(1), "{case}: {}", result.stderr);
         assert_eq!(
             defects(&result),
-            "build-the-fake: pin-not-owned: docs/services/specs.json: the build changes the entry of graph but not the `commit`, `api_version`, or `files` of its `spec` pin; restore the entry the base has",
+            "build-the-fake: pin-not-owned: docs/services/specs.json: the build changes the entry of graph but not the `repository`, `commit`, `api_version`, `files`, or `only_paths` of its `spec` pin; restore the entry the base has",
             "{case}"
         );
     }
@@ -1294,6 +1293,18 @@ pub(crate) fn build_changes_its_snapshot_entry_only_with_its_pin() {
     write(&tree, SNAPSHOT, &snapshot(&[refreshed]));
     let moved = commit(&tree.work(), "Move Graph's pin and refresh");
     check(&tree, &base, &moved, "graph").passes("build-the-fake");
+
+    let mut counted = entry(&old);
+    counted["operations"].as_array_mut().unwrap().pop();
+    let only_paths = "      only_paths:\n        stable/1.0/graph.json: [/users]\n";
+    write(
+        &tree,
+        REGISTRY,
+        &registry(&old).replacen(name, &format!("{name}{only_paths}"), 1),
+    );
+    write(&tree, SNAPSHOT, &snapshot(&[counted]));
+    let narrowed = commit(&tree.work(), "Count part of Graph's file");
+    check(&tree, &base, &narrowed, "graph").passes("build-the-fake");
 }
 
 /// A build may not add `unpinned: []` to its service's pin, or keep it with another `commit`,
