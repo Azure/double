@@ -1,6 +1,11 @@
 # Contributing
 
-Thank you for your interest in Azure Double. The [README](README.md#documentation) links the pages for people who use Azure Double, [Documentation for contributors](#documentation-for-contributors) links the pages for people who change it, and the [agent instructions](AGENTS.md) hold the rules for people and coding agents who change the repository.
+Thank you for your interest in Azure Double. This page is for people and coding agents who change Azure Double. The [README](README.md#documentation) links the pages for people who use it.
+
+## Start Here
+
+- **Add missing service behavior with a coding agent.** Pick an [issue](https://github.com/Azure/double/issues) and describe one scenario that should work. [Use the one-shot guide](docs/factory/one-shot.md) to check what you need and send a single request. The agent uses the Azure Double factory to build and test that scenario.
+- **Make a change by hand.** Read [Before You Start](#before-you-start), the [repository instructions](AGENTS.md), and the [pages for contributors](#documentation-for-contributors) that cover the part you change. For code changes, [build Azure Double from source](docs/building.md) and [run the workspace checks](#build-and-check-the-rust-workspace). Then [submit a pull request](#submitting-a-pull-request).
 
 ## Before you start
 
