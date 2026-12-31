@@ -9,14 +9,12 @@
 // Requires `cargo xtask portal-assets` to have built portal/dist, and an azure-double binary
 // built from the same sources (so the live status the page shows matches what's documented).
 import { mkdir } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { launchBrowser } from "../browser.mjs";
 import { startPortal, themes } from "../launch.mjs";
 import { drawCallouts } from "./callouts.mjs";
+import { image, images } from "./output.mjs";
 
-const repoRoot = new URL("../../", import.meta.url);
-const imagesDir = new URL("docs/images/", repoRoot);
 const azureDouble = process.env.AZURE_DOUBLE;
 if (!azureDouble) throw new Error("set AZURE_DOUBLE to a built azure-double executable");
 
@@ -71,10 +69,8 @@ async function inTheme(theme, contextOptions, shoot) {
   }
 }
 
-const image = (name) => fileURLToPath(new URL(name, imagesDir));
-
 async function main() {
-  await mkdir(fileURLToPath(imagesDir), { recursive: true });
+  await mkdir(images, { recursive: true });
 
   const portal = await startPortal(azureDouble);
   try {

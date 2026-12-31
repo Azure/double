@@ -9,14 +9,13 @@
 // from the same sources. The data is fictional.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { launchBrowser } from "../browser.mjs";
 import { cli, startInstance } from "../tests/management/harness.mjs";
 import { drawCallouts } from "./callouts.mjs";
+import { image } from "./output.mjs";
 
 const repoRoot = new URL("../../", import.meta.url);
-const image = (name) => fileURLToPath(new URL(`docs/images/${name}`, repoRoot));
 const azureDouble = process.env.AZURE_DOUBLE;
 if (!azureDouble) throw new Error("set AZURE_DOUBLE to a built azure-double executable");
 
@@ -55,10 +54,18 @@ const around = (page, selectors, above = 24) => page.evaluate(({ list, margin })
 async function shootRequest(browser, portal, scheme) {
   const page = await openManagement(browser, portal, scheme);
   const section = page.locator(requestList);
+  // The two refusals the guide lists. The browser's own request for /favicon.ico can be skipped
+  // or late, so it's sent here too, after the page has loaded.
+  await page.waitForLoadState("networkidle");
+  const paths = ["/favicon.ico", "/missing.html"];
+  for (const path of paths) assert.equal((await fetch(new URL(path.slice(1), portal))).status, 404);
   await section.locator('[name="status"]').fill("404");
-  await section.locator('[name="limit"]').fill("5");
+  await section.locator('[name="limit"]').fill("2");
   await section.locator('button[type="submit"]').click();
   await section.locator('[role="status"] td', { hasText: "/missing.html" }).first().waitFor();
+  const rows = section.locator('[role="status"] tbody tr');
+  assert.equal(await rows.count(), paths.length);
+  for (const path of paths) assert.equal(await rows.filter({ hasText: path }).count(), 1, path);
   await page.evaluate((selector) => {
     const heading = [...document.querySelectorAll("h2")].find((h2) => h2.textContent === "Request");
     heading.id = "docs-request-heading";
@@ -140,8 +147,6 @@ async function compare(browser, portal, scheme) {
 const browser = await launchBrowser(chromium);
 try {
   const { portal } = await startInstance(scope, ["--devops-port", "0"], azureDouble);
-  // A request the portal doesn't answer, so the request log holds a 404 to list.
-  assert.equal((await fetch(new URL("missing.html", portal))).status, 404);
   const created = await cli(["fault", "set", "--name", "orchard", "--path", "/v1.0/users", "--count", "1"], portal, azureDouble);
   assert.equal(created.code, 0, created.stderr);
   for (const scheme of ["light", "dark"]) {
