@@ -20,7 +20,6 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
-    sync::OnceLock,
 };
 
 /// What the evaluation prompt says, from contract 51, about follow-ups in a later evaluation.
@@ -39,28 +38,31 @@ const AGENT_STEPS: &[&str] = &[
     "publish-results",
 ];
 
-/// The runner the tests start, once one test has built it.
-static RUNNER: OnceLock<PathBuf> = OnceLock::new();
-
-/// The runner the tests start, with `agent-dispatch` beside it. The test process builds both once
-/// and copies them to a folder of its own, because another Cargo command that selects other
-/// features replaces the binaries in the target directory, and starting one then can fail.
-pub(crate) fn build_runner() -> PathBuf {
-    RUNNER.get_or_init(copy_runner).clone()
-}
-
-/// Removes the folder that holds this process's copy of the runner, if a test made one.
-pub(crate) fn remove_runner_copy() {
-    if let Some(dir) = RUNNER.get().and_then(|runner| runner.parent()) {
-        let _ = fs::remove_dir_all(dir);
-    }
-}
-
+/// The folder that holds this test process's copy of the runner and `agent-dispatch`.
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"
 )]
-fn copy_runner() -> PathBuf {
+fn runner_dir() -> PathBuf {
+    env::temp_dir().join(format!("factory-prompts-runner-{}", std::process::id()))
+}
+
+/// The runner the tests start, with `agent-dispatch` beside it: the copy that
+/// [`copy_runner`] made.
+pub(crate) fn build_runner() -> PathBuf {
+    runner_dir().join(format!("runner{}", env::consts::EXE_SUFFIX))
+}
+
+/// Builds the runner and `agent-dispatch` and copies them to this process's folder. The tests
+/// don't start them from the target directory, because another Cargo command that selects other
+/// features replaces them there, and starting one then can fail. Call this before any test
+/// starts: on Linux, a process that another thread starts during a copy can keep the copy open,
+/// and the system then refuses to run it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+pub(crate) fn copy_runner() {
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let out = Command::new(cargo)
         .args(["build", "--quiet", "--locked", "--offline", "-j", "6"])
@@ -90,30 +92,20 @@ fn copy_runner() -> PathBuf {
         .find(|message| message["target"]["name"] == "runner" && message["executable"].is_string())
         .unwrap();
     let built = PathBuf::from(message["executable"].as_str().unwrap());
-    let dir = env::temp_dir().join(format!("factory-prompts-runner-{}", std::process::id()));
+    let dir = runner_dir();
     if dir.exists() {
         fs::remove_dir_all(&dir).unwrap();
     }
     fs::create_dir(&dir).unwrap();
     for name in ["runner", "agent-dispatch"] {
         let name = format!("{name}{}", env::consts::EXE_SUFFIX);
-        let from = built.with_file_name(&name);
-        let to = dir.join(&name);
-        // On Unix, `cp` writes the copy. A process that another test starts while this one holds
-        // the file open for writing would keep it open, and Linux would then refuse to run it.
-        if cfg!(unix) {
-            assert!(
-                Command::new("cp")
-                    .args([&from, &to])
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        } else {
-            fs::copy(from, to).unwrap();
-        }
+        fs::copy(built.with_file_name(&name), dir.join(&name)).unwrap();
     }
-    dir.join(built.file_name().unwrap())
+}
+
+/// Removes the folder that [`copy_runner`] made.
+pub(crate) fn remove_runner_copy() {
+    let _ = fs::remove_dir_all(runner_dir());
 }
 
 /// Another Cargo command that selects different features replaces the binaries in the target

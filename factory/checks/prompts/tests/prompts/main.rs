@@ -1977,6 +1977,9 @@ fn main() -> ExitCode {
     {
         return stand_in::copilot(&args, script);
     }
+    if !args.iter().any(|arg| arg == "--list") {
+        walk::copy_runner();
+    }
     let code = harness::main(TESTS, &args);
     walk::remove_runner_copy();
     code
