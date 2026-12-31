@@ -140,7 +140,7 @@ impl Scratch {
         fs::read_to_string(self.stand_in.join("prompt.md")).unwrap_or_default()
     }
 
-    /// The environment variables the stand-in for Claude Code started with: the value of each
+    /// The environment variables the stand-in started with: the value of each
     /// setting the call gets, and for any other whether it holds the known test value.
     pub(crate) fn environment(&self) -> serde_json::Map<String, Value> {
         serde_json::from_slice(&fs::read(self.stand_in.join("environment.json")).unwrap()).unwrap()

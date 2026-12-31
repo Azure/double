@@ -14,6 +14,10 @@
 //! the order, which the agent may read, and Copilot gets a short prompt that points to it. An
 //! order whose arguments for Copilot include `--trust-folder` is refused, because Copilot does no
 //! work when it gets that option beside `--session-id` or another option that picks a session.
+//!
+//! The agent of an order with `read_only` gets only the tools that view and search files, in
+//! the directories the call gives it. That call has a new, empty Copilot home beside the order,
+//! so none of the operator's settings, plugins, MCP servers, or saved approvals reach it.
 #[path = "copilot/stream.rs"]
 mod stream;
 #[path = "copilot/tally.rs"]
@@ -25,8 +29,9 @@ use serde_json::Value;
 use std::{
     env,
     ffi::OsString,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
+    process::Command,
 };
 use stream::Logs;
 use tally::Tally;
@@ -47,6 +52,25 @@ const TRUST: &str = "--trust-folder";
 /// "Use at least 30 AI credits." and does no work.
 const MINIMUM: u64 = 30;
 
+/// The options that keep an agent to viewing and searching files in the directories the call
+/// gives it.
+const READER: [&str; 3] = [
+    "--available-tools=view,grep,glob",
+    "--disable-builtin-mcps",
+    "--disallow-temp-dir",
+];
+
+/// What starts the name of each variable that sets something for Copilot.
+const OWN: &str = "COPILOT_";
+
+/// The variables with such a name that reach an agent that only reads, because they say how
+/// Copilot signs in and which model it uses.
+const SIGN_IN: [&str; 3] = ["COPILOT_GITHUB_TOKEN", "COPILOT_GH_HOST", "COPILOT_MODEL"];
+
+/// What starts the name of each variable that says which provider Copilot calls. These reach
+/// such an agent too.
+const PROVIDER: &str = "COPILOT_PROVIDER_";
+
 /// The Copilot command-line program, and what one call to it left behind.
 #[derive(Default)]
 pub(super) struct Copilot {
@@ -56,6 +80,16 @@ pub(super) struct Copilot {
     logs: Option<Logs>,
     /// Copilot's record of the call's session, when the call picked the session.
     tally: Option<Tally>,
+    /// The Copilot home made for the call, when its agent only reads.
+    own_home: Option<PathBuf>,
+}
+
+impl Copilot {
+    /// Where Copilot keeps its records of sessions: the home made for the call, or else the one
+    /// Copilot finds itself.
+    fn home(&self) -> Option<PathBuf> {
+        self.own_home.clone().or_else(home)
+    }
 }
 
 impl Backend for Copilot {
@@ -116,7 +150,11 @@ impl Backend for Copilot {
             "--log-dir".into(),
             logs.clone().into(),
         ];
-        self.tally = session(step.extra, home().as_deref(), &mut args).map(Tally::new);
+        if step.read_only {
+            args.extend(READER.map(OsString::from));
+            self.own_home = Some(empty_home(step.dir)?);
+        }
+        self.tally = session(step.extra, self.home().as_deref(), &mut args).map(Tally::new);
         // A usage file left from an earlier call would report someone else's spending, and a
         // log line left from one would describe someone else's stream.
         let _ = fs::remove_file(&usage);
@@ -127,6 +165,26 @@ impl Backend for Copilot {
             prompt: file,
             input: None,
         })
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tooling reads its configuration from its own command line and environment"
+    )]
+    fn environment(&self, program: &mut Command) {
+        let Some(home) = &self.own_home else {
+            return;
+        };
+        for (name, _) in env::vars_os() {
+            let known = name.to_string_lossy().to_uppercase();
+            let kept = SIGN_IN.contains(&known.as_str()) || known.starts_with(PROVIDER);
+            if known.starts_with(OWN) && !kept {
+                program.env_remove(&name);
+            }
+        }
+        program
+            .env("COPILOT_HOME", home)
+            .env("COPILOT_PLUGIN_DIR_ONLY", "true");
     }
 
     fn spending(&mut self) -> Spending {
@@ -142,7 +200,7 @@ impl Backend for Copilot {
 
     fn recover(&self, printed: &str) -> Result<Option<Recorded>, String> {
         match &self.logs {
-            Some(logs) => logs.reply(printed, home().as_deref()),
+            Some(logs) => logs.reply(printed, self.home().as_deref()),
             None => Ok(None),
         }
     }
@@ -186,6 +244,21 @@ fn home() -> Option<PathBuf> {
             env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
                 .map(|home| PathBuf::from(home).join(".copilot"))
         })
+}
+
+/// Makes `copilot-home` in `dir` as an empty directory, in place of one an earlier call left.
+fn empty_home(dir: &Path) -> Result<PathBuf, String> {
+    let home = dir.join("copilot-home");
+    let made = match fs::remove_dir_all(&home) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => fs::create_dir_all(&home),
+    };
+    made.map(|()| home.clone()).map_err(|error| {
+        format!(
+            "cannot make `{}` as an empty Copilot home: {error}",
+            home.display()
+        )
+    })
 }
 
 /// The prompt to give Copilot as an argument: `prompt` itself, or, when it's longer than

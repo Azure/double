@@ -15,7 +15,7 @@
     "description": { "description": "The pull request's description, which can be empty.", "type": "string" },
     "head": { "description": "The head commit the review reads.", "$ref": "common.schema.json#/$defs/sha" },
     "base": {
-      "description": "The merge base of the head and the branch the pull request merges into. The commits bundle holds it, or the run's repository does.",
+      "description": "The merge base of the head and the branch the pull request merges into.",
       "$ref": "common.schema.json#/$defs/sha"
     },
     "checks": {
@@ -38,7 +38,7 @@
             },
             "report": { "description": "The earlier review's report.", "$ref": "common.schema.json#/$defs/text" },
             "fix": {
-              "description": "The contribution-review check's report with --since the earlier head: the files the fix changed, and whether tests and documentation came with it. The commits bundle holds the earlier head, so the agent reads the fix diff itself.",
+              "description": "The contribution-review check's report with --since the earlier head: the files the fix changed, and whether tests and documentation came with it. The run's `fix` input holds the fix diff.",
               "$ref": "common.schema.json#/$defs/text"
             }
           }

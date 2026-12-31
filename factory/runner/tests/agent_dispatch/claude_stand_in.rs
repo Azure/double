@@ -2,10 +2,8 @@
 //!
 //! It appends its arguments, as one JSON array per line, to `calls.log` in the directory that
 //! `STAND_IN_AGENT_PROGRAM` names, and keeps the prompt it read on standard input in
-//! `prompt.md` there. `environment.json` there holds the name of each environment variable, with
-//! its value for a setting the call gets, and for any other whether it holds the known test
-//! value. The stand-in then follows that directory's `answer.json` as the stand-in for Copilot
-//! does, where a key applies:
+//! `prompt.md` there. It keeps its environment variables in `environment.json` and then follows
+//! that directory's `answer.json` as the stand-in for Copilot does, where a key applies:
 //! - `output`, `reply`, `file`, `file_bytes`, `hold`, and `exit` mean what they mean there. The
 //!   reply is the `result` of the last event the stand-in prints.
 //! - `nano` is the call's cost in billionths of a cent, printed in dollars as the last event's
@@ -20,10 +18,10 @@
 //!
 //! Before the last event it prints an event that starts the session, a line that isn't an
 //! event, and an earlier `result` event.
-use crate::stand_in::{reply, write_file};
+use crate::stand_in::{keep_environment, reply, write_file};
 use serde_json::{Value, json};
 use std::{
-    env, fs,
+    fs,
     io::{self, Read, Write},
     path::Path,
     process::ExitCode,
@@ -31,22 +29,6 @@ use std::{
     time::Duration,
 };
 
-/// The value a test gives a variable to see whether it reaches the call unchanged.
-pub(crate) const KNOWN: &str = "a-test-value";
-
-/// The settings whose values `environment.json` holds. None of them can hold a credential.
-const SETTINGS: [&str; 5] = [
-    "BASH_DEFAULT_TIMEOUT_MS",
-    "BASH_MAX_TIMEOUT_MS",
-    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
-    "DISABLE_ERROR_REPORTING",
-    "DISABLE_TELEMETRY",
-];
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
 pub(crate) fn claude(dir: &Path, args: &[String]) -> ExitCode {
     let mut log = fs::OpenOptions::new()
         .create(true)
@@ -58,20 +40,7 @@ pub(crate) fn claude(dir: &Path, args: &[String]) -> ExitCode {
     let mut prompt = String::new();
     io::stdin().read_to_string(&mut prompt).unwrap();
     fs::write(dir.join("prompt.md"), &prompt).unwrap();
-    // A variable that isn't one of the settings is kept as whether it holds the known test
-    // value, so a secret in the environment stays out of the file.
-    let variables: serde_json::Map<String, Value> = env::vars_os()
-        .map(|(name, value)| {
-            let name = name.to_string_lossy().into_owned();
-            let value = if SETTINGS.contains(&name.as_str()) {
-                json!(value.to_string_lossy())
-            } else {
-                json!(value == KNOWN)
-            };
-            (name, value)
-        })
-        .collect();
-    fs::write(dir.join("environment.json"), json!(variables).to_string()).unwrap();
+    keep_environment(dir);
     let answer: Value =
         serde_json::from_slice(&fs::read(dir.join("answer.json")).unwrap()).unwrap();
     if let Some(hold) = answer["hold"].as_u64() {

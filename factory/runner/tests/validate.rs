@@ -598,8 +598,11 @@ type Edit = fn(&mut Value);
 
 /// Edited copies that are still valid, because they spell the same values differently, sit at
 /// a bound, or use an optional field.
-const VALID: [(&str, Edit); 15] = [
+const VALID: [(&str, Edit); 16] = [
     ("service build", |_| {}),
+    ("agent step that only reads", |w| {
+        step(w, "build-the-fake")["read_only"] = true.into();
+    }),
     ("agent step asked again after a commit", |w| {
         step(w, "build-the-fake")["ask_again_after_commit"] = true.into();
     }),
@@ -712,6 +715,13 @@ fn holds(workflow: &mut Value, schema: &str, hold: &str) {
 
 /// Edited copies of the fixture, each broken in one way, with the finding the validator reports.
 const CASES: &[(&str, &str, Edit)] = &[
+    (
+        "command step that only reads",
+        "only an agent step may set `read_only`",
+        |w| {
+            step(w, "check-and-repair")["read_only"] = true.into();
+        },
+    ),
     (
         "command step asked again after a commit",
         "only an agent step may set `ask_again_after_commit`",
