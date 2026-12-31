@@ -118,13 +118,15 @@ eachTheme("keyboard_reaches_every_control", async (t, theme) => {
   for (const file of pages) {
     await page.goto(base + file);
     await waitForStatus();
+    // The observability header action joins the page once the host has started it.
+    await page.evaluate(() => window.portalExtensions.ready);
     const name = await page.getByRole("heading", { level: 1 }).innerText();
     const current = page.getByRole("navigation", { name: "Portal" }).getByRole("link", { name, exact: true });
     assert.equal(await current.getAttribute("aria-current"), "page");
     const navigation = page.getByRole("navigation", { name: "Portal" }).getByRole("link", { name: /.+/ });
     const labels = await navigation.allInnerTexts();
-    assert.deepEqual(labels, ["Overview", "Services", "Management", "Directory", "Faults", "Feature flags", "Azure DevOps", "About"]);
-    const order = ["Skip to content", "Azure Double", ...labels];
+    assert.deepEqual(labels, ["Overview", "Services", "Management", "Directory", "Faults", "Feature flags", "Azure DevOps", "About", "Observability"]);
+    const order = ["Skip to content", "Azure Double", "Observe services", ...labels];
     for (const [key, sequence] of [["Tab", order], ["Shift+Tab", order.toReversed()]]) {
       for (const label of sequence) {
         await page.keyboard.press(key);

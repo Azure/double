@@ -149,6 +149,102 @@ fn other_methods_get_405_naming_get_and_head() {
     }
 }
 
+/// Every page of the shell loads the extension host, and the executable serves the host and the
+/// list of what its providers add to the portal. The product's one portal addition is the
+/// observability page, a header action and a page with their own files, so the list holds it and
+/// nothing is refused; a file no installed provider serves is not served.
+#[test]
+fn built_cli_serves_the_extension_host_and_lists_the_observability_page() {
+    let portal = Portal::start();
+    let port = portal.port();
+
+    for path in [
+        "/",
+        "/about",
+        "/management.html",
+        "/directory.html",
+        "/faults.html",
+    ] {
+        let (status, _, page) = request(port, "GET", path);
+        assert_eq!(status, 200, "{path}");
+        let page = String::from_utf8(page).expect("the built page is UTF-8");
+        assert_eq!(
+            page.matches(r#"<script src="./extensions/host.js" defer></script>"#)
+                .count(),
+            1,
+            "{path}"
+        );
+    }
+
+    let (status, headers, body) = request(port, "GET", "/api/portal/extensions");
+    assert_eq!(status, 200);
+    assert_eq!(
+        header(&headers, "content-type").as_deref(),
+        Some("application/json")
+    );
+    let listing: Value = serde_json::from_slice(&body).expect("the list is JSON");
+    assert_eq!(listing["refused"], serde_json::json!([]), "{listing}");
+    let extensions = listing["extensions"].as_array().expect("a list");
+    assert_eq!(extensions.len(), 1, "{listing}");
+    let observability = &extensions[0];
+    assert_eq!(observability["provider"], "observability", "{listing}");
+    assert_eq!(
+        observability["title"], "Monitoring",
+        "the page's navigation group is named Monitoring, not after its only entry: {listing}"
+    );
+    assert_eq!(
+        observability["headerAction"],
+        serde_json::json!({
+            "id": "observe",
+            "label": "Observe services",
+            "module": "./extensions/observability/action.js"
+        }),
+        "{listing}"
+    );
+    assert_eq!(
+        observability["pages"][0]["module"], "./extensions/observability/view.js",
+        "{listing}"
+    );
+
+    // The host and each file the page serves are the files the portal's build wrote.
+    let built = |name: &str| {
+        let folder = if name.contains('/') {
+            "modules"
+        } else {
+            "dist"
+        };
+        std::fs::read(format!(
+            "{}/../../portal/extensions/{folder}/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap_or_else(|error| panic!("{name} is built: {error}"))
+    };
+    for (path, content_type) in [
+        ("host.js", "text/javascript; charset=utf-8"),
+        ("host.css", "text/css; charset=utf-8"),
+        ("observability/action.js", "text/javascript; charset=utf-8"),
+        ("observability/view.js", "text/javascript; charset=utf-8"),
+    ] {
+        let (status, headers, body) = request(port, "GET", &format!("/extensions/{path}"));
+        assert_eq!(status, 200, "{path}");
+        assert_eq!(
+            header(&headers, "content-type").as_deref(),
+            Some(content_type),
+            "{path}"
+        );
+        assert_eq!(body, built(path), "{path} is the built file");
+    }
+    for path in [
+        "/extensions/example/items.js",
+        "/extensions/observability/missing.js",
+        "/extensions/observability/../host.js",
+        "/extensions/missing.js",
+        "/extensions/",
+    ] {
+        assert_eq!(request(port, "GET", path).0, 404, "{path}");
+    }
+}
+
 #[test]
 fn port_in_use_exits_with_status_1_and_names_the_port() {
     let taken = TcpListener::bind(("127.0.0.1", 0)).expect("a loopback port is free");

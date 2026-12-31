@@ -238,20 +238,26 @@ export function matchesTemplate(template, path) {
 // Clicks each control of the page at `url` on a fresh load, after filling every text box, and
 // checks that each request the click sends, other than a read of the page's own files, is a
 // declared operation with a command. `prepare`, when given, runs before each load, so a click
-// that changes the state, such as a delete, doesn't change what the next load shows.
-export async function audit(context, url, operations, prepare = async () => {}) {
+// that changes the state, such as a delete, doesn't change what the next load shows. A live page
+// can signal readiness with its populated controls instead of a lull in network traffic.
+export async function audit(context, url, operations, { prepare, ready } = {}) {
   const page = await context.newPage();
   page.setDefaultTimeout(WAIT);
-  const file = new URL(url).pathname.split("/").pop() || "index.html";
-  const controls = "button, input[type=submit], input[type=button], [role=button]";
+  const target = new URL(url);
+  const file = (target.pathname.split("/").pop() || "index.html") + target.hash;
+  const controls = "button, input[type=submit], input[type=button], [role=button], fluent-button, fluent-switch";
   const load = async () => {
-    await prepare();
+    await prepare?.();
+    // Navigating to the same fragment can reuse the document and the previous control's state.
+    if (target.hash && page.url() !== "about:blank") await page.goto("about:blank");
     await page.goto(url);
-    await page.waitForLoadState("networkidle");
+    if (ready) await ready(page);
+    else await page.waitForLoadState("networkidle");
   };
   await load();
   const count = await page.locator(controls).count();
   const findings = [];
+  const requests = [];
   let changes = 0;
   for (let index = 0; index < count; index += 1) {
     await load();
@@ -282,7 +288,8 @@ export async function audit(context, url, operations, prepare = async () => {}) 
     page.off("requestfailed", ended);
     for (const request of sent) {
       const method = request.method();
-      const path = new URL(request.url()).pathname;
+      const address = new URL(request.url());
+      const path = address.pathname;
       const reads = method === "GET" && !path.startsWith(`${PREFIX}/`);
       if (reads) continue;
       if (method !== "GET") changes += 1;
@@ -290,9 +297,11 @@ export async function audit(context, url, operations, prepare = async () => {}) 
         candidate.method === method && matchesTemplate(candidate.path, path));
       if (!operation?.command) {
         findings.push(`${file}: the control "${label}" sent ${method} ${path}, which no operation declares, so no command makes the same change`);
+      } else {
+        requests.push({ command: operation.command, query: address.searchParams });
       }
     }
   }
   await page.close();
-  return { findings, changes };
+  return { findings, changes, requests };
 }

@@ -43,7 +43,7 @@ exit 1
 
 ## Pages, navigation, and status
 
-The portal has eight pages: **Overview**, **Services**, **Management**, **Directory**, **Faults**, **Feature flags**, **Azure DevOps**, and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page loads its document. Direct requests to `/`, `/about`, and each page's file name, such as `/directory.html`, open the matching page. [Manage the emulated services](#manage-the-emulated-services) describes the management pages. See [Install and run Request Review](services/azure-devops/extensions.md) for local VSIX installation and the reviewer tab.
+The portal has eight built-in pages: **Overview**, **Services**, **Management**, **Directory**, **Faults**, **Feature flags**, **Azure DevOps**, and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a built-in page loads its document. Direct requests to `/`, `/about`, and each page's file name, such as `/directory.html`, open the matching page. Providers can add pages, such as [Observability](#observe-services), that open without loading a new document. [Manage the emulated services](#manage-the-emulated-services) describes the management pages. See [Install and run Request Review](services/azure-devops/extensions.md) for local VSIX installation and the reviewer tab.
 
 The runtime status shows the product version, the loopback address, and available CLI capabilities. It comes from `GET /api/status`, which returns JSON with `status`, `version`, `portal.status`, `portal.address`, `capabilities`, `addressing`, `endpoints`, and `bindAddresses` fields. `addressing` is `named` when the instance serves Azure Double's own cloud and `localhost` under the default. `endpoints` maps each running listener, such as `resourceManager` or `keyVault`, to the origin it serves at. `bindAddresses` maps the same listener names to their bound IP addresses. [`azure-double status`](cli.md#check-readiness) reads these fields to check each name and certificate without sending a DNS lookup. When Resource Manager, sign-in, and Microsoft Graph are running, a `cloud` field gives the cloud they make up: its `name`, the `resourceManager`, `authority`, and `graph` addresses the running instance serves, the `resourceManagerAudience`, and, when the Key Vault origin is a wildcard such as `https://*.vault.azure-double.localhost:7404/`, the `keyVaultDnsSuffix`. `azure-double cloud register` reads this field, so it registers the addresses of the instance that is running. The endpoint reports **ready** only after the listener accepts requests. It reports `directory check` as an available capability; it does not claim that a service emulator is running.
 
@@ -86,6 +86,18 @@ The **Services** page shows what the running instance of Azure Double runs and w
 | **Services not running** | Each declared service that isn't running and the exact option that starts it, such as `--service graph`. A request to its management operations, or to its listener when no running service serves that listener, answers `503` with the `ServiceNotStarted` code. When a running service serves the same listener, a request that no running service handles answers `501` with the `NotImplemented` code. **Copy** copies the option so you can add it to your `azure-double start` command, and the page confirms the copy. |
 
 The platform core always runs, so **Running services** always has rows. **Integrations** says **No integrations** when no running service declares one, and **Services not running** says **Every service is running** when the instance runs every service, as it does with no `--service` option.
+
+## Observe services
+
+Run `azure-double start`, open the portal URL it prints and select **Observe services** in the header, or **Monitoring** > **Observability** in the navigation. Blue boxes are running services. Dashed gray boxes say **Not loaded**. Turn on **Hide services that are not loaded** to see only the services in this run. A line runs to each service from **Resource Manager** for Resource Manager requests, and from **Clients** for the rest.
+
+Send a request from your application after the graph appears. A dot travels out and returns. It ends at the running service that the request log entry names, or else at the only running service on its listener, or else at **Unrouted**. The recorded status sets its color: green below 400, and red otherwise. With reduced motion, the dot stays at the receiver. The portal's own requests don't appear.
+
+Select a dot, or **Open trace** on a recent request, to see its entry in the [request log](management.md#request-log): its method, path, status, timing and, when the log has them, the service, the client and the correlation ID. It omits the query string, headers and bodies. Press Escape to return to the graph or table.
+
+To link to one request's trace, add its sequence number to the page's address, such as `<portal>/index.html#page?provider=observability&id=view&sequence=42`. When the log no longer holds that request, the pane says so.
+
+Expand a service with **+** to see resources from successful writes in the Activity Log. This isn't an inventory: a resource with no recorded write doesn't appear. A resource deleted with a `202 Accepted` answer stays until a client reads it again and gets 404. The [observability design](design/portal-observability.md#attribution) explains how the page connects a write to its request.
 
 ## Manage the emulated services
 
