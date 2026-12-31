@@ -438,4 +438,4 @@ Azure Double stores [Azure Key Vault](https://learn.microsoft.com/en-us/azure/ke
 - [Microsoft Entra ID authority](services/entra/README.md): the sign-in flows and tokens that the sign-in authority listener serves, and how to point a client at it.
 - [Microsoft Graph](services/graph/README.md): the Microsoft Graph requests that Azure Double answers, and how a test sends them with an access token.
 - [Portal](portal.md): the web page at `http://127.0.0.1:7400/` while Azure Double runs.
-- [Documentation](../README.md#documentation): every user page, in reading order.
+- [Documentation](../README.md#documentation): guides and reference pages for using Azure Double.
