@@ -57,6 +57,10 @@ const PAGES: &str = "docs/services";
 /// The file name of a service's root page in its folder.
 const ROOT_PAGE: &str = "README.md";
 
+/// The step contract from which select-scope passes the content wording rules in the text the
+/// matrix copies from its output.
+pub(crate) const MATRIX_WORDING: u8 = 56;
+
 /// Text copied from a step output into one matrix cell. The outputs link repository files from
 /// the repository root, so each such link is rewritten to resolve from a folder in [`PAGES`].
 fn copied(value: &str) -> String {
@@ -158,7 +162,7 @@ pub(crate) fn matrix(
         };
         lines.push((
             protocols.clone(),
-            format!("| {behavior} | {status} | {evidence}{link} |\n"),
+            row_line(behavior, status, &format!("{evidence}{link}")),
         ));
     }
     for name in details {
@@ -170,6 +174,13 @@ pub(crate) fn matrix(
         }
     }
     (tables(scope, lines, by_protocol), defects)
+}
+
+/// The status cell of a row for behavior the double doesn't offer.
+const UNSUPPORTED: &str = "Unsupported";
+
+fn row_line(behavior: &str, status: &str, evidence: &str) -> String {
+    format!("| {behavior} | {status} | {evidence} |\n")
 }
 
 /// A matrix row: the protocols its operations speak, then its behavior, status, and evidence or
@@ -231,7 +242,7 @@ fn rows(
         rows.push((
             spoken(registry, scope, discovery, &named),
             behavior,
-            "Unsupported".to_owned(),
+            UNSUPPORTED.to_owned(),
             why,
         ));
     }
@@ -441,18 +452,32 @@ fn provided(
     rows
 }
 
+/// A reason cell for `reason` with the sources of `entry`.
+fn sourced(reason: &str, entry: &Value) -> String {
+    copied(&format!("{reason} Sources: {}", joined_sources(entry)))
+}
+
+fn joined_sources(entry: &Value) -> String {
+    items(entry, "sources")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The behavior and reason cells of the Unsupported row for an experience the scope doesn't
+/// emulate.
+fn experience_cells(experience: &Value) -> (String, String) {
+    (
+        copied(text(experience, "experience")),
+        sourced(text(experience, "tradeoffs"), experience),
+    )
+}
+
 /// The matrix's Unsupported rows as (behavior, reason with sources) cells: each in-scope item
 /// the scenarios mark `unsupported`, then each experience the scope doesn't emulate that isn't
 /// already listed.
 fn unsupported(scope: &Value, scenarios: &Value) -> Vec<(String, String)> {
-    let sourced = |reason: &str, entry: &Value| {
-        let sources = items(entry, "sources")
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join("; ");
-        copied(&format!("{reason} Sources: {sources}"))
-    };
     let mut rows: Vec<(String, String)> = items(scenarios, "unsupported")
         .iter()
         .map(|entry| {
@@ -463,15 +488,56 @@ fn unsupported(scope: &Value, scenarios: &Value) -> Vec<(String, String)> {
         })
         .collect();
     for experience in items(scope, "experiences") {
-        let behavior = copied(text(experience, "experience"));
-        if text(experience, "choice") == "not-emulated"
-            && !rows.iter().any(|(listed, _)| *listed == behavior)
-        {
-            let why = sourced(text(experience, "tradeoffs"), experience);
+        if text(experience, "choice") != "not-emulated" {
+            continue;
+        }
+        let (behavior, why) = experience_cells(experience);
+        if !rows.iter().any(|(listed, _)| *listed == behavior) {
             rows.push((behavior, why));
         }
     }
     rows
+}
+
+/// The content wording rules that the text the matrix copies from `scope` breaks: each
+/// experience the double doesn't emulate, with its tradeoffs and sources. A docs attempt can't
+/// change that text, so select-scope fixes it.
+///
+/// Each field is read alone, so a finding names it, and then in its matrix row, which is the line
+/// the content lint reads.
+pub(crate) fn wording(scope: &Value) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    for (index, experience) in items(scope, "experiences").iter().enumerate() {
+        if text(experience, "choice") != "not-emulated" {
+            continue;
+        }
+        let sources = joined_sources(experience);
+        let mut named = Vec::new();
+        for (field, value) in [
+            ("experience", text(experience, "experience")),
+            ("tradeoffs", text(experience, "tradeoffs")),
+            ("sources", &sources),
+        ] {
+            for finding in azure_double_markdown::wording::check(&copied(value)) {
+                defects.push(defect(
+                    "matrix-wording",
+                    format!("experiences[{index}].{field}: {finding}"),
+                ));
+                named.push(finding);
+            }
+        }
+        let (behavior, why) = experience_cells(experience);
+        let row = row_line(&behavior, UNSUPPORTED, &why);
+        for finding in azure_double_markdown::wording::check(row.trim_end()) {
+            if !named.contains(&finding) {
+                defects.push(defect(
+                    "matrix-wording",
+                    format!("experiences[{index}] matrix row: {finding}"),
+                ));
+            }
+        }
+    }
+    defects
 }
 
 /// One Markdown link or image in a page.

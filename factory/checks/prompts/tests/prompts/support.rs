@@ -47,7 +47,7 @@ const DOCS: &str = "factory/fixtures/prompts/service-build/docs";
 pub(crate) const ROUTING: &str = "22";
 
 /// The step contract the production workflow passes, as `--contract` takes it.
-pub(crate) const CONTRACT: &str = "54";
+pub(crate) const CONTRACT: &str = "56";
 
 /// The step contract from which build-protocol-crates names its protocols and the protocol
 /// registry records where each is implemented.
@@ -555,7 +555,7 @@ impl Tree {
 
     /// The command line that checks `output` as `step`'s output, without the inputs named in
     /// `lacking`.
-    fn step_args(
+    pub(crate) fn step_args(
         &self,
         contract: Option<&str>,
         step: &str,
@@ -684,17 +684,21 @@ pub(crate) fn scenario<'a>(scenarios: &'a mut Value, id: &str) -> &'a mut Value 
 /// gives findings without a commit. It also reports a stale coverage table when the services page
 /// where it runs holds [`WRONG_COUNT`].
 /// Without it, or with `--refresh`, it writes its arguments to `docs/services/specs.json`. As
-/// `cargo xtask lint-content`, it prints the text of a `lint-findings` file and fails, and passes
-/// without one. It refuses any other argument, as an older task does. An `uncovered` file in the
-/// worktree names operations without a test, each as `<service> <OperationId>`. With `--check` it
-/// reports them, with the stale table the task can't write meanwhile, and a first line of
-/// [`NEXT_BUILD_COVERS`] removes the file after one report, as a later build adds those tests.
-/// Without `--check` it reports them and fails too, after `--refresh` has written its arguments.
+/// `cargo xtask lint-content`, it prints the text of a `lint-findings` file to standard output,
+/// then the text of a `lint-log` file, if any, and a summary to standard error, as the task does,
+/// and fails. It passes without a `lint-findings` file. It refuses any other argument, as an older
+/// task does. An `uncovered` file in the worktree names operations without a test, each as
+/// `<service> <OperationId>`. With `--check` it reports them, with the stale table the task can't
+/// write meanwhile, and a first line of [`NEXT_BUILD_COVERS`] removes the file after one report,
+/// as a later build adds those tests. Without `--check` it reports them and fails too, after
+/// `--refresh` has written its arguments.
 const COVERAGE_STAND_IN: &str = r#"fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["lint-content"] {
         if let Ok(text) = std::fs::read_to_string("lint-findings") {
-            eprint!("{text}");
+            print!("{text}");
+            eprint!("{}", std::fs::read_to_string("lint-log").unwrap_or_default());
+            eprintln!("The tracked files break the content rules.");
             std::process::exit(1);
         }
         return;
