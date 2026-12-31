@@ -10,6 +10,11 @@
 //! its agents can move any branch in it. The run's record doesn't hold the branch its change
 //! targets, so the operator must name it, and the check refuses any branch but `main`. It doesn't
 //! prove that the operator named the right one.
+//!
+//! A run blocked because a step found what only a new target base fixes takes a corrected one
+//! with `--blocked-on-target-base`. Its update may change any path too, so the check requires that
+//! the run's record shows that block, and lists the paths the update changes for the operator to
+//! review. It doesn't judge them.
 
 use crate::{Defect, crates, defect, late, read_json, run};
 use serde_json::Value;
@@ -36,9 +41,9 @@ const BEFORE: [&str; 3] = [
 /// The only branch a run's change may target for its update to change any path.
 const MAIN: &str = "main";
 
-/// Where the run's recorded target base comes from: a file, or with `--before-build` the state
-/// directory and the ID of the run, whose record names it, with the branch the operator says the
-/// run's change targets.
+/// Where the run's recorded target base comes from: a file, or the state directory and the ID of
+/// the run, whose record names it. With `--before-build` the operator also names the branch the
+/// run's change targets, and with `--blocked-on-target-base` the run must be blocked on its base.
 pub(crate) enum From {
     File(PathBuf),
     Run {
@@ -46,6 +51,21 @@ pub(crate) enum From {
         state: PathBuf,
         run: String,
     },
+    Blocked {
+        state: PathBuf,
+        run: String,
+    },
+}
+
+/// Which updates a check takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rule {
+    /// Only the factory's files changed.
+    FactoryFiles,
+    /// A later commit of the official `main`, while the run has built nothing.
+    BeforeBuild,
+    /// Any later commit, for a run blocked on its target base.
+    Corrected,
 }
 
 /// `target-not-main` when `target`, the branch the operator says the run's change targets, isn't
@@ -138,18 +158,7 @@ pub(crate) fn stopped(
     state: &Path,
     id: &str,
 ) -> Result<Result<(PathBuf, PathBuf), Defect>, String> {
-    let ran = run::on_path("runner")
-        .args(["status", "--run", id, "--state"])
-        .arg(state)
-        .output()
-        .map_err(|error| format!("cannot run `runner status`: {error}"))?;
-    if !ran.status.success() {
-        let error = String::from_utf8_lossy(&ran.stderr);
-        return Err(format!("cannot read the run's record: {}", error.trim()));
-    }
-    let record: Value = serde_json::from_slice(&ran.stdout)
-        .map_err(|error| format!("`runner status` didn't print a record: {error}"))?;
-    let missing = |field: &str| format!("the run's record has no `{field}`");
+    let record = record(state, id)?;
     let results = record["results"].as_array().ok_or(missing("results"))?;
     let built = results
         .iter()
@@ -174,14 +183,68 @@ pub(crate) fn stopped(
             let detail = format!("the scope of run `{id}` names the outcome {outcome}");
             return Ok(Err(defect("outcome-not-double", detail)));
         }
-        let workdir = record["workdir"].as_str().ok_or(missing("workdir"))?;
-        let version = record["inputs"]["target-base"]
-            .as_u64()
-            .ok_or(missing("inputs.target-base"))?;
-        let inputs = state.join("runs").join(id).join("inputs/target-base");
-        return Ok(Ok((workdir.into(), inputs.join(version.to_string()))));
+        return Ok(Ok(based(state, id, &record)?));
     };
     Ok(Err(defect("run-not-stopped", reason)))
+}
+
+/// The working directory of the run `id` and the file that holds its target base, when its record
+/// shows that it is blocked with cause `missing-input` on `target-base`;
+/// `run-not-blocked-on-target-base` otherwise.
+pub(crate) fn blocked(
+    state: &Path,
+    id: &str,
+) -> Result<Result<(PathBuf, PathBuf), Defect>, String> {
+    let record = record(state, id)?;
+    let block = &record["blocked"];
+    // The runner names the inputs a new version of which clears the block before the first colon
+    // of `resume_when`; what follows quotes findings, which can mention any input.
+    let named = block["resume_when"]
+        .as_str()
+        .and_then(|when| when.split_once(':'))
+        .is_some_and(|(inputs, _)| inputs.contains("`target-base`"));
+    if record["status"] == "blocked" && block["cause"] == "missing-input" && named {
+        return Ok(Ok(based(state, id, &record)?));
+    }
+    let status = &record["status"];
+    let why = block["cause"].as_str().map_or_else(String::new, |cause| {
+        let when = block["resume_when"].as_str().unwrap_or_default();
+        format!(" with cause `{cause}`: {when}")
+    });
+    let detail = format!(
+        "run `{id}` isn't blocked with cause `missing-input` on `target-base`: it is {status}{why}"
+    );
+    Ok(Err(defect("run-not-blocked-on-target-base", detail)))
+}
+
+/// The record of the run `id` that `runner status` prints.
+fn record(state: &Path, id: &str) -> Result<Value, String> {
+    let ran = run::on_path("runner")
+        .args(["status", "--run", id, "--state"])
+        .arg(state)
+        .output()
+        .map_err(|error| format!("cannot run `runner status`: {error}"))?;
+    if !ran.status.success() {
+        let error = String::from_utf8_lossy(&ran.stderr);
+        return Err(format!("cannot read the run's record: {}", error.trim()));
+    }
+    serde_json::from_slice(&ran.stdout)
+        .map_err(|error| format!("`runner status` didn't print a record: {error}"))
+}
+
+fn missing(field: &str) -> String {
+    format!("the run's record has no `{field}`")
+}
+
+/// The working directory `record` names for the run `id`, and the file that holds the latest
+/// version of its `target-base` input.
+fn based(state: &Path, id: &str, record: &Value) -> Result<(PathBuf, PathBuf), String> {
+    let workdir = record["workdir"].as_str().ok_or(missing("workdir"))?;
+    let version = record["inputs"]["target-base"]
+        .as_u64()
+        .ok_or(missing("inputs.target-base"))?;
+    let inputs = state.join("runs").join(id).join("inputs/target-base");
+    Ok((workdir.into(), inputs.join(version.to_string())))
 }
 
 /// `update-not-on-main` when `to` isn't a commit of `main` in [`REPOSITORY`]. The check clones that
@@ -255,19 +318,27 @@ fn isolated_git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     ))
 }
 
+/// What a passing [`Rule::Corrected`] check prints: every path that differs between the commits
+/// that `from` and `to`, which [`check`] has taken, name.
+pub(crate) fn entered(root: &Path, from: &str, to: &str) -> Result<String, String> {
+    let mut listed = "the run is blocked on `target-base`, and the update is a later commit that \
+                      descends from it and changes:"
+        .to_owned();
+    for path in late::changed(root, first_line(from), first_line(to))? {
+        listed.push_str("\n  ");
+        listed.push_str(&path);
+    }
+    Ok(listed)
+}
+
 /// Defects for taking the commit that the target-base text `to` names in place of the one `from`
 /// names, in the repository at `root`. Each must name its commit by the commit's own full ID: a
 /// branch name resolves to wherever the branch is now, which may already hold the update, and an
-/// annotated tag's ID, which Git peels to the commit it tags, isn't a commit's. With
-/// `before_build`, the update may change any path, and instead it must be another commit than
-/// `from`, the working directory must hold no work above `from`, and `to` must be a commit of the
-/// official `main`.
-pub(crate) fn check(
-    root: &Path,
-    from: &str,
-    to: &str,
-    before_build: bool,
-) -> Result<Vec<Defect>, String> {
+/// annotated tag's ID, which Git peels to the commit it tags, isn't a commit's. Under
+/// [`Rule::BeforeBuild`] and [`Rule::Corrected`] the update may change any path, and instead it
+/// must be another commit than `from`. Under the first, the working directory must also hold no
+/// work above `from`, and `to` must be a commit of the official `main`.
+pub(crate) fn check(root: &Path, from: &str, to: &str, rule: Rule) -> Result<Vec<Defect>, String> {
     let names = [("--from", first_line(from)), ("--to", first_line(to))];
     let not_commit =
         |flag: &str, name: &str| defect("target-base-not-commit", format!("{flag}: {name}"));
@@ -301,10 +372,13 @@ pub(crate) fn check(
         let detail = format!("{to} doesn't descend from the run's target base {from}");
         return Ok(vec![defect("update-not-descendant", detail)]);
     }
-    if before_build {
+    if rule != Rule::FactoryFiles {
         if from == to {
             let detail = format!("{to} is already the run's target base");
             return Ok(vec![defect("update-not-later", detail)]);
+        }
+        if rule == Rule::Corrected {
+            return Ok(Vec::new());
         }
         let defects = built(root, &from)?;
         return if defects.is_empty() {

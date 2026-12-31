@@ -401,7 +401,11 @@
 //!   directory, and the official repository: `run-not-stopped`, `outcome-not-double`,
 //!   `update-not-later`, `work-above-base`, `worktree-changed` for each changed path, or
 //!   `update-not-on-main`. `--target` is the branch the operator says the run's change targets,
-//!   which the record doesn't hold, and any branch but `main` is `target-not-main`.
+//!   which the record doesn't hold, and any branch but `main` is `target-not-main`. With
+//!   `--blocked-on-target-base` and a run's `--state` and `--run` in place of `--from`, the run's
+//!   record must show it blocked with cause `missing-input` on `target-base`
+//!   (`run-not-blocked-on-target-base`), and the update may change any path but must be another
+//!   commit (`update-not-later`). It prints each path the update changes.
 //!   Exit status 2 is a usage, file, or Git error.
 mod coverage;
 mod crates;
@@ -473,6 +477,7 @@ const USAGE: &str =
        prompts --target-base-update --from FILE --to FILE
        prompts --target-base-update --before-build --target BRANCH --state DIR --run RUN
                 --to FILE
+       prompts --target-base-update --blocked-on-target-base --state DIR --run RUN --to FILE
        prompts --xtask-coverage [--check | --refresh]";
 
 /// One defect in a step's output: a stable code and what it concerns.
@@ -629,7 +634,7 @@ fn arguments() -> Result<Mode, String> {
             "--register-service" => register = true,
             "--copy-input" => copy = true,
             "--target-base-update" => update = true,
-            "--before-build" => drop(flags.insert(flag, String::new())),
+            "--before-build" | "--blocked-on-target-base" => flags.extend([(flag, String::new())]),
             "--xtask-coverage" => xtask = true,
             "--draft" => draft = true,
             "--check" | "--refresh" => task_flags.push(flag),
@@ -740,8 +745,9 @@ fn copy_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
     }
 }
 
-/// The `--target-base-update` mode, given `--to` and either `--from` or `--before-build` with
-/// `--target`, `--state`, and `--run`, all taken from `flags`, and no input.
+/// The `--target-base-update` mode, given `--to` and one of `--from`, `--before-build` with
+/// `--target`, `--state`, and `--run`, or `--blocked-on-target-base` with `--state` and `--run`,
+/// all taken from `flags`, and no input.
 fn update_mode(
     inputs: &[(String, PathBuf)],
     flags: &mut std::collections::BTreeMap<String, String>,
@@ -755,6 +761,11 @@ fn update_mode(
         from: if take("--before-build").is_ok() {
             update::From::Run {
                 target: take("--target")?,
+                state: take("--state")?.into(),
+                run: take("--run")?,
+            }
+        } else if take("--blocked-on-target-base").is_ok() {
+            update::From::Blocked {
                 state: take("--state")?.into(),
                 run: take("--run")?,
             }
@@ -1550,23 +1561,43 @@ fn target_base_update(from: &update::From, to: &Path) -> Result<ExitCode, String
     };
     let to = read(to)?;
     let (defects, passed) = match from {
-        update::From::File(from) => (
-            update::check(Path::new("."), &read(from)?, &to, false)?,
-            "the update descends from the target base and changes only factory files",
-        ),
+        update::From::File(from) => {
+            let rule = update::Rule::FactoryFiles;
+            (
+                update::check(Path::new("."), &read(from)?, &to, rule)?,
+                "the update descends from the target base and changes only factory files".into(),
+            )
+        }
         update::From::Run { target, state, run } => (
             if let Some(defect) = update::other_target(target) {
                 vec![defect]
             } else {
                 match update::stopped(state, run)? {
-                    Ok((workdir, base)) => update::check(&workdir, &read(&base)?, &to, true)?,
+                    Ok((workdir, base)) => {
+                        let rule = update::Rule::BeforeBuild;
+                        update::check(&workdir, &read(&base)?, &to, rule)?
+                    }
                     Err(defect) => vec![defect],
                 }
             },
-            "the update is a later commit of `main`, and the run stopped before it built anything",
+            "the update is a later commit of `main`, and the run stopped before it built anything"
+                .into(),
         ),
+        update::From::Blocked { state, run } => match update::blocked(state, run)? {
+            Ok((workdir, base)) => {
+                let base = read(&base)?;
+                let defects = update::check(&workdir, &base, &to, update::Rule::Corrected)?;
+                let passed = if defects.is_empty() {
+                    update::entered(&workdir, &base, &to)?
+                } else {
+                    String::new()
+                };
+                (defects, passed)
+            }
+            Err(defect) => (vec![defect], String::new()),
+        },
     };
-    Ok(report("target-base-update", defects, passed))
+    Ok(report("target-base-update", defects, &passed))
 }
 
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status:
