@@ -137,7 +137,7 @@ Except for a [format-only Markdown change](#format-only-markdown), the contribut
 
 After the first review, each later review is a *re-review* that checks only the fixes, and repeats the scan of a fork's change on the whole pull request. The [re-review rules](.github/skills/contribution-review/SKILL.md#review-the-contribution) say what it covers, which problems become linked follow-up issues instead of blocking the merge, and which findings block in any round.
 
-A pull request merges by squash: its commits land on the target branch as one commit. GitHub signs the commit a squash writes, and leaves unsigned the commits a rebase merge writes, so squashing keeps every commit on `main` verified. In a [stack](docs/factory/README.md#delivering-services-in-a-pull-request-stack), each layer becomes its own commit, and the layers above it then need a rebase, as that section describes.
+A pull request merges by squash: its commits land on the target branch as one commit. In a [stack](docs/factory/README.md#delivering-services-in-a-pull-request-stack), each layer becomes its own commit, and the layers above it then need a rebase, as that section describes.
 
 When a pull request is ready for review, [CODEOWNERS](.github/CODEOWNERS) on its target branch has GitHub request a review from the `@Azure/double` team. That request doesn't block the merge. Merging needs write access. Whoever merges a pull request or turns on auto-merge for it, a person or an agent, checks the conditions above. A contributor without write access asks a maintainer to merge.
 
