@@ -196,6 +196,8 @@ The **Faults** page sets rules that make a listener answer the next matching req
 2. To answer another service's requests, choose its **Service**. To answer with another error, enter an **Answer status** from 400 to 599. A rule for anything other than Microsoft Graph's 429 needs an **Answer body (JSON)**. **Answer headers (JSON)** adds headers, as a JSON object of names and text values.
 3. Select **Save rule**. The rule appears under **Rules**.
 
+The pictures in this section come from `node portal/scripts/capture-faults-screenshots.mjs`.
+
 ![Faults page in the light theme with one rule, with callouts on the rule form, its command, the Save rule button, and the rule's remaining requests.](images/portal-faults-light-1280.png)
 
 1. **Set a rule** holds the rule's fields.
