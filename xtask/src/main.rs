@@ -102,7 +102,7 @@ Tasks:
                  REST specifications, the routes that name their
                  operations, and the test markers. --check fails on a stale
                  table or a disagreement; --refresh reads the operations
-                 snapshot again from the specs repository
+                 snapshot again from the pinned repositories
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest

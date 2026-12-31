@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-use super::page::{SPECS, Surface};
+use super::page::{Surface, on_github};
 use super::snapshot::{Operation, Spec};
 use super::sources::Marker;
 
@@ -162,8 +162,11 @@ fn described(spec: &Spec, operation: &Operation, group: &Section<'_>) -> String 
         .and_then(|base| operation.path.strip_prefix(base))
         .map_or_else(|| operation.path.clone(), |rest| format!("...{rest}"));
     let mut text = format!(
-        "[{}]({SPECS}/blob/{}/{}#L{})",
-        operation.id, spec.commit, operation.file, operation.line
+        "[{}]({}/{}#L{})",
+        operation.id,
+        on_github(spec, "blob"),
+        operation.file,
+        operation.line
     );
     for line in lines(&operation.method, &route) {
         let _ = write!(text, "<br>`{line}`");
@@ -204,6 +207,7 @@ mod tests {
     fn spec(operations: &[(&str, &str, &str)]) -> Spec {
         Spec {
             short: "vault".to_owned(),
+            repository: azure_double_service_registry::SPECS.to_owned(),
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "7.5".to_owned(),
             files: Vec::new(),

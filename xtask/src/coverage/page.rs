@@ -16,8 +16,15 @@ use super::sources::Marker;
 pub(crate) const START: &str = "<!-- operations:start -->";
 /// The comment after the generated table.
 pub(crate) const END: &str = "<!-- operations:end -->";
-/// The specs repository on GitHub.
-pub(super) const SPECS: &str = "https://github.com/Azure/azure-rest-api-specs";
+
+/// The page on GitHub of the repository of `spec` at its commit: `tree` for its folders, or the
+/// start of the URL of a file for `blob`.
+pub(super) fn on_github(spec: &Spec, view: &str) -> String {
+    format!(
+        "https://github.com/{}/{view}/{}",
+        spec.repository, spec.commit
+    )
+}
 
 /// The text between the markers: the summary sentence and the tables of the operations of `spec`.
 /// `named` holds the operations that the service's routes name, and `markers` the service's
@@ -28,10 +35,8 @@ pub(super) const SPECS: &str = "https://github.com/Azure/azure-rest-api-specs";
 pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[Marker]) -> String {
     let (implemented, total) = counted(spec, named, None);
     let short = &spec.commit[..7];
-    let source = format!(
-        "[azure-rest-api-specs at {short}]({SPECS}/tree/{})",
-        spec.commit
-    );
+    let repository = spec.repository.rsplit('/').next().unwrap_or_default();
+    let source = format!("[{repository} at {short}]({})", on_github(spec, "tree"));
     let versions: BTreeSet<&str> = spec
         .files
         .iter()
@@ -159,9 +164,9 @@ pub(crate) fn coverage_row(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>) -> Co
         .map(|file| {
             let (implemented, total) = counted(spec, named, Some(file));
             format!(
-                "[{}]({SPECS}/blob/{}/{file}) {}{}: {implemented} of {total}",
+                "[{}]({}/{file}) {}{}: {implemented} of {total}",
                 api_title(file).unwrap_or_else(|| file.clone()),
-                spec.commit,
+                on_github(spec, "blob"),
                 file_version(file).unwrap_or(&spec.api_version),
                 Surface::of(file).map_or("", Surface::label),
             )
@@ -291,6 +296,7 @@ mod tests {
         };
         Spec {
             short: "vault".to_owned(),
+            repository: azure_double_service_registry::SPECS.to_owned(),
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "7.5".to_owned(),
             files: vec!["specification/vault/stable/7.5/secrets.json".to_owned()],
@@ -311,6 +317,7 @@ mod tests {
             short: "vault".to_owned(),
             service: "Vault".to_owned(),
             name: "Vault secrets".to_owned(),
+            repository: azure_double_service_registry::SPECS.to_owned(),
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "7.5".to_owned(),
             files: Vec::new(),
@@ -526,6 +533,27 @@ mod tests {
              | [✅](../../../crates/server/tests/vault.rs \"sets_a_secret\") | [SetSecret](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json#L5)<br>`PUT /secrets/{name}` |\n\
              | ❌ | [GetSecret](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json#L8)<br>`GET /secrets/{name}` |\n"
         );
+    }
+
+    #[test]
+    fn every_link_goes_to_the_pins_repository() {
+        let mut spec = spec("7.5");
+        spec.repository = "Contoso/vault-specs".to_owned();
+        let named = BTreeSet::from(["SetSecret"]);
+
+        let page = render(&pin(), &spec, &named, &[]);
+        let table = coverage(vec![coverage_row(&pin(), &spec, &named)]);
+
+        assert!(
+            page.contains(
+                "[vault-specs at 0123456](https://github.com/Contoso/vault-specs/tree/0123456789abcdef0123456789abcdef01234567)"
+            ),
+            "{page}"
+        );
+        let file = "](https://github.com/Contoso/vault-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json";
+        assert!(page.contains(&format!("[GetSecret{file}#L8)")), "{page}");
+        assert!(table.contains(&format!("[Vault{file})")), "{table}");
+        assert!(!(page + &table).contains("azure-rest-api-specs"));
     }
 
     #[test]

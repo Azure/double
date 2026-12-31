@@ -1,10 +1,10 @@
 //! Reports which operations of each pinned REST specification Azure Double implements, as
 //! `cargo xtask coverage`.
 //!
-//! The service registry pins each service's specification: a commit of Azure/azure-rest-api-specs,
+//! The service registry pins each service's specification: a commit of the repository that holds it,
 //! the API version Azure Double emulates, and the specification files. The operations snapshot
 //! holds each pinned file's operations, so the task runs offline; `--refresh` reads the snapshot
-//! again from the specs repository. A `Route` expression names its operation in its `operation`
+//! again from that repository. A `Route` expression names its operation in its `operation`
 //! field, and a `#[route]` in a `routes!` declaration in its `operation` argument. The task reads
 //! both from the Rust sources under each `src` folder in `crates`. A test marks each operation it
 //! sends over HTTP with a `// covers: <service> <OperationId>` comment, which the task reads from
@@ -54,7 +54,7 @@ enum Mode {
     Write,
     /// Fails on each stale table and writes nothing.
     Check,
-    /// Reads the snapshot again from the specs repository, then writes each stale table.
+    /// Reads the snapshot again from the pinned repositories, then writes each stale table.
     Refresh,
 }
 

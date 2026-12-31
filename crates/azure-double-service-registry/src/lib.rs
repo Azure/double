@@ -132,6 +132,9 @@ pub fn provider_crate(service: &Yaml) -> Result<Option<String>, String> {
     }
 }
 
+/// The GitHub repository that a `spec` pin without a `repository` reads.
+pub const SPECS: &str = "Azure/azure-rest-api-specs";
+
 /// The valid `spec` pin of a registry entry: the REST specification from which
 /// `cargo xtask coverage` writes the operations table of the service's page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,11 +143,14 @@ pub struct Spec {
     pub short: String,
     /// The specification's name, such as `Key Vault secrets`.
     pub name: String,
-    /// The full commit of Azure/azure-rest-api-specs that the pin reads.
+    /// The GitHub repository that holds the specification, as `owner/name`: [`SPECS`] unless the
+    /// pin gives another.
+    pub repository: String,
+    /// The full commit of `repository` that the pin reads.
     pub commit: String,
     /// The API version Azure Double emulates.
     pub api_version: String,
-    /// The specification files, relative to the specs repository. There is at least one.
+    /// The specification files, relative to `repository`. There is at least one.
     pub files: Vec<String>,
     /// The paths whose operations the pin counts, for each of `files` that it counts only in part.
     pub only_paths: BTreeMap<String, Vec<String>>,
@@ -187,6 +193,7 @@ pub fn spec(service: &Yaml) -> Result<Option<Spec>, String> {
     }
     Ok(Some(Spec {
         name: field("name")?,
+        repository: repository(spec, &short)?,
         api_version: field("api_version")?,
         only_paths: only_paths(spec, &short, &files)?,
         optional_version: list(spec, "optional_version", &short)?,
@@ -197,6 +204,33 @@ pub fn spec(service: &Yaml) -> Result<Option<Spec>, String> {
         files,
         short,
     }))
+}
+
+/// The `repository` of the `spec` entry of `short`, or [`SPECS`] without the field.
+fn repository(spec: &Yaml, short: &str) -> Result<String, String> {
+    let value = &spec["repository"];
+    if value.is_badvalue() {
+        return Ok(SPECS.to_owned());
+    }
+    let plain = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with('.')
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+    };
+    value
+        .as_str()
+        .filter(|text| {
+            text.split_once('/')
+                .is_some_and(|(owner, name)| plain(owner) && plain(name))
+        })
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            format!(
+                "The spec pin of {short} has a `repository` that isn't a GitHub repository. Write its owner and name, such as `{SPECS}`."
+            )
+        })
 }
 
 /// The strings in the list at `key` in the `spec` entry of `short`, or none when it has no such
@@ -372,6 +406,39 @@ mod tests {
             assert_eq!(
                 read(field),
                 Err("The spec pin of vault has an `unpinned` that isn't a list. List the APIs of the service that `files` leave out, or write `[]` when they leave out none.".to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn a_pin_can_name_another_repository() {
+        let read = |field: &str| {
+            spec(&entry(&format!(
+                "short: vault\nspec:\n  name: Vault\n  commit: 0123456789abcdef0123456789abcdef01234567\n  api_version: '7.5'\n  files: [a.json]\n{field}"
+            )))
+            .map(|spec| spec.expect("a pin").repository)
+        };
+
+        assert_eq!(read(""), Ok("Azure/azure-rest-api-specs".to_owned()));
+        assert_eq!(
+            read("  repository: Contoso/vault_specs.v2\n"),
+            Ok("Contoso/vault_specs.v2".to_owned())
+        );
+        for field in [
+            "",
+            " specs",
+            " /specs",
+            " Contoso/",
+            " Contoso/..",
+            " Contoso/specs/7.5",
+            " https://github.com/Contoso/specs",
+            " Contoso/specs?ref=main",
+            " [Contoso/specs]",
+        ] {
+            assert_eq!(
+                read(&format!("  repository:{field}\n")),
+                Err("The spec pin of vault has a `repository` that isn't a GitHub repository. Write its owner and name, such as `Azure/azure-rest-api-specs`.".to_owned()),
+                "{field}"
             );
         }
     }

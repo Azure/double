@@ -14,11 +14,13 @@ pub(crate) struct Pin {
     pub(crate) service: String,
     /// The specification's name in the findings and on the page, such as `Key Vault secrets`.
     pub(crate) name: String,
-    /// The full commit of Azure/azure-rest-api-specs that the pin reads.
+    /// The GitHub repository that holds the specification, as `owner/name`.
+    pub(crate) repository: String,
+    /// The full commit of `repository` that the pin reads.
     pub(crate) commit: String,
     /// The API version Azure Double emulates.
     pub(crate) api_version: String,
-    /// The specification files, relative to the specs repository.
+    /// The specification files, relative to `repository`.
     pub(crate) files: Vec<String>,
     /// The paths whose operations the pin counts, from `only_paths`, for each file that it counts
     /// only in part.
@@ -115,6 +117,7 @@ pub(crate) fn read(registry: &str) -> Result<Vec<Pin>, String> {
             service: name,
             short: spec.short,
             name: spec.name,
+            repository: spec.repository,
             commit: spec.commit,
             api_version: spec.api_version,
             files: spec.files,

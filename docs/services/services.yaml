@@ -12,6 +12,8 @@
 # REST specification of a service that has one: its `name` in the operations table, the full
 # `commit` of Azure/azure-rest-api-specs, the `api_version` Azure Double emulates, quoted, which
 # is the newest one when it emulates several, and the specification `files` at that commit.
+# `repository` gives the GitHub repository, as `owner/name`, of a specification that isn't in
+# Azure/azure-rest-api-specs, and `commit` and `files` are then that repository's.
 # `only_paths` gives, for a file in `files` that also specifies another service, the paths whose
 # operations belong to this one. The pages say which paths are counted. Each counted operation
 # is ✅ by the same rule as in any other pin, but the service's row in the coverage table can't
