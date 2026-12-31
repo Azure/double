@@ -80,8 +80,9 @@ macro_rules! shared {
     };
 }
 
-/// Each test of what only Copilot does.
+/// Each test of what only Copilot does, and of the test support, which needs to run only once.
 const COPILOT: &[harness::Test] = tests!["copilot":
+    support::scratch_folders_of_the_same_name_are_separate,
     outputs::output_file_beats_a_reply_that_lost_events,
     dispatch::runs_the_step_agent_with_its_prompt,
     dispatch::a_unit_is_ten_ai_credits_by_default,

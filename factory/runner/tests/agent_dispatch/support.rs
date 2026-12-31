@@ -9,6 +9,10 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+#[expect(dead_code, reason = "these tests let the guard remove its folder")]
+#[path = "../../../../xtask/tests/support/scratch.rs"]
+mod scratch;
+
 /// One agent step whose check compares its output with `plan.json`.
 const FLOW: &str = r#"
 name: flow
@@ -53,6 +57,16 @@ pub(crate) fn program() -> &'static str {
     PROGRAM.get()
 }
 
+/// Tests run at once in one process, so two that ask for the same name must not share a folder.
+pub(crate) fn scratch_folders_of_the_same_name_are_separate() {
+    let first = Scratch::new("same-name");
+    let second = Scratch::new("same-name");
+    assert_ne!(first.root, second.root);
+    assert!(first.root.is_dir() && second.root.is_dir());
+    drop(first);
+    assert!(second.root.is_dir());
+}
+
 /// A run's private directories under the system temporary directory, outside every repository.
 pub(crate) struct Scratch {
     pub(crate) root: PathBuf,
@@ -60,28 +74,16 @@ pub(crate) struct Scratch {
     pub(crate) work: PathBuf,
     /// Where the stand-in reads its answer and records its calls.
     stand_in: PathBuf,
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
+    /// Removes `root` when dropped.
+    _dir: scratch::Scratch,
 }
 
 impl Scratch {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
+    /// The shared helper makes the root, because tests in this binary run at once in one
+    /// process, and two that ask for the same name must get separate folders.
     pub(crate) fn new(test: &str) -> Self {
-        let root = env::temp_dir().join(format!(
-            "factory-{}-{test}-{}",
-            program(),
-            std::process::id()
-        ));
-        if root.exists() {
-            fs::remove_dir_all(&root).unwrap();
-        }
+        let dir = scratch::Scratch::new(&format!("factory-{}", program()), test);
+        let root = dir.0.clone();
         let (state, work, stand_in) = (root.join("state"), root.join("work"), root.join("copilot"));
         let agents = work
             .join("plugin")
@@ -108,6 +110,7 @@ impl Scratch {
             state,
             work,
             stand_in,
+            _dir: dir,
         }
     }
 

@@ -43,6 +43,10 @@ use std::{env, process::ExitCode};
 /// Each test, by name.
 const TESTS: &[harness::Test] = &[
     (
+        "scratch_folders_of_the_same_name_are_separate",
+        support::scratch_folders_of_the_same_name_are_separate,
+    ),
+    (
         "dispatch_uses_runner_work_order",
         run::dispatch_uses_runner_work_order,
     ),
