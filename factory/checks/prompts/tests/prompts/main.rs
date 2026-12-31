@@ -1382,6 +1382,10 @@ const TESTS: &[harness::Test] = &[
         owned::a_rebuild_keeps_what_the_docs_step_committed,
     ),
     (
+        "a_rebuild_may_restore_another_services_row",
+        owned::a_rebuild_may_restore_another_services_row,
+    ),
+    (
         "a_rebuild_may_not_change_the_docs_step_files_further",
         owned::a_rebuild_may_not_change_the_docs_step_files_further,
     ),

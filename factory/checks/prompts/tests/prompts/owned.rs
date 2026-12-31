@@ -1654,6 +1654,9 @@ const BUILT: &str = "crates/azure-double/src/graph.rs";
 /// The run that retains the replay of its docs step and the rebuild after it.
 const RETAINED: &str = "state/runs/r1";
 
+/// Graph's row of the services list.
+const GRAPH_ROW: &str = "| [Microsoft Graph](services/graph/README.md) |\n";
+
 /// The services page with `rows` under its list of emulated services.
 fn listed(rows: &str) -> String {
     format!(
@@ -1666,6 +1669,11 @@ fn listed(rows: &str) -> String {
 /// Graph's build, and whose replay of that page then ran. Returns the build's base and the
 /// replay's output.
 fn documented(tree: &Tree) -> (String, String) {
+    documented_with(tree, &listed(GRAPH_ROW))
+}
+
+/// [`documented`] for a docs step that commits `page` as the services page.
+fn documented_with(tree: &Tree, page: &str) -> (String, String) {
     tree.install_engine();
     history(tree, &[BUILT]);
     let work = tree.work();
@@ -1675,11 +1683,7 @@ fn documented(tree: &Tree) -> (String, String) {
     write(tree, BUILT, "built\n");
     commit(&work, "Build");
     write(tree, GUIDE, "# Guide\n\nGraph is documented.\n");
-    write(
-        tree,
-        SERVICES,
-        &listed("| [Microsoft Graph](services/graph/README.md) |\n"),
-    );
+    write(tree, SERVICES, page);
     commit(&work, "Document Graph");
 
     let replayed = {
@@ -1757,7 +1761,21 @@ pub(crate) fn a_rebuild_keeps_what_the_docs_step_committed() {
     rebuild(&tree, &base, BUILT, "repaired\n").passes("build-the-fake");
 }
 
-/// A rebuild may not change the docs step's files further.
+/// A rebuild compares the services page with its base, so it may restore another service's row
+/// that the docs step changed, and keeping that change fails.
+pub(crate) fn a_rebuild_may_restore_another_services_row() {
+    let tree = Tree::new("owned-after-docs-row");
+    let changed = listed(GRAPH_ROW).replace("[Other]", "[Another]");
+    let (base, replayed) = documented_with(&tree, &changed);
+    retain(&tree, &replayed);
+    let kept = rebuild(&tree, &base, BUILT, "rebuilt\n");
+    kept.names("build-the-fake: table-not-owned: ");
+
+    rebuild(&tree, &base, SERVICES, &listed(GRAPH_ROW)).passes("build-the-fake");
+}
+
+/// A rebuild may not change the guides the docs step edited further, or another service's row of
+/// the services list. It may change its own service's row.
 pub(crate) fn a_rebuild_may_not_change_the_docs_step_files_further() {
     let tree = Tree::new("owned-after-docs-changed");
     let (base, replayed) = documented(&tree);
@@ -1771,8 +1789,10 @@ pub(crate) fn a_rebuild_may_not_change_the_docs_step_files_further() {
     );
     rebuild(&tree, &base, GUIDE, "# Guide\n\nGraph is documented.\n").passes("build-the-fake");
 
-    let changed = page.replace("[Microsoft Graph]", "[Microsoft Graph (all of it)]");
-    let result = rebuild(&tree, &base, SERVICES, &changed);
+    let own = page.replace("[Microsoft Graph]", "[Microsoft Graph (all of it)]");
+    rebuild(&tree, &base, SERVICES, &own).passes("build-the-fake");
+    let other = own.replace("[Other]", "[Another]");
+    let result = rebuild(&tree, &base, SERVICES, &other);
     assert_eq!(
         defects(&result),
         "build-the-fake: table-not-owned: docs/services.md: the build changes more than the \
