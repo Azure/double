@@ -214,17 +214,17 @@ Examples, tests, screenshots and recordings use made-up names and values. A reco
 
 Public text gives the reader what they need: the change, the choice or the question. It leaves out private conversations, how a decision was reached, and guesses about products or people.
 
-An agent's name and signature in a pull request description, issue or comment that the agent writes on a person's behalf, such as `NAME@example.local`, is not covered by this rule, as long as the part after `@` isn't the name of a real host; it shows readers that the person didn't write it directly.
+This rule doesn't cover an agent's name and signature on what it writes for a person in a pull request description, issue or comment, such as `NAME@example.local`. The part after `@` must not name a real host. The signature shows readers that the person didn't write the text.
 
 **Why:** Published text, examples and recordings are copied, quoted and indexed for years, and can't be taken back.
 
-**When it may bend:** Never.
+**When it may bend:** Never. Its rank doesn't change that.
 
 **Test:** Does this expose anyone? Would the person whose name is on it be happy to see it quoted anywhere?
 
 ## P21: Contributing feels welcome
 
-No contributor is made to wait or redo work needlessly, look at fault, or find something posted in their name that they didn't choose. A welcome never lowers the evidence required.
+No contributor is made to wait or redo work needlessly, is blamed, or finds something posted in their name that they didn't choose. A welcome never lowers the evidence required.
 
 **Why:** Contributors give their time. A project that wastes it, blames them, or speaks for them loses them.
 
