@@ -422,8 +422,19 @@ pub(crate) fn empty_copilot_home_finds_the_session_in_the_user_home() {
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
     // The dispatch program also reports the record's 2 units if it polls before the stand-in
     // exits, so that line is there or not by timing.
-    let stdout = text(&out.stdout).replace("{\"spending\":2}\n", "");
-    assert_eq!(stdout, started_then_spent(30));
+    let plain = started_then_spent(30);
+    let (started, spent) = plain.split_once('\n').unwrap();
+    let progress = "{\"spending\":2}";
+    let valid = [plain.clone(), [started, progress, spent].join("\n")];
+    let stdout = text(&out.stdout);
+    assert!(valid.contains(&stdout), "{stdout}");
+    for wrong in [
+        [progress, started, spent].join("\n"),
+        [started, spent, progress].join("\n"),
+        [started, progress, progress, spent].join("\n"),
+    ] {
+        assert!(!valid.contains(&wrong), "{wrong}");
+    }
 }
 
 /// A failed call without a usage report whose arguments pick the session is charged the whole
