@@ -6,15 +6,14 @@
 // portal/browser.mjs chooses the browser. It needs portal/dist and an azure-double binary built
 // from the same sources. Each picture starts its own instance, so it holds only its own rules.
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { launchBrowser } from "../browser.mjs";
 import { cli, startInstance } from "../tests/management/harness.mjs";
 import { drawCallouts } from "./callouts.mjs";
+import { image } from "./output.mjs";
 
 const executable = process.env.AZURE_DOUBLE;
 assert.ok(executable, "Set AZURE_DOUBLE to the azure-double executable.");
-const image = (name) => fileURLToPath(new URL(`../../docs/images/${name}`, import.meta.url));
 
 // The numbers match the list under each screenshot in docs/portal.md.
 const marked = (mark) => `[data-docs="${mark}"]`;
@@ -42,6 +41,13 @@ try {
   assert.equal(made.code, 0, made.stderr);
   const page = await openFaults(rules.portal);
   const form = page.locator('form[data-command="azure-double fault set"]');
+  // The form holds the saved rule's values, so Command shows the command that saves the same rule.
+  await form.getByLabel("Name", { exact: true }).fill("graph-users");
+  await form.getByLabel("Path", { exact: true }).fill("/v1.0/users/*");
+  await form.getByLabel("Requests to refuse", { exact: true }).fill("4");
+  await form.getByLabel("Retry after (seconds)", { exact: true }).fill("2");
+  await form.locator("[data-command-line]", { hasText: "--retry-after 2" }).waitFor();
+  await page.evaluate(() => document.activeElement?.blur());
   await mark(form, "form");
   await mark(form.locator("[data-command-line]"), "command");
   await mark(form.getByRole("button", { name: "Save rule" }), "save");
@@ -74,7 +80,7 @@ try {
   await refused.screenshot({
     path: image("portal-fault-integer-refusal.png"),
     fullPage: true,
-    clip: { x: card.x - 8, y: top.y - 12, width: card.width + 32, height: end.y + end.height - top.y + 24 },
+    clip: { x: card.x - 8, y: top.y - 32, width: card.width + 32, height: end.y + end.height - top.y + 44 },
   });
 } finally {
   await browser.close();
