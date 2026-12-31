@@ -5,7 +5,7 @@ changelog:
   categories:
     - title: Portal
       labels: ["area: portal"]
-    - title: Azure platform
+    - title: Azure Platform
       labels: ["area: azure-platform"]
     - title: "Services: Microsoft Entra ID"
       labels: ["service: entra"]
@@ -13,7 +13,7 @@ changelog:
       labels: ["service: graph"]
     - title: "Services: Key Vault"
       labels: ["service: key-vault"]
-    - title: "Services: Managed identities"
+    - title: "Services: Managed Identity"
       labels: ["service: managed-identity"]
     - title: "Services: Azure DevOps"
       labels: ["service: azure-devops"]

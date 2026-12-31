@@ -48,7 +48,7 @@ const CONFIG: &str = r#"
 changelog:
   categories:
     - { title: Portal, labels: ["area: portal"] }
-    - { title: Azure platform, labels: ["area: azure-platform"] }
+    - { title: Azure Platform, labels: ["area: azure-platform"] }
     - { title: DevOps, labels: ["service: azure-devops"] }
     - { title: Storage, labels: ["service: storage"] }
     - { title: Factory, labels: ["area: factory"] }
