@@ -206,8 +206,8 @@
 //!   exceptions. `--draft` leaves the package build out and lists it as skipped.
 //!
 //!   From contract 58, the check then compiles each .NET test program, a `*.csproj`, that the
-//!   committed tree holds under the service's acceptance suite, in the SDK image the suite's
-//!   `Client.Containerfile` pins, as `cargo xtask acceptance-suite` does, and fails
+//!   committed tree holds under the service's acceptance suite, in the `Test` configuration and
+//!   the SDK image the suite's `Client.Containerfile` pins, and fails
 //!   `client-tests-build-failed` for each one that doesn't compile. It compiles no other
 //!   language and runs no test. It skips them when it skips the package, and in a draft.
 //!

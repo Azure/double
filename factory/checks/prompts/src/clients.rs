@@ -70,33 +70,28 @@ fn compile(root: &Path, commit: &str, patterns: &[String]) -> Result<Vec<Defect>
         .collect())
 }
 
-/// Compiles the project at `project` in the files at `tree`.
+/// Compiles the project at `project` in the files at `tree`, in the `Test` configuration: the
+/// suites that compile code only there publish it, and a project without one still builds.
 fn program(tree: &Path, project: &str) -> Result<(), String> {
-    let folder = project.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let (folder, file) = project.rsplit_once('/').unwrap_or(("", project));
     let sdk = sdk(tree, folder).ok_or_else(|| {
         format!(
             "no `Client.Containerfile` in its folder, a folder above it in its suite, or \
              {DEFAULT_SUITE} builds from a .NET SDK image"
         )
     })?;
-    let output = dotnet_run(
-        "podman",
-        &sdk,
-        tree,
-        folder,
-        None,
-        "dotnet build --no-restore",
-    )
-    .stdin(Stdio::null())
-    .output()
-    .map_err(|error| format!("cannot run podman: {error}"))?;
+    let build = format!("dotnet build --no-restore -c Test '{file}'");
+    let output = dotnet_run("podman", &sdk, tree, folder, Some(file), None, &build)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot run podman: {error}"))?;
     if output.status.success() {
         return Ok(());
     }
     Err(format!(
-        "`dotnet restore --locked-mode && dotnet build --no-restore` failed with {}:\n{}",
+        "`dotnet restore --locked-mode && {build}` failed with {}:\n{}",
         output.status,
-        crate::operations::printed(&output.stdout, &output.stderr)
+        crate::operations::both(&output.stdout, &output.stderr)
     ))
 }
 

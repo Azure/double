@@ -10,14 +10,16 @@ use std::process::Command;
 pub(crate) const DOTNET_SDK: &str = "/dotnet/sdk:";
 
 /// The `engine` command that restores the .NET project in the folder `project` of `tree` in the
-/// SDK image `sdk`, and runs `command` on it. The project can use every file in `tree`. The
-/// command writes to `/output`, which is `output` when it's given. `project` is a path in the
-/// Linux container, so it has `/` on every host.
+/// SDK image `sdk`, and runs `command` on it. `file` names the project file to restore in a
+/// folder that can hold several. The project can use every file in `tree`. The command writes to
+/// `/output`, which is `output` when it's given. `project` is a path in the Linux container, so
+/// it has `/` on every host.
 pub(crate) fn dotnet_run(
     engine: &str,
     sdk: &str,
     tree: &Path,
     project: &str,
+    file: Option<&str>,
     output: Option<&Path>,
     command: &str,
 ) -> Command {
@@ -30,14 +32,15 @@ pub(crate) fn dotnet_run(
     }
     run.arg(sdk)
         .args(["bash", "-euc"])
-        .arg(dotnet_script(project, command));
+        .arg(dotnet_script(project, file, command));
     run
 }
 
 /// What the SDK's container runs for [`dotnet_run`].
-pub(crate) fn dotnet_script(project: &str, command: &str) -> String {
+pub(crate) fn dotnet_script(project: &str, file: Option<&str>, command: &str) -> String {
+    let file = file.map_or_else(String::new, |file| format!(" '{file}'"));
     format!(
-        "cp -r /source /build && cd /build/{project} && dotnet restore --locked-mode && {command}"
+        "cp -r /source /build && cd /build/{project} && dotnet restore --locked-mode{file} && {command}"
     )
 }
 

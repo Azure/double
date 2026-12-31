@@ -671,6 +671,7 @@ fn dotnet(
         sdk,
         tree,
         project,
+        None,
         Some(output),
         command,
     ))

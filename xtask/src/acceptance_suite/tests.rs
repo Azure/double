@@ -543,7 +543,11 @@ fn a_program_for_azure_is_built_in_its_projects_folder() {
         let work = scratch.path(name);
         let staged = staged(workspace_root(), suite, &work).expect("a copy");
         assert_eq!(
-            dotnet_script(&staged.project(project.expect(name)), "dotnet publish"),
+            dotnet_script(
+                &staged.project(project.expect(name)),
+                None,
+                "dotnet publish"
+            ),
             format!(
                 "cp -r /source /build && cd {folder} && dotnet restore --locked-mode && \
                  dotnet publish"
