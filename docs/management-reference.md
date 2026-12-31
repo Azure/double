@@ -21,6 +21,7 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double tenant resource show` | `GET /api/management/tenants/{tenant}/{collection}/{id}` | no |
 | `azure-double tenant resource set` | `PUT /api/management/tenants/{tenant}/{collection}/{id}` | yes |
 | `azure-double tenant resource delete` | `DELETE /api/management/tenants/{tenant}/{collection}/{id}` | yes |
+| `azure-double tenant application add-password` | `POST /api/management/tenants/{tenant}/applications/{id}/add-password` | yes |
 | `azure-double app-configuration store create` | `POST /api/management/app-configuration/stores` | yes |
 | `azure-double app-configuration store show` | `GET /api/management/app-configuration/stores/{name}` | no |
 | `azure-double devops scenario import` | `POST /api/management/devops/scenarios/{organization}/{projectId}` | yes |
@@ -219,6 +220,32 @@ Delete a resource that nothing else refers to, at the version you read.
 | `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId. |
 
 Returns nothing (`204 No Content`).
+
+## `azure-double tenant application add-password`
+
+Add a client secret to an application, as Microsoft Graph's addPassword does. The response is the only place the secret appears.
+
+- Request: `POST /api/management/tenants/{tenant}/applications/{id}/add-password`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
+| `--id <text>` | `id` | path | string | yes | The application's object id, not its appId. |
+| `--password-credential <file>` | `passwordCredential` | body | object | no | The new secret's displayName, startDateTime, and endDateTime, each optional, as {"displayName": "ci"}. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `customKeyIdentifier` | string | Always null. |
+| `displayName` | string | The displayName given, or null. |
+| `endDateTime` | string | When the secret stops working, in UTC. |
+| `hint` | string | The first three characters of the secret. |
+| `keyId` | string | The new credential's id. |
+| `secretText` | string | The client secret. No other response holds it. |
+| `startDateTime` | string | When the secret starts to work, in UTC. |
 
 ## `azure-double app-configuration store create`
 

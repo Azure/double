@@ -133,7 +133,7 @@ The import keeps a property it doesn't otherwise recognize, and doesn't check it
 
 A document also holds a few values that Microsoft Graph accepts when it creates a resource but never returns:
 
-- A user's `passwordProfile.password` and an application's `passwordCredentials[].secretText`. Azure Double keeps them to check a sign-in.
+- A user's `passwordProfile.password` and an application's `passwordCredentials[].secretText`. Azure Double keeps them to check a sign-in. [Client secrets](#client-secrets) creates a secret without writing one in a document.
 - A group's `members@odata.bind`: a list of references to its users, groups, and service principals. A group may contain another group. Each reference ends in a collection (`directoryObjects`, `users`, `groups`, or `servicePrincipals`) and an ID. Azure Double accepts the address that Microsoft Graph's [Add members](https://learn.microsoft.com/en-us/graph/api/group-post-members) shows, `https://graph.microsoft.com/v1.0/directoryObjects/<id>`, the same path on Azure Double's Microsoft Graph listener, and `directoryObjects/<id>`. It stores `directoryObjects/<id>`, a relative reference that resolves against the address of the request that carries it, as [OData JSON 4.01](https://docs.oasis-open.org/odata/odata-json-format/v4.01/os/odata-json-format-v4.01-os.html#sec_RelativeURLs) allows for bind values, so a document read back from Azure Double holds no address in the cloud.
 - A guest's home tenant, in the annotation `@azureDouble.homeTenantId`, because no Microsoft Graph v1.0 user property holds it.
 
@@ -191,9 +191,43 @@ An application's `federatedIdentityCredentials` hold up to 20 [federated identit
 
 A document that breaks one of these rules is refused with `400 InvalidInput` and a message that names the field. Microsoft Graph v1.0 reads federated identity credentials from the application's [relationship of that name](https://learn.microsoft.com/en-us/graph/api/resources/application), `/applications/{id}/federatedIdentityCredentials`, not from the application itself, so an application's `resource` form leaves them out and its `document` form keeps them. Azure Double stores the credentials; the token endpoint doesn't accept a federated `client_assertion`, so a workload identity federation sign-in fails.
 
-Each resource reads back in two forms. `resource` is the resource as Microsoft Graph returns it, without the values in the list above. `document` is the resource as a tenant document holds it, with those values, so a document read back with `tenant show` or edited from `document` imports the same tenant. Tenant documents hold test credentials only: never put a real password or secret in one.
+Each resource reads back in two forms. `resource` is the resource as Microsoft Graph returns it, without the values in the list above. `document` is the resource as a tenant document holds it, with those values, so a document read back with `tenant show` or edited from `document` imports the same tenant. The one exception is a secret from [`add-password`](#client-secrets), which neither form holds. Tenant documents hold test credentials only: never put a real password or secret in one.
 
 `azure-double tenant resource list --tenant <id> --collection <key>` lists one kind of resource, such as `users`. `tenant resource show`, `set`, and `delete` also take `--id <id>` and read or change one resource at a time. `azure-double tenant show --tenant <id>` prints the whole tenant as a tenant document. A resource that another resource refers to, such as a user in a group, can't be deleted until the reference is removed. The organization is the tenant itself: `set` changes it under the tenant's ID only, and `delete` refuses it, because `azure-double tenant delete` deletes the whole tenant.
+
+### Client secrets
+
+Create a test's client secret with `add-password`, not by writing `secretText` in a tenant document, so that no test or seed file holds a credential. It follows Microsoft Graph's [application: addPassword](https://learn.microsoft.com/en-us/graph/api/application-addpassword?view=graph-rest-1.0):
+
+```console
+azure-double tenant application add-password --tenant <tenant> --id <object-id>
+```
+
+The HTTP request is `POST /api/management/tenants/{tenant}/applications/{id}/add-password`, where `id` is the application's object ID, not its `appId`. The body is `{}`, or names any of these properties, as `{"passwordCredential": {"displayName": "ci"}}` does. The command takes the inner object as a file, with `--password-credential`.
+
+| Property | Default |
+|---|---|
+| `displayName` | None. |
+| `startDateTime` | Now. |
+| `endDateTime` | Two years after `startDateTime`, as Graph's [application: addPassword](https://learn.microsoft.com/graph/api/application-addpassword) defines it. For a February 29 start, Azure Double uses February 28; Graph's documentation doesn't say. |
+
+Give times in [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) form. Azure Double keeps them in UTC, to the second. The answer is `200` with a passwordCredential:
+
+```json
+{
+  "customKeyIdentifier": null,
+  "displayName": "ci",
+  "endDateTime": "2028-03-04T05:06:07Z",
+  "hint": "<first three characters of secretText>",
+  "keyId": "<a new GUID>",
+  "secretText": "<the secret>",
+  "startDateTime": "2026-03-04T05:06:07Z"
+}
+```
+
+`secretText` comes from the operating system's random source, and only this answer holds it: `tenant show` and the resource reads list the credential without it. The token endpoint accepts it from `startDateTime` to `endDateTime`. Azure Double accepts an `endDateTime` before `startDateTime`, and that secret never signs in. Graph's documentation doesn't say how Graph answers. Each call adds another secret, and takes no `If-Match`. A secret lasts while its application keeps a credential with that `keyId`, through changes and imports that replace the tenant. It doesn't outlive the running Azure Double, or move with a document to another tenant store.
+
+An unknown tenant or application gets `404 NotFound`, with a message that names it. An `id` that isn't a GUID, another property, or a time in another form gets `400 InvalidInput`.
 
 ### Subscriptions
 
