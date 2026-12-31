@@ -62,7 +62,7 @@ For a pull request, take the [contributor instructions](../../../AGENTS.md), thi
 
 ## Return the report
 
-Every report uses the same format, whoever runs the review. Work through every step above, but report only what someone has to act on or decide, and the checks. Leave out what passed the other steps: the result says it. Return the report without posting it or submitting a review decision. [Post the report](#post-the-report) is for whoever posts it.
+Every report uses the same format, whoever runs the review. While you review, keep a full checklist of every step above and each item in it, and work through all of it before you write the report. Then convert the checklist to the short format below: report only what someone has to act on or decide, and the checks. Leave out what passed the other steps: the result says it. Return the report without posting it or submitting a review decision. [Post the report](#post-the-report) is for whoever posts it.
 
 ```markdown
 ### Contribution review: <result>
@@ -148,6 +148,10 @@ Before you post the report on a pull request, check that the head and base it na
 | `changes needed` | Request changes |
 
 If the report has any other result, don't post it. Run the review again. After you post the report, [set the label](#set-the-label).
+
+An agent posts one report per head. Without a new commit, it doesn't post a second report with different findings on a head it already reviewed.
+
+**An unchanged patch keeps its approval.** When an approved head moves, for example after a rebase onto a newer target, compare the approved commits with the new ones: `git range-diff <old base>..<old head> <new base>..<new head>`. When every line of the output pairs two commits with `=`, the patch is unchanged. Then the approval is reissued on the new head without a new review and without asking anyone: the maintainer who approved, or an agent acting for that maintainer, approves the new head and names both heads. Any other output means a changed line, and the change gets a [re-review](#review-the-contribution). Run this check before you ask a maintainer to approve a head.
 
 An approval has no conditions: it means that nothing is left for a maintainer to decide. Never approve with a report that has the maintainer line or an open question. A maintainer other than the author reads the change, answers the open questions, and then approves the current head. An agent submits that approval only when the maintainer tells it to approve that head. The [human-review skill](../../../factory/skills/human-review/SKILL.md) says how to ask the maintainer and post what they decide.
 
