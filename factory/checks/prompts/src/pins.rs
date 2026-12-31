@@ -88,15 +88,31 @@ pub(crate) fn registry_change(
 /// The `commit`, `api_version`, and `files` of the `spec` pin of the service `short` in the registry
 /// text `registry` when the pin has an empty `unpinned` list, so the service's row can show ✅.
 fn complete_pin(short: &str, registry: &str) -> Option<[Yaml; 3]> {
-    let services = services(registry).ok()?;
-    let pin = services
-        .iter()
-        .find(|service| service["short"].as_str() == Some(short))
-        .map(|service| &service["spec"])?;
+    let pin = spec_pin(short, registry)?;
     pin["unpinned"]
         .as_vec()?
         .is_empty()
         .then(|| ["commit", "api_version", "files"].map(|field| pin[field].clone()))
+}
+
+/// The `spec` pin of the service `short` in the registry text `registry`.
+fn spec_pin(short: &str, registry: &str) -> Option<Yaml> {
+    services(registry)
+        .ok()?
+        .iter()
+        .find(|service| service["short"].as_str() == Some(short))
+        .map(|service| service["spec"].clone())
+        .filter(|spec| !spec.is_badvalue())
+}
+
+/// The fields of the `spec` pin of the service `short` in the registry text `registry` that fix
+/// what its snapshot entry holds.
+fn snapshot_pin(short: &str, registry: &str) -> Option<[Yaml; 5]> {
+    let pin = spec_pin(short, registry)?;
+    Some(
+        ["repository", "commit", "api_version", "files", "only_paths"]
+            .map(|field| pin[field].clone()),
+    )
 }
 
 /// The text at `key` in the `spec` pin of the service `short` in the registry text `registry`.
@@ -117,36 +133,52 @@ fn entry_is(entry: &yaml_rust2::yaml::Hash, short: &str) -> bool {
         == Some(short)
 }
 
-/// Why the snapshot change from `before` to `after` isn't limited to the entry of the service
-/// `short`, or `None` when it is. A missing snapshot holds no entry.
+/// Why the build may not change the snapshot from `before` to `after`, or `None` when it may. It
+/// may change only the entry of the service `short`, and an entry the base holds only when the
+/// `repository`, `commit`, `api_version`, `files`, or `only_paths` of the service's `spec` pin
+/// differ between the registry texts `registry_before` and `registry_after`. A missing snapshot
+/// holds no entry.
 pub(crate) fn snapshot_change(
     short: &str,
+    registry_before: &str,
+    registry_after: &str,
     before: Option<&str>,
     after: Option<&str>,
 ) -> Option<String> {
-    let others = |text: Option<&str>| -> Option<Vec<Value>> {
+    // The service's own entries, and those of the other services.
+    let entries = |text: Option<&str>| -> Option<(Vec<Value>, Vec<Value>)> {
         let Some(text) = text else {
-            return Some(Vec::new());
+            return Some((Vec::new(), Vec::new()));
         };
         let snapshot: Value = serde_json::from_str(text).ok()?;
         Some(
             snapshot["services"]
                 .as_array()?
                 .iter()
-                .filter(|service| service["short"] != short)
                 .cloned()
-                .collect(),
+                .partition(|service| service["short"] == short),
         )
     };
-    match (others(before), others(after)) {
-        (Some(before), Some(after)) if before == after => None,
-        (_, None) => Some(format!(
+    let Some((own_after, others_after)) = entries(after) else {
+        return Some(format!(
             "{SNAPSHOT} isn't a snapshot with a `services` list"
-        )),
-        _ => Some(format!(
+        ));
+    };
+    let Some((own_before, _)) = entries(before).filter(|(_, others)| *others == others_after)
+    else {
+        return Some(format!(
             "{SNAPSHOT}: the build changes the entries of services other than {short}"
-        )),
-    }
+        ));
+    };
+    let pin = |registry: &str| snapshot_pin(short, registry);
+    let earlier = pin(registry_before);
+    (!own_before.is_empty()
+        && own_before != own_after
+        && earlier.is_some()
+        && earlier == pin(registry_after))
+    .then(|| {
+        format!("{SNAPSHOT}: the build changes the entry of {short} but not the `repository`, `commit`, `api_version`, `files`, or `only_paths` of its `spec` pin; restore the entry the base has")
+    })
 }
 
 #[cfg(test)]
@@ -312,13 +344,15 @@ mod tests {
         let own = r#"{"services": [{"short": "arm", "commit": "a"}, {"short": "graph"}]}"#;
         let other = r#"{"services": [{"short": "arm", "commit": "b"}, {"short": "graph"}]}"#;
 
-        assert_eq!(snapshot_change("graph", Some(before), Some(own)), None);
+        let change = |before, after| snapshot_change("graph", BEFORE, BEFORE, before, after);
+
+        assert_eq!(change(Some(before), Some(own)), None);
         assert_eq!(
-            snapshot_change("graph", None, Some(r#"{"services": [{"short": "graph"}]}"#)),
+            change(None, Some(r#"{"services": [{"short": "graph"}]}"#)),
             None
         );
         assert_eq!(
-            snapshot_change("graph", Some(before), Some(other)).as_deref(),
+            change(Some(before), Some(other)).as_deref(),
             Some(
                 "docs/services/specs.json: the build changes the entries of services other than graph"
             )

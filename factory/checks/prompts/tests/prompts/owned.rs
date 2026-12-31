@@ -1232,6 +1232,81 @@ pub(crate) fn build_may_change_only_its_own_spec_pin() {
     );
 }
 
+/// A build changes its service's snapshot entry only together with what its `spec` pin reads.
+pub(crate) fn build_changes_its_snapshot_entry_only_with_its_pin() {
+    let tree = Tree::new("owned-snapshot-entry");
+    tree.install_engine();
+    let (_, _, pinned) = pin_graph(&tree);
+    let name = "      name: Microsoft Graph\n";
+    let registry = |commit: &str| {
+        let spec = format!(
+            "{name}      commit: {commit}\n      api_version: \"1.0\"\n      files:\n        - stable/1.0/graph.json\n"
+        );
+        pinned.replacen(name, &spec, 1)
+    };
+    let (old, new) = ("a".repeat(40), "b".repeat(40));
+    let entry = |commit: &str| {
+        json!({
+            "short": "graph",
+            "commit": commit,
+            "api_version": "1.0",
+            "files": ["stable/1.0/graph.json"],
+            "newer_stable": ["stable/2.0/graph.json"],
+            "operations": [{"id": "Users_Get"}, {"id": "Users_List"}],
+        })
+    };
+    let snapshot = |entries: &[Value]| format!("{}\n", json!({ "services": entries }));
+    write(&tree, REGISTRY, &registry(&old));
+    write(&tree, SNAPSHOT, &snapshot(&[entry(&old)]));
+    let base = commit(&tree.work(), "Pin Graph's files");
+
+    let mut current = entry(&old);
+    current["newer_stable"] = json!([]);
+    let lost_note = snapshot(&[current]);
+    let mut current = entry(&old);
+    current["operations"].as_array_mut().unwrap().pop();
+    let lost_operation = snapshot(&[current]);
+    for (case, text) in [
+        ("newer_stable", lost_note),
+        ("operation", lost_operation),
+        ("entry", snapshot(&[])),
+    ] {
+        write(&tree, SNAPSHOT, &text);
+        let head = commit(&tree.work(), "Damage Graph's snapshot entry");
+        let result = check(&tree, &base, &head, "graph");
+        assert_eq!(result.code, Some(1), "{case}: {}", result.stderr);
+        assert_eq!(
+            defects(&result),
+            "build-the-fake: pin-not-owned: docs/services/specs.json: the build changes the entry of graph but not the `repository`, `commit`, `api_version`, `files`, or `only_paths` of its `spec` pin; restore the entry the base has",
+            "{case}"
+        );
+    }
+
+    let reformatted = serde_json::to_string_pretty(&json!({ "services": [entry(&old)] })).unwrap();
+    write(&tree, SNAPSHOT, &reformatted);
+    let unchanged = commit(&tree.work(), "Reformat the snapshot");
+    check(&tree, &base, &unchanged, "graph").passes("build-the-fake");
+
+    let mut refreshed = entry(&new);
+    refreshed["newer_stable"] = json!([]);
+    write(&tree, REGISTRY, &registry(&new));
+    write(&tree, SNAPSHOT, &snapshot(&[refreshed]));
+    let moved = commit(&tree.work(), "Move Graph's pin and refresh");
+    check(&tree, &base, &moved, "graph").passes("build-the-fake");
+
+    let mut counted = entry(&old);
+    counted["operations"].as_array_mut().unwrap().pop();
+    let only_paths = "      only_paths:\n        stable/1.0/graph.json: [/users]\n";
+    write(
+        &tree,
+        REGISTRY,
+        &registry(&old).replacen(name, &format!("{name}{only_paths}"), 1),
+    );
+    write(&tree, SNAPSHOT, &snapshot(&[counted]));
+    let narrowed = commit(&tree.work(), "Count part of Graph's file");
+    check(&tree, &base, &narrowed, "graph").passes("build-the-fake");
+}
+
 /// A build may not add `unpinned: []` to its service's pin, or keep it with another `commit`,
 /// `api_version`, or `files`. A build that changes one of them and names the APIs left out passes,
 /// when it also records the version at which the base shows the service as complete.

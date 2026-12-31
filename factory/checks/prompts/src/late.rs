@@ -887,8 +887,9 @@ pub(crate) fn declared_crate(root: &Path, base: &str, directory: &str) -> Result
 }
 
 /// A defect for each change to the registry or the operations snapshot beyond the service's
-/// own `spec` pin and snapshot entry, for an empty `unpinned` list that the build adds to the pin
-/// or keeps with other specification files, and for a wrong `complete_as_of`.
+/// own `spec` pin and snapshot entry, for a changed entry of an unchanged pin, for an empty
+/// `unpinned` list that the build adds to the pin or keeps with other specification files, and
+/// for a wrong `complete_as_of`.
 fn pin_changes(
     root: &Path,
     base: &str,
@@ -901,9 +902,10 @@ fn pin_changes(
         if !files.iter().any(|file| file == path) {
             continue;
         }
-        let texts =
-            text_at(root, base, path).and_then(|before| Ok((before, text_at(root, commit, path)?)));
-        let detail = match texts {
+        let at_both = |path| {
+            text_at(root, base, path).and_then(|before| Ok((before, text_at(root, commit, path)?)))
+        };
+        let detail = match at_both(path) {
             Err(error) => Some(error),
             Ok((before, after)) if path == pins::REGISTRY => match text_at(root, base, SERVICES) {
                 Err(error) => Some(error),
@@ -914,9 +916,16 @@ fn pin_changes(
                     after.as_deref().unwrap_or_default(),
                 ),
             },
-            Ok((before, after)) => {
-                pins::snapshot_change(short, before.as_deref(), after.as_deref())
-            }
+            Ok((before, after)) => match at_both(pins::REGISTRY) {
+                Err(error) => Some(error),
+                Ok((registry_before, registry_after)) => pins::snapshot_change(
+                    short,
+                    registry_before.as_deref().unwrap_or_default(),
+                    registry_after.as_deref().unwrap_or_default(),
+                    before.as_deref(),
+                    after.as_deref(),
+                ),
+            },
         };
         defects.extend(detail.map(|detail| defect("pin-not-owned", detail)));
     }
