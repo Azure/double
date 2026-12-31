@@ -10,7 +10,7 @@ You need [GitHub CLI](https://cli.github.com/) signed in to `github.com` as your
 
 1. Use a checkout of `main` that you trust, and keep it on `main`. The agent takes its instructions and the program from there, so a pull request that you inspect can't change either. The agent reads pull requests through GitHub, and never checks them out.
 2. From the checkout root, run `cargo build --locked -p factory-human-review`, and put `target/debug` on `PATH`.
-3. Start an interactive session of your agent in the checkout. GitHub Copilot CLI finds the skill in the [factory plugin](../../factory/README.md). Another agent finds it in the task table of [AGENTS.md](../../AGENTS.md).
+3. Start an interactive session of your agent in the checkout. GitHub Copilot CLI and Claude Code find the skill in the [factory plugin](../../factory/README.md). Another agent finds it in the task table of [AGENTS.md](../../AGENTS.md).
 4. Ask it to walk you through the pull requests that need a human review.
 
 The agent says how many decisions wait, and asks whether you want to cap how many you take. You can also say so when you start, for example "walk me through five". Then it presents them one at a time, while sub-agents research the next ones. Ask about anything that isn't clear, or tell it to change the draft. It posts only after you decide. When none is left, it keeps looking in the background until you tell it to stop, or you reach the cap.

@@ -180,23 +180,32 @@ pub(crate) fn copilot_reads_with_a_home_of_its_own() {
 pub(crate) fn claude_reads_with_the_tools_that_read() {
     let (scratch, out) = read("reader-tools", &[], |_, _| {});
     let args = call(&scratch, &out);
-    assert_eq!(value(&args, "--tools"), "Read,Glob,Grep");
+    assert_eq!(value(&args, "--tools"), "Read,Grep");
     assert_eq!(value(&args, "--permission-mode"), "dontAsk");
     assert!(args.iter().any(|arg| arg == "--restricted"), "{args:?}");
     let system = fs::read_to_string(value(&args, "--append-system-prompt-file")).unwrap();
     assert!(system.contains("you change none"), "{system}");
     assert!(!system.contains("result file"), "{system}");
+
+    // A definition from before definitions named tools grants tool groups.
+    let (scratch, out) = read("reader-groups", &[], |scratch, _| {
+        scratch.define(
+            "---\ndescription: \"Plans.\"\ntools: [read, search, edit, shell]\n---\n\n# Sage\n",
+        );
+    });
+    let args = call(&scratch, &out);
+    assert_eq!(value(&args, "--tools"), "Read,Glob,Grep");
 }
 
 /// An agent whose definition grants no tool that reads or searches can't do a step that only
 /// reads, so the order is refused.
 pub(crate) fn claude_without_a_tool_that_reads_is_refused() {
     let (scratch, out) = read("no-reader", &[], |scratch, _| {
-        scratch.define("---\ndescription: \"Plans.\"\ntools: [shell]\n---\n\n# Sage\n");
+        scratch.define("---\ndescription: \"Plans.\"\ntools: [Bash]\n---\n\n# Sage\n");
     });
     let reason = refusal(&out);
     assert!(
-        reason.contains("grants neither `read` nor `search`"),
+        reason.contains("grants none of `Read`, `Glob`, and `Grep`"),
         "{reason}"
     );
     assert_eq!(scratch.calls(), Vec::<Vec<String>>::new());

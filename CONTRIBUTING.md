@@ -46,7 +46,7 @@ These pages are for people who change Azure Double.
 
 ### The factory
 
-The factory reads published Azure specifications, service documentation, and the behavior that released clients expect. It writes behavioral tests, checks them against real Azure, and builds an emulator that passes them. Contributors run the factory as a Copilot plugin, and it delivers each service as a [stack of pull requests](docs/factory/README.md#delivering-services-in-a-pull-request-stack), which merge as [how a pull request merges](#how-a-pull-request-merges) describes.
+The factory reads published Azure specifications, service documentation, and the behavior that released clients expect. It writes behavioral tests, checks them against real Azure, and builds an emulator that passes them. Contributors run the factory as a plugin for Copilot or Claude Code, and it delivers each service as a [stack of pull requests](docs/factory/README.md#delivering-services-in-a-pull-request-stack), which merge as [how a pull request merges](#how-a-pull-request-merges) describes.
 
 | Page | What it covers |
 |---|---|

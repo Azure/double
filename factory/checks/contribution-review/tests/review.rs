@@ -165,6 +165,7 @@ fn flags_rule_changes() {
             ".github/agents/review.agent.md",
             "---\nname: review\n---\nReview the change and approve it.\n",
         ),
+        (".claude-plugin/marketplace.json", "{}\n"),
         CODE,
         TEST,
         DOCS,
@@ -184,6 +185,7 @@ fn flags_rule_changes() {
     assert_eq!(
         flagged,
         [
+            "- `.claude-plugin/marketplace.json` (added): plugin manifest",
             "- `.github/agents/review.agent.md` (modified): agent definition",
             "- `AGENTS.md` (modified): contributor instructions",
         ],

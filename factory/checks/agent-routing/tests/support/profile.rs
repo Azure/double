@@ -1,5 +1,5 @@
-//! Disposable Copilot profiles, scratch clones, and session-event helpers for the agent session
-//! tests.
+//! Disposable Copilot and Claude Code profiles, scratch clones, and session-event helpers for the
+//! agent session tests.
 
 use serde_json::Value;
 use std::env;
@@ -59,7 +59,7 @@ pub fn clone_head(target: &Path) {
     );
 }
 
-/// A Copilot profile and a scratch clone of `HEAD` that belong to one test run.
+/// A profile and a scratch clone of `HEAD` that belong to one test run.
 pub struct Profile {
     pub dir: PathBuf,
     pub home: PathBuf,
@@ -67,36 +67,58 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// Clones `HEAD` and installs the plugin with the commands in `factory/README.md`.
-    pub fn install(name: &str) -> Self {
+    /// Clones `HEAD` for a new profile that has no plugin.
+    fn new(name: &str) -> Self {
         let dir = root()
             .join("target/agent-session-tests")
             .join(format!("{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("cannot create the run directory");
         let profile = Self {
-            home: dir.join("copilot-home"),
+            home: dir.join("state"),
             checkout: dir.join("checkout"),
             dir,
         };
         clone_head(&profile.checkout);
-        let readme = fs::read_to_string(profile.checkout.join("factory/README.md"))
-            .expect("missing factory/README.md in HEAD");
+        profile
+    }
+
+    /// Clones `HEAD` and installs the plugin in Copilot with the commands in `factory/README.md`.
+    pub fn install(name: &str) -> Self {
+        let profile = Self::new(name);
+        profile.run_example("```powershell\n", "copilot", Self::copilot);
+        profile
+    }
+
+    /// Clones `HEAD` and installs the plugin in Claude Code with the commands in
+    /// `factory/README.md`.
+    pub fn install_claude(name: &str) -> Self {
+        let profile = Self::new(name);
+        profile.run_example("```shell\nclaude plugin", "claude", Self::claude);
+        profile
+    }
+
+    /// Runs each `program` command of the first example in `factory/README.md` whose text starts
+    /// with `start`.
+    fn run_example(&self, start: &str, program: &str, command: impl Fn(&Self) -> Command) {
+        let readme = fs::read_to_string(self.checkout.join("factory/README.md"))
+            .expect("missing factory/README.md in HEAD")
+            .replace("\r\n", "\n");
         let block = readme
-            .split("```powershell\n")
-            .nth(1)
-            .and_then(|rest| rest.split("```").next())
-            .expect("no PowerShell install example in factory/README.md");
+            .find(start)
+            .and_then(|at| readme[at..].split("```").nth(1))
+            .and_then(|block| block.split_once('\n'))
+            .unwrap_or_else(|| panic!("no {program} install example in factory/README.md"))
+            .1;
         for line in block.lines().filter(|line| !line.trim().is_empty()) {
             let arguments: Vec<&str> = line.split_whitespace().collect();
             assert_eq!(
                 arguments.first(),
-                Some(&"copilot"),
-                "not a Copilot command: {line}"
+                Some(&program),
+                "not a {program} command: {line}"
             );
-            output(profile.copilot().args(&arguments[1..]));
+            output(command(self).args(&arguments[1..]));
         }
-        profile
     }
 
     /// Starts a Copilot command in the scratch clone with this profile. The command sees only the
@@ -114,6 +136,28 @@ impl Profile {
             .current_dir(&self.checkout)
             .env_clear()
             .envs(session_environment(env::vars_os(), &self.home, &user_home));
+        command
+    }
+
+    /// Starts a Claude Code command in the scratch clone with this profile. The command gets no
+    /// sign-in, and an address where no model answers, so a session ends after it has started.
+    pub fn claude(&self) -> Command {
+        let copilot = self.copilot();
+        let mut command = Command::new("claude");
+        command.current_dir(&self.checkout).env_clear();
+        for (name, value) in copilot.get_envs() {
+            if let Some(value) = value
+                && !name.to_string_lossy().starts_with("COPILOT_")
+            {
+                command.env(name, value);
+            }
+        }
+        command
+            .env("CLAUDE_CONFIG_DIR", &self.home)
+            .env("ANTHROPIC_BASE_URL", "http://127.0.0.1:9")
+            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+            .env("CLAUDE_CODE_MAX_RETRIES", "0")
+            .env("DISABLE_AUTOUPDATER", "1");
         command
     }
 

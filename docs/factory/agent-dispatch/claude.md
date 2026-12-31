@@ -21,13 +21,13 @@ Nobody answers a permission prompt during a run, so Claude Code denies a call yo
 
 ## What it adds to each call
 
-Claude Code doesn't load the factory's plugin, so `agent-dispatch` builds each agent from its definition, `DIR/com.github.copilot/agents/AGENT.agent.md`, where `AGENT` is the step's agent in lowercase. The session hook that gives Copilot the [routing table](../../../factory/com.github.copilot/hooks/routing.md) doesn't run. A dispatched agent carries out one step and hands no work to another agent, so it doesn't need the table.
+A dispatched call runs in safe mode, which turns plugins off, so `agent-dispatch` builds each agent from its definition, `DIR/com.github.copilot/agents/AGENT.agent.md`, where `AGENT` is the step's agent in lowercase. The plugin's session hook, which gives an interactive session the [routing table](../../../factory/com.github.copilot/hooks/routing.md), doesn't run. A dispatched agent carries out one step and hands no work to another agent, so it doesn't need the table.
 
 For each work order, in addition to [what `agent-dispatch` does for every agent program](../agent-dispatch.md#what-it-does-for-each-work-order), `agent-dispatch`:
 
-- gives the agent the Claude Code tools for each kind of tool its definition grants, with `--tools`:
+- gives the agent the tools its definition grants, with `--tools`. A definition from before definitions named Claude Code's tools grants tool groups instead, and the agent gets each group's tools:
 
-  | Definition grants | Claude Code tools |
+  | Tool group | Claude Code tools |
   |---|---|
   | `read` | `Read` |
   | `search` | `Glob`, `Grep` |
@@ -48,7 +48,7 @@ For each work order, in addition to [what `agent-dispatch` does for every agent 
 
 For a step whose agent [only reads](../agent-dispatch.md#steps-that-only-read), `agent-dispatch` also:
 
-- gives the agent only the tools for `read` and `search` in the table above, of those its definition grants;
+- gives the agent only `Read`, `Glob`, and `Grep`, of the tools its definition grants;
 - starts Claude Code with `--restricted`, which keeps its file tools to the directories the call gives it, and with `--permission-mode dontAsk`, which denies a call that would need an approval;
 - tells the agent that it can read and search files and changes none, in place of the sentence about where it changes files.
 
@@ -70,6 +70,6 @@ When Claude Code prints no `result` event, the call has no reply, so `agent-disp
 
 In addition to [what it refuses for every agent program](../agent-dispatch.md#what-it-reports), `agent-dispatch claude` refuses a work order before Claude Code starts in these cases:
 
-- the agent has no definition, or its definition has a problem that the [`agent-routing` check](../../../factory/checks/agent-routing/src/main.rs) reports, such as a kind of tool outside the table above;
+- the agent has no definition, or its definition has a problem that the [`agent-routing` check](../../../factory/checks/agent-routing/src/main.rs) reports, such as a tool the factory doesn't use;
 - the step's reservation is 0, because Claude Code takes no limit of nothing;
-- the step [only reads](#steps-that-only-read) and the agent's definition grants neither `read` nor `search`.
+- the step [only reads](#steps-that-only-read) and the agent's definition grants none of `Read`, `Glob`, and `Grep`.

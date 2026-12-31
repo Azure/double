@@ -53,7 +53,7 @@ pub(crate) fn builds_the_agent_from_its_definition() {
         assert!(args.iter().any(|arg| arg == option), "{option}: {args:?}");
     }
     assert_eq!(value(args, "--output-format"), "stream-json");
-    assert_eq!(value(args, "--tools"), "Read,Glob,Grep,Bash");
+    assert_eq!(value(args, "--tools"), "Read,Grep,Bash");
     assert_eq!(value(args, "--max-budget-usd"), "0.40");
     assert_eq!(value(args, "--model"), "stand-in");
     assert_eq!(value(args, "--permission-mode"), "bypassPermissions");
@@ -302,6 +302,24 @@ pub(crate) fn agent_without_a_definition_is_refused() {
     let reason = refusal(&out);
     assert!(reason.contains("nobody.agent.md"), "{reason}");
     assert_eq!(scratch.calls(), Vec::<Vec<String>>::new());
+}
+
+/// A definition from before definitions named tools grants Copilot's tool groups. The agent gets
+/// each group's tools, so a run that began with such a definition can go on.
+pub(crate) fn tool_groups_become_their_tools() {
+    let scratch = Scratch::new("tool-groups");
+    scratch.define(
+        "---\ndescription: \"Plans.\"\ntools: [read, search, edit, shell, web]\n---\n\n# Sage\n",
+    );
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    scratch.answer(&json!({ "output": PLAN }));
+    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options());
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        value(&scratch.calls()[0], "--tools"),
+        "Read,Glob,Grep,Edit,Write,Bash,WebFetch,WebSearch"
+    );
 }
 
 /// A definition that grants a kind of tool the factory doesn't have is refused, with the

@@ -180,7 +180,7 @@ impl Run {
 
     /// Whether step `step`'s agent can run a command: its definition
     /// `factory/com.github.copilot/agents/AGENT.agent.md` under the working directory, read as
-    /// the `agent-routing` check reads it, grants `shell`. An agent without a definition there
+    /// the `agent-routing` check reads it, grants `Bash`. An agent without a definition there
     /// can. A definition that reader rejects is an error naming the file, since
     /// `agent-routing` rejects it too. The agent of a `read_only` step can't, whatever its
     /// definition grants.

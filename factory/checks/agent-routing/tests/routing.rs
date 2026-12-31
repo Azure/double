@@ -39,7 +39,7 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// Copies the plugin manifest and Copilot components into a directory owned by this test run.
+/// Copies the plugin manifests and Copilot components into a directory owned by this test run.
 fn fixture(name: &str) -> PathBuf {
     let root = plugin()
         .join("../target/agent-routing-tests")
@@ -48,6 +48,10 @@ fn fixture(name: &str) -> PathBuf {
     fs::create_dir_all(&root).expect("cannot create the fixture root");
     fs::copy(plugin().join("plugin.json"), root.join("plugin.json"))
         .expect("cannot copy factory/plugin.json");
+    copy_dir(
+        &plugin().join(".claude-plugin"),
+        &root.join(".claude-plugin"),
+    );
     copy_dir(
         &plugin().join("com.github.copilot"),
         &root.join("com.github.copilot"),
@@ -138,7 +142,9 @@ fn routing_detects_add_remove_rename() {
     assert!(!report.success, "a renamed agent passed: {}", report.json);
     assert_eq!(report.subjects("renamed"), ["azure-double:lindon"]);
     assert!(report.subjects("added").is_empty() && report.subjects("removed").is_empty());
-    let message = report.json["problems"][0]["message"].to_string();
+    let problems = report.json["problems"].as_array().expect("problems");
+    let renamed = problems.iter().find(|problem| problem["kind"] == "renamed");
+    let message = renamed.expect("a renamed agent")["message"].to_string();
     assert!(message.contains("azure-double:linden"), "{message}");
 }
 
@@ -159,7 +165,7 @@ fn hooks_emit_table() {
     let report = check(&plugin());
     assert_eq!(
         report.json["hooks"],
-        serde_json::json!(["powershell", "bash"])
+        serde_json::json!(["powershell", "bash", "claude"])
     );
     assert!(
         report.subjects("hook-context").is_empty(),
@@ -176,6 +182,126 @@ fn hooks_emit_table() {
     let report = check(&stale);
     assert!(!report.success, "a stale hook passed: {}", report.json);
     assert_eq!(report.subjects("hook-context"), ["bash"]);
+}
+
+/// Claude Code reads its own manifest, so an agent, name, version, or hook that differs there
+/// would give its sessions another plugin than Copilot's.
+#[test]
+fn claude_manifest_matches_the_plugin() {
+    let root = fixture("claude-manifest");
+    let file = root.join(".claude-plugin/plugin.json");
+    let text = fs::read_to_string(&file).expect("cannot read the Claude Code manifest");
+    let mut manifest: Value = serde_json::from_str(&text).expect("the manifest is not JSON");
+    manifest["version"] = "9.9.9".into();
+    manifest["agents"][0] = "./com.github.copilot/agents/nobody.agent.md".into();
+    manifest["hooks"]["SessionStart"][0]["hooks"][0]["command"] = "echo other".into();
+    fs::write(&file, manifest.to_string()).expect("cannot change the Claude Code manifest");
+    let report = check(&root);
+    assert!(!report.success, "a stale manifest passed: {}", report.json);
+    assert_eq!(
+        report.subjects("claude-manifest"),
+        [
+            "version",
+            "./com.github.copilot/agents/avery.agent.md",
+            "./com.github.copilot/agents/nobody.agent.md"
+        ]
+    );
+    assert_eq!(report.subjects("hook-context"), ["claude"]);
+}
+
+/// A new Claude Code session could start without the table with each of these hooks.
+#[test]
+fn claude_hook_applies_to_every_new_session() {
+    let root = fixture("claude-hook");
+    let file = root.join(".claude-plugin/plugin.json");
+    let text = fs::read_to_string(&file).expect("cannot read the Claude Code manifest");
+    let original: Value = serde_json::from_str(&text).expect("the manifest is not JSON");
+    let group = "/hooks/SessionStart/0";
+    let hook = "/hooks/SessionStart/0/hooks/0";
+    for (place, field, value) in [
+        (group, "matcher", Value::from("resume")),
+        (hook, "async", true.into()),
+        (hook, "type", "prompt".into()),
+    ] {
+        let mut manifest = original.clone();
+        manifest
+            .pointer_mut(place)
+            .expect("the manifest has a session-start hook")[field] = value;
+        fs::write(&file, manifest.to_string()).expect("cannot change the Claude Code manifest");
+        let report = check(&root);
+        assert!(!report.success, "{field} passed: {}", report.json);
+        assert_eq!(report.subjects("hook"), ["claude"], "{field}");
+    }
+    for timeout in [
+        Value::from("30"),
+        Value::Null,
+        0.into(),
+        (-1).into(),
+        1.5.into(),
+    ] {
+        let mut manifest = original.clone();
+        manifest
+            .pointer_mut(hook)
+            .expect("the manifest has a session-start hook")["timeout"] = timeout.clone();
+        fs::write(&file, manifest.to_string()).expect("cannot change the Claude Code manifest");
+        let report = check(&root);
+        assert!(!report.success, "timeout {timeout} passed: {}", report.json);
+        assert_eq!(report.subjects("hook"), ["claude"], "timeout {timeout}");
+        let hooks = report.json["hooks"]
+            .as_array()
+            .expect("the report lists hooks");
+        assert!(
+            !hooks.contains(&Value::from("claude")),
+            "the hook ran with timeout {timeout}: {}",
+            report.json
+        );
+        let message = claude_hook_message(&report);
+        assert!(
+            message.contains("whole number of seconds above zero"),
+            "timeout {timeout}: {message}"
+        );
+    }
+    let mut manifest = original.clone();
+    manifest
+        .pointer_mut(hook)
+        .and_then(Value::as_object_mut)
+        .expect("the manifest has a session-start hook")
+        .remove("timeout");
+    fs::write(&file, manifest.to_string()).expect("cannot change the Claude Code manifest");
+    let report = check(&root);
+    assert!(
+        !report.success,
+        "a hook without a timeout passed: {}",
+        report.json
+    );
+    assert_eq!(report.subjects("hook"), ["claude"], "no timeout");
+    assert_eq!(
+        claude_hook_message(&report),
+        "the Claude Code SessionStart hook sets no timeout; its timeout must be a whole number \
+         of seconds above zero"
+    );
+}
+
+fn claude_hook_message(report: &Report) -> String {
+    report.json["problems"]
+        .as_array()
+        .expect("the report lists problems")
+        .iter()
+        .find(|problem| problem["kind"] == "hook" && problem["subject"] == "claude")
+        .and_then(|problem| problem["message"].as_str())
+        .expect("a problem with the Claude Code hook")
+        .to_owned()
+}
+
+/// Copilot CLI and Claude Code each read their own copy of the marketplace.
+#[test]
+fn marketplaces_are_the_same() {
+    let [copilot, claude] = [".github/plugin", ".claude-plugin"].map(|directory| {
+        let file = plugin().join("..").join(directory).join("marketplace.json");
+        let text = fs::read_to_string(file).expect("cannot read a marketplace");
+        serde_json::from_str::<Value>(&text).expect("a marketplace is not JSON")
+    });
+    assert_eq!(copilot, claude);
 }
 
 #[test]
@@ -314,6 +440,11 @@ fn agent_tools_are_declared() {
     .expect("cannot rewrite ellis.agent.md");
     grant(&agents_file(&unbounded, "sage"), "\"undeclared-server/*\"");
     grant(&agents_file(&unbounded, "quinn"), "github");
+    grant(&agents_file(&unbounded, "noor"), "search");
+    let iris = agents_file(&unbounded, "iris");
+    let definition = fs::read_to_string(&iris).expect("cannot read iris.agent.md");
+    fs::write(&iris, definition.replacen("name: iris\n", "", 1))
+        .expect("cannot rewrite iris.agent.md");
     let report = check(&unbounded);
     assert!(!report.success, "unbounded tools passed: {}", report.json);
     let mut tools = report.subjects("tools");
@@ -321,12 +452,14 @@ fn agent_tools_are_declared() {
     assert_eq!(
         tools,
         [
+            "azure-double:noor",
             "azure-double:quinn",
             "azure-double:rowan",
             "azure-double:sage"
         ]
     );
     assert_eq!(report.subjects("field"), ["azure-double:ellis"]);
+    assert_eq!(report.subjects("name"), ["azure-double:iris"]);
 }
 
 /// How many sessions the concurrent-start test opens at once: twice the 12 that, together, made

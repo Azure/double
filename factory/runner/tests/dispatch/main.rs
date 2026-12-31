@@ -63,6 +63,10 @@ const TESTS: &[harness::Test] = &[
         run::a_read_only_step_gets_no_draft_check,
     ),
     (
+        "agent_granted_the_shell_group_gets_the_draft_check",
+        run::agent_granted_the_shell_group_gets_the_draft_check,
+    ),
+    (
         "rejected_agent_definition_fails_the_dispatch",
         run::rejected_agent_definition_fails_the_dispatch,
     ),

@@ -89,7 +89,7 @@ PS> $LASTEXITCODE
 | agent definition | files under `.github/agents/`, files named `*.agent.md`, and Markdown files under an `agents` directory |
 | skill | files under a `skills` directory |
 | agent hook | files under `.github/hooks/`, and files under a `hooks` directory inside `factory/` |
-| plugin manifest | `plugin.json` and files under `.github/plugin/` |
+| plugin manifest | `plugin.json`, files under `.github/plugin/`, and files under a `.claude-plugin` directory |
 | code owners | `CODEOWNERS` |
 | CI workflow and its permissions | files under `.github/workflows/` |
 | project principles, project values | `docs/design/principles.md` and `docs/design/values.md` |

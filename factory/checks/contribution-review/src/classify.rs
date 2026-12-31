@@ -130,7 +130,10 @@ fn rule(path: &str) -> Option<&'static str> {
         || (directories.first() == Some(&"factory") && under("hooks"))
     {
         Some("agent hook")
-    } else if name == "plugin.json" || path.starts_with(".github/plugin/") {
+    } else if name == "plugin.json"
+        || path.starts_with(".github/plugin/")
+        || under(".claude-plugin")
+    {
         Some("plugin manifest")
     } else if name == "CODEOWNERS" {
         Some("code owners")

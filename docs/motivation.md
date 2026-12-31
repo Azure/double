@@ -55,7 +55,7 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 The project's plan has two parts:
 
 - A local environment with one CLI and management experience for Azure control-plane and data-plane fakes.
-- An installable Copilot plugin to help contributors research service contracts, build additional emulators, and verify them with real clients.
+- An installable plugin for Copilot and Claude Code to help contributors research service contracts, build additional emulators, and verify them with real clients.
 
 The compatibility goals are unmodified published [Azure SDKs](https://azure.github.io/azure-sdk/), [custom cloud registration](https://learn.microsoft.com/en-us/cli/azure/cloud#az-cloud-register) through [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli), HTTP where the client's security checks allow it and HTTPS where required, and operation without external network access.
 
