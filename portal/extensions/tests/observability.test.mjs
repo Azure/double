@@ -231,6 +231,35 @@ describe("requests", () => {
     assert.equal(JSON.parse(await blade.locator("pre").innerText()).sequence, 9);
   });
 
+  test("opens the trace of the request the address names by its sequence", async (t) => {
+    const world = newWorld();
+    world.entries.push(entry(1), entry(2), entry(3));
+    const { page } = await openView(t, world, { path: `index.html${VIEW}&sequence=2`, reducedMotion: "reduce" });
+    const blade = page.locator("[data-surface='trace']");
+    await blade.locator("pre").waitFor();
+    assert.equal(JSON.parse(await blade.locator("pre").innerText()).sequence, 2);
+    assert.ok(world.requestUrls.includes("?after=1&limit=1"), world.requestUrls.join(" "));
+    // Closing takes the parameter out of the address, so a reload does not open the pane again.
+    await blade.getByRole("button", { name: "Close" }).click();
+    await blade.waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => location.hash), VIEW);
+    await page.evaluate((hash) => { location.hash = hash; }, `${VIEW}&sequence=3`);
+    await page.locator("[data-surface='trace'][data-sequence='3'] pre").waitFor();
+    await page.evaluate((hash) => { location.hash = hash; }, VIEW);
+    await blade.waitFor({ state: "detached" });
+  });
+
+  test("says the request log no longer holds a request the address names once it is gone", async (t) => {
+    const world = newWorld();
+    world.entries.push(entry(1), entry(2));
+    world.dropped.add(1);
+    const { page } = await openView(t, world, { path: `index.html${VIEW}&sequence=1` });
+    const blade = page.locator("[data-surface='trace']");
+    await blade.locator("[data-field='expired']").waitFor();
+    assert.match(await blade.locator("[data-field='expired']").innerText(), /The request log no longer holds this request/);
+    assert.equal(await blade.locator("pre").count(), 0);
+  });
+
   test("reads forward from the last sequence it saw and sends after and limit every time", async (t) => {
     const world = newWorld();
     const { page } = await openView(t, world);
