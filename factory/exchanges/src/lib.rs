@@ -586,44 +586,52 @@ impl Recording {
     /// differences in `rules` require in place of Azure's answer. `installed` holds the
     /// releases of the client that ran the case.
     ///
-    /// A recording of another release of a client is one difference, since Azure answered other
-    /// requests. So is a recording that names none of the client's releases, and a case that
-    /// Azure neither answered nor skipped.
-    #[must_use]
+    /// A case that Azure neither answered nor skipped is one difference. A case that Azure
+    /// skipped has none.
+    ///
+    /// # Errors
+    ///
+    /// Why the case isn't compared: the recording is of another release of a client, so Azure
+    /// answered other requests, or it names none of the client's releases.
     pub fn differences(
         &self,
         rules: &Rules,
         id: &str,
         actual: &[Value],
         installed: &BTreeMap<String, String>,
-    ) -> Vec<String> {
+    ) -> Result<Vec<String>, String> {
+        let recorded = self.cases.get(id);
+        if recorded.is_none() && self.skipped.contains_key(id) {
+            return Ok(Vec::new());
+        }
         for (client, recorded) in &self.versions {
             if let Some(installed) = installed.get(client)
                 && installed != recorded
             {
-                return vec![format!(
+                return Err(format!(
                     "Azure's recording is of {client} {recorded}, and the client is {installed}. \
-                     Record it again with --azure."
-                )];
+                     Record it again with --azure to compare."
+                ));
             }
         }
         let stated = |name: &String| installed.contains_key(name);
         if !self.versions.is_empty() && !self.versions.keys().any(stated) {
             let names: Vec<_> = self.versions.keys().map(String::as_str).collect();
-            return vec![format!(
+            return Err(format!(
                 "Azure's recording is of {}, and the suite states the release of none of them \
                  for this client, so the recording can't be told from an old one.",
                 names.join(" and ")
-            )];
+            ));
         }
-        match self.cases.get(id) {
-            Some(recorded) => differences(recorded, actual, &rules.known),
-            None if self.skipped.contains_key(id) => Vec::new(),
-            None => vec![
-                "Azure's recording has no exchanges for the case. Record them with --azure."
-                    .to_owned(),
-            ],
-        }
+        Ok(recorded.map_or_else(
+            || {
+                vec![
+                    "Azure's recording has no exchanges for the case. Record them with --azure."
+                        .to_owned(),
+                ]
+            },
+            |recorded| differences(recorded, actual, &rules.known),
+        ))
     }
 }
 
