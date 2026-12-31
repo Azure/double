@@ -135,6 +135,7 @@ fn both_cargo_commands_run_in_the_build_image() {
         .is_some_and(|value| value == "1")
         .then_some("--disable-selinux-labels");
     let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
+        .env_remove("DOUBLE_FACTORY_ENGINE_ADMISSION")
         .current_dir(root())
         .env(TOOLCHAIN_IMAGE, &toolchain)
         .env_remove("DOUBLE_ACCEPTANCE_HOST_CARGO")

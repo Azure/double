@@ -132,17 +132,25 @@ pub(crate) fn build(
     waiting: &[(String, String)],
     package: bool,
 ) -> Vec<Defect> {
-    let found = Task::new(root, place).and_then(|mut task| {
-        task.waiting = waiting;
-        task.settle(|task| built(task, coverage, package), Vec::is_empty)
-    });
-    found.unwrap_or_else(|error| {
+    let failed = |error: String| {
         [("operations-check", coverage), ("package-failed", package)]
             .into_iter()
             .filter(|(_, runs)| *runs)
             .map(|(code, _)| defect(code, error.clone()))
-            .collect()
-    })
+            .collect::<Vec<_>>()
+    };
+    let mut task = match Task::new(root, place) {
+        Ok(task) => task,
+        Err(error) => return failed(error),
+    };
+    task.waiting = waiting;
+    let mut defects = task
+        .settle(|task| built(task, coverage, package), Vec::is_empty)
+        .unwrap_or_else(failed);
+    if let Err(error) = task.finish(Ok(())) {
+        defects.push(defect("engine-admission", error));
+    }
+    defects
 }
 
 /// The defects from one run of the tasks that [`build`] describes.
@@ -188,15 +196,23 @@ pub(crate) fn page(root: &Path, tables: bool, place: Place, lint: bool) -> Vec<D
         }
         defects
     };
-    let found = Task::new(root, place).and_then(|task| task.settle(run, Vec::is_empty));
-    found.unwrap_or_else(|error| {
+    let failed = |error: String| {
         let code = if tables {
             "operations-check"
         } else {
             "content-lint"
         };
         vec![defect(code, error)]
-    })
+    };
+    let mut task = match Task::new(root, place) {
+        Ok(task) => task,
+        Err(error) => return failed(error),
+    };
+    let mut defects = task.settle(run, Vec::is_empty).unwrap_or_else(failed);
+    if let Err(error) = task.finish(Ok(())) {
+        defects.push(defect("engine-admission", error));
+    }
+    defects
 }
 
 /// The coverage task's findings about a service page or the services page, as [`page`] describes
@@ -275,33 +291,42 @@ struct Task<'a> {
     image: Option<(Cargo, factory_build_image::Build)>,
     /// The operations that need no covering test yet.
     waiting: &'a [(String, String)],
+    admission: Option<factory_build_image::EngineAdmission>,
 }
 
 impl<'a> Task<'a> {
     fn new(root: &'a Path, place: Place) -> Result<Self, String> {
-        let image = match place {
-            Place::Host => None,
-            Place::Image => Some(
-                factory_build_image::build_image(root, None, false)
-                    .map_err(|error| format!("cannot provision the build image: {error}"))?,
-            ),
+        let (image, admission) = match place {
+            Place::Host => (None, None),
+            Place::Image => {
+                let admission = factory_build_image::EngineAdmission::acquire()?;
+                let image = match admission.build_image(root, None, false) {
+                    Ok(image) => image,
+                    Err(error) => {
+                        return admission
+                            .finish(Err(format!("cannot provision the build image: {error}")));
+                    }
+                };
+                (Some(image), Some(admission))
+            }
         };
         Ok(Self {
             root,
             image,
             waiting: &[],
+            admission,
         })
     }
 
     /// What `run` gives, after it runs again when it `passed` with a reuse scope's build cache
     /// volume: the second time the volume is empty and the check's own, and that result decides.
     fn settle<T>(
-        mut self,
+        &mut self,
         run: impl Fn(&Self) -> T,
         passed: impl Fn(&T) -> bool,
     ) -> Result<T, String> {
         loop {
-            let result = run(&self);
+            let result = run(self);
             if !passed(&result) {
                 return Ok(result);
             }
@@ -312,6 +337,15 @@ impl<'a> Task<'a> {
                 Some(fresh) => *cargo = fresh,
                 None => return Ok(result),
             }
+        }
+    }
+
+    /// Removes the build image's resources, then releases the engine slot.
+    fn finish<T>(self, result: Result<T, String>) -> Result<T, String> {
+        drop(self.image);
+        match self.admission {
+            Some(admission) => admission.finish(result),
+            None => result,
         }
     }
 
@@ -609,14 +643,23 @@ fn carried(finding: &str) -> String {
 /// network. A task that passes with a reuse scope's build cache runs again from an empty one, so it
 /// prints its output twice. Returns the task's exit status.
 pub(crate) fn coverage(flag: Option<&str>) -> Result<ExitCode, String> {
-    let task = Task::new(Path::new("."), place(BUILD_IMAGE)?)?;
+    let mut task = Task::new(Path::new("."), place(BUILD_IMAGE)?)?;
     let run = |task: &Task<'_>| {
         task.command(false, flag)?
             .stdin(Stdio::null())
             .status()
             .map_err(|error| format!("cannot run `cargo xtask coverage`: {error}"))
     };
-    let status = task.settle(run, |status| status.as_ref().is_ok_and(ExitStatus::success))??;
+    let status = task
+        .settle(run, |status| status.as_ref().is_ok_and(ExitStatus::success))
+        .and_then(|status| status);
+    let cargo_status = status.as_ref().ok().copied();
+    let status = task.finish(status).map_err(|error| match cargo_status {
+        Some(status) if !status.success() => {
+            format!("cargo xtask coverage exited with {status}\n{error}")
+        }
+        _ => error,
+    })?;
     Ok(match status.code() {
         Some(0) => ExitCode::SUCCESS,
         Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),

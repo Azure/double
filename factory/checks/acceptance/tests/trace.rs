@@ -66,6 +66,7 @@ fn check(suite: &Path, report: &Path) -> Output {
     let scratch = Scratch::new("trace", "settings");
     let settings = support::defaults(&scratch);
     let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
+        .env_remove("DOUBLE_FACTORY_ENGINE_ADMISSION")
         .args(["--image", IMAGE, "--suite"])
         .arg(suite)
         .arg("--report")
@@ -186,6 +187,7 @@ fn evaluated(dir: &Path, evaluation: &Value) -> Output {
     let path = dir.join("evaluation.json");
     fs::write(&path, evaluation.to_string()).expect("write the evaluation");
     Command::new(env!("CARGO_BIN_EXE_acceptance"))
+        .env_remove("DOUBLE_FACTORY_ENGINE_ADMISSION")
         .arg("--evaluation")
         .arg(&path)
         .args(["--report", "-"])
@@ -245,6 +247,7 @@ fn evaluation_option_reads_the_evaluation() {
     );
 
     let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
+        .env_remove("DOUBLE_FACTORY_ENGINE_ADMISSION")
         .current_dir(&dir)
         .args([
             "--image",
@@ -267,6 +270,7 @@ fn evaluation_option_reads_the_evaluation() {
 fn a_timeout_that_is_not_a_positive_number_of_seconds_is_invalid() {
     for timeout in ["soon", "0", "-5", "1.5"] {
         let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
+            .env_remove("DOUBLE_FACTORY_ENGINE_ADMISSION")
             .args(["--image", IMAGE, "--suite", "suite.toml", "--report", "-"])
             .args(["--timeout", timeout])
             .current_dir(env!("CARGO_TARGET_TMPDIR"))
@@ -288,6 +292,7 @@ fn a_timeout_that_is_not_a_positive_number_of_seconds_is_invalid() {
 #[test]
 fn only_the_product_and_the_control_run() {
     let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
+        .env_remove("DOUBLE_FACTORY_ENGINE_ADMISSION")
         .args(["--image", IMAGE, "--suite", "suite.toml", "--report", "-"])
         .args(["--control", "--other", &format!("name={IMAGE}")])
         .current_dir(env!("CARGO_TARGET_TMPDIR"))

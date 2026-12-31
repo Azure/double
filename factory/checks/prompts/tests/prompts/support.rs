@@ -305,7 +305,7 @@ impl Tree {
             self.root.file_name().unwrap().to_string_lossy()
         ));
         fs::create_dir(&bin).unwrap();
-        for name in ["podman", "cargo"] {
+        for name in ["podman", "cargo", "admission"] {
             let link = bin.join(format!("{name}{}", env::consts::EXE_SUFFIX));
             fs::hard_link(&executable, link).unwrap();
         }
@@ -379,6 +379,14 @@ impl Tree {
         commands(&self.root.join("engine.log"))
     }
 
+    pub(crate) fn admission_hook(&self) -> PathBuf {
+        let (bin, _) = self
+            .engine
+            .get()
+            .expect("install the stand-in engine first");
+        bin.join(format!("admission{}", env::consts::EXE_SUFFIX))
+    }
+
     /// `PATH` with this tree's private tools before anything built beside `prompts`.
     #[expect(
         clippy::disallowed_methods,
@@ -415,6 +423,9 @@ impl Tree {
             "DOUBLE_CARGO_CONFIG",
             "DOUBLE_BUILD_CACHE_SCOPE",
             "CARGO_TERM_COLOR",
+            "DOUBLE_FACTORY_ENGINE_ADMISSION",
+            "DOUBLE_FACTORY_ENGINE_ADMISSION_TIMEOUT_SECONDS",
+            "FACTORY_TEST_REFUSE_RELEASE",
             TOOLCHAIN,
         ] {
             command.env_remove(var);

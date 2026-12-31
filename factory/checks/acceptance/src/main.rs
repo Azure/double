@@ -43,14 +43,14 @@ mod versions;
 
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
 use args::Args;
 use engine::{Run, podman};
-use factory_build_image::Cargo;
+use factory_build_image::{Cargo, EngineAdmission};
 use session::Product;
 
 const USAGE: &str = "usage: acceptance --image IMAGE --suite FILE --report FILE|- \
@@ -84,10 +84,33 @@ fn check() -> Result<bool, String> {
     {
         return refused_setup(&args, &suite, plan, &refused);
     }
+    let admission = EngineAdmission::acquire()?;
+    let result = check_admitted(&args, &suite, plan.as_ref(), &admission);
+    match result {
+        Err(error) => admission.finish(Err(error)),
+        Ok((mut outcome, log)) => match admission.finish(Ok(())) {
+            Ok(()) => finish(&args, outcome, log.as_deref()),
+            Err(error) => {
+                outcome.reasons.push(error.clone());
+                match finish(&args, outcome, log.as_deref()) {
+                    Ok(_) => Err(error),
+                    Err(write_error) => Err(format!("{error}\n{write_error}")),
+                }
+            }
+        },
+    }
+}
+
+fn check_admitted(
+    args: &Args,
+    suite: &suite::Suite,
+    plan: Option<&replay::Plan>,
+    admission: &EngineAdmission,
+) -> Result<(Outcome, Option<PathBuf>), String> {
     // Provisioning starts containers, so in build-image mode a refused address setup stops the
     // check before it; otherwise the check refuses it just before the run starts.
     if args.build_image {
-        addresses(&args, &suite)?;
+        addresses(args, suite)?;
     }
     // What the check created for its build image is removed when the check returns.
     let (mut cargo, mut build) = if args.build_image {
@@ -95,15 +118,15 @@ fn check() -> Result<bool, String> {
             .report
             .as_ref()
             .map(|report| report.parent().unwrap_or(Path::new("")));
-        let (cargo, build) = build_image(kept, args.disable_selinux_labels)?;
+        let (cargo, build) = build_image(kept, args.disable_selinux_labels, admission)?;
         (cargo, Some(build))
     } else {
         (Cargo::Host, None)
     };
     loop {
-        let outcome = match &plan {
-            Some(plan) => replayed(&args, &suite, plan, &cargo)?,
-            None => accepted(&args, &suite, &cargo)?,
+        let outcome = match plan {
+            Some(plan) => replayed(args, suite, plan, &cargo)?,
+            None => accepted(args, suite, &cargo)?,
         };
         // A pass with a build cache that other checks can write doesn't stand: the whole check runs
         // again with an empty one of its own, and only that outcome is reported.
@@ -116,7 +139,7 @@ fn check() -> Result<bool, String> {
             continue;
         }
         let log = build.as_ref().and_then(factory_build_image::Build::log);
-        return finish(&args, outcome, log);
+        return Ok((outcome, log.map(Path::to_owned)));
     }
 }
 
@@ -230,9 +253,9 @@ fn accepted(args: &Args, suite: &suite::Suite, cargo: &Cargo) -> Result<Outcome,
 fn build_image(
     kept: Option<&Path>,
     disable_selinux_labels: bool,
+    admission: &EngineAdmission,
 ) -> Result<(Cargo, factory_build_image::Build), String> {
-    let (cargo, build) =
-        factory_build_image::build_image(Path::new("."), kept, disable_selinux_labels)?;
+    let (cargo, build) = admission.build_image(Path::new("."), kept, disable_selinux_labels)?;
     show(&cargo, &build);
     Ok((cargo, build))
 }

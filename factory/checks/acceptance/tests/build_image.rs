@@ -65,6 +65,7 @@ fn main() -> ExitCode {
     let stand_ins = StandIns::new();
     let mut tests: Vec<Test> = tests![
         cargo_commands_run_in_the_provisioned_image,
+        acceptance_holds_one_slot_through_build_image_cleanup,
         every_container_meets_the_capability_rule,
         only_the_opt_in_turns_off_the_harness_labelling,
         disabling_the_labelling_needs_the_build_image,
@@ -208,7 +209,7 @@ impl StandIns {
     fn new() -> Self {
         let dir = Scratch::new("build-image", "stand-ins");
         let exe = env::current_exe().unwrap();
-        for name in ["podman", "cargo"] {
+        for name in ["podman", "cargo", "admission"] {
             let stand_in = dir.path(name).with_extension(env::consts::EXE_EXTENSION);
             executable_copy::copy_executable(&exe, &stand_in);
         }
@@ -333,6 +334,9 @@ impl StandIns {
             .env_remove(SCOPE)
             .env_remove("DOUBLE_INPUT_CACHE")
             .env_remove("DOUBLE_CARGO_CONFIG")
+            .env_remove("DOUBLE_FACTORY_ENGINE_ADMISSION")
+            .env_remove("DOUBLE_FACTORY_ENGINE_ADMISSION_TIMEOUT_SECONDS")
+            .env_remove("FACTORY_TEST_REFUSE_RELEASE")
             .env_remove(TOOLCHAIN)
             .envs(vars.iter().copied())
             .output()
@@ -343,6 +347,32 @@ impl StandIns {
             commands: commands(&log),
         }
     }
+}
+
+fn acceptance_holds_one_slot_through_build_image_cleanup(stand_ins: &StandIns) {
+    let hook = stand_ins
+        .dir
+        .path("admission")
+        .with_extension(env::consts::EXE_EXTENSION);
+    let checked = stand_ins.check_in(
+        &stand_ins.root,
+        &[("DOUBLE_FACTORY_ENGINE_ADMISSION", hook.as_os_str())],
+    );
+    checked.reached_the_harness();
+    assert_eq!(
+        checked.starting(&["admission"]),
+        [
+            &vec!["admission", "acquire"],
+            &vec!["admission", "release", "slot-1"]
+        ],
+    );
+    assert_eq!(checked.commands.first().unwrap(), &["admission", "acquire"]);
+    assert_eq!(
+        checked.commands.last().unwrap(),
+        &["admission", "release", "slot-1"]
+    );
+    assert_eq!(checked.starting(&["image", "rm"]).len(), 1);
+    assert_eq!(checked.starting(&["volume", "rm"]).len(), 1);
 }
 
 impl Checked {

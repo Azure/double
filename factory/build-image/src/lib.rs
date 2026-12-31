@@ -54,8 +54,11 @@
 //! own. A check that finds a running container with the volume mounted fails, because two checks at
 //! different commits would run each other's test programs.
 
+mod admission;
 #[path = "../../../xtask/src/run/ownership.rs"]
 mod ownership;
+
+pub use admission::EngineAdmission;
 
 use std::collections::BTreeSet;
 use std::env;
@@ -646,11 +649,9 @@ struct Worktree {
 /// What the machine lacks, or why provisioning or an engine command failed.
 #[expect(
     clippy::disallowed_methods,
-    reason = "tooling reads its configuration from its own command line and environment; a Unix \
-              socket path must stay short, so the engine service's socket lives in the system's \
-              temporary directory, as the CI job's does"
+    reason = "tooling reads operator configuration from the environment and owns its scratch folders"
 )]
-pub fn build_image(
+fn build_image(
     dir: &Path,
     kept: Option<&Path>,
     disable_selinux_labels: bool,
