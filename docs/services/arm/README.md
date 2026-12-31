@@ -19,7 +19,7 @@ Each row's details in [reference.yaml](reference.yaml) say more about its status
 <!-- table:statuses:start -->
 | Status | Meaning |
 | --- | --- |
-| ✅ | Implemented, and a test checks it. |
+| ✅ | Works, and was tested. |
 | 🟡 | Works, with the limit that the note names. |
 | ❌ | Azure Double doesn't implement the behavior. |
 <!-- table:statuses:end -->

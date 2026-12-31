@@ -18,20 +18,20 @@
 # docs/xtask.md#tables-from-yaml-files for the format.
 statuses:
   - label: ✅
-    meaning: Implemented, and automated tests in this repository check it.
+    meaning: Works, and was tested.
   - label: 🟡
     meaning: Works, with the limit that the note names.
   - label: ❌
-    meaning: The route returns `unsupported_operation`.
+    meaning: Doesn't work with Azure Double.
   - label: served
     meaning: The authority serves the route.
-  - label: passed
-    meaning: A released-client run passed; CI doesn't run it.
-  - label: gap
-    meaning: The released client can't validate Azure Double's authority.
   - label: open
     meaning: Validation is open; its expected result isn't replaced with a guess.
 notes:
+  - label: run by hand
+    meaning: A released-client run passed; CI doesn't run it.
+  - label: client can't validate
+    meaning: The released client can't validate Azure Double's authority.
   - label: test setting
     meaning: Passes only with a test-environment setting, outside the application's code.
 operations:
@@ -114,20 +114,21 @@ operations:
         also:
           - method: POST
             path: /{tenant}/oauth2/token
-        summary: Listed in the v1.0 metadata; clients use the v2.0 endpoints.
+        summary: Returns `unsupported_operation`; clients use the v2.0 endpoints.
         status: ❌
         behavior: Listed in the v1.0 metadata; return `unsupported_operation`. Clients use the v2.0 endpoints
 scenarios:
   local-coverage:
     heading: Scenario
     items:
-      - scenario: Member selection with the released clients
+      - scenario: '[Member selection](../../../samples/contoso-dotnet/tests/ContosoExpenses.Tests/ContosoExpensesTests.cs) with the released clients'
         summary: Selecting a member signed in, and the application redeemed the code.
-        status: passed
-        local_check: Passed. One selection returned the browser to the application (HTTP 302). The application [redeemed the authorization code](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) (HTTP 200) and showed its signed-in home page.
+        status: ✅
+        local_check: Passed. One selection returned the browser to the application (HTTP 302). The application [redeemed the authorization code](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) (HTTP 200) and showed its signed-in home page. In the Samples workflow, the linked test selects a member over HTTP, without a browser, and the sample application signs in with Microsoft.Identity.Web 4.18.0 and shows the member's account page.
       - scenario: '[Guest selection](https://learn.microsoft.com/en-us/entra/external-id/user-properties) with the released clients'
         summary: Selecting a guest signed in, and an observer verified the IDs and issuers.
-        status: passed
+        status: ✅
+        note: run by hand
         local_check: Passed. One selection returned the browser to the application (HTTP 302) and redemption succeeded (HTTP 200). A separate observer verified the home account's object and tenant IDs, the inviting tenant's guest object and tenant IDs, and both issuers.
       - scenario: '[Guest account picker](../../../crates/azure-double/tests/entra_tenancy.rs)'
         summary: HTTP tests check the picker, `client_info` and the inviting tenant's claims.
@@ -143,19 +144,23 @@ scenarios:
         local_check: The HTTP tests check `query` redirects and `form_post` forms for refused flows and missing grants, with and without `state`. They also check that unsupported modes, response types that default to `fragment` outside `form_post`, unregistered clients or callbacks, and applications that are not multitenant at `organizations` receive HTTP 400 JSON without a `Location` header. The tests check that callbacks with an unsupported scheme or a fragment receive that response for authorization and sign-out, without a form. A signed-in browser receives a missing-grant error and `state` at the registered callback at the tenant and `organizations` endpoints.
       - scenario: '[Authorization error with released MSAL for Python 1.40.0](../../../tests/acceptance/entra/authorize_error.py)'
         summary: MSAL reads the callback error without requesting a token.
-        status: passed
+        status: ✅
+        note: run by hand
         local_check: In an Azure Linux 4 container with only loopback, an unmodified `ConfidentialClientApplication` requests a permission outside the imported grant. In the default response mode Azure Double redirects to the callback (HTTP 302); in `form_post` it answers with a form (HTTP 200). In both cases the client reads `unsupported_operation` without requesting a token. The control case requests a granted permission and redeems the code (HTTP 200).
       - scenario: '[Instance discovery with released MSAL for Python 1.40.0](../../../tests/acceptance/entra/instance_discovery.py)'
         summary: MSAL validated the authority through its discovery address.
-        status: passed
+        status: ✅
+        note: run by hand
         local_check: Passed in an Azure Linux 4 container with only the loopback interface. With `instance_discovery` set to the authority's discovery address, MSAL asked Azure Double (HTTP 200), read the metadata (HTTP 200) and got a token (HTTP 200). With the same address and an authority on another host, Azure Double answered `invalid_instance` (HTTP 400) and MSAL refused the authority. With default instance discovery, MSAL tried only `login.microsoftonline.com` and failed to connect, and Azure Double received no request. With a wrong client secret, Azure Double refused the token request (HTTP 401), and MSAL then raised a connection error for `login.microsoftonline.com`.
       - scenario: '[Voluntary ID token claims with released MSAL for Python 1.40.0](../../../tests/acceptance/entra/voluntary_claims.py)'
         summary: MSAL got tokens while requesting voluntary ID token claims.
-        status: passed
+        status: ✅
+        note: run by hand
         local_check: 'Passed in an Azure Linux 4 container with only the loopback interface. An unmodified `ConfidentialClientApplication` from msal 1.40.0 validated the authority through its discovery address and, with the capability `cp1`, passed `signin_state`, `login_hint` and `tenant_region_sub_scope` as `{"essential":false}` ID token claims in its [`claims_challenge` argument](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/58efb896bd5d332d0afc5c74230a1682187a4087/msal/application.py#L2786). These are the claims [@azure/msal-common 16.18.1](https://unpkg.com/@azure/msal-common@16.18.1/dist/request/ClaimsUtils.mjs) requests. The client credentials token (HTTP 200), the authorization request and the code redemption (HTTP 200) succeeded, and an essential ID token claim returned `unsupported_operation` to the callback. MSAL for Python doesn''t add ID token claims itself, and MSAL for Node.js, which does, can''t validate the authority.'
       - scenario: '[Sign-in to Azure Double''s own cloud with released MSAL for Python 1.40.0](../../../tests/acceptance/entra/own_cloud_sign_in.py)'
         summary: MSAL signed in and refreshed under `--addressing named`.
-        status: passed
+        status: ✅
+        note: run by hand
         local_check: Passed in an Azure Linux 4 container with only the loopback interface, with `--addressing named --name-suffix team.localhost`. An unmodified `ConfidentialClientApplication` asked for `User.Read` through `initiate_auth_code_flow`, the script posted the member's password to the address MSAL built, and `acquire_token_by_auth_code_flow` redeemed the code. `acquire_token_silent` with `force_refresh=True` then redeemed the cached refresh token. Both access tokens were v1.0 tokens for `https://graph.team.localhost` from `https://sts.team.localhost/{tenant-id}/`, and Microsoft Graph returned the member for each.
       - scenario: '[v1.0 issuer and bare scope in both setups](../../../crates/azure-double/tests/addressing.rs)'
         summary: HTTP tests check v1.0 tokens under the default cloud and Azure Double's own.
@@ -169,16 +174,19 @@ scenarios:
       - scenario: MSAL for Python 1.40.0 (documented options), Azure Identity, MSAL.NET 4.93.0
         summary: None can validate Azure Double's authority.
         in_full: MSAL for Python 1.40.0 with its documented options, Azure Identity for Python 1.27.1, Azure Identity for JavaScript 4.14.1 and Azure Identity for .NET, and MSAL.NET 4.93.0
-        status: gap
-        local_check: Gap. None of them can validate Azure Double's authority, as [Differences from Azure](README.md#differences-from-azure) lists. Each asks `login.microsoftonline.com` about the authority and refuses to sign in when that lookup doesn't know it. With no network, Azure Identity for .NET and MSAL.NET go on without validating the authority, and Azure Double doesn't support a sign-in made that way. Each client's only switch around instance discovery is set in the application's code and turns off authority validation too, so Azure Double doesn't ask for it.
+        status: ❌
+        note: client can't validate
+        local_check: None of them can validate Azure Double's authority, as [Differences from Azure](README.md#differences-from-azure) lists. Each asks `login.microsoftonline.com` about the authority and refuses to sign in when that lookup doesn't know it. With no network, Azure Identity for .NET and MSAL.NET go on without validating the authority, and Azure Double doesn't support a sign-in made that way. Each client's only switch around instance discovery is set in the application's code and turns off authority validation too, so Azure Double doesn't ask for it.
       - scenario: '[Azure Identity for Python 1.27.1 with the printed settings](../../../crates/azure-double/tests/cloud_settings_python.rs)'
         summary: The client can't validate the authority and lists nothing.
-        status: gap
-        local_check: 'Gap, checked by a test. A client built from the settings `cloud settings` prints, with azure-mgmt-resource-subscriptions 1.0.0, asks `login.microsoftonline.com` about the authority on a machine with only the loopback interface. The request fails, the credential refuses to sign in, and the client lists nothing, as the printed gap says. The test builds only with the `engine` feature and runs outside `cargo xtask ci`, as [Run the checks locally](../../local-checks.md#certificate-command-tests) describes.'
+        status: ❌
+        note: client can't validate
+        local_check: 'A test checks this. A client built from the settings `cloud settings` prints, with azure-mgmt-resource-subscriptions 1.0.0, asks `login.microsoftonline.com` about the authority on a machine with only the loopback interface. The request fails, the credential refuses to sign in, and the client lists nothing, as the printed gap says. The test builds only with the `engine` feature and runs outside `cargo xtask ci`, as [Run the checks locally](../../local-checks.md#certificate-command-tests) describes.'
       - scenario: '[Azure Identity for JavaScript 4.14.1 with the printed settings](../../../crates/azure-double/tests/cloud_settings_javascript.rs)'
         summary: The client can't validate the authority and lists nothing.
-        status: gap
-        local_check: 'Gap, checked by a test. A client built from the settings `cloud settings` prints, with @azure/arm-resources-subscriptions 2.1.1, asks `login.microsoftonline.com` about the authority on a machine with only the loopback interface. The request fails, the credential refuses to sign in, and the client lists nothing, as the printed gap says. The test builds only with the `engine` feature and runs outside `cargo xtask ci`, as [Run the checks locally](../../local-checks.md#certificate-command-tests) describes.'
+        status: ❌
+        note: client can't validate
+        local_check: 'A test checks this. A client built from the settings `cloud settings` prints, with @azure/arm-resources-subscriptions 2.1.1, asks `login.microsoftonline.com` about the authority on a machine with only the loopback interface. The request fails, the credential refuses to sign in, and the client lists nothing, as the printed gap says. The test builds only with the `engine` feature and runs outside `cargo xtask ci`, as [Run the checks locally](../../local-checks.md#certificate-command-tests) describes.'
   not-implemented:
     heading: Scenario
     items:
