@@ -10,6 +10,10 @@ pub(crate) const HOST: [&str; 2] = ["--hostname", "github.com"];
 /// The label of a pull request whose latest review needs a maintainer.
 pub(crate) const LABEL: &str = "needs human review";
 
+/// The first line of each decision and answer that `human-review` posts, which GitHub doesn't
+/// show. It says that a person decided, though an agent posted it.
+pub(crate) const DECISION: &str = "<!-- human-review -->";
+
 /// Every item that the repository's `list` holds, from all its pages.
 pub(crate) fn pages<T: DeserializeOwned>(list: &str) -> Result<Vec<T>, String> {
     let pages: Vec<Vec<T>> = gh::json(&[

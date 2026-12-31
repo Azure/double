@@ -73,7 +73,7 @@ Each comment the watcher posts starts with a marker line that GitHub doesn't sho
 
 | The comments hold | The watcher |
 |---|---|
-| A `reviewed` marker for the head | Skips the head. |
+| A `reviewed` marker for the head | Skips the head, unless a maintainer commented on the watcher's own review since, as [Update a review when a maintainer answers](#update-a-review-when-a-maintainer-answers) says. |
 | A `reviewing` marker for the head less than three hours old, and dated at most five minutes ahead of the watcher's clock | Skips the head: another watcher is reviewing it. |
 | Neither, or only a `reviewing` marker three hours old or older, longer than any run takes, so its watcher stopped, or one dated further ahead | Reviews the head. |
 
@@ -84,6 +84,22 @@ Otherwise it runs the review and reads the head again before editing its comment
 When the comments hold a `reviewed` marker for another head, the newest one is the earlier review, and the watcher runs a re-review. It fetches the earlier head into the commits bundle and reports what the fix changed with the [contribution-review check](checks/contribution-review.md#review-a-fix). The watcher passes the target branch's tip to the check as `--base` and the earlier base as `--since-base`. The check compares the earlier change, from the earlier base to the earlier head, with the current change, from the current head's merge base with the target branch to the head. The watcher puts the earlier head, its base, the earlier review, and that report in the `pull-request` input. The earlier base is the one the earlier review's report names, when that commit is in the earlier head's history, so a target branch that was force-pushed since, as a stacked pull request's lower branch is, doesn't move it, and otherwise where the earlier head left the target branch. When the earlier head can't be fetched or checked, for example because a force push removed it or Git is older than 2.40, the watcher logs why and runs a first review.
 
 Each comment ends with a note that an AI agent wrote the review for the signed-in login. A review is a comment: the watcher never approves a pull request or requests changes, and a maintainer decides whether it merges.
+
+## What maintainers said
+
+Every review reads what maintainers said on the pull request, in its comments and submitted reviews, so it counts their decisions and doesn't ask again what they answered. The watcher counts text only when all of these hold:
+
+- An owner, member, or collaborator of the repository wrote it. `--trust` doesn't add maintainers.
+- It isn't quoted: the watcher drops Markdown block quotes and the lines that continue them.
+- No agent signed the comment. A watcher's comment and a contribution report don't count. Neither does a comment whose first or last line says an AI wrote it, such as `Written by an AI agent`, or whose last line is an agent's signature: a name at a `.local` host, or a line ending in `'s direction`. A decision or answer that [`human-review`](human-review.md) posted counts, though an agent posted it, because a maintainer made it.
+
+The pull request author's own comments count, marked `by_author`. On a change to workflows or agent rules they settle nothing and answer nothing, because [another maintainer approves such a change](../../CONTRIBUTING.md#how-a-pull-request-merges). Inline comments on lines of the diff aren't read.
+
+## Update a review when a maintainer answers
+
+When a maintainer answers a review's question or settles a finding in a comment, the watcher updates the review without a new commit. For a head that its signed-in login reviewed, it looks for a comment that [counts](#what-maintainers-said) and was made after the last one the review considered. The marker records that comment's time as `answered`. For a review without one, the comment must be later than the review's claim. The author's own comments don't update a review that has the workflow warning.
+
+The watcher runs the review agent with the posted review and those comments. The agent changes only what they settle or answer, adds nothing, and recomputes the result. The watcher edits the same comment, records `answered`, and [sets the label](#set-the-label), so the head keeps one review. Only the account that posted the review updates it, because the triage role can't edit another account's comment. An update posts no claim, so two watchers signed in to one account can both edit the review. A failed update leaves the review as it is, and after two failures on this machine the watcher stops trying that comment. A dry run prints the updated review and edits nothing. The trusted branch's input schema must have `earlier.answers`, or the run fails.
 
 ## Set the label
 
@@ -103,9 +119,10 @@ When the watcher can't look for a newer review, or can't read or change the labe
 | `runs/RUN` | For each review, the `pull-request` input, the commits bundle, and the claim and review comments as the watcher sent them. The run's own repository is removed when the run ends. |
 | `runner` | The runner's state, with each run's record and the agent's logs, as [the runner](../../factory/runner/README.md) describes. |
 | `failed/HEAD` | How many times the run that reviews a head, or its claim, failed here. Delete it to try the head again. |
+| `failed/HEAD-answer-ID` | How many times an update for the comment `ID` failed here. |
 
 Give each watcher a state directory of its own. Two watchers that share one never write into each other's runs, because each creates its run folder before writing to it and takes the next name, `RUN-2` and up to `RUN-100`, when the folder exists. One of them can still fail a review when both fetch into `repository` at once.
 
 ## Tests
 
-Run the watcher's tests with `cargo test --locked -p factory-pr-watch`. The unit tests cover the marker, each claim decision, and which reports count as newer. The command tests run the built watcher with stand-ins for `gh`, `runner`, `pr-dispatch`, and `contribution-review` and the real Git, on a repository that the test writes, so no test calls GitHub or starts an agent. They cover the label too: added, removed, already right, left alone for a head that moved, a newer review of the same head, or a trusted branch with an older contract, and refused by GitHub. The comment at the top of [tests/watch.rs](../../factory/pr-watch/tests/watch.rs) explains how the watcher finds the stand-ins.
+Run the watcher's tests with `cargo test --locked -p factory-pr-watch`. The unit tests cover the marker, each claim decision, and which reports count as newer. The command tests run the built watcher with stand-ins for `gh`, `runner`, `pr-dispatch`, and `contribution-review` and the real Git, on a repository that the test writes, so no test calls GitHub or starts an agent. They cover the label too: added, removed, already right, left alone for a head that moved, a newer review of the same head, or a trusted branch with an older contract, and refused by GitHub. They cover maintainers' comments: what reaches the review, and the review updated in place once, but not for an agent's or an older comment, or for the author's on a change to workflows. The comment at the top of [tests/watch.rs](../../factory/pr-watch/tests/watch.rs) explains how the watcher finds the stand-ins.

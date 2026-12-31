@@ -140,6 +140,14 @@ pub(crate) fn malformed_input_fails() {
     let tree = tree("pr-review-input-schema");
     check_input(&tree, &fixture("inputs/pull-request")).passes("check-input");
     check_input(&tree, &re_review()).passes("check-input");
+    let mut answered = re_review();
+    answered["earlier"]["answers"] = json!([
+        {"author": "lee", "at": "2026-12-30T09:00:00Z", "body": "That's fine.", "by_author": false}
+    ]);
+    check_input(&tree, &answered).passes("check-input");
+    let mut decided = fixture("inputs/pull-request");
+    decided["decisions"] = answered["earlier"]["answers"].clone();
+    check_input(&tree, &decided).passes("check-input");
     let mut pull_request = fixture("inputs/pull-request");
     pull_request.as_object_mut().unwrap().remove("checks");
     check_input(&tree, &pull_request).names("check-input: ");

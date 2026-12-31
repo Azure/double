@@ -1,9 +1,9 @@
 //! Finds the comments that ask the signed-in person a question.
 use crate::{github::Comment, order::maintains};
 
-/// The first line of each decision and answer, which GitHub doesn't show. Agents also post
-/// reports from maintainers' accounts, so only this line says that a person decided.
-pub(crate) const MARKER: &str = "<!-- human-review -->";
+/// The first line of each decision and answer. Agents also post reports from maintainers'
+/// accounts, so only this line says that a person decided.
+pub(crate) use crate::api::DECISION as MARKER;
 
 /// The team that authors tag to ask any maintainer for a decision.
 const TEAM: &str = "Azure/double";

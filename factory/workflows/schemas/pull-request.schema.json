@@ -31,6 +31,12 @@
           "additionalProperties": false,
           "required": ["head", "base", "report", "fix"],
           "properties": {
+            "answers": {
+              "description": "Maintainers' comments made since the earlier review, oldest first. It's present when the head didn't change, and the review changes only what these comments settle or answer.",
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/comment" }
+            },
             "head": { "description": "The head the earlier review read.", "$ref": "common.schema.json#/$defs/sha" },
             "base": {
               "description": "The base the earlier review read, which its report names. A rebase can change the base, so the fix diff applies the earlier change from this base onto the current one.",
@@ -44,6 +50,24 @@
           }
         }
       ]
+    },
+    "decisions": {
+      "description": "Maintainers' comments and reviews on the pull request, oldest first, without quoted text and comments that an agent wrote. A re-look at an answered review has `earlier.answers` instead.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/comment" }
+    }
+  },
+  "$defs": {
+    "comment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["author", "at", "body", "by_author"],
+      "properties": {
+        "author": { "description": "The maintainer's login.", "type": "string" },
+        "at": { "description": "When the comment was made, as GitHub gives it.", "type": "string" },
+        "body": { "description": "The comment's text.", "$ref": "common.schema.json#/$defs/text" },
+        "by_author": { "description": "Whether the pull request's author wrote it.", "type": "boolean" }
+      }
     }
   }
 }

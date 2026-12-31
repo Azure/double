@@ -7,6 +7,7 @@
 //! docs/factory/workflows/pr-review.md describes. The workflow, the prompt, the agent, and the
 //! checks come from the trusted branch, so a pull request stacked on a branch nobody reviewed
 //! can't supply anything that runs; that branch's commits reach the agent only in the bundle.
+use crate::answer::Answer;
 use crate::claim::Earlier;
 use crate::process::{self, text};
 use serde::Deserialize;
@@ -23,6 +24,8 @@ pub(crate) struct Request<'a> {
     pub(crate) checks: &'a str,
     pub(crate) pull: &'a crate::github::Pull,
     pub(crate) earlier: Option<Earlier>,
+    /// What maintainers said on the pull request.
+    pub(crate) decisions: Vec<Answer>,
     /// The run's name, unique in the state directory.
     pub(crate) run: String,
 }
@@ -63,6 +66,8 @@ pub(crate) struct Prepared {
     bundle: PathBuf,
     /// The step contract that the trusted branch's workflow holds the review to.
     pub(crate) contract: u8,
+    /// When the newest maintainer comment in the input was made.
+    pub(crate) considered: Option<String>,
 }
 
 /// What preparing a review found.
@@ -127,16 +132,26 @@ pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Pre
     )?)?;
     // The bundle holds every commit the trusted branch lacks, the target branch's among them.
     let trusted_base = text("git", &["merge-base", &local, &trusted], Some(&repository))?;
-    let earlier = request
-        .earlier
-        .take()
-        .and_then(|earlier| fetch_earlier(setup, &repository, number, &target, earlier));
+    let earlier = match request.earlier.take() {
+        // An answered review is of this head, which is already fetched.
+        Some(earlier) if !earlier.answers.is_empty() => Some(Again {
+            base: earlier_base(&repository, &earlier, &target)?,
+            fix: "The head didn't change.".to_owned(),
+            earlier,
+        }),
+        earlier => {
+            earlier.and_then(|earlier| fetch_earlier(setup, &repository, number, &target, earlier))
+        }
+    };
     let dir = setup.state.join("runs").join(&request.run);
     fs::create_dir_all(&dir)
         .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
     let bundle = dir.join("commits.bundle");
     let mut refs = vec![local.clone()];
-    if earlier.is_some() {
+    if earlier
+        .as_ref()
+        .is_some_and(|again| again.earlier.answers.is_empty())
+    {
         refs.push(format!("earlier-{number}"));
     }
     refs.push(format!("^{trusted_base}"));
@@ -169,6 +184,7 @@ pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Pre
         input,
         bundle,
         contract,
+        considered: request.decisions.last().map(|said| said.at.clone()),
     }))
 }
 
@@ -315,7 +331,10 @@ fn write_input(
     base: &str,
     earlier: Option<&Again>,
 ) -> Result<(), String> {
-    let earlier = earlier.map_or(Value::Null, |again| {
+    let request_answers = earlier
+        .map(|again| &again.earlier.answers)
+        .filter(|answers| !answers.is_empty());
+    let mut earlier = earlier.map_or(Value::Null, |again| {
         json!({
             "head": again.earlier.head,
             "base": again.base,
@@ -323,7 +342,10 @@ fn write_input(
             "fix": again.fix,
         })
     });
-    let input = json!({
+    if let Some(answers) = request_answers {
+        earlier["answers"] = json!(answers);
+    }
+    let mut input = json!({
         "repository": crate::gh::REPOSITORY,
         "number": request.number,
         "title": request.pull.title,
@@ -333,6 +355,9 @@ fn write_input(
         "checks": request.checks,
         "earlier": earlier,
     });
+    if !request.decisions.is_empty() {
+        input["decisions"] = json!(request.decisions);
+    }
     fs::write(file, format!("{input:#}\n"))
         .map_err(|error| format!("cannot write {}: {error}", file.display()))
 }

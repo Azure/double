@@ -6,6 +6,9 @@
 //! claims the head, and it edits that comment into the review when the review is done. Another
 //! watcher skips a head with a review or a recent claim, and waits a random time before it
 //! claims, so two watchers seldom claim the same head.
+//!
+//! A maintainer's later comment on a review updates it in place, as `answer` describes.
+mod answer;
 mod api;
 mod claim;
 #[path = "../../checks/pr-dispatch/src/gh.rs"]
@@ -206,6 +209,9 @@ impl Watcher {
             decision = self.checked(number, head, author)?;
         }
         let Decision::Review { earlier } = decision else {
+            if decision == Decision::Skip("reviewed") {
+                return self.answer(ready, &pull);
+            }
             return Ok(());
         };
         let Some((setup, prepared)) = self.prepare(ready, &pull, earlier)? else {
@@ -242,32 +248,8 @@ impl Watcher {
             source: &self.options.source,
             agent: &self.options.agent,
         };
-        let name = format!(
-            "pr-{number}-{}-{}",
-            &head[..head.len().min(12)],
-            self.world.now()
-        );
-        let run = reserve(&self.options.state.join("runs"), &name)?;
-        let reserved = self.options.state.join("runs").join(&run);
-        let request = review::Request {
-            number,
-            head,
-            checks: &ready.checks,
-            pull,
-            earlier,
-            run,
-        };
-        let prepared = match review::prepare(&setup, request) {
-            Ok(review::Preparation::Ready(prepared)) => prepared,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&reserved);
-                return Err(error);
-            }
-            Ok(review::Preparation::Skip(why)) => {
-                let _ = fs::remove_dir_all(&reserved);
-                log(&format!("#{number}: skipped {head}, {why}"));
-                return Ok(None);
-            }
+        let Some(prepared) = self.prepared(&setup, ready, pull, earlier)? else {
+            return Ok(None);
         };
         // Preparing takes a while, so look once more before claiming: the pull request may no
         // longer be ready, `watch` may no longer trust its author, its head may have moved, or
@@ -303,6 +285,57 @@ impl Watcher {
             review::discard(&prepared);
         }
         Ok(go?.then_some((setup, prepared)))
+    }
+
+    /// Prepares a run in a folder of its own. Returns `None`, after logging why, when the head
+    /// can't be reviewed.
+    fn prepared(
+        &self,
+        setup: &review::Setup<'_>,
+        ready: &Ready,
+        pull: &github::Pull,
+        earlier: Option<Earlier>,
+    ) -> Result<Option<review::Prepared>, String> {
+        let (number, head) = (ready.number, &ready.head);
+        // A re-look gets only the new comments, with the earlier review they answer.
+        let decisions = if earlier.as_ref().is_some_and(|e| !e.answers.is_empty()) {
+            Vec::new()
+        } else {
+            let mut all = github::comments(number)?;
+            all.extend(github::reviews(number)?);
+            answer::decisions(&all, &pull.author.login)
+                .into_iter()
+                .map(|(_, decision)| decision)
+                .collect()
+        };
+        let name = format!(
+            "pr-{number}-{}-{}",
+            &head[..head.len().min(12)],
+            self.world.now()
+        );
+        let run = reserve(&self.options.state.join("runs"), &name)?;
+        let reserved = self.options.state.join("runs").join(&run);
+        let request = review::Request {
+            number,
+            head,
+            checks: &ready.checks,
+            pull,
+            earlier,
+            decisions,
+            run,
+        };
+        match review::prepare(setup, request) {
+            Ok(review::Preparation::Ready(prepared)) => Ok(Some(prepared)),
+            Err(error) => {
+                let _ = fs::remove_dir_all(&reserved);
+                Err(error)
+            }
+            Ok(review::Preparation::Skip(why)) => {
+                let _ = fs::remove_dir_all(&reserved);
+                log(&format!("#{number}: skipped {head}, {why}"));
+                Ok(None)
+            }
+        }
     }
 
     /// Claims the head, runs the review, edits the claim into it, and sets the label, unless the
@@ -366,6 +399,7 @@ impl Watcher {
         let text = claim::reviewed(
             head,
             self.world.now(),
+            prepared.considered.clone(),
             &review.report,
             &self.login,
             post.agent,
@@ -387,26 +421,47 @@ impl Watcher {
                     ));
                     return Ok(());
                 }
-                let answer = post.review(id, &text)?;
-                if prepared.contract < maintainer::FROM {
-                    log(&format!(
-                        "#{number}: left the `{}` label alone, the trusted branch reviews with contract {}, and a report says whether it needs a maintainer only from contract {}; read the review and set the label by hand",
-                        api::LABEL,
-                        prepared.contract,
-                        maintainer::FROM
-                    ));
-                    return Ok(());
-                }
-                post.label(maintainer::needed(&review.report), || {
-                    let posted = github::edited_at(&answer)?;
-                    let mut all = github::comments(number)?;
-                    all.extend(github::reviews(number)?);
-                    let reading = self.reading(author);
-                    Ok(claim::superseded(&all, head, id, &posted, &reading))
-                })
+                let answered = post.review(id, &text)?;
+                self.set_label(
+                    &post,
+                    author,
+                    prepared.contract,
+                    &review.report,
+                    id,
+                    &answered,
+                )
             }
             None => say(&text),
         }
+    }
+
+    /// Sets the label after `post` posted `report` as comment `id`, which GitHub answered with
+    /// `answered`, unless the trusted branch's `contract` is older than the maintainer line.
+    fn set_label(
+        &self,
+        post: &Post<'_>,
+        author: &str,
+        contract: u8,
+        report: &str,
+        id: u64,
+        answered: &[u8],
+    ) -> Result<(), String> {
+        let (number, head) = (post.number, post.head);
+        if contract < maintainer::FROM {
+            log(&format!(
+                "#{number}: left the `{}` label alone, the trusted branch reviews with contract {contract}, and a report says whether it needs a maintainer only from contract {}; read the review and set the label by hand",
+                api::LABEL,
+                maintainer::FROM
+            ));
+            return Ok(());
+        }
+        post.label(maintainer::needed(report), || {
+            let posted = github::edited_at(answered)?;
+            let mut all = github::comments(number)?;
+            all.extend(github::reviews(number)?);
+            let reading = self.reading(author);
+            Ok(claim::superseded(&all, head, id, &posted, &reading))
+        })
     }
 
     /// Whether to review `head` now, after logging a skip.

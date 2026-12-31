@@ -10,6 +10,7 @@
 //! comment's `author_association`, and the logins the watcher is told to trust. It never reads
 //! the markers of the pull request's author, who could otherwise hold off a review of their own
 //! pull request.
+use crate::answer::Answer;
 use azure_double_markdown::{Block, top_level};
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +52,9 @@ pub(crate) struct Marker {
     pub(crate) head: String,
     pub(crate) state: State,
     pub(crate) at: u64,
+    /// When the newest maintainer comment that the review considered was made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) answered: Option<String>,
 }
 
 impl Marker {
@@ -160,13 +164,18 @@ impl Trust {
     /// Associations GitHub gives the people who can push to the repository or administer it.
     const ASSOCIATIONS: [&'static str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
 
+    /// Whether GitHub's `association` is a maintainer's.
+    pub(crate) fn maintains(association: &str) -> bool {
+        Self::ASSOCIATIONS.contains(&association)
+    }
+
     fn trusts(&self, comment: &Comment) -> bool {
         self.trusts_author(comment.user.as_ref(), &comment.author_association)
     }
 
     /// Whether `user`, whom GitHub gives `association` with the repository, is trusted.
     pub(crate) fn trusts_author(&self, user: Option<&User>, association: &str) -> bool {
-        Self::ASSOCIATIONS.contains(&association)
+        Self::maintains(association)
             || user.is_some_and(|user| {
                 self.logins
                     .iter()
@@ -181,6 +190,8 @@ pub(crate) struct Earlier {
     pub(crate) head: String,
     /// The review's report, without the marker line and the closing note.
     pub(crate) report: String,
+    /// Maintainers' comments to apply to a review of the same head, or none for an earlier head.
+    pub(crate) answers: Vec<Answer>,
 }
 
 /// Whether to review a pull request's head now.
@@ -205,7 +216,7 @@ pub(crate) struct Reading<'a> {
 impl Reading<'_> {
     /// Whether the watcher reads `comment`: a trusted author wrote it, who isn't the pull
     /// request's author.
-    fn reads(&self, comment: &Comment) -> bool {
+    pub(crate) fn reads(&self, comment: &Comment) -> bool {
         self.trust.trusts(comment)
             && !comment
                 .user
@@ -245,6 +256,7 @@ pub(crate) fn decide(comments: &[Comment], head: &str, reading: &Reading<'_>) ->
         .map(|(marker, comment)| Earlier {
             head: marker.head.clone(),
             report: report(&comment.body),
+            answers: Vec::new(),
         });
     Decision::Review { earlier }
 }
@@ -284,8 +296,13 @@ pub(crate) fn superseded(
     })
 }
 
+/// Whether `body` holds a contribution report.
+pub(crate) fn is_report(body: &str) -> bool {
+    header(body).is_some()
+}
+
 /// The report in a review comment's `body`: the text between the marker line and the note.
-fn report(body: &str) -> String {
+pub(crate) fn report(body: &str) -> String {
     let text = body.split_once('\n').map_or("", |(_, rest)| rest);
     let text = text
         .rsplit_once(NOTE_START)
@@ -307,6 +324,7 @@ pub(crate) fn claim(head: &str, at: u64, login: &str, agent: &str) -> String {
         head: head.to_owned(),
         state: State::Reviewing,
         at,
+        answered: None,
     };
     format!(
         "{}\nReviewing `{head}`. This comment changes to the review when it's done.{}",
@@ -315,12 +333,21 @@ pub(crate) fn claim(head: &str, at: u64, login: &str, agent: &str) -> String {
     )
 }
 
-/// The comment that holds the review of `head`, done at `at`.
-pub(crate) fn reviewed(head: &str, at: u64, report: &str, login: &str, agent: &str) -> String {
+/// The comment that holds the review of `head`, done at `at`, which considered maintainer
+/// comments up to `answered`.
+pub(crate) fn reviewed(
+    head: &str,
+    at: u64,
+    answered: Option<String>,
+    report: &str,
+    login: &str,
+    agent: &str,
+) -> String {
     let marker = Marker {
         head: head.to_owned(),
         state: State::Reviewed,
         at,
+        answered,
     };
     format!("{}\n{}{}", marker.line(), report.trim(), note(login, agent))
 }
@@ -374,7 +401,8 @@ mod tests {
             Some(Marker {
                 head: HEAD.to_owned(),
                 state: State::Reviewing,
-                at: 100
+                at: 100,
+                answered: None
             })
         );
         assert_eq!(Marker::read("Looks good to me."), None);
@@ -399,7 +427,7 @@ mod tests {
         let fresh = [comment(1, claim(HEAD, now - HOUR + 1, "a", "copilot"))];
         assert_eq!(decide_at(&fresh, now), Decision::Skip("claimed"));
         let report = "### Contribution review: no problems found";
-        let done = [comment(1, reviewed(HEAD, 0, report, "a", "claude"))];
+        let done = [comment(1, reviewed(HEAD, 0, None, report, "a", "claude"))];
         assert_eq!(decide_at(&done, now), Decision::Skip("reviewed"));
     }
 
@@ -422,7 +450,7 @@ mod tests {
     #[test]
     fn the_pull_request_authors_markers_dont_count() {
         let report = "### Contribution review: no problems found";
-        let body = reviewed(HEAD, 0, report, "a", "copilot");
+        let body = reviewed(HEAD, 0, None, report, "a", "copilot");
         let theirs = [by(1, body, "Author", "MEMBER")];
         assert_eq!(decide_at(&theirs, 10), Decision::Review { earlier: None });
     }
@@ -437,7 +465,7 @@ mod tests {
     #[test]
     fn only_trusted_authors_markers_count() {
         let report = "### Contribution review: no problems found";
-        let body = reviewed(HEAD, 0, report, "a", "copilot");
+        let body = reviewed(HEAD, 0, None, report, "a", "copilot");
         let outsider = [by(1, body.clone(), "outsider", "CONTRIBUTOR")];
         assert_eq!(decide_at(&outsider, 10), Decision::Review { earlier: None });
         let anonymous = [Comment {
@@ -462,8 +490,8 @@ mod tests {
         let first = "### Contribution review: changes needed\n\nFirst.";
         let second = "### Contribution review: changes needed\n\nSecond.";
         let comments = [
-            comment(1, reviewed(OLDER, 5, first, "a", "copilot")),
-            comment(2, reviewed(OLD, 9, second, "b", "claude")),
+            comment(1, reviewed(OLDER, 5, None, first, "a", "copilot")),
+            comment(2, reviewed(OLD, 9, None, second, "b", "claude")),
             comment(3, "A person's comment.".to_owned()),
         ];
         assert_eq!(
@@ -471,7 +499,8 @@ mod tests {
             Decision::Review {
                 earlier: Some(Earlier {
                     head: OLD.to_owned(),
-                    report: second.to_owned()
+                    report: second.to_owned(),
+                    answers: Vec::new()
                 })
             }
         );
@@ -573,7 +602,7 @@ mod tests {
     #[test]
     fn only_an_edited_claim_dates_from_its_edit() {
         let (created, edited) = ("2026-12-30T09:59:59Z", "2026-12-30T10:00:01Z");
-        let review = reviewed(HEAD, 9, "The report.", "a", "copilot");
+        let review = reviewed(HEAD, 9, None, "The report.", "a", "copilot");
         for (body, updated, expected) in [
             (review.clone(), Some(edited), edited),
             (review, None, created),

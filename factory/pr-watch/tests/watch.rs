@@ -57,6 +57,22 @@ const STALE: u64 = 3 * 60 * 60;
 
 const TESTS: &[harness::Test] = &[
     (
+        "a_maintainers_answer_updates_the_review_in_place_once",
+        a_maintainers_answer_updates_the_review_in_place_once,
+    ),
+    (
+        "only_a_maintainers_own_later_comment_reopens_a_review",
+        only_a_maintainers_own_later_comment_reopens_a_review,
+    ),
+    (
+        "a_maintainers_comment_reaches_the_review_input",
+        a_maintainers_comment_reaches_the_review_input,
+    ),
+    (
+        "the_authors_answer_counts_except_on_a_change_to_workflows",
+        the_authors_answer_counts_except_on_a_change_to_workflows,
+    ),
+    (
         "a_first_review_claims_the_head_and_edits_the_claim_into_the_review",
         a_first_review_claims_the_head_and_edits_the_claim_into_the_review,
     ),
@@ -563,7 +579,7 @@ fn a_first_review_claims_the_head_and_edits_the_claim_into_the_review() {
         .into_iter()
         .filter(|call| call.contains(" api "))
         .collect();
-    assert_eq!(api.len(), 7, "{api:?}");
+    assert_eq!(api.len(), 9, "{api:?}");
     for call in api {
         assert!(call.contains(" --hostname github.com"), "{call}");
     }
@@ -860,11 +876,18 @@ fn a_label_that_cant_be_set_leaves_the_review_posted() {
         let mut answers = case.answers_of("gh");
         let mut at = 0;
         if call == COMMENTS {
-            // The three reads up to the claim succeed.
-            answers[1].3 = 3;
+            // The four reads up to the claim succeed.
+            answers[1].3 = 4;
             at = 2;
         }
         answers.insert(at, (call.to_owned(), answer.to_owned(), code, 0));
+        if call == REVIEWS {
+            // The read for the review's input succeeds.
+            let mut first = answers[at + 3].clone();
+            assert_eq!(first.0, REVIEWS);
+            first.3 = 1;
+            answers.insert(at, first);
+        }
         case.answer_times("gh", &answers);
         let out = case.run(&["review", "7"]);
         assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
@@ -1577,7 +1600,7 @@ fn an_earlier_claim_posted_meanwhile_withdraws_mine() {
     );
     let mut answers = case.answers_of("gh");
     // The reads before the claim see no claim; the read after it sees theirs.
-    answers[1].3 = 2;
+    answers[1].3 = 3;
     let later = json!([[member(3, &theirs)]]).to_string();
     answers.insert(2, ("api --paginate".to_owned(), later, 0, 0));
     case.answer_times("gh", &answers);
@@ -1642,8 +1665,8 @@ fn a_pull_request_that_moved_is_skipped_without_a_claim() {
 fn a_claim_whose_recheck_fails_is_withdrawn() {
     let case = Case::new("recheck");
     let mut answers = case.answers_of("gh");
-    answers[1].3 = 2;
-    answers.insert(2, ("api --paginate".to_owned(), String::new(), 1, 0));
+    answers[1].3 = 3;
+    answers.insert(2, (COMMENTS.to_owned(), String::new(), 1, 0));
     case.answer_times("gh", &answers);
     let out = case.run(&["review", "7"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
@@ -1730,6 +1753,237 @@ fn a_workflow_that_cant_be_read_fails_before_a_claim() {
     );
     assert_eq!(case.bodies(), Vec::<String>::new());
     assert!(!case.called("runner"));
+}
+
+/// The review that the signed-in login posted of `head`, as GitHub returns it.
+fn own_review(head: &str) -> Value {
+    let body = format!(
+        "<!-- pr-watch {{\"head\":\"{head}\",\"state\":\"reviewed\",\"at\":{NOW}}} -->\n### Contribution review: changes needed\n\nShould it keep the flag?"
+    );
+    json!({
+        "id": 1,
+        "body": body,
+        "user": { "login": "reviewer" },
+        "author_association": "MEMBER",
+        "created_at": "2027-01-15T07:00:00Z",
+    })
+}
+
+/// A comment by `login`, made at `at`.
+fn said(login: &str, association: &str, at: &str, body: &str) -> Value {
+    json!({
+        "id": 2,
+        "body": body,
+        "user": { "login": login },
+        "author_association": association,
+        "created_at": at,
+    })
+}
+
+/// A maintainer's comment, or review, after the review updates that review in place, once.
+fn a_maintainers_answer_updates_the_review_in_place_once() {
+    let answered = "2027-01-15T07:30:00Z";
+    for submitted in [false, true] {
+        let case = Case::new("answered");
+        let review = own_review(&case.head);
+        // A decision that `human-review` posts names an agent, and is still the maintainer's.
+        let body = if submitted {
+            "<!-- human-review -->\nKeep the flag.\n\nPosted by an AI agent on behalf of @member, who made this decision."
+        } else {
+            "Keep the flag."
+        };
+        let mut answer = said("member", "MEMBER", answered, body);
+        if submitted {
+            answer["submitted_at"] = answer["created_at"].take();
+            answer.as_object_mut().unwrap().remove("created_at");
+            case.comments(&json!([review]));
+            let mut answers = case.answers_of("gh");
+            answers[2].1 = json!([[answer]]).to_string();
+            case.answer_times("gh", &answers);
+        } else {
+            case.comments(&json!([review, answer]));
+        }
+        case.reviewed("no problems found", false);
+        case.labels(&["needs human review"]);
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let input = case.input();
+        assert_eq!(input["head"], json!(case.head));
+        assert_eq!(input["earlier"]["head"], json!(case.head));
+        assert!(
+            input["earlier"]["report"]
+                .as_str()
+                .unwrap()
+                .contains("Should it keep the flag?")
+        );
+        assert_eq!(
+            input["earlier"]["answers"],
+            json!([{ "author": "member", "at": answered, "body": body, "by_author": false }])
+        );
+        assert_eq!(input.get("decisions"), None);
+        assert!(case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X PATCH repos/Azure/double/issues/comments/1 --input "));
+        assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X POST repos/Azure/double/issues/7/comments"));
+        assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments"));
+        assert_eq!(case.label_changes(), [REMOVES]);
+        let bodies = case.bodies();
+        assert_eq!(bodies.len(), 1, "{bodies:?}");
+        assert!(bodies[0].contains("### Contribution review: no problems found"));
+
+        // The updated review records the answer, so the same comment doesn't count again.
+        let mut updated = own_review(&case.head);
+        updated["body"] = json!(bodies[0]);
+        if submitted {
+            case.comments(&json!([updated]));
+        } else {
+            case.comments(&json!([updated, answer]));
+        }
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(case.bodies().len(), 1);
+        let runs = case.calls();
+        assert_eq!(
+            runs.iter()
+                .filter(|call| call.starts_with("runner run "))
+                .count(),
+            1,
+            "{runs:?}"
+        );
+    }
+}
+
+/// A first review reads what maintainers said, without quoted text and agents' comments.
+fn a_maintainers_comment_reaches_the_review_input() {
+    let case = Case::new("decisions");
+    let at = |minute: u8| format!("2027-01-15T07:{minute:02}:00Z");
+    let claim = format!(
+        "<!-- pr-watch {{\"head\":\"{}\",\"state\":\"reviewing\",\"at\":{NOW}}} -->\nReviewing.",
+        case.earlier
+    );
+    case.comments(&json!([
+        said("member", "MEMBER", &at(1), "The exemption is approved."),
+        said(
+            "owner",
+            "OWNER",
+            &at(3),
+            "> Approve it?\nstill quoted\n\nNo, keep it."
+        ),
+        said("member", "MEMBER", &at(4), "> The exemption is approved."),
+        said(
+            "member",
+            "MEMBER",
+            &at(5),
+            "Approved.\n\nWritten by an AI agent."
+        ),
+        said("member", "MEMBER", &at(6), &claim),
+        said("someone", "CONTRIBUTOR", &at(7), "Approved."),
+        said("author", "COLLABORATOR", &at(8), "I decided on the name."),
+    ]));
+    let mut answers = case.answers_of("gh");
+    answers[2].1 = json!([[{
+        "id": 3,
+        "body": "Ship it.",
+        "user": { "login": "lead" },
+        "author_association": "MEMBER",
+        "submitted_at": at(2),
+    }, {
+        "id": 4,
+        "body": "A draft.",
+        "user": { "login": "lead" },
+        "author_association": "MEMBER",
+        "state": "PENDING",
+    }]])
+    .to_string();
+    case.answer_times("gh", &answers);
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let said = |author: &str, minute: u8, body: &str, by_author: bool| json!({ "author": author, "at": at(minute), "body": body, "by_author": by_author });
+    assert_eq!(
+        case.input()["decisions"],
+        json!([
+            said("member", 1, "The exemption is approved.", false),
+            said("lead", 2, "Ship it.", false),
+            said("owner", 3, "No, keep it.", false),
+            said("author", 8, "I decided on the name.", true),
+        ])
+    );
+    // The review records the newest comment it read, so only a later one reopens it.
+    let posted = &case.bodies()[1];
+    assert!(
+        posted.contains(&format!("\"answered\":\"{}\"", at(8))),
+        "{posted}"
+    );
+}
+
+/// The author's own answer updates a review, except one of a change to workflows or agent rules,
+/// which another maintainer decides.
+fn the_authors_answer_counts_except_on_a_change_to_workflows() {
+    let answer = said("author", "MEMBER", "2027-01-15T07:30:00Z", "Keep the flag.");
+    for rules in [false, true] {
+        let case = Case::new("own-answer");
+        let mut review = own_review(&case.head);
+        if rules {
+            let body = review["body"].as_str().unwrap().replacen(
+                "needed\n",
+                "needed\n\n> **THIS PULL REQUEST MODIFIES WORKFLOWS OR AGENT RULES.**\n",
+                1,
+            );
+            review["body"] = json!(body);
+        }
+        case.comments(&json!([review, answer]));
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(case.called("runner"), !rules);
+        if !rules {
+            assert_eq!(case.input()["earlier"]["answers"][0]["by_author"], true);
+        }
+    }
+}
+
+fn only_a_maintainers_own_later_comment_reopens_a_review() {
+    let after = "2027-01-15T07:30:00Z";
+    let before = "2027-01-15T06:30:00Z";
+    let case = Case::new("unanswered");
+    for comment in [
+        said("someone", "CONTRIBUTOR", after, "Keep the flag."),
+        said("member", "MEMBER", before, "Keep the flag."),
+        said("member", "MEMBER", after, "> Keep the flag."),
+        said(
+            "member",
+            "MEMBER",
+            after,
+            "Fixed.\n\nWritten by an AI agent.",
+        ),
+        said(
+            "member",
+            "MEMBER",
+            after,
+            "Fixed.\n\n**HELPER@agents.local**",
+        ),
+        said(
+            "member",
+            "MEMBER",
+            after,
+            "Agreed.\n\nHELPER, at Sam's direction",
+        ),
+        said(
+            "member",
+            "MEMBER",
+            after,
+            "Done.\n\nHELPER (AI agent operating under Sam)",
+        ),
+        said(
+            "member",
+            "MEMBER",
+            after,
+            "I'm Claude, an AI, posting for Sam.\n\nKeep it.",
+        ),
+    ] {
+        case.comments(&json!([own_review(&case.head), comment]));
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert!(!case.called("runner"), "{comment}");
+        assert_eq!(case.bodies(), Vec::<String>::new(), "{comment}");
+    }
 }
 
 /// A comment by a member of the repository, as GitHub returns it.
