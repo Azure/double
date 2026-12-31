@@ -293,7 +293,8 @@ fn a_recording_compares_a_recorded_case_and_passes_one_that_azure_skipped() {
         recording.differences(&rules, "case", &[azure()], &other),
         Err(
             "Azure's recording is of Client, and the suite states the release of none of them \
-             for this client, so the recording can't be told from an old one."
+             for this client. Add the one this client uses to its `versions` in suite.toml to \
+             compare."
                 .to_owned()
         )
     );

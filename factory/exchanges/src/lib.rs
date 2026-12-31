@@ -619,7 +619,8 @@ impl Recording {
             let names: Vec<_> = self.versions.keys().map(String::as_str).collect();
             return Err(format!(
                 "Azure's recording is of {}, and the suite states the release of none of them \
-                 for this client, so the recording can't be told from an old one.",
+                 for this client. Add the one this client uses to its `versions` in suite.toml \
+                 to compare.",
                 names.join(" and ")
             ));
         }

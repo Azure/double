@@ -190,8 +190,8 @@ To confirm that the machine is ready before you run a suite, run the container t
 The check prints `Run ID: <id>` to standard error first. It then copies each runner's output to standard error, followed by a summary line, `accepted` or `not accepted`, and one indented line per reason. It prints the report to standard output and writes the same JSON to `--report`.
 
 ```text
-Run ID: 0f7e8b03a9ebf24a-42ea89fb918a660f
-required 3: passed 3, failed 0, skipped 0, errors 0, missing 0, excluded 1
+Run ID: 9ac0208a96be2e94-fcdc1f2e9a48de95
+required 3: passed 3, failed 0, skipped 0, errors 0, missing 0, excluded 1, not compared 0
 accepted
 ```
 
@@ -329,7 +329,7 @@ Three more rules are optional. Two are for a client that asks more than once, an
 
 A passed scenario fails when its exchanges differ from the recorded ones. The check prints each difference, and the scenario's detail gives their number and the first. A difference is another number of exchanges, or a method, target, status, header, or body with another value. A scenario also fails when the recording has no exchanges for it and doesn't list it under `skipped`. Only passed scenarios are compared, and a scenario under `skipped` isn't.
 
-A scenario isn't compared when the recording is of another release of a client than the entry's `versions` states, or when `versions` states none of the recording's clients. It stays passed. The check prints `<scenario>: not compared:` with the reason, and the report gives the reason in the scenario's `not_compared` and counts these scenarios. Nobody has to run tests against Azure. Someone who can, can [record the suite again](../../../docs/run-suites-against-azure.md#the-recording) so that the scenarios are compared.
+A scenario isn't compared when the recording is of another release of a client than the entry's `versions` states, or when `versions` states none of the recording's clients. It stays passed. The check prints `<scenario>: not compared:` with the reason, and the report gives the reason in the scenario's `not_compared` and counts these scenarios. Nobody has to run tests against Azure. For another release, someone who can, can [record the suite again](../../../docs/run-suites-against-azure.md#the-recording) so that the scenarios are compared. When `versions` states none of the recording's clients, add the client to `versions` in `suite.toml`, which needs no run against Azure.
 
 ## Report
 
