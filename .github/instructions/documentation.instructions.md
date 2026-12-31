@@ -81,7 +81,7 @@ Draw what the code does. Each node and edge matches an implemented component or 
 
 ## Capture screenshots and terminal output
 
-- Capture the real product surface from a reproducible [scenario](../../docs/design/principles.md#terms) on your machine, with fictional data. Never use a mockup, a generated image, or a redrawn interface.
+- Capture the real product surface from a reproducible [scenario](../../docs/design/principles.md#terms) on your machine, with fictional data. Never use a mockup, a generated image, or a redrawn interface. For the portal, run the real `azure-double` executable, start the services that the page shows, and seed the data through the executable. Never capture data from a test fixture or a hand-written test record.
 - Use numbered callouts for controls you discuss. Draw them with a script, never by hand, and commit each image under `docs/images/`, or under `docs/services/<short>/images/` when it belongs to one service. Explain each callout beside the image and write alt text that states what the image shows. Say in the alt text or caption that the values are fictional.
 - Before capturing, remove secrets and private identifiers, including tokens, real tenant IDs, real names, email addresses, and machine names. Open each image afterward and check again. In the pull request, name the scenario so anyone can retake it.
 - Show actual terminal output in a `console` code block. Run each command and paste what it printed, including the exit code where it matters. Never type output by hand. A terminal surface whose color carries meaning, such as the CLI banner, may also have a screenshot.
