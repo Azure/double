@@ -18,6 +18,9 @@ pub(super) type Source = (String, TokenStream, Vec<RangeInclusive<usize>>);
 /// A module of a crate: the root file of its target, and its path from there.
 type ModuleId = (String, Vec<String>);
 
+/// A type: the scope that declares it and its name.
+type TypeId = (usize, String);
+
 /// The names that a lookup has already followed in each scope, which ends `use` cycles.
 type Seen = BTreeSet<(usize, Namespace, String)>;
 
@@ -45,8 +48,11 @@ struct Scope {
     module: ModuleId,
     /// The scope around this one in the same module.
     parent: Option<usize>,
-    /// The type whose associated constants this scope holds, which only a path names.
-    owner: Option<String>,
+    /// The path, as the item's header writes it, of the type whose associated constants this scope
+    /// holds. Only a path names those constants.
+    owner: Option<Vec<String>>,
+    /// The types that this scope declares.
+    types: BTreeSet<String>,
     constants: BTreeMap<String, Value>,
     imports: BTreeMap<String, Vec<String>>,
     globs: Vec<Vec<String>>,
@@ -169,7 +175,7 @@ impl Constants {
         self.scopes.len() - 1
     }
 
-    /// Adds the constants, `use` imports and scopes in `tokens`, the body of `scope`.
+    /// Adds the constants, types, `use` imports and scopes in `tokens`, the body of `scope`.
     fn add(
         &mut self,
         tokens: TokenStream,
@@ -198,6 +204,18 @@ impl Constants {
                         self.import(scope, Vec::new(), &item);
                     } else {
                         self.constant(scope, &item);
+                    }
+                }
+                TokenTree::Ident(word)
+                    if ["struct", "enum", "union", "trait", "type"]
+                        .iter()
+                        .any(|keyword| word == keyword) =>
+                {
+                    let line = word.span().start().line;
+                    if let Some(TokenTree::Ident(name)) = tokens.get(index + 1)
+                        && !test_lines.iter().any(|lines| lines.contains(&line))
+                    {
+                        self.scopes[scope].types.insert(name.to_string());
                     }
                 }
                 TokenTree::Punct(semicolon) if semicolon.as_char() == ';' => start = index + 1,
@@ -287,7 +305,7 @@ impl Constants {
             } else if let Some(at) = keyword("trait").or_else(|| keyword("enum"))
                 && let Some(TokenTree::Ident(name)) = header.get(at + 1)
             {
-                owner = Some(name.to_string());
+                owner = Some(vec![name.to_string()]);
             }
         }
         self.open(Scope {
@@ -383,9 +401,8 @@ impl Constants {
         })
     }
 
-    /// The associated constant `name` of the type that `path` names from `scope`: `Self`, a type in
-    /// a module, or one that `use` imports. Among types of the same name, the one in that module
-    /// wins, and otherwise only a single one counts.
+    /// The associated constant `name` of the type that `path` names from `scope`, from whichever
+    /// module holds the `impl` that declares it.
     fn associated(
         &self,
         scope: usize,
@@ -393,59 +410,88 @@ impl Constants {
         name: &str,
         seen: &mut Seen,
     ) -> Option<String> {
-        let (last, prefix) = path.split_last()?;
-        let (owner, module) = if path == ["Self"] {
-            let owner = self
-                .chain(scope)
-                .find_map(|scope| self.scopes[scope].owner.clone())?;
-            (owner, scope)
-        } else if prefix.is_empty() {
-            let import = self
-                .chain(scope)
-                .find_map(|scope| Some((scope, self.scopes[scope].imports.get(last)?)));
-            if let Some((scope, import)) = import
-                && seen.insert((scope, Namespace::Type, last.clone()))
-            {
-                return self.associated(scope, import, name, seen);
-            }
-            (last.clone(), scope)
-        } else {
-            (last.clone(), self.module(scope, prefix, seen)?)
-        };
-        let module = &self.scopes[module].module;
-        let candidates: Vec<usize> = (0..self.scopes.len())
-            .filter(|&index| {
-                let scope = &self.scopes[index];
-                scope.owner.as_ref() == Some(&owner)
-                    && scope.module.0 == module.0
-                    && scope.constants.contains_key(name)
-            })
-            .collect();
-        let found = candidates
-            .iter()
-            .find(|&&index| self.scopes[index].module == *module)
-            .or(match candidates.as_slice() {
-                [only] => Some(only),
-                _ => None,
+        let owner = self.named_type(scope, path, &mut Seen::new())?;
+        let found = (0..self.scopes.len()).find(|&index| {
+            let block = &self.scopes[index];
+            block.constants.contains_key(name)
+                && block
+                    .owner
+                    .as_ref()
+                    .zip(block.parent)
+                    .is_some_and(|(header, parent)| {
+                        self.named_type(parent, header, &mut Seen::new()).as_ref() == Some(&owner)
+                    })
+        })?;
+        self.value(found, &self.scopes[found].constants[name], seen)
+    }
+
+    /// The type that `path` names from `scope`: `Self`, a type in a module, or one that `use`
+    /// imports. A name whose declaration isn't found is taken to be a type of the module it's
+    /// looked up in.
+    fn named_type(&self, scope: usize, path: &[String], seen: &mut Seen) -> Option<TypeId> {
+        if path == ["Self"] {
+            let (header, parent) = self.chain(scope).find_map(|scope| {
+                let block = &self.scopes[scope];
+                block.owner.as_ref().zip(block.parent)
             })?;
-        self.value(*found, &self.scopes[*found].constants[name], seen)
+            return self.named_type(parent, header, seen);
+        }
+        let (name, prefix) = path.split_last()?;
+        let (found, module) = if prefix.is_empty() {
+            let found = self
+                .chain(scope)
+                .filter(|&scope| self.scopes[scope].owner.is_none())
+                .find_map(|scope| self.declared_type(scope, name, seen));
+            (found, self.modules[&self.scopes[scope].module])
+        } else {
+            let module = self.module(scope, prefix, seen)?;
+            (self.declared_type(module, name, seen), module)
+        };
+        Some(found.unwrap_or_else(|| (module, name.clone())))
+    }
+
+    /// The type that `scope` declares or imports as `name`.
+    fn declared_type(&self, scope: usize, name: &str, seen: &mut Seen) -> Option<TypeId> {
+        if !seen.insert((scope, Namespace::Type, name.to_owned())) {
+            return None;
+        }
+        let items = &self.scopes[scope];
+        if items.types.contains(name) {
+            return Some((scope, name.to_owned()));
+        }
+        if let Some(path) = items.imports.get(name) {
+            return self.named_type(scope, path, seen);
+        }
+        items.globs.iter().find_map(|glob| {
+            let module = self.module(scope, glob, seen)?;
+            self.declared_type(module, name, seen)
+        })
     }
 }
 
-/// The name of the type that `header`, the tokens after `impl`, implements for: the last name
+/// The path of the type that `header`, the tokens after `impl`, implements for: the last path
 /// outside angle brackets and before `where`.
-fn implemented(header: &[TokenTree]) -> Option<String> {
-    let (mut depth, mut name) = (0_usize, None);
+fn implemented(header: &[TokenTree]) -> Option<Vec<String>> {
+    let (mut depth, mut colons, mut path) = (0_usize, 0, Vec::new());
     for token in header {
         match token {
             _ if is_punct(token, '<') => depth += 1,
             _ if is_punct(token, '>') => depth = depth.saturating_sub(1),
             TokenTree::Ident(word) if depth == 0 && word == "where" => break,
-            TokenTree::Ident(word) if depth == 0 => name = Some(word.to_string()),
+            TokenTree::Ident(word) if depth == 0 => {
+                // A name that doesn't follow `::` starts another path.
+                if colons < 2 {
+                    path.clear();
+                }
+                path.push(word.to_string());
+                colons = 0;
+            }
+            _ if depth == 0 && is_punct(token, ':') => colons += 1,
+            _ if depth == 0 => colons = 0,
             _ => {}
         }
     }
-    name
+    (!path.is_empty()).then_some(path)
 }
 
 /// The names of `value` when it is a path, such as `crate::paths::PATH`.
