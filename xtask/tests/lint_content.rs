@@ -76,6 +76,7 @@ impl Scratch {
             "docs/clients/clients.yaml",
             "docs/services/services.yaml",
             "tests/acceptance/arm/suite.toml",
+            "tests/acceptance/arm/azure-cli-sign-in.sh",
         ] {
             let text = fs::read_to_string(
                 Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -85,7 +86,11 @@ impl Scratch {
             .expect("the source is readable");
             self.write(source, &text);
         }
-        // The client table needs a page with its markers.
+        // The sample and the client table each need a page with its markers.
+        self.write(
+            "docs/clients/azure-cli.md",
+            "# Azure CLI\n\n<!-- sample:start -->\n<!-- sample:end -->\n",
+        );
         self.write(
             "docs/services/arm/README.md",
             "# Azure Resource Manager\n\n<!-- clients:start -->\n<!-- clients:end -->\n",

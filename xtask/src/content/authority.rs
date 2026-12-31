@@ -144,8 +144,8 @@ pub(super) const ALLOWED: &[Allowed] = &[
     ),
     allow(
         "docs/clients/azure-cli.md",
-        1,
-        "Gives the Azure CLI sign-in steps, beside the authority check that the setting turns off.",
+        2,
+        "Gives the Azure CLI sign-in steps, beside the authority check that the setting turns off, and a copy of the sample that a test runs, with its warning.",
     ),
     allow(
         "docs/github-actions.md",
@@ -193,9 +193,14 @@ pub(super) const ALLOWED: &[Allowed] = &[
         "Records the credential options that the token check runs Azure Identity for .NET with.",
     ),
     test_only(
+        "tests/acceptance/arm/azure-cli-sign-in.sh",
+        1,
+        "Signs the released Azure CLI in at the local authority, as the Azure CLI page's sample. The variable is the Azure CLI's only switch around instance discovery.",
+    ),
+    test_only(
         "tests/acceptance/arm/list_locations_cli.py",
         1,
-        "Signs the released Azure CLI in at the local authority to list locations. The variable is the Azure CLI's only switch around instance discovery.",
+        "Keeps the released Azure CLI signed in at the local authority to list locations. The variable is the Azure CLI's only switch around instance discovery.",
     ),
     test_only(
         "tests/acceptance/client-endpoints/azure-cli/probes.sh",

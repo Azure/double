@@ -1,6 +1,6 @@
 # The released clients of the client index, README.md beside this file, and of the client table on
-# a service's page. `cargo xtask pages` writes both from this file and fails on a key that isn't
-# listed here. Each client has:
+# a service's page, and the source of the sample on a client's page. `cargo xtask pages` writes each
+# from this file and fails on a key that isn't listed here. Each client has:
 #
 # name: what the index calls the client.
 # group: the language or kind of tool whose table lists it.
@@ -14,6 +14,9 @@
 #   `partly` or `no` needs one.
 # setup: the page or section that says how to point the client at Azure Double, as a link from this
 #   folder. Leave it out for a client without one.
+# sample: a file that an acceptance test runs with the client. The index links to it. To copy it
+#   into the client's page too, add the page to `PAGES` in xtask/src/pages.rs and put the comments
+#   `<!-- sample:start -->` and `<!-- sample:end -->` in it. Leave it out for a client without one.
 # services: each service that a test uses the client with, by its `short` name in
 #   ../services/services.yaml.
 - name: Azure CLI
@@ -24,4 +27,5 @@
   works: partly
   note: Signs in only with [authority validation turned off](../services/entra/README.md#differences-from-azure)
   setup: azure-cli.md
+  sample: tests/acceptance/arm/azure-cli-sign-in.sh
   services: [arm, entra, graph, storage]

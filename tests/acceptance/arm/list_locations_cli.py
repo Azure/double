@@ -9,9 +9,13 @@ signs in as a service principal. Run every test, or name the tests to run:
 import json
 import re
 import subprocess
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from locations_product import Product, SUBSCRIPTION, TENANT, Tenant, main, regions
+
+# The sample that docs/clients/azure-cli.md shows.
+SAMPLE = Path(__file__).with_name("azure-cli-sign-in.sh")
 
 
 class Cli:
@@ -21,23 +25,29 @@ class Cli:
         self.env = dict(
             product.env, AZURE_CONFIG_DIR=str(product.home / "cli"),
             REQUESTS_CA_BUNDLE=str(product.root),
+            AZURE_CORE_COLLECT_TELEMETRY="false", AZURE_CORE_CHECK_VERSION="false",
+            AZURE_EXTENSION_USE_DYNAMIC_INSTALL="no", NO_PROXY="*")
+        assert self.az("version")["azure-cli"] == "2.94.1"
+        self.sign_in(product, tenant)
+        # The sample's own setting ends with it, and the commands that follow need one too.
+        self.env.update(
             # WARNING: Don't keep this setting in production code. It turns off authority
             # validation, so the client doesn't confirm that its sign-in server is a genuine
             # Microsoft one. It's off here only because the client can't validate Azure
             # Double's authority:
             # https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
             # and https://github.com/Azure/double/issues/986
-            AZURE_CORE_INSTANCE_DISCOVERY="false",
-            AZURE_CORE_COLLECT_TELEMETRY="false", AZURE_CORE_CHECK_VERSION="false",
-            AZURE_EXTENSION_USE_DYNAMIC_INSTALL="no", NO_PROXY="*")
-        assert self.az("version")["azure-cli"] == "2.94.1"
-        self.az("cloud", "register", "--name", "AzureDouble",
-                "--endpoint-resource-manager", product.arm)
-        self.az("cloud", "set", "--name", "AzureDouble")
-        # A generated secret can start with "-", which the CLI reads as an option without the "=".
-        self.az("login", "--service-principal", "--username", tenant.client,
-                f"--password={tenant.secret}", "--tenant", tenant.id)
+            AZURE_CORE_INSTANCE_DISCOVERY="false")
         assert self.az("account", "show")["id"] == SUBSCRIPTION
+
+    def sign_in(self, product, tenant):
+        """Run the sample, which registers the cloud, signs in and lists the subscriptions."""
+        env = dict(self.env, RESOURCE_MANAGER=product.arm, TENANT_ID=tenant.id,
+                   CLIENT_ID=tenant.client, CLIENT_SECRET=tenant.secret)
+        result = subprocess.run(["sh", str(SAMPLE)], env=env, capture_output=True, text=True,
+                                timeout=240, check=False)
+        assert result.returncode == 0, (SAMPLE.name, result.returncode, result.stderr)
+        assert SUBSCRIPTION in result.stdout, result.stdout
 
     def az(self, *args):
         return self.run(*args)[0]
