@@ -43,10 +43,23 @@ pub(crate) struct Spec {
     /// The files that the pin leaves out of a stable version newer than a pinned file's own, in the
     /// same surface at the pinned commit.
     pub(crate) newer_stable: Vec<String>,
+    /// The `info.version` of each pinned file in an area's version folder, such as `7.2-preview`
+    /// for a file in `7.2`, whose folder doesn't say whether it is a preview.
+    pub(crate) info_versions: BTreeMap<String, String>,
     pub(crate) operations: Vec<Operation>,
 }
 
 impl Spec {
+    /// The API version of the pinned or newer stable `file`: its `info.version` in an area's
+    /// folder, else its version folder, else the pin's version.
+    pub(crate) fn version<'s>(&'s self, file: &'s str) -> &'s str {
+        self.info_versions
+            .get(file)
+            .map(String::as_str)
+            .or_else(|| file_version(file))
+            .unwrap_or(&self.api_version)
+    }
+
     /// Whether the snapshot entry was read for `pin`'s repository, commit, version, files, and
     /// paths.
     pub(crate) fn matches(&self, pin: &Pin) -> bool {
@@ -90,6 +103,9 @@ pub(crate) fn to_text(specs: &[Spec]) -> String {
             }
             if !spec.only_paths.is_empty() {
                 service["only_paths"] = json!(spec.only_paths);
+            }
+            if !spec.info_versions.is_empty() {
+                service["info_versions"] = json!(spec.info_versions);
             }
             service
         })
@@ -141,6 +157,15 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
                     .ok()
                     .ok_or_else(malformed)?,
             };
+            let info_versions: BTreeMap<String, String> = match &service["info_versions"] {
+                Value::Null => BTreeMap::new(),
+                versions => serde_json::from_value(versions.clone())
+                    .ok()
+                    .ok_or_else(malformed)?,
+            };
+            if info_versions.keys().any(|file| !files.contains(file)) {
+                return Err(malformed());
+            }
             let repository = match &service["repository"] {
                 Value::Null => SPECS.to_owned(),
                 repository => repository.as_str().ok_or_else(malformed)?.to_owned(),
@@ -159,6 +184,7 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
                 commit: string(service, "commit").ok_or_else(malformed)?,
                 api_version: string(service, "api_version").ok_or_else(malformed)?,
                 newer_stable,
+                info_versions,
                 files,
                 only_paths,
                 operations,
@@ -170,7 +196,8 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
 /// Reads each pin's specification files and newer stable versions through `fetch`, which returns
 /// the body of a URL. Each file sits in the folder of its own version, which may differ from the
 /// pin's `api_version`, such as a resource-manager file beside a data-plane one, so each file is
-/// compared with the stable versions of its own surface.
+/// compared with the stable versions of its own surface. A file in an area's folder has the version
+/// of its `info.version`, so a preview file is behind a stable file in its own version folder.
 pub(crate) fn refresh(
     pins: &[Pin],
     fetch: &dyn Fn(&str) -> Result<String, String>,
@@ -179,6 +206,7 @@ pub(crate) fn refresh(
         .map(|pin| {
             let mut operations = Vec::new();
             let mut newer_stable: Vec<String> = Vec::new();
+            let mut info_versions = BTreeMap::new();
             for file in &pin.files {
                 let text = fetch(&raw(pin, file))?;
                 operations.extend(counted_in(pin, file, &text)?);
@@ -187,6 +215,13 @@ pub(crate) fn refresh(
                         "The specification file {file} isn't in a `stable/<version>/`, `preview/<version>/`, or `specification/<area>/<version>/` folder, where an area's version starts with a digit."
                     )
                 })?;
+                if folder.kind == Kind::Area {
+                    info_versions.insert(file.clone(), info_version(file, &text)?);
+                }
+                let folder = Location {
+                    version: info_versions.get(file).map_or(folder.version, String::as_str),
+                    ..folder
+                };
                 for missing in newer_than(&folder, pin, fetch)? {
                     if !newer_stable.contains(&missing) {
                         newer_stable.push(missing);
@@ -201,6 +236,7 @@ pub(crate) fn refresh(
                 files: pin.files.clone(),
                 only_paths: pin.only_paths.clone(),
                 newer_stable,
+                info_versions,
                 operations,
             })
         })
@@ -300,9 +336,14 @@ fn newer_than(
 /// Whether `text`, the specification `file`, gives a preview version in its `info.version`, such as
 /// `7.2-preview`. Only the document says so in an area's version folder, `7.2`.
 fn is_preview(file: &str, text: &str) -> Result<bool, String> {
+    Ok(info_version(file, text)?.contains("-preview"))
+}
+
+/// The `info.version` of `text`, the specification `file`.
+fn info_version(file: &str, text: &str) -> Result<String, String> {
     document(file, text)?["info"]["version"]
         .as_str()
-        .map(|version| version.contains("-preview"))
+        .map(str::to_owned)
         .ok_or_else(|| {
             format!(
                 "The specification {file} has no `info.version`, so the task can't tell whether it is a stable version."
@@ -426,6 +467,12 @@ fn location(file: &str) -> Option<Location<'_>> {
 /// The API version of `file`, from the version folder that holds it.
 pub(crate) fn file_version(file: &str) -> Option<&str> {
     location(file).map(|location| location.version)
+}
+
+/// Whether `file` sits in an area's version folder, whose name doesn't say whether it is a
+/// preview.
+pub(crate) fn in_area(file: &str) -> bool {
+    location(file).is_some_and(|location| location.kind == Kind::Area)
 }
 
 /// The title of the API that `file` specifies, from the folder that holds its `stable` or `preview`
@@ -704,18 +751,20 @@ mod tests {
         }
     }
 
-    /// A pin of `specification/vault/7.1/secrets.json` in the repository `Contoso/specs`, and a stub
-    /// whose area folder also holds the version `7.2`, a newer one, `7.3`, and a server's own
-    /// `server-9.1`. The file at `7.2` is stable, and the one at `7.3` has the document `newest`.
+    /// A pin of `specification/vault/7.1/secrets.json`, whose `info.version` is `7.1`, in the
+    /// repository `Contoso/specs`, and a stub whose area folder also holds the version `7.2`, a
+    /// newer one, `7.3`, and a server's own `server-9.1`. The file at `7.2` is stable, and the one at
+    /// `7.3` has the document `newest`.
     fn area(newest: &str) -> (Pin, impl Fn(&str) -> Result<String, String>) {
         let mut pin = pin();
         pin.repository = "Contoso/specs".to_owned();
         pin.api_version = "7.1".to_owned();
         pin.files = vec!["specification/vault/7.1/secrets.json".to_owned()];
         let newest = newest.to_owned();
+        let pinned = DOCUMENT.replacen('{', r#"{"info": {"version": "7.1"},"#, 1);
         let fetch = move |url: &str| -> Result<String, String> {
             Ok(match url {
-                "https://raw.githubusercontent.com/Contoso/specs/0123456789abcdef0123456789abcdef01234567/specification/vault/7.1/secrets.json" => DOCUMENT,
+                "https://raw.githubusercontent.com/Contoso/specs/0123456789abcdef0123456789abcdef01234567/specification/vault/7.1/secrets.json" => pinned.as_str(),
                 "https://raw.githubusercontent.com/Contoso/specs/0123456789abcdef0123456789abcdef01234567/specification/vault/7.2/secrets.json" => r#"{"info": {"version": "7.2"}}"#,
                 "https://raw.githubusercontent.com/Contoso/specs/0123456789abcdef0123456789abcdef01234567/specification/vault/7.3/secrets.json" => newest.as_str(),
                 "https://api.github.com/repos/Contoso/specs/contents/specification/vault?ref=0123456789abcdef0123456789abcdef01234567" => r#"[{"name":"7.1","type":"dir"},{"name":"7.2","type":"dir"},{"name":"7.3","type":"dir"},{"name":"server-9.1","type":"dir"}]"#,
@@ -756,6 +805,18 @@ mod tests {
         assert_eq!(
             specs[0].newer_stable,
             ["specification/vault/7.2/secrets.json"]
+        );
+    }
+
+    #[test]
+    fn a_pinned_file_in_an_area_folder_without_a_version_is_refused() {
+        let mut pin = pin();
+        pin.files = vec!["specification/vault/7.1/secrets.json".to_owned()];
+        let fetch = |_: &str| Ok(DOCUMENT.to_owned());
+
+        assert_eq!(
+            refresh(&[pin], &fetch).unwrap_err(),
+            "The specification specification/vault/7.1/secrets.json has no `info.version`, so the task can't tell whether it is a stable version."
         );
     }
 
@@ -985,6 +1046,7 @@ mod tests {
                 files: pin().files,
                 only_paths: BTreeMap::new(),
                 newer_stable: vec![file.to_owned()],
+                info_versions: BTreeMap::new(),
                 operations: Vec::new(),
             }]);
 
@@ -993,5 +1055,28 @@ mod tests {
                 "The operations snapshot doesn't have the shape `cargo xtask coverage --refresh` writes. Run it again."
             );
         }
+    }
+
+    #[test]
+    fn a_version_of_a_file_that_isnt_pinned_is_refused() {
+        let text = to_text(&[Spec {
+            short: "vault".to_owned(),
+            repository: pin().repository,
+            commit: pin().commit,
+            api_version: "7.5".to_owned(),
+            files: pin().files,
+            only_paths: BTreeMap::new(),
+            newer_stable: Vec::new(),
+            info_versions: BTreeMap::from([(
+                "specification/vault/7.2/other.json".to_owned(),
+                "7.2-preview".to_owned(),
+            )]),
+            operations: Vec::new(),
+        }]);
+
+        assert_eq!(
+            from_text(&text).unwrap_err(),
+            "The operations snapshot doesn't have the shape `cargo xtask coverage --refresh` writes. Run it again."
+        );
     }
 }

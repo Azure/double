@@ -213,6 +213,7 @@ mod tests {
             files: Vec::new(),
             only_paths: BTreeMap::new(),
             newer_stable: Vec::new(),
+            info_versions: BTreeMap::new(),
             operations: operations
                 .iter()
                 .map(|(id, file, path)| Operation {
