@@ -75,6 +75,9 @@ pub(super) struct Client {
     pub(super) fixture: Fixture,
     /// The cases the programs skip on Azure, for a suite that checks that they skip no other case.
     pub(super) skips: Option<&'static [&'static str]>,
+    /// Why the suite's requests and answers aren't compared with Azure's. `None` for a suite whose
+    /// programs record them, which needs rules and a recording.
+    pub(super) not_compared: Option<&'static str>,
 }
 
 /// How a test program is built and started. It runs in the image that the suite's Containerfile
@@ -97,6 +100,14 @@ pub(super) enum Program {
 }
 
 impl Program {
+    /// The file a person knows the program by: the assembly or the script.
+    fn file(self) -> &'static str {
+        match self {
+            Self::Dotnet { assembly, .. } => assembly,
+            Self::Node(script) | Self::Python { script, .. } => script,
+        }
+    }
+
     /// The repository of the image it runs in.
     pub(super) fn repository(self) -> &'static str {
         match self {
@@ -252,7 +263,7 @@ struct Results {
 
 impl Results {
     /// Makes each exchange comparable with the suite's rules, or drops the exchanges of a suite
-    /// without rules. `secrets` are values that no exchange may hold.
+    /// without rules, which isn't compared. `secrets` are values that no exchange may hold.
     fn comparable(&mut self, rules: Option<&Rules>, secrets: Vec<String>) -> Result<(), String> {
         self.run.secrets = secrets;
         for case in &mut self.cases {
@@ -264,6 +275,15 @@ impl Results {
             };
         }
         Ok(())
+    }
+
+    /// The cases that passed and hold no exchange, which nothing compares with Azure Double's.
+    fn unrecorded(&self) -> Vec<&str> {
+        self.cases
+            .iter()
+            .filter(|case| case.outcome == "passed" && case.exchanges.is_empty())
+            .map(|case| case.id.as_str())
+            .collect()
     }
 
     /// The results of a suite's programs as one, which started when the first program did.
@@ -296,7 +316,7 @@ struct Case {
     detail: String,
     tests: Vec<String>,
     responses: Vec<String>,
-    /// Each request of the case and the response to it, from a program that records them.
+    /// Each request of the case and the response to it.
     /// [`Results::comparable`] replaces the secrets and the values that change from run to run.
     #[serde(default, skip_serializing)]
     exchanges: Vec<Value>,
@@ -326,24 +346,20 @@ impl Case {
 
 /// The text of the suite's recording, which the acceptance check compares Azure Double's
 /// exchanges with: the exchanges of each case that passed against Azure, and the reason of each
-/// case the run skipped. Nothing when no program recorded an exchange. Fails when `rules` don't
-/// allow a part of it or it holds one of the `private` values, so nothing writes such a recording.
+/// case the run skipped. Fails when `rules` don't allow a part of it or it holds one of the
+/// `private` values, so nothing writes such a recording.
 fn recording(
     suite: &str,
     results: &Results,
     rules: &Rules,
     private: &[String],
-) -> Result<Option<String>, Box<dyn Error>> {
+) -> Result<String, Box<dyn Error>> {
     let with = |outcome: &'static str| {
         results
             .cases
             .iter()
             .filter(move |case| case.outcome == outcome)
     };
-    if with("passed").all(|case| case.exchanges.is_empty()) {
-        return Ok(None);
-    }
-    // A case that passed without a request is recorded too, with no exchanges.
     let cases: BTreeMap<_, _> = with("passed")
         .map(|case| (case.id.clone(), case.exchanges.clone()))
         .collect();
@@ -357,7 +373,7 @@ fn recording(
         cases,
     };
     recording.check(rules, private)?;
-    Ok(Some(serde_json::to_string_pretty(&recording)? + "\n"))
+    Ok(serde_json::to_string_pretty(&recording)? + "\n")
 }
 
 /// What a run leaves in `target`. It holds no subscription, tenant, account, vault, namespace, key,
@@ -425,17 +441,19 @@ pub(super) fn run(
     report: &Path,
 ) -> Result<ExitCode, Box<dyn Error>> {
     let source = root.join(ROOT).join(suite.name);
+    // Everything that can fail without Azure comes before the first resource.
     let required = required(&fs::read_to_string(source.join("suite.toml"))?)?;
+    let rules = if client.not_compared.is_none() {
+        let rules = fs::read_to_string(source.join(RULES))
+            .map_err(|error| format!("The suite {} needs {RULES}: {error}.", suite.name))?;
+        Some(Rules::parse(&rules)?)
+    } else {
+        None
+    };
     let (commit, uncommitted_changes) =
         version::head(root).ok_or("the report names the commit, so run this in a Git checkout")?;
-    // Everything that can fail without Azure comes before the first resource.
     let staged = staged(root, suite, work)?;
     let containerfile = fs::read_to_string(source.join("Client.Containerfile"))?;
-    let rules = match fs::read_to_string(source.join(RULES)) {
-        Ok(text) => Some(Rules::parse(&text)?),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
     let mut programs = Vec::new();
     for (index, program) in client.programs.iter().enumerate() {
         let folder = work.join(format!("program-{index}"));
@@ -475,21 +493,67 @@ pub(super) fn run(
             for results in &mut runs {
                 results.comparable(rules.as_ref(), secrets(settings))?;
             }
-            all.append(&mut runs);
+            all.extend(runs.into_iter().map(|results| (*program, results)));
         }
-        let results =
-            Results::publish(all, &names, settings).ok_or("the suite has no program for Azure")?;
-        let text = serde_json::to_string_pretty(&Report {
+        Conclusion {
             suite: suite.name,
+            source: &source,
+            client,
+            required: &required,
+            rules: rules.as_ref(),
             commit: &commit,
             uncommitted_changes,
-            region: (!fixture.providers().is_empty()).then_some(REGION),
+            report,
+        }
+        .write(all, &names, account, settings)
+    })
+}
+
+/// What a run needs, besides its programs' results, to say whether they confirm the suite.
+struct Conclusion<'a> {
+    suite: &'a str,
+    /// The suite's folder, which holds its recording.
+    source: &'a Path,
+    client: &'a Client,
+    /// The cases the suite requires.
+    required: &'a [String],
+    /// The suite's rules, or none for a suite that isn't compared.
+    rules: Option<&'a Rules>,
+    commit: &'a str,
+    uncommitted_changes: bool,
+    /// The file the report goes to.
+    report: &'a Path,
+}
+
+impl Conclusion<'_> {
+    /// Writes the report of `all` results, and the suite's recording if they confirm the suite.
+    /// Otherwise the run fails and leaves the recording as it was.
+    fn write(
+        &self,
+        all: Vec<(Program, Results)>,
+        names: &Names,
+        account: &Account<'_>,
+        settings: &[Setting],
+    ) -> Result<ExitCode, Box<dyn Error>> {
+        let mut problems = silent(self.client, &all);
+        let results = all.into_iter().map(|(_, results)| results);
+        let results = Results::publish(results, names, settings)
+            .ok_or("the suite has no program for Azure")?;
+        let text = serde_json::to_string_pretty(&Report {
+            suite: self.suite,
+            commit: self.commit,
+            uncommitted_changes: self.uncommitted_changes,
+            region: (!self.client.fixture.providers().is_empty()).then_some(REGION),
             started: &results.started,
             versions: &results.versions,
             cases: &results.cases,
         })?;
-        fs::write(report, text + "\n")?;
-        let problems = problems(&required, client.skips, &results.cases);
+        fs::write(self.report, text + "\n")?;
+        problems.extend(self::problems(
+            self.required,
+            self.client.skips,
+            &results.cases,
+        ));
         let mut out = io::stdout().lock();
         for case in &results.cases {
             writeln!(out, "{} {}: {}", case.outcome, case.id, case.detail)?;
@@ -497,27 +561,19 @@ pub(super) fn run(
         for problem in &problems {
             writeln!(out, "{problem}")?;
         }
-        writeln!(out, "Report: {}", report.display())?;
-        // A run that doesn't confirm the suite leaves the recording as it was.
-        if problems.is_empty()
-            && let Some(rules) = &rules
-            && let Some(text) = recording(
-                suite.name,
-                &results,
-                rules,
-                &private(&names, account, settings),
-            )?
-        {
-            let file = source.join(RECORDING);
+        writeln!(out, "Report: {}", self.report.display())?;
+        if !problems.is_empty() {
+            return Ok(ExitCode::FAILURE);
+        }
+        if let Some(rules) = self.rules {
+            let private = private(names, account, settings);
+            let text = recording(self.suite, &results, rules, &private)?;
+            let file = self.source.join(RECORDING);
             fs::write(&file, text)?;
             writeln!(out, "Recording: {}", file.display())?;
         }
-        Ok(if problems.is_empty() {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        })
-    })
+        Ok(ExitCode::SUCCESS)
+    }
 }
 
 /// Copies the files that Git tracks in `folder`, a path from the repository's `root`. A run can send
@@ -623,6 +679,26 @@ fn required(suite: &str) -> Result<Vec<String>, Box<dyn Error>> {
         required: Vec<String>,
     }
     Ok(toml::from_str::<File>(suite)?.required)
+}
+
+/// The problem of each program that passed a case without recording an exchange, which leaves the
+/// case out of the comparison. Nothing for a suite that isn't compared.
+fn silent(client: &Client, all: &[(Program, Results)]) -> Vec<String> {
+    if client.not_compared.is_some() {
+        return Vec::new();
+    }
+    all.iter()
+        .map(|(program, results)| (program, results.unrecorded()))
+        .filter(|(_, cases)| !cases.is_empty())
+        .map(|(program, cases)| {
+            format!(
+                "{} recorded no exchange for {}, so the acceptance check can't compare that with \
+                 Azure Double. Make it write the `exchanges` of each case.",
+                program.file(),
+                cases.join(", ")
+            )
+        })
+        .collect()
 }
 
 /// Why the results don't confirm the suite: a required case that is missing, or neither passed
