@@ -74,8 +74,9 @@ pub const CLOCK: Handle<ServiceClock> = Handle::new("clock.service");
 /// [`Space::network_address`].
 pub const SPACE: Handle<Space> = Handle::new("platform.space");
 
-/// The environment's source of generated identifiers and random draws, which the platform
-/// supplies from the seed `start` is told. A service draws from its own
+/// The environment's source of generated identifiers and random draws.
+///
+/// The platform supplies it from the seed `start` is told. A service draws from its own
 /// [`Randomness::stream`], never from a source it creates itself. Keys and secrets don't come
 /// from it.
 pub const RANDOMNESS: Handle<Randomness> = Handle::new("platform.randomness");
