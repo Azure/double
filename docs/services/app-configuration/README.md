@@ -234,7 +234,7 @@ No scenario here has run against an Azure store. These answers follow Microsoft'
 ## Operations
 
 <!-- operations:start -->
-Azure Double implements 7 of 21 operations of Azure App Configuration 2026-04-01, from [azure-rest-api-specs at 609f05e](https://github.com/Azure/azure-rest-api-specs/tree/609f05e331fd1b5b71ed2c476f0d356d25053c9a).
+Azure Double implements 7 of 21 operations of Azure App Configuration 2026-04-01, from [azure-rest-api-specs at 609f05e](https://github.com/Azure/azure-rest-api-specs/tree/609f05e331fd1b5b71ed2c476f0d356d25053c9a). More APIs have no pinned specification and aren't counted: App Configuration resource provider.
 
 ✅ Implemented; the icon links to its test. ❌ Not implemented.
 

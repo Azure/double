@@ -4,25 +4,27 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
+use azure_double_service_registry::coverage::{
+    COMPLETE, COMPLETE_BEFORE, END as COVERAGE_END, START as COVERAGE_START,
+};
+
 use super::pins::Pin;
-use super::snapshot::{Spec, api_title, file_version, newer};
+use super::snapshot::{Spec, api_title, file_version};
 use super::sources::Marker;
 
 /// The comment before the generated table.
 pub(crate) const START: &str = "<!-- operations:start -->";
 /// The comment after the generated table.
 pub(crate) const END: &str = "<!-- operations:end -->";
-/// The comment before the generated coverage table.
-pub(crate) const COVERAGE_START: &str = "<!-- coverage:start -->";
-/// The comment after the generated coverage table.
-pub(crate) const COVERAGE_END: &str = "<!-- coverage:end -->";
 /// The specs repository on GitHub.
 pub(super) const SPECS: &str = "https://github.com/Azure/azure-rest-api-specs";
 
 /// The text between the markers: the summary sentence and the tables of the operations of `spec`.
 /// `named` holds the operations that the service's routes name, and `markers` the service's
 /// test markers. When the pinned files carry more than one API version, the sentence counts
-/// each file's operations at its own version and names the surface that serves them.
+/// each file's operations at its own version and names the surface that serves them. The last
+/// sentences name the APIs that the counts leave out and the last version at which the service was
+/// complete, when it isn't now.
 pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[Marker]) -> String {
     let (implemented, total) = counted(spec, named, None);
     let short = &spec.commit[..7];
@@ -60,16 +62,40 @@ pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[
             pin.name, spec.api_version,
         )
     };
-    if newer(&spec.newest_stable, &spec.api_version) == Ordering::Greater {
-        let _ = write!(
-            text,
-            " The pinned specifications also publish the newer stable version {}.",
-            spec.newest_stable
-        );
+    for sentence in outdated(spec)
+        .chain(pin.uncounted())
+        .chain(complete_before(pin, spec, named))
+    {
+        let _ = write!(text, " {sentence}");
     }
     text.push_str("\n\n");
     text.push_str(&super::operations::tables(spec, named, markers));
     text
+}
+
+/// A sentence for each file that the pin leaves out of a newer stable version of a pinned API.
+fn outdated(spec: &Spec) -> impl Iterator<Item = String> {
+    spec.newer_stable.iter().map(|file| {
+        let name = file.rsplit('/').next().unwrap_or(file);
+        let version = file_version(file).unwrap_or(&spec.api_version);
+        format!("`{name}` at the newer stable version {version} isn't pinned.")
+    })
+}
+
+/// Whether all of the service is implemented: every operation of every API it has, at the newest
+/// stable version of each API at the pinned commit.
+fn complete(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>) -> bool {
+    let (implemented, total) = counted(spec, named, None);
+    total > 0 && implemented == total && spec.newer_stable.is_empty() && pin.uncounted().is_none()
+}
+
+/// The sentence that names the last version at which the service was complete, or `None` when it
+/// is complete now or never was.
+fn complete_before(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>) -> Option<String> {
+    pin.complete_as_of
+        .as_ref()
+        .filter(|_| !complete(pin, spec, named))
+        .map(|version| format!("Complete as of API version {version}."))
 }
 
 /// How many operations of `spec` the service's routes name, and how many it has, in `file` or in
@@ -86,23 +112,31 @@ fn counted(spec: &Spec, named: &BTreeSet<&str>, file: Option<&str>) -> (usize, u
     (implemented, total)
 }
 
-/// A row of the coverage table: a specification file and the count of its operations alone.
+/// A row of the coverage table: a service, and the count of its operations in every pinned file.
 pub(crate) struct Coverage {
     service: String,
-    api: String,
-    surface: &'static str,
-    version: String,
     implemented: usize,
     total: usize,
+    /// Each pinned file's API, with the count of its operations alone, then the sentences about
+    /// newer stable versions and about the APIs that no pinned file holds.
+    apis: Vec<String>,
+    /// Whether all of the service is implemented.
+    complete: bool,
+    /// The sentence that names the last version at which the service was complete, when it isn't
+    /// now.
+    complete_before: Option<String>,
 }
 
 impl Coverage {
-    /// The icon for whether all, some, or none of the operations are implemented.
+    /// The icon for whether all, some, or none of the service is implemented, or all of it was at
+    /// an earlier version.
     const fn icon(&self) -> &'static str {
-        if self.implemented == 0 {
+        if self.complete {
+            COMPLETE
+        } else if self.complete_before.is_some() {
+            COMPLETE_BEFORE
+        } else if self.implemented == 0 {
             "❌"
-        } else if self.implemented == self.total {
-            "✅"
         } else {
             "🟡"
         }
@@ -115,48 +149,48 @@ impl Coverage {
     }
 }
 
-/// The coverage table's rows for one pinned service: one for each specification file.
-pub(crate) fn coverage_rows(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>) -> Vec<Coverage> {
-    spec.files
+/// The coverage table's row for one pinned service.
+pub(crate) fn coverage_row(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>) -> Coverage {
+    let (implemented, total) = counted(spec, named, None);
+    let apis = spec
+        .files
         .iter()
         .map(|file| {
             let (implemented, total) = counted(spec, named, Some(file));
-            Coverage {
-                service: format!("[{}](services/{}/README.md)", pin.service, pin.short),
-                api: format!(
-                    "[{}]({SPECS}/blob/{}/{file})",
-                    api_title(file).unwrap_or_else(|| file.clone()),
-                    spec.commit
-                ),
-                surface: Surface::of(file).map_or("", Surface::name),
-                version: file_version(file).unwrap_or(&spec.api_version).to_owned(),
-                implemented,
-                total,
-            }
+            format!(
+                "[{}]({SPECS}/blob/{}/{file}) {}{}: {implemented} of {total}",
+                api_title(file).unwrap_or_else(|| file.clone()),
+                spec.commit,
+                file_version(file).unwrap_or(&spec.api_version),
+                Surface::of(file).map_or("", Surface::label),
+            )
         })
-        .collect()
+        .chain(outdated(spec))
+        .chain(pin.uncounted())
+        .collect();
+    Coverage {
+        service: format!("[{}](services/{}/README.md)", pin.service, pin.short),
+        implemented,
+        total,
+        apis,
+        complete: complete(pin, spec, named),
+        complete_before: complete_before(pin, spec, named),
+    }
 }
 
 /// The text between the coverage markers: the table with `rows`, the most implemented first.
 pub(crate) fn coverage(mut rows: Vec<Coverage>) -> String {
     rows.sort_by(Coverage::by_share);
     crate::pages::table(
-        [
-            "",
-            "Service",
-            "API",
-            "Surface",
-            "Specification version",
-            "Implemented operations",
-        ],
+        ["", "Service", "Implemented operations", "By API"],
         rows.into_iter().map(|row| {
+            let count = format!("{} of {}", row.implemented, row.total);
             [
                 row.icon().to_owned(),
                 row.service,
-                row.api,
-                row.surface.to_owned(),
-                row.version,
-                format!("{} of {}", row.implemented, row.total),
+                row.complete_before
+                    .map_or_else(|| count.clone(), |note| format!("{count}<br>{note}")),
+                row.apis.join("<br>"),
             ]
         }),
     )
@@ -181,11 +215,11 @@ impl Surface {
         }
     }
 
-    /// The surface's name in the coverage table.
-    const fn name(self) -> &'static str {
+    /// The surface as it follows an API's version in the coverage table.
+    const fn label(self) -> &'static str {
         match self {
-            Self::ResourceManager => "Resource Manager",
-            Self::DataPlane => "Data plane",
+            Self::ResourceManager => " (Resource Manager)",
+            Self::DataPlane => " (data plane)",
         }
     }
 
@@ -223,6 +257,7 @@ mod tests {
     use super::super::snapshot::Operation;
     use super::*;
 
+    /// A specification whose file has the newer stable version `newest`, unless that is its own.
     fn spec(newest: &str) -> Spec {
         let operation = |id: &str, method: &str, line| Operation {
             id: id.to_owned(),
@@ -236,7 +271,10 @@ mod tests {
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "7.5".to_owned(),
             files: vec!["specification/vault/stable/7.5/secrets.json".to_owned()],
-            newest_stable: newest.to_owned(),
+            newer_stable: (newest != "7.5")
+                .then(|| format!("specification/vault/stable/{newest}/secrets.json"))
+                .into_iter()
+                .collect(),
             operations: vec![
                 operation("SetSecret", "PUT", 5),
                 operation("GetSecret", "GET", 8),
@@ -254,6 +292,8 @@ mod tests {
             files: Vec::new(),
             optional_version: Vec::new(),
             endpoint_paths: Vec::new(),
+            unpinned: Some(Vec::new()),
+            complete_as_of: None,
             owns: Vec::new(),
         }
     }
@@ -268,19 +308,19 @@ mod tests {
         }
     }
 
-    fn row(version: &str, implemented: usize, total: usize) -> Coverage {
+    fn row(service: &str, implemented: usize, total: usize) -> Coverage {
         Coverage {
-            service: "Vault".to_owned(),
-            api: "Secrets".to_owned(),
-            surface: "Data plane",
-            version: version.to_owned(),
+            service: service.to_owned(),
             implemented,
             total,
+            apis: vec!["Secrets".to_owned()],
+            complete: total > 0 && implemented == total,
+            complete_before: None,
         }
     }
 
     #[test]
-    fn the_coverage_table_starts_with_the_most_implemented_api() {
+    fn the_coverage_table_starts_with_the_most_implemented_service() {
         let text = coverage(vec![
             row("none", 0, 3),
             row("a fifth", 2, 10),
@@ -293,17 +333,17 @@ mod tests {
         assert_eq!(
             rows,
             [
-                "| ✅ | Vault | Secrets | Data plane | all | 4 of 4 |",
-                "| 🟡 | Vault | Secrets | Data plane | half | 1 of 2 |",
-                "| 🟡 | Vault | Secrets | Data plane | a fifth | 2 of 10 |",
-                "| ❌ | Vault | Secrets | Data plane | none | 0 of 3 |",
-                "| ❌ | Vault | Secrets | Data plane | none, later | 0 of 9 |",
+                "| ✅ | all | 4 of 4 | Secrets |",
+                "| 🟡 | half | 1 of 2 | Secrets |",
+                "| 🟡 | a fifth | 2 of 10 | Secrets |",
+                "| ❌ | none | 0 of 3 | Secrets |",
+                "| ❌ | none, later | 0 of 9 | Secrets |",
             ]
         );
     }
 
     #[test]
-    fn an_api_without_operations_sorts_as_not_implemented() {
+    fn a_service_without_operations_sorts_as_not_implemented() {
         let text = coverage(vec![
             row("none", 0, 1),
             row("empty", 0, 0),
@@ -314,11 +354,107 @@ mod tests {
         assert_eq!(
             rows,
             [
-                "| ✅ | Vault | Secrets | Data plane | all | 1 of 1 |",
-                "| ❌ | Vault | Secrets | Data plane | none | 0 of 1 |",
-                "| ❌ | Vault | Secrets | Data plane | empty | 0 of 0 |",
+                "| ✅ | all | 1 of 1 | Secrets |",
+                "| ❌ | none | 0 of 1 | Secrets |",
+                "| ❌ | empty | 0 of 0 | Secrets |",
             ]
         );
+    }
+
+    #[test]
+    fn a_complete_count_is_partial_until_the_pin_says_it_holds_every_api() {
+        let named = BTreeSet::from(["SetSecret", "GetSecret"]);
+        let row = |unpinned: Option<&[&str]>| {
+            let mut pin = pin();
+            pin.unpinned = unpinned.map(|names| names.iter().map(ToString::to_string).collect());
+            let row = coverage_row(&pin, &spec("7.5"), &named);
+            (row.icon(), row.apis[1..].join(" "))
+        };
+
+        assert_eq!(row(Some(&[])), ("✅", String::new()));
+        assert_eq!(
+            row(Some(&["Keys", "Certificates"])),
+            (
+                "🟡",
+                "More APIs have no pinned specification and aren't counted: Keys, Certificates."
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            row(None),
+            (
+                "🟡",
+                "The service may have more APIs, which aren't counted.".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn a_complete_count_is_partial_while_a_newer_stable_version_exists() {
+        let named = BTreeSet::from(["SetSecret", "GetSecret"]);
+
+        let row = coverage_row(&pin(), &spec("7.6"), &named);
+
+        assert_eq!(row.icon(), "🟡");
+        assert_eq!(
+            row.apis[1..],
+            ["`secrets.json` at the newer stable version 7.6 isn't pinned."]
+        );
+    }
+
+    #[test]
+    fn a_service_that_was_complete_names_the_version_until_it_is_complete_again() {
+        let all = BTreeSet::from(["SetSecret", "GetSecret"]);
+        let mut pin = pin();
+        pin.complete_as_of = Some("7.4".to_owned());
+        let shown = |pin: &Pin, newest: &str, named: &BTreeSet<&str>| {
+            let spec = spec(newest);
+            let page = render(pin, &spec, named, &[]);
+            let table = coverage(vec![coverage_row(pin, &spec, named)]);
+            let row = table.lines().nth(2).expect("a row").to_owned();
+            let cells: Vec<String> = row.split(" | ").map(str::to_owned).collect();
+            (
+                cells[0].clone(),
+                cells[2].clone(),
+                page.contains(" Complete as of API version 7.4.\n"),
+            )
+        };
+        let before = |count: &str| {
+            (
+                "| 🚧".to_owned(),
+                format!("{count}<br>Complete as of API version 7.4."),
+                true,
+            )
+        };
+
+        assert_eq!(shown(&pin, "7.6", &all), before("2 of 2"));
+        assert_eq!(
+            shown(&pin, "7.5", &BTreeSet::from(["GetSecret"])),
+            before("1 of 2")
+        );
+        assert_eq!(shown(&pin, "7.5", &BTreeSet::new()), before("0 of 2"));
+        assert_eq!(
+            shown(&pin, "7.5", &all),
+            ("| ✅".to_owned(), "2 of 2".to_owned(), false)
+        );
+
+        pin.unpinned = None;
+        assert_eq!(shown(&pin, "7.5", &all), before("2 of 2"));
+    }
+
+    /// No route may name an ID that several pinned files define, so its operations stay in the
+    /// total and out of the implemented count.
+    #[test]
+    fn an_operation_id_in_two_files_keeps_the_service_partial() {
+        let mut spec = spec("7.5");
+        let mut other = spec.operations[0].clone();
+        other.file = "specification/vault/stable/7.5/other.json".to_owned();
+        spec.files.push(other.file.clone());
+        spec.operations.push(other);
+
+        let row = coverage_row(&pin(), &spec, &BTreeSet::from(["GetSecret"]));
+
+        assert_eq!((row.icon(), row.implemented, row.total), ("🟡", 1, 3));
     }
 
     #[test]
@@ -383,7 +519,7 @@ mod tests {
 
         assert!(
             text.contains(
-                "/tree/0123456789abcdef0123456789abcdef01234567). The pinned specifications also publish the newer stable version 2026-04-01.\n"
+                "/tree/0123456789abcdef0123456789abcdef01234567). `secrets.json` at the newer stable version 2026-04-01 isn't pinned.\n"
             ),
             "{text}"
         );

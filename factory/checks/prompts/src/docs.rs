@@ -13,6 +13,7 @@ use crate::{
     scope::{items, text},
 };
 use azure_double_markdown::{anchors, between, decoded, names};
+use azure_double_service_registry::coverage::{END as COUNTS_END, START as COUNTS_START};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -27,10 +28,6 @@ pub(crate) const START: &str = "<!-- coverage-matrix:start -->\n";
 pub(crate) const END: &str = "<!-- coverage-matrix:end -->";
 /// The page that lists every service and holds the generated coverage table.
 pub(crate) const SERVICES: &str = "docs/services.md";
-/// The comment before the generated coverage table in the services page.
-const COUNTS_START: &str = "<!-- coverage:start -->";
-/// The comment after the generated coverage table in the services page.
-const COUNTS_END: &str = "<!-- coverage:end -->";
 
 /// The inputs the step and the matrix read, in the order `--coverage-matrix` names them.
 pub(crate) const INPUTS: [&str; 5] = [

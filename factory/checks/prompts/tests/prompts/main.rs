@@ -1198,6 +1198,10 @@ const TESTS: &[harness::Test] = &[
         owned::build_may_change_only_its_own_spec_pin,
     ),
     (
+        "build_may_not_claim_every_api",
+        owned::build_may_not_claim_every_api,
+    ),
+    (
         "build_may_change_only_the_coverage_table",
         owned::build_may_change_only_the_coverage_table,
     ),

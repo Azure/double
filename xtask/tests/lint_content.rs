@@ -945,6 +945,42 @@ fn a_test_file_needs_one_owner_in_the_registry() {
     assert_eq!(owned.status.code(), Some(0), "{}", text(&owned));
 }
 
+/// The staged check leaves the icon alone, because a service build commits the coverage table
+/// before a later step writes the row.
+#[test]
+fn a_service_marked_implemented_needs_a_complete_row_in_the_coverage_table() {
+    let scratch = Scratch::new("service-icons");
+    fs::create_dir_all(scratch.dir.join("docs")).unwrap();
+    let page = |icon: &str| {
+        format!(
+            "# Services\n\n|  | Service |\n|---|---|\n| ✅ | Vault, [secrets](services/vault/README.md) |\n\n<!-- coverage:start -->\n|  | Service |\n|---|---|\n| {icon} | [Vault](services/vault/README.md) |\n<!-- coverage:end -->\n"
+        )
+    };
+    scratch.stage("docs/services/vault/README.md", "# Vault\n");
+    scratch.stage("docs/services.md", &page("🟡"));
+
+    let refused = scratch.xtask(&["lint-content"]);
+    let staged = scratch.xtask(&["lint-content", "--staged"]);
+
+    let output = text(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("error: docs/services.md:5: The row has a ✅, but the service has no ✅ in the generated table under API Coverage. Use 🟡 when part of the service is implemented, or ❌ when nothing is."),
+        "{output}"
+    );
+    assert!(
+        output.contains("break the content rules in 1 place"),
+        "{output}"
+    );
+    assert_eq!(staged.status.code(), Some(0), "{}", text(&staged));
+
+    scratch.stage("docs/services.md", &page("✅"));
+
+    let allowed = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(allowed.status.code(), Some(0), "{}", text(&allowed));
+}
+
 #[test]
 fn a_test_file_that_two_owners_match_is_reported_with_both() {
     let scratch = Scratch::new("owners-two");

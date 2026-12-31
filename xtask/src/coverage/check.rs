@@ -320,6 +320,8 @@ mod tests {
             files: vec![FILE.to_owned()],
             optional_version: Vec::new(),
             endpoint_paths: Vec::new(),
+            unpinned: Some(Vec::new()),
+            complete_as_of: None,
             owns: vec![format!("crates/{short}/**")],
         }
     }
@@ -410,7 +412,7 @@ mod tests {
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "2022-12-01".to_owned(),
             files: vec![FILE.to_owned()],
-            newest_stable: "2022-12-01".to_owned(),
+            newer_stable: Vec::new(),
             operations: vec![operation("Subscriptions_List", FILE)],
         }
     }

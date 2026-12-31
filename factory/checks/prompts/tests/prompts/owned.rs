@@ -1232,6 +1232,77 @@ pub(crate) fn build_may_change_only_its_own_spec_pin() {
     );
 }
 
+/// A build may not add `unpinned: []` to its service's pin, or keep it with another `commit`,
+/// `api_version`, or `files`. A build that changes one of them and names the APIs left out passes,
+/// when it also records the version at which the base shows the service as complete.
+pub(crate) fn build_may_not_claim_every_api() {
+    let tree = Tree::new("owned-every-api");
+    tree.install_engine();
+    let (_, unclaimed, pinned) = pin_graph(&tree);
+    let name = "      name: Microsoft Graph\n";
+    let pin = |commit: &str, version: &str, file: &str, unpinned: &str| {
+        let spec = format!(
+            "{name}      commit: {commit}\n      api_version: \"{version}\"\n      files:\n        - {file}\n      unpinned: {unpinned}\n"
+        );
+        let registry = pinned.replacen(name, &spec, 1);
+        assert_ne!(registry, pinned, "the registry pins Graph");
+        registry
+    };
+    let (old, new) = ("a".repeat(40), "b".repeat(40));
+    let refused = |base: &str, head: &str, case: &str| {
+        let result = check(&tree, base, head, "graph");
+        assert_eq!(result.code, Some(1), "{case}: {}", result.stderr);
+        let found = defects(&result);
+        assert!(
+            found.starts_with(
+                "build-the-fake: pin-not-owned: docs/services/services.yaml: the `spec` pin of graph has `unpinned: []`, which only a maintainer adds"
+            ) && found.lines().count() == 1,
+            "{case}: {found}"
+        );
+    };
+
+    write(&tree, REGISTRY, &pin(&old, "1.0", "graph.json", "[]"));
+    let claimed = commit(&tree.work(), "Claim every API of Graph");
+    refused(&unclaimed, &claimed, "added");
+
+    for (case, registry) in [
+        ("commit", pin(&new, "1.0", "graph.json", "[]")),
+        ("api_version", pin(&old, "2.0", "graph.json", "[]")),
+        ("files", pin(&old, "1.0", "users.json", "[]")),
+    ] {
+        write(&tree, REGISTRY, &registry);
+        let head = commit(&tree.work(), "Change Graph's pin and keep the claim");
+        refused(&claimed, &head, case);
+    }
+
+    write(&tree, REGISTRY, &pin(&new, "1.0", "graph.json", "[Groups]"));
+    let named = commit(&tree.work(), "Name the API that Graph's pin leaves out");
+    check(&tree, &claimed, &named, "graph").passes("build-the-fake");
+
+    let table = format!(
+        "{COUNTS_START}\n| ✅ | [Microsoft Graph](services/graph/README.md) |\n{COUNTS_END}\n"
+    );
+    write(&tree, REGISTRY, &pin(&old, "1.0", "graph.json", "[]"));
+    write(&tree, SERVICES, &table);
+    let complete = commit(&tree.work(), "Show Graph as complete");
+    let moved = pin(&new, "2.0", "graph.json", "[Groups]");
+    write(&tree, REGISTRY, &moved);
+    let unrecorded = commit(&tree.work(), "Move Graph's pin");
+    let result = check(&tree, &complete, &unrecorded, "graph");
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert_eq!(
+        defects(&result),
+        "build-the-fake: pin-not-owned: docs/services/services.yaml: the `spec` pin of graph needs `complete_as_of: \"1.0\"`, the version at which the base shows the service as complete, because the build takes away its empty `unpinned` list"
+    );
+    let recorded = moved.replacen(name, &format!("{name}      complete_as_of: \"1.0\"\n"), 1);
+    write(&tree, REGISTRY, &recorded);
+    let head = commit(
+        &tree.work(),
+        "Record the version at which Graph was complete",
+    );
+    check(&tree, &complete, &head, "graph").passes("build-the-fake");
+}
+
 /// A build may change the services page only between the coverage table's markers, from the
 /// contract that shares the page. A change before or after the table fails, and so does a page
 /// that loses a marker, repeats one, or moves the table over other text.
