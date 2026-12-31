@@ -9,7 +9,7 @@ Each `.json` file in this folder records one picture in the documentation. It is
 | `page` | The portal page in the picture, such as `management.html`. |
 | `script` | The capture script that takes the picture. |
 | `inputs` | Optional. Other files and folders that the picture draws on, such as the data that the script seeds. |
-| `uncovered` | Optional. `true` when no script takes the picture. |
+| `uncovered` | Optional. `true` when no script takes the picture. Only the pictures that [issue 1260](https://github.com/Azure/double/issues/1260) tracks may set it. |
 | `portal` | Optional. `false` for a picture of something other than the portal. |
 | `fingerprint` | Written by the command. Don't edit it. |
 

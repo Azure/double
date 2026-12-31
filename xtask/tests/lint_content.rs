@@ -2212,6 +2212,47 @@ fn a_portal_picture_with_a_script_passes_even_when_it_is_out_of_date() {
 }
 
 #[test]
+fn only_the_design_pictures_that_an_issue_tracks_may_be_uncovered() {
+    let scratch = portal_picture("picture-marked-uncovered");
+    scratch.stage(
+        "portal/screenshots/portal-overview.json",
+        "{\"file\":\"docs/images/portal-overview.png\",\"doc\":\"docs/portal.md\",\
+         \"uncovered\":true}\n",
+    );
+
+    let refused = scratch.xtask(&["lint-content"]);
+
+    let output = text(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("docs/images/portal-overview.png can't be uncovered"),
+        "{output}"
+    );
+
+    let tracked = portal_picture("picture-tracked-uncovered");
+    let picture = "docs/images/portal-catalog-graph-dark-1280.png";
+    let page = "docs/design/portal-service-catalog.md";
+    tracked.stage(picture, "a picture");
+    tracked.stage(
+        page,
+        "![Graph](../images/portal-catalog-graph-dark-1280.png)\n",
+    );
+    tracked.stage(
+        "portal/screenshots/portal-catalog-graph-dark-1280.json",
+        &format!("{{\"file\":\"{picture}\",\"doc\":\"{page}\",\"uncovered\":true}}\n"),
+    );
+    tracked.stage(
+        "portal/screenshots/portal-overview.json",
+        "{\"file\":\"docs/images/portal-overview.png\",\"doc\":\"docs/portal.md\",\
+         \"page\":\"index.html\",\"script\":\"portal/scripts/shots.mjs\"}\n",
+    );
+
+    let accepted = tracked.xtask(&["lint-content"]);
+
+    assert_eq!(accepted.status.code(), Some(0), "{}", text(&accepted));
+}
+
+#[test]
 fn a_portal_picture_taken_from_the_fixture_server_fails() {
     let scratch = portal_picture("picture-fixture");
     scratch.stage(

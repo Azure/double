@@ -19,7 +19,7 @@ use records::{Files, Record, Source, git};
 
 const USAGE: &str = "Usage: cargo xtask screenshots [--all] [--container] | --stale | --hook";
 
-/// Where the hook remembers what it told a contributor who can't take pictures.
+/// Where the hook remembers which pictures it already listed.
 const TOLD: &str = "screenshots-told.json";
 
 #[expect(
@@ -35,7 +35,7 @@ pub(crate) fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dy
         _ if flags.len() != args.len() => Err(USAGE.into()),
         ["--hook"] => {
             // Screenshots never block a commit.
-            if let Err(error) = hook(&root, &mut Host::new(&root), out) {
+            if let Err(error) = hook(&root, out) {
                 writeln!(
                     out,
                     "screenshots: {error}\nIt's fine to commit without them."
@@ -311,13 +311,10 @@ fn stale(root: &Path, annotate: bool, out: &mut dyn Write) -> Result<(), Box<dyn
     Ok(())
 }
 
-/// Takes the pictures that the staged changes affect, or says which they are. It never speaks of a
-/// picture that the commit leaves as it was.
-fn hook(
-    root: &Path,
-    generator: &mut dyn Generator,
-    out: &mut dyn Write,
-) -> Result<(), Box<dyn Error>> {
+/// Says which pictures the staged changes put out of date. It takes, writes and stages nothing,
+/// because whoever takes a picture opens it before committing it. It never speaks of a picture
+/// that the commit leaves as it was.
+fn hook(root: &Path, out: &mut dyn Write) -> Result<(), Box<dyn Error>> {
     let mut index = Files::new(root, Source::Index)?;
     let records = index.records()?;
     if records.is_empty() {
@@ -328,10 +325,8 @@ fn hook(
         Err(_) => None,
     };
     let referenced = index.referenced()?;
-    let mut selected = BTreeMap::new();
     let mut fingerprints = BTreeMap::new();
-    let mut edited = BTreeMap::new();
-    for (path, record) in records {
+    for (_, record) in records {
         if !taken(&record) {
             continue;
         }
@@ -352,81 +347,20 @@ fn hook(
             )?;
             continue;
         }
-        if unstaged(root, &path, &record.file)? {
-            edited.insert(record.file.clone(), now);
-            continue;
-        }
         fingerprints.insert(record.file.clone(), now);
-        selected.insert(path, record);
     }
-    if !edited.is_empty() {
-        let reason = "the picture or its record has unstaged edits, which a new picture would \
-                      overwrite";
-        tell(root, &edited, reason, out)?;
-    }
-    if selected.is_empty() {
-        return Ok(());
-    }
-    let reason = match generator.prepare() {
-        Ok(()) => match retake(root, selected.clone(), &fingerprints, generator, out) {
-            Ok(()) => return Ok(()),
-            Err(error) => error.to_string(),
-        },
-        Err(reason) => reason,
-    };
-    tell(root, &fingerprints, &reason, out)
-}
-
-/// Whether the picture or its record holds changes that the index doesn't.
-fn unstaged(root: &Path, record: &str, picture: &str) -> Result<bool, Box<dyn Error>> {
-    Ok(
-        git(root, &["diff", "--quiet", "--", record, picture]).is_err()
-            || !git(root, &["ls-files", "--others", "--", record, picture])?.is_empty(),
-    )
-}
-
-/// Takes the pictures, and stages each one whose sources in the working tree match the commit.
-fn retake(
-    root: &Path,
-    mut selected: BTreeMap<String, Record>,
-    staged: &BTreeMap<String, String>,
-    generator: &mut dyn Generator,
-    out: &mut dyn Write,
-) -> Result<(), Box<dyn Error>> {
-    let mut tree = Files::new(root, Source::Tree)?;
-    let mut stageable = Vec::new();
-    for (path, record) in &mut selected {
-        if let Some(current) = tree.records()?.remove(path) {
-            *record = current;
-        }
-        if staged.get(&record.file) == Some(&tree.fingerprint(record)?) {
-            stageable.push((path.clone(), record.file.clone()));
-        }
-    }
-    let written = take(root, selected, generator, out)?;
-    for (record, picture) in &stageable {
-        git(root, &["add", "--", record, picture])?;
-    }
-    for picture in written {
-        if stageable.iter().any(|(_, staged)| *staged == picture) {
-            writeln!(out, "screenshots: retook and staged {picture}")?;
-        } else {
-            writeln!(
-                out,
-                "screenshots: retook {picture}; unstaged edits affect it, so it isn't staged"
-            )?;
-        }
-    }
-    Ok(())
+    tell(root, &fingerprints, out)
 }
 
 /// Lists the out-of-date pictures once for each state of their inputs.
 fn tell(
     root: &Path,
     fingerprints: &BTreeMap<String, String>,
-    reason: &str,
     out: &mut dyn Write,
 ) -> Result<(), Box<dyn Error>> {
+    if fingerprints.is_empty() {
+        return Ok(());
+    }
     let memory = git(root, &["rev-parse", "--git-path", TOLD])?;
     let memory = root.join(String::from_utf8(memory)?.trim());
     // A memory that can't be read only means saying it again.
@@ -451,7 +385,8 @@ fn tell(
     }
     writeln!(
         out,
-        "They weren't retaken here: {reason}\nIt's fine to commit without them."
+        "Whoever can take screenshots runs `cargo xtask screenshots` and opens each picture before \
+         committing it.\nIt's fine to commit without them."
     )?;
     told.extend(fingerprints.clone());
     fs::write(memory, serde_json::to_vec(&told)?)?;

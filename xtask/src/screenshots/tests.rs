@@ -117,9 +117,9 @@ impl Repository {
         }
     }
 
-    fn hook(&self, fake: &mut Fake) -> String {
+    fn hook(&self) -> String {
         let mut out = Vec::new();
-        hook(self.root(), fake, &mut out).expect("the hook succeeds");
+        hook(self.root(), &mut out).expect("the hook succeeds");
         String::from_utf8(out).expect("UTF-8")
     }
 
@@ -135,39 +135,33 @@ impl Repository {
 }
 
 #[test]
-fn the_hook_retakes_and_stages_only_the_affected_picture() {
+fn the_hook_only_lists_the_picture_that_a_commit_puts_out_of_date() {
     let repository = Repository::new();
     let before = repository.read(RECORD);
     repository.write(PAGE_SCRIPT, "draw(2);\n");
     repository.git(&["add", PAGE_SCRIPT]);
 
-    let mut fake = repository.fake(false);
-    let output = repository.hook(&mut fake);
+    let output = repository.hook();
 
-    assert!(output.contains("retook and staged"), "{output}");
-    assert_eq!(fake.ran, ["portal/scripts/shots.mjs"]);
-    assert_eq!(repository.read(PICTURE), "retaken");
-    assert_eq!(repository.read("docs/images/portal-other.png"), "committed");
-    assert_ne!(repository.read(RECORD), before);
-    let staged = repository.staged();
-    assert!(staged.contains(PICTURE), "{staged}");
-    assert!(staged.contains(RECORD), "{staged}");
+    assert!(output.contains(PICTURE), "{output}");
+    assert_eq!(repository.read(PICTURE), "committed");
+    assert_eq!(repository.read(RECORD), before);
+    assert_eq!(repository.staged(), format!("{PAGE_SCRIPT}\n"));
 }
 
 #[test]
-fn the_hook_lists_the_picture_once_when_it_cannot_take_it() {
+fn the_hook_lists_the_picture_once_for_each_state_of_its_inputs() {
     let repository = Repository::new();
     repository.write(PAGE_SCRIPT, "draw(2);\n");
     repository.git(&["add", PAGE_SCRIPT]);
 
-    let first = repository.hook(&mut repository.fake(true));
-    let again = repository.hook(&mut repository.fake(true));
+    let first = repository.hook();
+    let again = repository.hook();
     repository.write(PAGE_SCRIPT, "draw(3);\n");
     repository.git(&["add", PAGE_SCRIPT]);
-    let changed = repository.hook(&mut repository.fake(true));
+    let changed = repository.hook();
 
     assert!(first.contains(PICTURE), "{first}");
-    assert!(first.contains("no browser"), "{first}");
     assert!(
         first.contains("It's fine to commit without them."),
         "{first}"
@@ -184,16 +178,14 @@ fn the_hook_is_silent_for_matching_fingerprints_and_older_staleness() {
     // Line endings don't change the fingerprint.
     repository.write(PAGE_SCRIPT, "draw();\r\n");
     repository.git(&["add", PAGE_SCRIPT]);
-    let mut fake = repository.fake(false);
-    assert_eq!(repository.hook(&mut fake), "");
+    assert_eq!(repository.hook(), "");
 
     repository.write(PAGE_SCRIPT, "draw(2);\n");
     repository.git(&["add", PAGE_SCRIPT]);
     repository.git(&["commit", "--quiet", "--message", "Stale"]);
     repository.write("notes.txt", "unrelated\n");
     repository.git(&["add", "notes.txt"]);
-    assert_eq!(repository.hook(&mut fake), "");
-    assert_eq!(fake.ran, Vec::<String>::new());
+    assert_eq!(repository.hook(), "");
 }
 
 #[test]
@@ -404,12 +396,10 @@ fn the_hook_keeps_a_picture_and_a_record_with_unstaged_edits() {
         repository.write(edited, &local);
         let index = repository.git(&["ls-files", "--stage", PICTURE, RECORD]);
 
-        let mut fake = repository.fake(false);
-        let output = repository.hook(&mut fake);
+        let output = repository.hook();
 
-        assert!(output.contains("unstaged edits"), "{output}");
+        assert!(output.contains(PICTURE), "{output}");
         assert_eq!(repository.read(edited), local);
-        assert_eq!(fake.ran, Vec::<String>::new());
         assert_eq!(
             repository.git(&["ls-files", "--stage", PICTURE, RECORD]),
             index

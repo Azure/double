@@ -110,7 +110,7 @@ Some changes need a step that the suite doesn't take for you:
 
 ## Check each commit
 
-The pre-commit hook in [.githooks/pre-commit](.githooks/pre-commit) runs rustfmt, Clippy, and the content rules on the staged files and stops the commit when a check fails. It also retakes or lists the portal pictures that the commit puts out of date, which never stops the commit. Git doesn't run hooks from a fresh clone, so set up the [pre-commit hook](docs/local-checks.md#pre-commit-hook) before your first commit unless an exception in the [pull request instructions](.github/instructions/pull-requests.instructions.md) applies.
+The pre-commit hook in [.githooks/pre-commit](.githooks/pre-commit) runs rustfmt, Clippy, and the content rules on the staged files and stops the commit when a check fails. It also lists the portal pictures that the commit puts out of date, which never stops the commit. Git doesn't run hooks from a fresh clone, so set up the [pre-commit hook](docs/local-checks.md#pre-commit-hook) before your first commit unless an exception in the [pull request instructions](.github/instructions/pull-requests.instructions.md) applies.
 
 ## Releases
 

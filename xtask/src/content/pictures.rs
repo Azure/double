@@ -9,6 +9,31 @@ use std::path::Path;
 use super::Finding;
 use crate::screenshots::records::{Files, Record, Source, is_picture, record_path};
 
+/// The extension host and service catalog pictures that have no script yet. Don't add to this
+/// list: a new portal picture needs a script.
+/// <https://github.com/Azure/double/issues/1260>
+const MAY_BE_UNCOVERED: [&str; 19] = [
+    "portal-catalog-coverage-v2-dark-1280",
+    "portal-catalog-coverage-v2-details-light-1280",
+    "portal-catalog-graph-dark-1280",
+    "portal-catalog-graph-light-1280",
+    "portal-catalog-key-vault-dark-1280",
+    "portal-catalog-key-vault-light-1280",
+    "portal-catalog-no-record-dark-1280",
+    "portal-catalog-no-record-light-1280",
+    "portal-catalog-step-open-light-1280",
+    "portal-extensions-empty-light-1280",
+    "portal-extensions-header-dark-1280",
+    "portal-extensions-page-dark-1280",
+    "portal-extensions-page-dark-390",
+    "portal-extensions-page-light-1280",
+    "portal-extensions-panel-dark-1280",
+    "portal-extensions-panel-dark-390",
+    "portal-extensions-panel-light-1280",
+    "portal-extensions-refused-dark-1280",
+    "portal-extensions-refused-light-1280",
+];
+
 /// Whether the repository has a portal whose pictures the rule covers.
 pub(super) fn applies(path: &str) -> bool {
     path == "portal/shell.html" || path.starts_with("portal/screenshots/")
@@ -95,6 +120,17 @@ fn faults(
             "{} doesn't show {}. Name the page that does, or run `cargo xtask screenshots` to \
              delete an unused picture.",
             record.doc, record.file
+        ));
+    }
+    if record.uncovered
+        && !MAY_BE_UNCOVERED
+            .iter()
+            .any(|name| record.file == format!("docs/images/{name}.png"))
+    {
+        faults.push(format!(
+            "{} can't be uncovered. Name the script that takes it; only the pictures that \
+             https://github.com/Azure/double/issues/1260 tracks have none.",
+            record.file
         ));
     }
     if record.uncovered || !record.portal {
