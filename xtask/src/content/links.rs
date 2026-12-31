@@ -65,20 +65,14 @@ pub(super) fn check(paths: &[String], pages: &BTreeMap<String, String>) -> Vec<F
 /// Each file that the Markdown `text` of the page at `path` links or shows, from the
 /// repository's root, with the number of the line that names it. Beyond what the link rule
 /// checks, it reads the parsed page's destinations, which may be on a later line than their
-/// label, HTML sources, and a link whose text wraps, so that a caller that deletes unlinked
-/// files errs toward keeping one.
+/// label, the sources of HTML tags, and a link whose text wraps, so that a caller that deletes
+/// unlinked files errs toward keeping one.
 pub(crate) fn linked(path: &str, text: &str) -> Vec<(usize, String)> {
     let mut comment = false;
     let mut names = markdown::destinations(text);
     for (number, line) in markdown::outside_code(text) {
         let prose = without_comments(&markdown::without_code(line), &mut comment);
         names.extend(targets(&prose).into_iter().map(|name| (number, name)));
-        for opening in ["src=\"", "src='", "srcset=\"", "srcset='"] {
-            names.extend(prose.split(opening).skip(1).filter_map(|rest| {
-                let end = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',');
-                rest.split(end).next().map(|name| (number, name.to_owned()))
-            }));
-        }
         if let Some((before, after)) = prose.split_once("](")
             && !before.contains('[')
         {

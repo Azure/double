@@ -406,6 +406,33 @@ fn cleanup_keeps_a_picture_whose_destination_is_on_the_next_line() {
     }
 }
 
+#[test]
+fn cleanup_keeps_a_picture_that_an_html_tag_shows() {
+    for doc in [
+        "<img src = \"images/portal-other.png\" alt=\"Portal\">\n",
+        "Shown: <img alt=\"Portal\" SRC = images/portal-other.png> here.\n",
+        "<picture>\n<source\n  srcset\n  =\n  \"images/portal-none.png 1x, images/portal-other.png 2x\">\n\
+         </picture>\n",
+    ] {
+        let repository = Repository::new();
+        repository.write("docs/other.md", doc);
+        let record = "portal/screenshots/portal-other.json";
+        repository.write(
+            record,
+            "{\"file\":\"docs/images/portal-other.png\",\"doc\":\"docs/other.md\",\
+             \"uncovered\":true}\n",
+        );
+
+        let output = repository
+            .command(&mut repository.fake(false))
+            .expect("the command succeeds");
+
+        assert!(!output.contains("No page shows"), "{doc}: {output}");
+        assert_eq!(repository.read("docs/images/portal-other.png"), "committed");
+        assert!(repository.root().join(record).is_file(), "{doc}");
+    }
+}
+
 /// Commits a data file and the record, with or without its fingerprint, then changes only the
 /// record's `inputs` to name that file.
 fn name_another_input(recorded: bool) -> Repository {
