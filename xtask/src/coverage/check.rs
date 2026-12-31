@@ -110,7 +110,7 @@ pub(crate) fn findings(
 }
 
 /// The findings about the snapshot: each pin needs exactly one entry, read at the pin's commit,
-/// version, and files, whose operations come from those files; and each entry needs a pin.
+/// version, files, and paths, whose operations come from those files; and each entry needs a pin.
 fn snapshot_findings(pins: &[Pin], specs: &[Spec]) -> Vec<String> {
     let refresh = "Run `cargo xtask coverage --refresh`.";
     let mut findings = Vec::new();
@@ -165,8 +165,13 @@ fn against_spec(pin: &Pin, spec: &Spec, route: &NamedRoute) -> Option<String> {
         .iter()
         .find(|operation| operation.id == route.operation)
     else {
+        let left_out = if pin.only_paths.is_empty() {
+            ""
+        } else {
+            " The pin's `only_paths` may leave it out."
+        };
         return Some(format!(
-            "{at} names the operation {}, which {} {} at {} doesn't define. Use an operationId from the pinned files.",
+            "{at} names the operation {}, which {} {} at {} doesn't define. Use an operationId from the pinned files.{left_out}",
             route.operation,
             pin.name,
             pin.api_version,
@@ -306,6 +311,8 @@ fn segments(path: &str, fold: bool) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     const FILE: &str = "specification/stable/2022-12-01/subscriptions.json";
@@ -318,6 +325,7 @@ mod tests {
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "2022-12-01".to_owned(),
             files: vec![FILE.to_owned()],
+            only_paths: BTreeMap::new(),
             optional_version: Vec::new(),
             endpoint_paths: Vec::new(),
             unpinned: Some(Vec::new()),
@@ -412,6 +420,7 @@ mod tests {
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "2022-12-01".to_owned(),
             files: vec![FILE.to_owned()],
+            only_paths: BTreeMap::new(),
             newer_stable: Vec::new(),
             operations: vec![operation("Subscriptions_List", FILE)],
         }
@@ -867,6 +876,53 @@ services:
                 "crates/arm/src/lib.rs:3 names the operation Tenants_Get, which arm spec 2022-12-01 at 0123456 doesn't define. Use an operationId from the pinned files.",
                 "crates/graph/src/lib.rs:3 names the operation Groups_List, but no service with a spec pin in docs/services/services.yaml contains the file. Pin the service's specification, set `operation: None` in a `Route`, or leave `operation` out of a `#[route]`.",
             ]
+        );
+    }
+
+    #[test]
+    fn an_operation_outside_the_pins_paths_cant_be_marked() {
+        let only = BTreeMap::from([(FILE.to_owned(), vec!["/subscriptions".to_owned()])]);
+        let mut pin = pin("arm");
+        pin.only_paths = only.clone();
+        let mut spec = subscriptions();
+        spec.only_paths = only;
+        let inside = route(
+            "Subscriptions_List",
+            "GET",
+            "/subscriptions",
+            "crates/arm/src/lib.rs",
+        );
+        let outside = route("Tenants_List", "GET", "/tenants", "crates/arm/src/lib.rs");
+        let markers = [
+            marker("arm", "Subscriptions_List"),
+            marker("arm", "Tenants_List"),
+        ];
+        let checked = |routes: &[NamedRoute], markers: &[Marker]| {
+            findings(
+                std::slice::from_ref(&pin),
+                std::slice::from_ref(&spec),
+                routes,
+                markers,
+            )
+        };
+
+        assert_eq!(
+            checked(std::slice::from_ref(&inside), &markers[..1]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            checked(&[inside.clone(), outside], &markers),
+            [
+                "crates/arm/src/lib.rs:3 names the operation Tenants_List, which arm spec 2022-12-01 at 0123456 doesn't define. Use an operationId from the pinned files. The pin's `only_paths` may leave it out."
+            ]
+        );
+        let unnamed = checked(&[inside], &markers);
+        assert_eq!(unnamed.len(), 1);
+        assert!(
+            unnamed[0].contains(
+                "`// covers: arm Tenants_List` marker, but no route of arm names that operation."
+            ),
+            "{unnamed:?}"
         );
     }
 

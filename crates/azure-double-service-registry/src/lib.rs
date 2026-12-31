@@ -8,6 +8,8 @@
 //!
 //! No shipped crate depends on this crate.
 
+use std::collections::BTreeMap;
+
 use yaml_rust2::{Yaml, YamlLoader};
 
 pub mod coverage;
@@ -144,6 +146,8 @@ pub struct Spec {
     pub api_version: String,
     /// The specification files, relative to the specs repository. There is at least one.
     pub files: Vec<String>,
+    /// The paths whose operations the pin counts, for each of `files` that it counts only in part.
+    pub only_paths: BTreeMap<String, Vec<String>>,
     /// The operations whose final version capture a route may leave out.
     pub optional_version: Vec<String>,
     /// Each operation group with the path a request sends before the operation's path.
@@ -184,6 +188,7 @@ pub fn spec(service: &Yaml) -> Result<Option<Spec>, String> {
     Ok(Some(Spec {
         name: field("name")?,
         api_version: field("api_version")?,
+        only_paths: only_paths(spec, &short, &files)?,
         optional_version: list(spec, "optional_version", &short)?,
         endpoint_paths: endpoint_paths(spec, &short)?,
         unpinned: unpinned(spec, &short)?,
@@ -207,6 +212,63 @@ fn list(spec: &Yaml, key: &str, short: &str) -> Result<Vec<String>, String> {
             })
         })
         .collect()
+}
+
+/// The paths of each file in the `only_paths` mapping of the `spec` entry of `short`, whose pinned
+/// files are `files`, or none without the field. A file without paths is an error, because the pin
+/// would count none of its operations.
+fn only_paths(
+    spec: &Yaml,
+    short: &str,
+    files: &[String],
+) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let value = &spec["only_paths"];
+    if value.is_badvalue() {
+        return Ok(BTreeMap::new());
+    }
+    let malformed = || {
+        format!(
+            "The spec pin of {short} has an `only_paths` that doesn't map each file to a list of paths. Write the file from `files`, then the paths whose operations the pin counts."
+        )
+    };
+    let mapping = value
+        .as_hash()
+        .filter(|mapping| !mapping.is_empty())
+        .ok_or_else(malformed)?;
+    mapping
+        .iter()
+        .map(|(file, paths)| {
+            let file = file.as_str().ok_or_else(malformed)?;
+            let paths = paths
+                .as_vec()
+                .filter(|paths| !paths.is_empty())
+                .and_then(|paths| {
+                    paths
+                        .iter()
+                        .map(|path| path.as_str().map(str::to_owned))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .ok_or_else(malformed)?;
+            if !files.iter().any(|pinned| pinned == file) {
+                return Err(format!(
+                    "The spec pin of {short} gives paths in `only_paths` for {file}, which `files` doesn't list."
+                ));
+            }
+            for path in &paths {
+                if !plain_path(path) {
+                    return Err(format!(
+                        "The spec pin of {short} gives {file} the path `{path}` in `only_paths`. Write a path that starts with `/` and has no trailing `/` or query."
+                    ));
+                }
+            }
+            Ok((file.to_owned(), paths))
+        })
+        .collect()
+}
+
+/// Whether `path` starts with `/` and has no trailing `/` or query.
+fn plain_path(path: &str) -> bool {
+    path.starts_with('/') && !path.ends_with('/') && !path.contains('?')
 }
 
 /// The names in the `unpinned` list of the `spec` entry of `short`, or `None` without the field. A
@@ -262,7 +324,7 @@ fn endpoint_paths(spec: &Yaml, short: &str) -> Result<Vec<(String, String)>, Str
                     "The spec pin of {short} has an item in `endpoint_paths` that isn't an operation group and a path."
                 ));
             };
-            if !path.starts_with('/') || path.ends_with('/') || path.contains('?') {
+            if !plain_path(path) {
                 return Err(format!(
                     "The spec pin of {short} gives {group} the endpoint path `{path}`. Write a path that starts with `/` and has no trailing `/` or query."
                 ));
@@ -310,6 +372,52 @@ mod tests {
             assert_eq!(
                 read(field),
                 Err("The spec pin of vault has an `unpinned` that isn't a list. List the APIs of the service that `files` leave out, or write `[]` when they leave out none.".to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn a_pin_can_count_part_of_a_file() {
+        let read = |field: &str| {
+            spec(&entry(&format!(
+                "short: vault\nspec:\n  name: Vault\n  commit: 0123456789abcdef0123456789abcdef01234567\n  api_version: '7.5'\n  files: [a.json, b.json]\n{field}"
+            )))
+            .map(|spec| spec.expect("a pin").only_paths)
+        };
+
+        assert_eq!(read(""), Ok(BTreeMap::new()));
+        assert_eq!(
+            read("  only_paths: {b.json: [/keys, '/secrets/{name}']}\n"),
+            Ok(BTreeMap::from([(
+                "b.json".to_owned(),
+                vec!["/keys".to_owned(), "/secrets/{name}".to_owned()]
+            )]))
+        );
+        for field in [
+            "",
+            " {}",
+            " [/keys]",
+            " {b.json: /keys}",
+            " {b.json: []}",
+            " {b.json: [7]}",
+            " {7: [/keys]}",
+        ] {
+            assert_eq!(
+                read(&format!("  only_paths:{field}\n")),
+                Err("The spec pin of vault has an `only_paths` that doesn't map each file to a list of paths. Write the file from `files`, then the paths whose operations the pin counts.".to_owned()),
+                "{field}"
+            );
+        }
+        assert_eq!(
+            read("  only_paths: {c.json: [/keys]}\n"),
+            Err("The spec pin of vault gives paths in `only_paths` for c.json, which `files` doesn't list.".to_owned())
+        );
+        for path in ["", "/", "keys", "/keys/", "/keys?comp=list"] {
+            assert_eq!(
+                read(&format!("  only_paths: {{b.json: ['/keys', '{path}']}}\n")),
+                Err(format!(
+                    "The spec pin of vault gives b.json the path `{path}` in `only_paths`. Write a path that starts with `/` and has no trailing `/` or query."
+                ))
             );
         }
     }

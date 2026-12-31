@@ -493,6 +493,123 @@
       "short": "key-vault"
     },
     {
+      "api_version": "2018-02-01",
+      "commit": "d3bcbfaa6d922b52f8e7a49268b234e3930c628b",
+      "files": [
+        "specification/imds/data-plane/InstanceMetadataService/stable/2018-02-01/imds.json",
+        "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json"
+      ],
+      "newer_stable": [
+        "specification/imds/data-plane/InstanceMetadataService/stable/2023-07-01/imds.json"
+      ],
+      "only_paths": {
+        "specification/imds/data-plane/InstanceMetadataService/stable/2018-02-01/imds.json": [
+          "/identity"
+        ]
+      },
+      "operations": [
+        {
+          "file": "specification/imds/data-plane/InstanceMetadataService/stable/2018-02-01/imds.json",
+          "id": "Identity_GetToken",
+          "line": 119,
+          "method": "GET",
+          "path": "/identity/oauth2/token"
+        },
+        {
+          "file": "specification/imds/data-plane/InstanceMetadataService/stable/2018-02-01/imds.json",
+          "id": "Identity_GetInfo",
+          "line": 237,
+          "method": "GET",
+          "path": "/identity/info"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "SystemAssignedIdentities_GetByScope",
+          "line": 58,
+          "method": "GET",
+          "path": "/{scope}/providers/Microsoft.ManagedIdentity/identities/default"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "Operations_List",
+          "line": 99,
+          "method": "GET",
+          "path": "/providers/Microsoft.ManagedIdentity/operations"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "UserAssignedIdentities_ListBySubscription",
+          "line": 135,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.ManagedIdentity/userAssignedIdentities"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "UserAssignedIdentities_ListByResourceGroup",
+          "line": 174,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "UserAssignedIdentities_Get",
+          "line": 216,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "UserAssignedIdentities_CreateOrUpdate",
+          "line": 260,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "UserAssignedIdentities_Update",
+          "line": 319,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "UserAssignedIdentities_Delete",
+          "line": 372,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "FederatedIdentityCredentials_List",
+          "line": 418,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}/federatedIdentityCredentials"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "FederatedIdentityCredentials_Get",
+          "line": 483,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}/federatedIdentityCredentials/{federatedIdentityCredentialResourceName}"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "FederatedIdentityCredentials_CreateOrUpdate",
+          "line": 535,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}/federatedIdentityCredentials/{federatedIdentityCredentialResourceName}"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "FederatedIdentityCredentials_Delete",
+          "line": 602,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}/federatedIdentityCredentials/{federatedIdentityCredentialResourceName}"
+        }
+      ],
+      "short": "managed-identity"
+    },
+    {
       "api_version": "2026-10-06",
       "commit": "a0af72e72c4467678f58e404670c18a3f00ce2e1",
       "files": [
