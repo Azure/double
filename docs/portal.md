@@ -109,16 +109,16 @@ For JSON documents in **Management**, **Directory**, and **Faults**, use integer
 
 A service that declares new operations appears on this page without portal changes. The request log is one: `azure-double request list` and `azure-double request show` have no page of their own. The list form on this page filters the recent requests by host, status, time, and count, or reads them forward from a sequence, and the show form returns one request by its sequence.
 
-To reproduce the screenshots below, request a page the portal doesn't have, such as `/missing.html`, so the request log holds a 404. Then, on the `azure-double request list` form, enter **status** `404` and **limit** `5`, and select **Run**.
+To reproduce the screenshots below, request a page the portal doesn't have, such as `/missing.html`, so the request log holds a 404. Then, on the `azure-double request list` form, enter **status** `404` and **limit** `5`, and select **Run**. `portal/scripts/capture-management-screenshots.mjs` takes these screenshots and the two after them.
 
-![The Request section of the Management page in the light theme: the azure-double request list form after Run with status 404 and limit 5, with callouts on the form's command, its request, the status field, the Command line, the Run button, and the result table, which holds the request for /missing.html.](images/portal-management-light-1280.png)
+![The Request section of the Management page in the light theme: the azure-double request list form after Run with status 404 and limit 5, with callouts on the form's command, its request, the status field, the Command line, the Run button, and the result table, which holds the requests for /missing.html and /favicon.ico.](images/portal-management-light-1280.png)
 
 1. The form's heading is the command it runs.
 2. The request the form sends, `GET /api/management/requests`.
 3. Each input has a field named after it. **status** holds `404`.
 4. **Command** shows `azure-double request list --status 404 --limit 5`, which sends the same request.
 5. **Run** sends the request.
-6. **Result** lists the answer, one row per matching request, here the request for `/missing.html`.
+6. **Result** lists the answer, one row per matching request, here the request for `/missing.html` and the browser's own request for `/favicon.ico`.
 
 The dark theme keeps the same layout.
 
