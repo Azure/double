@@ -2658,6 +2658,46 @@ fn a_routes_path_is_read_from_the_constant_it_names() {
 }
 
 #[test]
+fn an_associated_constant_belongs_to_the_type_that_its_impl_names() {
+    let scratch = manager_depending_on("boundary-impl-type", &["azure-double-widgets"]);
+    // Each module declares a `Paths`, and holds the `impl` of the other module's one.
+    for (file, text) in [
+        (
+            "lib.rs",
+            "mod health;\nmod routes;\nmod widgets;\n".to_owned(),
+        ),
+        (
+            "health.rs",
+            format!(
+                "use crate::widgets::Paths as Widgets;\npub struct Paths;\nimpl Widgets {{\n    pub const PATH: &str = {WIDGET};\n}}\n"
+            ),
+        ),
+        (
+            "widgets.rs",
+            "pub struct Paths;\nimpl crate::health::Paths {\n    pub const PATH: &str = \"/healthz\";\n}\n"
+                .to_owned(),
+        ),
+        (
+            "routes.rs",
+            manager_route("GET", "crate::widgets::Paths::PATH"),
+        ),
+    ] {
+        scratch.stage(&format!("crates/azure-double-widgets/src/{file}"), &text);
+    }
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for finding in [
+        "error: crates/azure-double-arm/Cargo.toml:6: azure-double-arm depends on azure-double-widgets, whose route template at crates/azure-double-widgets/src/routes.rs:3 declares a Resource Manager resource type.",
+        "The tracked files break the content rules in 1 place.",
+    ] {
+        assert!(output.contains(finding), "{finding}\n{output}");
+    }
+}
+
+#[test]
 fn a_route_file_that_production_loads_through_an_outside_file_is_read() {
     let scratch = manager_depending_on("boundary-outside", &["azure-double-widgets"]);
     for (file, text) in [
