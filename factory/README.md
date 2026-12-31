@@ -12,8 +12,6 @@ To pick a pull request for review, [find pull requests ready for review](../docs
 
 ## Install from a checkout
 
-The plugin's [decision briefing](skills/decision-briefing/SKILL.md) takes a maintainer through the decisions that wait for them; [how to start it](../docs/factory/workflows/review-triage.md#get-briefed-on-the-decisions) gives the exact command.
-
 Use Git, [PowerShell](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-linux) 7.4 or newer, and [GitHub Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli). The installation tests use CLI 1.0.124. From the root of your Azure Double checkout, run:
 
 ```powershell

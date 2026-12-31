@@ -102,8 +102,27 @@ fn waiting() -> Result<String, String> {
             "{limit} or more pull requests are open, so the list may be incomplete."
         ));
     }
-    let list = waiting::select(gh::REPOSITORY, pulls, can_write)?;
+    let list = waiting::select(gh::REPOSITORY, pulls, can_write, maintainers)?;
     serde_json::to_string(&list).map_err(|error| error.to_string())
+}
+
+/// The logins with write access to the repository.
+fn maintainers() -> Result<Vec<String>, String> {
+    #[derive(serde::Deserialize)]
+    struct Collaborator {
+        login: String,
+    }
+    let path = format!(
+        "repos/{}/collaborators?permission=push&per_page=100",
+        gh::REPOSITORY
+    );
+    let found: Vec<Collaborator> = gh::json(&["api", &path, "--hostname", "github.com"])?;
+    if found.len() >= 100 {
+        return Err(
+            "100 or more collaborators can push, so the list may be incomplete.".to_owned(),
+        );
+    }
+    Ok(found.into_iter().map(|one| one.login).collect())
 }
 
 /// Whether `login` has write access to the repository.

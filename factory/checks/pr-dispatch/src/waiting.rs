@@ -2,9 +2,10 @@
 //!
 //! A pull request waits when it carries the `needs human review` label. It also waits when it
 //! isn't a draft, GitHub doesn't record it as approved, and either its latest contribution review
-//! asks for a maintainer or a review or comment says `Human review required`.
+//! asks for a maintainer or a review or comment says `Human review required`. It waits too while
+//! a question that tags a maintainer has had no word from any maintainer it tags.
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The fields asked of GitHub for each open pull request.
 pub(crate) const FIELDS: &str = "author,baseRefName,body,comments,headRefName,headRefOid,isDraft,labels,number,reviewDecision,reviews,title";
@@ -96,13 +97,16 @@ struct Entry {
 /// Splits the open pull requests into those that wait for a person and the context for them.
 ///
 /// A maintainer is an author for whom `can_write` says they have write access to the repository.
-/// It's asked once for each login.
+/// It's asked once for each login. `maintainers` lists every such login, and is asked at most
+/// once, only when a question tags someone: a tagged name needn't be a user GitHub knows.
 pub(crate) fn select(
     repository: &'static str,
     pulls: Vec<Pull>,
     mut can_write: impl FnMut(&str) -> Result<bool, String>,
+    mut maintainers: impl FnMut() -> Result<Vec<String>, String>,
 ) -> Result<Waiting, String> {
     let mut access = BTreeMap::new();
+    let mut writers: Option<BTreeSet<String>> = None;
     let mut waiting = Waiting {
         repository,
         items: Vec::new(),
@@ -110,12 +114,16 @@ pub(crate) fn select(
     };
     for pull in pulls {
         let mut entries = Vec::new();
+        // Every author and time, because a review without words answers too.
+        let mut replies = Vec::new();
         for remark in pull.comments.into_iter().chain(pull.reviews) {
-            if remark.body.trim().is_empty() {
+            let associated = ASSOCIATED.contains(&remark.author_association.as_str());
+            let empty = remark.body.trim().is_empty();
+            let mut entry = entry(remark);
+            replies.push((entry.author.to_ascii_lowercase(), entry.time.clone()));
+            if empty {
                 continue;
             }
-            let associated = ASSOCIATED.contains(&remark.author_association.as_str());
-            let mut entry = entry(remark);
             if associated && !entry.author.is_empty() {
                 entry.maintainer = if let Some(&known) = access.get(&entry.author) {
                     known
@@ -128,8 +136,33 @@ pub(crate) fn select(
             entries.push(entry);
         }
         entries.sort_by(|a, b| a.time.cmp(&b.time));
+        let mut unanswered = BTreeSet::new();
+        for entry in &entries {
+            let mut tagged = tagged_in_question(&entry.body);
+            tagged.remove(&entry.author.to_ascii_lowercase());
+            if tagged.is_empty() {
+                continue;
+            }
+            if writers.is_none() {
+                let listed = maintainers()?;
+                writers = Some(
+                    listed
+                        .iter()
+                        .map(|login| login.to_ascii_lowercase())
+                        .collect(),
+                );
+            }
+            tagged.retain(|login| writers.as_ref().is_some_and(|all| all.contains(login)));
+            let answered = replies
+                .iter()
+                .any(|(author, time)| *time > entry.time && tagged.contains(author));
+            if !tagged.is_empty() && !answered {
+                unanswered.insert(entry.id.clone());
+            }
+        }
         let labelled = pull.labels.iter().any(|label| label.name == LABEL);
         let waits = labelled
+            || !unanswered.is_empty()
             || !pull.is_draft
                 && pull.review_decision.as_deref() != Some("APPROVED")
                 && asks_for_a_person(&entries);
@@ -137,7 +170,10 @@ pub(crate) fn select(
         let mut position = 0;
         entries.retain(|entry| {
             let keep = entry.maintainer && !is_report(&entry.body)
-                || waits && (Some(position) == latest || asks_outright(&entry.body));
+                || waits
+                    && (Some(position) == latest
+                        || asks_outright(&entry.body)
+                        || unanswered.contains(&entry.id));
             position += 1;
             keep
         });
@@ -193,6 +229,46 @@ fn is_report(body: &str) -> bool {
 
 fn asks_outright(body: &str) -> bool {
     body.to_ascii_lowercase().contains("human review required")
+}
+
+/// The lowercase logins that `body` tags, when it also asks a question. Quoted lines, code, and
+/// team names don't count.
+fn tagged_in_question(body: &str) -> BTreeSet<String> {
+    let mut fenced = false;
+    let mut said = String::new();
+    for line in body.lines().map(str::trim_start) {
+        if line.starts_with("```") {
+            fenced = !fenced;
+        } else if !fenced && !line.starts_with('>') {
+            for text in line.split('`').step_by(2) {
+                said.push_str(text);
+                said.push(' ');
+            }
+        }
+    }
+    // A `?` inside a link's query doesn't end a sentence.
+    let asks = said.match_indices('?').any(|(at, _)| {
+        said[at + 1..]
+            .chars()
+            .next()
+            .is_none_or(|next| next.is_whitespace() || ")\"*_".contains(next))
+    });
+    if !asks {
+        return BTreeSet::new();
+    }
+    said.match_indices('@')
+        .filter(|&(at, _)| {
+            !said[..at].ends_with(|c: char| c.is_alphanumeric() || "._-/".contains(c))
+        })
+        .filter_map(|(at, _)| {
+            let rest = &said[at + 1..];
+            let end = rest
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                .unwrap_or(rest.len());
+            let team = rest[end..].starts_with('/');
+            (end > 0 && !team).then(|| rest[..end].to_ascii_lowercase())
+        })
+        .collect()
 }
 
 fn asks_for_a_person(entries: &[Entry]) -> bool {

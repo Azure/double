@@ -4,7 +4,7 @@
 
 ## What it gives each item
 
-The [test for asking a person](../../../.github/skills/contribution-review/references/ask-a-person.md) gives each item one outcome with a citation: settled, a fix for the author or an agent, a follow-up issue that doesn't block, or a decision for a person with a short brief. The contribution review applies the same test before it asks a maintainer anything, and both cite the [maintainer rulings](../../../.github/skills/contribution-review/references/maintainer-rulings.md).
+The [test for asking a person](../../../.github/skills/contribution-review/references/ask-a-person.md) gives each item one outcome with a citation: settled, a fix for the author or an agent, a follow-up issue that doesn't block, or a decision for a person with its options and a recommendation. The report says how many decisions wait and lists first those that a customer asked for, then those that block the most pull requests. The contribution review applies the same test before it asks a maintainer anything, and both cite the [maintainer rulings](../../../.github/skills/contribution-review/references/maintainer-rulings.md).
 
 An open question that several pull requests wait on, such as in a stack, is one item. It names the other pull requests in `also_waiting`, and the report counts the decision as open on each of them.
 
@@ -17,7 +17,7 @@ flowchart LR
     Confirm --> Report["pr-dispatch renders the report"]
 ```
 
-`pr-dispatch --waiting` lists the open pull requests with the `needs human review` label, and those that aren't drafts, that GitHub doesn't record as approved, and that either have a latest contribution review asking for a maintainer or a comment or review saying `Human review required`. The report ends by saying for each labelled pull request whether it holds an open decision, so that a maintainer can remove the label from the others. A maintainer is an author with write access to the repository, so membership in the organization isn't enough. It reads comments and review summaries, not a review's inline comments on lines of the diff, so a question or decision written only there isn't sorted or cited. It only reads GitHub, and stops with an error when 100 or more pull requests are open or a permission read fails.
+`pr-dispatch --waiting` lists the open pull requests with the `needs human review` label, and those that aren't drafts, that GitHub doesn't record as approved, and that either have a latest contribution review asking for a maintainer or a comment or review saying `Human review required`. A pull request also waits, even as a draft or after approval, while a comment or review asks a maintainer a question by their `@` name and none of the maintainers it names has written there since. A maintainer's own pull requests are listed like any other. Quoted text, code, and team names don't count. The report ends by saying for each labelled pull request whether it holds an open decision, so that a maintainer can remove the label from the others. A maintainer is an author with write access to the repository, so membership in the organization isn't enough. It reads comments and review summaries, not a review's inline comments on lines of the diff, so a question or decision written only there isn't sorted or cited. It only reads GitHub, and stops with an error when 100 or more pull requests are open or a permission read fails.
 
 The second agent doesn't see its own work: it checks every item that the first one didn't leave to a person. The report is rendered by a program, which reports an item as settled, a fix, or a follow-up only when the second check agreed. A check of each step's output refuses a waiting pull request that has no item and is in no item's `also_waiting`, a citation that names neither a rules file nor an entry of the input, a settled item that rests on the author's own words, and an item with no verdict.
 
@@ -38,45 +38,6 @@ jq -r .report ../triage-state/runs/triage/steps/write-report/1 > ../triage-repor
 ```
 
 The agents run on your machine under your account. The command allows them to write files and no other tool that needs approval. Limit their tools as [agent dispatch](../agent-dispatch.md) describes, because pull request text is untrusted.
-
-## Get briefed on the decisions
-
-After triage, the [decision briefing](../../../factory/skills/decision-briefing/SKILL.md) takes you through the decisions left to you. It shows one question, waits for your answer, and then shows the next. You can ask follow-up questions or skip. A separate agent prepares each [brief](../../../factory/skills/decision-briefing/references/brief.md): the question and why it arose, what happens now with links to the evidence, the options, each option's risks, a recommendation with its reason, and the question. A decision that the values, principles, design documents, or rulings already settle drops out instead.
-
-By default the briefing sets no limit. At the start, the briefing says how many decisions wait and asks whether you want to limit how many it presents this session. To skip that question, give the number up front, as in the examples below. A limit also caps how many briefing agents run and what they cost, and without one the briefing still prepares only a few ahead. Decisions that customers ask for come first, then those that block the most work. It says how many are left.
-
-Your answers are recorded in your words. Nothing is posted on a pull request until you say so, and nothing is approved or merged without that.
-
-Both ways below need [GitHub Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli), GitHub CLI signed in, and a clone of `Azure/double`. Name a saved triage report to skip running triage again.
-
-### With a clone only
-
-Start an agent in the root of the clone and say:
-
-```text
-Read factory/skills/decision-briefing/SKILL.md and follow it. I have time to make 3 decisions. The triage report is ../triage-report.md.
-```
-
-With Copilot CLI, this command loads the plugin from the clone, without installing it, and starts the briefing:
-
-```bash
-copilot --plugin-dir factory -i "Use the decision-briefing skill. I have time to make 3 decisions. The triage report is ../triage-report.md."
-```
-
-### With the factory plugin installed
-
-Install the plugin once, from the root of the clone, as [install from a checkout](../../../factory/README.md#install-from-a-checkout) describes:
-
-```bash
-copilot plugin marketplace add .
-copilot plugin install azure-double@azure-double
-```
-
-Then start `copilot` in the clone and say:
-
-```text
-Use the decision-briefing skill. I have time to make 3 decisions. The triage report is ../triage-report.md.
-```
 
 ## Accept the report
 

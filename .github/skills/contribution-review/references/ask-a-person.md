@@ -7,7 +7,7 @@ An advisory row under What to fix, as the [report format](../SKILL.md#return-the
 | Outcome | When it fits | What it cites |
 |---|---|---|
 | `human` | The question is about security, legal terms or licensing, a permission or spending in Azure, a change that can't be undone or that breaks something released, new product direction, or a change to a principle or project rule. | The rule or the place that asks the question |
-| `settled` | A [design principle](../../../../docs/design/principles.md), a design document, a [maintainer ruling](maintainer-rulings.md), or a recorded decision by a maintainer other than the author answers it. | That rule or decision |
+| `settled` | A [value](../../../../docs/design/values.md), a [design principle](../../../../docs/design/principles.md), a design document, a [maintainer ruling](maintainer-rulings.md), or a recorded decision by a maintainer other than the author answers it. | That rule or decision |
 | `fix` | It isn't a decision: the author or an agent can do something that resolves it, such as add a test, record a run, or correct a description. | The rule that asks for the fix |
 | `follow-up` | It doesn't block the change, and a linked issue can carry it. | The rule that lets it wait |
 | `human` | None of the above fits, or you aren't sure. | The place that asks the question |

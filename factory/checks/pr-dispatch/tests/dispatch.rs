@@ -558,6 +558,64 @@ fn a_decision_stays_open_on_every_pull_request_that_waits_for_it() {
     assert_eq!(report["human"], 1);
 }
 
+/// A question that tags a maintainer keeps even a draft or approved pull request waiting until a
+/// maintainer it tags writes, with or without words. Quoted, coded, team, and link text ask
+/// nothing, and the maintainers are read once.
+fn an_unanswered_question_to_a_maintainer_waits() {
+    let github = GitHub::new("tagged");
+    let comment = |id: &str, login: &str, day: u32, body: &str| {
+        serde_json::json!({ "id": id, "author": { "login": login }, "authorAssociation": "NONE",
+            "body": body, "createdAt": format!("2030-01-0{day}T00:00:00Z") })
+    };
+    let pull = |number: u32, comments: Vec<serde_json::Value>| {
+        serde_json::json!({ "number": number, "title": "t", "body": "d",
+            "author": { "login": "keeper" }, "labels": [], "headRefName": "h",
+            "headRefOid": format!("{number:040x}"), "baseRefName": "main", "isDraft": true,
+            "reviewDecision": "APPROVED", "comments": comments, "reviews": [] })
+    };
+    let ask = |id: &str, body: &str| comment(id, "passer", 1, body);
+    let pulls = serde_json::json!([
+        pull(1, vec![ask("c1", "@Keeper this needs you.\n\nWhich name?")]),
+        pull(
+            2,
+            vec![
+                ask("c2", "@keeper, which name?"),
+                comment("r2", "keeper", 2, "")
+            ]
+        ),
+        pull(
+            3,
+            vec![ask("c3", "> @keeper which name?\n\nSee `@keeper?`.")]
+        ),
+        pull(
+            4,
+            vec![ask(
+                "c4",
+                "```\n@keeper which?\n```\n@Azure/keeper a@keeper ok?"
+            )]
+        ),
+        pull(5, vec![ask("c5", "@keeper done: https://x.test/?q=1")]),
+        pull(6, vec![ask("c6", "@stranger, which name?")]),
+        pull(7, vec![comment("c7", "keeper", 1, "@keeper which name?")]),
+    ]);
+    github.answer("pr", &pulls.to_string());
+    github.answer("collaborators", r#"[{"login":"keeper"}]"#);
+    let out = github.run(&["--waiting"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let items = list["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{list}");
+    assert_eq!(items[0]["number"], 1);
+    assert_eq!(items[0]["entries"][0]["id"], "c1");
+    assert_eq!(
+        github.calls(),
+        [
+            WAITING_CALL,
+            "GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 [api] [repos/Azure/double/collaborators?permission=push&per_page=100] [--hostname] [github.com]",
+        ]
+    );
+}
+
 fn permission_call(login: &str) -> String {
     format!(
         "GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 [api] [repos/Azure/double/collaborators/{login}/permission] [--hostname] [github.com]"
@@ -716,6 +774,10 @@ const TESTS: &[harness::Test] = &[
         a_decision_stays_open_on_every_pull_request_that_waits_for_it,
     ),
     (
+        "an_unanswered_question_to_a_maintainer_waits",
+        an_unanswered_question_to_a_maintainer_waits,
+    ),
+    (
         "only_an_author_with_write_access_is_a_maintainer",
         only_an_author_with_write_access_is_a_maintainer,
     ),
@@ -826,7 +888,8 @@ fn started_as_gh() -> bool {
 /// Plays GitHub CLI: appends the call and the values of `GH_PROMPT_DISABLED` and `GH_TELEMETRY`
 /// to `calls` in the folder that [`ANSWERS`] names, prints `<command>.json`, and exits with the code in `<command>.exit`,
 /// or 0. When `<command>.hold` exists, it waits for `<command>.release` before it answers. The
-/// command of a permission read is `permission-<login>`.
+/// command of a permission read is `permission-<login>`, and of the maintainer list
+/// `collaborators`.
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"
@@ -854,7 +917,13 @@ fn gh() -> ExitCode {
         .and_then(|path| path.strip_prefix("repos/Azure/double/collaborators/"))
         .and_then(|rest| rest.strip_suffix("/permission"))
         .map(|login| format!("permission-{login}"));
-    let command = permission.as_ref().unwrap_or(&args[0]);
+    let collaborators = args
+        .get(1)
+        .filter(|path| path.starts_with("repos/Azure/double/collaborators?"))
+        .map(|_| "collaborators".to_owned());
+    let command = permission
+        .or(collaborators)
+        .unwrap_or_else(|| args[0].clone());
     if dir.join(format!("{command}.hold")).exists() {
         wait_for(&dir.join(format!("{command}.release")));
     }
