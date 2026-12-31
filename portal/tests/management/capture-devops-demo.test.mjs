@@ -1,8 +1,9 @@
 // Runs the Request Review demo recorder against the real azure-double executable, writes the
-// recording to a scratch folder, and decodes it. It needs AZURE_DOUBLE, portal/dist and ffmpeg,
-// and the recorder downloads the release package unless REQUEST_REVIEW_VSIX names a copy.
+// recording to a scratch folder, and decodes it. It needs AZURE_DOUBLE, portal/dist, ffmpeg on
+// PATH, and REQUEST_REVIEW_VSIX naming a copy of the release package, so that it runs without a
+// network. It fails without them.
 import assert from "node:assert/strict";
-import { execFile, spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,9 +12,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const script = fileURLToPath(new URL("../../scripts/capture-devops-demo.mjs", import.meta.url));
-const skip = spawnSync("ffmpeg", ["-version"]).status !== 0 && "ffmpeg isn't on PATH";
-
-test("the DevOps demo recorder writes a readable GIF with each step", { skip, timeout: 180_000 }, async (t) => {
+test("the DevOps demo recorder writes a readable GIF with each step", { timeout: 180_000 }, async (t) => {
+  assert.ok(process.env.REQUEST_REVIEW_VSIX, "Set REQUEST_REVIEW_VSIX to the Request Review 0.1.1 package.");
   const scratch = await mkdtemp(join(tmpdir(), "capture-devops-demo-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const run = promisify(execFile);

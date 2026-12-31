@@ -76,6 +76,8 @@ npm run build
 npm run test:management
 ```
 
+The test of the DevOps demo recorder also needs [FFmpeg](https://ffmpeg.org/) on `PATH` and `REQUEST_REVIEW_VSIX` set to a copy of the [Request Review 0.1.1 release package](https://github.com/dblock/ado-request-review/releases/tag/v0.1.1), and fails without them. The portal check image has both.
+
 Each test starts a real executable on free loopback ports and drives the built pages through the browser:
 
 - **Management** builds a form from every declared operation. Changing an item on the page and then with the matching `azure-double` command gives the same result, and every request the page sends matches an operation and a command in the reference table.
