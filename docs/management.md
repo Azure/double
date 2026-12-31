@@ -434,6 +434,10 @@ A request appears when its answer is ready, so the list is in the order requests
 
 ### Read the Activity Log
 
+Open **Activity log** in the portal to see the time, operation, resource ID and status of each recorded Resource Manager write, oldest first. Enter a resource group name and press Enter or choose **Refresh**. Clear the name and refresh to see all groups. The page shows the equivalent CLI command.
+
+The log draws on the last 1,000 requests and clears when the instance restarts. It excludes data-plane operations, changes through the portal's management API and requests that returned `202 Accepted`. A resource group delete can therefore leave no event. Check the operation's status before treating the deletion as complete.
+
 `azure-double monitor activity-log list` lists the Resource Manager writes in the request log as events in [Azure Monitor's Activity Log](https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/activity-log), oldest first. A request becomes an event when it is a `PUT`, `PATCH`, or `DELETE` on the Resource Manager listener, it names a resource group or a resource, and it wasn't refused for want of a route or a listener. A read, a write that nothing served (`unrouted`), and a `421` (`misdirected`) are in the request log and not in the Activity Log. An event dates from the [service time](#service-time) at which the write ended, and its `correlationId` is the `x-ms-correlation-request-id` the response carried when that was a GUID. Each event's `properties.requestSequence` is the number of its request in the log, which `--after` takes to read the next page, and `azure-double request show --sequence <n>` returns that request. [Azure Monitor emulation](providers/monitor/README.md) lists what the events hold and what they leave out.
 
 ### Choose the entries

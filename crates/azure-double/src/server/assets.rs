@@ -21,11 +21,12 @@ macro_rules! asset {
     };
 }
 
-static ASSETS: [(&str, Asset); 18] = [
+static ASSETS: [(&str, Asset); 20] = [
     asset!("index.html", "text/html; charset=utf-8"),
     asset!("services.html", "text/html; charset=utf-8"),
     asset!("about.html", "text/html; charset=utf-8"),
     asset!("management.html", "text/html; charset=utf-8"),
+    asset!("activity-log.html", "text/html; charset=utf-8"),
     asset!("directory.html", "text/html; charset=utf-8"),
     asset!("faults.html", "text/html; charset=utf-8"),
     asset!("flags.html", "text/html; charset=utf-8"),
@@ -34,6 +35,7 @@ static ASSETS: [(&str, Asset); 18] = [
     asset!("navigation.js", "text/javascript; charset=utf-8"),
     asset!("portal.js", "text/javascript; charset=utf-8"),
     asset!("management.js", "text/javascript; charset=utf-8"),
+    asset!("activity-log.js", "text/javascript; charset=utf-8"),
     asset!("directory.js", "text/javascript; charset=utf-8"),
     asset!("faults.js", "text/javascript; charset=utf-8"),
     asset!("flags.js", "text/javascript; charset=utf-8"),

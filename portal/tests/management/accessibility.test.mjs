@@ -10,7 +10,7 @@ import { TENANT, resetDirectory, seed, startWithContent } from "./directory.mjs"
 import { cli } from "./harness.mjs";
 import { browserIn, openPage, press, settled } from "./pages.mjs";
 
-const PAGES = ["management.html", "directory.html", "faults.html", "flags.html"];
+const PAGES = ["management.html", "activity-log.html", "directory.html", "faults.html", "flags.html"];
 const COLLECTIONS = ["Users", "Groups", "Applications", "Service principals", "App role assignments", "Permission grants", "Subscriptions",
   "Tenant settings"];
 
