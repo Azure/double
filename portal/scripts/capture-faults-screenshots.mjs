@@ -8,7 +8,8 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { launchBrowser } from "../browser.mjs";
-import { cli, startInstance } from "../tests/management/harness.mjs";
+import { startPortal } from "../launch.mjs";
+import { cli } from "../tests/management/harness.mjs";
 import { drawCallouts } from "./callouts.mjs";
 import { image } from "./output.mjs";
 
@@ -20,7 +21,11 @@ const marked = (mark) => `[data-docs="${mark}"]`;
 const callouts = (...marks) => marks.map((mark, index) => ({ number: index + 1, selector: marked(mark) }));
 
 const cleanups = [];
-const scope = { after: (fn) => cleanups.push(fn) };
+const start = async () => {
+  const { url, stop } = await startPortal(executable);
+  cleanups.push(stop);
+  return url;
+};
 const browser = await launchBrowser(chromium);
 
 async function openFaults(portal) {
@@ -35,11 +40,11 @@ async function openFaults(portal) {
 const mark = (locator, value) => locator.evaluate((element, name) => { element.dataset.docs = name; }, value);
 
 try {
-  const rules = await startInstance(scope, [], executable);
+  const rules = await start();
   const made = await cli(["fault", "set", "--name", "graph-users", "--host", "graph", "--path", "/v1.0/users/*",
-    "--count", "4", "--retry-after", "2"], rules.portal, executable);
+    "--count", "4", "--retry-after", "2"], rules, executable);
   assert.equal(made.code, 0, made.stderr);
-  const page = await openFaults(rules.portal);
+  const page = await openFaults(rules);
   const form = page.locator('form[data-command="azure-double fault set"]');
   // The form holds the saved rule's values, so Command shows the command that saves the same rule.
   await form.getByLabel("Name", { exact: true }).fill("graph-users");
@@ -55,7 +60,7 @@ try {
   await page.evaluate(drawCallouts, callouts("form", "command", "save", "remaining"));
   await page.screenshot({ path: image("portal-faults-light-1280.png"), fullPage: true });
 
-  const refused = await openFaults((await startInstance(scope, [], executable)).portal);
+  const refused = await openFaults(await start());
   const rule = refused.locator('form[data-command="azure-double fault set"]');
   await rule.getByLabel("Name", { exact: true }).fill("sample-users");
   await rule.getByLabel("Path", { exact: true }).fill("/v1.0/users");
