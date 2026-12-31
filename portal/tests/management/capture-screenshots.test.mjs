@@ -2,7 +2,7 @@
 // pictures to a scratch folder, and checks that every one it should write is there. Set
 // AZURE_DOUBLE to the executable; portal/browser.mjs chooses the browser.
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,6 +15,7 @@ const scripts = fileURLToPath(new URL("../../scripts/", import.meta.url));
 
 // What each script writes. A new capture script adds its entry here.
 const PICTURES = {
+  "capture-devops-demo.mjs": ["request-review-demo.gif"],
   "capture-directory-screenshots.mjs": [
     "portal-directory-group-kind-light.png",
     "portal-directory-light-1280.png",
@@ -40,13 +41,16 @@ const PICTURES = {
 };
 
 const present = (await readdir(scripts)).filter((name) => name.startsWith("capture-"));
+// The DevOps demo also needs ffmpeg and the extension's release package, so it runs only with both.
+const lacksDemoTools = !process.env.REQUEST_REVIEW_VSIX || spawnSync("ffmpeg", ["-version"]).status !== 0;
 
 test("every capture script has its pictures listed", () => {
   assert.deepEqual(present.filter((name) => !(name in PICTURES)), []);
 });
 
 for (const [script, pictures] of Object.entries(PICTURES)) {
-  test(`${script} writes its pictures`, { skip: !existsSync(join(scripts, script)), timeout: 180_000 }, async (t) => {
+  const skip = !existsSync(join(scripts, script)) || (script === "capture-devops-demo.mjs" && lacksDemoTools);
+  test(`${script} writes its pictures`, { skip, timeout: 180_000 }, async (t) => {
     const scratch = await mkdtemp(join(tmpdir(), "capture-screenshots-"));
     t.after(() => rm(scratch, { recursive: true, force: true }));
     await promisify(execFile)(process.execPath, [join(scripts, script)], {
