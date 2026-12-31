@@ -415,17 +415,21 @@ impl Constants {
         seen: &mut Seen,
     ) -> Option<String> {
         let owner = self.named_type(scope, path, &mut Seen::new())?;
-        let found = (0..self.scopes.len()).find(|&index| {
-            let block = &self.scopes[index];
-            block.constants.contains_key(name)
-                && block
-                    .owner
-                    .as_ref()
-                    .zip(block.parent)
-                    .is_some_and(|(header, parent)| {
-                        self.named_type(parent, header, &mut Seen::new()).as_ref() == Some(&owner)
-                    })
-        })?;
+        // As in Rust, an inherent constant wins over a trait's, whichever comes first.
+        let found = (0..self.scopes.len())
+            .filter(|&index| {
+                let block = &self.scopes[index];
+                block.constants.contains_key(name)
+                    && block
+                        .owner
+                        .as_ref()
+                        .zip(block.parent)
+                        .is_some_and(|(header, parent)| {
+                            self.named_type(parent, header, &mut Seen::new()).as_ref()
+                                == Some(&owner)
+                        })
+            })
+            .min_by_key(|&index| self.scopes[index].trait_impl)?;
         self.value(found, &self.scopes[found].constants[name], seen)
     }
 
@@ -474,15 +478,17 @@ impl Constants {
 }
 
 /// The path of the type that `header`, the tokens after `impl`, implements for: the last path
-/// outside angle brackets and before `where`.
-fn implemented(header: &[TokenTree]) -> Option<Vec<String>> {
+/// outside angle brackets and before `where`. With it, whether the `impl` is a trait's.
+fn implemented(header: &[TokenTree]) -> (Option<Vec<String>>, bool) {
     let (mut depth, mut colons, mut path) = (0_usize, 0, Vec::new());
+    let mut trait_impl = false;
     for token in header {
         match token {
             _ if is_punct(token, '<') => depth += 1,
             _ if is_punct(token, '>') => depth = depth.saturating_sub(1),
             TokenTree::Ident(word) if depth == 0 && word == "where" => break,
             TokenTree::Ident(word) if depth == 0 => {
+                trait_impl |= word == "for";
                 // A name that doesn't follow `::` starts another path.
                 if colons < 2 {
                     path.clear();
@@ -495,7 +501,7 @@ fn implemented(header: &[TokenTree]) -> Option<Vec<String>> {
             _ => {}
         }
     }
-    (!path.is_empty()).then_some(path)
+    ((!path.is_empty()).then_some(path), trait_impl)
 }
 
 /// The names of `value` when it is a path, such as `crate::paths::PATH`.
