@@ -9,8 +9,8 @@ use std::ffi::OsStr;
 use std::net::TcpListener;
 use std::process::Stdio;
 
-use azure_double_ambient::ServiceClock;
-use azure_double_provider::registry::{CLOCK, Handles, MANIFESTS, Registry};
+use azure_double_ambient::{ServiceClock, Space};
+use azure_double_provider::registry::{CLOCK, Handles, MANIFESTS, Registry, SPACE};
 use azure_double_provider::resources::{RESOURCES, Resources};
 use child::{Child, HANG_LIMIT};
 use instance::{Instance, send};
@@ -46,7 +46,8 @@ fn key_vaults_manifest_starts_with_the_vault_type() {
         &["key-vault"],
         Handles::new()
             .with(&CLOCK, ServiceClock::new())
-            .with(&RESOURCES, Resources::default()),
+            .with(&RESOURCES, Resources::default())
+            .with(&SPACE, Space::default()),
     )
     .expect("Key Vault's manifest agrees with its routes");
 
