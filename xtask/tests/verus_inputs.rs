@@ -314,6 +314,18 @@ fn reports_an_inline_module_path_that_it_cannot_settle() {
             unreadable,
         ),
         (
+            "absolute",
+            "path = \"/other\"",
+            "src/outer/copy.rs",
+            unreadable,
+        ),
+        (
+            "two-paths",
+            "path = \"outer\"] #[path = \"other\"",
+            "src/outer/copy.rs",
+            unreadable,
+        ),
+        (
             "conditional-default",
             "cfg_attr(feature = \"copy\", path = \"other\")",
             "src/outer/copy.rs",
@@ -340,6 +352,28 @@ fn reports_an_inline_module_path_that_it_cannot_settle() {
         );
         assert!(stderr.contains(expected), "{name}: {stderr}");
     }
+}
+
+/// The declaration that only some builds compile reaches the source through a module file in
+/// another folder, so the check can't settle it either.
+#[test]
+fn reports_an_unsettled_declaration_that_reaches_the_source_through_another_folder() {
+    let pair = Scratch::pair("unsettled-hop");
+    let library = pair.read(SAMPLE);
+    pair.write(
+        SAMPLE,
+        &format!("{library}\n#[cfg(feature = \"copy\")]\nmod hop;\n"),
+    );
+    pair.write(
+        "crates/proof-sample/src/hop.rs",
+        "#[path = \"other\"]\nmod outer {\n    mod copy;\n}\n",
+    );
+    let stderr = check_copy(&pair, &library, "src/other/copy.rs", "hop::outer::copy");
+    let line = library.lines().count() + 3;
+    let expected = format!(
+        "crates/proof-sample/src/lib.rs:{line}: mod hop; is behind cfg(feature = \"copy\")"
+    );
+    assert!(stderr.contains(&expected), "{stderr}");
 }
 
 /// Preparation reads the listed manifests one per line, so the pins can't give a manifest path a

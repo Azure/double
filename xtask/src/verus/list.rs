@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::{Inputs, PINS, Result, output};
 use crate::cargo;
-use crate::rust_modules::{self, Build, module_folder};
+use crate::rust_modules::{self, Build, inline_folders, module_folder};
 
 const KEYS: [&str; 5] = ["version", "x86-linux-sha256", "rust", "z3", "proofs"];
 const FIELDS: [&str; 5] = ["manifest", "package", "production", "source", "functions"];
@@ -322,43 +322,6 @@ fn join(folder: &Path, path: &str) -> Option<PathBuf> {
     Some(joined)
 }
 
-/// The folders that may hold the files of a declaration in `file` inside the inline modules
-/// `names`, whose `path` attributes say `paths`. `folder` holds the files of the modules that
-/// `file` declares outside them. `None` when a `path` can't be followed.
-fn inline_folders(
-    file: &Path,
-    folder: PathBuf,
-    names: &[String],
-    paths: &[rust_modules::File],
-) -> Option<Vec<PathBuf>> {
-    let mut folders = vec![folder];
-    for (depth, (name, named)) in names.iter().zip(paths).enumerate() {
-        // The outermost `path` starts at the declaring file's folder, even when the file isn't a
-        // crate root or `mod.rs`, and any other at the folder of the inline module around it.
-        let starts = match file.parent() {
-            Some(parent) if depth == 0 => vec![parent.to_path_buf()],
-            _ => folders.clone(),
-        };
-        let by_name = folders.iter().map(|folder| folder.join(name));
-        let by_path = |paths: &[String]| -> Option<Vec<PathBuf>> {
-            starts
-                .iter()
-                .flat_map(|start| paths.iter().map(move |path| join(start, path)))
-                .collect()
-        };
-        folders = match named {
-            rust_modules::File::Named => by_name.collect(),
-            rust_modules::File::Path(path) => by_path(std::slice::from_ref(path))?,
-            rust_modules::File::Unsettled(paths) => {
-                by_name.chain(by_path(paths.as_deref()?)?).collect()
-            }
-        };
-        folders.sort();
-        folders.dedup();
-    }
-    Some(folders)
-}
-
 /// Follows `mod name;` declarations from a crate root to `target`. Returns the module path
 /// and the files on the way, or `None` when no declaration reaches it. A module that only a test
 /// build compiles, or whose file a `path` attribute on its `mod name;` names, doesn't count. A
@@ -405,7 +368,7 @@ fn follow(
     let relative = slash(file.strip_prefix(root).ok()?);
     let folder = module_folder(file, crate_root);
     for module in declared {
-        let (name, inline) = module.path.split_last()?;
+        let name = module.path.last()?;
         if module.path_attribute || module.build == Build::Test {
             continue;
         }
@@ -417,52 +380,58 @@ fn follow(
                 module.line
             )
         };
-        let Some(folders) = inline_folders(file, folder.clone(), inline, &module.inline) else {
+        let Some(folders) = inline_folders(file, vec![folder.clone()], &module, join) else {
             return Some(Err(unfollowed().into()));
         };
-        let settled = folders.len() == 1;
-        let mut candidates = folders.into_iter().map(|folder| folder.join(name));
-        let on_the_way =
-            |inner: &PathBuf| target.starts_with(inner) || target == inner.with_extension("rs");
-        let holding = candidates.clone().find(on_the_way);
-        if holding.is_some() {
-            if let Build::Unsettled(condition) = &module.build {
-                return Some(Err(format!(
-                    "{relative}:{}: mod {name}; is behind {condition}, so the check can't settle \
-                     whether a production build compiles it. Use cfg(test), cfg(not(test)) \
-                     or no condition on the way to the listed source.",
-                    module.line
-                )
-                .into()));
-            }
-            if !settled {
-                return Some(Err(unfollowed().into()));
-            }
-        } else if !settled || module.build != Build::Production {
-            continue;
-        }
+        // Why the check can't settle which file production compiles here, if it can't.
+        let unsettled = match &module.build {
+            Build::Unsettled(condition) => Some(format!(
+                "{relative}:{}: mod {name}; is behind {condition}, so the check can't settle \
+                 whether a production build compiles it. Use cfg(test), cfg(not(test)) \
+                 or no condition on the way to the listed source.",
+                module.line
+            )),
+            _ if folders.len() > 1 => Some(unfollowed()),
+            _ => None,
+        };
+        let mut candidates: Vec<PathBuf> = folders
+            .into_iter()
+            .map(|folder| folder.join(name))
+            .collect();
+        let holding = candidates
+            .iter()
+            .find(|inner| target.starts_with(inner) || target == inner.with_extension("rs"))
+            .cloned();
         let on_the_way = holding.is_some();
-        let Some(inner) = holding.or_else(|| candidates.next()) else {
-            continue;
-        };
-        let flat = inner.with_extension("rs");
-        let child = if flat.is_file() {
-            flat
-        } else {
-            inner.join("mod.rs")
-        };
-        // A file in another folder can still reach the target through an inline module's `path`.
-        if !on_the_way && !child.is_file() {
-            continue;
-        }
-        match follow(root, &child, false, target, searched) {
-            Some(Ok((mut path, mut links))) => {
-                path.splice(0..0, module.path);
-                links.insert(relative, text);
-                return Some(Ok((path, links)));
+        if let Some(inner) = holding {
+            if let Some(reason) = unsettled {
+                return Some(Err(reason.into()));
             }
-            Some(Err(error)) => return Some(Err(error)),
-            None => {}
+            candidates = vec![inner];
+        }
+        // A file in another folder can still reach the target through an inline module's `path`.
+        for inner in candidates {
+            let flat = inner.with_extension("rs");
+            let child = if flat.is_file() {
+                flat
+            } else {
+                inner.join("mod.rs")
+            };
+            if !on_the_way && !child.is_file() {
+                continue;
+            }
+            match follow(root, &child, false, target, searched) {
+                Some(Ok((mut path, mut links))) => {
+                    if let Some(reason) = unsettled {
+                        return Some(Err(reason.into()));
+                    }
+                    path.splice(0..0, module.path);
+                    links.insert(relative, text);
+                    return Some(Ok((path, links)));
+                }
+                Some(Err(error)) => return Some(Err(error)),
+                None => {}
+            }
         }
     }
     None
