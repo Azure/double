@@ -92,6 +92,71 @@ Azure Double implements 15 of 42 operations of Azure DevOps 7.1, from [vsts-rest
 | ❌ | [Types_Get](https://github.com/MicrosoftDocs/vsts-rest-api-specs/blob/bbb87f6967ffbf35b1621aa7360c85c30b8ec728/specification/policy/7.1/policy.json#L798)<br>`GET /{organization}/{project}/_apis/policy/types/{typeId}` |
 <!-- operations:end -->
 
+## Point a client at the emulator
+
+Start Azure Double with `azure-double start --devops-port 7499`. The organization URL is the listener's address followed by a fictional organization, such as `http://127.0.0.1:7499/fabrikam/`. Sign in with the fictional marker `azure-double-local`, never a real token. [Start Azure DevOps](projects.md) describes the marker and Microsoft Entra tokens.
+
+- `azure-devops-node-api` 17.0.2: pass the organization URL and `getBearerHandler("azure-double-local")` to the [`WebApi` constructor](https://github.com/microsoft/azure-devops-node-api#get-started). `getPersonalAccessTokenHandler` takes the same marker.
+- Stock Git: pass the repository's HTTPS URL to [`git clone`](https://git-scm.com/docs/git-clone), such as `https://localhost:7499/fabrikam/Workshop/_git/Library`. Start the listener with `--devops-origin https://localhost:7499` instead of `--devops-port`, and set [`http.sslCAInfo`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-httpsslCAInfo) to the installation root. [Clone and fetch over HTTPS](git.md#clone-and-fetch-over-https) lists the scenarios.
+- Azure Pipelines agent 5.282.0: pass the HTTPS organization URL as `--url` to [`config.sh`](https://learn.microsoft.com/en-us/azure/devops/pipelines/agents/linux-agent?view=azure-devops#unattended-config). [Run a self-hosted agent](agents.md) gives the full command and how the agent trusts the certificate.
+- `azure-devops-extension-sdk` 4.2.0 and `azure-devops-extension-api` 5.282.0: neither needs an endpoint setting. An extension installed in the portal gets the local address from its host through the SDK's [location service](https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-api/ilocationservice). [Install and run Request Review](extensions.md) shows one and gives the limits, such as the API versions that Azure Double refuses.
+
+## Coverage
+
+The [full operation reference](#full-devops-operation-reference) links each implemented operation to a test that runs it. The [operation coverage](operations.md) lists each Azure DevOps route, including the Git, build and agent routes, and says whether the released Node client, stock Git or a synthetic request checks it. The [evidence page](evidence.md) names the test suites, how to run them and what they don't establish.
+
+## Seed and inspect data
+
+Run these commands in one Bash session, with Azure Double started on its default ports and the DevOps listener on port 7499:
+
+```text
+export DEVOPS=http://127.0.0.1:7499/fabrikam
+```
+
+Create a project in the fictional organization `fabrikam`.
+
+```console
+$ curl -fsS -X POST "$DEVOPS/_apis/projects?api-version=7.1" -H 'Authorization: Bearer azure-double-local' -H 'Content-Type: application/json' -d '{"name":"Workshop","capabilities":{"versioncontrol":{"sourceControlType":"Git"},"processTemplate":{"templateTypeId":"6b724908-ef14-45cf-84f8-768b5384da45"}}}' -o /dev/null -w 'Project: HTTP %{http_code}\n'
+Project: HTTP 202
+```
+
+Read the project back and keep its ID, which differs on each run.
+
+```console
+$ read -r project name state < <(curl -fsS -X GET "$DEVOPS/_apis/projects/Workshop?api-version=7.1" -H 'Authorization: Bearer azure-double-local' | python3 -c 'import json,sys; p=json.load(sys.stdin); print(p["id"],p["name"],p["state"])') && echo "$name $state"
+Workshop wellFormed
+```
+
+Register a pipeline with the CLI. Azure Double assigns IDs from `1` in each organization.
+
+```console
+$ azure-double devops pipeline create --organization fabrikam --project-id "$project" --name Validate --output json | python3 -c 'import json,sys; p=json.load(sys.stdin); print(p["id"],p["name"])'
+1 Validate
+```
+
+Queue a run through the REST API. It stays `inProgress` because Azure Double runs no pipeline.
+
+```console
+$ curl -fsS -X POST "$DEVOPS/$project/_apis/pipelines/1/runs?api-version=7.1" -H 'Authorization: Bearer azure-double-local' -H 'Content-Type: application/json' -d '{}' | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["id"],r["state"])'
+1 inProgress
+```
+
+Complete the run with the result that the test needs.
+
+```console
+$ azure-double devops pipeline run complete --organization fabrikam --project-id "$project" --pipeline-id 1 --run-id 1 --result succeeded --output json | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["state"],r["result"])'
+completed succeeded
+```
+
+Read the run as a client sees it.
+
+```console
+$ curl -fsS -X GET "$DEVOPS/$project/_apis/pipelines/1/runs/1?api-version=7.1" -H 'Authorization: Bearer azure-double-local' | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["pipeline"]["name"],r["state"],r["result"])'
+Validate completed succeeded
+```
+
+In the portal, open [Management](../../portal.md#management). Find `azure-double request list`, enter `devOps` in **host** and choose **Run** to see each request to the DevOps listener, its status and the route that answered it. To set up a pull request instead, [import a fixture](fixtures.md).
+
 ## Differences from Azure
 
 - No test compares these routes with the live service. The [evidence page](evidence.md) says what the local checks establish.
