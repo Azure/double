@@ -2826,7 +2826,7 @@
         "tests/acceptance/storage/update/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 103,
+        "requiredScenarios": 104,
         "passedRecorded": 16,
         "clients": [
           "Azure.Storage.Common 12.29.1",
