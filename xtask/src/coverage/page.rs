@@ -9,7 +9,7 @@ use azure_double_service_registry::coverage::{
 };
 
 use super::pins::Pin;
-use super::snapshot::{Spec, api_title, file_version};
+use super::snapshot::{Spec, api_title};
 use super::sources::Marker;
 
 /// The comment before the generated table.
@@ -37,11 +37,7 @@ pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[
     let short = &spec.commit[..7];
     let repository = spec.repository.rsplit('/').next().unwrap_or_default();
     let source = format!("[{repository} at {short}]({})", on_github(spec, "tree"));
-    let versions: BTreeSet<&str> = spec
-        .files
-        .iter()
-        .map(|file| file_version(file).unwrap_or(&spec.api_version))
-        .collect();
+    let versions: BTreeSet<&str> = spec.files.iter().map(|file| spec.version(file)).collect();
     let mut text = if versions.len() > 1 {
         let parts: Vec<String> = spec
             .files
@@ -49,7 +45,7 @@ pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[
             .map(|file| {
                 let (implemented, total) = counted(spec, named, Some(file));
                 let name = file.rsplit('/').next().unwrap_or(file);
-                let version = file_version(file).unwrap_or(&spec.api_version);
+                let version = spec.version(file);
                 format!(
                     "{implemented} of {total} operations of `{name}` at {version}{}",
                     Surface::of(file).map_or("", Surface::phrase)
@@ -62,9 +58,15 @@ pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[
             joined(&parts),
         )
     } else {
+        // An area's folder doesn't say whether its file is a preview, so the sentence gives the
+        // file's declared version there.
+        let version = match versions.first() {
+            Some(version) if !spec.info_versions.is_empty() => version,
+            _ => spec.api_version.as_str(),
+        };
         format!(
-            "Azure Double implements {implemented} of {total} operations of {} {}, from {source}.",
-            pin.name, spec.api_version,
+            "Azure Double implements {implemented} of {total} operations of {} {version}, from {source}.",
+            pin.name,
         )
     };
     for sentence in outdated(spec)
@@ -82,7 +84,7 @@ pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[
 fn outdated(spec: &Spec) -> impl Iterator<Item = String> {
     spec.newer_stable.iter().map(|file| {
         let name = file.rsplit('/').next().unwrap_or(file);
-        let version = file_version(file).unwrap_or(&spec.api_version);
+        let version = spec.version(file);
         format!("`{name}` at the newer stable version {version} isn't pinned.")
     })
 }
@@ -167,7 +169,7 @@ pub(crate) fn coverage_row(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>) -> Co
                 "[{}]({}/{file}) {}{}: {implemented} of {total}",
                 api_title(file).unwrap_or_else(|| file.clone()),
                 on_github(spec, "blob"),
-                file_version(file).unwrap_or(&spec.api_version),
+                spec.version(file),
                 Surface::of(file).map_or("", Surface::label),
             )
         })
@@ -305,6 +307,7 @@ mod tests {
                 .then(|| format!("specification/vault/stable/{newest}/secrets.json"))
                 .into_iter()
                 .collect(),
+            info_versions: BTreeMap::new(),
             operations: vec![
                 operation("SetSecret", "PUT", 5),
                 operation("GetSecret", "GET", 8),
@@ -585,6 +588,34 @@ mod tests {
     }
 
     #[test]
+    fn a_single_area_file_is_named_at_its_declared_version() {
+        let file = "specification/git/7.2/git.json";
+        let mut pin = pin();
+        pin.name = "Git".to_owned();
+        pin.api_version = "7.2".to_owned();
+        let mut spec = spec("7.5");
+        spec.repository = "Contoso/specs".to_owned();
+        spec.api_version = "7.2".to_owned();
+        spec.files = vec![file.to_owned()];
+        spec.info_versions = BTreeMap::from([(file.to_owned(), "7.2-preview".to_owned())]);
+        for operation in &mut spec.operations {
+            operation.file = file.to_owned();
+        }
+
+        let text = render(&pin, &spec, &BTreeSet::new(), &[]);
+
+        assert!(
+            text.starts_with(
+                "Azure Double implements 0 of 2 operations of Git 7.2-preview, from [specs at 0123456](https://github.com/Contoso/specs/tree/0123456789abcdef0123456789abcdef01234567).\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            coverage_row(&pin, &spec, &BTreeSet::new()).apis[0].ends_with(" 7.2-preview: 0 of 2"),
+        );
+    }
+
+    #[test]
     fn a_newer_stable_version_is_noted() {
         let text = render(&pin(), &spec("2026-04-01"), &BTreeSet::new(), &[]);
 
@@ -593,6 +624,47 @@ mod tests {
                 "/tree/0123456789abcdef0123456789abcdef01234567). `secrets.json` at the newer stable version 2026-04-01 isn't pinned.\n"
             ),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn a_preview_pin_in_an_area_folder_shows_its_own_version_and_a_stable_sibling() {
+        let mut pin = pin();
+        pin.service = "Git".to_owned();
+        pin.short = "git".to_owned();
+        pin.repository = "Contoso/specs".to_owned();
+        pin.api_version = "7.2-preview".to_owned();
+        pin.files = vec!["specification/git/7.2/git.json".to_owned()];
+        let fetch = |url: &str| -> Result<String, String> {
+            Ok(match url {
+                "https://raw.githubusercontent.com/Contoso/specs/0123456789abcdef0123456789abcdef01234567/specification/git/7.2/git.json" => {
+                    "{\"info\": {\"version\": \"7.2-preview\"}, \"paths\": {\"/repositories\": {\"get\": {\n\"operationId\": \"Repositories_List\"}}}}"
+                }
+                "https://raw.githubusercontent.com/Contoso/specs/0123456789abcdef0123456789abcdef01234567/specification/git/7.2/policy.json" => {
+                    r#"{"info": {"version": "7.2"}}"#
+                }
+                "https://api.github.com/repos/Contoso/specs/contents/specification/git?ref=0123456789abcdef0123456789abcdef01234567" => {
+                    r#"[{"name":"7.1","type":"dir"},{"name":"7.2","type":"dir"}]"#
+                }
+                "https://api.github.com/repos/Contoso/specs/contents/specification/git/7.2?ref=0123456789abcdef0123456789abcdef01234567" => {
+                    r#"[{"name":"git.json","type":"file"},{"name":"policy.json","type":"file"}]"#
+                }
+                other => return Err(format!("unexpected {other}")),
+            }
+            .to_owned())
+        };
+        let read = super::super::snapshot::refresh(std::slice::from_ref(&pin), &fetch).unwrap();
+        let specs =
+            super::super::snapshot::from_text(&super::super::snapshot::to_text(&read)).unwrap();
+
+        let row = coverage_row(&pin, &specs[0], &BTreeSet::new());
+
+        assert_eq!(
+            row.apis,
+            [
+                "[Git](https://github.com/Contoso/specs/blob/0123456789abcdef0123456789abcdef01234567/specification/git/7.2/git.json) 7.2-preview: 0 of 1",
+                "`policy.json` at the newer stable version 7.2 isn't pinned.",
+            ]
         );
     }
 

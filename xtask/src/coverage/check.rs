@@ -1,7 +1,7 @@
 //! Checks the routes and the test markers against the pins and the operations snapshot.
 
 use super::pins::Pin;
-use super::snapshot::{Operation, Spec};
+use super::snapshot::{Operation, Spec, in_area};
 use super::sources::{MARKER, Marker, NamedRoute};
 
 /// The service registry, relative to the workspace root.
@@ -129,6 +129,14 @@ fn snapshot_findings(pins: &[Pin], specs: &[Spec]) -> Vec<String> {
                 pin.short
             )),
             [spec] => {
+                for file in &pin.files {
+                    if in_area(file) && !spec.info_versions.contains_key(file) {
+                        findings.push(format!(
+                            "{SNAPSHOT} has no `info_versions` entry for {file} of {}, which sits in an area's version folder. {refresh}",
+                            pin.short
+                        ));
+                    }
+                }
                 for operation in &spec.operations {
                     if !pin.files.contains(&operation.file) {
                         findings.push(format!(
@@ -424,6 +432,7 @@ mod tests {
             files: vec![FILE.to_owned()],
             only_paths: BTreeMap::new(),
             newer_stable: Vec::new(),
+            info_versions: BTreeMap::new(),
             operations: vec![operation("Subscriptions_List", FILE)],
         }
     }
@@ -476,6 +485,25 @@ mod tests {
                 "docs/services/specs.json holds graph, which has no spec pin in docs/services/services.yaml. Run `cargo xtask coverage --refresh`."
             ]
         );
+    }
+
+    #[test]
+    fn an_area_file_without_its_info_version_fails() {
+        let area = "specification/git/7.2/git.json";
+        let mut git = pin("git");
+        git.files = vec![area.to_owned()];
+        let mut stale = spec("git");
+        stale.files = vec![area.to_owned()];
+        stale.operations = vec![operation("Repositories_List", area)];
+
+        assert_eq!(
+            findings(std::slice::from_ref(&git), &[stale.clone()], &[], &[]),
+            [
+                "docs/services/specs.json has no `info_versions` entry for specification/git/7.2/git.json of git, which sits in an area's version folder. Run `cargo xtask coverage --refresh`."
+            ]
+        );
+        stale.info_versions = BTreeMap::from([(area.to_owned(), "7.2-preview".to_owned())]);
+        assert_eq!(findings(&[git], &[stale], &[], &[]), Vec::<String>::new());
     }
 
     #[test]
