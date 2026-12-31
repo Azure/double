@@ -187,6 +187,9 @@ impl Backend for Claude {
         let reply = last["result"].as_str().unwrap_or_default().to_owned();
         let subtype = last["subtype"].as_str().unwrap_or("success");
         if last["is_error"].as_bool() == Some(true) || subtype != "success" {
+            // The result of a session that crashed can carry its cost zeroed after it spent, so
+            // a failed call that reports no cost above 0 has no cost.
+            self.cost = self.cost.filter(|cost| *cost > 0.0);
             // An event of a failed call has `errors` in place of `result`.
             let errors: Vec<&str> = last["errors"]
                 .as_array()
