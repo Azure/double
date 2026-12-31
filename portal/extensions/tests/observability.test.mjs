@@ -378,6 +378,37 @@ describe("resources", () => {
     assert.equal(await page.getByRole("button", { name: /example: hide resources −1/ }).count(), 1, "the example service holds it, once");
   });
 
+  test("keeps focus on an expand button through both toggles and a resource a poll adds", async (t) => {
+    const world = newWorld();
+    const { page } = await openView(t, world);
+    const toggle = page.locator("[data-toggle='example']");
+    const state = () => toggle.evaluate((element) => [element === document.activeElement, element.getAttribute("aria-expanded")]);
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    assert.deepEqual(await state(), [true, "true"]);
+    await page.keyboard.press("Enter");
+    assert.deepEqual(await state(), [true, "false"]);
+    world.entries.push(entry(1, { host: "resourceManager", method: "PUT", path: "/subscriptions/s1/resourceGroups/g1/providers/Contoso.Widgets/gadgets/later" }));
+    world.events.push(write(1, "s1", "g1", "later"));
+    await page.getByRole("button", { name: /example: show resources \+1/ }).waitFor();
+    assert.deepEqual(await state(), [true, "false"]);
+    await page.keyboard.press("Enter");
+    assert.deepEqual(await state(), [true, "true"]);
+  });
+
+  test("removes a resource once a read after its accepted delete answers 404", async (t) => {
+    const world = newWorld();
+    const path = "/subscriptions/s1/resourceGroups/g1/providers/Contoso.Widgets/gadgets/doomed";
+    world.entries.push(entry(1, { host: "resourceManager", method: "PUT", path }));
+    world.events.push(write(1, "s1", "g1", "doomed"));
+    const { page } = await openView(t, world);
+    await page.getByRole("button", { name: /example: show resources \+1/ }).click();
+    world.entries.push(entry(2, { host: "resourceManager", method: "DELETE", path, status: 202 }));
+    world.entries.push(entry(3, { host: "resourceManager", path, status: 404 }));
+    await page.getByRole("button", { name: /example: hide resources −0/ }).waitFor();
+    assert.equal(await page.locator("[data-resource]").count(), 0);
+  });
+
   test("shows the subscription and resource group only when more than one exists", async (t) => {
     const world = newWorld();
     world.entries.push(entry(1, { host: "resourceManager", method: "PUT", path: "/subscriptions/s1/resourceGroups/g1/providers/Contoso.Widgets/gadgets/first" }));

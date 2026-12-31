@@ -23,25 +23,29 @@ The view reads the [management operation list](../management.md) at `GET /api/ma
 | Need | Source | Code |
 | --- | --- | --- |
 | Services, loaded or not | `GET /api/status`, `providers.running` (blue) and `providers.notStarted` (gray) | [`registry.rs`](../../crates/azure-double-provider/src/registry.rs) |
-| Which listener belongs to just one service | `hosts` on each running service, the listeners it serves | [Provider registry](../../crates/azure-double-provider/src/registry.rs) |
+| Which service answered | `service` on the request log entry; else `hosts` on each running service, the listeners it serves | [Request log](../management.md#request-log), [provider registry](../../crates/azure-double-provider/src/registry.rs) |
 | Requests | `GET /api/management/requests?after=<last sequence>&limit=500`, polled once a second; each entry carries its `sequence`, and its `correlationId` when the response had one | [Management API](../management.md#request-log) |
 | Raw trace | The entry as the list gave it. When the pane opens, one `GET /api/management/requests?after=<sequence - 1>&limit=1` says whether the log still holds it; if not, the pane says so | [Management API](../management.md#request-log) |
-| Resources | `GET /api/management/monitor/activity-log?after=`: a successful write adds a resource, a delete removes it, and the id supplies subscription, resource group, type and name | [Monitor](../providers/monitor/README.md) |
+| Resources | `GET /api/management/monitor/activity-log?after=`: a successful write adds a resource, a successful delete removes it, and the id supplies subscription, resource group, type and name. A delete answered `202 Accepted` comes from the request log instead, as [Deleted resources](#deleted-resources) describes | [Monitor](../providers/monitor/README.md) |
 | Tenants | `GET /api/management/tenants` | [Management](../management.md) |
 
 A provider installed later, or a resource type nobody planned for, appears with no change to the view, because boxes come from the status report and resources come from resource ids. The browser tests register a provider the page has never heard of and a resource type that no code names.
 
 ### Attribution
 
-Request log entries carry the listener that received the request, not the service that answered. A request ends at a service box only when exactly one running service serves that listener. When several services share a listener, the dot ends at the hub. Requests on the portal's own listener get no dot, so the view's polling never draws itself.
+A request log entry carries the listener that received the request and, when a service's route answered it, that `service`. A request ends at the box of the `service` the entry names, if that service is running. Otherwise it ends at the only running service on its listener. When neither identifies one, such as an unmatched request on a listener that several services share, the dot ends at the hub. Requests on the portal's own listener get no dot, so the view's polling never draws itself.
 
-The hub a request passes through follows its listener: Resource Manager requests go through the Resource Manager hub, requests on the portal's listener through none, and every other listener, including one the view has no name for, through the Entra hub. A listener that no running service declares ends at its hub, and so does one that two services declare. The view never picks a service without that evidence. A service named `clients`, `arm` or `entra` gets the node id `service:<name>`, so it never collides with a hub or with the Clients node.
+The hub a request passes through follows its listener: Resource Manager requests go through the Resource Manager hub, requests on the portal's listener through none, and every other listener, including one the view has no name for, through the Entra hub. The view never picks a service without that evidence. A service named `clients`, `arm` or `entra` gets the node id `service:<name>`, so it never collides with a hub or with the Clients node.
 
-The view matches `properties.requestSequence` in the Activity Log to `sequence` in the request log. If a write arrives before the request list reaches that number, the page reads the event again on the next poll. The page uses the matching request's listener when it has the request. Otherwise it uses the Resource Manager listener because the Activity Log records Resource Manager writes. If no single running service declares that listener, the resource stays on the Resource Manager hub. Only a successful `write` adds a resource and only a successful `delete` removes one.
+The view matches `properties.requestSequence` in the Activity Log to `sequence` in the request log. If a write arrives before the request list reaches that number, the page reads the event again on the next poll. The page finds the resource's service from the matching request in the same way. Without that request, it uses the only running service on the Resource Manager listener, because the Activity Log records Resource Manager writes. When neither identifies one, the resource stays on the Resource Manager hub. Only a successful `write` adds a resource.
+
+### Deleted resources
+
+A successful `delete` in the Activity Log removes its resource. The Activity Log leaves out a delete answered `202 Accepted`, so the page takes that from the request log: after such a delete, a `GET` or `HEAD` of the resource that its service's route answers with 404 removes the resource and the resources under it. A later successful `PUT` or `PATCH` ends the wait. The page sends no such read itself, so a resource that no client reads after its delete stays in the view.
 
 ### Clients
 
-The request log keeps no user agent, so every caller is one generic **Clients** node.
+The request log keeps no user agent, so the graph draws every caller as one **Clients** node. The trace shows the `client` label when the log has one.
 
 ### Scope levels
 
@@ -77,7 +81,8 @@ The extension is browser code under `portal/extensions/observability`: a page an
 - **Aborted requests.** The request log records a request only when its answer is ready. The view cannot show a disconnect that leaves no entry.
 - **Management groups.** The [tenant list](../management-reference.md) supplies tenants, not management groups. Each tenant node uses `tenant:<tenant>` as its ID and `displayName` as its label, or the tenant ID if the display name is empty.
 - **Subscriptions and resource groups.** They come from the resource ids in Activity Log writes, so a subscription or group that has had no write shows nothing.
-- **Clients.** Every caller is one node. The trace names the client when the log does.
+- **Clients.** The graph draws every caller as one **Clients** box. The trace shows the `client` label when the log has one.
+- **Some deletes.** A resource deleted with a `202 Accepted` answer stays until a client's read of it answers 404.
 - **Older traffic.** The ring holds 1000 requests. A trace the log has dropped says so and shows the copy the page read.
 - **Reads and refused writes.** The Activity Log projects only accepted writes and deletes, so a read or a write that failed adds no resource.
 

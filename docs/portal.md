@@ -91,13 +91,13 @@ The platform core always runs, so **Running services** always has rows. **Integr
 
 Run `azure-double start`, open the portal URL it prints and select **Observe services** in the header, or **Monitoring** > **Observability** in the navigation. Blue boxes are running services. Dashed gray boxes say **Not loaded**. Turn on **Hide services that are not loaded** to see only the services in this run.
 
-Send a request from your application after the graph appears. A dot travels to the service that answered and returns. It is green for a status below 400 and red for an error. With reduced motion, the dot stays at the receiver. A request that no service's route matches, on a listener that several services share, ends at a hub. The portal's own requests don't appear.
+Send a request from your application after the graph appears. A dot travels to the service that answered and returns. It is green for a status below 400 and red for an error. With reduced motion, the dot stays at the receiver. A request that no service's route matches ends, in red, at the service when only one serves that listener, and at a hub when several share it. The portal's own requests don't appear.
 
 Select a dot, or **Open trace** on a recent request, to see its entry in the [request log](management.md#request-log): its method, path, status, timing and, when the log has them, the service, the client and the correlation ID. It omits the query string, headers and bodies. Press Escape to return to the graph or table.
 
 To link to one request's trace, add its sequence number to the page's address, such as `<portal>/index.html#page?provider=observability&id=view&sequence=42`. When the log no longer holds that request, the pane says so.
 
-Expand a service with **+** to see resources from successful writes in the Activity Log. This isn't an inventory: a resource with no recorded write doesn't appear. The [observability design](design/portal-observability.md#attribution) explains how the page connects a write to its request.
+Expand a service with **+** to see resources from successful writes in the Activity Log. This isn't an inventory: a resource with no recorded write doesn't appear. A resource deleted with a `202 Accepted` answer stays until a client reads it again and gets 404. The [observability design](design/portal-observability.md#attribution) explains how the page connects a write to its request.
 
 ## Manage the emulated services
 

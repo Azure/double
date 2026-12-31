@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import * as model from "../observability/model.js";
-import { applyEvents, buildModel, dotOf, levelsOf, parseResourceId, remember, servicesOf, tenantNames, traceOf } from "../observability/model.js";
+import { applyDeletes, applyEvents, buildModel, dotOf, levelsOf, parseResourceId, remember, servicesOf, tenantNames, traceOf } from "../observability/model.js";
 
 const report = (running, notStarted = []) => ({ providers: { running, notStarted } });
 const run = (name, hosts) => ({ name, summary: "", reason: "asked for", hosts });
@@ -82,6 +82,30 @@ describe("resources", () => {
     assert.deepEqual(added.map((r) => [r.name, r.type, r.owner]), [["w1", "Microsoft.Anything/things", "storage"]]);
     applyEvents(known, [sub("s1", "g1", "w1", { operationName: { value: "Microsoft.Anything/things/delete" } })], new Map(), services);
     assert.equal(known.size, 0);
+  });
+
+  test("removes a resource deleted with 202 only once its own route answers 404, and ignores an older write", () => {
+    const resource = "/subscriptions/s1/resourceGroups/g1/providers/Microsoft.Anything/things/w1";
+    const request = (sequence, method, status, over = {}) => ({ sequence, host: "resourceManager", method, path: resource, status, answeredBy: "route:things", ...over });
+    const known = new Map();
+    const deletes = new Map();
+    applyEvents(known, [sub("s1", "g1", "w1")], new Map(), services);
+    applyDeletes(known, deletes, [request(2, "GET", 404)]);
+    assert.equal(known.size, 1, "a 404 with no delete pending");
+    applyDeletes(known, deletes, [request(3, "DELETE", 202), request(4, "GET", 200), request(5, "GET", 404, { answeredBy: "fault:flaky" })]);
+    assert.equal(known.size, 1, "the delete has not finished");
+    applyDeletes(known, deletes, [request(6, "GET", 404)]);
+    assert.equal(known.size, 0);
+    applyEvents(known, [sub("s1", "g1", "w1")], new Map(), services, deletes);
+    assert.equal(known.size, 0, "a write from before the delete, read late");
+    applyEvents(known, [sub("s1", "g1", "w1", { properties: { requestSequence: "7" } })], new Map(), services, deletes);
+    assert.equal(known.size, 1, "created again");
+
+    applyDeletes(known, deletes, [request(8, "DELETE", 202), request(9, "PUT", 200), request(10, "GET", 404)]);
+    assert.equal(known.size, 1, "a later write ends the wait");
+    const group = "/subscriptions/s1/resourcegroups/g1";
+    applyDeletes(known, deletes, [request(11, "DELETE", 202, { path: group }), request(12, "GET", 404, { path: group })]);
+    assert.equal(known.size, 0, "a deleted parent takes its resources");
   });
 
   test("ignores a failed write", () => {

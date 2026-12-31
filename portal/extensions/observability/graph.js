@@ -280,7 +280,11 @@ export function createGraph(root, options = {}) {
     const shown = visible();
     const ids = new Set(shown.map((node) => node.id));
     boxes = layout(shown, expanded);
+    // The boxes are rebuilt, so a focused button is found again by its node and keeps the focus.
+    const active = svg.getRootNode().activeElement;
+    const focused = nodesLayer.contains(active) ? active.getAttribute("data-toggle") : null;
     nodesLayer.replaceChildren(...shown.map(drawNode));
+    if (focused) [...nodesLayer.querySelectorAll("[data-toggle]")].find((toggle) => toggle.getAttribute("data-toggle") === focused)?.focus({ preventScroll: true });
     lines.replaceChildren(...model.edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to)).map((edge) => {
       const points = hopOf(edge.from, edge.to, boxes).map((p) => `${p.x},${p.y}`).join(" ");
       return el("polyline", { class: "og-line", points });

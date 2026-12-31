@@ -3,7 +3,7 @@
 // the reusable graph canvas next to it. It names no provider.
 
 import { createGraph } from "./graph.js";
-import { applyEvents, buildModel, dotOf, remember, servicesOf, tenantNames, traceOf } from "./model.js";
+import { applyDeletes, applyEvents, buildModel, dotOf, remember, servicesOf, tenantNames, traceOf } from "./model.js";
 
 const POLL_MS = 1000;
 const RECENT = 12;
@@ -72,6 +72,7 @@ export function mount(root, context) {
   const reducedQuery = matchMedia("(prefers-reduced-motion: reduce)");
   const entries = new Map();
   const known = new Map();
+  const deletes = new Map();
   let services = [];
   let reads;
   let tenants = [];
@@ -236,7 +237,8 @@ export function mount(root, context) {
       // An event names its request by sequence, so it waits until that request has been read: applying it sooner
       // would put its resource on the hub, and the cursor would move past it. It is read again at the next poll.
       const ready = events.filter((event) => Number(event.properties?.requestSequence) <= lastRequest);
-      const added = applyEvents(known, ready, entries, services);
+      applyDeletes(known, deletes, requests);
+      const added = applyEvents(known, ready, entries, services, deletes);
       if (ready.length) lastEvent = Number(ready[ready.length - 1].properties?.requestSequence) || lastEvent;
       redraw();
       const fresh = [];

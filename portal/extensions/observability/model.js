@@ -123,12 +123,37 @@ export function parseResourceId(id) {
   return { subscription, resourceGroup, type: `${parts[0]}/${types.join("/")}`, name: parts[parts.length - 1] };
 }
 
+const within = (id, parent) => id === parent || id.startsWith(`${parent}/`);
+
+/**
+ * The Activity Log leaves out a delete answered `202 Accepted`, so the request log says when it has
+ * finished: a later read of the resource answers 404, and the resource and its children leave
+ * `known`. `deletes` maps a lowercase resource id to 0 while its delete is pending, then to the
+ * sequence of that 404.
+ */
+export function applyDeletes(known, deletes, requests) {
+  for (const { host, method, path, status, answeredBy, sequence } of requests) {
+    if (host !== "resourceManager") continue;
+    const key = path.toLowerCase().replace(/\/$/, "");
+    if (method === "DELETE" && status === 202) deletes.set(key, 0);
+    else if (deletes.get(key) !== 0) continue;
+    // A later write means the resource is wanted again.
+    else if ((method === "PUT" || method === "PATCH") && status < 400) deletes.delete(key);
+    // Only the resource's own route proves it is gone, not a fault rule or an unserved path.
+    else if ((method === "GET" || method === "HEAD") && status === 404 && answeredBy?.startsWith("route:")) {
+      deletes.set(key, sequence);
+      for (const id of known.keys()) if (within(id, key)) known.delete(id);
+    }
+  }
+}
+
 /**
  * Applies Activity Log events to `known`, a map from lowercase resource id to resource: a succeeded
  * write adds or keeps the resource and a succeeded delete removes it. `entries` maps a request's
- * sequence to its request log entry, which says which service took the write.
+ * sequence to its request log entry, which says which service took the write. A write older than
+ * a finished delete in `deletes` adds nothing.
  */
-export function applyEvents(known, events, entries, services) {
+export function applyEvents(known, events, entries, services, deletes = new Map()) {
   const added = [];
   for (const event of events) {
     if (event.status?.value !== "Succeeded") continue;
@@ -139,7 +164,8 @@ export function applyEvents(known, events, entries, services) {
     if (verb === "delete") { known.delete(key); continue; }
     // Only a write adds a resource: the Activity Log names its operation as <type>/write or <type>/delete.
     if (verb !== "write") continue;
-    if (known.has(key)) continue;
+    const written = Number(event.properties?.requestSequence);
+    if (known.has(key) || [...deletes].some(([id, gone]) => gone > written && within(key, id))) continue;
     // The Activity Log holds only Resource Manager writes, so an event whose request has left the log still proves that listener.
     // A request still in the log says which service answered it; if it has no one owner, the hub keeps the resource.
     const seen = entries.get(Number(event.properties?.requestSequence)) ?? { host: "resourceManager" };
