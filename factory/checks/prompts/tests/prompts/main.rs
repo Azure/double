@@ -195,6 +195,18 @@ const TESTS: &[harness::Test] = &[
         image::a_client_sdk_image_on_a_continued_line_is_read,
     ),
     (
+        "a_client_sdk_image_on_a_line_continued_by_the_escape_character_is_refused",
+        image::a_client_sdk_image_on_a_line_continued_by_the_escape_character_is_refused,
+    ),
+    (
+        "a_client_sdk_image_on_a_line_continued_by_the_escape_character_is_read",
+        image::a_client_sdk_image_on_a_line_continued_by_the_escape_character_is_read,
+    ),
+    (
+        "a_client_sdk_image_after_a_byte_order_mark_is_read",
+        image::a_client_sdk_image_after_a_byte_order_mark_is_read,
+    ),
+    (
         "an_unpinned_client_sdk_image_never_reaches_the_engine",
         image::an_unpinned_client_sdk_image_never_reaches_the_engine,
     ),

@@ -839,6 +839,37 @@ pub(crate) fn a_client_sdk_image_on_a_continued_line_is_read() {
     assert_eq!(sdk_containers(&tree), [SDK]);
 }
 
+/// A Containerfile's `escape` directive names the character that continues a line, so an
+/// unpinned image on a line continued with it is refused.
+pub(crate) fn a_client_sdk_image_on_a_line_continued_by_the_escape_character_is_refused() {
+    let (tagged, _) = SDK.split_once('@').unwrap();
+    refuses_sdk("client-escape", "# escape=`\nFROM `\n   ", tagged);
+}
+
+/// A pinned image on a line continued with the escape character is the one that compiles. The
+/// directive's name is in any case, spaces can surround its parts, and it can follow another.
+pub(crate) fn a_client_sdk_image_on_a_line_continued_by_the_escape_character_is_read() {
+    let tree = Tree::new("client-escape-pinned");
+    tree.install_engine();
+    let from = "# syntax=docker/dockerfile:1\n#  Escape = ` \nFROM `\n# The SDK.\n   ";
+    let result = check_client_project(
+        &tree,
+        "graph",
+        &format!("{from} {SDK}"),
+        "dotnet/Client.csproj",
+        "int answer = 42;",
+        "58",
+    );
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK]);
+}
+
+/// A byte order mark before the first instruction doesn't hide it.
+pub(crate) fn a_client_sdk_image_after_a_byte_order_mark_is_read() {
+    let (tagged, _) = SDK.split_once('@').unwrap();
+    refuses_sdk("client-bom", "\u{feff}FROM", tagged);
+}
+
 /// Asserts that the check refuses the image `sdk` that `instruction` names, naming the
 /// Containerfile, and compiles in no image at all.
 fn refuses_sdk(name: &str, instruction: &str, sdk: &str) {
