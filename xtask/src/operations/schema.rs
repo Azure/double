@@ -5,6 +5,7 @@
 use std::fmt::Write as _;
 
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value as Json};
 
 use super::page::is_blank;
@@ -184,6 +185,11 @@ struct Contribution {
     target: Text,
     /// What the host gives it.
     context: Text,
+}
+
+/// The entry `node` as a `T`, or what `T`'s schema refuses.
+pub(super) fn entry<T: DeserializeOwned>(node: &Node) -> Result<T, String> {
+    T::deserialize(json("entry", node)?).map_err(|error| error.to_string())
 }
 
 /// What a table's first column shows for the entry `node` of `kind`, or what the schema refuses.

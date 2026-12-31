@@ -8,11 +8,18 @@ use std::process::{self, Command, Output};
 
 /// The pages the task writes from this repository's copy of `SOURCES`, in the order it writes
 /// them.
-const COPIED: [&str; 2] = ["docs/client-endpoints.md", "docs/cli.md"];
+const COPIED: [&str; 3] = [
+    "docs/client-endpoints.md",
+    "docs/cli.md",
+    "docs/clients/README.md",
+];
 /// The sources of the `COPIED` pages that aren't in the task itself.
-const SOURCES: [&str; 2] = [
+const SOURCES: [&str; 5] = [
     "tests/acceptance/client-endpoints/cases.json",
     "crates/azure-double/src/cli/cloud/options.json",
+    "docs/clients/clients.yaml",
+    "docs/services/services.yaml",
+    "tests/acceptance/arm/suite.toml",
 ];
 const ARCHITECTURE: &str = "docs/architecture.md";
 

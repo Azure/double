@@ -73,6 +73,9 @@ impl Scratch {
         for source in [
             "tests/acceptance/client-endpoints/cases.json",
             "crates/azure-double/src/cli/cloud/options.json",
+            "docs/clients/clients.yaml",
+            "docs/services/services.yaml",
+            "tests/acceptance/arm/suite.toml",
         ] {
             let text = fs::read_to_string(
                 Path::new(env!("CARGO_MANIFEST_DIR"))
