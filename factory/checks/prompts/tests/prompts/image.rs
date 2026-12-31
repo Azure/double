@@ -814,6 +814,31 @@ pub(crate) fn a_client_sdk_image_after_a_from_flag_is_read() {
     refuses_sdk("client-platform", "FROM --platform=linux/amd64", tagged);
 }
 
+/// The start of a `FROM` instruction continued over several lines, with a comment among them.
+const CONTINUED_FROM: &str = "FROM \\\n    --platform=linux/amd64 \\\n# The SDK.\n   ";
+
+/// An unpinned image on a later line of its `FROM` instruction is refused.
+pub(crate) fn a_client_sdk_image_on_a_continued_line_is_refused() {
+    let (tagged, _) = SDK.split_once('@').unwrap();
+    refuses_sdk("client-continued", CONTINUED_FROM, tagged);
+}
+
+/// A pinned image on a later line of its `FROM` instruction is the one that compiles.
+pub(crate) fn a_client_sdk_image_on_a_continued_line_is_read() {
+    let tree = Tree::new("client-continued-pinned");
+    tree.install_engine();
+    let result = check_client_project(
+        &tree,
+        "graph",
+        &format!("{CONTINUED_FROM} {SDK}"),
+        "dotnet/Client.csproj",
+        "int answer = 42;",
+        "58",
+    );
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK]);
+}
+
 /// Asserts that the check refuses the image `sdk` that `instruction` names, naming the
 /// Containerfile, and compiles in no image at all.
 fn refuses_sdk(name: &str, instruction: &str, sdk: &str) {
