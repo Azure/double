@@ -2,5 +2,6 @@
   "file": "docs/images/portal-fault-integer-refusal.png",
   "doc": "docs/portal.md",
   "page": "faults.html",
-  "script": "portal/scripts/capture-faults-screenshots.mjs"
+  "script": "portal/scripts/capture-faults-screenshots.mjs",
+  "fingerprint": "c160eaf9ed58a9743cb6382b83389b66"
 }
