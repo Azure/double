@@ -62,7 +62,7 @@ For the Contoso Expenses sample, the task builds the sample's dev container imag
 
 ## Pull request labels
 
-The Label pull requests workflow runs after a push to `main` and on demand, not on a pull request. It adds the area labels that group the [release notes](releases.md#release-note-headings), with permission to write pull requests, and runs only the code of `main`.
+The [Label pull requests workflow](../.github/workflows/label-pull-requests.yml) runs after a push to `main` and on demand, not on a pull request. It adds the area labels that group the [release notes](releases.md#release-note-headings), with permission to write pull requests, and runs only the code of `main`.
 
 ## Test coverage
 
