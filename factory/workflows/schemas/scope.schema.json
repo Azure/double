@@ -93,7 +93,7 @@
             "pattern": "^[a-z0-9][a-z0-9-]*$"
           },
           "quote": {
-            "description": "One whole block of the use case, copied as written. Line breaks and runs of spaces may be single spaces; a list item drops its marker.",
+            "description": "One whole block of the use case, copied as written. Line breaks and runs of spaces may be single spaces; a list item may drop its marker.",
             "$ref": "common.schema.json#/$defs/text"
           },
           "names": {

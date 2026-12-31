@@ -4,9 +4,10 @@
 //! and each name it lists, or say in an `unsupported` entry why they can't.
 use crate::{
     Defect, defect,
-    markdown::{self, Document, collapse},
+    markdown::{self, Block, Document, Kind, collapse},
     scope::{items, text},
 };
+use azure_double_markdown::without_list_markers;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -40,10 +41,9 @@ pub(crate) fn account(scope: &Value, use_case: Option<&str>, required: bool) -> 
         return defects;
     }
     let document = markdown::parse(use_case);
-    let blocks: Vec<&str> = document.blocks.iter().map(|b| b.text.as_str()).collect();
     for requirement in requirements {
         let quote = collapse(text(requirement, "quote"));
-        if let Some(code) = misquoted(&quote, &blocks) {
+        if let Some(code) = misquoted(&quote, &document.blocks) {
             defects.push(defect(code, text(requirement, "id")));
         }
     }
@@ -73,16 +73,22 @@ fn names(requirement: &Value) -> Vec<Defect> {
     defects
 }
 
+/// Whether `quote` is the whole of `block`. A list item's quote may start with a list marker,
+/// which isn't compared.
+fn quotes(quote: &str, block: &Block) -> bool {
+    block.text == quote || block.kind == Kind::Item && block.text == without_list_markers(quote)
+}
+
 /// Why a quote isn't one whole block of the use case, if it isn't.
-fn misquoted(quote: &str, blocks: &[&str]) -> Option<&'static str> {
-    if blocks.contains(&quote) {
+fn misquoted(quote: &str, blocks: &[Block]) -> Option<&'static str> {
+    if blocks.iter().any(|block| quotes(quote, block)) {
         return None;
     }
     let contained = blocks
         .iter()
-        .filter(|block| quote.contains(**block))
+        .filter(|block| quote.contains(&block.text))
         .count();
-    let part = !quote.is_empty() && blocks.iter().any(|block| block.contains(quote));
+    let part = !quote.is_empty() && blocks.iter().any(|block| block.text.contains(quote));
     if contained >= 2 || part {
         Some("quote-not-one-block")
     } else {
@@ -94,12 +100,11 @@ fn misquoted(quote: &str, blocks: &[&str]) -> Option<&'static str> {
 /// heading; every set-aside quote and heading is in the use case.
 fn accounted(scope: &Value, document: &Document) -> Vec<Defect> {
     let mut defects = Vec::new();
-    let mut quoted: BTreeSet<String> = items(scope, "requirements")
+    let mut quoted: Vec<String> = items(scope, "requirements")
         .iter()
         .map(|requirement| collapse(text(requirement, "quote")))
         .collect();
     let mut headings = BTreeSet::new();
-    let blocks: BTreeSet<&str> = document.blocks.iter().map(|b| b.text.as_str()).collect();
     for entry in items(scope, "set_aside") {
         if entry.get("heading").is_some() {
             let heading = collapse(text(entry, "heading"));
@@ -109,15 +114,15 @@ fn accounted(scope: &Value, document: &Document) -> Vec<Defect> {
             headings.insert(heading);
         } else {
             let quote = collapse(text(entry, "quote"));
-            if !blocks.contains(quote.as_str()) {
+            if !document.blocks.iter().any(|block| quotes(&quote, block)) {
                 defects.push(defect("quote-not-in-use-case", quote.clone()));
             }
-            quoted.insert(quote);
+            quoted.push(quote);
         }
     }
     for block in &document.blocks {
         let set_aside = block.headings.iter().any(|h| headings.contains(h));
-        if !set_aside && !quoted.contains(&block.text) {
+        if !set_aside && !quoted.iter().any(|quote| quotes(quote, block)) {
             defects.push(defect("use-case-unaccounted", block.text.clone()));
         }
     }

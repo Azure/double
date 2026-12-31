@@ -10,7 +10,8 @@
 //! checks that compare a fragment with a page's anchors find the same anchors and read a
 //! fragment the same way.
 //! [`outside_code`], [`lines`], and [`without_code`] say which text of a page is prose rather
-//! than code, [`fenced`] reads the fenced code blocks, and [`definition`] reads the target of a
+//! than code, [`without_list_markers`] drops the list item markers that start a line,
+//! [`fenced`] reads the fenced code blocks, and [`definition`] reads the target of a
 //! link reference definition. [`tables`] finds a page's tables and counts the cells of each row
 //! as written, and [`cell_texts`] gives the text each table cell shows.
 //! [`source_rows`] distinguishes table headers from body rows and reads every cell as written.
@@ -107,7 +108,7 @@ mod top_level;
 
 pub use anchors::{Heading, anchors, definition, headings};
 pub use blocks::between;
-pub use lines::{fenced, lines, outside_code, without_code};
+pub use lines::{fenced, lines, outside_code, without_code, without_list_markers};
 pub use percent::{decoded, names};
 pub use tables::{SourceRow, Table, cell_texts, header_cell_labels, source_rows, tables};
 pub use top_level::{Block, top_level};
