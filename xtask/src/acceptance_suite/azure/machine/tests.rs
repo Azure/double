@@ -261,6 +261,7 @@ fn the_script_holds_only_files_that_git_tracks() {
 }
 
 /// A link in place of a tracked file, or of a folder above it, can lead to any file on this machine.
+#[cfg(unix)]
 #[test]
 fn a_link_on_the_path_of_a_tracked_file_is_refused() {
     for (name, linked) in [
