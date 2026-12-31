@@ -206,7 +206,7 @@ Fictional beach photo notes
 
 ## Use Queue Storage in Azure Double
 
-Start Azure Double with the [`--queue-port` option](../../start-azure-double.md#default-ports), for example `azure-double start --queue-port 7406`. [Sign in with the Azure CLI](../arm/README.md#sign-in-with-the-azure-cli), [create a resource group](../arm/README.md#create-and-read-resource-groups), and create a storage account in it through Resource Manager, as you would in Azure:
+Start Azure Double with the [`--queue-port` option](../../start-azure-double.md#default-ports), for example `azure-double start --queue-port 7406`. [Sign in with the Azure CLI](../../clients/azure-cli.md#sign-in), [create a resource group](../arm/README.md#create-and-read-resource-groups), and create a storage account in it through Resource Manager, as you would in Azure:
 
 ```sh
 az group create --name queues --location westus

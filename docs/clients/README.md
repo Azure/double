@@ -8,6 +8,6 @@ Each table lists the released clients of one language or kind of tool: whether t
 
 ## Command-Line Tools
 
-| Status | Client | Version | Note | Services |
-|---|---|---|---|---|
-| 🟡 | [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli) (`azure-cli`) | [2.94.1](../../tests/acceptance/arm/suite.toml) | Signs in only with [authority validation turned off](../services/entra/README.md#differences-from-azure) | [Azure Resource Manager](../services/arm/README.md), [Microsoft Entra ID](../services/entra/README.md), [Microsoft Graph](../services/graph/README.md), [Azure Storage](../services/storage/README.md) |
+| Status | Client | Version | Note | Setup | Services |
+|---|---|---|---|---|---|
+| 🟡 | [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli?view=azure-cli-latest) (`azure-cli`) | [2.94.1](../../tests/acceptance/arm/suite.toml) | Signs in only with [authority validation turned off](../services/entra/README.md#differences-from-azure) | [Set up Azure CLI](azure-cli.md) | [Azure Resource Manager](../services/arm/README.md), [Microsoft Entra ID](../services/entra/README.md), [Microsoft Graph](../services/graph/README.md), [Azure Storage](../services/storage/README.md) |

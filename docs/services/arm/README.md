@@ -1,6 +1,6 @@
 # Azure Resource Manager
 
-Use the [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) listener to register Azure Double as a cloud with the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli) to [read a subscription](#read-a-subscription) by ID, to [list subscriptions](#list-subscriptions), to [list tenants](#list-tenants), to [list locations](#list-locations), to [sign in with the Azure CLI](#sign-in-with-the-azure-cli), and to work with [resource groups](#create-and-read-resource-groups). Registration changes the CLI configuration. It does not sign you in or create any resources. With a Resource Manager token, you can also [create, read and delete Key Vault vaults](#key-vault-vaults).
+Use the [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) listener to register Azure Double as a cloud with the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli) to [read a subscription](#read-a-subscription) by ID, to [list subscriptions](#list-subscriptions), to [list tenants](#list-tenants), to [list locations](#list-locations), and to work with [resource groups](#create-and-read-resource-groups). The [Azure CLI page](../../clients/azure-cli.md) gives the commands that register the cloud and sign in. With a Resource Manager token, you can also [create, read and delete Key Vault vaults](#key-vault-vaults).
 
 ## What it emulates
 
@@ -36,60 +36,17 @@ A note beside a status narrows it.
 
 ## Register a local cloud
 
-In a disposable container with outbound networking disabled, [start Azure Double](../../start-azure-double.md) with the default ports. Open another Bash terminal in the same container. The subshell uses a fresh Azure CLI configuration, restores the previous selection and removes the test cloud.
-
-```bash
-(
-  set -e
-  AZURE_CONFIG_DIR=$(mktemp -d)
-  export AZURE_CONFIG_DIR
-  export AZURE_CORE_COLLECT_TELEMETRY=false AZURE_CORE_CHECK_VERSION=false
-  export AZURE_EXTENSION_USE_DYNAMIC_INSTALL=no
-  azure-double certificate export > "$AZURE_CONFIG_DIR/root.pem"
-  export REQUESTS_CA_BUNDLE="$AZURE_CONFIG_DIR/root.pem"
-  arm=https://localhost:7401
-  curl -fsS --cacert "$REQUESTS_CA_BUNDLE" -o /dev/null -w 'Metadata: %{http_code}\n' "$arm/metadata/endpoints?api-version=2022-09-01"
-  previous=$(az cloud show --query name -o tsv)
-  az cloud register --name AzureDouble --endpoint-resource-manager "$arm"
-  az cloud set --name AzureDouble --only-show-errors
-  az cloud show --query endpoints.resourceManager -o tsv
-  az cloud set --name "$previous" --only-show-errors
-  az cloud unregister --name AzureDouble
-)
-```
-
-The first line shows the HTTP status from `curl`. The second shows the Resource Manager address of the selected cloud:
-
-```console
-Metadata: 200
-https://localhost:7401
-```
-
-If you choose a different port, use the address from startup without its final slash. Azure CLI 2.94.1 appends `/metadata/endpoints`; a trailing slash gives it `//metadata/endpoints`, which returns `501`.
-
-The Resource Manager listener speaks HTTPS by default, so the subshell sets `REQUESTS_CA_BUNDLE`, which the Azure CLI reads, to the installation root from `azure-double certificate export`, and passes the same file to `curl` with `--cacert`. No change to the system trust store is necessary. For a listener given `--resource-manager-port`, which speaks plain HTTP, use its `http://` address and leave out the root.
+The listener serves the metadata that the Azure CLI registers a cloud from. [Register the cloud through discovery](../../clients/azure-cli.md#register-the-cloud-through-discovery) gives the commands.
 
 ## What the CLI discovers
 
 `GET /metadata/endpoints` needs no token. At `api-version=2022-09-01` it returns one cloud, and at `2019-05-01` a [list of two clouds](#the-list-of-clouds). The `2022-09-01` response contains the cloud name, the running Resource Manager, sign-in authority and [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview) addresses, and the cloud profile's Resource Manager audiences. By default, the cloud is `AzureDouble` and the audiences are the public cloud's, `https://management.core.windows.net/` and `https://management.azure.com/`. Under [`--addressing named`](../../start-azure-double.md#choose-the-addressing), Azure Double's own cloud, the name is the name suffix, such as `azure-double.localhost`, and the one audience is `https://management.<suffix>/`. The cloud profile lives in [`azure-double-cloud`](../../../crates/azure-double-cloud/src/lib.rs), so the response, the `az cloud register` command that `azure-double start` prints, and the audiences Resource Manager accepts can't disagree. The [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) suffix appears only when the Key Vault origin is a wildcard, as it is under `--addressing named`. The suffix locates the one vault the instance serves, the name that the Key Vault configuration's [`vaultName`](../key-vault/configure.md) puts in place of the `*`; a request for any other name under the suffix gets `421 Misdirected Request`. The suffix is the wildcard's host and port, for example `vault.azure-double.localhost:7404` for `https://*.vault.azure-double.localhost:7404`. The CLI adds a leading dot.
 
-Azure CLI 2.94.1 keeps the address you pass to `az cloud register` in `endpoints.resourceManager`, without a trailing slash. It copies the first published audience, `https://management.core.windows.net/`, into `endpoints.management` and `endpoints.activeDirectoryResourceId`, the same audience the printed command gives. The response gives the sign-in authority's address with a trailing slash, as `azure-double start` prints it, and the printed command gives it without one. The Azure CLI drops that slash before it signs in ([`_get_authority_url`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/auth/identity.py#L416-L433)), so a cloud registered through discovery and one registered with the printed command sign in at the same authority.
-
 Specify `api-version=2022-09-01` or `api-version=2019-05-01` exactly once. Azure Double returns `400 UnsupportedApiVersion` for a missing, empty, repeated or unsupported version. A `POST` to this path returns `405`. Azure Double defines both errors locally. Look for `route:metadata` in the [request log](../../management.md#request-log).
 
 ### The list of clouds
 
-At `api-version=2019-05-01` the response is a list: the cloud, then the same cloud named `AzureStack`, each with the fields of the `2022-09-01` response. The two entries describe the same local cloud and differ only in `name`. The name doesn't mean Azure Double emulates Azure Stack Hub. The Azure CLI's [guide for air-gapped clouds](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/doc/use_cli_in_airgapped_clouds.md#L58-L67) documents `ARM_CLOUD_METADATA_URL` with this version:
-
-```bash
-export AZURE_CONFIG_DIR="$PWD/azure-double-cli"
-export ARM_CLOUD_METADATA_URL='https://localhost:7401/metadata/endpoints?api-version=2019-05-01'
-export SSL_CERT_FILE="$PWD/azure-double-bundle.pem"
-az cloud list --output table
-az cloud set -n AzureStack
-```
-
-`azure-double-bundle.pem` is the [bundle of the public roots and Azure Double's root](../../container-image.md#export-the-root-certificate). The Azure CLI fetches `ARM_CLOUD_METADATA_URL` with Python's default trust, which `SSL_CERT_FILE` sets. With `ARM_CLOUD_METADATA_URL` set, `az cloud list` in a fresh configuration folder shows only the two clouds of the list.
+At `api-version=2019-05-01` the response is a list: the cloud, then the same cloud named `AzureStack`, each with the fields of the `2022-09-01` response. The two entries describe the same local cloud and differ only in `name`. The name doesn't mean Azure Double emulates Azure Stack Hub. The Azure CLI's [guide for air-gapped clouds](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/doc/use_cli_in_airgapped_clouds.md#L58-L67) documents `ARM_CLOUD_METADATA_URL` with this version, and [Read the list of clouds](../../clients/azure-cli.md#read-the-list-of-clouds) gives the commands.
 
 The `AzureStack` name is for the `AzureCLI@2` Azure Pipelines task, which [selects the cloud named by the environment of its service connection](https://github.com/microsoft/azure-pipelines-tasks/blob/75ccefade2d3312d2abd84538a9c867dbdd7d204/Tasks/AzureCLIV2/azureclitask.ts#L448-L451). Sign-in from that task isn't supported or tested, and [#394](https://github.com/Azure/double/issues/394) tracks it.
 
@@ -291,33 +248,7 @@ The fields follow the [REST specification](https://github.com/Azure/azure-rest-a
 
 ## Sign in with the Azure CLI
 
-The Azure CLI lists subscriptions when it signs in, so `az login` works against Azure Double once a tenant holds a subscription. These steps use Azure CLI 2.94.1 and HTTPS listeners, such as those of the [container image](../../container-image.md).
-
-1. [Import a tenant](../../management.md#tenants) with an application that has a password credential and service principals for the application and Resource Manager, as in the [build guide's seed](../../building.md), plus a [subscription](../../management.md#subscriptions). `azure-double init` writes such a tenant, as [Create a seed for the Azure CLI](../../cli.md#create-a-seed-for-the-azure-cli) describes.
-2. Give the Azure CLI its own profile folder, a bundle of the public roots and Azure Double's root, as in [Export the root certificate](../../container-image.md#export-the-root-certificate), and turn off instance discovery. [MSAL 1.39.0's instance discovery](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/authority.py#L157-L175) asks the public sign-in service about any authority it doesn't know, and the Azure CLI has no setting that points it at the authority's own discovery address. The [Azure CLI reads `core.instance_discovery`](https://github.com/Azure/azure-cli/blob/azure-cli-2.94.1/src/azure-cli-core/azure/cli/core/_profile.py#L983-L991) as an on/off switch, which `AZURE_CORE_INSTANCE_DISCOVERY` sets. **Turning instance discovery off also turns off authority validation**: the Azure CLI then signs in at the authority it's given without checking it. The setting stays in the test environment, outside the application's code, so [Work with the clients customers ship](../../design/principles.md#p4-work-with-the-clients-customers-ship) accepts it; [#389](https://github.com/Azure/double/issues/389) reviews that decision, and [Instance discovery](../entra/README.md#instance-discovery) explains it.
-
-   ```bash
-   export AZURE_CONFIG_DIR="$PWD/azure-double-cli" REQUESTS_CA_BUNDLE="$PWD/azure-double-bundle.pem" AZURE_CORE_INSTANCE_DISCOVERY=false
-   ```
-
-3. Register the cloud with the command that `azure-double start` prints, select it, sign in as the application, and list the subscriptions. Replace the fictional IDs and password with your tenant's.
-
-   ```bash
-   az cloud register --name AzureDouble --endpoint-resource-manager https://localhost:7401/ --endpoint-active-directory https://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://localhost:7403/ --skip-endpoint-discovery
-   az cloud set --name AzureDouble
-   az login --service-principal --username f89f4970-a34c-4772-b37d-6d3a55269bdc --password not-a-real-secret --tenant 975b7a10-c962-476d-89ce-5bbafa8c8941 --output table
-   az account list --output table
-   ```
-
-`az account list` shows the tenant's subscriptions:
-
-```console
-Name          CloudName    SubscriptionId                        TenantId                              State    IsDefault
-------------  -----------  ------------------------------------  ------------------------------------  -------  -----------
-Contoso Test  AzureDouble  f0c2d8a4-6c1e-4a52-9a43-2a4b0d1c7e01  975b7a10-c962-476d-89ce-5bbafa8c8941  Enabled  True
-```
-
-For a tenant without subscriptions, add `--allow-no-subscriptions` to `az login`. The separate `AZURE_CONFIG_DIR` keeps your own Azure CLI profile unchanged. Remove that folder to forget the sign-in.
+The [Azure CLI page](../../clients/azure-cli.md#sign-in) gives the steps, and the authority check that they turn off.
 
 ## Create and read resource groups
 
@@ -510,9 +441,17 @@ Azure Double implements 4 of 7 operations of Microsoft.Resources subscriptions 2
 
 ## Point a client at the emulator
 
-Both clients that the location list is tested with reach Azure Double through a documented setting. The addresses below are the default ones.
+The location list is tested with two clients, which reach Azure Double through a documented setting. The [Azure CLI page](../../clients/azure-cli.md) says how to register the cloud and sign in; then run `az account list-locations`.
 
-- `azure-cli` 2.94.1: register and select a cloud whose Resource Manager endpoint is `https://localhost:7401`, with [`az cloud register` and `az cloud set`](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli?view=azure-cli-latest). [Sign in with the Azure CLI](#sign-in-with-the-azure-cli) gives the commands and the certificate setting. Then run `az account list-locations`.
+<!-- clients:start -->
+<!-- Generated by `cargo xtask pages` from docs/clients/clients.yaml. Don't edit it by hand. -->
+| Status | Client | Version | Note | Setup |
+|---|---|---|---|---|
+| 🟡 | [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli?view=azure-cli-latest) (`azure-cli`) | [2.94.1](../../../tests/acceptance/arm/suite.toml) | Signs in only with [authority validation turned off](../entra/README.md#differences-from-azure) | [Set up Azure CLI](../../clients/azure-cli.md) |
+<!-- clients:end -->
+
+The SDK takes the Resource Manager address, `https://localhost:7401` by default, in code:
+
 - `azure-mgmt-resource-subscriptions` 1.0.0: pass `base_url="https://localhost:7401"` to the [`SubscriptionClient` constructor](https://learn.microsoft.com/en-us/python/api/azure-mgmt-resource-subscriptions/azure.mgmt.resource.subscriptions.subscriptionclient?view=azure-python), with a credential that returns a token from the local authority. The [SDK location tests](../../../tests/acceptance/arm/list_locations_sdk.py) also pass the path of the exported root certificate as `connection_verify`, so the client verifies the listener's certificate.
 
 ## Coverage
@@ -798,7 +737,6 @@ The listener serves `PUT`, `GET` and `DELETE` on `/subscriptions/{subscriptionId
 - A [group delete](#delete-resource-groups) is decided 10 seconds after it starts on the [service clock](../../management.md#service-time), a fixed delay that is Azure Double's own.
 - Resource groups live in memory, so a restart starts with none.
 - A request whose Azure answer isn't published returns `501`, with a message that names the case. The sections on [creating and reading](#create-and-read-resource-groups), [listing](#list-resource-groups) and [deleting](#delete-resource-groups) groups list those requests.
-- Azure CLI 2.94.1 signs in only with `AZURE_CORE_INSTANCE_DISCOVERY=false`, as the [authority's differences](../entra/README.md#differences-from-azure) explain.
 
 ## Scope and evidence
 

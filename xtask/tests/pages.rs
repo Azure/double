@@ -21,10 +21,11 @@ const SOURCES: [&str; 5] = [
     "docs/services/services.yaml",
     "tests/acceptance/arm/suite.toml",
 ];
+const ARM: &str = "docs/services/arm/README.md";
 const ARCHITECTURE: &str = "docs/architecture.md";
 
 /// A workspace with this repository's copy of each of `SOURCES`, none of the `COPIED` pages, one
-/// crate, and an architecture page whose crate table is empty, removed when dropped.
+/// crate, and a service page and an architecture page whose tables are empty, removed when dropped.
 struct Scratch {
     dir: PathBuf,
 }
@@ -47,6 +48,10 @@ impl Scratch {
             (
                 "crates/tool/Cargo.toml",
                 "[package]\nname = \"tool\"\ndescription = \"Does one job.\"\n",
+            ),
+            (
+                ARM,
+                "# Azure Resource Manager\n\n<!-- clients:start -->\n<!-- clients:end -->\n",
             ),
             (
                 ARCHITECTURE,
@@ -90,7 +95,7 @@ fn repository() -> PathBuf {
 fn each_page(line: &str) -> String {
     COPIED
         .iter()
-        .chain([&ARCHITECTURE])
+        .chain([&ARM, &ARCHITECTURE])
         .map(|page| line.replace("{page}", page) + "\n")
         .collect()
 }
@@ -117,6 +122,17 @@ fn pages_writes_each_page_from_its_sources_and_then_finds_it_current() {
             "the committed {page} is the one its sources give"
         );
     }
+    let clients = |page: &str| {
+        let (_, rest) = page.split_once("<!-- clients:start -->").expect("a start");
+        let (table, _) = rest.split_once("<!-- clients:end -->").expect("an end");
+        table.replace("\r\n", "\n")
+    };
+    let committed = fs::read_to_string(repository().join(ARM)).expect("the page is readable");
+    assert_eq!(
+        scratch.page(ARM).as_deref().map(clients),
+        Some(clients(&committed)),
+        "the committed client table is the one its sources give"
+    );
     assert_eq!(
         scratch.page(ARCHITECTURE).as_deref(),
         Some(
@@ -127,6 +143,33 @@ fn pages_writes_each_page_from_its_sources_and_then_finds_it_current() {
     let current = scratch.pages(&[]);
     assert!(current.status.success(), "{}", text(&current));
     assert_eq!(text(&current), each_page("{page} is current."));
+}
+
+#[test]
+fn pages_refuses_a_service_page_without_client_markers_or_clients() {
+    let scratch = Scratch::new("clients");
+    let clients = scratch.dir.join("docs/clients/clients.yaml");
+    let listed = fs::read_to_string(&clients).expect("the clients are readable");
+    fs::write(&clients, listed.replace("[arm, ", "[")).expect("the clients are written");
+    let unlisted = scratch.pages(&["--check"]);
+    assert!(!unlisted.status.success());
+    assert!(
+        text(&unlisted).contains("docs/clients/clients.yaml lists no client of the service `arm`"),
+        "{}",
+        text(&unlisted)
+    );
+
+    fs::write(&clients, listed).expect("the clients are written");
+    fs::write(scratch.dir.join(ARM), "# Azure Resource Manager\n").expect("the page is written");
+    let unmarked = scratch.pages(&["--check"]);
+    assert!(!unmarked.status.success());
+    assert!(
+        text(&unmarked).contains(
+            "the page has no `<!-- clients:start -->` and `<!-- clients:end -->` markers"
+        ),
+        "{}",
+        text(&unmarked)
+    );
 }
 
 #[test]

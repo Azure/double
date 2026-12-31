@@ -143,6 +143,11 @@ pub(super) const ALLOWED: &[Allowed] = &[
         "Gives the Bash and PowerShell steps that sign the Azure CLI in at the local authority.",
     ),
     allow(
+        "docs/clients/azure-cli.md",
+        1,
+        "Gives the Azure CLI sign-in steps, beside the authority check that the setting turns off.",
+    ),
+    allow(
         "docs/github-actions.md",
         3,
         "Shows the variable that later Azure CLI steps of a job need to sign in at the local authority.",
@@ -154,8 +159,8 @@ pub(super) const ALLOWED: &[Allowed] = &[
     ),
     allow(
         "docs/services/arm/README.md",
-        4,
-        "Gives the Azure CLI sign-in steps, records the setting as a client gap, and describes the tests that use it.",
+        2,
+        "Describes the Azure CLI tests that use the setting.",
     ),
     allow(
         "docs/services/arm/reference.yaml",
