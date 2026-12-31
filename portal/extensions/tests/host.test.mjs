@@ -362,9 +362,10 @@ for (const scheme of SCHEMES) {
 
     test("keyboard focus on the header action and on the panel's Close button shows a ring of at least 3:1", async (t) => {
       const { page } = await openPortal(browser, t, { descriptor: installed(SAMPLE, OTHER), scheme, reducedMotion: "reduce" });
-      for (let step = 0; step < 3; step += 1) await page.keyboard.press("Tab");
+      for (let step = 0; step < 4; step += 1) await page.keyboard.press("Tab");
+      assert.ok(await page.evaluate(() => document.activeElement?.closest("[data-extension-slot]") !== null), "the fourth Tab stop, past the search box, is the header action");
       const action = await focusRingOf(page);
-      assert.equal(action.label, "", "the third Tab stop is the header action, which shows an icon and no text");
+      assert.equal(action.label, "", "the header action shows an icon and no text");
       assert.ok(action.lowest >= 3, `the header action's focus ring measures ${action.lowest.toFixed(2)}:1 and needs 3:1 (WCAG 1.4.11)`);
 
       await openResource(page, VAULT);
