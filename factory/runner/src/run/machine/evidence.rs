@@ -24,13 +24,32 @@ pub(super) fn invocation(
 }
 
 impl Run {
-    /// Notes the command that resumes the run before it takes any step. The record keeps it
+    /// Notes the command that resumes the run before it takes any step, and lifts a block that
+    /// waited for a repaired environment, so this command tries once more. The record keeps it
     /// with the run's next save, or with `kept` when the command made none, so a command that
     /// fails first leaves no entry.
     pub(crate) fn resumed(&mut self, command: Vec<String>) -> Result<(), String> {
         self.record.invocations.push(invocation(command, None)?);
         self.resumed_unsaved = true;
+        if self.environment_blocked() {
+            self.record.status = Status::Running;
+            self.record.blocked = None;
+        }
         Ok(())
+    }
+
+    pub(crate) fn environment_blocked(&self) -> bool {
+        let blocked = self.record.blocked.as_ref();
+        blocked.is_some_and(|block| block.cause == Cause::Environment)
+    }
+
+    /// What a finished step's result, waiting for its check, needs before the check runs.
+    pub(super) fn awaited(&self) -> &'static str {
+        if self.environment_blocked() {
+            "repair the environment and resume the run"
+        } else {
+            "confirm the changed check program and run `runner pin`"
+        }
     }
 
     /// Saves the resuming command noted by `resumed` unless a save already kept it.

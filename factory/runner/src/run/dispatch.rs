@@ -178,7 +178,9 @@ fn dispatch(
     let bytes = fs::read(&output).ok();
     let failure = failure.map(|detail| (program.to_vec(), detail));
     let passed = run.complete(&step, bytes.as_deref(), spent, failure)?;
-    let verdict = if run.record.pending.is_some() {
+    let verdict = if run.record.pending.is_some() && run.environment_blocked() {
+        "finished, and its check couldn't provision its environment"
+    } else if run.record.pending.is_some() {
         "finished, and its check waits for `runner pin`"
     } else if passed {
         "passed its check"

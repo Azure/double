@@ -25,8 +25,12 @@
 # from it and from no registry, and the crates step also installs cargo-deny and the advisory
 # database. Each fails naming each package the cache lacks. The engine-client step then checks
 # that the system step installed the client from the cache.
+#
+# Exits 69 when the input cache or the image lacks something a step needs, or the cache holds a
+# file it can't use, so the acceptance check can tell that from other failures.
 set -euo pipefail
 
+unavailable=69
 cache=/input-cache
 mounts=/proc/self/mountinfo
 here=$(dirname "${BASH_SOURCE[0]}")
@@ -34,8 +38,8 @@ here=$(dirname "${BASH_SOURCE[0]}")
 source "$here/prepare.sh"
 
 missing() {
-    echo "The input cache lacks $1. Fill it with cargo xtask input-cache <directory> $2 while a network is available." >&2
-    exit 1
+    echo "The input cache lacks $1. Fill it with cargo xtask input-cache <directory> $2 while a network is available. Run it from a checkout of the commit being provisioned, whose lock files may name more than another's." >&2
+    exit "$unavailable"
 }
 
 # Whether the run mounted an input cache: a folder at $cache that holds files or is a mount.
@@ -117,11 +121,11 @@ restore_system() {
     while read -r sum file; do
         if [[ $file != *.rpm || $file == */* || $file == .* ]]; then
             echo "The input cache's list of system packages names $file, which isn't a package file." >&2
-            exit 1
+            exit "$unavailable"
         fi
         [[ -f $cache/sha256/$sum ]] || missing "system package $file" system
         cp "$cache/sha256/$sum" "$downloads/$file"
-        echo "$sum  $downloads/$file" | sha256sum --check --strict --quiet
+        echo "$sum  $downloads/$file" | sha256sum --check --strict --quiet || exit "$unavailable"
     done < "$index"
     keys=(/etc/pki/rpm-gpg/*)
     for key in "${keys[@]}"; do
@@ -135,7 +139,7 @@ restore_system() {
             checked=$(rpmkeys --checksig -- "$file" 2>&1) || checked+=" (failed)"
             if [[ $checked != *": digests signatures OK" ]]; then
                 echo "The input cache's system package ${file##*/} doesn't carry a valid signature from the image's repositories: ${checked#*: }. Fill the cache again with cargo xtask input-cache <directory> system." >&2
-                exit 1
+                exit "$unavailable"
             fi
         done
         tdnf install -y --disablerepo='*' "${rpms[@]}"
@@ -171,7 +175,7 @@ restore_crates() {
         actual=$(sha256sum < "$cache/sha256/$sum")
         if [[ ${actual%% *} != "$sum" ]]; then
             echo "The input cache's archive of crate $name $version doesn't match the checksum in Cargo.lock. Fill the cache again with cargo xtask input-cache <directory> crates." >&2
-            exit 1
+            exit "$unavailable"
         fi
     done
     mkdir -p "$source"
@@ -202,7 +206,7 @@ restore_deny() {
     read -r sum < "$cache/advisory-db" || true
     if [[ ! $sum =~ ^[0-9a-f]{64}$ ]]; then
         echo "The input cache's advisory-db file doesn't name an archive by its SHA-256. Fill the cache again with cargo xtask input-cache <directory> deny." >&2
-        exit 1
+        exit "$unavailable"
     fi
     cached_file "$sum" "the advisory database" deny
     rm -rf "$db"
@@ -218,7 +222,7 @@ cached_file() {
     actual=$(sha256sum < "$cache/sha256/$1")
     if [[ ${actual%% *} != "$1" ]]; then
         echo "The input cache's copy of $2 doesn't match its SHA-256. Fill the cache again with cargo xtask input-cache <directory> $3." >&2
-        exit 1
+        exit "$unavailable"
     fi
 }
 
@@ -270,7 +274,7 @@ crate_files() {
 restore_npm() {
     local tarballs=$HOME/.cache/input-cache-npm
     mkdir -p "$tarballs"
-    node - "$cache" "$tarballs" portal/package-lock.json <<'EOF' || exit 1
+    node - "$cache" "$tarballs" portal/package-lock.json <<'EOF' || exit
 const fs = require("fs");
 const crypto = require("crypto");
 const [cache, tarballs, path] = process.argv.slice(2);
@@ -305,12 +309,12 @@ for (const [key, entry] of Object.entries(lock.packages)) {
   entry.resolved = `file:${tarball}`;
 }
 if (missing.length > 0) {
-  console.error(`The input cache lacks ${missing.join(", ")}. Fill it with cargo xtask input-cache <directory> npm while a network is available.`);
-  process.exit(1);
+  console.error(`The input cache lacks ${missing.join(", ")}. Fill it with cargo xtask input-cache <directory> npm while a network is available. Run it from a checkout of the commit being provisioned, whose lock files may name more than another's.`);
+  process.exit(69);
 }
 if (corrupt.length > 0) {
   console.error(`The input cache's tarball of npm package ${corrupt.join(", ")} doesn't match the integrity in portal/package-lock.json. Fill the cache again with cargo xtask input-cache <directory> npm.`);
-  process.exit(1);
+  process.exit(69);
 }
 fs.writeFileSync(path, `${JSON.stringify(lock, null, 2)}\n`);
 EOF
@@ -340,7 +344,7 @@ installed_toolchain() {
     fi
     if ! rustup run "$channel" rustc --version >/dev/null 2>&1; then
         echo "The image lacks the Rust toolchain $channel that rust-toolchain.toml pins. Build it from .devcontainer/Containerfile with the arguments xtask/ci/build-args.sh prints." >&2
-        exit 1
+        exit "$unavailable"
     fi
 }
 

@@ -378,8 +378,14 @@ pub(crate) fn noisy(expected: &str, actual: &str) -> ExitCode {
 /// A check program, run as `needs needs <expected> <actual>`: exits 0 when the file `expected`,
 /// read from the working directory, has the same bytes as `actual`. When `actual` holds a
 /// `needs` string, it exits 5 and prints that string, as a check that finds what only that run
-/// input fixes; otherwise it exits 1.
+/// input fixes; otherwise it exits 1. While the working directory holds a file `cache-missing`,
+/// it exits 6, as a check that can't provision its environment.
 pub(crate) fn needs(expected: &str, actual: &str) -> ExitCode {
+    if let Ok(mut printed) = fs::read("cache-missing") {
+        printed.extend_from_slice(b"The input cache lacks crate diffy 0.5.2.\n");
+        std::io::stderr().write_all(&printed).unwrap();
+        return ExitCode::from(6);
+    }
     let output = fs::read(actual).unwrap();
     if fs::read(expected).unwrap() == output {
         return ExitCode::SUCCESS;

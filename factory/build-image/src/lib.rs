@@ -60,6 +60,7 @@ mod ownership;
 use std::collections::BTreeSet;
 use std::env;
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -70,6 +71,36 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::Value;
+
+/// Why a build image couldn't be provisioned or used. Its kind is decided where the error
+/// happens, never from what the message says.
+#[derive(Debug)]
+pub enum Failure {
+    /// This machine lacks what the build needs, such as a crate in the input cache, a local
+    /// image, or a running engine. It judges nothing about the work being checked, even when the
+    /// commit being checked is what locks the crate or pins the image.
+    Environment(String),
+    /// Anything else, which may be the work's own, such as a `Cargo.lock` that its manifests no
+    /// longer match.
+    Other(String),
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (Self::Environment(message) | Self::Other(message)) = self;
+        f.write_str(message)
+    }
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+/// The status with which `xtask/ci/provision.sh` ends when the input cache or the image lacks
+/// what a step needs.
+const UNAVAILABLE: i32 = 69;
 
 /// Runs a command and returns its trimmed standard output, or a description of the failure.
 ///
@@ -89,7 +120,17 @@ pub fn output(command: &mut Command) -> Result<String, String> {
 /// # Errors
 ///
 /// As [`output`], or why the log couldn't be written.
-pub fn logged(command: &mut Command, mut log: Option<&mut dyn Write>) -> Result<String, String> {
+pub fn logged(command: &mut Command, log: Option<&mut dyn Write>) -> Result<String, String> {
+    run(command, log, None).map_err(|failure| failure.to_string())
+}
+
+/// Runs a command as [`logged`] does. It failed for want of something this machine provides when
+/// it couldn't connect to the engine, or ended with the status `lacking`.
+fn run(
+    command: &mut Command,
+    mut log: Option<&mut dyn Write>,
+    lacking: Option<i32>,
+) -> Result<String, Failure> {
     let mut attempt = 1;
     loop {
         let out = command
@@ -108,12 +149,19 @@ pub fn logged(command: &mut Command, mut log: Option<&mut dyn Write>) -> Result<
             return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
         }
         let stderr = String::from_utf8_lossy(&out.stderr);
-        if attempt == 5 || !stderr.contains("Cannot connect to Podman") {
+        let unreachable = stderr.contains("Cannot connect to Podman");
+        if attempt == 5 || !unreachable {
             let status = out.status;
-            return Err(format!(
-                "{command:?} exited with {status}: {}",
-                stderr.trim()
-            ));
+            let message = format!("{command:?} exited with {status}: {}", stderr.trim());
+            // Podman's own errors end with 125, so a command in a container that only prints
+            // the engine's message isn't one.
+            let environment = (unreachable && status.code() == Some(125))
+                || (lacking.is_some() && status.code() == lacking);
+            return Err(if environment {
+                Failure::Environment(message)
+            } else {
+                Failure::Other(message)
+            });
         }
         thread::sleep(Duration::from_secs(attempt));
         attempt += 1;
@@ -235,7 +283,7 @@ pub struct Build {
 }
 
 /// The name of the run `id`'s cargo container `n`.
-fn cargo_container(id: &str, n: impl std::fmt::Display) -> String {
+fn cargo_container(id: &str, n: impl fmt::Display) -> String {
     ownership::resource_name(id, "container", &format!("acceptance-cargo-{n}"))
         .unwrap_or_else(|_| format!("double-{id}-acceptance-cargo-{n}"))
 }
@@ -257,7 +305,7 @@ impl Build {
     /// # Errors
     ///
     /// Why the empty volume couldn't be created.
-    pub fn fresh(&mut self, cargo: &Cargo) -> Result<Option<Cargo>, String> {
+    pub fn fresh(&mut self, cargo: &Cargo) -> Result<Option<Cargo>, Failure> {
         let Cargo::Image(image) = cargo else {
             return Ok(None);
         };
@@ -279,7 +327,7 @@ impl Build {
     }
 
     /// Creates an empty build cache volume that the check removes when it returns.
-    fn own_volume(&mut self) -> Result<String, String> {
+    fn own_volume(&mut self) -> Result<String, Failure> {
         let volume = ownership::resource_name(&self.id, "volume", "acceptance-target")?;
         self.track("volume", &volume);
         let label = format!("{LABEL}={}", self.id);
@@ -304,9 +352,23 @@ impl Build {
 
     /// Runs `podman` with `args`, and appends the command, its output, and its exit status to
     /// the provisioning log.
-    fn step(&self, args: &[&str]) -> Result<String, String> {
+    fn step(&self, args: &[&str]) -> Result<String, Failure> {
+        self.recorded(args, None)
+    }
+
+    /// Runs, as [`Self::step`] does, an `exec` of `xtask/ci/provision.sh`, whose status says
+    /// whether the machine lacks what the script needs.
+    fn script(&self, args: &[&str]) -> Result<String, Failure> {
+        self.recorded(args, Some(UNAVAILABLE))
+    }
+
+    fn recorded(&self, args: &[&str], lacking: Option<i32>) -> Result<String, Failure> {
         let mut record = Vec::new();
-        let out = logged(Command::new("podman").args(args), Some(&mut record));
+        let out = run(
+            Command::new("podman").args(args),
+            Some(&mut record),
+            lacking,
+        );
         let kept = self.append(&record);
         let out = out?;
         kept?;
@@ -643,7 +705,8 @@ struct Worktree {
 ///
 /// # Errors
 ///
-/// What the machine lacks, or why provisioning or an engine command failed.
+/// [`Failure::Environment`] for what the machine lacks, or [`Failure::Other`] for why
+/// provisioning or an engine command failed.
 #[expect(
     clippy::disallowed_methods,
     reason = "tooling reads its configuration from its own command line and environment; a Unix \
@@ -654,7 +717,7 @@ pub fn build_image(
     dir: &Path,
     kept: Option<&Path>,
     disable_selinux_labels: bool,
-) -> Result<(Cargo, Build), String> {
+) -> Result<(Cargo, Build), Failure> {
     let cwd = dir
         .canonicalize()
         .map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -664,16 +727,17 @@ pub fn build_image(
         .ok()
         .filter(|image| !image.is_empty())
         .ok_or_else(|| {
-            format!(
+            Failure::Environment(format!(
                 "the build image needs {TOOLCHAIN_IMAGE} to name a local image with the Rust \
                  toolchain rust-toolchain.toml pins, such as the dev container image built from \
                  .devcontainer/Containerfile; the check downloads no toolchain"
-            )
+            ))
         })?;
     let sources = Sources::new(
         env::var_os("DOUBLE_INPUT_CACHE").as_deref(),
         env::var_os("DOUBLE_CARGO_CONFIG"),
-    )?;
+    )
+    .map_err(|why| Failure::Environment(format!("cannot use the package source: {why}")))?;
     let canonical = root
         .canonicalize()
         .map_err(|e| format!("{}: {e}", root.display()))?;
@@ -764,7 +828,7 @@ fn image(
     sources: &Sources,
     disable_selinux_labels: bool,
     build: &mut Build,
-) -> Result<Cargo, String> {
+) -> Result<Cargo, Failure> {
     let mount = mount(&worktree.root)?;
     let mut workdir = mount.clone();
     for part in worktree.relative.components() {
@@ -849,7 +913,7 @@ fn append(log: Option<&Path>, bytes: &[u8]) -> Result<(), String> {
 /// name whose label names another owner fails the check. So does a running container that mounts
 /// the volume: Cargo gives a test program the same file name at every commit, so a check at
 /// another commit would replace the programs this check is about to run.
-fn kept_volume(scope: &str, compiled: &str, build: &Build) -> Result<(String, bool), String> {
+fn kept_volume(scope: &str, compiled: &str, build: &Build) -> Result<(String, bool), Failure> {
     let volume = ownership::resource_name(scope, "volume", &format!("target-{compiled}"))?;
     let kept = ownership::owned("podman", LABEL, scope, "volume", &volume)?;
     if kept {
@@ -860,13 +924,14 @@ fn kept_volume(scope: &str, compiled: &str, build: &Build) -> Result<(String, bo
                 "the build cache volume {volume} is in use by {}: run one check of a reuse scope \
                  at a time, or unset {SCOPE}",
                 users.split_whitespace().collect::<Vec<_>>().join(", ")
-            ));
+            )
+            .into());
         }
     } else {
         let label = format!("{LABEL}={scope}");
         build.step(&["volume", "create", "--label", &label, &volume])?;
         if !ownership::owned("podman", LABEL, scope, "volume", &volume)? {
-            return Err(format!("the created volume {volume} is not found"));
+            return Err(format!("the created volume {volume} is not found").into());
         }
     }
     let line = format!(
@@ -1106,15 +1171,15 @@ fn toolchain_image(
     checkout: &Path,
     commit: &str,
     build: &mut Build,
-) -> Result<(String, String), String> {
+) -> Result<(String, String), Failure> {
     let id = build.id.clone();
     let rebuild = "build it from .devcontainer/Containerfile with the arguments \
                    xtask/ci/build-args.sh prints";
     let data = inspect(toolchain).ok_or_else(|| {
-        format!(
+        Failure::Environment(format!(
             "the image {toolchain} that {TOOLCHAIN_IMAGE} names isn't on this machine, and the \
              check pulls none: {rebuild}"
-        )
+        ))
     })?;
     let read = |file: &str| {
         fs::read_to_string(checkout.join(file)).map_err(|e| format!("{commit}:{file}: {e}"))
@@ -1127,16 +1192,16 @@ fn toolchain_image(
         .to_owned();
     let base = read("xtask/ci/azure-linux-image")?.trim().to_owned();
     let base_layers = inspect(&base).map(|data| layers(&data)).ok_or_else(|| {
-        format!(
+        Failure::Environment(format!(
             "the base image {base} that commit {commit} pins isn't on this machine, and the \
              check pulls none: pull it, then {rebuild}"
-        )
+        ))
     })?;
     if base_layers.is_empty() || !layers(&data).starts_with(&base_layers) {
-        return Err(format!(
+        return Err(Failure::Environment(format!(
             "the image {toolchain} isn't built on the base image {base} that commit {commit} \
              pins, because its layers don't begin with that image's: {rebuild}"
-        ));
+        )));
     }
     let image = data["Id"]
         .as_str()
@@ -1169,16 +1234,16 @@ fn toolchain_image(
     ));
     build.track("container", &name);
     let version = build.step(&run).map_err(|e| {
-        format!(
+        Failure::Environment(format!(
             "the image {toolchain} can't run the Rust toolchain {channel} that commit {commit} \
              pins: {e}"
-        )
+        ))
     })?;
     if version.split_whitespace().nth(1) != Some(channel.as_str()) {
-        return Err(format!(
+        return Err(Failure::Environment(format!(
             "the image {toolchain} runs {version}, and commit {commit} pins Rust {channel}: \
              {rebuild}"
-        ));
+        )));
     }
     build.note(&format!(
         "Toolchain: {version}, the Rust {channel} that commit {commit} pins"
@@ -1196,7 +1261,7 @@ fn compiled_with(
     sources: &Sources,
     root: &Path,
     build: &Build,
-) -> Result<String, String> {
+) -> Result<String, Failure> {
     let installed = build.step(&["exec", name, "rpm", "-qa"])?;
     let mut packages: Vec<&str> = installed.lines().collect();
     packages.sort_unstable();
@@ -1244,7 +1309,7 @@ fn provision(
     toolchain: &str,
     sources: &Sources,
     build: &mut Build,
-) -> Result<Provisioned, String> {
+) -> Result<Provisioned, Failure> {
     let (checkout, commit, tree) = checkout(root, scratch)?;
     let (verified, channel) = toolchain_image(toolchain, &checkout, &commit, build)?;
     let inputs = [
@@ -1301,7 +1366,7 @@ fn provision(
     } else {
         "PORTAL=false"
     };
-    build.step(&["exec", "--env", portal, &name, "bash", script, "system"])?;
+    build.script(&["exec", "--env", portal, &name, "bash", script, "system"])?;
     if let Some(text) = &sources.config {
         // The copy holds the text the key names, whatever the settings file holds by now.
         let config = scratch.join("config.toml");
@@ -1314,11 +1379,11 @@ fn provision(
         ])?;
         build.step(&["exec", &name, "chown", "dev:dev", settings])?;
     }
-    build.step(&["exec", &name, "bash", script, "engine-client"])?;
+    build.script(&["exec", &name, "bash", script, "engine-client"])?;
     // The crates step checks for and fetches with the channel this check read from the
     // committed rust-toolchain.toml, so the script never reads that file itself.
     let rustup = format!("RUSTUP_TOOLCHAIN={channel}");
-    build.step(
+    build.script(
         &[
             &["exec", "--env", portal, "--env", &rustup][..],
             &dev,
@@ -1360,14 +1425,18 @@ fn provision(
 /// as a running `podman.socket` unit's does. Otherwise the check starts `podman system service`
 /// on a socket in `scratch`, or in a private folder under `/tmp` when that path is too long for a
 /// Unix socket, and stops it when the check returns.
-fn socket(scratch: &Path, build: &mut Build) -> Result<(String, &'static str), String> {
+fn socket(scratch: &Path, build: &mut Build) -> Result<(String, &'static str), Failure> {
     let format = "{{.Host.ServiceIsRemote}} {{.Host.RemoteSocket.Path}}";
-    let info = podman(&["info", "--format", format])?;
+    let info = run(
+        Command::new("podman").args(["info", "--format", format]),
+        None,
+        None,
+    )?;
     let (remote, path) = info.split_once(' ').unwrap_or((&info, ""));
     let path = path.trim().trim_start_matches("unix://");
     if remote == "true" {
         if path.is_empty() {
-            return Err(format!("the remote engine reports no socket: {info}"));
+            return Err(format!("the remote engine reports no socket: {info}").into());
         }
         return Ok((path.to_owned(), "the remote engine's socket"));
     }
@@ -1384,7 +1453,7 @@ fn socket(scratch: &Path, build: &mut Build) -> Result<(String, &'static str), S
         .stdout(Stdio::null())
         .stderr(errors)
         .spawn()
-        .map_err(|e| format!("the engine service could not start: {e}"))?;
+        .map_err(|e| Failure::Environment(format!("the engine service could not start: {e}")))?;
     let child = build.service.insert(child);
     for _ in 0..100 {
         if serving(&private) {
@@ -1395,18 +1464,18 @@ fn socket(scratch: &Path, build: &mut Build) -> Result<(String, &'static str), S
         }
         if let Ok(Some(status)) = child.try_wait() {
             let said = fs::read_to_string(&log).unwrap_or_default();
-            return Err(format!(
+            return Err(Failure::Environment(format!(
                 "the engine service could not start: podman system service exited with \
                  {status}: {}",
                 said.trim()
-            ));
+            )));
         }
         thread::sleep(Duration::from_millis(100));
     }
-    Err(format!(
+    Err(Failure::Environment(format!(
         "the engine service could not start: no socket at {} after 10 seconds",
         private.display()
-    ))
+    )))
 }
 
 /// Where the engine service the check starts listens: in `scratch`, or, when that path is too

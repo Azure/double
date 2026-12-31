@@ -295,6 +295,31 @@ pub(crate) struct Pending {
 pub(crate) struct Checking {
     pub(crate) output: String,
     pub(crate) spent: u64,
+    /// What a check that couldn't finish reported, kept for the attempt's result.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) reports: Vec<String>,
+}
+
+impl Pending {
+    /// The reports kept with this work, followed by the new ones among `new`.
+    pub(crate) fn reports_with(&self, new: Vec<String>) -> Vec<String> {
+        let mut kept = self
+            .checking
+            .as_ref()
+            .map(|checking| checking.reports.clone())
+            .unwrap_or_default();
+        add_reports(&mut kept, new);
+        kept
+    }
+}
+
+/// Appends to `kept` each report in `new` that it doesn't have yet.
+pub(crate) fn add_reports(kept: &mut Vec<String>, new: Vec<String>) {
+    for report in new {
+        if !kept.contains(&report) {
+            kept.push(report);
+        }
+    }
 }
 
 /// One checked attempt. `inputs` maps each input to the retained file the attempt read.
@@ -453,6 +478,8 @@ pub(crate) enum Cause {
     MissingChecks,
     /// A check program is now a different file from the one the run pinned.
     CheckBinaryChanged,
+    /// A check or command couldn't provision the environment it needs, so it judged nothing.
+    Environment,
 }
 
 /// Work for the role that can fix a failed check.

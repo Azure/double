@@ -6,11 +6,11 @@ use super::{
     finish::failure_target,
     pins::Started,
     process::{checked, limit, locate, reports},
-    reask::{OWN_OUTPUT, exit_status},
+    reask::{OWN_OUTPUT, UNPROVISIONED, exit_status},
 };
 use crate::run::{
     digest,
-    record::{Change, Check, Recheck, Repair, Revalidated, Status},
+    record::{Change, Check, Recheck, Repair, Revalidated, Status, add_reports},
 };
 use std::{collections::BTreeSet, fs};
 
@@ -34,6 +34,14 @@ impl Run {
         command: Vec<String>,
     ) -> Result<(Change, Option<String>), String> {
         if let Some(pending) = &self.record.pending {
+            if pending.checking.is_some() {
+                return Err(format!(
+                    "step `{}`'s work finished and its result waits for its check; {}, then run \
+                     `revalidate` again.",
+                    pending.step,
+                    self.awaited()
+                ));
+            }
             return Err(format!(
                 "step `{}` is waiting for its result. Record it with `runner submit` or end it \
                  with `runner settle`, then run `revalidate` again.",
@@ -82,9 +90,16 @@ impl Run {
                     ));
                 }
             };
-            let own_output = exit_status(&ended) == Some(OWN_OUTPUT);
+            let status = exit_status(&ended);
             let reported = reports(&ended);
             let failure = checked(&step.id, &argv, ended).1;
+            if let Some(detail) = failure.as_ref().filter(|_| status == Some(UNPROVISIONED)) {
+                return Err(format!(
+                    "{detail}\nThe check couldn't provision its environment. Nothing was \
+                     recorded; repair it, then run `revalidate` again."
+                ));
+            }
+            let own_output = status == Some(OWN_OUTPUT);
             let next = failure
                 .as_ref()
                 .map(|_| beside(&result.step, failure_target(step, own_output)));
@@ -96,12 +111,7 @@ impl Run {
                 passed: failure.is_none(),
                 next: next.clone(),
             });
-            let kept = &mut self.record.results[index].reports;
-            for report in reported {
-                if !kept.contains(&report) {
-                    kept.push(report);
-                }
-            }
+            add_reports(&mut self.record.results[index].reports, reported);
             if let (Some(actual), Some(next)) = (failure, next) {
                 let reset = self.reject(index, &argv, actual, &next);
                 let change = Change::Revalidate { steps, reset };
