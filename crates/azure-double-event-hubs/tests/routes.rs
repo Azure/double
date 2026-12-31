@@ -1,8 +1,8 @@
 //! The Resource Manager checks on a consumer group request.
 
-use azure_double_ambient::ServiceClock;
+use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_provider::http::StatusCode;
-use azure_double_provider::registry::{CLOCK, Handles, Registry};
+use azure_double_provider::registry::{CLOCK, Handles, RANDOMNESS, Registry};
 use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::{Bytes, Call, Gate, Origins, Request};
 
@@ -10,6 +10,7 @@ use azure_double_provider::{Bytes, Call, Gate, Origins, Request};
 fn writing_a_consumer_group_requires_its_own_action_and_all_captures() {
     let handles = Handles::new()
         .with(&CLOCK, ServiceClock::new())
+        .with(&RANDOMNESS, Randomness::from_seed(7))
         .with(&RESOURCES, Resources::default());
     let running = Registry::new(vec![azure_double_event_hubs::declaration()])
         .start(&["event-hubs"], handles)

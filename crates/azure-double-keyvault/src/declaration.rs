@@ -3,7 +3,9 @@
 //! checks for its vault routes.
 
 use azure_double_directory::DIRECTORY;
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Manifest, ManifestType, SPACE};
+use azure_double_provider::registry::{
+    Built, CLOCK, Declaration, Manifest, ManifestType, RANDOMNESS, SPACE,
+};
 use azure_double_provider::resources::RESOURCES;
 use azure_double_provider::{ADMISSION, Host};
 
@@ -109,7 +111,9 @@ pub fn declaration() -> Declaration {
         let clock = handles.require(&CLOCK)?;
         let resources = handles.require(&RESOURCES)?;
         let space = handles.require(&SPACE)?;
+        let randomness = handles.require(&RANDOMNESS)?.stream("key-vault");
         let vault = KeyVault::with_clock(directory, clock)
+            .with_randomness(&randomness)
             .with_resources(resources)
             .with_space(space);
         Ok(Built::new().provider(Box::new(vault)))
@@ -118,6 +122,7 @@ pub fn declaration() -> Declaration {
     .needs(&CLOCK)
     .needs(&RESOURCES)
     .needs(&SPACE)
+    .needs(&RANDOMNESS)
     .needs(&ADMISSION)
     .hosts(&[Host::KeyVault, Host::ResourceManager])
     .management(&["key-vault"])

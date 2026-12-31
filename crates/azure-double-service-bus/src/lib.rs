@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use azure_double_amqp::Settings;
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint, Protocol};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint, Protocol, RANDOMNESS};
 use azure_double_provider::resources::RESOURCES;
 use azure_double_provider::stream::{Connection, Serving, StreamHandler};
 use azure_double_provider::{Access, Call, Host, Provider, Response, Route};
@@ -54,7 +54,11 @@ const RECHECK: Duration = Duration::from_millis(100);
 pub fn declaration() -> Declaration {
     Declaration::new(NAME, SUMMARY, |handles| {
         let clock = handles.require(&CLOCK)?;
-        let bus = Bus::new(clock, handles.require(&RESOURCES)?);
+        let bus = Bus::new(
+            clock,
+            handles.require(&RESOURCES)?,
+            handles.require(&RANDOMNESS)?.stream(NAME).seed(),
+        );
         Ok(Built::new().provider(Box::new(ServiceBus { bus })))
     })
     .hosts(&[Host::ResourceManager])
@@ -68,6 +72,7 @@ pub fn declaration() -> Declaration {
     }])
     .needs(&CLOCK)
     .needs(&RESOURCES)
+    .needs(&RANDOMNESS)
 }
 
 struct ServiceBus {

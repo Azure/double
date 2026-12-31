@@ -32,12 +32,14 @@ pub(crate) enum Variable {
     NetworkAddress,
     /// Whether errors show secrets, which are otherwise redacted.
     ShowSecrets,
+    /// The seed of the environment's generated identifiers and random draws.
+    RandomSeed,
     /// The Windows directory, which holds the hosts file `status` reads.
     SystemRoot,
 }
 
 impl Variable {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::NoColor,
         Self::SudoUid,
         Self::XdgStateHome,
@@ -51,6 +53,7 @@ impl Variable {
         Self::Services,
         Self::NetworkAddress,
         Self::ShowSecrets,
+        Self::RandomSeed,
         Self::SystemRoot,
     ];
 
@@ -69,6 +72,7 @@ impl Variable {
             Self::Services => "AZURE_DOUBLE_SERVICES",
             Self::NetworkAddress => "AZURE_DOUBLE_NETWORK_ADDRESS",
             Self::ShowSecrets => "AZURE_DOUBLE_SHOW_SECRETS",
+            Self::RandomSeed => "AZURE_DOUBLE_RANDOM_SEED",
             Self::SystemRoot => "SystemRoot",
         }
     }

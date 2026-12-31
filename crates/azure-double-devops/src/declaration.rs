@@ -1,8 +1,7 @@
-use azure_double_ambient::Randomness;
 use azure_double_directory::DIRECTORY;
 use azure_double_entra::APP_TOKEN_ISSUER;
 use azure_double_provider::Host;
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint, Protocol};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint, Protocol, RANDOMNESS};
 
 use crate::DevOps;
 
@@ -15,7 +14,7 @@ use crate::DevOps;
 pub fn declaration() -> Declaration {
     Declaration::new("devops", "The Azure DevOps emulator.", |handles| {
         let clock = handles.require(&CLOCK)?;
-        let mut devops = DevOps::with_clock(Randomness::new(), clock);
+        let mut devops = DevOps::with_clock(handles.require(&RANDOMNESS)?.stream("devops"), clock);
         if let (Some(directory), Some(_)) =
             (handles.get(&DIRECTORY), handles.get(&APP_TOKEN_ISSUER))
         {
@@ -24,6 +23,7 @@ pub fn declaration() -> Declaration {
         Ok(Built::new().provider(Box::new(devops)))
     })
     .needs(&CLOCK)
+    .needs(&RANDOMNESS)
     .integrates(&DIRECTORY)
     .integrates(&APP_TOKEN_ISSUER)
     .hosts(&[Host::Portal])

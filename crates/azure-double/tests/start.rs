@@ -44,7 +44,11 @@ fn start_reports_every_endpoint_as_json() {
         .unwrap_or_else(|error| panic!("the first line is JSON: {error}"));
 
     assert_eq!(ready["ready"], true, "{ready}");
-    assert_eq!(keys(&ready), ["endpoints", "hosts", "ready"], "{ready}");
+    assert_eq!(
+        keys(&ready),
+        ["endpoints", "hosts", "ready", "seed"],
+        "{ready}"
+    );
     assert_eq!(
         keys(&ready["endpoints"]),
         [

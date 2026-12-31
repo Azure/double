@@ -56,6 +56,7 @@ mod management;
 mod monitor;
 mod portal;
 mod process_helper;
+mod random_seed;
 mod registry;
 mod request;
 mod seed;

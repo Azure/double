@@ -286,14 +286,14 @@ pub(crate) struct Lock {
 
 impl Bus {
     /// No namespaces, registered with the instance's resource index, so Resource Manager sees a
-    /// namespace in a resource group it's asked to delete.
-    pub(crate) fn new(clock: ServiceClock, resources: Resources) -> Arc<Self> {
+    /// namespace in a resource group it's asked to delete. Its identifiers come from `seed`.
+    pub(crate) fn new(clock: ServiceClock, resources: Resources, seed: u64) -> Arc<Self> {
         let namespaces = namespaces::register("service-bus", &resources);
         Arc::new(Self {
             namespaces,
             entities: Store::new(),
             deletions: Store::new(),
-            seed: Randomness::new().seed(),
+            seed,
             identifiers: AtomicU64::new(0),
             clock,
             resources,

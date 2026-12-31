@@ -7,7 +7,7 @@
 
 use azure_double_provider::Access;
 use azure_double_provider::registry::{
-    Built, CLOCK, Declaration, Endpoint, Protocol, SHOW_SECRETS,
+    Built, CLOCK, Declaration, Endpoint, Protocol, RANDOMNESS, SHOW_SECRETS,
 };
 use azure_double_provider::resources::RESOURCES;
 use azure_double_provider::{Call, Host, Provider, Response, Route};
@@ -42,12 +42,17 @@ pub fn declaration() -> Declaration {
                 handles.require(&RESOURCES)?,
                 handles.require(&SHOW_SECRETS)?,
             );
+            let randomness = handles.require(&RANDOMNESS)?;
             Ok(Built::new().provider(Box::new(Storage {
                 blobs: blob::Blobs::new(clock.clone(), accounts.clone()),
-                queues: queue::Queues::new(clock.clone(), accounts.clone()),
+                queues: queue::Queues::new(
+                    clock.clone(),
+                    accounts.clone(),
+                    randomness.stream("storage-queue-messages").seed(),
+                ),
                 tables: table::TableService::new(clock, accounts.clone()),
                 accounts,
-                request_seed: Randomness::new().seed(),
+                request_seed: randomness.stream("storage").seed(),
                 requests: AtomicU64::new(0),
             })))
         },
@@ -82,6 +87,7 @@ pub fn declaration() -> Declaration {
     .needs(&CLOCK)
     .needs(&RESOURCES)
     .needs(&SHOW_SECRETS)
+    .needs(&RANDOMNESS)
 }
 
 struct Storage {
@@ -174,7 +180,7 @@ mod tests {
         let accounts = accounts::Accounts::new(Resources::default(), false);
         let storage = Storage {
             blobs: blob::Blobs::new(clock.clone(), accounts.clone()),
-            queues: queue::Queues::new(clock.clone(), accounts.clone()),
+            queues: queue::Queues::new(clock.clone(), accounts.clone(), 0),
             tables: table::TableService::new(clock, accounts.clone()),
             accounts,
             request_seed: 0,

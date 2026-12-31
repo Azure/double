@@ -4,12 +4,12 @@
 
 use std::sync::Arc;
 
-use azure_double_ambient::{ServiceClock, Space};
+use azure_double_ambient::{Randomness, ServiceClock, Space};
 use azure_double_directory::{DIRECTORY, Directory};
 use azure_double_flags::{FEATURE_FLAGS, Flags};
 use azure_double_monitor::{CAPTURE, Capture};
 use azure_double_provider::registry::{
-    Built, CLOCK, Declaration, Handle, Handles, Registry, SHOW_SECRETS, SPACE,
+    Built, CLOCK, Declaration, Handle, Handles, RANDOMNESS, Registry, SHOW_SECRETS, SPACE,
 };
 use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::{ADMISSION, Provider, Standard};
@@ -28,6 +28,17 @@ use crate::time::Time;
 /// `--version`, `--help`, and `certificate`, leave it out, so a service applies a setting that
 /// matters only to the requests it answers, such as Graph's seed, only when it will answer them.
 pub const LISTENING: Handle<()> = Handle::new("platform.listening");
+
+/// What the platform supplies to every service from what the command is told.
+#[derive(Default)]
+pub(crate) struct Conditions {
+    /// Where the environment and its callers are.
+    pub(crate) space: Space,
+    /// The source of generated identifiers and random draws.
+    pub(crate) randomness: Randomness,
+    /// Whether errors show secrets.
+    pub(crate) show_secrets: bool,
+}
 
 /// What a running instance serves.
 pub(crate) struct Assembly {
@@ -54,8 +65,7 @@ impl Assembly {
     /// Starts the services `selection` names, or every service when it's empty, and assembles
     /// what they serve with the parts every instance has. Nothing listens yet. `listening` says
     /// whether the command goes on to answer requests on their listeners, and offers
-    /// [`LISTENING`] when it does. The services read where the environment is from `space`, and
-    /// whether errors show secrets from `show_secrets`.
+    /// [`LISTENING`] when it does. The services read `conditions` from the platform's handles.
     ///
     /// # Errors
     ///
@@ -65,8 +75,7 @@ impl Assembly {
         registry: Registry,
         selection: &[&str],
         listening: bool,
-        space: Space,
-        show_secrets: bool,
+        conditions: Conditions,
     ) -> Result<Self, String> {
         let endpoints = registry.endpoints().map_err(|error| error.to_string())?;
         let listeners = Listeners::declared(endpoints);
@@ -79,8 +88,9 @@ impl Assembly {
             .with(&FEATURE_FLAGS, flags.clone())
             .with(&LISTENERS, listeners.clone())
             .with(&RESOURCES, resources.clone())
-            .with(&SHOW_SECRETS, show_secrets)
-            .with(&SPACE, space);
+            .with(&SHOW_SECRETS, conditions.show_secrets)
+            .with(&SPACE, conditions.space)
+            .with(&RANDOMNESS, conditions.randomness);
         let platform = if listening {
             platform.with(&LISTENING, ())
         } else {
@@ -131,7 +141,6 @@ impl Assembly {
 
 #[cfg(test)]
 mod tests {
-    use azure_double_ambient::Space;
     use azure_double_flags::{FEATURE_FLAGS, Flags, TEST};
     use azure_double_provider::http::Method;
     use azure_double_provider::{
@@ -140,7 +149,7 @@ mod tests {
     };
     use serde_json::{Map, Value};
 
-    use super::{Assembly, Built, Declaration, Registry, clock};
+    use super::{Assembly, Built, Conditions, Declaration, Registry, clock};
     use crate::management::{Catalog, Lookup};
 
     const READ_FLAG: &str = "/test-provider/flag";
@@ -222,8 +231,7 @@ mod tests {
             Registry::new(vec![clock(), provider]),
             &[],
             false,
-            Space::default(),
-            false,
+            Conditions::default(),
         )
         .unwrap_or_else(|error| panic!("the test provider starts with FEATURE_FLAGS: {error}"));
         let catalog = &assembly.catalog;

@@ -10,7 +10,7 @@
 
 use std::{collections::HashMap, sync::Arc, time::UNIX_EPOCH};
 
-use azure_double_ambient::ServiceClock;
+use azure_double_ambient::{Randomness, Sequence, ServiceClock};
 use azure_double_directory::Directory;
 use azure_double_provider::{
     Call, Host, Provider, Response, Route,
@@ -101,6 +101,8 @@ pub struct Entra<D: DirectoryRead = Directory> {
     refresh: Store<Grant>,
     sessions: Store<Grant>,
     clock: ServiceClock,
+    /// The `trace_id` and `correlation_id` values of protocol errors.
+    diagnostic_ids: Sequence,
 }
 
 impl<D: DirectoryRead> Entra<D> {
@@ -124,6 +126,17 @@ impl<D: DirectoryRead> Entra<D> {
             refresh: Store::new(),
             sessions: Store::new(),
             clock,
+            diagnostic_ids: Sequence::default(),
+        }
+    }
+
+    /// This authority drawing the identifiers of its protocol errors from `randomness`. Without
+    /// this, it draws its own seed.
+    #[must_use]
+    pub fn with_randomness(self, randomness: &Randomness) -> Self {
+        Self {
+            diagnostic_ids: Sequence::new(randomness.seed()),
+            ..self
         }
     }
 
@@ -395,6 +408,15 @@ impl<D: DirectoryRead> Provider for Entra<D> {
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
+        let mut response = self.answer(call);
+        respond::diagnose(&mut response, &self.diagnostic_ids);
+        response
+    }
+}
+
+impl<D: DirectoryRead> Entra<D> {
+    /// The response to `call`, whose protocol error, if it is one, has no diagnostic IDs yet.
+    fn answer(&self, call: &Call<'_>) -> Response {
         let Some(route) = SignIn::of(call) else {
             return error(
                 "unsupported_operation",

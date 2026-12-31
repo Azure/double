@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use azure_double_ambient::Space;
+use azure_double_ambient::{Randomness, Space};
 use azure_double_provider::authority::listener_host;
 use azure_double_provider::registry::{Endpoint, Protocol, Registry, Roster};
 use azure_double_provider::{Host, Origins, usage_error};
@@ -23,7 +23,7 @@ use azure_double_tls::{
 
 use super::addressing::{ADDRESSING_OPTION, AddressingOptions, NAME_SUFFIX_OPTION, name_suffix};
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
-use crate::assembly::Assembly;
+use crate::assembly::{Assembly, Conditions};
 use crate::environment::{Environment, Variable};
 use crate::requests;
 use crate::server::{self, Failure, Listener, Transport};
@@ -295,37 +295,78 @@ fn show_secrets(variable: Option<&OsStr>) -> Result<bool, String> {
     }
 }
 
+/// The environment's [`Randomness`], whose seed is `variable`, the value of
+/// `AZURE_DOUBLE_RANDOM_SEED`, when it's set. Without it, the seed comes from the host.
+///
+/// # Errors
+///
+/// Returns a message that says how to set the variable when its value isn't a seed.
+fn randomness(variable: Option<&OsStr>) -> Result<Randomness, String> {
+    let Some(value) = variable else {
+        return Ok(Randomness::new());
+    };
+    value
+        .to_str()
+        .and_then(|text| text.parse().ok())
+        .map(Randomness::from_seed)
+        .ok_or_else(|| {
+            format!(
+                "{} is {}, which isn't a seed. Set it to a whole number from 0 to {}, or unset \
+                 it to draw a seed.",
+                Variable::RandomSeed.name(),
+                value.to_string_lossy(),
+                u64::MAX
+            )
+        })
+}
+
 /// Builds the services `plan` selects, then imports its seeds into their directory. Both happen
 /// before any listener binds, so a plan that can't run fails with its reason and no port taken.
 fn assemble(
     registry: Registry,
     plan: &Plan,
     environment: &Environment,
-) -> Result<(Assembly, seed::Seeding), String> {
+) -> Result<(Assembly, Startup), String> {
     let variable = environment
         .get(Variable::Services)
         .map(OsStr::to_string_lossy);
     let (selection, from_variable) = selection(&plan.services, variable.as_deref());
     let space = space(environment.get(Variable::NetworkAddress))?;
     let show_secrets = show_secrets(environment.get(Variable::ShowSecrets))?;
-    let assembly =
-        Assembly::new(registry, &selection, true, space, show_secrets).map_err(|error| {
-            if from_variable {
-                format!(
-                    "{error} {} chose the services: {}.",
-                    Variable::Services.name(),
-                    selection.join(", ")
-                )
-            } else {
-                error
-            }
-        })?;
-    let seeds = seed::Seeds::choose(&plan.seeds, environment.get(Variable::Seed));
-    let seeding = seed::Seeding {
-        tenants: seed::import(assembly.directory.as_deref(), &seeds)?,
-        sign_in: sign_in(assembly.catalog.roster()),
+    let randomness = randomness(environment.get(Variable::RandomSeed))?;
+    let random_seed = randomness.seed();
+    let conditions = Conditions {
+        space,
+        randomness,
+        show_secrets,
     };
-    Ok((assembly, seeding))
+    let assembly = Assembly::new(registry, &selection, true, conditions).map_err(|error| {
+        if from_variable {
+            format!(
+                "{error} {} chose the services: {}.",
+                Variable::Services.name(),
+                selection.join(", ")
+            )
+        } else {
+            error
+        }
+    })?;
+    let seeds = seed::Seeds::choose(&plan.seeds, environment.get(Variable::Seed));
+    let startup = Startup {
+        seeding: seed::Seeding {
+            tenants: seed::import(assembly.directory.as_deref(), &seeds)?,
+            sign_in: sign_in(assembly.catalog.roster()),
+        },
+        random_seed,
+    };
+    Ok((assembly, startup))
+}
+
+/// What `start` reports about the instance it built.
+struct Startup {
+    seeding: seed::Seeding,
+    /// The seed of the environment's generated identifiers and random draws.
+    random_seed: u64,
 }
 
 /// Whether the authority service runs. Another provider can serve the authority's listener too,
@@ -418,7 +459,7 @@ pub(super) fn run(
 }
 
 fn start(registry: Registry, plan: &Plan, environment: &Environment) -> io::Result<ExitCode> {
-    let (assembly, seeding) = match assemble(registry, plan, environment) {
+    let (assembly, startup) = match assemble(registry, plan, environment) {
         Ok(assembled) => assembled,
         Err(message) => {
             writeln!(io::stderr().lock(), "{message}")?;
@@ -472,7 +513,7 @@ fn start(registry: Registry, plan: &Plan, environment: &Environment) -> io::Resu
         assembly.services,
         secret.clone(),
         plan.cloud.clone(),
-        |origins, bound| ready(plan, origins, bound, &seeding, secret.as_deref()),
+        |origins, bound| ready(plan, origins, bound, &startup, secret.as_deref()),
     );
     let message = match reported {
         Ok(()) => return Ok(ExitCode::SUCCESS),
@@ -486,7 +527,7 @@ fn ready(
     plan: &Plan,
     origins: &Origins,
     bound: &[Vec<SocketAddr>],
-    seeding: &seed::Seeding,
+    startup: &Startup,
     secret: Option<&str>,
 ) -> io::Result<()> {
     warn_beyond_loopback(&plan.binds, plan.portal_bind)?;
@@ -512,10 +553,16 @@ fn ready(
             &plan.inventory,
             &reach(plan, bound),
             managed_identity.as_ref(),
-            seeding,
+            &startup.seeding,
+            startup.random_seed,
         )
     } else {
-        banner(origins, &plan.inventory, managed_identity.as_ref(), seeding)
+        banner(
+            origins,
+            &plan.inventory,
+            managed_identity.as_ref(),
+            &startup.seeding,
+        )
     };
     let mut stdout = io::stdout().lock();
     stdout.write_all(text.as_bytes())?;

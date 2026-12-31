@@ -5,7 +5,6 @@
 
 use std::time::SystemTime;
 
-use azure_double_ambient::Randomness;
 use azure_double_provider::{ManagementError, secret};
 use serde_json::{Map, Value};
 use time::format_description::well_known::Rfc3339;
@@ -33,7 +32,7 @@ impl Directory {
                 error,
             )
         })?;
-        let key_id = Randomness::new().next_guid().to_string();
+        let key_id = self.key_ids.next_guid().to_string();
         credential.insert("keyId".to_owned(), Value::from(key_id.clone()));
         // Graph's passwordCredential hint is the first three characters of the secret.
         let hint: String = secret_text.chars().take(3).collect();

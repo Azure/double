@@ -11,8 +11,8 @@ use std::ffi::OsStr;
 use std::net::TcpListener;
 use std::process::Stdio;
 
-use azure_double_ambient::{ServiceClock, Space};
-use azure_double_provider::registry::{CLOCK, Handles, MANIFESTS, Registry, SPACE};
+use azure_double_ambient::{Randomness, ServiceClock, Space};
+use azure_double_provider::registry::{CLOCK, Handles, MANIFESTS, RANDOMNESS, Registry, SPACE};
 use azure_double_provider::resources::{RESOURCES, Resources};
 use child::{Child, HANG_LIMIT};
 use instance::{Instance, send};
@@ -48,6 +48,7 @@ fn key_vaults_manifest_starts_with_the_vault_type() {
         &["key-vault"],
         Handles::new()
             .with(&CLOCK, ServiceClock::new())
+            .with(&RANDOMNESS, Randomness::from_seed(7))
             .with(&RESOURCES, Resources::default())
             .with(&SPACE, Space::default()),
     )
@@ -87,6 +88,7 @@ fn the_support_test_providers_manifest_declares_microsoft_support() {
         &["support"],
         Handles::new()
             .with(&CLOCK, ServiceClock::new())
+            .with(&RANDOMNESS, Randomness::from_seed(7))
             .with(&RESOURCES, Resources::default())
             .with(&SPACE, Space::default()),
     )

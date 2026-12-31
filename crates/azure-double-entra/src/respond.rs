@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use azure_double_ambient::Sequence;
 use azure_double_provider::{
     Bytes, Response,
     http::{
@@ -64,14 +65,28 @@ pub(super) fn coded_error(code: &str, message: &str, codes: &[u32], now: u64) ->
     } else {
         StatusCode::BAD_REQUEST
     };
-    json_response(
-        status,
-        &json!({
-            "error":code,"error_description":message,"error_codes":codes,
-            "timestamp":timestamp(now).expect("the service clock is representable"),
-            "trace_id":diagnostic_id(),"correlation_id":diagnostic_id()
-        }),
-    )
+    let body = json!({
+        "error":code,"error_description":message,"error_codes":codes,
+        "timestamp":timestamp(now).expect("the service clock is representable"),
+    });
+    let mut response = json_response(status, &body);
+    response.extensions_mut().insert(Undiagnosed(status, body));
+    response
+}
+
+/// A protocol error that [`diagnose`] has yet to give its `trace_id` and `correlation_id`.
+#[derive(Clone)]
+struct Undiagnosed(StatusCode, Value);
+
+/// Gives a protocol error its `trace_id` and `correlation_id` from `ids`. Errors are written
+/// without the authority in hand, so it adds them to each response it returns.
+pub(super) fn diagnose(response: &mut Response, ids: &Sequence) {
+    let Some(Undiagnosed(status, mut body)) = response.extensions_mut().remove() else {
+        return;
+    };
+    body["trace_id"] = ids.next_guid().to_string().into();
+    body["correlation_id"] = ids.next_guid().to_string().into();
+    *response = json_response(status, &body);
 }
 
 pub(super) fn json_response(status: StatusCode, body: &Value) -> Response {
@@ -97,11 +112,6 @@ pub(super) fn html_response(body: String) -> Response {
         "text/html; charset=utf-8".parse().expect("static type"),
     );
     response
-}
-
-fn diagnostic_id() -> String {
-    let mut random = azure_double_ambient::Randomness::new();
-    random.next_guid().to_string()
 }
 
 pub(super) fn append(uri: &str, name: &str, value: &str) -> String {

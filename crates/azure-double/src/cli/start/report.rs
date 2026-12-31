@@ -68,6 +68,10 @@ Set AZURE_DOUBLE_NETWORK_ADDRESS to an IP address to choose the address that ser
 each caller's, as Key Vault does in x-ms-keyvault-network-info. Without it, they report the
 address each connection comes from. It changes no listener and no connection.
 
+Generated identifiers and random draws come from one seed, and --output json reports it as
+\"seed\". Set AZURE_DOUBLE_RANDOM_SEED to that number to have a later start that gets the same
+requests in the same order generate the same identifiers. Keys and secrets never come from it.
+
 Set AZURE_DOUBLE_SHOW_SECRETS=1 to debug a refused Blob or Queue Storage signature. The error
 quotes the string that was signed, and without the variable it redacts the secrets in it.
 
@@ -333,13 +337,15 @@ pub(crate) fn endpoints(origins: &Origins) -> Map<String, Value> {
 /// and `managedIdentity` gives the App Service settings:
 /// `{"appService":{"IDENTITY_ENDPOINT":"<origin>MSI/token","IDENTITY_HEADER":"<secret>"}}`.
 /// With seeded tenants, `tenants` lists each one, its authority address, and the users who sign in
-/// to it.
+/// to it. `seed` is the seed of the generated identifiers, as text because it can exceed the
+/// integers that JSON readers such as JavaScript's keep exactly.
 pub(super) fn ready_json(
     origins: &Origins,
     inventory: &[Service],
     reach: &[Option<Reach>],
     managed_identity: Option<&ManagedIdentity<'_>>,
     seeding: &Seeding,
+    seed: u64,
 ) -> String {
     let mut hosts: Vec<Value> = inventory
         .iter()
@@ -350,7 +356,7 @@ pub(super) fn ready_json(
                 .map(|reach| host_entry(service.host.name(), reach))
         })
         .collect();
-    let mut ready = json!({ "ready": true });
+    let mut ready = json!({ "ready": true, "seed": seed.to_string() });
     if let Some(managed_identity) = managed_identity {
         let key = Host::ManagedIdentity.name();
         let origin = endpoint(origins, Host::ManagedIdentity);

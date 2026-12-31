@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use azure_double_directory::DIRECTORY;
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Handle};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, Handle, RANDOMNESS};
 use azure_double_provider::{
     Call, CommandGroup, Host, Manage, ManagementError, Operation, Provider, Reply, Response, Route,
     http,
@@ -33,7 +33,9 @@ pub fn declaration() -> Declaration {
         |handles| {
             let directory = handles.require(&DIRECTORY)?;
             let clock = handles.require(&CLOCK)?;
-            let authority = Arc::new(Entra::with_clock(directory, clock));
+            let randomness = handles.require(&RANDOMNESS)?.stream(SERVICE);
+            let authority =
+                Arc::new(Entra::with_clock(directory, clock).with_randomness(&randomness));
             let issuer: Arc<dyn AppTokenIssuer> = Arc::<Entra>::clone(&authority);
             Ok(Built::new()
                 .provider(Box::new(Shared(authority)))
@@ -42,6 +44,7 @@ pub fn declaration() -> Declaration {
     )
     .needs(&DIRECTORY)
     .needs(&CLOCK)
+    .needs(&RANDOMNESS)
     .offers(&APP_TOKEN_ISSUER)
     .hosts(&[Host::Authority])
 }
@@ -99,10 +102,10 @@ impl Provider for Shared {
 mod tests {
     use std::sync::Arc;
 
-    use azure_double_ambient::ServiceClock;
+    use azure_double_ambient::{Randomness, ServiceClock};
     use azure_double_directory::{DIRECTORY, Directory};
     use azure_double_provider::cloud::CloudProfile;
-    use azure_double_provider::registry::{CLOCK, Handles, Registry};
+    use azure_double_provider::registry::{CLOCK, Handles, RANDOMNESS, Registry};
     use azure_double_provider::{Bytes, Call, Gate, Host, Origins, Request, http};
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use ring::signature;
@@ -134,7 +137,8 @@ mod tests {
             .expect("tenant imports");
         let platform = Handles::new()
             .with(&DIRECTORY, directory)
-            .with(&CLOCK, ServiceClock::new());
+            .with(&CLOCK, ServiceClock::new())
+            .with(&RANDOMNESS, Randomness::from_seed(7));
         let running = Registry::new(vec![declaration()])
             .start(&["authority"], platform)
             .expect("the authority starts");
