@@ -479,7 +479,19 @@ pub(crate) fn in_area(file: &str) -> bool {
 /// folder, or from its area's folder: its words apart and capitalized, without a `Microsoft.`
 /// prefix, such as `Blob Storage` for `Microsoft.BlobStorage`.
 pub(crate) fn api_title(file: &str) -> Option<String> {
-    let surface = location(file)?.surface;
+    Some(folder_title(location(file)?.surface))
+}
+
+/// The folder of the area that `file` specifies, such as `specification/git`, or none when the
+/// file's version folder isn't directly in an area's folder.
+pub(crate) fn area(file: &str) -> Option<&str> {
+    let location = location(file)?;
+    (location.kind == Kind::Area).then_some(location.surface)
+}
+
+/// The API's name from the last segment of `surface`, with a space before each capital letter
+/// that follows a lowercase one.
+pub(crate) fn folder_title(surface: &str) -> String {
     let folder = surface.rsplit('/').next().unwrap_or(surface);
     let name = folder.strip_prefix("Microsoft.").unwrap_or(folder);
     let mut title = String::new();
@@ -495,7 +507,7 @@ pub(crate) fn api_title(file: &str) -> Option<String> {
         }
         after_lowercase = letter.is_ascii_lowercase();
     }
-    Some(title)
+    title
 }
 
 /// The names in a contents listing of the entries of the type `kind`, such as `dir`.

@@ -219,6 +219,17 @@ services:
       - portal/protocols/xdm.js
       - portal/dist/devops.js
       - tests/acceptance/azure-devops/**
+    spec:
+      name: Azure DevOps
+      repository: MicrosoftDocs/vsts-rest-api-specs
+      commit: bbb87f6967ffbf35b1621aa7360c85c30b8ec728
+      api_version: "7.1"
+      files:
+        - specification/core/7.1/core.json
+        - specification/operations/7.1/operations.json
+        - specification/pipelines/7.1/pipelines.json
+        - specification/policy/7.1/policy.json
+      unpinned: [Git, Build, Distributed Task, other Azure DevOps APIs]
   # Azure Double serves Blob, Queue, and Table Storage. Azure Files has no listener.
   - short: storage
     name: Azure Storage

@@ -610,6 +610,321 @@
       "short": "managed-identity"
     },
     {
+      "api_version": "7.1",
+      "commit": "bbb87f6967ffbf35b1621aa7360c85c30b8ec728",
+      "files": [
+        "specification/core/7.1/core.json",
+        "specification/operations/7.1/operations.json",
+        "specification/pipelines/7.1/pipelines.json",
+        "specification/policy/7.1/policy.json"
+      ],
+      "info_versions": {
+        "specification/core/7.1/core.json": "7.1",
+        "specification/operations/7.1/operations.json": "7.1",
+        "specification/pipelines/7.1/pipelines.json": "7.1",
+        "specification/policy/7.1/policy.json": "7.1"
+      },
+      "newer_stable": [],
+      "operations": [
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Processes_List",
+          "line": 55,
+          "method": "GET",
+          "path": "/{organization}/_apis/process/processes"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Processes_Get",
+          "line": 100,
+          "method": "GET",
+          "path": "/{organization}/_apis/process/processes/{processId}"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Projects_List",
+          "line": 150,
+          "method": "GET",
+          "path": "/{organization}/_apis/projects"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Projects_Create",
+          "line": 279,
+          "method": "POST",
+          "path": "/{organization}/_apis/projects"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Projects_Get",
+          "line": 338,
+          "method": "GET",
+          "path": "/{organization}/_apis/projects/{projectId}"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Projects_Delete",
+          "line": 400,
+          "method": "DELETE",
+          "path": "/{organization}/_apis/projects/{projectId}"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Projects_Update",
+          "line": 448,
+          "method": "PATCH",
+          "path": "/{organization}/_apis/projects/{projectId}"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Avatar_Remove Project Avatar",
+          "line": 511,
+          "method": "DELETE",
+          "path": "/{organization}/_apis/projects/{projectId}/avatar"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Avatar_Set Project Avatar",
+          "line": 553,
+          "method": "PUT",
+          "path": "/{organization}/_apis/projects/{projectId}/avatar"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Categorized Teams_Get",
+          "line": 609,
+          "method": "GET",
+          "path": "/{organization}/_apis/projects/{projectId}/categorizedteams/"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Projects_Get Project Properties",
+          "line": 683,
+          "method": "GET",
+          "path": "/{organization}/_apis/projects/{projectId}/properties"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Projects_Set Project Properties",
+          "line": 752,
+          "method": "PATCH",
+          "path": "/{organization}/_apis/projects/{projectId}/properties"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Teams_Create",
+          "line": 816,
+          "method": "POST",
+          "path": "/{organization}/_apis/projects/{projectId}/teams"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Teams_Get Teams",
+          "line": 880,
+          "method": "GET",
+          "path": "/{organization}/_apis/projects/{projectId}/teams"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Teams_Delete",
+          "line": 968,
+          "method": "DELETE",
+          "path": "/{organization}/_apis/projects/{projectId}/teams/{teamId}"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Teams_Get",
+          "line": 1021,
+          "method": "GET",
+          "path": "/{organization}/_apis/projects/{projectId}/teams/{teamId}"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Teams_Update",
+          "line": 1081,
+          "method": "PATCH",
+          "path": "/{organization}/_apis/projects/{projectId}/teams/{teamId}"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Teams_Get Team Members With Extended Properties",
+          "line": 1154,
+          "method": "GET",
+          "path": "/{organization}/_apis/projects/{projectId}/teams/{teamId}/members"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Teams_Get All Teams",
+          "line": 1236,
+          "method": "GET",
+          "path": "/{organization}/_apis/teams"
+        },
+        {
+          "file": "specification/operations/7.1/operations.json",
+          "id": "Operations_Get",
+          "line": 39,
+          "method": "GET",
+          "path": "/{organization}/_apis/operations/{operationId}"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Pipelines_Create",
+          "line": 50,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/pipelines"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Pipelines_List",
+          "line": 109,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/pipelines"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Pipelines_Get",
+          "line": 183,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Preview_Preview",
+          "line": 248,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}/preview"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Runs_List",
+          "line": 325,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}/runs"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Runs_Run Pipeline",
+          "line": 383,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}/runs"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Runs_Get",
+          "line": 460,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}/runs/{runId}"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Artifacts_Get",
+          "line": 525,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}/runs/{runId}/artifacts"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Logs_List",
+          "line": 621,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}/runs/{runId}/logs"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Logs_Get",
+          "line": 710,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}/runs/{runId}/logs/{logId}"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Configurations_Create",
+          "line": 51,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/policy/configurations"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Configurations_List",
+          "line": 133,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/configurations"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Configurations_Delete",
+          "line": 220,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/policy/configurations/{configurationId}"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Configurations_Get",
+          "line": 274,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/configurations/{configurationId}"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Configurations_Update",
+          "line": 334,
+          "method": "PUT",
+          "path": "/{organization}/{project}/_apis/policy/configurations/{configurationId}"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Revisions_List",
+          "line": 408,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/configurations/{configurationId}/revisions"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Revisions_Get",
+          "line": 484,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/configurations/{configurationId}/revisions/{revisionId}"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Evaluations_List",
+          "line": 550,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/evaluations"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Evaluations_Get",
+          "line": 633,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/evaluations/{evaluationId}"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Evaluations_Requeue Policy Evaluation",
+          "line": 689,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/policy/evaluations/{evaluationId}"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Types_List",
+          "line": 746,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/types"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Types_Get",
+          "line": 798,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/types/{typeId}"
+        }
+      ],
+      "repository": "MicrosoftDocs/vsts-rest-api-specs",
+      "short": "azure-devops"
+    },
+    {
       "api_version": "2026-10-06",
       "commit": "a0af72e72c4467678f58e404670c18a3f00ce2e1",
       "files": [

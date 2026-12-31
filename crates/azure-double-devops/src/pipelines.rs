@@ -25,15 +25,15 @@ routes! {
     pub(crate) enum PipelineRoute<'a> on DevOps {
         #[route(OPTIONS, "/{organization}/_apis/pipelines")]
         Locations { organization } = "devops.pipelines.locations",
-        #[route(GET, "/{organization}/{projectId}/_apis/pipelines")]
+        #[route(GET, "/{organization}/{projectId}/_apis/pipelines", operation = "Pipelines_List")]
         List { organization, projectId } = "devops.pipelines.list",
-        #[route(GET, "/{organization}/{projectId}/_apis/pipelines/{pipelineId}")]
+        #[route(GET, "/{organization}/{projectId}/_apis/pipelines/{pipelineId}", operation = "Pipelines_Get")]
         Get { organization, projectId, pipelineId } = "devops.pipelines.get",
-        #[route(POST, "/{organization}/{projectId}/_apis/pipelines/{pipelineId}/runs")]
+        #[route(POST, "/{organization}/{projectId}/_apis/pipelines/{pipelineId}/runs", operation = "Runs_Run Pipeline")]
         CreateRun { organization, projectId, pipelineId } = "devops.pipelines.runs.create",
-        #[route(GET, "/{organization}/{projectId}/_apis/pipelines/{pipelineId}/runs")]
+        #[route(GET, "/{organization}/{projectId}/_apis/pipelines/{pipelineId}/runs", operation = "Runs_List")]
         ListRuns { organization, projectId, pipelineId } = "devops.pipelines.runs.list",
-        #[route(GET, "/{organization}/{projectId}/_apis/pipelines/{pipelineId}/runs/{runId}")]
+        #[route(GET, "/{organization}/{projectId}/_apis/pipelines/{pipelineId}/runs/{runId}", operation = "Runs_Get")]
         GetRun { organization, projectId, pipelineId, runId } = "devops.pipelines.runs.get",
         #[route(OPTIONS, "/{organization}/_apis/build")]
         BuildLocations { organization } = "devops.pipelines.buildLocations",

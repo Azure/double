@@ -27,6 +27,13 @@ const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 /// The fictional personal access token `azure-double-local`, with Basic authentication.
 const PAT: &str = "Basic VnN0c0FnZW50OmF6dXJlLWRvdWJsZS1sb2NhbA==";
 
+// covers: azure-devops Configurations_Delete
+// covers: azure-devops Configurations_Get
+// covers: azure-devops Configurations_Update
+// covers: azure-devops Evaluations_List
+// covers: azure-devops Pipelines_List
+// covers: azure-devops Projects_Get
+// covers: azure-devops Runs_List
 #[test]
 fn released_node_client_scenarios() {
     let scenarios = Path::new(env!("CARGO_MANIFEST_DIR"))
