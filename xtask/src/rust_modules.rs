@@ -291,7 +291,7 @@ fn inner_file(body: TokenStream) -> File {
 }
 
 /// Whether `token` is the punctuation `character`.
-fn is_punct(token: &TokenTree, character: char) -> bool {
+pub(crate) fn is_punct(token: &TokenTree, character: char) -> bool {
     matches!(token, TokenTree::Punct(punct) if punct.as_char() == character)
 }
 

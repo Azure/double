@@ -6,7 +6,8 @@
 //!   whose routes declare a resource type on Resource Manager. The rule knows such a crate by a
 //!   Resource Manager route in the production code of its `src` folder whose path the resource type
 //!   table of `azure-double-provider` reads as a resource type's. It reads `Route` literals and
-//!   `routes!` declarations as the coverage check does.
+//!   `routes!` declarations as the coverage check does, and resolves a constant that one names
+//!   through the crate's modules and `use` imports.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::error::Error;
@@ -15,6 +16,7 @@ use std::path::Path;
 use proc_macro2::TokenStream;
 use toml::{Table, Value};
 
+use super::constants::{Constants, Source};
 use super::layout::{self, Manifest};
 use super::{Finding, cloud_names};
 use crate::coverage::sources;
@@ -179,11 +181,13 @@ fn resource_type_route(
         }
     }
     let manifests = BTreeMap::from([(manifest.path.clone(), manifest.text.clone())]);
-    let tests = cloud_names::test_only(&files, &manifests, &outside);
+    let declared = cloud_names::declarations(&files, &manifests, &outside, |_, _| {});
+    let tests = cloud_names::test_files(&files, &outside, &declared);
     // Each production file with its tokens and the lines of its test code. The cloud name rule
     // reports a file that isn't Rust tokens.
-    let production: Vec<_> = files
+    let production: Vec<Source> = files
         .iter()
+        .chain(&outside)
         .filter(|(path, _)| !tests.contains(*path))
         .filter_map(|(path, text)| {
             let tokens: TokenStream = text.parse().ok()?;
@@ -193,18 +197,16 @@ fn resource_type_route(
                     test_lines.push(span.start().line..=span.end().line);
                 }
             });
-            Some((path, tokens, test_lines))
+            Some((path.clone(), tokens, test_lines))
         })
         .collect();
-    let mut constants = BTreeMap::new();
-    for (_, tokens, test_lines) in &production {
-        sources::add_constants(tokens.clone(), test_lines, &mut constants);
-    }
-    for (path, tokens, test_lines) in production {
-        // A file's own constant wins over another file's constant of the same name.
-        let mut constants = constants.clone();
-        sources::add_constants(tokens.clone(), &test_lines, &mut constants);
-        let route = sources::all_routes(path, tokens, &constants)
+    let src = format!("{folder}src/");
+    let constants = Constants::read(&production, &declared, &src);
+    for (path, tokens, test_lines) in production
+        .into_iter()
+        .filter(|(path, ..)| path.starts_with(&src))
+    {
+        let route = sources::all_routes(&path, tokens, &|value| constants.named(&path, value))
             .into_iter()
             .find(|route| {
                 route.resource_manager

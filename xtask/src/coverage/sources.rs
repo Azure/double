@@ -1,7 +1,5 @@
 //! Finds the operations that routes name and the operations that tests mark as covered.
 
-use std::collections::BTreeMap;
-use std::ops::RangeInclusive;
 use std::str::FromStr;
 
 use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
@@ -18,7 +16,7 @@ pub(crate) struct SourceRoute<Operation = Option<String>> {
     pub(crate) operation: Operation,
     /// The method's name, such as `GET`, when the source writes it out.
     pub(crate) method: Option<String>,
-    /// The path template, when the source writes it as a string or as a known constant.
+    /// The path template, when the source writes it as a string or as a constant the scan can read.
     pub(crate) path: Option<String>,
     /// Whether the route is on a host whose paths ignore ASCII case.
     pub(crate) any_case: bool,
@@ -115,7 +113,7 @@ pub(crate) fn routes_in(file: &str, source: &str) -> Result<Routes, String> {
         )
     })?;
     let mut found = Scan::default();
-    add_routes(file, tokens, false, &BTreeMap::new(), &mut found);
+    add_routes(file, tokens, false, &|_| None, &mut found);
     Ok(Routes {
         named: found
             .routes
@@ -135,60 +133,24 @@ struct Scan {
     declared: Vec<DeclaredRoute>,
 }
 
+/// Reads the value of the constant that an expression names, when the caller can.
+pub(crate) type Constant<'a> = &'a dyn Fn(&[TokenTree]) -> Option<String>;
+
 /// Every route in `tokens`, in source order, whether or not it names an operation. A path written
-/// as a constant's name is read from `constants`, which [`add_constants`] fills.
+/// as a constant's name is read through `constant`.
 pub(crate) fn all_routes(
     file: &str,
     tokens: TokenStream,
-    constants: &BTreeMap<String, String>,
+    constant: Constant<'_>,
 ) -> Vec<SourceRoute> {
     let mut found = Scan::default();
-    add_routes(file, tokens, false, constants, &mut found);
+    add_routes(file, tokens, false, constant, &mut found);
     found.routes
 }
 
-/// Adds each `const NAME: ... = "..."` string in `tokens` to `constants`, at any depth, unless the
-/// string is on one of the lines in `skip`.
-pub(crate) fn add_constants(
-    tokens: TokenStream,
-    skip: &[RangeInclusive<usize>],
-    constants: &mut BTreeMap<String, String>,
-) {
-    let tokens: Vec<TokenTree> = tokens.into_iter().collect();
-    for (index, token) in tokens.iter().enumerate() {
-        if let TokenTree::Group(group) = token {
-            add_constants(group.stream(), skip, constants);
-        }
-        if !is_ident(Some(token), &["const"]) {
-            continue;
-        }
-        let item = tokens[index + 1..]
-            .split(|token| matches!(token, TokenTree::Punct(punct) if punct.as_char() == ';'))
-            .next()
-            .unwrap_or_default();
-        if let [
-            TokenTree::Ident(name),
-            ..,
-            TokenTree::Punct(equals),
-            value @ TokenTree::Literal(_),
-        ] = item
-            && equals.as_char() == '='
-            && !skip
-                .iter()
-                .any(|lines| lines.contains(&value.span().start().line))
-            && let Some(value) = literal_name(value.clone().into())
-        {
-            constants.insert(name.to_string(), value);
-        }
-    }
-}
-
-/// The path that `value` writes as a string, or as the name of a constant in `constants`.
-fn path_of(value: &[TokenTree], constants: &BTreeMap<String, String>) -> Option<String> {
-    literal_name(value.iter().cloned().collect()).or_else(|| match value.last()? {
-        TokenTree::Ident(name) => constants.get(&name.to_string()).cloned(),
-        _ => None,
-    })
+/// The path that `value` writes as a string, or as the name of a constant.
+fn path_of(value: &[TokenTree], constant: Constant<'_>) -> Option<String> {
+    literal_name(value.iter().cloned().collect()).or_else(|| constant(value))
 }
 
 /// Whether the group at `index` holds a `routes!` declaration.
@@ -205,7 +167,7 @@ fn add_routes(
     file: &str,
     tokens: TokenStream,
     in_pattern: bool,
-    constants: &BTreeMap<String, String>,
+    constant: Constant<'_>,
     found: &mut Scan,
 ) {
     let tokens: Vec<TokenTree> = tokens.into_iter().collect();
@@ -214,7 +176,7 @@ fn add_routes(
             continue;
         };
         if is_declaration(&tokens, index) {
-            let declared = declared_routes(file, group.stream(), constants);
+            let declared = declared_routes(file, group.stream(), constant);
             found
                 .routes
                 .extend(declared.iter().map(DeclaredRoute::route));
@@ -231,12 +193,12 @@ fn add_routes(
             && matches!(index.checked_sub(1).map(|before| &tokens[before]), Some(TokenTree::Ident(name)) if name == "Route");
         let rest = named_route && ends_in_rest(group.stream());
         let pattern = in_pattern || rest || pattern_position(&tokens, start, index);
-        add_routes(file, group.stream(), pattern, constants, found);
+        add_routes(file, group.stream(), pattern, constant, found);
         if named_route && !pattern {
             let line = tokens[index - 1].span().start().line;
             found
                 .routes
-                .push(route_literal(file, line, group.stream(), constants));
+                .push(route_literal(file, line, group.stream(), constant));
         }
     }
 }
@@ -248,7 +210,7 @@ fn add_routes(
 fn declared_routes(
     file: &str,
     declaration: TokenStream,
-    constants: &BTreeMap<String, String>,
+    constant: Constant<'_>,
 ) -> Vec<DeclaredRoute> {
     let declaration: Vec<TokenTree> = declaration.into_iter().collect();
     let ([.., TokenTree::Ident(host), TokenTree::Group(variants)]
@@ -290,7 +252,7 @@ fn declared_routes(
         };
         found.push(DeclaredRoute {
             method: method.to_string(),
-            path: path_of(path, constants),
+            path: path_of(path, constant),
             any_case: ignores_case(&host.to_string()),
             resource_manager: *host == "ResourceManager",
             file: file.to_owned(),
@@ -360,7 +322,7 @@ fn is_ident(token: Option<&TokenTree>, names: &[&str]) -> bool {
 
 /// The method name in a `method` field written as a path that ends in `Method::<NAME>`, such as
 /// `Method::GET` or `http::Method::GET`, or `None` for any other expression.
-fn method_name(value: &[TokenTree]) -> Option<String> {
+pub(crate) fn method_name(value: &[TokenTree]) -> Option<String> {
     let mut names = Vec::new();
     let mut tokens = value.iter().peekable();
     if is_punct(tokens.peek().copied(), ':') {
@@ -391,7 +353,7 @@ fn route_literal(
     file: &str,
     line: usize,
     fields: TokenStream,
-    constants: &BTreeMap<String, String>,
+    constant: Constant<'_>,
 ) -> SourceRoute {
     let mut route = SourceRoute {
         operation: None,
@@ -436,7 +398,7 @@ fn route_literal(
                 route.any_case = host.as_deref().is_some_and(ignores_case);
                 route.resource_manager = host.as_deref() == Some("ResourceManager");
             }
-            "path" => route.path = path_of(value, constants),
+            "path" => route.path = path_of(value, constant),
             _ => {}
         }
     }
