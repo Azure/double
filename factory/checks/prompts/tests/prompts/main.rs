@@ -1206,6 +1206,10 @@ const TESTS: &[harness::Test] = &[
         owned::build_may_change_only_its_own_spec_pin,
     ),
     (
+        "build_changes_its_snapshot_entry_only_with_its_pin",
+        owned::build_changes_its_snapshot_entry_only_with_its_pin,
+    ),
+    (
         "build_may_not_claim_every_api",
         owned::build_may_not_claim_every_api,
     ),
