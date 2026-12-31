@@ -137,6 +137,8 @@ Check that every repository path in the report, including each Where cell, uses 
 
 ## Post the report
 
+Before posting, check the pull request's author and the account that will post the report. Keep the report local if that account is the author's or the report comes from a review done to prepare the change on the author's behalf. In either case, don't submit the report as a review or comment, or use it to set labels. When replacing a pull request on the author's behalf, link to the earlier pull request instead of reposting its reviews.
+
 Before you post the report on a pull request, check that the head and base it names are still current. If either changed, review again instead of posting. Then submit the report as a GitHub review with the event for its result:
 
 | Result | Review event |
@@ -151,7 +153,7 @@ An approval has no conditions: it means that nothing is left for a maintainer to
 
 A comment doesn't replace an earlier approval or request for changes from the same account. The comment makes two kinds of that account's reviews out of date: approvals and requests for changes that posted an earlier report, and approvals of earlier heads. If you're a maintainer, or act for one, and can dismiss reviews, dismiss those and leave the account's other reviews in place. Otherwise dismiss nothing, and tell a maintainer which reviews are out of date.
 
-GitHub doesn't let authors approve their own pull requests or request changes on them, so a report that an author posts is always a comment. The [hosted command](../../workflows/contribution-review-command.md) can submit only a comment.
+The [hosted command trial](../../../docs/contribution-review-workflows.md#when-it-runs) accepts separate review requests from contributors with write access. The [configured policy skips the review](../../../docs/contribution-review-workflows.md#what-it-can-read), so the command doesn't publish a report.
 
 ### Set the label
 
