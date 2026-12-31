@@ -62,16 +62,18 @@ pub(crate) fn pinned_image(containerfile: &str, repository: &str) -> Option<Stri
 }
 
 /// The instructions of a Containerfile, each as one line. As the Dockerfile reference describes,
-/// a line that ends in `\` continues on the next, and comment and empty lines are left out, also
-/// from the middle of an instruction.
+/// a line that ends in the escape character continues on the next, and comment and empty lines
+/// are left out, also from the middle of an instruction.
 fn instructions(containerfile: &str) -> Vec<String> {
+    let containerfile = containerfile.trim_start_matches('\u{feff}');
+    let escape = escape_character(containerfile);
     let mut instructions = Vec::new();
     let mut instruction = String::new();
     let lines = containerfile
         .lines()
         .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'));
     for line in lines {
-        if let Some(part) = line.trim_end().strip_suffix('\\') {
+        if let Some(part) = line.trim_end().strip_suffix(escape) {
             instruction.push_str(part);
         } else {
             instruction.push_str(line);
@@ -80,6 +82,24 @@ fn instructions(containerfile: &str) -> Vec<String> {
     }
     instructions.push(instruction);
     instructions
+}
+
+/// The character that continues a line: the one the `escape` parser directive names, or `\`.
+/// Parser directives are the `# name=value` lines at the very top of a Containerfile, so the
+/// first line that isn't one ends them.
+fn escape_character(containerfile: &str) -> char {
+    for line in containerfile.lines() {
+        let directive = line.trim().strip_prefix('#');
+        let Some((name, value)) = directive.and_then(|directive| directive.split_once('=')) else {
+            break;
+        };
+        match name.trim().to_ascii_lowercase().as_str() {
+            "escape" if value.trim() == "`" => return '`',
+            "syntax" | "check" => {}
+            _ => break,
+        }
+    }
+    '\\'
 }
 
 /// The `--volume` value that mounts `source` at `target`.
