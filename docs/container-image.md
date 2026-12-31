@@ -169,7 +169,7 @@ $ cat /etc/ssl/certs/ca-certificates.crt azure-double-root.pem > azure-double-bu
 $ export REQUESTS_CA_BUNDLE="$PWD/azure-double-bundle.pem"
 ```
 
-On macOS, use `/etc/ssl/cert.pem` in place of `/etc/ssl/certs/ca-certificates.crt`. To sign in with the Azure CLI, follow [Sign in with the Azure CLI](services/arm/README.md#sign-in-with-the-azure-cli).
+On macOS, use `/etc/ssl/cert.pem` in place of `/etc/ssl/certs/ca-certificates.crt`. To sign in with the Azure CLI, follow [Sign in with the Azure CLI](clients/azure-cli.md#sign-in).
 
 ## Import a tenant
 

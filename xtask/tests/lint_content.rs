@@ -85,6 +85,11 @@ impl Scratch {
             .expect("the source is readable");
             self.write(source, &text);
         }
+        // The client table needs a page with its markers.
+        self.write(
+            "docs/services/arm/README.md",
+            "# Azure Resource Manager\n\n<!-- clients:start -->\n<!-- clients:end -->\n",
+        );
         // The crate table needs a workspace and a page with its markers.
         self.write("Cargo.toml", "[workspace]\nmembers = []\n");
         self.write(

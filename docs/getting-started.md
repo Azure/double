@@ -38,7 +38,7 @@ az login --service-principal --username 33333333-3333-4333-8333-333333333333 --p
 az account list --output table
 ```
 
-Both print the subscription `Contoso Test`. Delete the folder that `AZURE_CONFIG_DIR` names to remove the sign-in. For your own tenant, or the steps one at a time, see [Sign in with the Azure CLI](services/arm/README.md#sign-in-with-the-azure-cli).
+Both print the subscription `Contoso Test`. Delete the folder that `AZURE_CONFIG_DIR` names to remove the sign-in. For your own tenant, or the steps one at a time, see [Sign in with the Azure CLI](clients/azure-cli.md#sign-in).
 
 ## Use Your Own Application
 

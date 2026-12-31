@@ -1,22 +1,27 @@
-# The released clients of the client index, README.md beside this file. `cargo xtask pages` writes
-# the index from this file and fails on a key that isn't listed here. Each client has:
+# The released clients of the client index, README.md beside this file, and of the client table on
+# a service's page. `cargo xtask pages` writes both from this file and fails on a key that isn't
+# listed here. Each client has:
 #
 # name: what the index calls the client.
 # group: the language or kind of tool whose table lists it.
 # package: the exact name of the package, as the suite in `pin` spells it.
-# documentation: the publisher's page for the client.
+# documentation: the publisher's page for the client, or for its setting that names another cloud
+#   or address.
 # pin: the `suite.toml` of an acceptance suite that runs the client. The index takes the version
 #   from it, so don't write a version here.
 # works: `yes`, `partly` or `no`.
 # note: what limits the client, in Markdown whose links start from this folder. A client that works
 #   `partly` or `no` needs one.
+# setup: the page or section that says how to point the client at Azure Double, as a link from this
+#   folder. Leave it out for a client without one.
 # services: each service that a test uses the client with, by its `short` name in
 #   ../services/services.yaml.
 - name: Azure CLI
   group: Command-Line Tools
   package: azure-cli
-  documentation: https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli
+  documentation: https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli?view=azure-cli-latest
   pin: tests/acceptance/arm/suite.toml
   works: partly
   note: Signs in only with [authority validation turned off](../services/entra/README.md#differences-from-azure)
+  setup: azure-cli.md
   services: [arm, entra, graph, storage]
