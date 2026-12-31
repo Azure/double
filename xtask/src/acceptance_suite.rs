@@ -180,6 +180,16 @@ const SUITES: &[Suite] = &[
         azure: None,
     },
     Suite {
+        name: "entra",
+        product: "arm/Product.Containerfile",
+        clients: &[client(
+            "localhost/entra-python-client",
+            "Client.Containerfile",
+        )],
+        input: None,
+        azure: None,
+    },
+    Suite {
         name: "key-vault",
         product: "key-vault/Product.Containerfile",
         clients: &[client("localhost/key-vault-client", "Client.Containerfile")],

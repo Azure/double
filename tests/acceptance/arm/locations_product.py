@@ -1,7 +1,8 @@
 """Start Azure Double and set up tenants for the location tests.
 
-The client tests in `list_locations_sdk.py` and `list_locations_cli.py` share this setup. It uses
-only the standard library, so it runs in the image of either client.
+The client tests in `list_locations_sdk.py` and `list_locations_cli.py` share this setup, and so do
+the `compute` and `entra` suites. It uses only the standard library, so it runs in the image of any
+client.
 """
 
 import argparse
@@ -56,8 +57,9 @@ class Tenant:
 class Product:
     """One running Azure Double with its own empty state."""
 
-    def __init__(self, *tenants):
+    def __init__(self, *tenants, options=()):
         self.tenants = tenants
+        self.options = options
 
     def __enter__(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -68,6 +70,7 @@ class Product:
         command = [binary, "start", "--output", "json", "--portal-port", "0"]
         for service in ("resource-manager", "authority", "graph", "key-vault"):
             command.extend([f"--{service}-origin", "https://localhost:0"])
+        command.extend(self.options)
         self.process = subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE, text=True)
         try:
             if not select.select([self.process.stdout], [], [], 30)[0]:

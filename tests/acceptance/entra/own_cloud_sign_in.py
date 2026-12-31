@@ -5,10 +5,10 @@ permission. Under Azure Double's own cloud at team.localhost, that is the Graph 
 https://graph.team.localhost, and the v1.0 tokens the authority issues name the issuer
 https://sts.team.localhost/<tenant>/.
 
-Run it in an Azure Linux container with only the loopback interface, with azure-double on PATH
-and the packages in requirements.txt installed. It starts Azure Double with --addressing named
---name-suffix team.localhost, imports a tenant whose Microsoft Graph service principal is named
-https://graph.team.localhost, and then, with an unmodified MSAL ConfidentialClientApplication:
+The entra acceptance suite runs it in a container with only the loopback interface. It starts
+Azure Double with --addressing named --name-suffix team.localhost, imports a tenant whose
+Microsoft Graph service principal is named https://graph.team.localhost, and then, with an
+unmodified MSAL ConfidentialClientApplication:
 
 - initiate_auth_code_flow asks for User.Read; the script plays the browser, posting the
   member's name and password to the authorization address MSAL built;
@@ -23,18 +23,18 @@ connection must stay on localhost.
 import base64
 import json
 import logging
-import os
 from pathlib import Path
 import re
 import secrets
-import select
-import subprocess
-import tempfile
+import sys
 from urllib.parse import parse_qsl, urlsplit
 import uuid
 
 import msal
 import requests
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "arm"))
+from locations_product import Product  # noqa: E402
 
 SUFFIX = "team.localhost"
 TENANT = str(uuid.uuid4())
@@ -103,13 +103,14 @@ def check(token, graph, root):
     assert me.status_code == 200 and me.json()["id"] == USER, me.text
 
 
-def token_requests(log):
-    entries = map(json.loads, log.read_text().splitlines())
-    return [e["status"] for e in entries if e["host"] == "authority" and e["path"] == f"/{TENANT}/oauth2/v2.0/token"]
+def token_requests(product):
+    entries = product.manage("GET", "requests?host=authority")
+    return [e["status"] for e in entries if e["path"] == f"/{TENANT}/oauth2/v2.0/token"]
 
 
-def sign_in(endpoints, root, secret, password, connections, log):
-    origin = endpoints["authority"].removesuffix("/")
+def sign_in(product, secret, password, connections):
+    root = str(product.root)
+    origin = product.endpoints["authority"].removesuffix("/")
     app = msal.ConfidentialClientApplication(
         CLIENT, client_credential=secret, authority=f"{origin}/{TENANT}", verify=root,
         instance_discovery=f"{origin}/common/discovery/instance")
@@ -125,8 +126,8 @@ def sign_in(endpoints, root, secret, password, connections, log):
     assert callback.startswith(CALLBACK), callback
     redeemed = app.acquire_token_by_auth_code_flow(flow, dict(parse_qsl(urlsplit(callback).query)))
     assert "access_token" in redeemed, {k: v for k, v in redeemed.items() if "token" not in k}
-    check(redeemed["access_token"], endpoints["graph"], root)
-    assert token_requests(log) == [200], token_requests(log)
+    check(redeemed["access_token"], product.endpoints["graph"], root)
+    assert token_requests(product) == [200], token_requests(product)
 
     accounts = app.get_accounts()
     assert len(accounts) == 1, accounts
@@ -134,46 +135,27 @@ def sign_in(endpoints, root, secret, password, connections, log):
     assert refreshed and "access_token" in refreshed, refreshed
     # A token issued in the same second as the first can be byte-equal to it, so the request log
     # shows that MSAL redeemed the refresh token at the authority.
-    assert token_requests(log) == [200, 200], token_requests(log)
+    assert token_requests(product) == [200, 200], token_requests(product)
     print("refresh: token endpoint answered 200")
-    check(refreshed["access_token"], endpoints["graph"], root)
+    check(refreshed["access_token"], product.endpoints["graph"], root)
     assert set(connections.hosts) == {"localhost"}, connections.hosts
 
 
-def main():
+def own_cloud_sign_in():
     if {device.name for device in Path("/sys/class/net").iterdir()} != {"lo"}:
         raise RuntimeError("Run this test in a container with networking disabled.")
     assert msal.__version__ == "1.40.0", msal.__version__
     connections = Connections()
     logging.getLogger("urllib3.connectionpool").addHandler(connections)
     logging.getLogger("urllib3.connectionpool").setLevel(logging.DEBUG)
-    with tempfile.TemporaryDirectory() as home:
-        env = {"PATH": os.environ["PATH"], "HOME": home, "XDG_STATE_HOME": home}
-        secret, password = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
-        seed = Path(home, "tenant.json")
-        seed.write_text(json.dumps(tenant(secret, password)))
-        log = Path(home, "requests.jsonl")
-        command = [
-            "azure-double", "start", "--output", "json", "--seed", str(seed), "--request-log", str(log),
-            "--addressing", "named", "--name-suffix", SUFFIX,
-            "--portal-port", "0", "--resource-manager-port", "0", "--key-vault-port", "0",
-            # The container resolves no name under team.localhost, so the clients reach the
-            # authority and Microsoft Graph at localhost. The cloud they serve is still team.localhost.
-            "--authority-origin", "https://localhost:0", "--graph-origin", "https://localhost:0",
-        ]
-        with subprocess.Popen(command, env=env, stdout=subprocess.PIPE) as server:
-            try:
-                if not select.select([server.stdout], [], [], 10)[0]:
-                    raise TimeoutError("Azure Double did not report readiness")
-                endpoints = json.loads(server.stdout.readline())["endpoints"]
-                root = Path(home, "root.pem")
-                root.write_bytes(subprocess.check_output(
-                    ["azure-double", "certificate", "export"], env=env, timeout=10))
-                sign_in(endpoints, str(root), secret, password, connections, log)
-            finally:
-                server.terminate()
+    secret, password = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+    # The container resolves no name under team.localhost, so the clients reach the authority and
+    # Microsoft Graph at localhost. The cloud they serve is still team.localhost.
+    with Product(options=["--addressing", "named", "--name-suffix", SUFFIX]) as product:
+        product.manage("POST", "tenants", {"document": tenant(secret, password)})
+        sign_in(product, secret, password, connections)
     print("MSAL for Python", msal.__version__, "signed in to Azure Double's own cloud for Microsoft Graph.")
 
 
 if __name__ == "__main__":
-    main()
+    own_cloud_sign_in()
