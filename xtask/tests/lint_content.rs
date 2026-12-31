@@ -2656,3 +2656,30 @@ fn a_routes_path_is_read_from_the_constant_it_names() {
         assert!(output.contains(finding), "{finding}\n{output}");
     }
 }
+
+#[test]
+fn a_route_file_that_production_loads_through_an_outside_file_is_read() {
+    let scratch = manager_depending_on("boundary-outside", &["azure-double-widgets"]);
+    for (file, text) in [
+        (
+            "src/lib.rs",
+            "#[path = \"../wiring.rs\"]\nmod wiring;\n#[cfg(test)]\n#[path = \"routes.rs\"]\nmod direct;\n"
+                .to_owned(),
+        ),
+        ("wiring.rs", "#[path = \"src/routes.rs\"]\nmod routes;\n".to_owned()),
+        ("src/routes.rs", manager_route("GET", WIDGET)),
+    ] {
+        scratch.stage(&format!("crates/azure-double-widgets/{file}"), &text);
+    }
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for finding in [
+        "error: crates/azure-double-arm/Cargo.toml:6: azure-double-arm depends on azure-double-widgets, whose route template at crates/azure-double-widgets/src/routes.rs:3 declares a Resource Manager resource type.",
+        "The tracked files break the content rules in 1 place.",
+    ] {
+        assert!(output.contains(finding), "{finding}\n{output}");
+    }
+}
