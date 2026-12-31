@@ -2683,3 +2683,42 @@ fn a_route_file_that_production_loads_through_an_outside_file_is_read() {
         assert!(output.contains(finding), "{finding}\n{output}");
     }
 }
+
+#[test]
+fn a_collection_counts_only_when_its_method_is_get() {
+    let scratch = manager_depending_on(
+        "boundary-collection",
+        &["azure-double-actions", "azure-double-lists"],
+    );
+    let route = |method: &str, path: &str| {
+        format!(
+            "const ROUTE: Route = Route {{\n    method: {method},\n    host: Host::ResourceManager,\n    path: \"/subscriptions/{{subscriptionId}}/providers/Contoso.Widgets/{path}\",\n}};\n"
+        )
+    };
+    scratch.stage(
+        "crates/azure-double-actions/src/lib.rs",
+        &format!(
+            "const ACT: Method = Method::POST;\n{}{}",
+            route("ACT", "checkNameAvailability"),
+            route("verb()", "widgets")
+        ),
+    );
+    scratch.stage(
+        "crates/azure-double-lists/src/lib.rs",
+        &format!(
+            "const LIST: Method = Method::GET;\n{}",
+            route("LIST", "widgets")
+        ),
+    );
+
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for finding in [
+        "error: crates/azure-double-arm/Cargo.toml:7: azure-double-arm depends on azure-double-lists, whose route template at crates/azure-double-lists/src/lib.rs:2 declares a Resource Manager resource type.",
+        "The tracked files break the content rules in 1 place.",
+    ] {
+        assert!(output.contains(finding), "{finding}\n{output}");
+    }
+}
