@@ -383,6 +383,77 @@ fn cleanup_keeps_a_picture_that_a_reference_definition_links() {
 }
 
 #[test]
+fn cleanup_keeps_a_picture_whose_destination_is_on_the_next_line() {
+    for doc in [
+        "![Other][other]\n\n[other]:\n  images/portal-other.png\n",
+        "> ![Other][other]\n>\n> [other]:\n> images/portal-other.png\n",
+        "![Other](\nimages/portal-other.png)\n",
+    ] {
+        let repository = Repository::new();
+        repository.write("docs/other.md", doc);
+        repository.write(
+            "portal/screenshots/portal-other.json",
+            "{\"file\":\"docs/images/portal-other.png\",\"doc\":\"docs/other.md\",\
+             \"uncovered\":true}\n",
+        );
+
+        let output = repository
+            .command(&mut repository.fake(false))
+            .expect("the command succeeds");
+
+        assert!(!output.contains("No page shows"), "{doc}: {output}");
+        assert_eq!(repository.read("docs/images/portal-other.png"), "committed");
+    }
+}
+
+/// Commits a data file and the record, with or without its fingerprint, then changes only the
+/// record's `inputs` to name that file.
+fn name_another_input(recorded: bool) -> Repository {
+    let repository = Repository::new();
+    repository.write("portal/data.json", "{}\n");
+    let mut files = Files::new(repository.root(), Source::Tree).expect("the files are listed");
+    let mut record = files.records().expect("the records are read")[RECORD].clone();
+    if !recorded {
+        record.fingerprint = None;
+    }
+    repository.write(RECORD, &record.render().expect("the record is written"));
+    repository.git(&["add", "--all"]);
+    repository.git(&["commit", "--quiet", "--message", "Data"]);
+    repository.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    record.inputs = vec!["portal/data.json".to_owned()];
+    repository.write(RECORD, &record.render().expect("the record is written"));
+    repository
+}
+
+#[test]
+fn the_command_takes_a_picture_when_only_its_record_names_other_inputs() {
+    for recorded in [false, true] {
+        let repository = name_another_input(recorded);
+
+        let taken = repository
+            .command(&mut repository.fake(false))
+            .expect("the command succeeds");
+
+        assert!(
+            taken.contains(&format!("Wrote {PICTURE}")),
+            "{recorded}: {taken}"
+        );
+    }
+}
+
+#[test]
+fn the_hook_lists_a_picture_when_only_its_record_names_other_inputs() {
+    for recorded in [false, true] {
+        let repository = name_another_input(recorded);
+        repository.git(&["add", RECORD]);
+
+        let output = repository.hook();
+
+        assert!(output.contains(PICTURE), "{recorded}: {output}");
+    }
+}
+
+#[test]
 fn the_hook_keeps_a_picture_and_a_record_with_unstaged_edits() {
     for edited in [PICTURE, RECORD] {
         let repository = Repository::new();

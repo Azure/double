@@ -150,25 +150,30 @@ fn affected(
         if !taken(&record) {
             continue;
         }
-        let changed = record.conflicted
-            || !root.join(&record.file).is_file()
-            || match &record.fingerprint {
-                Some(recorded) => {
-                    let now = files.fingerprint(&record)?;
-                    now != *recorded && now != base.fingerprint(&record)?
-                }
-                None => match before.get(&path) {
-                    Some(old) if old.file == record.file => {
-                        files.fingerprint(&record)? != base.fingerprint(&record)?
-                    }
-                    _ => true,
-                },
-            };
+        let changed = record.conflicted || !root.join(&record.file).is_file() || {
+            let now = files.fingerprint(&record)?;
+            record.fingerprint.as_ref() != Some(&now)
+                && base_fingerprint(&mut base, &before, &path, &record)? != Some(now)
+        };
         if changed {
             selected.insert(path, record);
         }
     }
     Ok(selected)
+}
+
+/// The fingerprint of the picture as the base's own record describes it, or `None` where the base
+/// had no script for that picture.
+fn base_fingerprint(
+    base: &mut Files<'_>,
+    before: &BTreeMap<String, Record>,
+    path: &str,
+    record: &Record,
+) -> Result<Option<String>, Box<dyn Error>> {
+    match before.get(path) {
+        Some(old) if old.file == record.file && taken(old) => Ok(Some(base.fingerprint(old)?)),
+        _ => Ok(None),
+    }
 }
 
 fn remove(path: &Path) -> Result<(), Box<dyn Error>> {
@@ -324,9 +329,13 @@ fn hook(root: &Path, out: &mut dyn Write) -> Result<(), Box<dyn Error>> {
         Ok(_) => Some(Files::new(root, Source::Commit("HEAD"))?),
         Err(_) => None,
     };
+    let before = match &mut head {
+        Some(head) => head.records()?,
+        None => BTreeMap::new(),
+    };
     let referenced = index.referenced()?;
     let mut fingerprints = BTreeMap::new();
-    for (_, record) in records {
+    for (path, record) in records {
         if !taken(&record) {
             continue;
         }
@@ -335,7 +344,7 @@ fn hook(root: &Path, out: &mut dyn Write) -> Result<(), Box<dyn Error>> {
             continue;
         }
         if let Some(head) = &mut head
-            && head.fingerprint(&record)? == now
+            && base_fingerprint(head, &before, &path, &record)?.as_ref() == Some(&now)
         {
             continue;
         }
