@@ -171,6 +171,22 @@ const TESTS: &[harness::Test] = &[
         image::a_client_test_program_with_a_quote_in_its_name_compiles,
     ),
     (
+        "a_client_test_program_named_with_a_leading_dash_compiles",
+        image::a_client_test_program_named_with_a_leading_dash_compiles,
+    ),
+    (
+        "a_client_sdk_image_with_an_empty_tag_is_refused",
+        image::a_client_sdk_image_with_an_empty_tag_is_refused,
+    ),
+    (
+        "a_client_sdk_image_after_a_lowercase_from_is_read",
+        image::a_client_sdk_image_after_a_lowercase_from_is_read,
+    ),
+    (
+        "a_client_sdk_image_after_a_from_flag_is_read",
+        image::a_client_sdk_image_after_a_from_flag_is_read,
+    ),
+    (
         "an_unpinned_client_sdk_image_never_reaches_the_engine",
         image::an_unpinned_client_sdk_image_never_reaches_the_engine,
     ),

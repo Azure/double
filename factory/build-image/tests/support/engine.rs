@@ -370,6 +370,14 @@ fn sdk_container(args: &[String]) -> ExitCode {
     if [restore, build]
         .into_iter()
         .filter_map(|words| named(words))
+        .any(|file| file.starts_with('-'))
+    {
+        say(&mut io::stdout(), "MSBUILD : error MSB1001: Unknown switch.");
+        return ExitCode::from(1);
+    }
+    if [restore, build]
+        .into_iter()
+        .filter_map(|words| named(words))
         .any(|file| !project.join(file).is_file())
     {
         say(
@@ -409,7 +417,7 @@ fn sdk_container(args: &[String]) -> ExitCode {
 }
 
 /// The words of each `&&` command of `script`, with the quotes and the parameters `$1` and
-/// `${1:+"$1"}` that `arguments` give, as `bash` reads them. `None` for a quote left open.
+/// `${1:+word}` that `arguments` give, as `bash` reads them. `None` for a quote left open.
 fn shell_commands(script: &str, arguments: &[String]) -> Option<Vec<Vec<String>>> {
     let parameter = |digit: char| {
         let at = digit.to_digit(10).unwrap() as usize;
@@ -418,6 +426,7 @@ fn shell_commands(script: &str, arguments: &[String]) -> Option<Vec<Vec<String>>
     let mut commands = vec![Vec::new()];
     let mut word: Option<String> = None;
     let mut chars = script.chars().peekable();
+    let mut expanding = false;
     while let Some(next) = chars.next() {
         let words = commands.last_mut().unwrap();
         match next {
@@ -438,11 +447,15 @@ fn shell_commands(script: &str, arguments: &[String]) -> Option<Vec<Vec<String>>
             }
             '$' if chars.next_if_eq(&'{').is_some() => {
                 let value = parameter(chars.next()?);
-                chars.by_ref().find(|end| *end == '}')?;
-                if !value.is_empty() {
-                    word.get_or_insert_default().push_str(&value);
+                chars.next_if_eq(&':')?;
+                chars.next_if_eq(&'+')?;
+                if value.is_empty() {
+                    chars.by_ref().find(|end| *end == '}')?;
+                } else {
+                    expanding = true;
                 }
             }
+            '}' if expanding => expanding = false,
             '$' => {
                 for (index, part) in parameter(chars.next()?).split(' ').enumerate() {
                     if index > 0 {

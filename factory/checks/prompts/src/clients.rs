@@ -86,7 +86,7 @@ fn program(tree: &Path, project: &str) -> Result<(), String> {
              digest, so that one commit always compiles in one image"
         ));
     }
-    let build = "dotnet build --no-restore -c Test \"$2\"";
+    let build = "dotnet build --no-restore -c Test \"./$2\"";
     let output = dotnet_run("podman", &sdk, tree, folder, Some(file), None, build)
         .stdin(Stdio::null())
         .output()
@@ -122,7 +122,8 @@ fn pinned(image: &str) -> bool {
     image.split_once("@sha256:").is_some_and(|(name, digest)| {
         name.rsplit('/')
             .next()
-            .is_some_and(|last| last.contains(':'))
+            .and_then(|last| last.split_once(':'))
+            .is_some_and(|(_, tag)| !tag.is_empty())
             && digest.len() == 64
             && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
     })

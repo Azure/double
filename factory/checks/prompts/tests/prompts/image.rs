@@ -690,7 +690,7 @@ fn check_client_program(tree: &Tree, image: &str, statement: &str, contract: &st
     check_client_project(
         tree,
         image,
-        SDK,
+        &format!("FROM {SDK}"),
         "dotnet/Client.csproj",
         statement,
         contract,
@@ -698,11 +698,11 @@ fn check_client_program(tree: &Tree, image: &str, statement: &str, contract: &st
 }
 
 /// [`check_client_program`] with the project at `project` below the Graph suite, in the image
-/// `sdk`.
+/// that the Containerfile instruction `from` names.
 fn check_client_project(
     tree: &Tree,
     image: &str,
-    sdk: &str,
+    from: &str,
     project: &str,
     statement: &str,
     contract: &str,
@@ -713,7 +713,7 @@ fn check_client_project(
         .join(image)
         .join("Client.Containerfile");
     fs::create_dir_all(containerfile.parent().unwrap()).unwrap();
-    fs::write(containerfile, format!("FROM {sdk} AS dotnet\n")).unwrap();
+    fs::write(containerfile, format!("{from} AS dotnet\n")).unwrap();
     let (base, _) = package_graph(tree, COMPILES);
     let project = work.join("tests/acceptance/graph").join(project);
     let folder = project.parent().unwrap();
@@ -744,7 +744,7 @@ pub(crate) fn a_client_test_program_in_a_folder_with_a_space_compiles() {
     let result = check_client_project(
         &tree,
         "graph",
-        SDK,
+        &format!("FROM {SDK}"),
         "client tests/Client.csproj",
         "int answer = 42;",
         "58",
@@ -760,8 +760,25 @@ pub(crate) fn a_client_test_program_with_a_quote_in_its_name_compiles() {
     let result = check_client_project(
         &tree,
         "graph",
-        SDK,
+        &format!("FROM {SDK}"),
         "dotnet/Client's.csproj",
+        "int answer = 42;",
+        "58",
+    );
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK]);
+}
+
+/// A project file whose name starts with a dash compiles, since `dotnet` doesn't read it as an
+/// option.
+pub(crate) fn a_client_test_program_named_with_a_leading_dash_compiles() {
+    let tree = Tree::new("client-dash");
+    tree.install_engine();
+    let result = check_client_project(
+        &tree,
+        "graph",
+        &format!("FROM {SDK}"),
+        "dotnet/-Client.csproj",
         "int answer = 42;",
         "58",
     );
@@ -774,35 +791,60 @@ pub(crate) fn a_client_test_program_with_a_quote_in_its_name_compiles() {
 pub(crate) fn an_unpinned_client_sdk_image_never_reaches_the_engine() {
     let (tagged, digest) = SDK.split_once('@').unwrap();
     let untagged = format!("mcr.microsoft.com/dotnet/sdk@{digest}");
-    for (name, sdk) in [("client-tag", tagged), ("client-digest", &untagged)] {
-        let tree = Tree::new(name);
-        tree.install_engine();
-        let result = check_client_project(
-            &tree,
-            "graph",
-            sdk,
-            "dotnet/Client.csproj",
-            "int answer = 42;",
-            "58",
-        );
-        assert_eq!(result.code, Some(1), "{sdk}: {}", result.stderr);
-        assert!(
-            result.stderr.contains("client-tests-build-failed")
-                && result
-                    .stderr
-                    .contains("tests/acceptance/graph/Client.Containerfile"),
-            "{sdk}: {}",
-            result.stderr
-        );
-        assert!(
-            !tree
-                .engine_commands()
-                .iter()
-                .flatten()
-                .any(|arg| arg == sdk),
-            "the engine received {sdk}"
-        );
-    }
+    refuses_sdk("client-tag", "FROM", tagged);
+    refuses_sdk("client-digest", "FROM", &untagged);
+}
+
+/// An empty tag isn't a tag.
+pub(crate) fn a_client_sdk_image_with_an_empty_tag_is_refused() {
+    let (_, digest) = SDK.split_once('@').unwrap();
+    let sdk = format!("mcr.microsoft.com/dotnet/sdk:@{digest}");
+    refuses_sdk("client-empty-tag", "FROM", &sdk);
+}
+
+/// A `from` in lower case names the suite's image too.
+pub(crate) fn a_client_sdk_image_after_a_lowercase_from_is_read() {
+    let (tagged, _) = SDK.split_once('@').unwrap();
+    refuses_sdk("client-lowercase", "from", tagged);
+}
+
+/// A flag of `FROM` comes before the suite's image.
+pub(crate) fn a_client_sdk_image_after_a_from_flag_is_read() {
+    let (tagged, _) = SDK.split_once('@').unwrap();
+    refuses_sdk("client-platform", "FROM --platform=linux/amd64", tagged);
+}
+
+/// Asserts that the check refuses the image `sdk` that `instruction` names, naming the
+/// Containerfile, and compiles in no image at all.
+fn refuses_sdk(name: &str, instruction: &str, sdk: &str) {
+    let tree = Tree::new(name);
+    tree.install_engine();
+    // A pinned image that the check must not fall back to.
+    let fallback = tree.work().join("tests/acceptance/key-vault");
+    fs::create_dir_all(&fallback).unwrap();
+    fs::write(
+        fallback.join("Client.Containerfile"),
+        format!("FROM {SDK}\n"),
+    )
+    .unwrap();
+    let result = check_client_project(
+        &tree,
+        "graph",
+        &format!("{instruction} {sdk}"),
+        "dotnet/Client.csproj",
+        "int answer = 42;",
+        "58",
+    );
+    assert_eq!(result.code, Some(1), "{sdk}: {}", result.stderr);
+    assert!(
+        result.stderr.contains("client-tests-build-failed")
+            && result
+                .stderr
+                .contains("tests/acceptance/graph/Client.Containerfile"),
+        "{sdk}: {}",
+        result.stderr
+    );
+    assert_eq!(sdk_containers(&tree), [""; 0], "{instruction} {sdk}");
 }
 
 /// A .NET test program that doesn't compile fails the check with the compiler's output.
