@@ -44,6 +44,10 @@ const XTASK: &str = "//! Stands in for the workspace's development tasks.\n\
                              ExitCode::FAILURE\n    \
                          } else if Path::new(\"content-rules-fail\").exists() {\n        \
                              ExitCode::FAILURE\n    \
+                         } else if args.first().is_some_and(|task| task == \"screenshots\")\n        \
+                             && Path::new(\"screenshots-fail\").exists()\n    \
+                         {\n        \
+                             ExitCode::FAILURE\n    \
                          } else {\n        \
                              ExitCode::SUCCESS\n    \
                          }\n\
@@ -315,6 +319,19 @@ fn hook_stops_when_the_content_rules_fail() {
     assert!(text.contains(STAND_IN), "{text}");
     assert!(!text.contains(PASSED), "{text}");
     assert_eq!(clone.head(), before);
+}
+
+#[test]
+fn hook_never_stops_a_commit_for_the_screenshots() {
+    let clone = ScratchClone::new("screenshots");
+    let before = clone.head();
+
+    let output = clone.commit("screenshots-fail", "");
+
+    let text = text(&output);
+    assert!(output.status.success(), "the commit failed:\n{text}");
+    assert!(text.contains("stand-in xtask: screenshots --hook"), "{text}");
+    assert_ne!(clone.head(), before);
 }
 
 #[test]

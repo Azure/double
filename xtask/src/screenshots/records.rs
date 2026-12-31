@@ -1,0 +1,362 @@
+//! The records of the documentation's portal pictures, one file each in `portal/screenshots`, and
+//! the fingerprint of what each picture shows. One file for each picture, so changes to different
+//! pictures never conflict.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+
+pub(crate) const RECORDS: &str = "portal/screenshots/";
+
+/// Sources that every page loads and that following a page's references doesn't reach: the page
+/// builder, the versions of the bundled components, and the style sheet the extension host adds.
+const COMMON: [&str; 4] = [
+    "portal/shell.html",
+    "portal/build.mjs",
+    "portal/package-lock.json",
+    "portal/extensions/host.css",
+];
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Record {
+    pub file: String,
+    /// The page of documentation the picture is for.
+    pub doc: String,
+    /// The portal page it shows, a file of `portal/dist`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+    /// The script that writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+    /// Sources the picture shows that neither its page nor its script loads by name. One that
+    /// ends with `/` is a folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<String>,
+    /// No script produces the picture.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uncovered: bool,
+    /// `false` for a picture in a service's folder that doesn't show the portal.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub portal: bool,
+    /// The fingerprint of the picture's inputs when it was last taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// The working tree's record holds an unresolved merge conflict.
+    #[serde(skip)]
+    pub conflicted: bool,
+}
+
+/// `text` without a merge conflict's markers, keeping the first side of each conflict.
+fn first_side(text: &str) -> String {
+    let mut keep = true;
+    let mut kept = String::new();
+    for line in text.lines() {
+        if line.starts_with("<<<<<<< ") {
+            keep = true;
+        } else if line.starts_with("|||||||") || line.starts_with("=======") {
+            keep = false;
+        } else if line.starts_with(">>>>>>> ") {
+            keep = true;
+        } else if keep {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    kept
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// The name of the record of the picture at `file`.
+pub(crate) fn record_path(file: &str) -> String {
+    let stem = file
+        .rsplit_once('.')
+        .map_or(file, |(stem, _extension)| stem);
+    let stem = stem.strip_prefix("docs/").unwrap_or(stem);
+    let name = stem.strip_prefix("images/").map_or_else(
+        || {
+            stem.strip_prefix("services/")
+                .unwrap_or(stem)
+                .replace("/images/", "--")
+                .replace('/', "--")
+        },
+        str::to_owned,
+    );
+    format!("{RECORDS}{name}.json")
+}
+
+impl Record {
+    pub(crate) fn render(&self) -> Result<String, Box<dyn Error>> {
+        Ok(serde_json::to_string_pretty(self)? + "\n")
+    }
+}
+
+/// Where to read the repository's files from.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Source<'a> {
+    /// The working tree: tracked files, and new files that Git doesn't ignore.
+    Tree,
+    Index,
+    Commit(&'a str),
+}
+
+/// The files of one source, read once each.
+pub(crate) struct Files<'a> {
+    root: &'a Path,
+    source: Source<'a>,
+    paths: BTreeSet<String>,
+    read: BTreeMap<String, Option<Vec<u8>>>,
+}
+
+impl<'a> Files<'a> {
+    pub(crate) fn new(root: &'a Path, source: Source<'a>) -> Result<Self, Box<dyn Error>> {
+        let args = match source {
+            Source::Tree => vec![
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+            ],
+            Source::Index => vec!["ls-files", "-z"],
+            Source::Commit(commit) => vec!["ls-tree", "-r", "-z", "--name-only", commit],
+        };
+        let listed = git(root, &args)?;
+        let paths = listed
+            .split(|&byte| byte == 0)
+            .filter_map(|path| std::str::from_utf8(path).ok())
+            .filter(|path| !path.is_empty())
+            .filter(|path| !matches!(source, Source::Tree) || root.join(path).is_file())
+            .map(str::to_owned)
+            .collect();
+        Ok(Self {
+            root,
+            source,
+            paths,
+            read: BTreeMap::new(),
+        })
+    }
+
+    pub(crate) fn read(&mut self, path: &str) -> Result<Option<&[u8]>, Box<dyn Error>> {
+        if !self.read.contains_key(path) {
+            let bytes = if self.paths.contains(path) {
+                Some(match self.source {
+                    Source::Tree => fs::read(self.root.join(path))?,
+                    Source::Index => git(self.root, &["cat-file", "blob", &format!(":{path}")])?,
+                    Source::Commit(commit) => {
+                        git(self.root, &["cat-file", "blob", &format!("{commit}:{path}")])?
+                    }
+                })
+            } else {
+                None
+            };
+            self.read.insert(path.to_owned(), bytes);
+        }
+        Ok(self.read.get(path).and_then(Option::as_deref))
+    }
+
+    fn text(&mut self, path: &str) -> Result<String, Box<dyn Error>> {
+        Ok(String::from_utf8_lossy(self.read(path)?.unwrap_or_default()).into_owned())
+    }
+
+    /// Every record, by the path of its file.
+    pub(crate) fn records(&mut self) -> Result<BTreeMap<String, Record>, Box<dyn Error>> {
+        let mut records = BTreeMap::new();
+        for path in self.expand(RECORDS) {
+            if !path.ends_with(".json") {
+                continue;
+            }
+            let mut text = self.text(&path)?;
+            // Retaking the picture resolves a conflict, so only the working tree's copy is read
+            // through one.
+            let conflicted = matches!(self.source, Source::Tree)
+                && text.lines().any(|line| line.starts_with("<<<<<<< "));
+            if conflicted {
+                text = first_side(&text);
+            }
+            let mut record: Record = serde_json::from_str(&text).map_err(|error| {
+                format!(
+                    "{path}: {error}. To resolve a merge conflict, run `cargo xtask screenshots`"
+                )
+            })?;
+            record.conflicted = conflicted;
+            records.insert(path, record);
+        }
+        Ok(records)
+    }
+
+    /// The files that `source` names: the file, or each file under a folder.
+    pub(crate) fn expand(&self, source: &str) -> Vec<String> {
+        if source.ends_with('/') {
+            self.paths
+                .range(source.to_owned()..)
+                .take_while(|path| path.starts_with(source))
+                .cloned()
+                .collect()
+        } else {
+            self.paths.get(source).into_iter().cloned().collect()
+        }
+    }
+
+    /// The sources a picture shows: what its page and its script load, followed from file to file,
+    /// and its record's other inputs.
+    pub(crate) fn inputs(&mut self, record: &Record) -> Result<BTreeSet<String>, Box<dyn Error>> {
+        let mut pending: Vec<String> = COMMON.iter().map(|&path| path.to_owned()).collect();
+        if let Some(stem) = record
+            .page
+            .as_deref()
+            .and_then(|page| page.strip_suffix(".html"))
+        {
+            pending.push(format!("portal/pages/{stem}.js"));
+        }
+        pending.extend(record.script.clone());
+        for input in &record.inputs {
+            pending.extend(self.expand(input));
+        }
+        let mut found = BTreeSet::new();
+        while let Some(path) = pending.pop() {
+            if !self.paths.contains(&path) || !found.insert(path.clone()) {
+                continue;
+            }
+            let extension = Path::new(&path)
+                .extension()
+                .and_then(|extension| extension.to_str());
+            if matches!(extension, Some("js" | "mjs" | "html")) {
+                pending.extend(loaded(&path, &self.text(&path)?));
+            }
+        }
+        Ok(found)
+    }
+
+    /// The fingerprint of a picture's inputs and of the lines of its page of documentation that
+    /// show it. Carriage returns don't count, so every checkout gives the same value.
+    pub(crate) fn fingerprint(&mut self, record: &Record) -> Result<String, Box<dyn Error>> {
+        let mut hash = Sha256::new();
+        for input in self.inputs(record)? {
+            let bytes: Vec<u8> = self
+                .read(&input)?
+                .unwrap_or_default()
+                .iter()
+                .copied()
+                .filter(|&byte| byte != b'\r')
+                .collect();
+            hash.update(format!("{input}\0{}\0", bytes.len()));
+            hash.update(bytes);
+        }
+        for line in self.text(&record.doc)?.lines() {
+            if targets(&record.doc, line).any(|target| target == record.file) {
+                hash.update(format!("{}\n", line.trim()));
+            }
+        }
+        let mut hex = String::new();
+        for byte in hash.finalize().iter().take(16) {
+            write!(hex, "{byte:02x}")?;
+        }
+        Ok(hex)
+    }
+
+    /// The files that the page of documentation at `doc` links.
+    pub(crate) fn links(&mut self, doc: &str) -> Result<BTreeSet<String>, Box<dyn Error>> {
+        Ok(targets(doc, &self.text(doc)?).collect())
+    }
+
+    /// Every picture that a Markdown file shows, outside the folders of test data.
+    pub(crate) fn referenced(&mut self) -> Result<BTreeSet<String>, Box<dyn Error>> {
+        let docs: Vec<String> = self
+            .paths
+            .iter()
+            .filter(|path| {
+                Path::new(path).extension().is_some_and(|e| e == "md")
+                    && !path.split('/').any(|part| part == "fixtures")
+            })
+            .cloned()
+            .collect();
+        let mut pictures = BTreeSet::new();
+        for doc in docs {
+            let text = self.text(&doc)?;
+            pictures.extend(targets(&doc, &text).filter(|path| is_picture(path)));
+        }
+        Ok(pictures)
+    }
+}
+
+pub(crate) fn is_picture(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension, "png" | "jpg" | "jpeg" | "gif" | "webp"))
+}
+
+/// The repository path that `target` names from the folder of `from`.
+fn resolve(from: &str, target: &str) -> String {
+    let mut parts: Vec<&str> = from.split('/').collect();
+    parts.pop();
+    for part in target.split('/') {
+        match part {
+            "." | "" => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
+/// The files that the script or page at `path` loads by a relative name: imports, and the `src`
+/// and `href` of a page.
+fn loaded(path: &str, text: &str) -> Vec<String> {
+    let openings: &[&str] = if Path::new(path).extension().is_some_and(|e| e == "html") {
+        &["src=\"", "href=\""]
+    } else {
+        &["from \"", "import \"", "import(\""]
+    };
+    openings
+        .iter()
+        .flat_map(|opening| text.split(opening).skip(1))
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|target| target.starts_with("./") || target.starts_with("../"))
+        .map(|target| resolve(path, target))
+        .collect()
+}
+
+/// The repository path of each relative link or image source in `text`, a part of `doc`.
+fn targets(doc: &str, text: &str) -> impl Iterator<Item = String> {
+    ["](", "src=\""]
+        .into_iter()
+        .flat_map(|opening| text.split(opening).skip(1))
+        .filter_map(|rest| {
+            let target = rest
+                .split(|c: char| c.is_whitespace() || matches!(c, ')' | '"' | '#' | '?'))
+                .next()?;
+            (!target.is_empty() && !target.contains(':')).then(|| resolve(doc, target))
+        })
+}
+
+pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()?;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(format!(
+            "git {} failed with {}:\n{}",
+            args.join(" "),
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into())
+    }
+}

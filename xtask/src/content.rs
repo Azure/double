@@ -15,6 +15,7 @@ mod final_newline;
 pub(crate) mod layout;
 mod links;
 mod owners;
+mod pictures;
 mod pins;
 mod pipes;
 mod pull_links;
@@ -161,6 +162,9 @@ fn workspace(root: &Path, paths: &[String]) -> Result<Vec<Finding>, Box<dyn Erro
     findings.extend(generated_pages(root, scope, paths)?);
     findings.extend(authority::stale(paths));
     findings.extend(authority_projects(root, paths)?);
+    if paths.iter().any(|path| pictures::applies(path)) {
+        findings.extend(pictures::check(root, paths)?);
+    }
     // The registry gives each test file its owner. A repository without one has none to check.
     if paths.iter().any(|path| path == owners::REGISTRY)
         && let Some(registry) = read(root, scope, owners::REGISTRY)?

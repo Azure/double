@@ -44,6 +44,7 @@ mod rust_modules;
 mod sample;
 mod sample_infra;
 mod sbom;
+mod screenshots;
 #[cfg(test)]
 #[path = "../tests/support/scratch.rs"]
 mod scratch;
@@ -187,6 +188,12 @@ Tasks:
                  infra compiles the sample's Bicep file with the Bicep CLI
                  and checks what it declares. samples/<name> names the
                  sample, and the Samples workflow runs each one
+  screenshots [--all] [--container] | --stale | --hook
+                 Take the documentation's portal pictures that the current
+                 change affects, or with --all every one, on this machine or
+                 with --container in the portal check image with Podman.
+                 --stale lists the out-of-date ones, and --hook is the
+                 pre-commit hook's step; neither one fails
   version        Print the version that a build of this checkout reports and
                  that names its release files; docs/releases.md has the rule
   verus [--list-manifests]
@@ -256,6 +263,7 @@ fn main() -> ExitCode {
             .map_err(|arg| format!("argument is not UTF-8: {}", arg.display()).into())
             .and_then(|args| run::command(&args)),
         Some("sample") => sample::run(args),
+        Some("screenshots") => screenshots::run(args),
         Some("version") => version::run(args),
         Some("verus") => verus::run(args),
         Some("watch") => watch::run(args),
