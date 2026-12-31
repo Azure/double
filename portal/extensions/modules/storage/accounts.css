@@ -1,0 +1,147 @@
+.resource-list {
+  --accent: var(--colorBrandForeground1);
+  --line: var(--colorNeutralStroke2);
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--spacingVerticalM);
+  color: var(--colorNeutralForeground1);
+}
+
+.resource-list :is(.resource-commands, .resource-filters, .resource-commands button, .resource-filters button) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacingHorizontalS);
+}
+.resource-tag {
+  display: inline-block;
+  border-radius: var(--borderRadiusCircular);
+  background: var(--colorNeutralBackground3);
+  padding: .12rem .55rem;
+  margin-inline-end: .35rem;
+  font-size: var(--fontSizeBase200);
+}
+.resource-list .ext-icon { color: var(--accent); vertical-align: middle; }
+.resource-commands { border-block-end: 1px solid var(--line); padding-block-end: .5rem; }
+.resource-list :is(.resource-commands, .resource-filters) button {
+  padding-inline: .6rem;
+  border-color: transparent;
+  font-weight: var(--fontWeightRegular);
+}
+.resource-list :is(button:disabled, button[aria-disabled=true]) {
+  color: var(--colorNeutralForeground3);
+  cursor: not-allowed;
+  background: transparent;
+}
+.resource-list :is(button:disabled, button[aria-disabled=true]) .ext-icon { color: inherit; }
+.resource-list .resource-filters button {
+  border-radius: var(--borderRadiusCircular);
+  background: var(--colorBrandBackground2);
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.resource-list .resource-filters button:last-child { background: transparent; color: var(--accent); }
+.resource-list .resource-filters button:last-child::before { content: "+" / ""; font-size: 1.2rem; }
+.resource-list .resource-filters button:last-child .ext-icon { display: none; }
+.resource-list .resource-filters button:hover { border-color: var(--accent); }
+.resource-list > [role=status] { color: var(--colorNeutralForeground2); }
+.resource-count { display: inline-block; color: var(--accent); }
+.resource-field { display: grid; gap: .4rem; margin-block: 1rem; font-weight: var(--fontWeightSemibold); }
+.resource-field :is(input, select) { min-width: 0; }
+.resource-notices {
+  position: fixed;
+  inset: auto 1rem 1rem auto;
+  width: min(24rem, calc(100vw - 2rem));
+  z-index: 5;
+}
+.resource-toast {
+  display: flex;
+  gap: .8rem;
+  align-items: center;
+  padding: 1rem;
+  background: var(--colorNeutralBackground1);
+  box-shadow: var(--shadow28);
+  border-inline-start: .25rem solid var(--accent);
+  border-radius: var(--borderRadiusMedium);
+}
+.resource-toast.failed { border-color: var(--colorPaletteRedForeground1); }
+.resource-toast button { margin-inline-start: auto; padding-inline: .5rem; border-color: transparent; }
+.resource-list [role=alert]:empty { display: none; }
+.resource-list [role=alert] {
+  padding-inline: 1rem;
+  border-inline-start: 3px solid var(--colorPaletteRedForeground1);
+  background: var(--colorPaletteRedBackground1);
+  overflow-wrap: anywhere;
+}
+.resource-results { min-inline-size: 0; }
+.resource-results .scroll { margin: 0; }
+.resource-results table { max-inline-size: none; }
+.resource-results :is(th, td) { vertical-align: middle; white-space: nowrap; padding-block: .7rem; }
+.resource-results thead { background: var(--colorNeutralBackground2); }
+.resource-results thead button {
+  background: transparent;
+  padding-inline: .15rem;
+  border: none;
+}
+.resource-results thead button:hover { background: var(--colorNeutralBackground1Hover); }
+.resource-results thead button span { margin-inline-start: .5rem; color: var(--colorNeutralForeground3); }
+.resource-results [aria-sort] button span { color: var(--accent); }
+.resource-results tbody th { color: inherit; border-color: var(--line); }
+.resource-results th .ext-icon { margin-inline-end: .5rem; }
+.resource-results tbody tr:hover { background: var(--colorNeutralBackground1Hover); }
+.resource-results tbody tr:has(:checked) { background: var(--colorBrandBackground2); }
+.resource-check { display: inline-flex; vertical-align: middle; padding: .25rem; }
+.resource-check input { cursor: pointer; }
+:is(.resource-list, .account-pane) dialog {
+  background: var(--colorNeutralBackground1);
+  color: var(--colorNeutralForeground1);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow28);
+  margin: 0 0 0 auto;
+  inline-size: min(26rem, 100%);
+  block-size: 100%;
+  max-block-size: 100%;
+  box-sizing: border-box;
+  padding: 1.75rem;
+  overflow-wrap: anywhere;
+}
+:is(.resource-list, .account-pane) dialog::backdrop { background: var(--colorBackgroundOverlay); }
+:is(.resource-list, .account-pane) dialog .actions { border-block-start: 1px solid var(--line); padding-block-start: 1rem; }
+:is(.resource-list, .account-pane) dialog label { padding-block: .35rem; }
+.resource-empty { padding: 3rem 1rem; text-align: center; }
+.resource-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin-inline: auto;
+  inline-size: 9rem;
+  block-size: 7rem;
+  border-radius: 60% 40% 55% 45%;
+  background: radial-gradient(circle at 85% 25%, var(--accent) 3%, transparent 4%),
+    radial-gradient(circle at 12% 64%, var(--accent) 4%, transparent 5%), var(--colorBrandBackground2);
+}
+.resource-art .ext-icon:last-child {
+  position: absolute;
+  inset: auto 1.25rem .75rem auto;
+  background: var(--colorNeutralBackground1);
+  border-radius: 50%;
+  padding: .3rem;
+}
+.resource-loading {
+  block-size: 15rem;
+  background: linear-gradient(100deg, transparent 25%, var(--colorNeutralBackground1) 50%, transparent 75%) 0 0 / 200% 100%,
+    repeating-linear-gradient(var(--colorNeutralBackground3) 0 1.5rem, transparent 1.5rem 3rem);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .resource-list { animation: resource-enter .2s ease-out; }
+  :is(.resource-list, .account-pane) dialog[open], .resource-toast { animation: resource-slide .23s ease-out; }
+  .resource-toast.leaving { animation: resource-leave .18s ease-in forwards; }
+  .resource-count { animation: resource-count .18s ease-out; }
+  .resource-loading { animation: resource-shine 1.4s linear infinite; }
+  .resource-list :is(button, tr) { transition: background-color .12s; }
+}
+@keyframes resource-enter { from { transform: translateX(1.25rem); } }
+@keyframes resource-slide { from { transform: translateX(100%); } }
+@keyframes resource-leave { to { transform: translateX(110%); } }
+@keyframes resource-count { from { transform: translateY(.25rem); } }
+@keyframes resource-shine { to { background-position: -200% 0, 0 0; } }

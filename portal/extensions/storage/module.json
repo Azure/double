@@ -1,0 +1,4 @@
+{
+  "entries": ["accounts.js"],
+  "assets": ["accounts.css", "detail.css"]
+}

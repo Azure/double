@@ -179,6 +179,93 @@ fn account_body() -> Value {
 }
 
 #[test]
+fn management_changes_only_supported_replication_pairs_at_the_listed_version() {
+    let server = start();
+    let arm = Arm::new(&server);
+    let mut body = account_body();
+    body["tags"] = json!({"team": "Blue"});
+    assert_eq!(arm.put(GROUP, ACCOUNT, &body).0, 200);
+    let path = format!("{}?api-version={ARM_VERSION}", account_path(GROUP, ACCOUNT));
+    let list = server.call("GET", "/api/management/storage/accounts", None, None);
+    let listed: Value = serde_json::from_slice(&list.body).expect("account list");
+    let target = format!("/api/management/storage/accounts/{ACCOUNT}/replication");
+    let change = |etag, sku: &str| {
+        let input = json!({"sku": sku}).to_string();
+        server.call("PUT", &target, etag, Some(&input))
+    };
+    let version = listed[0]["etag"].as_str();
+    assert_eq!(change(version, "Standard_ZRS").status, 400);
+    let saved = change(version, "Standard_GRS");
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    assert_eq!(change(version, "Standard_LRS").status, 412);
+    let read = arm.send("GET", &path, &Value::Null).1;
+    assert_eq!(read["sku"]["name"], "Standard_GRS");
+    assert_eq!(read["tags"], body["tags"]);
+    let saved: Value = serde_json::from_slice(&saved.body).expect("saved account");
+    let restored = change(saved["etag"].as_str(), "Standard_LRS");
+    assert_eq!(restored.status, 200);
+    let read = arm.send("GET", &path, &Value::Null).1;
+    assert_eq!(read["sku"]["name"], "Standard_LRS");
+}
+
+#[test]
+fn management_replaces_account_tags_without_replacing_keys_or_losing_edits() {
+    let server = start();
+    let arm = Arm::new(&server);
+    let keys = arm.create_account(ACCOUNT);
+    let path = format!("{}?api-version={ARM_VERSION}", account_path(GROUP, ACCOUNT));
+    let list = server.call("GET", "/api/management/storage/accounts", None, None);
+    let listed: Value = serde_json::from_slice(&list.body).expect("account list");
+    let target = format!("/api/management/storage/accounts/{ACCOUNT}/tags");
+    let replace = |etag, tags| {
+        let body = json!({"tags": tags}).to_string();
+        server.call("PUT", &target, etag, Some(&body))
+    };
+    let version = listed[0]["etag"].as_str();
+    assert_eq!(replace(None, json!({})).status, 428);
+    assert_eq!(replace(version, json!({"team": 2})).status, 400);
+    let tags = json!({"team": "Blue", "environment": "test"});
+    let saved = replace(version, tags.clone());
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    let current: Value = serde_json::from_slice(&saved.body).expect("saved account");
+    assert_eq!(replace(version, json!({})).status, 412);
+    assert_eq!(arm.send("GET", &path, &Value::Null).1["tags"], tags);
+    assert_eq!(replace(current["etag"].as_str(), json!({})).status, 200);
+    assert_eq!(arm.send("GET", &path, &Value::Null).1["tags"], json!({}));
+    let (_, listed) = arm.list_keys(GROUP, ACCOUNT);
+    assert_eq!(listed["keys"][0]["value"], STANDARD.encode(&keys[0]));
+}
+
+#[test]
+fn management_deletes_only_the_account_version_it_lists() {
+    let server = start();
+    let arm = Arm::new(&server);
+    let collection = "/api/management/storage/accounts";
+    let target = format!("{collection}/{ACCOUNT}");
+    let list = || {
+        let answer = server.call("GET", collection, None, None);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        serde_json::from_slice::<Value>(&answer.body).expect("account list")
+    };
+    let delete = |etag| server.call("DELETE", &target, etag, Some("{}")).status;
+    let mut body = account_body();
+    body["tags"] = json!({"team": "blue"});
+    let (status, account) = arm.put(GROUP, ACCOUNT, &body);
+    assert_eq!(status, 200);
+    let first = list();
+    assert_eq!(first[0]["account"], account);
+    assert_eq!(delete(None), 428);
+    body["tags"] = json!({"team": "green"});
+    assert_eq!(arm.put(GROUP, ACCOUNT, &body).0, 200);
+    assert_eq!(delete(first[0]["etag"].as_str()), 412);
+    let current = list();
+    assert_eq!(current[0]["account"]["tags"], body["tags"]);
+    assert_eq!(delete(current[0]["etag"].as_str()), 204);
+    assert_eq!(arm.list_keys(GROUP, ACCOUNT).0, 404);
+    assert_eq!(list(), json!([]));
+}
+
+#[test]
 fn account_read_reflects_repeat_put_without_keys() {
     let server = start();
     let arm = Arm::new(&server);
@@ -1599,4 +1686,103 @@ fn a_receipt_the_service_did_not_give_matches_no_message() {
     }
     let kept = call("GET", &format!("{messages}?peekonly=true"), "").text();
     assert_eq!(element(&kept, "MessageText"), "a");
+}
+
+#[test]
+fn management_deletes_a_queue_only_if_its_messages_have_not_changed() {
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    let root = "/api/management/storage/accounts";
+    let get = |path: &str| {
+        let answer = server.call("GET", path, None, None);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        serde_json::from_slice::<Value>(&answer.body).expect("management JSON")
+    };
+    let account = get(root)[0]["etag"]
+        .as_str()
+        .expect("account version")
+        .replace('"', "");
+    let body = json!({"accountVersion": account}).to_string();
+    let path = format!("{root}/{ACCOUNT}/queues");
+    let list = || get(&format!("{path}?accountVersion={account}"));
+    let item = format!("{path}/work-ready");
+    let create = || server.call("PUT", &item, None, Some(&body));
+    assert_eq!(create().status, 200);
+    assert_eq!(create().status, 409);
+    let first = list();
+    assert_eq!(first[0]["queue"], "work-ready");
+    assert_eq!(first[0]["messages"], 0);
+    let sent = request(
+        &server,
+        &key,
+        "POST",
+        "/fixtureaccount/work-ready/messages",
+        "<QueueMessage><MessageText>Review</MessageText></QueueMessage>",
+    );
+    assert_eq!(sent.status, 201, "{}", sent.text());
+    let delete = |etag| server.call("DELETE", &item, etag, Some(&body)).status;
+    assert_eq!(delete(first[0]["etag"].as_str()), 412);
+    let current = list();
+    assert_eq!(current[0]["messages"], 1);
+    assert_eq!(delete(current[0]["etag"].as_str()), 204);
+    assert_eq!(list(), json!([]));
+    let queue = "/fixtureaccount/work-ready?comp=metadata";
+    assert_eq!(request(&server, &key, "GET", queue, "").status, 404);
+}
+
+#[test]
+fn management_peeks_without_hiding_messages_and_removes_only_the_seen_front() {
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    let send = |method, path, body| request(&server, &key, method, path, body);
+    assert_eq!(send("PUT", "/fixtureaccount/work", "").status, 201);
+    let root = "/api/management/storage/accounts";
+    let get = |path: &str| {
+        let answer = server.call("GET", path, None, None);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        serde_json::from_slice::<Value>(&answer.body).expect("management JSON")
+    };
+    let account = get(root)[0]["etag"]
+        .as_str()
+        .expect("account version")
+        .replace('"', "");
+    let path = format!("{root}/{ACCOUNT}/queues/work/messages");
+    let list = || get(&format!("{path}?accountVersion={account}"));
+    let first = list();
+    assert_eq!(first["messages"], json!([]));
+    let text = "Review & approve <order>";
+    let body = json!({"accountVersion": account, "text": text}).to_string();
+    let add = || server.call("PUT", &path, first["etag"].as_str(), Some(&body));
+    assert_eq!(add().status, 200);
+    assert_eq!(add().status, 412);
+    let listed = list();
+    assert_eq!(listed["messages"][0]["text"], text);
+    let messages = "/fixtureaccount/work/messages";
+    let peek = send("GET", "/fixtureaccount/work/messages?peekonly=true", "");
+    assert!(peek.text().contains("Review &amp; approve &lt;order&gt;"));
+    let body = json!({"accountVersion": account, "id": listed["messages"][0]["id"]}).to_string();
+    let remove = || {
+        server.call(
+            "DELETE",
+            &format!("{path}/front"),
+            listed["etag"].as_str(),
+            Some(&body),
+        )
+    };
+    assert_eq!(remove().status, 204);
+    assert_eq!(list()["messages"], json!([]));
+    let message = "<QueueMessage><MessageText>Later</MessageText></QueueMessage>";
+    assert_eq!(send("POST", messages, message).status, 201);
+    assert_eq!(remove().status, 412);
+    let received = send("GET", messages, "");
+    assert!(received.text().contains("Later"));
+    let hidden = list();
+    assert_eq!(hidden["messages"], json!([]));
+    assert_eq!(hidden["count"], 1);
+    let body = json!({"accountVersion": account}).to_string();
+    let cleared = server.call("DELETE", &path, hidden["etag"].as_str(), Some(&body));
+    assert_eq!(cleared.status, 204);
+    assert_eq!(list()["count"], 0);
 }

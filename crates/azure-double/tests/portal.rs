@@ -185,8 +185,9 @@ fn built_cli_serves_the_extension_host_and_lists_the_observability_page() {
     let listing: Value = serde_json::from_slice(&body).expect("the list is JSON");
     assert_eq!(listing["refused"], serde_json::json!([]), "{listing}");
     let extensions = listing["extensions"].as_array().expect("a list");
-    assert_eq!(extensions.len(), 1, "{listing}");
-    let observability = &extensions[0];
+    assert_eq!(extensions.len(), 2, "{listing}");
+    assert_eq!(extensions[0]["provider"], "storage", "{listing}");
+    let observability = &extensions[1];
     assert_eq!(observability["provider"], "observability", "{listing}");
     assert_eq!(
         observability["title"], "Monitoring",

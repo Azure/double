@@ -44,6 +44,30 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double mail import` | `POST /api/management/mail` | yes |
 | `azure-double mail export` | `GET /api/management/mail` | no |
 | `azure-double monitor activity-log list` | `GET /api/management/monitor/activity-log` | no |
+| `azure-double storage account list` | `GET /api/management/storage/accounts` | no |
+| `azure-double storage account delete` | `DELETE /api/management/storage/accounts/{name}` | yes |
+| `azure-double storage account set-tags` | `PUT /api/management/storage/accounts/{name}/tags` | yes |
+| `azure-double storage account set-replication` | `PUT /api/management/storage/accounts/{name}/replication` | yes |
+| `azure-double storage container list` | `GET /api/management/storage/accounts/{name}/containers` | no |
+| `azure-double storage container create` | `PUT /api/management/storage/accounts/{name}/containers/{container}` | yes |
+| `azure-double storage container delete` | `DELETE /api/management/storage/accounts/{name}/containers/{container}` | yes |
+| `azure-double storage blob list` | `GET /api/management/storage/accounts/{name}/containers/{container}/blobs` | no |
+| `azure-double storage blob upload` | `PUT /api/management/storage/accounts/{name}/containers/{container}/blob` | yes |
+| `azure-double storage blob download` | `GET /api/management/storage/accounts/{name}/containers/{container}/blob` | no |
+| `azure-double storage blob delete` | `DELETE /api/management/storage/accounts/{name}/containers/{container}/blob` | yes |
+| `azure-double storage queue list` | `GET /api/management/storage/accounts/{name}/queues` | no |
+| `azure-double storage queue create` | `PUT /api/management/storage/accounts/{name}/queues/{queue}` | yes |
+| `azure-double storage queue delete` | `DELETE /api/management/storage/accounts/{name}/queues/{queue}` | yes |
+| `azure-double storage message peek` | `GET /api/management/storage/accounts/{name}/queues/{queue}/messages` | no |
+| `azure-double storage message send` | `PUT /api/management/storage/accounts/{name}/queues/{queue}/messages` | yes |
+| `azure-double storage message dequeue` | `DELETE /api/management/storage/accounts/{name}/queues/{queue}/messages/front` | yes |
+| `azure-double storage message clear` | `DELETE /api/management/storage/accounts/{name}/queues/{queue}/messages` | yes |
+| `azure-double storage table list` | `GET /api/management/storage/accounts/{name}/tables` | no |
+| `azure-double storage table create` | `PUT /api/management/storage/accounts/{name}/tables/{table}` | yes |
+| `azure-double storage table delete` | `DELETE /api/management/storage/accounts/{name}/tables/{table}` | yes |
+| `azure-double storage entity show` | `GET /api/management/storage/accounts/{name}/tables/{table}/entity` | no |
+| `azure-double storage entity insert` | `PUT /api/management/storage/accounts/{name}/tables/{table}/entity` | yes |
+| `azure-double storage entity delete` | `DELETE /api/management/storage/accounts/{name}/tables/{table}/entity` | yes |
 | `azure-double fault list` | `GET /api/management/faults` | no |
 | `azure-double fault show` | `GET /api/management/faults/{name}` | no |
 | `azure-double fault set` | `PUT /api/management/faults/{name}` | yes |
@@ -754,6 +778,456 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `resourceType` | object | The resource type, such as Microsoft.Storage/storageAccounts, as a value and a localizedValue. |
 | `httpRequest` | object | The write's HTTP request, which holds only its method. |
 | `properties` | object | The HTTP status as a reason phrase in statusCode, and the request's sequence in requestSequence. |
+
+## `azure-double storage account list`
+
+List storage accounts across local subscriptions.
+
+- Request: `GET /api/management/storage/accounts`
+- Changes state: no
+- Input: none
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `account` | object | The Resource Manager account, including its tags but not its keys. |
+
+## `azure-double storage account delete`
+
+Delete a storage account and its data at the version you read.
+
+- Request: `DELETE /api/management/storage/accounts/{name}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+
+Returns nothing (`204 No Content`).
+
+## `azure-double storage account set-tags`
+
+Replace the tags on a storage account at the version you read.
+
+- Request: `PUT /api/management/storage/accounts/{name}/tags`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--tags <file>` | `tags` | body | object | yes | Up to 15 names and text values, or an empty object to clear the tags. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `account` | object | The Resource Manager account, including its tags but not its keys. |
+
+## `azure-double storage account set-replication`
+
+Change the replication setting reported by a storage account.
+
+- Request: `PUT /api/management/storage/accounts/{name}/replication`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--sku <text>` | `sku` | body | string | yes | Change Standard_LRS to Standard_GRS or the reverse. No data is replicated. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `account` | object | The Resource Manager account, including its tags but not its keys. |
+
+## `azure-double storage container list`
+
+List an account's blob containers in name order.
+
+- Request: `GET /api/management/storage/accounts/{name}/containers`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--account-version <text>` | `accountVersion` | query | string | yes | The number inside the account's etag from storage account list. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `container` | string | The container name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `modified` | string | The last modification time in UTC. |
+
+## `azure-double storage container create`
+
+Create a blob container without replacing an existing one.
+
+- Request: `PUT /api/management/storage/accounts/{name}/containers/{container}`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--container <text>` | `container` | path | string | yes | The container name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `--account-version <text>` | `accountVersion` | body | string | yes | The number inside the account's etag from storage account list. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `container` | string | The container name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `modified` | string | The last modification time in UTC. |
+
+## `azure-double storage container delete`
+
+Delete a blob container and its blobs at the version you read.
+
+- Request: `DELETE /api/management/storage/accounts/{name}/containers/{container}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--container <text>` | `container` | path | string | yes | The container name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `--account-version <text>` | `accountVersion` | body | string | yes | The number inside the account's etag from storage account list. |
+
+Returns nothing (`204 No Content`).
+
+## `azure-double storage blob list`
+
+List block blobs without downloading their contents.
+
+- Request: `GET /api/management/storage/accounts/{name}/containers/{container}/blobs`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--container <text>` | `container` | path | string | yes | The container name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `--account-version <text>` | `accountVersion` | query | string | yes | The number inside the account's etag from storage account list. |
+| `--container-version <text>` | `containerVersion` | query | string | yes | The number inside the container's quoted ETag. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `blob` | string | The full blob name, including any slashes. |
+| `size` | integer | The size in bytes. |
+| `modified` | string | The last modification time in UTC. |
+
+## `azure-double storage blob upload`
+
+Upload a new block blob without replacing an existing one.
+
+- Request: `PUT /api/management/storage/accounts/{name}/containers/{container}/blob`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--container <text>` | `container` | path | string | yes | The container name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `--account-version <text>` | `accountVersion` | body | string | yes | The number inside the account's etag from storage account list. |
+| `--container-version <text>` | `containerVersion` | body | string | yes | The number inside the container's quoted ETag. |
+| `--blob <text>` | `blob` | body | string | yes | The full blob name, including any slashes. |
+| `--content <text>` | `content` | body | string | yes | The blob bytes encoded as base64. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `blob` | string | The full blob name, including any slashes. |
+| `size` | integer | The size in bytes. |
+| `modified` | string | The last modification time in UTC. |
+
+## `azure-double storage blob download`
+
+Download a block blob.
+
+- Request: `GET /api/management/storage/accounts/{name}/containers/{container}/blob`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--container <text>` | `container` | path | string | yes | The container name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `--account-version <text>` | `accountVersion` | query | string | yes | The number inside the account's etag from storage account list. |
+| `--container-version <text>` | `containerVersion` | query | string | yes | The number inside the container's quoted ETag. |
+| `--blob <text>` | `blob` | query | string | yes | The full blob name, including any slashes. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `blob` | string | The full blob name, including any slashes. |
+| `size` | integer | The size in bytes. |
+| `modified` | string | The last modification time in UTC. |
+| `content` | string | The blob bytes encoded as base64. |
+
+## `azure-double storage blob delete`
+
+Delete a block blob at the version you read.
+
+- Request: `DELETE /api/management/storage/accounts/{name}/containers/{container}/blob`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--container <text>` | `container` | path | string | yes | The container name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `--account-version <text>` | `accountVersion` | body | string | yes | The number inside the account's etag from storage account list. |
+| `--container-version <text>` | `containerVersion` | body | string | yes | The number inside the container's quoted ETag. |
+| `--blob <text>` | `blob` | body | string | yes | The full blob name, including any slashes. |
+
+Returns nothing (`204 No Content`).
+
+## `azure-double storage queue list`
+
+List an account's queues in name order.
+
+- Request: `GET /api/management/storage/accounts/{name}/queues`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--account-version <text>` | `accountVersion` | query | string | yes | The number inside the account's etag from storage account list. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `queue` | string | The queue name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `messages` | integer | The number of messages that have not expired, including invisible messages. |
+
+## `azure-double storage queue create`
+
+Create an empty queue without replacing an existing one.
+
+- Request: `PUT /api/management/storage/accounts/{name}/queues/{queue}`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--queue <text>` | `queue` | path | string | yes | The queue name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `--account-version <text>` | `accountVersion` | body | string | yes | The number inside the account's etag from storage account list. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `queue` | string | The queue name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `messages` | integer | The number of messages that have not expired, including invisible messages. |
+
+## `azure-double storage queue delete`
+
+Delete a queue and all its messages at the version you read.
+
+- Request: `DELETE /api/management/storage/accounts/{name}/queues/{queue}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--queue <text>` | `queue` | path | string | yes | The queue name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `--account-version <text>` | `accountVersion` | body | string | yes | The number inside the account's etag from storage account list. |
+
+Returns nothing (`204 No Content`).
+
+## `azure-double storage message peek`
+
+Peek at visible messages without receiving them.
+
+- Request: `GET /api/management/storage/accounts/{name}/queues/{queue}/messages`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--queue <text>` | `queue` | path | string | yes | The queue name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `--account-version <text>` | `accountVersion` | query | string | yes | The number inside the account's etag from storage account list. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `messages` | array | Up to 32 visible messages in queue order, without changing their visibility. |
+| `count` | integer | The number of unexpired messages, including invisible messages. |
+
+## `azure-double storage message send`
+
+Send an immediately visible message with a seven-day lifetime.
+
+- Request: `PUT /api/management/storage/accounts/{name}/queues/{queue}/messages`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--queue <text>` | `queue` | path | string | yes | The queue name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `--account-version <text>` | `accountVersion` | body | string | yes | The number inside the account's etag from storage account list. |
+| `--text <text>` | `text` | body | string | yes | The message text, up to 64 KiB in UTF-8. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `messages` | array | Up to 32 visible messages in queue order, without changing their visibility. |
+| `count` | integer | The number of unexpired messages, including invisible messages. |
+
+## `azure-double storage message dequeue`
+
+Permanently remove the first visible message if its ID still matches.
+
+- Request: `DELETE /api/management/storage/accounts/{name}/queues/{queue}/messages/front`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--queue <text>` | `queue` | path | string | yes | The queue name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `--account-version <text>` | `accountVersion` | body | string | yes | The number inside the account's etag from storage account list. |
+| `--id <text>` | `id` | body | string | yes | The ID of the first visible message you read. |
+
+Returns nothing (`204 No Content`).
+
+## `azure-double storage message clear`
+
+Remove all messages, including invisible messages, without deleting the queue.
+
+- Request: `DELETE /api/management/storage/accounts/{name}/queues/{queue}/messages`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--queue <text>` | `queue` | path | string | yes | The queue name, from 3 to 63 lowercase letters, digits and single internal hyphens. |
+| `--account-version <text>` | `accountVersion` | body | string | yes | The number inside the account's etag from storage account list. |
+
+Returns nothing (`204 No Content`).
+
+## `azure-double storage table list`
+
+List the tables in a storage account.
+
+- Request: `GET /api/management/storage/accounts/{name}/tables`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--account-version <text>` | `accountVersion` | query | string | yes | The number inside the account's etag from storage account list. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `table` | string | A table name with 3 to 63 letters and digits, starting with a letter, other than Tables. |
+
+## `azure-double storage table create`
+
+Create an empty table.
+
+- Request: `PUT /api/management/storage/accounts/{name}/tables/{table}`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--table <text>` | `table` | path | string | yes | A table name with 3 to 63 letters and digits, starting with a letter, other than Tables. |
+| `--account-version <text>` | `accountVersion` | body | string | yes | The number inside the account's etag from storage account list. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `table` | string | A table name with 3 to 63 letters and digits, starting with a letter, other than Tables. |
+
+## `azure-double storage table delete`
+
+Delete a table and every entity in it at the listed table version.
+
+- Request: `DELETE /api/management/storage/accounts/{name}/tables/{table}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--table <text>` | `table` | path | string | yes | A table name with 3 to 63 letters and digits, starting with a letter, other than Tables. |
+| `--account-version <text>` | `accountVersion` | body | string | yes | The number inside the account's etag from storage account list. |
+
+Returns nothing (`204 No Content`).
+
+## `azure-double storage entity show`
+
+Find an entity by its partition and row keys.
+
+- Request: `GET /api/management/storage/accounts/{name}/tables/{table}/entity`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--table <text>` | `table` | path | string | yes | A table name with 3 to 63 letters and digits, starting with a letter, other than Tables. |
+| `--account-version <text>` | `accountVersion` | query | string | yes | The number inside the account's etag from storage account list. |
+| `--table-version <text>` | `tableVersion` | query | string | yes | The number inside the listed table's quoted ETag. |
+| `--partition <text>` | `partition` | query | string | yes | The partition key. |
+| `--row <text>` | `row` | query | string | yes | The row key within this partition. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `entity` | object | The stored properties with their keys and service timestamp. |
+
+## `azure-double storage entity insert`
+
+Insert a new entity without replacing an existing one.
+
+- Request: `PUT /api/management/storage/accounts/{name}/tables/{table}/entity`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--table <text>` | `table` | path | string | yes | A table name with 3 to 63 letters and digits, starting with a letter, other than Tables. |
+| `--account-version <text>` | `accountVersion` | body | string | yes | The number inside the account's etag from storage account list. |
+| `--table-version <text>` | `tableVersion` | body | string | yes | The number inside the listed table's quoted ETag. |
+| `--partition <text>` | `partition` | body | string | yes | The partition key. |
+| `--row <text>` | `row` | body | string | yes | The row key within this partition. |
+| `--properties <file>` | `properties` | body | object | yes | The string and Boolean properties to store, without the keys or timestamp. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `entity` | object | The stored properties with their keys and service timestamp. |
+
+## `azure-double storage entity delete`
+
+Delete the entity at the version you read.
+
+- Request: `DELETE /api/management/storage/accounts/{name}/tables/{table}/entity`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The storage account name, from 3 to 24 lowercase letters and digits. |
+| `--table <text>` | `table` | path | string | yes | A table name with 3 to 63 letters and digits, starting with a letter, other than Tables. |
+| `--account-version <text>` | `accountVersion` | body | string | yes | The number inside the account's etag from storage account list. |
+| `--table-version <text>` | `tableVersion` | body | string | yes | The number inside the listed table's quoted ETag. |
+| `--partition <text>` | `partition` | body | string | yes | The partition key. |
+| `--row <text>` | `row` | body | string | yes | The row key within this partition. |
+
+Returns nothing (`204 No Content`).
 
 ## `azure-double fault list`
 

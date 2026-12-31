@@ -10,7 +10,7 @@ use serde_json::Value;
 
 /// The management operations this build declares, as the HTTP route and the command each one
 /// produces, in registry order followed by the platform management operations.
-const DECLARED: [(&str, &str, &str); 46] = [
+const DECLARED: [(&str, &str, &str); 70] = [
     ("POST", "/api/management/tenants", "tenant import"),
     ("GET", "/api/management/tenants", "tenant list"),
     ("GET", "/api/management/tenants/{tenant}", "tenant show"),
@@ -141,6 +141,126 @@ const DECLARED: [(&str, &str, &str); 46] = [
         "GET",
         "/api/management/monitor/activity-log",
         "monitor activity-log list",
+    ),
+    (
+        "GET",
+        "/api/management/storage/accounts",
+        "storage account list",
+    ),
+    (
+        "DELETE",
+        "/api/management/storage/accounts/{name}",
+        "storage account delete",
+    ),
+    (
+        "PUT",
+        "/api/management/storage/accounts/{name}/tags",
+        "storage account set-tags",
+    ),
+    (
+        "PUT",
+        "/api/management/storage/accounts/{name}/replication",
+        "storage account set-replication",
+    ),
+    (
+        "GET",
+        "/api/management/storage/accounts/{name}/containers",
+        "storage container list",
+    ),
+    (
+        "PUT",
+        "/api/management/storage/accounts/{name}/containers/{container}",
+        "storage container create",
+    ),
+    (
+        "DELETE",
+        "/api/management/storage/accounts/{name}/containers/{container}",
+        "storage container delete",
+    ),
+    (
+        "GET",
+        "/api/management/storage/accounts/{name}/containers/{container}/blobs",
+        "storage blob list",
+    ),
+    (
+        "PUT",
+        "/api/management/storage/accounts/{name}/containers/{container}/blob",
+        "storage blob upload",
+    ),
+    (
+        "GET",
+        "/api/management/storage/accounts/{name}/containers/{container}/blob",
+        "storage blob download",
+    ),
+    (
+        "DELETE",
+        "/api/management/storage/accounts/{name}/containers/{container}/blob",
+        "storage blob delete",
+    ),
+    (
+        "GET",
+        "/api/management/storage/accounts/{name}/queues",
+        "storage queue list",
+    ),
+    (
+        "PUT",
+        "/api/management/storage/accounts/{name}/queues/{queue}",
+        "storage queue create",
+    ),
+    (
+        "DELETE",
+        "/api/management/storage/accounts/{name}/queues/{queue}",
+        "storage queue delete",
+    ),
+    (
+        "GET",
+        "/api/management/storage/accounts/{name}/queues/{queue}/messages",
+        "storage message peek",
+    ),
+    (
+        "PUT",
+        "/api/management/storage/accounts/{name}/queues/{queue}/messages",
+        "storage message send",
+    ),
+    (
+        "DELETE",
+        "/api/management/storage/accounts/{name}/queues/{queue}/messages/front",
+        "storage message dequeue",
+    ),
+    (
+        "DELETE",
+        "/api/management/storage/accounts/{name}/queues/{queue}/messages",
+        "storage message clear",
+    ),
+    (
+        "GET",
+        "/api/management/storage/accounts/{name}/tables",
+        "storage table list",
+    ),
+    (
+        "PUT",
+        "/api/management/storage/accounts/{name}/tables/{table}",
+        "storage table create",
+    ),
+    (
+        "DELETE",
+        "/api/management/storage/accounts/{name}/tables/{table}",
+        "storage table delete",
+    ),
+    (
+        "GET",
+        "/api/management/storage/accounts/{name}/tables/{table}/entity",
+        "storage entity show",
+    ),
+    (
+        "PUT",
+        "/api/management/storage/accounts/{name}/tables/{table}/entity",
+        "storage entity insert",
+    ),
+    (
+        "DELETE",
+        "/api/management/storage/accounts/{name}/tables/{table}/entity",
+        "storage entity delete",
     ),
     ("GET", "/api/management/faults", "fault list"),
     ("GET", "/api/management/faults/{name}", "fault show"),

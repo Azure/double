@@ -114,6 +114,25 @@ export function createPageHost({ registry, loadModule, contextFor, router }) {
     const api = Object.freeze({
       id: page.id,
       title: page.title,
+      /** Reuse the page heading for a collection and its resources. */
+      setHeader({ name, type, art }) {
+        if (open !== showing) return;
+        const heading = section.querySelector("h1");
+        const summary = section.querySelector(".ext-page-summary");
+        const previous = section.querySelector(".resource-crumbs");
+        const separator = () => h("span", { "aria-hidden": "true" }, "›");
+        const crumbs = h("nav", { class: "resource-crumbs", "aria-label": "Breadcrumb" },
+          h("a", { href: "./index.html" }, "Home"), separator(),
+          name ? [h("a", { href: addressOf(page.provider, page.id, []) }, page.title), separator()] : null,
+          h("span", { "aria-current": "page" }, name || page.title));
+        previous?.remove();
+        heading.before(crumbs);
+        heading.classList.add("resource-heading");
+        heading.replaceChildren(art, name || page.title);
+        summary.textContent = name ? type : page.summary;
+        document.title = name ? `${name} · ${page.title}${SUFFIX}` : `${page.title}${SUFFIX}`;
+        if (previous) heading.focus();
+      },
       get params() { return live; },
       /** Changes the page's address parameters; an empty value removes the parameter. */
       set(values, { replace = false } = {}) {

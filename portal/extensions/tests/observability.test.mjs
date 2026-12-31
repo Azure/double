@@ -108,7 +108,7 @@ describe("the header action and the page", () => {
     for (const words of ["blue box is a service that is loaded and running", "gray box with a dashed outline", "green when the answer is a success", "red when it is an error"]) {
       assert.ok(text.includes(words), words);
     }
-    assert.match(await page.locator("body").innerText(), /Do not use in place of Azure in production/);
+    assert.match(await page.locator("body").innerText(), /Not real Azure · For development and testing only\. Do not use in production\./);
     assert.equal(await page.getByRole("group", { name: /Azure Double services and the requests/ }).count(), 1);
   });
 });
