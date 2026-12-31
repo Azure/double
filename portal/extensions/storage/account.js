@@ -67,10 +67,11 @@ export function accountView(root, { page, ui }, path, name) {
         "aria-label": label,
         "aria-current": id === view ? "page" : null, "aria-disabled": id ? null : "true",
         onclick: () => { if (id && (id !== view || container || queue || table)) page.set({ ...clearChild, view: id }); },
-      }, ui.icon(glyphs[label] ?? glyphs[group] ?? "resource", { size: 18 }), label, !id && h("small", null, "Not available"));
+      }, ui.icon(glyphs[label] ?? glyphs[group] ?? "resource", { size: 18 }), label);
       if (id) return h("div", { class: "menu-entry" }, button);
       const tip = h("div", { id: uniqueId("menu-help"), role: "tooltip", hidden: true }, unavailable);
       button.setAttribute("aria-describedby", tip.id);
+      // The note sits outside the button so the button's visible text is its name; the disabled state and the description say it to assistive technology.
       return h("div", {
         class: "menu-entry",
         onmouseenter: () => { tip.hidden = false; },
@@ -78,7 +79,7 @@ export function accountView(root, { page, ui }, path, name) {
         onfocusin: () => { tip.hidden = false; },
         onfocusout: () => { tip.hidden = true; },
         onkeydown: (event) => { if (event.key === "Escape") tip.hidden = true; },
-      }, button, tip);
+      }, button, h("small", { "aria-hidden": "true" }, "Not available"), tip);
     })));
   const navigation = h("nav", { "aria-label": "Account menu" },
     h("div", { class: "menu-search" }, ui.icon("search"), filter,

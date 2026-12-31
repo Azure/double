@@ -63,7 +63,18 @@
 .account-content nav [aria-disabled] { color: var(--colorNeutralForeground3); cursor: not-allowed; }
 .account-content nav button .ext-icon { flex: none; color: var(--accent); }
 .account-content nav button[aria-disabled] .ext-icon { color: inherit; }
-.account-content nav small { font-size: var(--fontSizeBase200); margin-inline-start: auto; white-space: nowrap; }
+.account-content nav .menu-entry { position: relative; }
+.account-content nav button[aria-disabled] { padding-inline-end: 5.5rem; }
+.account-content nav .menu-entry > small {
+  position: absolute;
+  inset-inline-end: .6rem;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  font-size: var(--fontSizeBase200);
+  white-space: nowrap;
+  pointer-events: none;
+  color: var(--colorNeutralForeground3);
+}
 .account-pane { min-inline-size: 0; overflow-wrap: anywhere; }
 .account-pane h3 { font-size: var(--fontSizeBase500); margin-block: .5rem; }
 .account-pane h4 {
